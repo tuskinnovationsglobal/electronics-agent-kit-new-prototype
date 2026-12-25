@@ -565,6 +565,11 @@ impl Engine {
 
     /// Save a named full snapshot.
     pub fn create_checkpoint(&mut self, name: &str) -> Result<String, String> {
+        self.create_checkpoint_as(name, &Actor::human())
+    }
+
+    /// [`Engine::create_checkpoint`] recorded under the actor who asked for it.
+    pub fn create_checkpoint_as(&mut self, name: &str, actor: &Actor) -> Result<String, String> {
         let dir = self
             .dir
             .clone()
@@ -590,7 +595,7 @@ impl Engine {
         self.emit(
             "checkpoint_created",
             "-",
-            &Actor::human().label(),
+            &actor.label(),
             format!("checkpoint {id}"),
         );
         Ok(id)

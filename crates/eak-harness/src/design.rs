@@ -1314,11 +1314,8 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
             )),
         }
     };
-    // ADR-0036: the autonomous flow obeys the same ERC gate before PCB synchronisation.
-    if crate::tools::carries_pcb_sync(&command) {
-        crate::agent_task::pcb_sync_gate(engine)
-            .map_err(|why| Fail(ErrorCode::Precondition, why, json!({"gate": "pcb_sync"})))?;
-    }
+    // ADR-0083: the autonomous flow obeys the same stage gate before PCB synchronisation.
+    crate::stage::guard(engine, ctx, &command)?;
     // Propose mode (ADR-0051): the plan becomes steps of the session's proposal; nothing runs.
     if ctx.apply_mode == crate::proposal::ApplyMode::Propose {
         let mut v = crate::proposal::propose(engine, ctx, "design_apply", command, expected)?;

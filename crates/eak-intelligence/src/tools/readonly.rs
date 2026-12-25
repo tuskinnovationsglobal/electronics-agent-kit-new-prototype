@@ -94,6 +94,12 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "schematic_readability",
+            "Geometric neatness of the schematic: typed findings SCH-001..SCH-015 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat`. Says nothing about electrical correctness: run ERC for that.",
+            obj(&[], &[]),
+            true,
+        ),
+        tool(
             "run_drc",
             "Run the design rules check on the current revision. The report lists checks not implemented; no errors does not prove the design correct.",
             obj(&[], &[]),
@@ -354,6 +360,8 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         "list_library_components" => Ok(json!({"revision": p.revision, "components": library(p)})),
         "get_netlist" => Ok(nets(p, args.get("net").and_then(Value::as_str))),
         "run_erc" => serde_json::to_value(eak_validation::erc::run(p)).map_err(|e| e.to_string()),
+        "schematic_readability" => serde_json::to_value(eak_validation::readability::run(p, None))
+            .map_err(|e| e.to_string()),
         "run_drc" => serde_json::to_value(eak_validation::drc::run(p)).map_err(|e| e.to_string()),
         "calc_trace_width" => (|| {
             let current = req_num(args, "current_a")?;

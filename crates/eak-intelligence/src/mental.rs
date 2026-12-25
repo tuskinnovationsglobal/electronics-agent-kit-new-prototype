@@ -63,7 +63,7 @@ fn step(
 pub fn schematic_procedure() -> Vec<Step> {
     vec![
         step("S1", "Understand the requirements", "Capture rails (V/I), conditions, safety, interfaces, protection and acceptance criteria as a typed spec.", Some("design_spec_set (structural check, domain gates)")),
-        step("S2", "Divide the design into functional blocks", "Power stage, control, interfaces, protection; one plan per block.", None),
+        step("S2", "Divide the design into functional blocks", "Power stage, control, interfaces, protection; one plan and one sheet per block. The grouping itself has no checker; sheet crowding does.", Some("schematic_readability: SCH-015 (crowding only)")),
         step("S3", "Define the power architecture", "Voltage tree and power paths from the spec rails; worst-case input for duty/ripple.", Some("design_validate: buck_duty_cycle / buck_inductor_ripple_a")),
         step("S4", "Identify interfaces and signals", "Name every net the spec and interfaces refer to.", Some("design_validate: rail-net-missing")),
         step("S5", "Select components", "Library parts with MPN and datasheet; no unresolved MPN.", Some("design_validate: component-unresolved-mpn / component-no-datasheet")),
@@ -71,7 +71,7 @@ pub fn schematic_procedure() -> Vec<Step> {
         step("S7", "Verify every physical pin and pin function", "Read pins from get_component; never invent a pin map.", Some("design_plan: pin-not-on-component")),
         step("S8", "Define connectivity", "State the intended net of every pin in the plan's intent.", Some("design_plan: intent")),
         step("S9", "Construct block schematics", "Typed commands only (PlaceSymbol, LabelPin, ConnectPins, ...), applied as one batch per plan.", Some("design_apply")),
-        step("S10", "Validate electrical connections", "ERC on the result.", Some("design_validate: erc")),
+        step("S10", "Validate electrical connections", "ERC on the result, then look at the drawn sheet and its readability report.", Some("design_validate: erc; schematic_readability; design_stage")),
         step("S11", "Read the resulting netlist back", "Rebuild the netlist from EAK-IR, never from the drawing.", Some("design_validate: netlist read-back")),
         step("S12", "Compare the result with the intended design", "Every intent pin must be on its intended net.", Some("design_validate: intent-mismatch")),
     ]
