@@ -51,3 +51,18 @@
     matching of net groups, no layer assignment by impedance for single nets. The router remains a
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
+- **Addition of 2026-12-25, quick grid:** a board small enough for the 0.05 mm pitch is first routed
+  at 0.1 mm. If that leaves something open, the board is also routed at 0.05 mm, and the result with
+  fewer open connections is used. A pitch given by the caller is used as it is.
+- **Addition of 2026-12-25, declared pairs out of ball grids and fine-pitch rows:** a declared pair
+  was coupled only if both members could leave their pads side by side on one layer.
+  - If they cannot, `router::negotiate::pair` first searches a common part, as wide as both members
+    and their gap, on the layers in the pair's impedance band. Each member then escapes alone from
+    its pads to that part, with vias where needed. All of it passes the same exact check.
+  - DRC-024 measures length skew over the whole net. The shorter member, coupled or not, gets
+    serpentine bumps where there is room.
+  - A pair is never kept at the price of a connection. If connections stay open, the board is also
+    routed with these pairs as single nets, and the more complete result is kept. The pairs then try
+    once more in the room that is left.
+  - `PairReport` gains `coupled_fraction` and `not_coupled` (`no_layer_in_band`, `no_corridor`,
+    `no_escape`, `costs_connections`). Both have defaults, so older reports still load.
