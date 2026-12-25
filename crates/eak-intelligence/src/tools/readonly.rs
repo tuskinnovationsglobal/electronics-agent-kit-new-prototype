@@ -82,7 +82,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "list_circuit_blocks",
-            "The application circuits AddCircuitBlock can draw (USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button, divider): kind, purpose, required parameters, ports and library parts needed.",
+            "The circuits add_circuit_block can draw: kinds, purpose, required parameters, ports and parts needed.",
             obj(&[], &[]),
             false,
         ),
@@ -344,7 +344,7 @@ fn circuit_blocks() -> Value {
             })
         })
         .collect();
-    json!({"blocks": blocks, "next": "describe_circuit_block, then AddCircuitBlock"})
+    json!({"blocks": blocks, "next": "describe_circuit_block for the parameters of a kind, then add_circuit_block"})
 }
 
 fn describe_circuit_block(p: &Project, args: &Value) -> Result<Value, String> {
@@ -356,6 +356,7 @@ fn describe_circuit_block(p: &Project, args: &Value) -> Result<Value, String> {
             let known: Vec<&str> = CATALOGUE.iter().map(|b| b.kind).collect();
             format!("no circuit block {kind:?}; kinds: {}", known.join(", "))
         })?;
+    let info = example.info();
     let command = Command::AddCircuitBlock {
         sheet_id: None,
         block: Box::new(example.clone()),
@@ -370,7 +371,12 @@ fn describe_circuit_block(p: &Project, args: &Value) -> Result<Value, String> {
     };
     Ok(json!({
         "revision": p.revision,
-        "block": example.info(),
+        "kind": info.kind,
+        "title": info.title,
+        "summary": info.summary,
+        "ports": info.ports,
+        "parts": info.parts,
+        "block_schema": circuit_block_kind(info),
         "default_nets": "an empty default_net means: a supply is named from its voltage (3V3, 5V), a signal <main part>_<PORT>",
         "example": example,
         "example_preview": preview,

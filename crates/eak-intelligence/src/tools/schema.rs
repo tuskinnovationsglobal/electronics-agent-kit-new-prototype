@@ -1,6 +1,7 @@
 //! Small JSON Schema builders for tool input schemas, mirroring the serde shape of the
 //! EAK-IR types used by commands.
 
+use eak_engineering::circuit_blocks::{BlockInfo, ParamInfo, ParamType, CATALOGUE};
 use serde_json::{json, Map, Value};
 
 pub fn obj(props: &[(&str, Value)], required: &[&str]) -> Value {
@@ -596,9 +597,22 @@ pub fn pin_map() -> Value {
     })
 }
 
-/// Schema of a `CircuitBlock`, generated from its catalogue (ADR-0077): one branch per kind.
+/// The `block` argument of `AddCircuitBlock`: its kind and any parameters. The parameters of each
+/// kind stay out of the tool listing, which every agent pays for: `describe_circuit_block` gives
+/// them, and serde refuses a wrong one by name.
 pub fn circuit_block() -> Value {
-    use eak_engineering::circuit_blocks::{ParamInfo, ParamType, CATALOGUE};
+    let kinds: Vec<&str> = CATALOGUE.iter().map(|b| b.kind).collect();
+    json!({
+        "type": "object",
+        "properties": {"kind": enumeration(&kinds, "block kind")},
+        "required": ["kind"],
+        "additionalProperties": true,
+        "description": "kind plus its parameters in SI base units, from describe_circuit_block",
+    })
+}
+
+/// Full schema of one `CircuitBlock` kind, generated from its catalogue entry (ADR-0077).
+pub fn circuit_block_kind(b: &BlockInfo) -> Value {
     let param = |p: &ParamInfo| {
         let text = match p.unit {
             "" => p.description.to_string(),
@@ -630,26 +644,18 @@ pub fn circuit_block() -> Value {
             nullable(v)
         }
     };
-    let branches: Vec<Value> = CATALOGUE
-        .iter()
-        .map(|b| {
-            let mut props = vec![("kind", enumeration(&[b.kind], "block kind"))];
-            props.extend(b.params.iter().map(|p| (p.name, param(p))));
-            let mut required = vec!["kind"];
-            required.extend(b.params.iter().filter(|p| p.required).map(|p| p.name));
-            let mut v = obj(&props, &required);
-            v["description"] = Value::String(b.summary.into());
-            v
-        })
-        .collect();
-    json!({"description": "the circuit block and its parameters, SI base units", "anyOf": branches})
+    let mut props = vec![("kind", enumeration(&[b.kind], "block kind"))];
+    props.extend(b.params.iter().map(|p| (p.name, param(p))));
+    let mut required = vec!["kind"];
+    required.extend(b.params.iter().filter(|p| p.required).map(|p| p.name));
+    obj(&props, &required)
 }
 
 /// Block port -> net name.
 pub fn net_bindings() -> Value {
     text_map(
         "net name",
-        "block port -> net name, e.g. {\"vdd\": \"3V3_MCU\"}; an omitted port uses its default net (describe_circuit_block)",
+        "block port -> net name; an omitted port uses its default net",
     )
 }
 

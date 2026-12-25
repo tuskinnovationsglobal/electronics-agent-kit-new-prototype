@@ -242,18 +242,18 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AddCircuitBlock { .. } => (
             D::Schematic,
-            "Draw a proven application circuit from typed parameters as one undoable step: USB-C sink, LDO regulator, MCU minimum system, I2C pull-ups, indicator LED, crystal, reset button, resistor divider. EAK computes the values, picks chip sizes by rating, places and connects the parts, and refuses the block unless the netlist is exactly the planned one. Prefer this to drawing these circuits by hand; list_circuit_blocks and describe_circuit_block give parameters and ports.",
+            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button or divider as one step: EAK computes the values, places the parts and connects them. Get the kind's parameters from describe_circuit_block.",
             obj(
                 &[
                     ("sheet_id", sheet()),
                     ("block", circuit_block()),
                     ("net_bindings", net_bindings()),
-                    ("position", nullable(point("top-left corner of the block; omit for the first free area"))),
+                    ("position", nullable(point("top-left corner; omit for a free area"))),
                     (
                         "passive_size",
                         nullable(enumeration(
                             &["0402", "0603", "0805", "1206", "1210"],
-                            "chip size of resistors and capacitors (default 0603; larger where a rating needs it)",
+                            "smallest R and C chip size, default 0603",
                         )),
                     ),
                 ],
@@ -1602,15 +1602,14 @@ mod tests {
     }
 
     #[test]
-    fn the_block_schema_accepts_every_circuit_block() {
-        let schema = circuit_block();
+    fn the_block_schemas_accept_every_circuit_block() {
         for block in CircuitBlock::examples() {
             let v = serde_json::to_value(&block).unwrap();
+            validate(&circuit_block(), &v, block.kind()).unwrap();
+            let schema = circuit_block_kind(block.info());
             validate(&schema, &v, block.kind()).unwrap();
-        }
-        // Each kind's required parameters alone decode.
-        for branch in schema["anyOf"].as_array().unwrap() {
-            let min = minimal(branch);
+            // The required parameters alone decode.
+            let min = minimal(&schema);
             let block: Result<CircuitBlock, _> = serde_json::from_value(min.clone());
             assert!(block.is_ok(), "{min}: {block:?}");
         }

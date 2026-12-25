@@ -21,7 +21,8 @@
   - Parts come from the project library, then the built-in one, and are recognised by pin names
     and ratings. A missing part, an unsuitable one and an exceeded rating are typed errors. A
     rating the library lacks gives a warning that the limit was not checked.
-  - The catalogue generates the tool schema, `list_circuit_blocks` and `describe_circuit_block`.
+  - The catalogue generates `list_circuit_blocks` and `describe_circuit_block`, which returns the
+    schema of one kind. The command tool only lists the kinds, to keep the tool listing small.
     `add_circuit_block` is a second name for the command tool; both return the plan.
 - **Consequences:**
   - New `Command` variant, `EngineeringImpacting`. No EAK-IR or schema version change: a placed
