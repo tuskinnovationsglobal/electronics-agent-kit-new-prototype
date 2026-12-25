@@ -12,6 +12,7 @@ members = [
     "crates/eak-terminal",
     "crates/eak-library",
     "crates/eak-agents",
+    "crates/eak-bench",
     "apps/desktop/src-tauri",
 ]
 

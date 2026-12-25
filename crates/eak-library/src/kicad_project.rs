@@ -3,11 +3,18 @@
 //! Preserves board outlines (`Edge.Cuts`), zones, net classes, footprints, tracks, vias,
 //! schematic symbols, wires, and labels using `eak_core::sexpr::parse`. Everything not
 //! represented is reported explicitly in `losses` (no silent data loss).
+//!
+//! The schematic is written by `crate::kicad_schematic`, one file per sheet.
+//!
+//! Both files measure Y downwards and EAK upwards. Every point is written with
+//! `crate::kicad::xy_down` and read with `parse_xy_node`, which are inverses.
 
-use crate::kicad::{mm_text, quote, Export, GENERATOR};
+use crate::kicad::{drill_text, mm_text, pad_shape_text, quote, xy_down, Export, GENERATOR};
 use eak_core::geom::{Nm, Point, Rotation};
+use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
-use eak_core::{CopperLayer, LabelKind, NetScope, Project, Side};
+use eak_core::{CopperLayer, PadKind, Pcb, Project, Side, Via, ViaKind, Zone};
+use eak_engineering::copper::zone_outranks;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -27,6 +34,8 @@ pub struct KicadZoneRef {
     pub net: String,
     pub layer: CopperLayer,
     pub clearance: Nm,
+    /// Where zones overlap, the higher number keeps its copper (0 when the file names none).
+    pub priority: u32,
     pub outline: Vec<Point>,
 }
 
@@ -44,6 +53,8 @@ pub struct KicadTrackRef {
     pub width: Nm,
     pub a: Point,
     pub b: Point,
+    /// A point halfway along an arc track; `None` for a straight one.
+    pub mid: Option<Point>,
     pub net: String,
 }
 
@@ -52,12 +63,16 @@ pub struct KicadViaRef {
     pub position: Point,
     pub diameter: Nm,
     pub drill: Nm,
+    pub from: CopperLayer,
+    pub to: CopperLayer,
     pub net: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct KicadPcbImport {
     pub outline: Vec<Point>,
+    /// Closed polygons on the board edge layer: holes milled through the board.
+    pub cutouts: Vec<Vec<Point>>,
     pub footprints: Vec<KicadFootprintRef>,
     pub zones: Vec<KicadZoneRef>,
     pub net_classes: Vec<KicadNetClassRef>,
@@ -95,6 +110,17 @@ pub struct KicadSchImport {
     pub losses: Vec<String>,
 }
 
+/// Non-copper layers the board file uses, with their numbers in format 20240108.
+const TECH_LAYERS: [(u8, &str); 7] = [
+    (34, "B.Paste"),
+    (35, "F.Paste"),
+    (36, "B.SilkS"),
+    (37, "F.SilkS"),
+    (38, "B.Mask"),
+    (39, "F.Mask"),
+    (44, "Edge.Cuts"),
+];
+
 fn kicad_layer(layer: CopperLayer) -> String {
     match layer {
         CopperLayer::Top => "F.Cu".into(),
@@ -121,6 +147,7 @@ fn mm_to_nm(s: &str) -> Option<Nm> {
         .map(|v| (v * 1_000_000.0).round() as Nm)
 }
 
+/// The EAK point (Y up) of an `(at x y)`, `(xy x y)`, `(start x y)` ... node (Y down).
 fn parse_xy_node(n: &Node) -> Option<Point> {
     let items = n.as_list()?;
     if items.len() < 3 {
@@ -128,7 +155,46 @@ fn parse_xy_node(n: &Node) -> Option<Point> {
     }
     let x = mm_to_nm(items[1].text()?)?;
     let y = mm_to_nm(items[2].text()?)?;
-    Some(Point::new(x, y))
+    Some(Point::new(x, -y))
+}
+
+/// Layer number of a copper layer in the board file (format 20240108).
+fn layer_number(layer: CopperLayer) -> u8 {
+    match layer {
+        CopperLayer::Top => 0,
+        CopperLayer::Inner(n) => n,
+        CopperLayer::Bottom => 31,
+    }
+}
+
+/// Type word and layer pair of a via, upper layer first. The format has one word for blind and
+/// buried vias; the layer pair tells them apart.
+fn via_span(v: &Via) -> (&'static str, CopperLayer, CopperLayer) {
+    if v.kind() == ViaKind::Through {
+        return ("", CopperLayer::Top, CopperLayer::Bottom);
+    }
+    let (a, b) = (v.from, v.to);
+    if layer_number(a) <= layer_number(b) {
+        (" blind", a, b)
+    } else {
+        (" blind", b, a)
+    }
+}
+
+/// Zone priority for the file, where the higher number keeps its copper: how many zones of the
+/// same layer `z` outranks under EAK's fill rule (ADR-0070).
+fn zone_priority(pcb: &Pcb, z: &Zone) -> usize {
+    pcb.zones
+        .values()
+        .filter(|o| o.layer == z.layer && zone_outranks(z, o))
+        .count()
+}
+
+/// Record how many of `count` objects are left out of the file.
+pub(crate) fn lose(losses: &mut Vec<String>, count: usize, what: &str) {
+    if count > 0 {
+        losses.push(format!("{count} {what} not written"));
+    }
 }
 
 /// Export `project` to a `.kicad_pcb` S-expression string, preserving board outlines,
@@ -140,10 +206,13 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
 
     // Layers
     writeln!(out, "  (layers").unwrap();
-    for (idx, l) in project.pcb.board.stackup.layers.iter().enumerate() {
-        writeln!(out, "    ({idx} {} signal)", quote(&kicad_layer(l.layer))).unwrap();
+    for l in &project.pcb.board.stackup.layers {
+        let (number, name) = (layer_number(l.layer), quote(&kicad_layer(l.layer)));
+        writeln!(out, "    ({number} {name} signal)").unwrap();
     }
-    writeln!(out, "    (44 \"Edge.Cuts\" user)").unwrap();
+    for (number, name) in TECH_LAYERS {
+        writeln!(out, "    ({number} \"{name}\" user)").unwrap();
+    }
     writeln!(out, "  )").unwrap();
 
     // Nets
@@ -200,40 +269,35 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             let b = outline[(i + 1) % outline.len()];
             writeln!(
                 out,
-                "  (gr_line (start {} {}) (end {} {}) (layer \"Edge.Cuts\") (width 0.1))",
-                mm_text(a.x),
-                mm_text(a.y),
-                mm_text(b.x),
-                mm_text(b.y)
+                "  (gr_line (start {}) (end {}) (layer \"Edge.Cuts\") (width 0.1))",
+                xy_down(a),
+                xy_down(b)
             )
             .unwrap();
         }
     }
+    for c in project.pcb.cutouts.values() {
+        write!(out, "  (gr_poly (pts").unwrap();
+        for pt in &c.outline {
+            write!(out, " (xy {})", xy_down(*pt)).unwrap();
+        }
+        writeln!(out, ") (layer \"Edge.Cuts\") (width 0.1) (fill none))").unwrap();
+    }
 
-    // Footprints
+    // Footprints. The file stores a pad's offset in the footprint's own unrotated frame, already
+    // mirrored for the bottom side, and a pad's angle as the angle on the board.
     for fp in project.pcb.footprints.values() {
-        let layer = match fp.side {
-            Side::Top => "F.Cu",
-            Side::Bottom => "B.Cu",
+        let (side, mirror) = match fp.side {
+            Side::Top => ("F", ""),
+            Side::Bottom => ("B", " (justify mirror)"),
         };
-        let rot = match fp.rotation {
-            Rotation::R0 => 0,
-            Rotation::R90 => 90,
-            Rotation::R180 => 180,
-            Rotation::R270 => 270,
-        };
+        let rot = fp.rotation.degrees();
         writeln!(out, "  (footprint {}", quote(&fp.component_id)).unwrap();
-        writeln!(out, "    (layer {layer})").unwrap();
+        writeln!(out, "    (layer \"{side}.Cu\")").unwrap();
+        writeln!(out, "    (at {} {rot})", xy_down(fp.position)).unwrap();
         writeln!(
             out,
-            "    (at {} {} {rot})",
-            mm_text(fp.position.x),
-            mm_text(fp.position.y)
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "    (property \"Reference\" {} (at 0 0 0) (layer \"F.SilkS\"))",
+            "    (property \"Reference\" {} (at 0 0 0) (layer \"{side}.SilkS\") (effects (font (size 1 1) (thickness 0.15)){mirror}))",
             quote(&fp.refdes)
         )
         .unwrap();
@@ -244,17 +308,41 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                     .get(&pad.number)
                     .and_then(|n| net_ids.get(n).map(|id| format!(" (net {id} {})", quote(n))))
                     .unwrap_or_default();
+                let (kind, layers) = match (pad.kind, pad.plated) {
+                    (PadKind::Smd, _) => (
+                        "smd",
+                        format!("\"{side}.Cu\" \"{side}.Paste\" \"{side}.Mask\""),
+                    ),
+                    (PadKind::Tht, true) => ("thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
+                    (PadKind::Tht, false) => ("np_thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
+                };
+                let drill = drill_text(pad);
+                if pad.mask_expansion.is_some() || pad.paste_expansion.is_some() {
+                    losses.push(format!(
+                        "{}: pad {} mask/paste expansion is not written",
+                        fp.refdes, pad.number
+                    ));
+                }
+                let mut at = pad.position;
+                if fp.side == Side::Bottom {
+                    at.x = -at.x;
+                }
                 writeln!(
                     out,
-                    "    (pad {} smd rect (at {} {}) (size {} {}) (layers \"{layer}\"){net_clause})",
+                    "    (pad {} {kind} {} (at {} {rot}) (size {} {}){drill} (layers {layers}){net_clause})",
                     quote(&pad.number),
-                    mm_text(pad.position.x),
-                    mm_text(pad.position.y),
+                    pad_shape_text(pad.shape),
+                    xy_down(at),
                     mm_text(pad.size_x),
                     mm_text(pad.size_y)
                 )
                 .unwrap();
             }
+        } else {
+            losses.push(format!(
+                "{}: component {} is not in the project library; written without pads",
+                fp.refdes, fp.component_id
+            ));
         }
         writeln!(out, "  )").unwrap();
     }
@@ -262,13 +350,18 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
     // Tracks
     for t in project.pcb.tracks.values() {
         let net_id = net_ids.get(&t.net).copied().unwrap_or(0);
+        let (head, mid) = match t.arc_deg {
+            Some(sweep) => {
+                let mid = xy_down(arc_mid(t.a, t.b, sweep));
+                ("arc", format!(" (mid {mid})"))
+            }
+            None => ("segment", String::new()),
+        };
         writeln!(
             out,
-            "  (segment (start {} {}) (end {} {}) (width {}) (layer {}) (net {net_id}))",
-            mm_text(t.a.x),
-            mm_text(t.a.y),
-            mm_text(t.b.x),
-            mm_text(t.b.y),
+            "  ({head} (start {}){mid} (end {}) (width {}) (layer {}) (net {net_id}))",
+            xy_down(t.a),
+            xy_down(t.b),
             mm_text(t.width),
             quote(&kicad_layer(t.layer))
         )
@@ -278,13 +371,15 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
     // Vias
     for v in project.pcb.vias.values() {
         let net_id = net_ids.get(&v.net).copied().unwrap_or(0);
+        let (kind, from, to) = via_span(v);
         writeln!(
             out,
-            "  (via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\") (net {net_id}))",
-            mm_text(v.position.x),
-            mm_text(v.position.y),
+            "  (via{kind} (at {}) (size {}) (drill {}) (layers {} {}) (net {net_id}))",
+            xy_down(v.position),
             mm_text(v.diameter),
-            mm_text(v.drill)
+            mm_text(v.drill),
+            quote(&kicad_layer(from)),
+            quote(&kicad_layer(to))
         )
         .unwrap();
     }
@@ -299,6 +394,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             quote(&kicad_layer(z.layer))
         )
         .unwrap();
+        writeln!(out, "    (priority {})", zone_priority(&project.pcb, z)).unwrap();
         writeln!(
             out,
             "    (connect_pads (clearance {}))",
@@ -307,11 +403,19 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         .unwrap();
         write!(out, "    (polygon (pts").unwrap();
         for pt in &z.outline {
-            write!(out, " (xy {} {})", mm_text(pt.x), mm_text(pt.y)).unwrap();
+            write!(out, " (xy {})", xy_down(*pt)).unwrap();
         }
         writeln!(out, "))").unwrap();
         writeln!(out, "  )").unwrap();
     }
+    if !project.pcb.zones.is_empty() {
+        losses.push("zone fills are not written; refill the zones after opening".into());
+    }
+    let pcb = &project.pcb;
+    lose(&mut losses, pcb.footprints.len(), "footprint outlines");
+    lose(&mut losses, pcb.regions.len(), "rule regions");
+    lose(&mut losses, pcb.texts.len(), "board texts");
+    lose(&mut losses, pcb.dimensions.len(), "dimensions");
 
     writeln!(out, ")").unwrap();
     Export { text: out, losses }
@@ -385,15 +489,27 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             .and_then(Node::text)
             .unwrap_or("");
         if layer == "Edge.Cuts" {
-            if let Some(start) = gl.child("start").and_then(Node::as_list) {
-                if let (Some(x), Some(y)) = (
-                    start.get(1).and_then(Node::text).and_then(mm_to_nm),
-                    start.get(2).and_then(Node::text).and_then(mm_to_nm),
-                ) {
-                    out.outline.push(Point::new(x, y));
-                }
+            if let Some(start) = gl.child("start").and_then(parse_xy_node) {
+                out.outline.push(start);
             }
         }
+    }
+    for poly in root.children("gr_poly") {
+        let layer = poly
+            .child("layer")
+            .and_then(Node::as_list)
+            .and_then(|v| v.get(1))
+            .and_then(Node::text);
+        if layer == Some("Edge.Cuts") {
+            if let Some(pts) = poly.child("pts") {
+                let points = pts.children("xy").filter_map(parse_xy_node);
+                out.cutouts.push(points.collect());
+            }
+        }
+    }
+    if out.outline.is_empty() && !out.cutouts.is_empty() {
+        out.losses
+            .push("board edge polygons read as cut-outs; no outline lines found".into());
     }
 
     // Footprints
@@ -411,32 +527,23 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             Some("B.Cu") => Side::Bottom,
             _ => Side::Top,
         };
-        let (pos, rot) = if let Some(at) = fp.child("at").and_then(Node::as_list) {
-            let x = at
-                .get(1)
-                .and_then(Node::text)
-                .and_then(mm_to_nm)
-                .unwrap_or(0);
-            let y = at
-                .get(2)
-                .and_then(Node::text)
-                .and_then(mm_to_nm)
-                .unwrap_or(0);
+        let pos = fp.child("at").and_then(parse_xy_node);
+        let pos = pos.unwrap_or(Point::new(0, 0));
+        let rot = if let Some(at) = fp.child("at").and_then(Node::as_list) {
             let deg = at
                 .get(3)
                 .and_then(Node::text)
                 .and_then(|s| s.parse::<f64>().ok())
                 .unwrap_or(0.0)
                 .round() as i32;
-            let r = match deg.rem_euclid(360) {
+            match deg.rem_euclid(360) {
                 90 => Rotation::R90,
                 180 => Rotation::R180,
                 270 => Rotation::R270,
                 _ => Rotation::R0,
-            };
-            (Point::new(x, y), r)
+            }
         } else {
-            (Point::new(0, 0), Rotation::R0)
+            Rotation::R0
         };
         let mut refdes = String::new();
         for prop in fp.children("property") {
@@ -469,7 +576,7 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
     }
 
     // Tracks
-    for seg in root.children("segment") {
+    for seg in root.children("segment").chain(root.children("arc")) {
         let Some(a) = seg.child("start").and_then(parse_xy_node) else {
             continue;
         };
@@ -506,6 +613,7 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             width,
             a,
             b,
+            mid: seg.child("mid").and_then(parse_xy_node),
             net,
         });
     }
@@ -537,10 +645,17 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
         let net = net_by_id.get(&net_id).cloned().unwrap_or_default();
+        let layers = via.child("layers").and_then(Node::as_list);
+        let layer = |i: usize| {
+            let name = layers.and_then(|v| v.get(i)).and_then(Node::text);
+            name.and_then(parse_kicad_layer)
+        };
         out.vias.push(KicadViaRef {
             position: pos,
             diameter,
             drill,
+            from: layer(1).unwrap_or(CopperLayer::Top),
+            to: layer(2).unwrap_or(CopperLayer::Bottom),
             net,
         });
     }
@@ -572,6 +687,13 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             .and_then(Node::text)
             .and_then(mm_to_nm)
             .unwrap_or(200_000);
+        let priority = z
+            .child("priority")
+            .and_then(Node::as_list)
+            .and_then(|v| v.get(1))
+            .and_then(Node::text)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
         let mut pts = Vec::new();
         if let Some(pts_node) = z.child("polygon").and_then(|p| p.child("pts")) {
             for xy in pts_node.children("xy") {
@@ -584,72 +706,12 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
             net,
             layer,
             clearance,
+            priority,
             outline: pts,
         });
     }
 
     Ok(out)
-}
-
-/// Export `project.schematic` to a `.kicad_sch` S-expression string.
-pub fn export_kicad_sch(project: &Project) -> Export {
-    let mut out = String::with_capacity(2048);
-    let losses = Vec::new();
-    writeln!(out, "(kicad_sch (version 20231120) (generator {GENERATOR})").unwrap();
-
-    for sym in project.schematic.symbols.values() {
-        writeln!(
-            out,
-            "  (symbol (lib_id {}) (at {} {} 0)",
-            quote(&sym.component_id),
-            mm_text(sym.position.x),
-            mm_text(sym.position.y)
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "    (property \"Reference\" {} (at 0 0 0))",
-            quote(&sym.refdes)
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "    (property \"Value\" {} (at 0 2 0))",
-            quote(&sym.value)
-        )
-        .unwrap();
-        writeln!(out, "  )").unwrap();
-    }
-
-    for w in project.schematic.wires.values() {
-        writeln!(
-            out,
-            "  (wire (pts (xy {} {}) (xy {} {})))",
-            mm_text(w.a.x),
-            mm_text(w.a.y),
-            mm_text(w.b.x),
-            mm_text(w.b.y)
-        )
-        .unwrap();
-    }
-    for l in project.schematic.labels.values() {
-        let head = if l.scope == NetScope::Global || l.kind == LabelKind::Power {
-            "global_label"
-        } else {
-            "label"
-        };
-        writeln!(
-            out,
-            "  ({head} {} (at {} {} 0))",
-            quote(&l.name),
-            mm_text(l.position.x),
-            mm_text(l.position.y)
-        )
-        .unwrap();
-    }
-
-    writeln!(out, ")").unwrap();
-    Export { text: out, losses }
 }
 
 /// Import a `.kicad_sch` S-expression file into structured EAK schematic records.
@@ -660,6 +722,11 @@ pub fn import_kicad_sch(src: &str) -> Result<KicadSchImport, ParseError> {
         out.losses
             .push("root expression is not (kicad_sch ...)".into());
         return Ok(out);
+    }
+    let sheets = root.children("sheet").count();
+    if sheets > 0 {
+        out.losses
+            .push(format!("{sheets} sheets are in files of their own"));
     }
 
     for sym in root.children("symbol") {
@@ -733,7 +800,9 @@ pub fn import_kicad_sch(src: &str) -> Result<KicadSchImport, ParseError> {
 mod tests {
     use super::*;
     use eak_core::builtin;
-    use eak_core::{FootprintInstance, NetClass, Sheet, SymbolInstance, Wire, Zone};
+    use eak_core::{
+        FootprintInstance, LabelKind, NetClass, NetScope, Sheet, SymbolInstance, Wire, Zone,
+    };
 
     #[test]
     fn kicad_pcb_bidirectional_sync_preserves_outlines_zones_netclasses_and_footprints() {
@@ -806,6 +875,7 @@ mod tests {
     #[test]
     fn kicad_sch_bidirectional_sync_preserves_symbols_wires_and_labels() {
         let mut p = Project::new("kicad-sch-sync");
+        p.schematic.sheets.clear();
         p.schematic.sheets.insert(
             "sheet1".into(),
             Sheet {
@@ -853,8 +923,10 @@ mod tests {
             },
         );
 
-        let exported = export_kicad_sch(&p);
-        let imported = import_kicad_sch(&exported.text).expect("import_kicad_sch");
+        let exported = crate::kicad_schematic::export_kicad_sch(&p, "sync");
+        assert_eq!(exported.len(), 1);
+        let text = &exported[0].text;
+        let imported = import_kicad_sch(text).expect("import_kicad_sch");
         assert_eq!(imported.symbols.len(), 1);
         assert_eq!(imported.symbols[0].refdes, "J1");
         assert_eq!(imported.symbols[0].value, "Header_2");

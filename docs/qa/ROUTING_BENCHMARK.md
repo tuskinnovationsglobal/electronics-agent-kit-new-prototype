@@ -1,0 +1,179 @@
+# Routing and placement benchmark
+
+`crates/eak-bench` holds twelve authored boards and a runner that places, routes and scores them.
+Every change to the placer, the router or the checks they rely on is compared against the
+committed baseline, `crates/eak-bench/baseline.json`.
+
+The score comes from EAK's own DRC and copper connectivity, run on the committed board. The
+router's report is recorded only to be compared with them. A good score is not a statement that a
+board is correct or fit to make.
+
+## Running it
+
+CI runs it (`.github/workflows/benchmark.yml`) on pull requests that touch the router, placer,
+copper, DRC or benchmark sources, and on demand from the Actions tab. The table is in the job
+summary; `results.json`, `results.md` and per-case logs are in the `benchmark-results` artifact,
+and the routed boards in `benchmark-boards`.
+
+```bash
+cargo run -p eak-bench --release -- list
+cargo run -p eak-bench --release -- run --baseline crates/eak-bench/baseline.json
+cargo run -p eak-bench --release -- run --board usbc_sensor_2l --mode given --export
+```
+
+`run` uses the tuning set unless `--set held-out` or `--set all` is given. Results go to
+`target/eak-bench` (`--out` changes that).
+
+Each board runs twice: with the placement in its script (`given`), and after `AutoPlace` from that
+placement (`autoplace`). Each case is its own process with its own time budget, so a hang or a
+panic costs one case. Object ids are fixed, so the same code gives the same copper on every run;
+only the times vary.
+
+## What fails the job
+
+| Fails | Does not fail |
+|---|---|
+| A crash or panic | Low completion, long tracks, DRC errors the placement caused |
+| A board script the engine refuses | `TIMEOUT` (the case used up its budget) |
+| A new kind of inconsistency (below) | An inconsistency of a kind the baseline records for that case |
+
+An inconsistency is a disagreement between parts of EAK that should agree:
+
+- `CLAIM`: the router reports fewer open connections than the copper has.
+- `DRC-002`, `-003`, `-005`, `-018`, `-019`, `-021`, `-022`, `-033`: routing added errors of a rule the
+  router checks exactly before it accepts a segment.
+- `DRC-004`: the DRC and the connectivity analysis count different open nets.
+- `REPEAT`: the DRC gives other findings after the board is saved and reloaded.
+
+## Metrics
+
+| Column or field | Meaning |
+|---|---|
+| Connections | Pad-to-pad connections open before routing, after planes are filled |
+| Routed % | Share of those the copper connects afterwards |
+| DRC errors | Errors after routing without DRC-004 (open nets), which Routed % already shows. `drc_errors` in the JSON includes it, `drc_errors_before_routing` lists what the placed board already had |
+| Vias | All vias; the JSON splits them into through, blind and buried |
+| Length ratio | Track length over reference length, for completely routed nets without a pour (a pour joins pads without track) |
+| Worst detour | Highest ratio among those nets, for references of 2 mm or more |
+| Pairs coupled | Share of declared pairs' track length with the other member beside it, within 1.5 times the declared gap. The JSON also has the skew |
+| Route s | Time inside `AutoRoute`. Runner speed varies, so read it as an order of magnitude |
+| `groups` | Longest minus shortest net of a matched group |
+| `layer_mm` | Track length per copper layer |
+| `grid` | Search grid: columns x rows x routing layers at the pitch the router chose |
+| `fingerprint` | Hash of the routed layout; equal means identical copper |
+
+The reference length of a net is the straight-line spanning tree between its pads. No route of a
+two-pad net can be shorter. A net with more pads can be up to 13 % shorter if it branches between
+pads, so a ratio slightly below 1 is possible there. `half_perimeter_mm` is a second, common
+estimate.
+
+Compare length and vias only at similar completion: a router that gives up on the hard
+connections looks shorter than one that finishes them.
+
+## Boards
+
+| Board | Set | Layers | What it tests |
+|---|---|---|---|
+| `mixed_tht_2l` | tuning | 2 | Through-hole and SMD together, 0.5 to 1 A nets |
+| `usbc_sensor_2l` | tuning | 2 | Escape from 0.5 mm USB-C, QFN and LGA pads |
+| `keepout_cutout_2l` | tuning | 2 | Antenna keep-out, milled slot, mounting holes, no-via area |
+| `bus_2l` | tuning | 2 | 32 permuted signals between two headers |
+| `qfp_planes_4l` | tuning | 4 | 0.5 mm LQFP-64 and QFN-32 over GND and 3V3 planes |
+| `usb_mem_pairs_4l` | tuning | 4 | Four declared pairs and a nine-net matched group |
+| `bga256_6l` | tuning | 6 | 0.8 mm BGA fan-out |
+| `dual_bga_16l` | tuning | 16 | 1.0 mm and 0.8 mm BGAs, six planes, blind and buried spans, pairs |
+| `usbc_charger_2l` | held-out | 2 | |
+| `bus_slots_4l` | held-out | 4 | |
+| `qfn_pairs_4l` | held-out | 4 | |
+| `bga196_8l` | held-out | 8 | |
+
+Small boards are command scripts in `crates/eak-bench/fixtures/<set>/*.json`, in the format of
+`crates/eak-validation/tests/fixtures`. Large and regular boards are generated from fixed seeds in
+`crates/eak-bench/src/boards/`. All land patterns, netlists and placements were written for this
+benchmark; nothing is copied from a third-party design.
+
+## Held-out policy
+
+A third of the boards shows whether an improvement generalises, which works only while nobody
+tunes against them.
+
+- Develop against the tuning set. The runner uses it by default.
+- For held-out boards, read the score table and nothing else. Do not open their fixtures, their
+  generator (`held_out.rs`), their exported boards or their logs while changing the placer or
+  router. The runner leaves the router's failure reasons and net names out of their results.
+- A change that raises tuning scores and lowers held-out scores is overfitted. Say so in the pull
+  request.
+- If a held-out board had to be opened to fix a crash, move it to the tuning set and write a new
+  held-out board in the same pull request.
+
+## Independent referee
+
+The `kicad-cross-check` job runs KiCad's own DRC on every exported board and adds a table to the
+job summary. It never fails the pull request, because the `.kicad_pcb` file does not carry
+everything EAK routed by, and KiCad reports the difference as violations:
+
+| KiCad reports | Cause |
+|---|---|
+| `via_diameter`, `drill_out_of_range` | The board's rules are not in the file, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
+| `copper_edge_clearance`, `clearance`, `hole_clearance` at or above EAK's own rule | The same (defaults 0.5 mm to the edge, 0.2 mm between copper, 0.25 mm to a hole) |
+| More unconnected items than EAK counts | Zones are written unfilled |
+
+Treat anything else, `shorting_items` first of all, as a lead: look at the measured distance in the
+`benchmark-kicad-drc` artifact before blaming the router or the exporter.
+
+Each board in `benchmark-boards` also has Gerber, Excellon, IPC-D-356 and Specctra files. The
+Gerber, drill and IPC-D-356 files describe the routed board in full; the Specctra file has the
+placement and netlist only. `losses.txt` holds what the exporters themselves report.
+
+## Updating the baseline
+
+Change the baseline only in a pull request that changes scores on purpose, and only from CI:
+
+```bash
+gh run download <run-id> --name benchmark-results --dir bench-results
+cp bench-results/results.json crates/eak-bench/baseline.json
+```
+
+Update the table below from `results.md` in the same commit.
+
+## Baseline
+
+Measured in CI on 25 December 2026, with the rule-based `AutoPlace` (ADR-0081) and the negotiated
+router (ADR-0080).
+
+### Tuning boards
+
+| Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `usbc_sensor_2l` | 2 | 2 | given | 92 | 98.9 | 0 | 38 | 1.06 | 1.2 SWDIO | – | 8.1 | ok |
+| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 96.7 | 0 | 31 | 1.06 | 2.0 NRST | – | 3.0 | ok |
+| `mixed_tht_2l` | 1 | 2 | given | 79 | 100.0 | 0 | 42 | 1.01 | 1.1 LED_A | – | 2.7 | ok |
+| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 100.0 | 0 | 24 | 1.02 | 1.6 SCK | – | 1.8 | ok |
+| `keepout_cutout_2l` | 2 | 2 | given | 67 | 97.0 | 0 | 39 | 1.13 | 1.4 IO3 | – | 2.2 | ok |
+| `keepout_cutout_2l` | 2 | 2 | autoplace | 67 | 88.1 | 0 | 24 | 1.06 | 1.2 SDA | – | 1.1 | ok |
+| `bus_2l` | 2 | 2 | given | 66 | 100.0 | 0 | 35 | 1.02 | 1.1 +5V | – | 4.2 | ok |
+| `bus_2l` | 2 | 2 | autoplace | 66 | 100.0 | 0 | 33 | 1.02 | 1.2 BUS0 | – | 1.8 | ok |
+| `qfp_planes_4l` | 3 | 4 | given | 88 | 98.9 | 0 | 84 | 1.11 | 1.4 PB3 | – | 1.4 | ok |
+| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 98.9 | 0 | 73 | 1.23 | 3.5 REFCLK | – | 0.5 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 100.0 | 1 | 48 | 1.06 | 1.1 USB_P | 74 % | 0.8 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 100.0 | 0 | 73 | 1.32 | 2.9 A1 | 70 % | 0.3 | ok |
+| `bga256_6l` | 4 | 6 | given | 196 | 100.0 | 0 | 144 | 1.02 | 1.1 LED2 | – | 3.6 | ok |
+| `bga256_6l` | 4 | 6 | autoplace | 196 | 97.4 | 0 | 205 | 1.26 | 3.7 M3 | – | 45.0 | ok |
+| `dual_bga_16l` | 5 | 16 | given | 320 | 100.0 | 3 | 319 | 1.01 | 1.1 L39 | 0 % | 25.4 | ok |
+| `dual_bga_16l` | 5 | 16 | autoplace | 320 | 100.0 | 3 | 348 | 1.04 | 2.2 L38 | 0 % | 24.6 | ok |
+
+### Held-out boards
+
+| Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `usbc_charger_2l` | 2 | 2 | given | 62 | 100.0 | 0 | 31 | 1.05 | 1.3 withheld | – | 3.2 | ok |
+| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 98.4 | 0 | 22 | 1.06 | 1.6 withheld | – | 1.7 | ok |
+| `bus_slots_4l` | 3 | 4 | given | 80 | 100.0 | 0 | 193 | 1.06 | 1.4 withheld | – | 28.0 | ok |
+| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 98.8 | 0 | 123 | 1.28 | 6.3 withheld | – | 16.0 | ok |
+| `qfn_pairs_4l` | 4 | 4 | given | 72 | 98.6 | 1 | 40 | 1.04 | 1.1 withheld | 93 % | 1.1 | ok |
+| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 100.0 | 1 | 46 | 1.22 | 1.4 withheld | 60 % | 0.7 | ok |
+| `bga196_8l` | 5 | 8 | given | 168 | 100.0 | 0 | 134 | 1.04 | 1.2 withheld | – | 8.1 | ok |
+| `bga196_8l` | 5 | 8 | autoplace | 168 | 98.2 | 0 | 185 | 1.15 | 1.7 withheld | – | 10.9 | ok |
+
+All DRC errors in the table are DRC-024: declared pairs whose members were not routed together at
+the declared gap.

@@ -268,6 +268,9 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .footprint.selected .courtyard { stroke: var(--accent); stroke-width: 0.25; fill: var(--accent-soft); }
 .footprint text { font-size: 0.9px; }
 .pad rect { fill: var(--c-pad); }
+.pad.npth rect { fill: transparent; }
+.pad rect.drill { fill: var(--bg-canvas); }
+.pad.npth .drill { stroke: var(--c-edge); stroke-width: 0.05; }
 .footprint.bottom .pad.smd rect { fill: var(--c-pad-bottom); }
 .drill { fill: var(--bg-canvas); }
 .via circle { fill: var(--c-via); }
@@ -468,6 +471,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .view-slot { display: contents; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-1); margin: var(--s-1) 0; }
 .modal.rules { max-height: 88vh; overflow: auto; }
+.modal.layer-stack { width: min(960px, 100%); }
 /* D3 output dialogs: the BOM column picker wraps in columns; tables scroll inside the dialog. */
 .output-dialog { width: min(920px, 100%); }
 .output-dialog fieldset { border: 1px solid var(--line); border-radius: var(--r-1); display: grid; gap: var(--s-half); min-width: 0; }

@@ -340,6 +340,29 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
     assert_eq!(v["error"]["code"], "not_found", "{v}");
     assert_eq!(v["error"]["details"]["sheets"][0]["number"], 1);
 
+    // The KiCad copy of the same revision: two files and what they leave out.
+    let (code, v) = eak(&dir, &["export-kicad"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(rev(&v), rev(&r));
+    let files = v["result"]["files"].as_array().unwrap();
+    for (f, head) in files.iter().zip(["(kicad_pcb ", "(kicad_sch "]) {
+        let path = Path::new(f["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("output")), "{f}");
+        assert!(std::fs::read_to_string(path).unwrap().starts_with(head));
+    }
+    assert_eq!(files.len(), 2, "{v}");
+    assert!(!files[1]["losses"].as_array().unwrap().is_empty(), "{v}");
+    let r = exec(&dir, rev(&r), json!({"type": "AddSheet", "name": "Power"}));
+    let (_, v) = eak(&dir, &["export-kicad"]);
+    assert_eq!(rev(&v), rev(&r));
+    let kinds: Vec<&str> = v["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["board", "schematic", "sheet", "sheet"], "{v}");
+
     // The off-sheet part is an error: exit code 3, not neat, stored as evidence.
     let (code, v) = eak(&dir, &["readability"]);
     assert_eq!(code, 3, "{v}");

@@ -5,9 +5,9 @@
 //! against the exact copper geometry and the net-class rules:
 //!
 //! 1. the track width comes from the net class (or an explicit override); the clearance to each
-//!    piece of other-net copper is the DRC-002 rule for that pair of nets (`clearance::required`:
-//!    the board minimum, both net classes and, when both nets declare a voltage, the IPC-2221B
-//!    spacing for their difference);
+//!    piece of other-net copper is the DRC-002 rule for that pair of nets (`clearance::between`:
+//!    the board minimum, both net classes, the net-pair rule, the clearance-matrix cell and, when
+//!    both nets declare a voltage, the IPC-2221B spacing for their difference);
 //! 2. the direct 45-degree (or 90-degree) two-segment paths are tried first;
 //! 3. if both are blocked, a local A* walkaround on a fine grid finds a path around the
 //!    obstacles (conflict mode `walkaround`, the default; `block` skips this step). A grid
@@ -23,21 +23,25 @@
 //! In conflict mode `push`, before the walkaround, other-net tracks that block a direct path
 //! are moved aside with a 45-degree bump that keeps their ends (see `shove`); a moved track that
 //! then crowds a further track pushes it too, up to `MAX_SHOVE_LEVELS` levels. The moved tracks
-//! come back in `shoved` and are re-checked exactly against all copper and the board edge.
+//! come back in `shoved` and are re-checked exactly against every rule.
 //! The route being drawn sends its uncommitted segments, vias and moves as `pending`.
 //!
-//! The function never returns a segment or via that violates clearance to other-net copper or
-//! the board-edge clearance. Zones are not obstacles: their fill is derived and retreats from new
+//! The function never returns a segment or via that breaks a rule of `route_rules`: clearance to
+//! other-net copper, board edge (arc edges included) and cut-outs, holes and slots, hole spacing,
+//! keep-outs and region track widths. Each refusal names the object and the rule ([`RouteRule`]).
+//! Zones are not obstacles: their fill is derived and retreats from new
 //! copper (same rule as the autorouter). The result is a proposal only; the caller commits it as
 //! `AddTrack`/`AddVia` steps of one `Batch` command.
 
 use crate::clearance;
-use crate::copper::{distance, items, CopperItem, Core, ItemKind, Shape};
-use eak_core::geom::{point_in_polygon, segment_segment_distance};
+use crate::copper::{distance, CopperItem, Core, ItemKind, Shape};
+pub use crate::route_rules::RouteRule;
+use crate::route_rules::{BoardRules, Obstacles};
+use eak_core::geom::point_in_polygon;
 /// Corner style, conflict mode and via size live in the EAK-IR (the board saves the route tool's
 /// options, ADR-0044); the router re-exports them under their old paths.
 pub use eak_core::{BendMode, ConflictMode, ViaSize};
-use eak_core::{Constraints, CopperLayer, Id, Nm, Point, Project, Track, Via};
+use eak_core::{Constraints, CopperLayer, Id, Nm, ObjectClass, Point, Project, Track, Via};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -122,11 +126,17 @@ pub struct StepVia {
 /// One clearance measurement shown to the user while routing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClearanceFeedback {
-    /// "pad U1.3", "track trk_..", "via ..", or "board edge".
+    /// "pad U1.3", "track trk_..", "via ..", "hole J1.2", "cut-out ..", a region's name or
+    /// "board edge".
     pub object: String,
-    /// Copper-to-copper gap in nm (negative = overlap).
+    /// Gap in nm between the new copper (its drill for hole spacing) and the object (negative =
+    /// overlap).
     pub measured: f64,
+    /// Smallest gap the rule allows; 0 for a region, which may not be touched at all.
     pub required: Nm,
+    /// The rule that sets `required`.
+    #[serde(default)]
+    pub rule: RouteRule,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,100 +172,22 @@ pub struct RouteStepResult {
 const MAX_CELLS: i64 = 160_000;
 const MAX_EXPANSIONS: usize = 120_000;
 
-struct Rules<'a> {
-    obstacles: Vec<&'a CopperItem>,
-    outline: &'a [Point],
+struct Rules<'b> {
+    /// Everything the route's tracks must stay clear of on their layer.
+    around: Obstacles<'b>,
     half_width: f64,
     /// The route net's own clearance (net class and board minimum): the walkaround grid pitch
     /// and the figure reported in `RouteStepResult::clearance`.
     clearance: f64,
-    edge_clearance: f64,
-    /// The net being routed and the rules: the clearance to each obstacle is the DRC-002 rule
-    /// for that pair of nets (voltage-aware).
-    net: &'a str,
-    constraints: &'a Constraints,
 }
 
 impl Rules<'_> {
-    /// Clearance required between the route and obstacle `it`.
-    fn req(&self, it: &CopperItem) -> f64 {
-        clearance::required(self.constraints, self.net, &it.net, it.layer).max(self.clearance)
-    }
-
-    /// Clearance violations of a track segment of half-width `hw` (exact geometry).
-    fn violations_hw(&self, a: Point, b: Point, hw: f64) -> Vec<ClearanceFeedback> {
-        let s = Shape {
-            core: Core::Segment(a, b),
-            radius: hw,
-        };
-        let mut out = Vec::new();
-        for it in &self.obstacles {
-            let d = distance(&s, &it.shape);
-            let need = self.req(it);
-            if d < need - 1.0 {
-                out.push(ClearanceFeedback {
-                    object: it.label(),
-                    measured: d,
-                    required: need.ceil() as Nm,
-                });
-            }
-        }
-        if let Some(e) = self.edge_violation(a, b, hw) {
-            out.push(e);
-        }
-        out
-    }
-
     fn violations(&self, a: Point, b: Point) -> Vec<ClearanceFeedback> {
-        self.violations_hw(a, b, self.half_width)
-    }
-
-    fn edge_violation(&self, a: Point, b: Point, hw: f64) -> Option<ClearanceFeedback> {
-        let o = self.outline;
-        if o.len() < 3 {
-            return None;
-        }
-        let mut d = f64::INFINITY;
-        for i in 0..o.len() {
-            d = d.min(segment_segment_distance(a, b, o[i], o[(i + 1) % o.len()]));
-        }
-        let gap = d - hw;
-        let inside = point_in_polygon(a, o) && point_in_polygon(b, o);
-        if !inside || gap < self.edge_clearance - 1.0 {
-            Some(ClearanceFeedback {
-                object: "board edge".into(),
-                measured: if inside { gap } else { -gap.abs() },
-                required: self.edge_clearance as Nm,
-            })
-        } else {
-            None
-        }
+        self.around.violations(a, b)
     }
 
     fn legal(&self, a: Point, b: Point) -> bool {
-        self.violations(a, b).is_empty()
-    }
-
-    /// Smallest copper gap kept by a set of segments.
-    fn min_gap(&self, segs: &[RouteSegment]) -> Option<ClearanceFeedback> {
-        let mut best: Option<ClearanceFeedback> = None;
-        for sg in segs {
-            let s = Shape {
-                core: Core::Segment(sg.a, sg.b),
-                radius: self.half_width,
-            };
-            for it in &self.obstacles {
-                let d = distance(&s, &it.shape);
-                if best.as_ref().is_none_or(|b| d < b.measured) {
-                    best = Some(ClearanceFeedback {
-                        object: it.label(),
-                        measured: d,
-                        required: self.req(it).ceil() as Nm,
-                    });
-                }
-            }
-        }
-        best
+        self.around.clear(a, b, 0.0)
     }
 }
 
@@ -328,16 +260,15 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
         res.message = Some(format!("layer {:?} is not in the stackup", req.layer));
         return res;
     }
-    let copper = items(p);
-    let outline = &p.pcb.board.outline;
-    let edge_clearance = p.constraints.board_edge_clearance as f64;
+    let board = BoardRules::new(p);
     // Update PCB stages new footprints beside the board: every segment from there fails the
     // board-edge rule, so say why instead of returning an unexplained empty proposal.
-    if outline.len() >= 3 && !point_in_polygon(req.from, outline) {
+    if board.outline.len() >= 3 && !point_in_polygon(req.from, &board.outline) {
         res.blocking.push(ClearanceFeedback {
             object: "board edge".into(),
             measured: 0.0,
             required: p.constraints.board_edge_clearance,
+            rule: RouteRule::BoardEdge,
         });
         res.message = Some(
             "the route starts outside the board outline; move the footprints onto the board first"
@@ -355,19 +286,11 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
             res.message = Some("the via diameter must be larger than its drill".into());
             return res;
         }
-        let via_rules = Rules {
-            obstacles: copper.iter().filter(|i| i.net != req.net).collect(),
-            outline,
-            half_width: size.diameter as f64 / 2.0,
-            clearance: clearance as f64,
-            edge_clearance,
-            net: &req.net,
-            constraints: &p.constraints,
-        };
+        let via_rules = board.via(&req.net, size.drill, size.diameter);
         let v = via_rules.violations(req.from, req.from);
         if !v.is_empty() {
             res.blocking = v;
-            res.message = Some("a via here would violate clearance".into());
+            res.message = Some("a via here would break a spacing rule or enter a keep-out".into());
             return res;
         }
         res.via = Some(StepVia {
@@ -378,16 +301,9 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
     }
 
     let rules = Rules {
-        obstacles: copper
-            .iter()
-            .filter(|i| i.layer == req.layer && i.net != req.net)
-            .collect(),
-        outline,
+        around: board.track(&req.net, req.layer, width),
         half_width: width as f64 / 2.0,
         clearance: clearance as f64,
-        edge_clearance,
-        net: &req.net,
-        constraints: &p.constraints,
     };
     if req.from == req.to {
         res.reached = true;
@@ -398,7 +314,7 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
     let candidates = direct_paths(req.from, req.to, req.mode);
     for segs in &candidates {
         if segs.iter().all(|s| rules.legal(s.a, s.b)) {
-            res.min_gap = rules.min_gap(segs);
+            res.min_gap = rules.around.nearest(segs, |_| false);
             res.segments = segs.clone();
             res.end = req.to;
             res.reached = true;
@@ -416,42 +332,30 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
     // 2. Push mode: shove the blocking tracks out of a direct path.
     if req.conflict == ConflictMode::Push {
         for segs in &candidates {
-            let Some(shoved) = shove(committed, p, &copper, &rules, req, segs) else {
+            let Some(shoved) = shove(committed, p, &board, &rules, req, segs) else {
                 continue;
             };
             // The minimum gap is measured to the moved tracks at their new places.
-            let mut moved: Vec<CopperItem> = Vec::new();
-            for s in shoved.iter().filter(|s| s.layer == req.layer) {
-                for w in s.points.windows(2) {
-                    moved.push(CopperItem {
-                        kind: ItemKind::Track,
-                        object_id: s.id.clone(),
-                        sub: String::new(),
-                        layer: s.layer,
-                        net: s.net.clone(),
-                        shape: Shape {
-                            core: Core::Segment(w[0], w[1]),
-                            radius: s.width as f64 / 2.0,
-                        },
-                    });
+            let skip = |o: &CopperItem| shoved.iter().any(|s| part_of(o, &s.id));
+            let mut gap = rules.around.nearest(segs, skip);
+            for m in shoved.iter().filter(|m| m.layer == req.layer) {
+                let need = track_gap(&p.constraints, &req.net, &m.net, m.layer);
+                for w in m.points.windows(2) {
+                    let moved = seg(w[0], w[1], m.width as f64 / 2.0);
+                    for s in segs {
+                        let d = distance(&seg(s.a, s.b, rules.half_width), &moved);
+                        if gap.as_ref().is_none_or(|g| d < g.measured) {
+                            gap = Some(ClearanceFeedback {
+                                object: format!("track {}", m.id),
+                                measured: d,
+                                required: need.ceil() as Nm,
+                                rule: RouteRule::Clearance,
+                            });
+                        }
+                    }
                 }
             }
-            let mut obstacles: Vec<&CopperItem> = moved.iter().collect();
-            for &o in &rules.obstacles {
-                if !shoved.iter().any(|s| part_of(o, &s.id)) {
-                    obstacles.push(o);
-                }
-            }
-            let after = Rules {
-                obstacles,
-                outline,
-                half_width: rules.half_width,
-                clearance: rules.clearance,
-                edge_clearance,
-                net: rules.net,
-                constraints: rules.constraints,
-            };
-            res.min_gap = after.min_gap(segs);
+            res.min_gap = gap;
             res.segments = segs.clone();
             res.end = req.to;
             res.reached = true;
@@ -470,14 +374,14 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
     };
     if let Some(segs) = around {
         if !segs.is_empty() && segs.iter().all(|s| rules.legal(s.a, s.b)) {
-            res.min_gap = rules.min_gap(&segs);
+            res.min_gap = rules.around.nearest(&segs, |_| false);
             res.end = segs.last().map_or(req.from, |s| s.b);
             res.reached = res.end == req.to;
             res.segments = segs;
             res.walkaround = true;
             if !res.reached {
                 res.message = Some(
-                    "the cursor point itself is too close to other copper; stopped at the nearest legal point"
+                    "the cursor point itself is too close to copper, a hole, an edge or a keep-out; stopped at the nearest legal point"
                         .into(),
                 );
             }
@@ -497,7 +401,7 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
         }
         break;
     }
-    res.min_gap = rules.min_gap(&segs);
+    res.min_gap = rules.around.nearest(&segs, |_| false);
     res.end = segs.last().map_or(req.from, |s| s.b);
     res.segments = segs;
     res.message = Some("no legal path to the cursor; stopped before the obstacle".into());
@@ -594,6 +498,12 @@ fn seg(a: Point, b: Point, hw: f64) -> Shape {
     }
 }
 
+/// The DRC-002 clearance between a track of net `a` and one of net `b` on `layer`.
+fn track_gap(c: &Constraints, a: &str, b: &str, layer: CopperLayer) -> f64 {
+    let track = ObjectClass::Track;
+    clearance::between(c, (a, track), (b, track), layer)
+}
+
 /// The committed track a copper item shows: a track an earlier step moved shows as its
 /// segments `id#k`.
 fn original_id(o: &CopperItem) -> Id {
@@ -609,37 +519,30 @@ fn original_id(o: &CopperItem) -> Id {
 /// route makes one bump per track. A moved track that then comes closer than the clearance to
 /// another other-net track pushes that one too (against the route and every track moved at an
 /// earlier level), up to [`MAX_SHOVE_LEVELS`] levels. Returns the moved tracks as full
-/// replacement polylines, or `None` when anything else blocks (a pad, a via, a zone, the board
-/// edge or the route's own net), a track cannot be bumped (an arc, the pushing copper touches or
-/// crosses its line, the bump would reach one of its ends, or copper of its own net joins it
-/// inside the bump), more levels would be needed, or a moved track would itself break a
-/// clearance (to the route, to other copper, to another moved track or to the board edge).
-/// Every clearance is the DRC-002 rule for the pair of nets (voltage-aware). The EAK-IR has no
-/// track lock, so every track can be pushed; pads, vias and zones never move.
+/// replacement polylines, or `None` when anything else blocks (a pad, a via, a hole, the board
+/// edge, a cut-out, a keep-out or the route's own net), a track cannot be bumped (an arc, the
+/// pushing copper touches or crosses its line, the bump would reach one of its ends, or copper of
+/// its own net joins it inside the bump), more levels would be needed, or a moved track would
+/// itself break a rule at its new place. Every clearance is the DRC-002 rule for the pair of nets
+/// (voltage-aware, clearance matrix included). The EAK-IR has no track lock, so every track can be
+/// pushed; pads, vias and zones never move.
 fn shove(
     committed: &Project,
     p: &Project,
-    copper: &[CopperItem],
+    board: &BoardRules,
     rules: &Rules,
     req: &RouteStepRequest,
     segs: &[RouteSegment],
 ) -> Option<Vec<ShovedTrack>> {
     let c = &p.constraints;
-    let pair = |x: &str, y: &str, l: CopperLayer| clearance::required(c, x, y, l);
-    // Level 1: the tracks in the way of the path.
+    // Level 1: the tracks in the way of the path. Only tracks can be moved.
     let mut next: Vec<Id> = Vec::new();
     for s in segs {
-        if rules.edge_violation(s.a, s.b, rules.half_width).is_some() {
+        if rules.around.edge_violation(s.a, s.b, 0.0).is_some() {
             return None;
         }
-        let shape = seg(s.a, s.b, rules.half_width);
-        for &it in &rules.obstacles {
-            if distance(&shape, &it.shape) >= pair(&req.net, &it.net, it.layer) - 1.0 {
-                continue;
-            }
-            if it.kind != ItemKind::Track {
-                return None;
-            }
+        for (o, _) in rules.around.hits(s.a, s.b, 0.0) {
+            let it = o.copper().filter(|it| it.kind == ItemKind::Track)?;
             let id = original_id(it);
             if !next.contains(&id) {
                 next.push(id);
@@ -678,7 +581,7 @@ fn shove(
         }
         let first = out.len();
         for id in &next {
-            out.push(bump(committed, c, copper, &pushers, id)?);
+            out.push(bump(committed, c, &board.copper, &pushers, id)?);
         }
         if out.len() > MAX_SHOVED {
             return None;
@@ -694,29 +597,26 @@ fn shove(
                 });
             }
         }
-        // The tracks this level's moves crowd are pushed at the next level.
+        // Each moved track keeps every rule at its new place; the tracks it crowds are pushed at
+        // the next level (the old places of moved tracks do not count).
         next = Vec::new();
         for s in &out[first..] {
-            let hw = s.width as f64 / 2.0;
+            let around = board.track(&s.net, s.layer, s.width);
             for w in s.points.windows(2).filter(|w| w[0] != w[1]) {
-                let shape = seg(w[0], w[1], hw);
-                for o in copper {
-                    if o.layer != s.layer
-                        || o.net == s.net
-                        || out.iter().any(|m| part_of(o, &m.id))
-                        || distance(&shape, &o.shape) >= pair(&s.net, &o.net, s.layer) - 1.0
-                    {
-                        continue;
-                    }
+                if around.edge_violation(w[0], w[1], 0.0).is_some() {
+                    return None;
+                }
+                for (o, _) in around.hits(w[0], w[1], 0.0) {
                     // Only other-net tracks move, never the route's own copper, and only while
                     // levels remain.
-                    if o.kind != ItemKind::Track
-                        || o.net == req.net
-                        || level + 1 == MAX_SHOVE_LEVELS
-                    {
+                    let it = o.copper().filter(|it| it.kind == ItemKind::Track)?;
+                    if out.iter().any(|m| part_of(it, &m.id)) {
+                        continue;
+                    }
+                    if it.net == req.net || level + 1 == MAX_SHOVE_LEVELS {
                         return None;
                     }
-                    let id = original_id(o);
+                    let id = original_id(it);
                     if !next.contains(&id) {
                         next.push(id);
                     }
@@ -725,10 +625,13 @@ fn shove(
         }
     }
 
-    // Every moved track keeps every clearance at its new place.
-    // This step's own layer-switch via at the start of the path (on every layer).
-    let class_via = c.class_for(&req.net).via_diameter;
-    let via_r = req.via.map_or(class_via, |v| v.diameter) as f64 / 2.0;
+    // The moved tracks also keep their distance from this step's own copper, which is not on the
+    // board yet: its layer-switch via at the start of the path (on every layer) and its segments.
+    let class = c.class_for(&req.net);
+    let size = req.via.unwrap_or(ViaSize {
+        drill: class.via_drill,
+        diameter: class.via_diameter,
+    });
     for s in &out {
         let hw = s.width as f64 / 2.0;
         for w in s.points.windows(2) {
@@ -736,22 +639,13 @@ fn shove(
                 continue;
             }
             let shape = seg(w[0], w[1], hw);
-            if rules.edge_violation(w[0], w[1], hw).is_some() {
-                return None;
-            }
-            // Other copper, pending route copper included (the old places of moved tracks
-            // excluded).
-            for o in copper {
-                if o.layer != s.layer || o.net == s.net || out.iter().any(|m| part_of(o, &m.id)) {
-                    continue;
-                }
-                if distance(&shape, &o.shape) < pair(&s.net, &o.net, s.layer) - 1.0 {
-                    return None;
-                }
-            }
             if req.via_at_start {
-                let gap = distance(&shape, &seg(req.from, req.from, via_r));
-                if gap < pair(&s.net, &req.net, s.layer) - 1.0 {
+                let me = (s.net.as_str(), ObjectClass::Track);
+                let via = (req.net.as_str(), ObjectClass::Via);
+                let to = |d: Nm| distance(&shape, &seg(req.from, req.from, d as f64 / 2.0));
+                if to(size.diameter) < clearance::between(c, me, via, s.layer) - 1.0
+                    || to(size.drill) < clearance::copper_to_hole(c, ObjectClass::Track) - 1.0
+                {
                     return None;
                 }
             }
@@ -759,7 +653,7 @@ fn shove(
             if s.layer == req.layer {
                 for r in segs {
                     let gap = distance(&shape, &seg(r.a, r.b, rules.half_width));
-                    if gap < pair(&s.net, &req.net, s.layer) - 1.0 {
+                    if gap < track_gap(c, &s.net, &req.net, s.layer) - 1.0 {
                         return None;
                     }
                 }
@@ -772,7 +666,7 @@ fn shove(
                 let mhw = m.width as f64 / 2.0;
                 for v in m.points.windows(2) {
                     let gap = distance(&shape, &seg(v[0], v[1], mhw));
-                    if gap < pair(&s.net, &m.net, s.layer) - 1.0 {
+                    if gap < track_gap(c, &s.net, &m.net, s.layer) - 1.0 {
                         return None;
                     }
                 }
@@ -813,7 +707,7 @@ pub(crate) fn bump(
         .iter()
         .filter(|q| q.layer == t.layer && q.net != t.net)
     {
-        let gap = clearance::required(c, &q.net, &t.net, t.layer);
+        let gap = track_gap(c, &q.net, &t.net, t.layer);
         if distance(&seg(q.a, q.b, q.half_width), &body) >= gap - 1.0 {
             continue;
         }
@@ -914,8 +808,8 @@ fn walkaround(rules: &Rules, req: &RouteStepRequest) -> Option<Vec<RouteSegment>
         ((to.y - from.y) as f64 / pitch as f64).round() as i64,
     );
 
-    // A cell is free when a disc 0.75 pitch wider than the track keeps every clearance.
-    let cell_hw = rules.half_width + pitch as f64 * 0.75;
+    // A cell is free when a disc 0.75 pitch wider than the track keeps every rule.
+    let grow = pitch as f64 * 0.75;
     let mut cache: HashMap<(i64, i64), bool> = HashMap::new();
     let mut free = |c: (i64, i64)| -> bool {
         if c == (0, 0) {
@@ -923,7 +817,7 @@ fn walkaround(rules: &Rules, req: &RouteStepRequest) -> Option<Vec<RouteSegment>
         }
         *cache.entry(c).or_insert_with(|| {
             let pt = at(c.0, c.1);
-            rules.violations_hw(pt, pt, cell_hw).is_empty()
+            rules.around.clear(pt, pt, grow)
         })
     };
 
@@ -1034,6 +928,7 @@ fn walkaround(rules: &Rules, req: &RouteStepRequest) -> Option<Vec<RouteSegment>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::copper::items;
     use eak_core::{Track, Via};
 
     fn board() -> Project {

@@ -238,6 +238,13 @@ pub fn stackup() -> Value {
                 integer("dielectric thickness below this layer, µm (0 for the bottom layer)"),
             ),
             ("er", number("relative permittivity of that dielectric")),
+            (
+                "dielectric_type",
+                enumeration(
+                    &["core", "prepreg"],
+                    "how that dielectric is made; omit when not known",
+                ),
+            ),
         ],
         &["layer", "copper_oz", "dielectric_after_um", "er"],
     );
@@ -269,7 +276,7 @@ pub fn net_class() -> Value {
             (
                 "target_z0_ohm",
                 nullable(number(
-                    "single-ended target impedance in ohm (omit = none declared)",
+                    "single-ended target impedance in ohm (omit = keep the stored one, if any)",
                 )),
             ),
         ],
@@ -548,6 +555,16 @@ pub fn routing_options() -> Value {
 
 /// Schema of a `FootprintDef`.
 pub fn footprint_def() -> Value {
+    let slot = obj(
+        &[
+            ("length", nm("overall slot length, longer than drill")),
+            (
+                "axis",
+                enumeration(&["x", "y"], "long side in footprint coordinates"),
+            ),
+        ],
+        &["length", "axis"],
+    );
     let pad = obj(
         &[
             ("number", string("pad number")),
@@ -559,7 +576,15 @@ pub fn footprint_def() -> Value {
             ("position", point("pad centre relative to footprint origin")),
             ("size_x", nm("pad width")),
             ("size_y", nm("pad height")),
-            ("drill", nullable(nm("finished hole diameter for THT pads"))),
+            (
+                "drill",
+                nullable(nm("finished hole diameter for THT pads; slot width with slot")),
+            ),
+            ("slot", nullable(slot)),
+            (
+                "plated",
+                boolean("false for a bare hole (NPTH): no copper, no pin, pad size = hole size; omit for a plated hole"),
+            ),
             (
                 "mask_expansion",
                 nullable(nm(

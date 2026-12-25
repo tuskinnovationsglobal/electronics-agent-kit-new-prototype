@@ -15,7 +15,7 @@
 use eak_core::geom::{Nm, Point};
 use eak_core::graphic::{Graphic, LineStyle, Stroke};
 use eak_core::kicad_import::{FootprintImport, SymbolImport};
-use eak_core::library::{PadKind, PadShape, PinOrientation, PinType};
+use eak_core::library::{PadDef, PadKind, PadShape, PinOrientation, PinType};
 use std::fmt::Write as _;
 
 pub use eak_core::kicad_import::{import_footprint, import_symbol_lib};
@@ -68,6 +68,13 @@ pub fn quote(s: &str) -> String {
 
 fn xy(p: Point) -> String {
     format!("{} {}", mm_text(p.x), mm_text(p.y))
+}
+
+/// `x y` of an EAK point (Y up) in a file that measures Y downwards: footprints, boards and
+/// schematic sheets. Symbol libraries measure Y upwards, like EAK, and use [`xy`]. Angles need no
+/// change: both count counter-clockwise as seen on screen.
+pub(crate) fn xy_down(p: Point) -> String {
+    xy(Point::new(p.x, -p.y))
 }
 
 fn stroke_text(s: &Stroke) -> String {
@@ -309,7 +316,7 @@ pub fn export_symbol_lib(symbols: &[SymbolImport]) -> Export {
     Export { text: t, losses }
 }
 
-fn pad_shape_text(s: PadShape) -> &'static str {
+pub(crate) fn pad_shape_text(s: PadShape) -> &'static str {
     match s {
         PadShape::Rect => "rect",
         PadShape::Circle => "circle",
@@ -330,8 +337,11 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
     if let Some(descr) = &fp.description {
         let _ = writeln!(t, "  (descr {})", quote(descr));
     }
-    let all_smd = d.pads.iter().all(|p| p.kind == PadKind::Smd);
-    let attr = if all_smd { "smd" } else { "through_hole" };
+    let attr = if d.pads.is_empty() || d.is_surface_mount() {
+        "smd"
+    } else {
+        "through_hole"
+    };
     let _ = writeln!(t, "  (attr {attr})");
     let (cw, ch) = (d.courtyard_half_w, d.courtyard_half_h);
     let _ = write!(
@@ -357,10 +367,11 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
         }
         let (kind, layers) = match p.kind {
             PadKind::Smd => ("smd", "\"F.Cu\" \"F.Paste\" \"F.Mask\""),
-            PadKind::Tht => ("thru_hole", "\"*.Cu\" \"*.Mask\""),
+            PadKind::Tht if p.plated => ("thru_hole", "\"*.Cu\" \"*.Mask\""),
+            PadKind::Tht => ("np_thru_hole", "\"*.Cu\" \"*.Mask\""),
         };
         let drill = match (p.kind, p.drill) {
-            (PadKind::Tht, Some(dr)) => format!(" (drill {})", mm_text(dr)),
+            (PadKind::Tht, Some(_)) => drill_text(p),
             (PadKind::Tht, None) => {
                 losses.push(format!(
                     "{name}: through-hole pad {n} has no drill and is skipped when read back"
@@ -378,8 +389,7 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             "  (pad {} {kind} {} (at {}) (size {} {}){drill} (layers {layers}))",
             quote(n),
             pad_shape_text(p.shape),
-            // A footprint file measures Y downwards (symbol libraries, like EAK, upwards).
-            xy(Point::new(p.position.x, -p.position.y)),
+            xy_down(p.position),
             mm_text(p.size_x),
             mm_text(p.size_y)
         );
@@ -389,6 +399,15 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
     }
     t.push_str(")\n");
     Export { text: t, losses }
+}
+
+/// The ` (drill ...)` clause of a through-hole pad, empty for a pad without a hole.
+pub(crate) fn drill_text(p: &PadDef) -> String {
+    match p.hole_size() {
+        None => String::new(),
+        Some((x, y)) if x == y => format!(" (drill {})", mm_text(x)),
+        Some((x, y)) => format!(" (drill oval {} {})", mm_text(x), mm_text(y)),
+    }
 }
 
 fn arc_close(a: &Graphic, b: &Graphic) -> bool {

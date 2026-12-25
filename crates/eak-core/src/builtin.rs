@@ -40,6 +40,8 @@ fn smd(number: &str, x: f64, y: f64, w: f64, h: f64) -> PadDef {
         drill: None,
         mask_expansion: None,
         paste_expansion: None,
+        slot: None,
+        plated: true,
     }
 }
 
@@ -58,6 +60,8 @@ fn tht(number: &str, x: f64, y: f64, d: f64, drill: f64, square: bool) -> PadDef
         drill: Some(mm(drill)),
         mask_expansion: None,
         paste_expansion: None,
+        slot: None,
+        plated: true,
     }
 }
 
@@ -1634,7 +1638,7 @@ mod tests {
             assert!(problems.is_empty(), "{}: {problems:?}", c.id);
 
             // Every symbol pin (including no-connects) maps to at least one pad, and every
-            // pad is reached from some pin.
+            // pad with copper is reached from some pin.
             let mut mapped = BTreeSet::new();
             for pin in &c.symbol.pins {
                 let pads = c.pin_map.get(&pin.number);
@@ -1646,7 +1650,7 @@ mod tests {
                 );
                 mapped.extend(pads.unwrap().iter().cloned());
             }
-            for pad in &c.footprint.pads {
+            for pad in c.footprint.pads.iter().filter(|x| x.has_copper()) {
                 assert!(
                     mapped.contains(&pad.number),
                     "{}: pad {} is not mapped from any pin",

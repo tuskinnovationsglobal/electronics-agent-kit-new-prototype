@@ -162,6 +162,11 @@ pub(crate) fn mechanical(number: &str) -> bool {
     number.trim().is_empty() || number.starts_with("MP")
 }
 
+/// A pad no signal pin needs: mechanical by number, or a non-plated hole.
+pub(crate) fn mechanical_pad(p: &PadDef) -> bool {
+    mechanical(&p.number) || !p.has_copper()
+}
+
 /// Axis-aligned copper extent of a pad (min, max).
 fn extent(p: &PadDef) -> (Point, Point) {
     let (hx, hy) = (p.size_x / 2, p.size_y / 2);
@@ -188,7 +193,7 @@ fn fp001(def: &ComponentDef) -> RuleResult {
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
     for p in &def.footprint.pads {
-        if !mechanical(&p.number) && !seen.insert(p.number.as_str()) {
+        if !mechanical_pad(p) && !seen.insert(p.number.as_str()) {
             problems.push(format!("pad number {} is used twice", p.number));
         }
     }
@@ -206,7 +211,7 @@ fn fp001(def: &ComponentDef) -> RuleResult {
         }
     }
     for p in &def.footprint.pads {
-        if !mechanical(&p.number) && !mapped.contains(&p.number) {
+        if !mechanical_pad(p) && !mapped.contains(&p.number) {
             problems.push(format!("pad {} is not mapped to a pin", p.number));
         }
     }
@@ -232,7 +237,7 @@ fn fp002(fp: &FootprintDef, spec: Option<&LandPatternSpec>, tol: Nm) -> RuleResu
         }
     }
     let mut verified = true;
-    for p in fp.pads.iter().filter(|p| !mechanical(&p.number)) {
+    for p in fp.pads.iter().filter(|p| !mechanical_pad(p)) {
         let Some(s) = spec.pads.iter().find(|s| s.number == p.number) else {
             problems.push(format!("pad {} is not in the land-pattern table", p.number));
             continue;
@@ -268,7 +273,7 @@ fn fp002(fp: &FootprintDef, spec: Option<&LandPatternSpec>, tol: Nm) -> RuleResu
 
 /// Distances between neighbouring pads that share a row (same y) or, failing that, a column.
 fn row_pitches(fp: &FootprintDef, tol: Nm) -> Vec<(String, String, Nm)> {
-    let pads: Vec<&PadDef> = fp.pads.iter().filter(|p| !mechanical(&p.number)).collect();
+    let pads: Vec<&PadDef> = fp.pads.iter().filter(|p| !mechanical_pad(p)).collect();
     let mut out = Vec::new();
     for by_y in [true, false] {
         let across = |q: &PadDef| if by_y { q.position.y } else { q.position.x };
@@ -389,15 +394,20 @@ fn fp005(fp: &FootprintDef) -> RuleResult {
     }
 }
 
-/// FP-006: through-hole drill against lead size and annular ring.
+/// FP-006: plated through-hole drill (a slot's width) against lead size and annular ring.
 fn fp006(
     fp: &FootprintDef,
     spec: Option<&LandPatternSpec>,
     limits: Option<&FabLimits>,
 ) -> RuleResult {
-    let tht: Vec<&PadDef> = fp.pads.iter().filter(|p| p.kind == PadKind::Tht).collect();
+    let plated = |p: &&PadDef| p.kind == PadKind::Tht && p.plated;
+    let tht: Vec<&PadDef> = fp.pads.iter().filter(plated).collect();
     if tht.is_empty() {
-        return result("FP-006", CheckState::NotApplicable, "no through-hole pads");
+        return result(
+            "FP-006",
+            CheckState::NotApplicable,
+            "no plated through-hole pads",
+        );
     }
     let Some(l) = limits else {
         return unknown("FP-006", "no fabrication limits given");
@@ -405,11 +415,10 @@ fn fp006(
     let mut problems = Vec::new();
     let mut missing = Vec::new();
     for p in tht {
-        let Some(drill) = p.drill else {
+        let (Some(drill), Some(ring)) = (p.drill, p.annular_ring()) else {
             problems.push(format!("through-hole pad {} has no drill", p.number));
             continue;
         };
-        let ring = (p.size_x.min(p.size_y) - drill) / 2;
         if ring < l.min_annular_ring {
             problems.push(format!(
                 "pad {} annular ring {} mm is below {} mm",

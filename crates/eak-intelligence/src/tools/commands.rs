@@ -558,11 +558,13 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetLayerCount { .. } => (
             D::Pcb,
-            "Rebuild the stackup as a default multilayer board (even count 2-16; inner layers 1 and n are planes). Refused while tracks, vias or zones use a layer that would disappear.",
+            "Change the copper layer count (even, 2-16) on the matching stackup template: a reference plane next to every signal layer, cores and prepregs alternating, nominal FR-4 values that the fabricator must confirm. Layers are added and removed just above the bottom layer; layers that stay keep their name, copper and edits. Refused while tracks, vias, zones or regions use a layer that would disappear.",
             obj(
                 &[
                     ("count", integer("number of copper layers")),
                     ("board_thickness", nullable(nm("finished thickness; omit to keep the current one"))),
+                    ("force", boolean("delete the copper on the removed layers instead of refusing")),
+                    ("reset", boolean("drop every stackup edit and take the template as it is")),
                 ],
                 &["count"],
             ),
@@ -874,7 +876,13 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         UpsertNetClass { .. } => (
             D::Constraints,
             "Add or replace a net class (moves listed nets out of other classes).",
-            obj(&[("class", net_class())], &["class"]),
+            obj(
+                &[
+                    ("class", net_class()),
+                    ("clear_target_z0", boolean("remove the stored target impedance; omitting target_z0_ohm keeps it")),
+                ],
+                &["class"],
+            ),
         ),
         SetNetCurrent { .. } => (
             D::Constraints,
@@ -1267,6 +1275,8 @@ pub fn command_samples() -> Vec<Command> {
         SetLayerCount {
             count: 4,
             board_thickness: None,
+            force: false,
+            reset: false,
         },
         SyncSchematicToPcb,
         SyncSchematicToPcbSelected {
@@ -1430,6 +1440,7 @@ pub fn command_samples() -> Vec<Command> {
         },
         UpsertNetClass {
             class: Constraints::default().default_class,
+            clear_target_z0: false,
         },
         SetNetCurrent {
             net: "N".into(),

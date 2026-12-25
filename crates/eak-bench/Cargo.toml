@@ -1,0 +1,20 @@
+[package]
+name = "eak-bench"
+description = "Routing and placement benchmark: authored boards scored by EAK's own DRC and connectivity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+eak-core.workspace = true
+eak-engineering.workspace = true
+eak-library.workspace = true
+eak-manufacturing.workspace = true
+eak-runtime.workspace = true
+eak-validation.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

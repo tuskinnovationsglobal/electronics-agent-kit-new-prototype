@@ -13,7 +13,8 @@ fn request<'a>(p: &'a Project, block: &'a CircuitBlock, nets: &'a Nets) -> Block
 type Nets = BTreeMap<String, String>;
 
 fn plan_of(p: &Project, block: &CircuitBlock) -> Result<BlockPlan, BlockError> {
-    plan(p, &request(p, block, &Nets::new()))
+    plan(p, &request(p, block, &Nets::new    assert!(plan.warnings.iter().any(|w| w.contains("incomplete")));
+()))
 }
 
 fn value(plan: &BlockPlan, name: &str) -> f64 {
@@ -124,6 +125,8 @@ fn a_regulator_is_checked_against_its_ratings() {
 fn a_hot_regulator_warns() {
     let mut p = Project::new("t");
     let mut def = builtin::get("LDO_SOT-23-5").unwrap();
+    // The marker of a footprint the library could not complete (ADR-0078).
+    def.provenance.push_str(" NEEDS-SLOT");
     for (name, value, unit) in [("theta_ja", 250.0, "°C/W"), ("tj_max", 125.0, "°C")] {
         def.ratings.push(eak_core::Rating {
             name: name.into(),

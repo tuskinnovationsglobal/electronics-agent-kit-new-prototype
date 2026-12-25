@@ -156,8 +156,7 @@ fn usb_c_sink_has_separate_rd_and_protected_data() {
 fn usb_c_sink_finds_the_library_parts() {
     let mut e = engine();
     let r = add(&mut e, CircuitBlock::examples().swap_remove(0));
-    // The receptacle needs slotted holes the footprint does not have.
-    assert!(r.warnings.iter().any(|w| w.contains("incomplete")));
+    assert!(!r.warnings.iter().any(|w| w.contains("incomplete")));
     assert_topology(
         &e,
         &[

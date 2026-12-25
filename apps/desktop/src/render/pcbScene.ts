@@ -243,6 +243,8 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       padBoxes.push(pb);
       const tht = p.kind === "tht";
       const fill = !tht && fside === "bottom" ? "--c-pad-bottom" : "--c-pad";
+      // A bare hole (NPTH) has no copper: it is picked like a pad but only its hole is drawn.
+      const bare = p.plated === false;
       const op: DrawOp = { t: "rect", x: pb.minX, y: pb.minY, w, h, radius: r, fill };
       objects.push({
         key: `pad:${f.id}:${p.number}`,
@@ -253,20 +255,26 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
         selPoly: rectPoly(pb),
         pickLayers: tht ? allCopper : [fside],
         owner: f.id,
-        ops: [op],
-        sig: `${pb.minX},${pb.minY},${w},${h},${r},${fill}`,
+        ops: bare ? [] : [op],
+        sig: `${pb.minX},${pb.minY},${w},${h},${r},${fill}${bare ? ",npth" : ""}`,
       });
       if (p.drill !== null) {
         const dr = mm(p.drill) / 2;
+        const [[ax, ay], [bx, by]] = p.slot ? [toView(p.slot[0]), toView(p.slot[1])] : [[px, py], [px, py]];
+        const hb: Box = { minX: Math.min(ax, bx) - dr, minY: Math.min(ay, by) - dr, maxX: Math.max(ax, bx) + dr, maxY: Math.max(ay, by) + dr };
+        const edge = bare ? { stroke: "--c-edge", lineWidth: 0.05 } : {};
+        const hole: DrawOp = p.slot
+          ? { t: "rect", x: hb.minX, y: hb.minY, w: hb.maxX - hb.minX, h: hb.maxY - hb.minY, radius: dr, fill: "--bg-canvas", ...edge }
+          : { t: "circle", cx: px, cy: py, r: dr, fill: "--bg-canvas", ...edge };
         objects.push({
           key: `paddrill:${f.id}:${p.number}`,
           ref: null,
           layerKey: "drill",
-          bbox: { minX: px - dr, minY: py - dr, maxX: px + dr, maxY: py + dr },
+          bbox: hb,
           hit: () => false,
           owner: f.id,
-          ops: [{ t: "circle", cx: px, cy: py, r: dr, fill: "--bg-canvas" }],
-          sig: `${px},${py},${dr}`,
+          ops: [hole],
+          sig: `${px},${py},${dr}${p.slot ? `,${hb.minX},${hb.minY}` : ""}${bare ? ",npth" : ""}`,
         });
       }
       objects.push({
