@@ -693,6 +693,22 @@ pub fn run_check(s: &Session, check: Check) -> Result<CheckResult, String> {
     })
 }
 
+/// The saved ERC, DRC and DFM reports of the current revision, whoever ran them (this app, the
+/// `eak` CLI or an agent). Read-only: a check with no valid saved report is left out, never run.
+pub fn saved_checks(s: &Session) -> Result<Vec<CheckResult>, String> {
+    let (key, p) = s.shared_project()?;
+    let Some(dir) = key.dir.as_deref() else {
+        return Ok(vec![]);
+    };
+    let saved = ["ERC", "DRC", "DFM"].iter().filter_map(|check| {
+        Some(CheckResult {
+            report: current_evidence(Some(dir), check, &p)?,
+            evidence_path: Some(evidence_file(dir, check, &p).display().to_string()),
+        })
+    });
+    Ok(saved.collect())
+}
+
 /// Domain classification of the open project (DESK domain intelligence, `eak-intelligence`).
 /// Deterministic, needs no model or API key, and never evaluates DESK rules: the result lists
 /// what is not implemented and caps guidance at each class's DESK maturity label.
@@ -1253,12 +1269,16 @@ const RELEASE_REPORTS: [(&str, &str); 4] = [
     ),
 ];
 
+/// The evidence file of `check` for the revision of `p`.
+fn evidence_file(dir: &Path, check: &str, p: &Project) -> PathBuf {
+    let file = format!("{}-r{:06}.json", check.to_lowercase(), p.revision);
+    dir.join("evidence").join(file)
+}
+
 /// The saved `check` report for exactly this project, revision and input; `None` when it was
 /// never run, is unreadable, or speaks for another revision or input.
 fn current_evidence(dir: Option<&Path>, check: &str, p: &Project) -> Option<Report> {
-    let file = format!("{}-r{:06}.json", check.to_lowercase(), p.revision);
-    let path = dir?.join("evidence").join(file);
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = std::fs::read_to_string(evidence_file(dir?, check, p)).ok()?;
     let r: Report = serde_json::from_str(&text).ok()?;
     let bound = r.check == check
         && r.project_id == p.id
@@ -1410,7 +1430,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 125] = [
+pub const IPC_COMMANDS: [&str; 126] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1480,6 +1500,7 @@ pub const IPC_COMMANDS: [&str; 125] = [
     "events_since",
     "acknowledge_recovery",
     "run_check",
+    "saved_checks",
     "recent_projects",
     "model_providers",
     "model_save_provider",
@@ -1689,6 +1710,11 @@ pub mod cmd {
     #[tauri::command(rename_all = "snake_case")]
     pub async fn run_check(app: AppHandle, check: Check) -> Result<CheckResult, String> {
         blocking(app, Priority::P2, move |s| super::run_check(s, check)).await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub async fn saved_checks(app: AppHandle) -> Result<Vec<CheckResult>, String> {
+        blocking(app, Priority::P2, super::saved_checks).await
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -1969,6 +1995,7 @@ pub fn run() {
             cmd::events_since,
             cmd::acknowledge_recovery,
             cmd::run_check,
+            cmd::saved_checks,
             cmd::recent_projects,
             models::cmd::model_providers,
             models::cmd::model_save_provider,

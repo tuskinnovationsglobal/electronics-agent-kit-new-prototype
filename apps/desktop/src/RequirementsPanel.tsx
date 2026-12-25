@@ -147,6 +147,7 @@ export function RequirementsPanel({ revision, busy, onCommand, load = api.requir
   const r = view.report;
   const c = r.completeness;
   const blocked = r.operations.filter((o) => !o.ready);
+  const unconfirmed = r.operations.filter((o) => o.unconfirmed.length > 0);
 
   return (
     <section className="reqs" aria-label="Requirements">
@@ -172,7 +173,8 @@ export function RequirementsPanel({ revision, busy, onCommand, load = api.requir
 
       <details>
         <summary>
-          Operations: {r.operations.length - blocked.length} of {r.operations.length} ready (advisory)
+          Operations: {r.operations.length - blocked.length} of {r.operations.length} not blocked
+          {unconfirmed.length > 0 ? `, ${unconfirmed.length} on unconfirmed values` : ""} (advisory)
         </summary>
         <ul aria-label="Blocked operations" className="reqs-list">
           {blocked.map((o) => (
@@ -182,6 +184,15 @@ export function RequirementsPanel({ revision, busy, onCommand, load = api.requir
             </li>
           ))}
         </ul>
+        {unconfirmed.length > 0 && (
+          <ul aria-label="Operations on unconfirmed values" className="reqs-list">
+            {unconfirmed.map((o) => (
+              <li key={o.operation} data-unconfirmed={o.operation}>
+                <strong>{o.label}</strong>: {o.unconfirmed.length} value(s) to confirm <span className="muted">{o.unconfirmed.slice(0, 6).map((b) => b.path).join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {r.issues.length > 0 && (
           <ul aria-label="Record issues" className="reqs-list">
             {r.issues.map((i) => (

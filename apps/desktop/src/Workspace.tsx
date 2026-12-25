@@ -80,7 +80,7 @@ import { nextRotation } from "./editing";
 import { formatLength, GridControls, useGridConfig } from "./grid";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { effectiveKeys, useKeymap } from "./settings/keymap";
-import { acceptsSnapshot, exactChange, isStale, needsRefetch, onRevisionChange, reconcileSelection, type RevisionChange, type Shown } from "./revisionSync";
+import { acceptsSnapshot, exactChange, isStale, needsRefetch, onRevisionChange, reconcileSelection, withSavedChecks, type RevisionChange, type Shown } from "./revisionSync";
 import { currentTask, taskPhase, taskTitle, useAgentTasks } from "./agentTasks";
 import { requestFindPick, useFindReveal } from "./shell/findResults";
 import type { FindHit } from "./tools/schematic/find";
@@ -146,6 +146,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const onScreen = useRef<Shown>({ projectId: initial.project.id, revision: initial.project.revision });
   const lastChange = useRef<RevisionChange | null>(null);
   const [results, setResults] = useState<Partial<Record<Check, CheckResult>>>({});
+  // The last "evidence recorded" event: a check saves its report without moving the revision.
+  const [evidenceSeq, setEvidenceSeq] = useState(0);
   const [selected, setSelected] = useState<Id | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
@@ -299,6 +301,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     if (fresh.length === 0) return fresh;
     lastSeq.current = fresh[fresh.length - 1].seq;
     setEvents((old) => [...old, ...fresh].slice(-MAX_EVENTS));
+    const saved = fresh.filter((e) => e.kind === "evidence_recorded");
+    if (saved.length > 0) setEvidenceSeq(saved[saved.length - 1].seq);
     return fresh;
   }, []);
 
@@ -335,6 +339,19 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     };
   }, [revision]);
 
+  // The saved reports of this revision are the truth, whoever ran the check (this app, `eak` or
+  // an agent); results of this session only add to them.
+  useEffect(() => {
+    let live = true;
+    api
+      .savedChecks()
+      .then((saved) => live && Array.isArray(saved) && setResults((old) => withSavedChecks(old, saved)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [snapshot.project.id, revision, evidenceSeq]);
+
   useEffect(() => {
     let live = true;
     api
@@ -344,7 +361,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     return () => {
       live = false;
     };
-  }, [snapshot.project.id, revision, results]);
+  }, [snapshot.project.id, revision, results, evidenceSeq]);
   useEffect(() => {
     setOutputsCurrent(null);
     if (!snapshot.dir) return;
