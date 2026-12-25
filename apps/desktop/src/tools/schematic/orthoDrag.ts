@@ -242,7 +242,7 @@ const STEP: Record<LabelOrientation, Point> = { right: { x: 1, y: 0 }, left: { x
 
 /** Wire and label commands of a drag; the caller appends the moves of the parts themselves. */
 export function dragCommands(scene: DragScene): Command[] {
-  const { wires, labels, parts, selWires, selLabels, delta } = scene;
+  const { labels, parts, selLabels, delta } = scene;
   const pinTo = new Map<string, { to: Point; map: (p: Point) => Point }>();
   const stuck = new Set<string>();
   const oldPins = new Set<string>();
