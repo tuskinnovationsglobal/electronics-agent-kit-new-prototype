@@ -246,6 +246,83 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An agent draws the schematic, looks at the files and measures it (ADR-0073); neither call
+/// moves the revision.
+#[test]
+fn cli_renders_the_schematic_and_reports_its_readability() {
+    let root = temp_dir("eyes");
+    let dir = root.join("eyes.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Eyes"]);
+    assert_eq!(code, 0, "{v}");
+    let r = exec(
+        &dir,
+        0,
+        json!({"type": "PlaceSymbol", "component_id": "C_0805", "position": {"x": 101600000, "y": 101600000}}),
+    );
+    let c1 = r["result"]["created"][0].as_str().unwrap().to_string();
+    let r = exec(
+        &dir,
+        rev(&r),
+        json!({"type": "LabelPin", "symbol_id": c1, "pin": "2", "name": "GND", "kind": "power"}),
+    );
+    // Far off the A4 sheet.
+    let r = exec(
+        &dir,
+        rev(&r),
+        json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": 508000000, "y": 101600000}}),
+    );
+    let r1 = r["result"]["created"][0].as_str().unwrap().to_string();
+
+    let (code, v) = eak(&dir, &["render"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(rev(&v), rev(&r));
+    let files = v["result"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{v}");
+    for f in files {
+        let path = Path::new(f["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("output")), "{f}");
+        let head = std::fs::read(path).unwrap();
+        let magic: &[u8] = if f["format"] == "pdf" {
+            b"%PDF-"
+        } else {
+            b"<?xml"
+        };
+        assert!(head.starts_with(magic), "{f}");
+    }
+    let sheet = &v["result"]["sheets"][0];
+    assert_eq!(sheet["width"], 297000000);
+    assert_eq!(sheet["outside_page"], json!([r1]));
+    let objects = sheet["objects"].as_array().unwrap();
+    let cap = objects.iter().find(|o| o["id"] == c1.as_str()).unwrap();
+    assert!(cap["bbox"]["min"]["x"].as_i64().unwrap() < 101600000);
+
+    // One sheet by number or name; an unknown one is refused with the list of sheets.
+    let (code, v) = eak(&dir, &["render", "1"]);
+    assert_eq!(code, 0, "{v}");
+    let args = r#"{"sheet": "sheet 1", "formats": ["svg"]}"#;
+    let (_, v) = eak(&dir, &["call", "render_schematic", args]);
+    assert_eq!(v["result"]["files"].as_array().unwrap().len(), 1, "{v}");
+    let (_, v) = eak(&dir, &["render", "Power"]);
+    assert_eq!(v["error"]["code"], "not_found", "{v}");
+    assert_eq!(v["error"]["details"]["sheets"][0]["number"], 1);
+
+    // The off-sheet part is an error: exit code 3, not neat, stored as evidence.
+    let (code, v) = eak(&dir, &["readability"]);
+    assert_eq!(code, 3, "{v}");
+    let rep = &v["result"];
+    assert_eq!(rep["neat"], false);
+    assert!(rep["score"].is_number() && rep["not_implemented"].is_array());
+    let off = rep["findings"].as_array().unwrap();
+    assert!(off
+        .iter()
+        .any(|f| f["rule_id"] == "SCH-001" && f["objects"] == json!([r1])));
+    assert_eq!(rep["sheets"][0]["symbols"], 2);
+    assert!(Path::new(rep["evidence_path"].as_str().unwrap()).exists());
+    let (_, v) = eak(&dir, &["readability", "1"]);
+    assert!(v["result"]["evidence_path"].is_null(), "{v}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn mcp_stdio_round_trip() {
     let root = temp_dir("mcp");
