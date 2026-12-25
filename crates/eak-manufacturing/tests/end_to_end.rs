@@ -4,7 +4,8 @@
 
 use eak_core::{CopperLayer, Point, Project, Side};
 use eak_engineering::{copper, silk};
-use eak_manufacturing::{compile, verify_package, PackageStatus};
+use eak_manufacturing::seal;
+use eak_manufacturing::{compile, verify_package, HardwareValidation, Manifest, PackageStatus};
 use eak_runtime::{fixtures, Engine};
 use eak_validation::drc::silk_over_openings;
 use eak_validation::{dfm, drc, erc, mech, Severity};
@@ -116,8 +117,25 @@ fn reference_design_end_to_end() {
         "{:?}",
         m.blocking_reasons
     );
-    assert_eq!(m.files.len(), 15); // 2 copper, 4 mask/paste, 2 legend, edge, drill, BOM, CPL, stackup, README, fab pack
-                                   // The fab pack holds every Gerber and drill file plus the README of layers.
+    // 2 copper, 4 mask/paste, 2 legend, edge, drill, BOM, CPL, stackup, IPC-D-356 and JSON
+    // netlists (ADR-0095), README, fab pack.
+    assert_eq!(m.files.len(), 17);
+    let ipc = m.files.iter().find(|f| f.kind == "ipc-d-356").unwrap();
+    let ipc_text = std::fs::read_to_string(dir.join(&ipc.name)).unwrap();
+    assert!(
+        ipc_text.contains("DRAFT - NOT FOR FABRICATION"),
+        "{ipc_text}"
+    );
+    assert!(m.files.iter().any(|f| f.kind == "netlist-json"));
+    assert_eq!(
+        eak_manufacturing::verify_package(&dir).unwrap(),
+        Vec::<String>::new()
+    );
+    // ADR-0096: the files agree with each other when read back.
+    let c = eak_manufacturing::readback::consistency(&dir).unwrap();
+    assert_eq!(c.problems, Vec::<String>::new(), "{c:?}");
+    assert_eq!(c.checked.len(), 3, "{c:?}");
+    // The fab pack holds every Gerber and drill file plus the README of layers.
     let zip = m.files.iter().find(|f| f.kind == "fab-pack").unwrap();
     let names =
         eak_manufacturing::fabpack::list(&std::fs::read(dir.join(&zip.name)).unwrap()).unwrap();
@@ -135,6 +153,7 @@ fn reference_design_end_to_end() {
         .to_lowercase()
         .contains("manufacturing-ready claim: yes"));
     assert!(verify_package(&dir).unwrap().is_empty());
+    hardware_validation_stays_separate_and_cannot_be_forged(&dir, &m);
     // The written legend is exactly the clipped model: one draw per line, one flash per dot.
     let gto = m.files.iter().find(|f| f.name.ends_with(".gto")).unwrap();
     let gto = std::fs::read_to_string(dir.join(&gto.name)).unwrap();
@@ -142,11 +161,53 @@ fn reference_design_end_to_end() {
     assert_eq!(count("D01*"), legend.iter().filter(|s| s.a != s.b).count());
     assert_eq!(count("D03*"), legend.iter().filter(|s| s.a == s.b).count());
 
+    // ADR-0097: seal the package with the reports its gates used; the seal is write-once.
+    let reports = [&erc_r, &drc_r, &mech_r, &dfm_r];
+    let mut stale = erc_r.clone();
+    stale.revision += 1;
+    let refused = seal::seal(&dir, e.project(), &[&stale]).unwrap_err();
+    assert!(refused.contains("refusing to seal"), "{refused}");
+    let s = seal::seal(&dir, e.project(), &reports).expect("seal");
+    assert_eq!(s.revision, e.project().revision);
+    assert_eq!(s.files.len(), m.files.len() + reports.len());
+    assert!(s.statement.contains("no person has approved it"));
+    assert_eq!(seal::verify_sealed(&dir).unwrap(), Vec::<String>::new());
+    assert_eq!(seal::seal(&dir, e.project(), &reports).unwrap(), s);
+    let again = compile(e.project(), &reports, &dir).unwrap_err();
+    assert!(again.contains("sealed package"), "{again}");
+
     // Tampering is detected.
     let gtl = m.files.iter().find(|f| f.name.ends_with(".gtl")).unwrap();
     std::fs::write(dir.join(&gtl.name), "G04 tampered*\nM02*\n").unwrap();
     assert!(!verify_package(&dir).unwrap().is_empty());
+    let tampered = seal::verify_sealed(&dir).unwrap();
+    assert!(
+        tampered.iter().any(|t| t.contains("changed after sealing")),
+        "{tampered:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M9.9 (ADR-0098): the manifest records hardware validation apart from the software status,
+/// a manifest from before M9.9 reads as NOT_VALIDATED, and a hand-edited hardware claim makes
+/// the package unreadable. Restores the manifest it edits.
+fn hardware_validation_stays_separate_and_cannot_be_forged(dir: &std::path::Path, m: &Manifest) {
+    assert_eq!(m.hardware_validation, HardwareValidation::NotValidated);
+    let path = dir.join("manifest.json");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert_eq!(json["hardware_validation"], "NOT_VALIDATED");
+
+    json.as_object_mut().unwrap().remove("hardware_validation");
+    std::fs::write(&path, json.to_string()).unwrap();
+    assert!(verify_package(dir).unwrap().is_empty(), "pre-M9.9 manifest");
+
+    json["hardware_validation"] = "BENCH_TESTED".into();
+    std::fs::write(&path, json.to_string()).unwrap();
+    let err = verify_package(dir).expect_err("a forged hardware claim must be refused");
+    assert!(err.contains("BENCH_TESTED"), "{err}");
+
+    std::fs::write(&path, original).unwrap();
 }
 
 #[test]

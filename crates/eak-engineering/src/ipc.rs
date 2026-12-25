@@ -71,6 +71,26 @@ pub fn trace_width_mm(
     Ok(trace_width_mil(current_a, internal, copper_oz, temp_rise_c)? / MIL_PER_MM)
 }
 
+/// Temperature rise (°C) of a trace of `width_mil` carrying `current_a`: the IPC-2221 conductor
+/// formula `I = k · ΔT^0.44 · A^0.725` solved for ΔT. Non-positive inputs are an error.
+pub fn temp_rise_c(
+    current_a: f64,
+    width_mil: f64,
+    internal: bool,
+    copper_oz: f64,
+) -> Result<f64, CalcError> {
+    if !(current_a.is_finite() && current_a > 0.0) {
+        return Err(CalcError::InvalidInput("current must be positive".into()));
+    }
+    if !(width_mil.is_finite() && width_mil > 0.0 && copper_oz.is_finite() && copper_oz > 0.0) {
+        return Err(CalcError::InvalidInput(
+            "track width and copper weight must be positive".into(),
+        ));
+    }
+    let area = width_mil * copper_oz * MIL_PER_OZ;
+    Ok((current_a / (k(internal) * area.powf(0.725))).powf(1.0 / 0.44))
+}
+
 /// Current capacity (A) of a trace of `width_mil`.
 pub fn trace_current_a(width_mil: f64, internal: bool, copper_oz: f64, temp_rise_c: f64) -> f64 {
     if width_mil <= 0.0 || copper_oz <= 0.0 || temp_rise_c <= 0.0 {
@@ -80,7 +100,9 @@ pub fn trace_current_a(width_mil: f64, internal: bool, copper_oz: f64, temp_rise
     k(internal) * temp_rise_c.powf(0.44) * area.powf(0.725)
 }
 
-const CLEARANCE_BANDS_V: [f64; 9] = [15.0, 30.0, 50.0, 100.0, 150.0, 170.0, 250.0, 300.0, 500.0];
+/// Upper voltage (V, peak) of each Table 6-1 band; above the last band the per-volt slope applies.
+pub const CLEARANCE_BANDS_V: [f64; 9] =
+    [15.0, 30.0, 50.0, 100.0, 150.0, 170.0, 250.0, 300.0, 500.0];
 
 /// IPC-2221B Table 6-1 conductor spacing conditions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -101,7 +123,8 @@ pub enum ClearanceCondition {
     A7,
 }
 
-fn clearance_table(c: ClearanceCondition) -> ([f64; 9], f64) {
+/// The Table 6-1 column of a condition and its per-volt slope above 500 V (mm/V).
+pub fn clearance_table(c: ClearanceCondition) -> ([f64; 9], f64) {
     use ClearanceCondition::*;
     match c {
         B1 => (
@@ -147,23 +170,28 @@ pub fn clearance_mm(voltage_v: f64, cond: ClearanceCondition) -> f64 {
     table[8] + per_volt * (v - 500.0)
 }
 
-const CREEPAGE_V: [f64; 21] = [
+/// Upper voltage (V, RMS) of each Table F.4 row.
+pub const CREEPAGE_V: [f64; 21] = [
     10.0, 12.5, 16.0, 20.0, 25.0, 32.0, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0,
     320.0, 400.0, 500.0, 630.0, 800.0, 1000.0,
 ];
-const CREEPAGE_PD1: [f64; 21] = [
+/// Table F.4 column: pollution degree 1 (mm).
+pub const CREEPAGE_PD1: [f64; 21] = [
     0.025, 0.025, 0.025, 0.025, 0.025, 0.025, 0.025, 0.025, 0.040, 0.063, 0.100, 0.160, 0.250,
     0.400, 0.560, 0.750, 1.0, 1.3, 1.8, 2.4, 3.2,
 ];
-const CREEPAGE_PD2_I: [f64; 21] = [
+/// Table F.4 column: pollution degree 2, material group I (mm).
+pub const CREEPAGE_PD2_I: [f64; 21] = [
     0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.60, 0.63, 0.67, 0.71, 0.75, 0.80, 1.00, 1.25, 1.60,
     2.0, 2.5, 3.2, 4.0, 5.0,
 ];
-const CREEPAGE_PD2_II: [f64; 21] = [
+/// Table F.4 column: pollution degree 2, material group II (mm).
+pub const CREEPAGE_PD2_II: [f64; 21] = [
     0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.40, 1.80, 2.20,
     2.8, 3.6, 4.5, 5.6, 7.1,
 ];
-const CREEPAGE_PD2_III: [f64; 21] = [
+/// Table F.4 column: pollution degree 2, material group III (mm).
+pub const CREEPAGE_PD2_III: [f64; 21] = [
     0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 1.20, 1.25, 1.30, 1.40, 1.50, 1.60, 2.00, 2.50, 3.20,
     4.0, 5.0, 6.3, 8.0, 10.0,
 ];
@@ -248,6 +276,25 @@ pub fn vias_required(
 mod tests {
     use super::*;
     use ClearanceCondition::*;
+
+    /// The temperature rise inverts the current capacity: the same formula, solved for ΔT.
+    #[test]
+    fn temp_rise_inverts_the_current_capacity() {
+        for (w, inner, oz, rise) in [
+            (10.0, false, 1.0, 10.0),
+            (40.0, true, 2.0, 20.0),
+            (6.0, false, 0.5, 45.0),
+        ] {
+            let i = trace_current_a(w, inner, oz, rise);
+            let back = temp_rise_c(i, w, inner, oz).unwrap();
+            assert!(
+                (back - rise).abs() < 1e-9,
+                "{w} mil {inner} {oz} oz: {back} vs {rise}"
+            );
+        }
+        assert!(temp_rise_c(0.0, 10.0, false, 1.0).is_err());
+        assert!(temp_rise_c(1.0, 0.0, false, 1.0).is_err());
+    }
 
     // Reference values reproduced from DESK tests/test_ipc_models.py.
     #[test]
