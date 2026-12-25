@@ -45,7 +45,7 @@ use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape}
 use crate::routing_intel::{
     self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
-use crate::via_in_pad::{smd_pads, PadUse};
+use crate::via_in_pad::{smd_pads, PadUse, SmdPad};
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
 use eak_core::{
     Constraints, CopperLayer, LayerKind, Nm, ObjectClass, Point, Project, Rect, RegionObject,
@@ -534,8 +534,9 @@ struct Env<'a> {
     edges: &'a [(Point, Point)],
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
-    /// SMD pads no via may touch, with their plane.
+    /// SMD pads vias keep off, with their plane, and the nets that need not.
     no_via_pads: &'a [(usize, Shape)],
+    on_pads: OnPads<'a>,
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
@@ -583,36 +584,30 @@ const POUR_REPAIRS: usize = 2;
 /// negotiated congestion (`negotiate`), then push-and-shove against pre-existing tracks for what
 /// is left. The board with the result on it is then analysed, so `failed_connections` and
 /// `outcomes` say what the copper connects, not what the router believes.
+///
+/// No via goes on an SMD pad. Only when connections stay open that way, the board is routed again
+/// with such vias allowed, first for the nets left open and then for all, and a run that leaves
+/// fewer connections open is kept.
 pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
-    let mut run = route_once(p, opts, true, false);
+    let (mut run, mut open) = settle(p, opts, OnPads::Never);
     if run.nets.is_empty() {
         return run.result;
     }
-    let mut after = with_routes(p, &run.result);
-    let mut open = open_connections(&after, &mut run);
-    for _ in 0..POUR_REPAIRS {
-        let split: BTreeSet<String> = open
-            .iter()
-            .filter(|(_, f)| f.reason == FailReason::PourSplit)
-            .map(|(net, _)| net.clone())
-            .collect();
-        if split.is_empty() {
-            break;
+    let geo = BoardGeometry::build(p);
+    let pads = smd_pads(p, &geo.copper);
+    if !open.is_empty() && pads.iter().any(|x| x.usage == PadUse::Ordinary) {
+        let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
+        for on_pads in [OnPads::Nets(&nets), OnPads::Any] {
+            let (next, left) = settle(p, opts, on_pads);
+            if left.len() < open.len() {
+                (run, open) = (next, left);
+            }
+            if open.is_empty() {
+                break;
+            }
         }
-        let again = RouterOptions {
-            nets: Some(split.into_iter().collect()),
-            ..opts.clone()
-        };
-        let more = route_once(&after, &again, false, false).result;
-        if more.tracks.is_empty() && more.vias.is_empty() {
-            break;
-        }
-        run.result.tracks.extend(more.tracks);
-        run.result.vias.extend(more.vias);
-        after = with_routes(p, &run.result);
-        open = open_connections(&after, &mut run);
+        note_vias_on_pads(p, &pads, &mut run.result);
     }
-    last_resort(p, opts, &after, &mut run, &mut open);
 
     let mut res = run.result;
     let total: usize = run.nets.values().sum();
@@ -649,45 +644,78 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     res
 }
 
-/// Try the connections still open once more with vias allowed on SMD pads, and keep the result if
-/// it closes some. DRC-036 reports each such via.
-fn last_resort(
+/// Which nets may put vias on SMD pads.
+#[derive(Clone, Copy)]
+enum OnPads<'a> {
+    Never,
+    Nets(&'a BTreeSet<String>),
+    Any,
+}
+
+impl OnPads<'_> {
+    fn allows(self, net: &str) -> bool {
+        match self {
+            OnPads::Never => false,
+            OnPads::Nets(nets) => nets.contains(net),
+            OnPads::Any => true,
+        }
+    }
+}
+
+/// One run with its split pours repaired, and the connections it leaves open.
+fn settle(
     p: &Project,
     opts: &RouterOptions,
-    after: &Project,
-    run: &mut Run,
-    open: &mut Vec<(String, RouteFailure)>,
-) {
-    if open.is_empty() {
-        return;
+    on_pads: OnPads,
+) -> (Run, Vec<(String, RouteFailure)>) {
+    let mut run = route_once(p, opts, true, on_pads);
+    if run.nets.is_empty() {
+        return (run, vec![]);
     }
-    let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
-    let again = RouterOptions {
-        nets: Some(nets.into_iter().collect()),
-        ..opts.clone()
-    };
-    let more = route_once(after, &again, false, true).result;
-    let (tracks, vias) = (run.result.tracks.len(), run.result.vias.len());
-    run.result.tracks.extend(more.tracks);
-    run.result.vias.extend(more.vias);
-    let left = open_connections(&with_routes(p, &run.result), run);
-    if left.len() >= open.len() {
-        run.result.tracks.truncate(tracks);
-        run.result.vias.truncate(vias);
-        return;
-    }
-    *open = left;
-    let geo = BoardGeometry::build(p);
-    let pads = smd_pads(p, &geo.copper);
-    let stack = &p.pcb.board.stackup;
-    for v in &run.result.vias[vias..] {
-        let mut ordinary = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
-        if ordinary.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to))) {
-            run.result.notes.push(format!(
-                "{}: a via is on an SMD pad, no other way was found [DRC-036]",
-                v.net
-            ));
+    let mut after = with_routes(p, &run.result);
+    let mut open = open_connections(&after, &mut run);
+    for _ in 0..POUR_REPAIRS {
+        let split: BTreeSet<String> = open
+            .iter()
+            .filter(|(_, f)| f.reason == FailReason::PourSplit)
+            .map(|(net, _)| net.clone())
+            .collect();
+        if split.is_empty() {
+            break;
         }
+        let again = RouterOptions {
+            nets: Some(split.into_iter().collect()),
+            ..opts.clone()
+        };
+        let more = route_once(&after, &again, false, on_pads).result;
+        if more.tracks.is_empty() && more.vias.is_empty() {
+            break;
+        }
+        run.result.tracks.extend(more.tracks);
+        run.result.vias.extend(more.vias);
+        after = with_routes(p, &run.result);
+        open = open_connections(&after, &mut run);
+    }
+    (run, open)
+}
+
+/// Say in the notes which nets got a via on an SMD pad.
+fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
+    let stack = &p.pcb.board.stackup;
+    let on_pad = |v: &&RoutedVia| {
+        let mut own = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
+        own.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to)))
+    };
+    let nets: BTreeSet<String> = result
+        .vias
+        .iter()
+        .filter(on_pad)
+        .map(|v| v.net.clone())
+        .collect();
+    for net in nets {
+        result.notes.push(format!(
+            "{net}: a via is on an SMD pad, as more connections stay open without [DRC-036]"
+        ));
     }
 }
 
@@ -783,8 +811,8 @@ struct Run {
 }
 
 /// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
-/// `via_in_pad`: vias may touch SMD pads, at a price.
-fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, via_in_pad: bool) -> Run {
+/// `on_pads`: the nets whose vias may touch SMD pads, at a price.
+fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPads) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -988,11 +1016,13 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, via_in_pad: bo
     // no other way out, and a thermal pad needs its vias.
     let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
         .iter()
-        .filter(|pad| pad.usage == PadUse::Ordinary && !via_in_pad)
+        .filter(|pad| pad.usage == PadUse::Ordinary)
         .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
-    for (_, s) in &no_via_pads {
-        base.forbid_via(s, max_via_d / 2.0);
+    if !matches!(on_pads, OnPads::Any) {
+        for (_, s) in &no_via_pads {
+            base.forbid_via(s, max_via_d / 2.0);
+        }
     }
     // Hole-to-hole spacing (DRC-019) around every drilled hole.
     let hole_min = c
@@ -1089,6 +1119,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, via_in_pad: bo
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
         no_via_pads: &no_via_pads,
+        on_pads,
         inflate,
         hole_min,
         via_hole_inflate,
@@ -1638,6 +1669,9 @@ fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
 
 /// The first via of `pl` that touches an SMD pad it has to keep off (DRC-036).
 fn via_on_pad(env: &Env, pl: &Placed) -> Option<String> {
+    if env.on_pads.allows(&pl.net) {
+        return None;
+    }
     let through = pl.vias.iter();
     let through = through.map(|v| (*v, 0, env.layers.len() - 1, pl.via_diameter));
     let blind = pl.blind.iter().map(|(v, s)| (*v, s.lo, s.hi, s.diameter));

@@ -508,6 +508,23 @@ fn vias_keep_off_smd_pads_and_one_placed_there_is_reported() {
     assert_eq!(count(&p, "DRC-036"), 1);
 }
 
+/// Walls on Top close in one pad, so a via on it is the only way out.
+#[test]
+fn a_via_goes_on_a_pad_when_the_connection_stays_open_without() {
+    let mut p = empty("boxed", 20.0, 10.0, layers(2, &[]));
+    let ends = [(5.0, 5.0, "SIG"), (15.0, 5.0, "SIG")];
+    pads(&mut p, "J1", Side::Top, (1.2, 1.2), &ends);
+    let top = [CopperLayer::Top];
+    wall(&mut p, "west", (3.8, 4.2), (3.8, 6.2), &top);
+    wall(&mut p, "east", (5.8, 6.2), (3.8, 6.2), &top);
+    wall(&mut p, "south", (3.8, 6.2), (3.8, 4.2), &top);
+    wall(&mut p, "north", (3.8, 6.2), (5.8, 6.2), &top);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert!(res.notes.iter().any(|n| n.contains("DRC-036")));
+    assert!(count(&commit(&p, &res), "DRC-036") >= 1);
+}
+
 /// A pair on an otherwise empty board whose gap is below the clearance of its net class.
 #[test]
 fn a_simple_pair_runs_at_its_gap_below_the_class_clearance() {

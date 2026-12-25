@@ -151,6 +151,8 @@ struct Profile {
     widths: Vec<Nm>,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
+    /// The vias may touch SMD pads.
+    on_pads: bool,
 }
 
 /// The search grid.
@@ -1005,6 +1007,7 @@ impl<'a> Router<'a> {
                 group: env.rules.of(net),
                 widths: env.widths(net),
                 spans: spans_of(env, s),
+                on_pads: env.on_pads.allows(net),
             };
             let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
@@ -2511,7 +2514,8 @@ fn fixed_maps(
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
     // No via on an SMD pad, also not on one of its own net (DRC-036).
-    for (l, s) in env.no_via_pads {
+    let off_pads = env.no_via_pads.iter().filter(|_| !profile.on_pads);
+    for (l, s) in off_pads {
         for (map, sp) in via.iter_mut().zip(&profile.spans) {
             if (sp.lo..=sp.hi).contains(l) {
                 close(map, &s.core, s.radius + sp.diameter as f64 / 2.0, CLOSED);
