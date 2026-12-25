@@ -28,6 +28,8 @@ fn pad(number: &str, shape: PadShape, at: (f64, f64), size: (f64, f64)) -> PadDe
         size_x: mm(size.0),
         size_y: mm(size.1),
         drill: None,
+        slot: None,
+        plated: true,
         mask_expansion: None,
         paste_expansion: None,
     }

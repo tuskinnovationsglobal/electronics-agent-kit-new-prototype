@@ -117,8 +117,8 @@ KiCad then reports as violations:
 | `via_diameter`, `drill_out_of_range` | Board rules are not written, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
 | `copper_edge_clearance` at 0.3 mm or more | The same (default 0.5 mm) |
 | `clearance` at 0.15 mm or more on a 0.15 mm board | The default net class is not written (KiCad default 0.2 mm) |
-| `clearance` or `shorting_items` at the corner of a round or oval pad | Every pad is written as an SMD rectangle, without its drill |
-| More unconnected items than EAK counts | Zones are written unfilled and through-hole pads reach one layer only |
+| `clearance` or `shorting_items` at the corner of a round SMD pad (BGA balls) | Every SMD pad is written as a rectangle |
+| More unconnected items than EAK counts | Zones are written unfilled |
 
 Blind and buried spans, cut-outs and keep-outs are not written either, so KiCad does not check
 them. The exporter also writes part rotation with the opposite sense to KiCad's and does not

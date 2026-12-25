@@ -34,8 +34,12 @@ pub fn write(dir: &Path, p: &Project, script: &[Value]) -> Result<(), String> {
         save(&name, &gerber::copper_layer(p, layer))?;
     }
     save("outline.gbr", &gerber::outline(p))?;
+    save("drill-through.drl", &drill::excellon(p))?;
+    if !drill::npth_holes(p).is_empty() {
+        save("drill-npth.drl", &drill::excellon_npth(p))?;
+    }
     for (i, span) in drill::span_holes(p).into_keys().enumerate() {
-        let name = format!("drill-{}.drl", i + 1);
+        let name = format!("drill-span-{}.drl", i + 1);
         save(&name, &drill::excellon_span(p, span))?;
     }
     save("losses.txt", &losses.join("\n"))
