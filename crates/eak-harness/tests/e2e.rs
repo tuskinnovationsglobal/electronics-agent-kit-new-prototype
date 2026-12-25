@@ -179,7 +179,7 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
         json!({"type": "SetBoardOutline", "points": [
         {"x": 0, "y": 0}, {"x": 40000000, "y": 0}, {"x": 40000000, "y": 30000000}, {"x": 0, "y": 30000000}]}),
     );
-    // Gate (ADR-0036): PCB synchronisation is refused until ERC has run on the schematic.
+    // Gate (ADR-0036, ADR-0083): PCB synchronisation is refused until ERC has run on the schematic.
     let (code, v) = eak(
         &dir,
         &[
@@ -198,6 +198,17 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     );
     let (_, task) = eak(&dir, &["call", "agent_task_status"]);
     assert_eq!(task["result"]["session_task"]["phase"], "blocked", "{task}");
+    // A waiver is a person's step: refused without an interactive terminal.
+    let waive = ["gate", "waive", "0123456789abcdef", "good enough"];
+    let refused = Command::new(env!("CARGO_BIN_EXE_eak"))
+        .args(["--project", dir.to_str().unwrap()])
+        .args(waive)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("interactive terminal"), "{said}");
     // ERC evidence is revision-bound; the outline change before it is not a schematic change.
     let (_, erc) = eak(&dir, &["check", "erc"]);
     assert_eq!(erc["category"], "validation", "{erc}");
@@ -380,6 +391,8 @@ fn mcp_stdio_round_trip() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
     );
     assert_eq!(init["result"]["serverInfo"]["name"], "eak-harness");
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("## Decision tree"));
     let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let tools = list["result"]["tools"].as_array().unwrap();
     let place = tools.iter().find(|t| t["name"] == "PlaceSymbol").unwrap();
@@ -411,6 +424,23 @@ fn mcp_stdio_round_trip() {
         erc["result"]["structuredContent"]["result"]["reports"][0]["check"],
         "ERC"
     );
+    // A tool outside the core set runs through call_tool under its own name.
+    let args =
+        json!({"tool": "AddRequirement", "arguments": {"expected_revision": 1, "text": "5 V in"}});
+    let wrapped = rpc(call("call_tool", args));
+    let env = &wrapped["result"]["structuredContent"];
+    assert_eq!(env["ok"], true, "{wrapped}");
+    assert_eq!(env["tool"], "AddRequirement");
+    assert_eq!(env["project"]["revision"], 2);
+    // Describing one adds it to the listing, which the server announces after the reply.
+    let described = rpc(call("describe_tool", json!({"tool": "SetDiffPair"})));
+    let shape = &described["result"]["structuredContent"]["result"]["input_schema"];
+    assert!(shape["properties"].is_object(), "{described}");
+    let next = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
+    assert_eq!(next["method"], "notifications/tools/list_changed");
+    let list = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "SetDiffPair"));
     drop(stdin);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(root);

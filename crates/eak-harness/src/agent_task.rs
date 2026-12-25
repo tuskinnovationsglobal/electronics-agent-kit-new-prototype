@@ -7,7 +7,8 @@
 //!   recorded evidence supports it (otherwise the task ends `partial`, with the reason).
 //! * A task records the revision it started from and the latest revision it observed.
 //! * The PCB synchronisation gate lives here too: `SyncSchematicToPcb` is refused until the
-//!   schematic holds committed symbols and ERC has run on it (stored evidence, revision-bound).
+//!   schematic holds committed symbols and ERC has run on it (stored evidence, revision-bound),
+//!   and by `crate::stage` until ERC and readability are free of errors (ADR-0083).
 //!
 //! The ledger is `<project>/agent-tasks.json`. It is a progress record, not design state: it
 //! never changes the project revision and is never evidence for a verification claim.
@@ -621,8 +622,8 @@ fn latest_erc(dir: &Path, current: u64) -> Option<(u64, usize)> {
 }
 
 /// PCB synchronisation may start only after the schematic holds committed symbols and ERC has
-/// run on it with no schematic or library change since. ERC *errors* do not block (the engineer
-/// may sync a design with known ERC errors) but are returned and keep the task from `completed`.
+/// run on it with no schematic or library change since. This is the evidence half of the gate;
+/// `crate::stage` adds that ERC and readability have no error now, or that a person waived them.
 pub fn pcb_sync_gate(engine: &Engine) -> Result<Gate, String> {
     let p = engine.project();
     if p.schematic.symbols.is_empty() {

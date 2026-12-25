@@ -832,9 +832,28 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Run EAK's native two-layer router (optionally only some nets).",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split) and where it is blocked. Every option may be omitted.",
             obj(
-                &[("nets", nullable(array(string("net name"), "nets to route; omit for all")))],
+                &[
+                    ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
+                    ("grid", nullable(nm("routing grid pitch, 25000 to 1000000; omit to let the router choose by board size"))),
+                    ("max_passes", nullable(integer("most routing passes; default 30"))),
+                    ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
+                    ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
+                    (
+                        "directions",
+                        nullable(array(
+                            obj(
+                                &[
+                                    ("layer", copper_layer()),
+                                    ("direction", enumeration(&["horizontal", "vertical", "any"], "preferred track direction, a preference and not a rule")),
+                                ],
+                                &["layer", "direction"],
+                            ),
+                            "preferred directions; other layers alternate horizontal and vertical",
+                        )),
+                    ),
+                ],
                 &[],
             ),
         ),
@@ -1406,6 +1425,16 @@ pub fn command_samples() -> Vec<Command> {
         },
         AutoRoute {
             nets: Some(vec!["N".into()]),
+            options: eak_runtime::command::AutoRouteOptions {
+                grid: Some(100_000),
+                max_passes: Some(10),
+                effort: Some(100),
+                layers: Some(vec![CopperLayer::Top]),
+                directions: Some(vec![eak_engineering::router::LayerDirection {
+                    layer: CopperLayer::Top,
+                    direction: eak_engineering::router::Direction::Horizontal,
+                }]),
+            },
         },
         StitchZones {
             net: Some("GND".into()),

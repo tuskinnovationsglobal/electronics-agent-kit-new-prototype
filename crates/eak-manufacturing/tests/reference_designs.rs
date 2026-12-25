@@ -144,7 +144,11 @@ fn auto_place(e: &mut Engine) {
 /// result like any other (returned as its error): the unrouted connections must then show up
 /// in DRC and keep the package DRAFT.
 fn route_and_pour(e: &mut Engine, w: f64, h: f64) -> Option<String> {
-    let routed = try_run(e, C::AutoRoute { nets: None });
+    let route = C::AutoRoute {
+        nets: None,
+        options: Default::default(),
+    };
+    let routed = try_run(e, route);
     run(
         e,
         C::AddZone {

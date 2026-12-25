@@ -714,7 +714,11 @@ fn rewire(
             labelled.join(", ")
         ));
     }
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route: None,
+    })
 }
 
 /// The sheet with the symbols in their new places and only the fixed wiring on it.
