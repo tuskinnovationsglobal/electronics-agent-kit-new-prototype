@@ -468,16 +468,23 @@ fn removing_capacitors_from_a_shared_rail_is_reported() {
         ..McuMinimum::default()
     };
     add(&mut e, CircuitBlock::McuMinimum(q));
+    // The sensor has a sheet of its own; global power labels join the rails.
+    let first = e.project().schematic.sheets.keys().next().cloned();
+    let sheet = C::AddSheet {
+        name: "Sensor".into(),
+    };
+    let sheet = run(&mut e, sheet).created.first().cloned();
+    assert!(sheet.is_some() && sheet != first);
     let sensor = [("3", "3V3"), ("4", "GND")];
     let capacitor = [("1", "3V3"), ("2", "GND")];
     for (component, value, x, nets) in [
-        ("SHT40_DFN-4", None, 600.0, sensor),
-        ("C_0603", Some("100n"), 640.0, capacitor),
+        ("SHT40_DFN-4", None, 80.0, sensor),
+        ("C_0603", Some("100n"), 140.0, capacitor),
     ] {
         let place = C::PlaceSymbol {
-            sheet_id: None,
+            sheet_id: sheet.clone(),
             component_id: component.into(),
-            position: Point::mm(x, 600.0),
+            position: Point::mm(x, 100.0),
             rotation: Rotation::R0,
             refdes: None,
             value: value.map(String::from),
@@ -492,7 +499,7 @@ fn removing_capacitors_from_a_shared_rail_is_reported() {
                 pin: pin.into(),
                 name: net.into(),
                 kind: LabelKind::Power,
-                scope: Default::default(),
+                scope: NetScope::Global,
                 power_style: None,
             };
             let r = run(&mut e, label);
