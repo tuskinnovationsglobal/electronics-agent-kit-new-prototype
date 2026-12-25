@@ -831,7 +831,7 @@ fn dispatch(
             run_checks(engine, check)
         }
         Category::Manufacturing => export(engine, args),
-        Category::Simulation => simulation(engine.project(), &spec.name, args),
+        Category::Simulation => simulation(engine, &spec.name, args),
         Category::Read if spec.name == crate::eyes::RENDER => {
             crate::eyes::render(engine.project(), engine.dir(), None, args)
         }
@@ -896,7 +896,7 @@ fn propose_mode(
                     let check = args.get("check").and_then(Value::as_str).unwrap_or("");
                     run_checks(&mut view, check)
                 }
-                _ => simulation(view.project(), &spec.name, args),
+                _ => simulation(&mut view, &spec.name, args),
             };
             if let Ok(Value::Object(m)) = &mut r {
                 m.insert(
@@ -1217,12 +1217,14 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     }))
 }
 
-fn simulation(p: &Project, name: &str, args: &Value) -> Result<Value, Fail> {
+fn simulation(engine: &mut Engine, name: &str, args: &Value) -> Result<Value, Fail> {
+    let p = engine.project();
     if name == "simulation_status" {
         return Ok(json!({
             "revision": p.revision,
             "ngspice": eak_simulation::probe(),
             "circuit": eak_simulation::describe(p),
+            "scope": eak_simulation::scope(),
         }));
     }
     let req: eak_simulation::SimRequest =
@@ -1245,7 +1247,19 @@ fn simulation(p: &Project, name: &str, args: &Value) -> Result<Value, Fail> {
     }
     let r = eak_simulation::run(p, &req)
         .map_err(|e| fail(ErrorCode::SimulationFailed, e.to_string()))?;
-    Ok(json!({"revision": p.revision, "simulation": r}))
+    // ADR-0071: bound to the revision and input, labelled an engineering aid, kept as evidence.
+    let mut out = json!({
+        "revision": p.revision,
+        "input_sha256": eak_validation::report::project_hash(p),
+        "label": "engineering_aid",
+        "evidence_status": eak_simulation::scope().evidence_status,
+        "simulation": r,
+    });
+    let saved = serde_json::to_string_pretty(&out)
+        .ok()
+        .and_then(|j| engine.save_evidence("SIMULATION", &j));
+    out["evidence_path"] = json!(saved);
+    Ok(out)
 }
 
 pub(crate) const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
