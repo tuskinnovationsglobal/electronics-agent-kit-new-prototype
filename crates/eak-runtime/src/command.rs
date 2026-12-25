@@ -365,14 +365,20 @@ pub enum Command {
     SetStackup {
         stackup: Stackup,
     },
-    /// Rebuild the stackup as a default `count`-layer board (even, 2..=16): outer copper 1 oz,
-    /// inner 0.5 oz, first and last inner layers planes. Keeps the declared board thickness
-    /// unless `board_thickness` is given. Refused if existing tracks, vias or zones would be left
-    /// on a layer that no longer exists.
+    /// Change the board to `count` copper layers (even, 2..=16) on the matching stackup template
+    /// (ADR-0082). Layers are added and removed just above the bottom layer, so a layer that stays
+    /// keeps its name, its copper and its edited copper weight, permittivity, kind and dielectric
+    /// (`Stackup::with_layer_count`). Keeps the declared board thickness unless `board_thickness`
+    /// is given. Refused if a removed layer carries tracks, vias, zones or regions, unless `force`
+    /// deletes them. `reset` drops the edits and takes the template as it is.
     SetLayerCount {
         count: u8,
         #[serde(default)]
         board_thickness: Option<Nm>,
+        #[serde(default)]
+        force: bool,
+        #[serde(default)]
+        reset: bool,
     },
     /// Forward-annotate: create/update/remove footprints and pad nets from the schematic.
     SyncSchematicToPcb,
@@ -593,8 +599,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         clear_max_component_height: bool,
     },
+    /// Add a net class or replace the one of the same name. An omitted `target_z0_ohm` keeps the
+    /// stored target, so a caller that does not know the field cannot drop it; `clear_target_z0`
+    /// removes it (ADR-0082).
     UpsertNetClass {
         class: NetClass,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clear_target_z0: bool,
     },
     SetNetCurrent {
         net: String,
@@ -785,6 +796,8 @@ impl Command {
             | SetRoutingOptions { .. }
             | Group { .. }
             | Ungroup { .. } => ReversibleLocal,
+            // Forcing a smaller stack deletes the copper on the layers it removes.
+            SetLayerCount { force: true, .. } => Destructive,
             RenameSheet { .. }
             | SetNetLabelScope { .. }
             | SetNetLabelKind { .. }
@@ -1050,7 +1063,12 @@ fn require_layer(p: &Project, layer: CopperLayer, what: &str) -> Result<(), Comm
     }
 }
 
-/// Objects (tracks, vias, zones) that sit on a copper layer `stackup` does not contain.
+/// Whether a region applies only to layers `stackup` does not contain (no list = every layer).
+fn region_orphaned(r: &Region, stackup: &Stackup) -> bool {
+    !r.layers.is_empty() && !r.layers.iter().any(|l| stackup.contains(*l))
+}
+
+/// Objects (tracks, vias, zones, regions) that sit only on copper layers `stackup` lacks.
 fn orphaned_by(p: &Project, stackup: &Stackup) -> Vec<String> {
     let mut out = Vec::new();
     for t in p.pcb.tracks.values() {
@@ -1068,10 +1086,27 @@ fn orphaned_by(p: &Project, stackup: &Stackup) -> Vec<String> {
             out.push(format!("via {} ({}→{})", v.id, v.from.name(), v.to.name()));
         }
     }
+    for r in p.pcb.regions.values() {
+        if region_orphaned(r, stackup) {
+            out.push(format!("region {}", r.id));
+        }
+    }
     out
 }
 
-fn set_stackup(p: &mut Project, stackup: &Stackup) -> Result<(), CommandError> {
+/// The first few of `items` and how many more there are, for a message.
+fn some_of(items: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let head = items[..items.len().min(SHOWN)].join(", ");
+    match items.len().saturating_sub(SHOWN) {
+        0 => head,
+        more => format!("{head} and {more} more"),
+    }
+}
+
+/// Replace the stackup. Copper on a layer it lacks refuses it; via spans and region layer lists
+/// that name such a layer are trimmed, and the returned warnings say so.
+fn set_stackup(p: &mut Project, stackup: &Stackup) -> Result<Vec<String>, CommandError> {
     let problems = stackup.validate();
     if !problems.is_empty() {
         return Err(CommandError::Invalid(problems.join("; ")));
@@ -1079,12 +1114,78 @@ fn set_stackup(p: &mut Project, stackup: &Stackup) -> Result<(), CommandError> {
     let orphans = orphaned_by(p, stackup);
     if !orphans.is_empty() {
         return Err(CommandError::Precondition(format!(
-            "the new stackup removes layers still in use: {}; delete or move them first",
-            orphans.join(", ")
+            "the new stackup removes layers still in use: {}; delete or move them first, or send SetLayerCount with force to delete them with their layers",
+            some_of(&orphans)
         )));
     }
+    let mut warnings = Vec::new();
+    p.constraints.via_spans.retain(|s| {
+        let keep = stackup.contains(s.from) && stackup.contains(s.to);
+        if !keep {
+            warnings.push(format!(
+                "via span {}-{} was removed with its layer",
+                s.from.name(),
+                s.to.name()
+            ));
+        }
+        keep
+    });
+    for r in p.pcb.regions.values_mut() {
+        let before = r.layers.len();
+        r.layers.retain(|l| stackup.contains(*l));
+        if r.layers.len() < before {
+            warnings.push(format!("region {} lost the removed layers", r.id));
+        }
+    }
     p.pcb.board.stackup = stackup.clone();
-    Ok(())
+    Ok(warnings)
+}
+
+/// `SetLayerCount` (ADR-0082); returns warnings.
+fn set_layer_count(
+    p: &mut Project,
+    count: u8,
+    board_thickness: Option<Nm>,
+    force: bool,
+    reset: bool,
+) -> Result<Vec<String>, CommandError> {
+    let n = usize::from(count);
+    if !(2..=MAX_COPPER_LAYERS).contains(&n) || !n.is_multiple_of(2) {
+        return Err(CommandError::Invalid(format!(
+            "copper layer count must be even and between 2 and {MAX_COPPER_LAYERS}, got {n}"
+        )));
+    }
+    let cur = &p.pcb.board.stackup;
+    let thickness = board_thickness.unwrap_or(cur.board_thickness);
+    let (stackup, mut warnings) = if reset {
+        let er = cur.layers.first().map_or(FR4_ER, |l| l.er);
+        let s = Stackup::template(n, thickness, &cur.dielectric, er);
+        (s, Vec::new())
+    } else {
+        let tracks = p.pcb.tracks.values().map(|t| t.layer);
+        let zones = p.pcb.zones.values().map(|z| z.layer);
+        let in_use: std::collections::BTreeSet<CopperLayer> = tracks.chain(zones).collect();
+        let in_use: Vec<CopperLayer> = in_use.into_iter().collect();
+        cur.with_layer_count(n, thickness, &in_use)
+    };
+    let problems = stackup.validate();
+    if !problems.is_empty() {
+        return Err(CommandError::Invalid(problems.join("; ")));
+    }
+    if force {
+        let gone = orphaned_by(p, &stackup);
+        if !gone.is_empty() {
+            let pcb = &mut p.pcb;
+            pcb.tracks.retain(|_, t| stackup.contains(t.layer));
+            pcb.zones.retain(|_, z| stackup.contains(z.layer));
+            pcb.vias
+                .retain(|_, v| stackup.contains(v.from) && stackup.contains(v.to));
+            pcb.regions.retain(|_, r| !region_orphaned(r, &stackup));
+            warnings.push(format!("deleted with their layers: {}", some_of(&gone)));
+        }
+    }
+    warnings.extend(set_stackup(p, &stackup)?);
+    Ok(warnings)
 }
 
 /// Refuse a power style on a label that is not a power port.
@@ -2676,19 +2777,15 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 );
             }
         }
-        SetStackup { stackup } => set_stackup(p, stackup)?,
+        SetStackup { stackup } => warnings.extend(set_stackup(p, stackup)?),
         SetLayerCount {
             count,
             board_thickness,
+            force,
+            reset,
         } => {
-            let cur = &p.pcb.board.stackup;
-            let thickness = board_thickness.unwrap_or(cur.board_thickness);
-            let (dielectric, er) = (
-                cur.dielectric.clone(),
-                cur.layers.first().map_or(eak_core::FR4_ER, |l| l.er),
-            );
-            let s = Stackup::multilayer(usize::from(*count), thickness, 1.0, 0.5, &dielectric, er);
-            set_stackup(p, &s)?;
+            let more = set_layer_count(p, *count, *board_thickness, *force, *reset)?;
+            warnings.extend(more);
         }
         SyncSchematicToPcb => {
             let nl = netlist::build(p);
@@ -3743,7 +3840,10 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 c.max_component_height = None;
             }
         }
-        UpsertNetClass { class } => {
+        UpsertNetClass {
+            class,
+            clear_target_z0,
+        } => {
             if class.track_width <= 0
                 || class.clearance <= 0
                 || class.via_drill <= 0
@@ -3753,13 +3853,22 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "net class values must be positive and via diameter > drill".into(),
                 ));
             }
+            let mut class = class.clone();
+            if *clear_target_z0 {
+                class.target_z0_ohm = None;
+            } else if class.target_z0_ohm.is_none() {
+                let stored = p.constraints.net_classes.iter();
+                class.target_z0_ohm = stored
+                    .filter(|c| c.name == class.name)
+                    .find_map(|c| c.target_z0_ohm);
+            }
             p.constraints.net_classes.retain(|c| c.name != class.name);
             for n in &class.nets {
                 for other in p.constraints.net_classes.iter_mut() {
                     other.nets.retain(|x| x != n);
                 }
             }
-            p.constraints.net_classes.push(class.clone());
+            p.constraints.net_classes.push(class);
         }
         SetNetCurrent { net, amps } => match amps {
             Some(a) if !(*a > 0.0 && a.is_finite()) => {

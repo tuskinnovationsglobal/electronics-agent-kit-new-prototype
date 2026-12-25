@@ -991,6 +991,19 @@ fn zone_fills_follow_the_revision_and_the_stackup_round_trips() {
     run(C::SetStackup {
         stackup: st.clone(),
     });
+    // ADR-0082: the Layer Stack dialog's impedances. This 2-layer board has no plane layer, so
+    // each layer says what is missing instead of giving a number.
+    let query = eak_engineering::impedance::ImpedanceQuery {
+        width: 250_000,
+        gap: None,
+        target_z0_ohm: Some(50.0),
+        target_zdiff_ohm: None,
+    };
+    let z = stackup_impedance(&s, &query).unwrap();
+    assert_eq!(z.layers.len(), 2);
+    let wire = serde_json::to_value(&z).unwrap();
+    assert_eq!(wire["layers"][0]["z0"]["state"], "unknown");
+    assert_eq!(wire["layers"][0]["width_for_target"]["state"], "unknown");
     close_project(&s).unwrap();
     open_project(&s, &path(&d), false).unwrap();
     assert_eq!(current_project(&s).unwrap().project.pcb.board.stackup, st);

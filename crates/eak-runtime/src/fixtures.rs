@@ -157,6 +157,8 @@ pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<St
         b.run(C::SetLayerCount {
             count: copper_layers,
             board_thickness: Some(1_600_000),
+            force: false,
+            reset: false,
         })?;
     }
     b.run(C::SetBoardOutline {
