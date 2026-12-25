@@ -554,3 +554,21 @@ fn cli_reads_spacing_tables_with_per_cell_provenance() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0066 (M8.4) through the real CLI: the thermal report states its allowed rise, what it does
+/// not model and the junction-temperature state; an empty board evaluates no track.
+#[test]
+fn cli_reads_the_thermal_analysis_with_its_limits() {
+    let root = temp_dir("thermal");
+    let dir = root.join("thermal.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Thermal"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "thermal_analysis"]);
+    assert_eq!(code, 0, "{r}");
+    let t = &r["result"];
+    assert_eq!(t["tracks"], json!([]), "{r}");
+    assert!(t["allowed_rise_c"].as_f64().unwrap() > 0.0);
+    assert!(!t["not_implemented"].as_array().unwrap().is_empty());
+    assert!(t["junction_state"].is_string());
+    let _ = std::fs::remove_dir_all(root);
+}

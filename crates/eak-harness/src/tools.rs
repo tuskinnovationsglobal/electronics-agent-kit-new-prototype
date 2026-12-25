@@ -264,6 +264,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         empty(),
     ));
     v.push(spec(
+        "thermal_analysis",
+        Read,
+        "Thermal analysis of the current revision: the estimated copper temperature rise of every track carrying a declared net current (IPC-2221 conductor formula solved for the rise, each track on its own layer's copper weight, against the allowed rise), the conductor temperature when an ambient is declared, the hottest track, the nets not evaluated for lack of a declared current, and the ERC-025 junction-temperature state. Lists its assumptions and what it does not model.",
+        empty(),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -1349,6 +1355,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 .collect();
             Ok(json!({"datasets": sets, "loader_problems": problems, "compliance_claim": false}))
         }
+        "thermal_analysis" => serde_json::to_value(eak_validation::thermal::analyse(p))
+            .map_err(|e| fail(ErrorCode::Internal, e.to_string())),
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
         }

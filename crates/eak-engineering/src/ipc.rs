@@ -71,6 +71,26 @@ pub fn trace_width_mm(
     Ok(trace_width_mil(current_a, internal, copper_oz, temp_rise_c)? / MIL_PER_MM)
 }
 
+/// Temperature rise (°C) of a trace of `width_mil` carrying `current_a`: the IPC-2221 conductor
+/// formula `I = k · ΔT^0.44 · A^0.725` solved for ΔT. Non-positive inputs are an error.
+pub fn temp_rise_c(
+    current_a: f64,
+    width_mil: f64,
+    internal: bool,
+    copper_oz: f64,
+) -> Result<f64, CalcError> {
+    if !(current_a.is_finite() && current_a > 0.0) {
+        return Err(CalcError::InvalidInput("current must be positive".into()));
+    }
+    if !(width_mil.is_finite() && width_mil > 0.0 && copper_oz.is_finite() && copper_oz > 0.0) {
+        return Err(CalcError::InvalidInput(
+            "track width and copper weight must be positive".into(),
+        ));
+    }
+    let area = width_mil * copper_oz * MIL_PER_OZ;
+    Ok((current_a / (k(internal) * area.powf(0.725))).powf(1.0 / 0.44))
+}
+
 /// Current capacity (A) of a trace of `width_mil`.
 pub fn trace_current_a(width_mil: f64, internal: bool, copper_oz: f64, temp_rise_c: f64) -> f64 {
     if width_mil <= 0.0 || copper_oz <= 0.0 || temp_rise_c <= 0.0 {
@@ -256,6 +276,25 @@ pub fn vias_required(
 mod tests {
     use super::*;
     use ClearanceCondition::*;
+
+    /// The temperature rise inverts the current capacity: the same formula, solved for ΔT.
+    #[test]
+    fn temp_rise_inverts_the_current_capacity() {
+        for (w, inner, oz, rise) in [
+            (10.0, false, 1.0, 10.0),
+            (40.0, true, 2.0, 20.0),
+            (6.0, false, 0.5, 45.0),
+        ] {
+            let i = trace_current_a(w, inner, oz, rise);
+            let back = temp_rise_c(i, w, inner, oz).unwrap();
+            assert!(
+                (back - rise).abs() < 1e-9,
+                "{w} mil {inner} {oz} oz: {back} vs {rise}"
+            );
+        }
+        assert!(temp_rise_c(0.0, 10.0, false, 1.0).is_err());
+        assert!(temp_rise_c(1.0, 0.0, false, 1.0).is_err());
+    }
 
     // Reference values reproduced from DESK tests/test_ipc_models.py.
     #[test]
