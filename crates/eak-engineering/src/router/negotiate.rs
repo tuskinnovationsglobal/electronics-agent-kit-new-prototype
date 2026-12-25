@@ -910,12 +910,7 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
     start_at(env, nets, fixed, pitch)
 }
 
-fn start_at<'a>(
-    env: &'a Env<'a>,
-    nets: &[String],
-    fixed: &'a [Placed],
-    pitch: Nm,
-) -> Pending<'a> {
+fn start_at<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed], pitch: Nm) -> Pending<'a> {
     let mut router = Router::new(env, nets, fixed, pitch);
     let (passes, stagnated) = router.negotiate();
     router.settle();

@@ -463,3 +463,20 @@ fn members_routed_alone_are_still_matched_in_length() {
     let skew = (length("SER_P") - length("SER_N")).abs();
     assert!(skew <= 100_000.0, "skew {skew} nm: {:?}", res.notes);
 }
+
+/// A small board uses the finest grid only when the quick one leaves something open.
+#[test]
+fn the_finest_grid_is_used_only_where_the_quick_one_fails() {
+    let mut p = empty("quick", 20.0, 10.0, layers(2, &[]));
+    let ends = [(3.0, 5.0, "A"), (17.0, 5.0, "A")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &ends);
+    let res = router::route(&p, &RouterOptions::default());
+    assert_complete(&p, &res);
+    assert_eq!(res.grid_pitch, 100_000);
+    // Pads from edge to edge on both layers: no grid gets past them.
+    pads(&mut p, "W1", Side::Top, (1.0, 9.9), &[(10.0, 5.0, "W1")]);
+    pads(&mut p, "W2", Side::Bottom, (1.0, 9.9), &[(10.0, 5.0, "W2")]);
+    let res = router::route(&p, &RouterOptions::default());
+    assert_eq!(res.failed_connections.len(), 1);
+    assert_eq!(res.grid_pitch, 50_000);
+}
