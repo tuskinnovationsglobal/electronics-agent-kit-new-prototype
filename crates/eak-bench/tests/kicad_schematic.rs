@@ -1,6 +1,7 @@
 //! The KiCad schematic export has EAK's nets. The emitted files are read the way KiCad reads them:
 //! pins come from the embedded symbols, coordinates run down, a symbol is turned and then
-//! mirrored, wires join at their ends and, between them, only at a junction.
+//! mirrored, and a wire joins others at its ends only: between them it takes a label, but a junction
+//! or a pin there connects nothing.
 
 use eak_bench::schematics::{cases, eak_nets, Nets};
 use eak_core::sexpr::{parse, Limits, Node};
@@ -27,13 +28,12 @@ fn property(n: &Node, key: &str) -> String {
     word(all.find(|p| word(p, 1) == key).unwrap(), 2).to_string()
 }
 
-/// One sheet file: its pins, wires, labels and junctions in sheet coordinates.
+/// One sheet file: its pins, wires and labels in sheet coordinates.
 #[derive(Default)]
 struct Page {
     pins: Vec<(At, String)>,
     wires: Vec<(At, At)>,
     labels: Vec<(At, String, bool)>,
-    junctions: Vec<At>,
 }
 
 fn page(text: &str) -> Page {
@@ -85,7 +85,6 @@ fn page(text: &str) -> Page {
             out.labels.push((at(label), name, global));
         }
     }
-    out.junctions = root.children("junction").map(at).collect();
     out
 }
 
@@ -124,10 +123,9 @@ fn nets(pages: &[Page]) -> Nets {
         let point = |p: At| format!("{i} {} {}", p.0, p.1);
         for wire in &page.wires {
             groups.join(&point(wire.0), &point(wire.1));
-            let labels = page.labels.iter().map(|l| l.0);
-            for p in labels.chain(page.junctions.iter().copied()) {
-                if on_wire(p, *wire) {
-                    groups.join(&point(p), &point(wire.0));
+            for (p, _, _) in &page.labels {
+                if on_wire(*p, *wire) {
+                    groups.join(&point(*p), &point(wire.0));
                 }
             }
         }

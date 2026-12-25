@@ -12,9 +12,9 @@
 
 use crate::kicad::{quote, symbols_text, xy_down, GENERATOR};
 use crate::kicad_project::lose;
-use eak_core::geom::Point;
+use eak_core::geom::{point_segment_distance, Point};
 use eak_core::kicad_import::SymbolImport;
-use eak_core::{ComponentDef, Project, SymbolInstance};
+use eak_core::{ComponentDef, Project, SymbolInstance, ON_SEGMENT_TOL_NM};
 use eak_engineering::netlist;
 use eak_engineering::schematic_draw::junctions;
 use sha2::{Digest, Sha256};
@@ -247,6 +247,17 @@ fn renumbers_pads(def: &ComponentDef) -> bool {
     pairs.any(|(pin, pads)| pads.iter().any(|pad| pad != pin))
 }
 
+/// `a`-`b` cut at every point of `cuts` that lies on it. KiCad joins wires only where they end, so
+/// a junction in the middle of an unbroken wire connects nothing.
+fn pieces(a: Point, b: Point, cuts: &[Point]) -> Vec<(Point, Point)> {
+    let on_wire = |p: &Point| point_segment_distance(*p, a, b) <= ON_SEGMENT_TOL_NM;
+    let mut stops: Vec<Point> = cuts.iter().copied().filter(on_wire).collect();
+    stops.extend([a, b]);
+    stops.sort_by(|p, q| a.dist(*p).total_cmp(&a.dist(*q)));
+    stops.dedup();
+    stops.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
 /// One sheet. `own` is the file's UUID and `path` the UUID path from the root to the sheet.
 fn sheet_file(
     project: &Project,
@@ -338,19 +349,26 @@ fn sheet_file(
         writeln!(out, "  )").unwrap();
     }
 
-    let mut wires = Vec::new();
-    for w in sch.wires.values().filter(|w| w.sheet_id == sheet) {
-        wires.push((w.a, w.b));
-        writeln!(
-            out,
-            "  (wire (pts (xy {}) (xy {})) (uuid \"{}\"))",
-            xy_down(w.a),
-            xy_down(w.b),
-            uuid("wire", &w.id)
-        )
-        .unwrap();
+    let wires = sch.wires.values().filter(|w| w.sheet_id == sheet);
+    let lines: Vec<(Point, Point)> = wires.clone().map(|w| (w.a, w.b)).collect();
+    let dots = junctions(&lines, &pins);
+    let mut cuts = dots.clone();
+    for l in sch.labels.values().filter(|l| l.sheet_id == sheet) {
+        if !labels.bus_ports.contains(&l.id) {
+            cuts.push(l.position);
+        }
     }
-    for at in junctions(&wires, &pins) {
+    for w in wires {
+        for (i, (a, b)) in pieces(w.a, w.b, &cuts).into_iter().enumerate() {
+            let id = match i {
+                0 => uuid("wire", &w.id),
+                _ => uuid("wire", &format!("{} {i}", w.id)),
+            };
+            let (a, b) = (xy_down(a), xy_down(b));
+            writeln!(out, "  (wire (pts (xy {a}) (xy {b})) (uuid \"{id}\"))").unwrap();
+        }
+    }
+    for at in dots {
         let at = xy_down(at);
         let id = uuid("junction", &format!("{sheet} {at}"));
         writeln!(out, "  (junction (at {at}) (diameter 0) (uuid \"{id}\"))").unwrap();
