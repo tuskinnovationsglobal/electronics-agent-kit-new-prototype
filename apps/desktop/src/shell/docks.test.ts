@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fixture } from "../fixture.test-data";
 import { GRID_KINDS } from "../grid";
 import { componentsOf, editorFor, filterItems, netsOf, objectsOf, pagesOf, pcbObjects, schematicPlace } from "./designManagerData";
-import { clampSize, defaultLayout, layoutKey, LIMITS, loadLayout, migrateV1, patchLayout, sanitizeLayout, saveLayout } from "./layout";
+import { clampSize, defaultLayout, layoutKey, LIMITS, loadLayout, migrateV1, migrateV2, patchLayout, sanitizeLayout, saveLayout } from "./layout";
 import { stripText } from "./CanvasStrip";
 import { rightTabs, shownRightTab } from "./RightDock";
 import type { ConnectivityReport } from "../types";
@@ -12,9 +12,11 @@ import type { ConnectivityReport } from "../types";
 afterEach(() => localStorage.clear());
 
 describe("dock layout (spec UI-01)", () => {
-  it("defaults per workspace: editors open the design manager and the right dock, the PCB shows Layers", () => {
+  it("defaults per workspace: the design manager is open, the bottom dock closed, the right dock open only in the PCB on Layers", () => {
     expect(defaultLayout("schematic").left.tab).toBe("design");
-    expect(defaultLayout("schematic").right).toMatchObject({ open: true, tab: "properties" });
+    expect(defaultLayout("schematic").left.open).toBe(true);
+    expect(defaultLayout("schematic").right).toMatchObject({ open: false, tab: "properties" });
+    for (const ws of ["home", "schematic", "pcb", "3d", "file"] as const) expect(defaultLayout(ws).bottom).toMatchObject({ open: false, tab: "messages" });
     expect(defaultLayout("pcb").right).toMatchObject({ open: true, tab: "layers" });
     expect(defaultLayout("home").right.open).toBe(false);
     expect(defaultLayout("3d").left.tab).toBe("project");
@@ -51,13 +53,26 @@ describe("dock layout (spec UI-01)", () => {
     saveLayout("schematic", defaultLayout("schematic"));
     expect(loadLayout("schematic")).toEqual(defaultLayout("schematic"));
   });
+  it("migrates a layout saved while every dock was open: sizes, tabs and the left dock stay, the docks that opened by themselves close", () => {
+    const old = { left: { open: false, size: 300, tab: "assets" }, right: { open: true, size: 333, tab: "filter" }, bottom: { open: true, size: 180, tab: "log" } };
+    expect(migrateV2("schematic", old)).toEqual({ left: old.left, right: { ...old.right, open: false }, bottom: { open: false, size: 180, tab: "messages" } });
+    // the PCB still opens its right dock by default, unless the user had closed it
+    expect(migrateV2("pcb", old).right.open).toBe(true);
+    expect(migrateV2("pcb", { ...old, right: { ...old.right, open: false } }).right.open).toBe(false);
+    expect(migrateV2("pcb", { ...old, bottom: { ...old.bottom, tab: "bom" } }).bottom.tab).toBe("bom");
+    localStorage.setItem("eak.layout.v2.schematic", JSON.stringify(old));
+    expect(loadLayout("schematic")).toEqual(migrateV2("schematic", old));
+    // what the user opens from now on is kept
+    saveLayout("schematic", patchLayout(loadLayout("schematic"), "bottom", { open: true }));
+    expect(loadLayout("schematic").bottom.open).toBe(true);
+  });
 });
 
 describe("right dock tabs", () => {
   it("Layers exists only in the PCB; Filter is disabled with its reason; a stored tab that does not apply falls back", () => {
     expect(rightTabs(false).map((t) => t.id)).toEqual(["properties", "filter"]);
     expect(rightTabs(true).map((t) => t.id)).toEqual(["properties", "filter", "layers"]);
-    expect(rightTabs(true).find((t) => t.id === "filter")!.disabled).toMatch(/B3/);
+    expect(rightTabs(true).find((t) => t.id === "filter")!.disabled).toMatch(/^Not available yet/);
     expect(shownRightTab("layers", false)).toBe("properties");
     expect(shownRightTab("filter", true)).toBe("properties");
     expect(shownRightTab("layers", true)).toBe("layers");

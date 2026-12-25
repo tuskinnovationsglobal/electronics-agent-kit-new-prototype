@@ -1,25 +1,46 @@
 //! Eyes for agents (ADR-0073): render the schematic to files an agent can open, and measure how
 //! readable it is. Neither tool changes the design.
 //!
-//! * `render_schematic` writes SVG and PDF files of one sheet or all sheets into
+//! * `render_schematic` writes SVG, PDF and PNG files of one sheet or all sheets into
 //!   `<project>/output/schematic-rev-N/` and returns the paths, page sizes and the bounding box
 //!   of every symbol, label and bus.
 //! * `schematic_readability` runs `eak_validation::readability` (SCH-001..SCH-015).
 //!
-//! There is no PNG output: no crate in the dependency tree rasterises SVG. There is no board
-//! render either: the board is drawn only by the desktop canvas (TypeScript).
+//! The board has its own tool in `board_eyes` (ADR-0085).
 
 use crate::tools::{fail, props, str_schema, Category, ErrorCode, Fail, UNITS};
 use eak_core::{Id, Project, Rect};
 use eak_engineering::schematic_draw::{border, title_block, title_rows, Bounds};
+use eak_manufacturing::picture;
 use eak_manufacturing::schematic_doc::{self, Page, TitleBlock};
 use eak_runtime::{store, Engine};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const RENDER: &str = "render_schematic";
 pub const READABILITY: &str = "schematic_readability";
+
+/// Whether `tool` draws the design into files.
+pub(crate) fn draws(tool: &str) -> bool {
+    tool == RENDER || tool == crate::board_eyes::RENDER
+}
+
+/// Run a drawing tool. `dir` is the project folder; `proposal` names the proposal whose copy of
+/// the project `p` is, so its render never replaces the project's own.
+pub(crate) fn draw(
+    tool: &str,
+    p: &Project,
+    dir: Option<&Path>,
+    proposal: Option<&str>,
+    args: &Value,
+) -> Result<Value, Fail> {
+    if tool == RENDER {
+        render(p, dir, proposal, args)
+    } else {
+        crate::board_eyes::render(p, dir, proposal, args)
+    }
+}
 
 pub fn tool_specs() -> Vec<(&'static str, Category, &'static str, Value)> {
     let sheet = || str_schema("sheet id, name or 1-based number; default: every sheet");
@@ -27,11 +48,12 @@ pub fn tool_specs() -> Vec<(&'static str, Category, &'static str, Value)> {
         (
             RENDER,
             Category::Read,
-            "Draw the schematic as an engineer sees it (symbol graphics, pins with names and numbers, power ports, labels, buses, wires, border and title block) into SVG (one file per sheet) and PDF files under <project>/output/schematic-rev-N. Returns the file paths, each sheet's size, frame, title block and the bounding box of every symbol, label and bus, and which objects lie outside the page. Look at the result after each sheet. Does not change the design. No PNG and no board render.",
+            "Draw the schematic as an engineer sees it (symbol graphics, pins with names and numbers, power ports, labels, buses, wires, border and title block) into SVG and PNG (one file per sheet) and PDF files under <project>/output/schematic-rev-N. Returns the file paths, each sheet's size, frame, title block and the bounding box of every symbol, label and bus, and which objects lie outside the page. Look at the result after each sheet: ask for \"png\" if you read images. Does not change the design. For the board use render_board.",
             props(
                 json!({
                     "sheet": sheet(),
-                    "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "pdf"]}, "description": "default: both"},
+                    "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "pdf", "png"]}, "description": "default: svg and pdf"},
+                    "png_size": png_size_schema(),
                 }),
                 &[],
             ),
@@ -42,6 +64,7 @@ pub fn tool_specs() -> Vec<(&'static str, Category, &'static str, Value)> {
             "Geometric neatness of the schematic: objects off the sheet, off-grid parts, overlapping bodies, wires through symbols, crossings, slanted wires, overprinted text, stacked labels, label-only connectivity, floating parts, distant decoupling, wrong-way power ports, crowded sheets. Typed findings SCH-001..SCH-015 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat` (true only when every rule was evaluated and reported no warning or error). Says nothing about electrical correctness: run ERC for that. A run over every sheet is stored as evidence.",
             props(json!({"sheet": sheet()}), &[]),
         ),
+        crate::board_eyes::tool_spec(),
     ]
 }
 
@@ -90,20 +113,65 @@ fn sheet_arg(p: &Project, args: &Value) -> Result<Option<Id>, Fail> {
     }
 }
 
-/// `render_schematic`. `dir` is the project folder; `proposal` names the proposal whose copy of
-/// the project `p` is, so its render never replaces the project's own.
-pub(crate) fn render(
+/// `<project>/output/<what>-rev-N`, with the proposal's id added for a proposal's copy.
+pub(crate) fn output_dir(
+    p: &Project,
+    dir: Option<&Path>,
+    what: &str,
+    proposal: Option<&str>,
+) -> Result<PathBuf, Fail> {
+    let dir = dir.ok_or_else(|| {
+        let msg = "a render needs a saved project folder";
+        fail(ErrorCode::Precondition, msg)
+    })?;
+    let mut folder = format!("{what}-rev-{}", p.revision);
+    if let Some(id) = proposal {
+        folder.push_str(&format!("-{id}"));
+    }
+    Ok(dir.join("output").join(folder))
+}
+
+pub(crate) fn storage(e: std::io::Error) -> Fail {
+    fail(ErrorCode::Storage, e.to_string())
+}
+
+pub(crate) fn png_size_schema() -> Value {
+    let (min, max) = picture::LONG_SIDE_RANGE.into_inner();
+    let default = picture::DEFAULT_LONG_SIDE;
+    json!({
+        "type": "integer", "minimum": min, "maximum": max,
+        "description": format!("pixels on the long side of a PNG, {min} to {max}; default {default}"),
+    })
+}
+
+/// The `png_size` argument.
+pub(crate) fn png_size(args: &Value) -> Result<u32, Fail> {
+    let v = match args.get("png_size") {
+        None | Some(Value::Null) => return Ok(picture::DEFAULT_LONG_SIDE),
+        Some(v) => v,
+    };
+    let size = v.as_u64().and_then(|n| u32::try_from(n).ok());
+    match size.filter(|n| picture::LONG_SIDE_RANGE.contains(n)) {
+        Some(n) => Ok(n),
+        None => {
+            let (min, max) = picture::LONG_SIDE_RANGE.into_inner();
+            let msg = format!("png_size must be a whole number from {min} to {max}, got {v}");
+            Err(fail(ErrorCode::InvalidArguments, msg))
+        }
+    }
+}
+
+/// `render_schematic`.
+fn render(
     p: &Project,
     dir: Option<&Path>,
     proposal: Option<&str>,
     args: &Value,
 ) -> Result<Value, Fail> {
-    let dir = dir.ok_or_else(|| {
-        let msg = "a render needs a saved project folder";
-        fail(ErrorCode::Precondition, msg)
-    })?;
+    let out = output_dir(p, dir, "schematic", proposal)?;
     let only = sheet_arg(p, args)?;
-    let (svg, pdf) = formats(args)?;
+    let formats = formats(args, &["svg", "pdf", "png"], &["svg", "pdf"])?;
+    let size = png_size(args)?;
     let tb = TitleBlock {
         project: p.name.clone(),
         revision: p.revision,
@@ -115,35 +183,37 @@ pub(crate) fn render(
     if let Some(id) = &only {
         pages.retain(|page| page.sheet_id == *id);
     }
-    let mut folder = format!("schematic-rev-{}", p.revision);
-    if let Some(id) = proposal {
-        folder.push_str(&format!("-{id}"));
-    }
-    let out = dir.join("output").join(folder);
     let title = format!("{} schematic, revision {}", p.name, p.revision);
     let stem = eak_manufacturing::file_stem(p);
     let mut files: Vec<(Value, String, Vec<u8>)> = vec![];
-    if svg {
+    if formats.contains(&"svg") {
         for page in &pages {
             let text = schematic_doc::svg(page, &format!("{title}, {}", page.sheet));
             let name = format!("{stem}-sheet-{}.svg", page.number);
             files.push((json!(page.sheet_id), name, text.into_bytes()));
         }
     }
-    if pdf {
+    if formats.contains(&"png") {
+        for page in &pages {
+            let png = picture::png(&picture::of_page(page), size)
+                .map_err(|e| fail(ErrorCode::Internal, e))?;
+            let name = format!("{stem}-sheet-{}.png", page.number);
+            files.push((json!(page.sheet_id), name, png.bytes));
+        }
+    }
+    if formats.contains(&"pdf") {
         let name = match &pages[..] {
             [page] if only.is_some() => format!("{stem}-sheet-{}.pdf", page.number),
             _ => format!("{stem}-schematic.pdf"),
         };
         files.push((json!(only), name, schematic_doc::pdf(&pages, &title)));
     }
-    let storage = |e: std::io::Error| fail(ErrorCode::Storage, e.to_string());
     std::fs::create_dir_all(&out).map_err(storage)?;
     let mut written = vec![];
     for (sheet_id, name, bytes) in &files {
         let path = out.join(name);
         store::atomic_write(&path, bytes).map_err(storage)?;
-        let format = if name.ends_with(".pdf") { "pdf" } else { "svg" };
+        let format = &name[name.len() - 3..];
         written.push(json!({
             "format": format, "path": path, "sheet_id": sheet_id, "bytes": bytes.len(),
         }));
@@ -156,30 +226,31 @@ pub(crate) fn render(
         "sheets": sheets,
         "units": UNITS,
         "axes": "x right, y up, origin at the sheet's lower-left corner; an SVG's y runs down (svg_y = height - y)",
-        "not_available": {
-            "png": "EAK has no SVG rasteriser; open the SVG or the PDF",
-            "board": "the board is drawn only by the desktop app",
-        },
         "next": "look at each sheet, then run schematic_readability and fix what it reports",
     }))
 }
 
-/// (svg, pdf) from the `formats` argument.
-fn formats(args: &Value) -> Result<(bool, bool), Fail> {
+/// The `formats` argument: some of the `known` ones, each once and in that order.
+pub(crate) fn formats(
+    args: &Value,
+    known: &[&'static str],
+    default: &[&'static str],
+) -> Result<Vec<&'static str>, Fail> {
     let list = match args.get("formats") {
-        None | Some(Value::Null) => return Ok((true, true)),
+        None | Some(Value::Null) => return Ok(default.to_vec()),
         Some(Value::Array(a)) if !a.is_empty() => a,
         Some(_) => {
-            let msg = "formats must be a non-empty list of svg and pdf";
+            let msg = format!("formats must be a non-empty list of {}", known.join(", "));
             return Err(fail(ErrorCode::InvalidArguments, msg));
         }
     };
-    if let Some(bad) = list.iter().find(|f| **f != "svg" && **f != "pdf") {
-        let msg = format!("format must be svg or pdf, got {bad}");
+    let is_known = |f: &Value| f.as_str().is_some_and(|f| known.contains(&f));
+    if let Some(bad) = list.iter().find(|f| !is_known(f)) {
+        let msg = format!("format must be one of {}, got {bad}", known.join(", "));
         return Err(fail(ErrorCode::InvalidArguments, msg));
     }
-    let has = |name: &str| list.iter().any(|f| *f == name);
-    Ok((has("svg"), has("pdf")))
+    let asked = |name: &&&'static str| list.iter().any(|f| f == **name);
+    Ok(known.iter().filter(asked).copied().collect())
 }
 
 /// Size, frame and object bounding boxes of one rendered page (nanometres).

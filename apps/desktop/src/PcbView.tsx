@@ -5,7 +5,7 @@ import { api } from "./api";
 import { Canvas, type DragHandler } from "./Canvas";
 import { isTyping, type EditCtx } from "./EditContext";
 import { mmToNm, outlineFrom, samePoint, snapPoint } from "./editing";
-import { Coords, GridLayer, Rulers, snapStepNm, useGridConfig } from "./grid";
+import { GridLayer, Rulers, snapStepNm, useGridConfig } from "./grid";
 import * as P from "./tools/pcb/selection";
 import * as O from "./tools/pcb/outline";
 import { OutlinePanel } from "./tools/pcb/OutlinePanel";
@@ -46,7 +46,7 @@ import { isActiveEditor, useDocId, useRegisterTools } from "./shell/viewState";
 import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
-import { usePcbRenderer, type PcbRenderer } from "./render/flag";
+import { pcbRenderer } from "./render/flag";
 import { buildPcbScene, fillPath } from "./render/pcbScene";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
@@ -77,7 +77,7 @@ interface Props {
 }
 
 type Tool = "select" | "outline" | "move" | "route" | "via" | "delete" | "zone" | "region" | "cutout" | "text" | "dimension";
-/** The editor's tools; the first nine have digit keys (in this order). */
+/** The editor's tools; the first nine have digit keys (in this order). The toolbar and the Edit, Place and Route menus arm them too. */
 export const TOOLS: [Tool, string][] = [
   ["select", "Select"],
   ["outline", "Board outline"],
@@ -294,10 +294,9 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   // Footprint edits (R, F, the selection bar) belong to the Select and Move tools only.
   const footprintTool = MOVE_TOOLS.includes(tool);
 
-  // Renderer: the Canvas2D scene (default where a 2D context exists) or the SVG fallback.
-  const [rendererChoice, setRenderer, canvasOk] = usePcbRenderer();
+  // Renderer: the Canvas2D scene, or SVG where no 2D canvas context exists or it fails to start.
   const [ctxFailed, setCtxFailed] = useState(false);
-  const useCanvas = rendererChoice === "canvas" && !ctxFailed;
+  const useCanvas = !ctxFailed && pcbRenderer() === "canvas";
   const activeKey = layerKey(layer);
   const hiddenKey = [...lv.hidden].sort().join(",");
   const colourKey = order.map((l) => lv.colourOf(l)).join(",");
@@ -911,7 +910,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
             onChange: (v) => v !== mode && toggleMode(),
             title: "45° or 90° corners (/)",
           },
-          { kind: "unavailable", name: "Arc corners", label: "Arc corners", reason: "Unavailable: the route tool draws straight 45° / 90° segments only. The EAK-IR stores arc tracks (schema v4, AddTrack arc_deg) and the canvas draws them, but the route tool does not make arc corners yet" },
+          { kind: "unavailable", name: "Arc corners", label: "Arc corners", reason: "Unavailable: the route tool draws straight 45° / 90° segments only" },
           {
             kind: "select",
             name: "Obstacle mode",
@@ -964,7 +963,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
           ? [
               ...layerNet,
               { kind: "text", name: "Zone clearance", label: "Clearance (mm)", value: zoneClearance, onChange: setZoneClearance, placeholder: "rule default" },
-              { kind: "unavailable", name: "Zone fill", label: "Fill method, islands, priority", reason: "Unavailable: the engine fills every zone solid (0.1 mm raster, thermal reliefs, dead islands removed) and the EAK-IR has no fill-method, island or priority fields" },
+              { kind: "unavailable", name: "Zone fill", label: "Fill method, islands, priority", reason: "Unavailable: every zone is filled solid, with thermal reliefs and dead islands removed; fill method, island and priority options do not exist yet" },
             ]
           : tool === "region"
             ? [
@@ -993,10 +992,13 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
     selection: { ...NO_SELECTION, footprints: sel, tracks: selTrack ? [selTrack.id] : [], vias: selVia ? [selVia.id] : [], zones: selZone ? [selZone.id] : [] },
     // F2 (S2): Edit › Delete, the toolbar and the context menu run the PCB's own delete, never DeleteSymbol.
     ops: edit
-      ? { delete: { state: edit.busy ? "An engine command is running" : deletion().cmd ? true : sel.length ? `${fps(sel.length)} locked; unlock to delete` : "Select a track, via, zone or footprint first", run: deleteSelection } }
+      ? { delete: { state: edit.busy ? "Wait for the running command to finish" : deletion().cmd ? true : sel.length ? `${fps(sel.length)} locked; unlock to delete` : "Select a track, via, zone or footprint first", run: deleteSelection } }
       : undefined,
   });
   const inspector = useHasInspector();
+  // The options strip floats over the foot of the canvas while a tool is armed or something is
+  // selected, so neither ever resizes the canvas.
+  const showOptions = tool !== "select" || !!selTrack || !!selVia || !!selZone || sel.length > 0;
   // A click on a footprint selects its symbol (cross-probe), as the SVG footprint's onClick does.
   const canvasPoint = (x: number, y: number, e: React.PointerEvent) => {
     const id = hitAt(e, "data-footprint-id", x, y);
@@ -1006,49 +1008,9 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   };
 
   return (
-    <section className={`view pcb-view${lv.outline ? " outline-view" : ""}`} aria-label="PCB view" data-flip={lv.flip ? "true" : undefined} data-outline-view={lv.outline ? "true" : undefined} data-zone-fills={zoneFills ? zoneFills.length : undefined} data-regions={Object.keys(pcb.regions ?? {}).length} data-cutouts={cutouts.length} data-texts={Object.keys(pcb.texts ?? {}).length} data-dimensions={Object.keys(pcb.dimensions ?? {}).length}>
-      <header className="view-header">
-        <span>PCB</span>
-        {edit ? (
-          <div className="tools" role="toolbar" aria-label="PCB tools">
-            {TOOLS.map(([t, label], i) => (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={tool === t}
-                className={tool === t ? "on" : ""}
-                title={i < 9 ? `${label} (${i + 1})` : `${label} (Place menu)`}
-                onClick={() => choose(t)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className="muted">
-            {outline.length ? "" : "no board outline yet · "}read-only · wheel zoom · drag pan · double-click fit
-          </span>
-        )}
-        <Coords at={vdrag?.to ?? hover} unit={grid.unit} />
-        <label
-          className="renderer-pick"
-          title={
-            canvasOk && !ctxFailed
-              ? "Canvas2D draws large boards faster; SVG is the original renderer, kept as a fallback"
-              : "Canvas2D is unavailable here (no 2D canvas context), so the SVG renderer is used"
-          }
-        >
-          Renderer
-          <select aria-label="PCB renderer" value={useCanvas ? "canvas" : "svg"} onChange={(e) => setRenderer(e.target.value as PcbRenderer)}>
-            <option value="canvas" disabled={!canvasOk || ctxFailed}>
-              {canvasOk && !ctxFailed ? "Canvas2D" : "Canvas2D (unavailable)"}
-            </option>
-            <option value="svg">SVG (fallback)</option>
-          </select>
-        </label>
-      </header>
-      {edit && (
-        <div className="tool-options">
+    <section className={`view pcb-view${lv.outline ? " outline-view" : ""}`} aria-label="PCB view" data-tool={tool} data-flip={lv.flip ? "true" : undefined} data-outline-view={lv.outline ? "true" : undefined} data-zone-fills={zoneFills ? zoneFills.length : undefined} data-regions={Object.keys(pcb.regions ?? {}).length} data-cutouts={cutouts.length} data-texts={Object.keys(pcb.texts ?? {}).length} data-dimensions={Object.keys(pcb.dimensions ?? {}).length}>
+      {edit && showOptions && (
+        <div className="tool-options" role="group" aria-label="Tool options">
           {!inspector && <ToolOptionFields fields={options} layout="strip" />}
           {tool === "route" && (
             <>
@@ -1094,7 +1056,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
               >
                 Route next ({unrouted.length} unrouted)
               </button>
-              <button type="button" title="Run DRC (clearance and connectivity) in eak-validation" onClick={checkRouting}>
+              <button type="button" title="Run DRC: clearance and connectivity" onClick={checkRouting}>
                 Check routing
               </button>
             </>
@@ -1119,7 +1081,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
           {tool === "text" && movingText && (
             <span className="selection-bar" role="group" aria-label="Text selection">
               <span className="muted">{`text "${pcb.texts?.[movingText]?.text ?? ""}" picked`}</span>
-              <button type="button" title="Turn the picked text 90° (MovePcbText)" onClick={rotateText}>
+              <button type="button" title="Turn the picked text 90°" onClick={rotateText}>
                 Rotate 90°
               </button>
               <button type="button" title="Put the text down where it is (Esc)" onClick={() => setMovingText(null)}>
@@ -1144,7 +1106,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
                     Width (mm)
                     <input aria-label="Selected track width" inputMode="decimal" size={6} value={trackWidthText} onChange={(e) => setTrackWidthText(e.target.value)} />
                   </label>
-                  <button type="button" {...gate(widthFromMm(trackWidthText) === null ? "Type a positive width in mm first" : null, "Set the track width (EditTrack)")} onClick={() => applyTrackEdit({ width: widthFromMm(trackWidthText) ?? undefined })}>
+                  <button type="button" {...gate(widthFromMm(trackWidthText) === null ? "Type a positive width in mm first" : null, "Set the track width")} onClick={() => applyTrackEdit({ width: widthFromMm(trackWidthText) ?? undefined })}>
                     Apply width
                   </button>
                   <select aria-label="Selected track layer" value={layerKey(selTrack.layer)} onChange={(e) => { const l = order.find((o) => layerKey(o) === e.target.value); if (l) applyTrackEdit({ layer: l }); }}>
@@ -1194,15 +1156,14 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
             </span>
           )}
           <span className="muted hint">
-            {outline.length === 0 && tool !== "outline" && "No board outline yet — use Board outline. "}
             {tool === "outline" && "Pick a shape and type exact sizes, or click two opposite corners (3+ points = polygon) then Enter · drag a vertex handle to edit"}
-            {tool === "select" && (sel.length ? `${fps(sel.length)} selected · drag to move · R rotate · F flip · Esc clear` : "Click a footprint (Shift adds, Ctrl toggles) or drag a box · middle-drag pans")}
+            {tool === "select" && sel.length > 0 && `${fps(sel.length)} selected · drag to move · R rotate · F flip · Esc clear`}
             {tool === "move" && (picked ? "Click the new position" : "Drag a footprint, or click one then its destination")}
             {tool === "route" &&
               (draft
                 ? `${feedbackText(live) || "Move to the target"} · click fixes · Enter commits · L layer (via) · / 45°/90° · Backspace undoes a step · Esc cancels`
                 : "Click a pad (or track end) to start routing its net; airwires show what is still unrouted")}
-            {tool === "select" && selTrack && ` · track ${selTrack.net} selected · Delete removes it`}
+            {tool === "select" && selTrack && `track ${selTrack.net} selected · Delete removes it`}
             {tool === "via" && "Click a pad, track end or point"}
             {tool === "delete" && "Click a track, via, footprint, zone, keep-out, cut-out, text or dimension"}
             {tool === "zone" && "Pick layer and net, click two opposite corners (or 3+ points), then Enter"}

@@ -8,6 +8,7 @@
 //! "manufacturing-ready": independent engineering review and fabricator DFM are required.
 
 pub mod assembly;
+pub mod board_render;
 pub mod bom;
 pub mod bom_config;
 pub mod distributor;
@@ -21,6 +22,7 @@ pub mod library_link;
 pub mod matching;
 pub mod netlist_export;
 pub mod outputs;
+pub mod picture;
 pub mod provider;
 pub mod readback;
 pub mod schematic_doc;

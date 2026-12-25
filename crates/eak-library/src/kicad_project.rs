@@ -425,7 +425,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
     }
     let pcb = &project.pcb;
     lose(&mut losses, pcb.footprints.len(), "footprint outlines");
-    lose(&mut losses, pcb.regions.len(), "keep-out/constraint regions");
+    lose(&mut losses, pcb.regions.len(), "rule regions");
     lose(&mut losses, pcb.texts.len(), "board texts");
     lose(&mut losses, pcb.dimensions.len(), "dimensions");
 

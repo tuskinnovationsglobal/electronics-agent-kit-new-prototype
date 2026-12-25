@@ -117,7 +117,7 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `import_ses`, `import_kicad_part`, `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
@@ -177,10 +177,10 @@ unconfirmed values in your report.
 You cannot see the canvas, and ERC says nothing about neatness: a sheet with parts off the page
 and text over wires passes ERC. After you finish or change a sheet:
 
-1. `eak render [SHEET] --json` (tool `render_schematic {sheet?, formats?}`) draws it to SVG and PDF
-   in `output/schematic-rev-N/` and returns the paths, the sheet size, the border and title-block
+1. `eak render [SHEET] --json` (tool `render_schematic {sheet?, formats?, png_size?}`) draws it to SVG and PDF
+   (and PNG when `formats` has `"png"`) in `output/schematic-rev-N/` and returns the paths, the sheet size, the border and title-block
    rectangles, and the bounding box of every symbol, label and bus. `SHEET` is an id, a name or a
-   1-based number. Open the PDF or SVG if you can view files; otherwise use the boxes. Objects in
+   1-based number. Open the PNG, PDF or SVG if you can view files; otherwise use the boxes. Objects in
    `outside_page` are not visible in the files at all.
 2. `eak readability [SHEET] --json` (tool `schematic_readability {sheet?}`) measures the same drawing
    and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
@@ -194,7 +194,32 @@ and text over wires passes ERC. After you finish or change a sheet:
 `neat: true` means every rule ran and none reported a warning or an error. It is not an
 electrical check: run ERC as well. Error-level findings hold the `pcb_sync` gate. In propose mode both tools show the
 copy with your proposal applied. The rule table is at the top of
-`crates/eak-validation/src/readability.rs`. There is no PNG output and no board render.
+`crates/eak-validation/src/readability.rs`.
+
+## Look at the board (ADR-0085)
+
+DRC tells you what breaks a rule, not whether the placement makes sense. Render the board and open
+the pictures **after placement** and again **after routing**:
+
+1. `eak render-board [VIEW] --json` (tool `render_board {view?, formats?, highlight_nets?,
+   show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
+   returns their paths, the board's bounding box and, per view, the `tracks`, `vias`, `zones` and
+   `holes` drawn and the number of `unrouted` connections on the whole board. A later render of the
+   same view and revision replaces the file.
+2. Views: `top`, `bottom`, `all` (every copper layer through the board; these three are the
+   default), `layers` (one picture per layer) or one layer such as `layer:In1.Cu`, `layer:F.Mask`,
+   `layer:drills`. The bottom view and single bottom layers are mirrored: they show the board from
+   below. The rulers give board coordinates in millimetres in every view, so you can read a
+   position off the picture and use it in a command.
+3. After placement look for parts off the board or on top of each other, connectors away from
+   their edge, decoupling capacitors far from their pins, and long or crossing dashed yellow lines
+   (unrouted connections). Move parts and render again before you route.
+4. After routing look for yellow lines that are left, detours, pours cut into strips and tracks
+   through keep-outs. `highlight_nets` draws named nets in magenta and fades the rest; `show_drc`
+   marks each finding that has a location with its number and rule, listed under `drc.marked`.
+
+A picture proves nothing: run `run_check drc` as well. A PNG leaves out pad numbers too small to
+read (`pad_numbers_too_small`); raise `png_size` or open the SVG for them.
 
 ## Design review checks (ERC-026..032)
 
@@ -230,7 +255,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    port (the PWR_FLAG equivalent) on the connector pin of every external rail and of GND:
    `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Otherwise
    ERC-003 reports "nothing drives it"; its fix text names the exact command.
-2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, then `AutoRoute` (signals and power).
+2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, `render_board` (look at the placement and fix it),
+   then `AutoRoute` (signals and power) and `render_board` again.
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted.
 3. Pour GND on **every** copper layer (`AddZone` per layer over the board), then
