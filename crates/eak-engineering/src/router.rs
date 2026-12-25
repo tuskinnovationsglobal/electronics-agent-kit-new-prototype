@@ -1071,27 +1071,35 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     let nets = unplaced(&placed);
     let mut open: Vec<negotiate::Open> = vec![];
     if !nets.is_empty() {
-        let mut out = negotiate::run(&env, &nets, &placed);
-        let mut dropped = false;
-        if !out.open.is_empty() && !escaped.is_empty() {
+        let coupled_run = negotiate::start(&env, &nets, &placed);
+        let left = coupled_run.open();
+        let mut fuller = None;
+        if left > 0 && !escaped.is_empty() {
             // A coupled pair is never worth an open connection.
             let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
             let kept: Vec<Placed> = placed.iter().filter(|x| !gone(x.conn)).cloned().collect();
-            let alone = negotiate::run(&env, &unplaced(&kept), &kept);
-            if alone.open.len() < out.open.len() {
+            let alone = negotiate::start(&env, &unplaced(&kept), &kept);
+            let alone_left = alone.open();
+            if alone_left < left {
                 for ci in escaped.keys() {
                     let why = format!(
-                        "one connection routed as two single nets: COSTS_CONNECTIONS: with the pair coupled {} connection(s) stay open, without {}",
-                        out.open.len(),
-                        alone.open.len()
+                        "one connection routed as two single nets: COSTS_CONNECTIONS: with the pair coupled {left} connection(s) stay open, without {alone_left}"
                     );
                     pair_notes.insert(*ci, why);
                     pair_fails.insert(*ci, PairFail::CostsConnections);
                 }
-                (out, placed) = (alone, kept);
-                dropped = true;
+                fuller = Some((alone.finish(), kept));
             }
         }
+        let dropped = fuller.is_some();
+        let out = match fuller {
+            Some((alone, kept)) => {
+                drop(coupled_run);
+                placed = kept;
+                alone
+            }
+            None => coupled_run.finish(),
+        };
         placed.extend(out.placed);
         // Pairs given up for that try again in the room the finished board leaves: nothing else
         // moves, so this cannot open a connection.

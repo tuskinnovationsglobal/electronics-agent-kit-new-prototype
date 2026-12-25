@@ -429,9 +429,9 @@ struct World {
     slots: Vec<usize>,
     /// Extra cost of a horizontal / vertical step per slot (preferred directions).
     lean: Vec<(u32, u32)>,
-    /// Cells per history tile side, tiles per row.
-    tile: usize,
-    tile_cols: usize,
+    /// Index of the first history tile of each grid row; a column adds `tile_col`.
+    tile_row: Vec<u32>,
+    tile_col: Vec<u32>,
     history: Vec<Vec<u16>>,
     /// Cells too near a via of the net being routed for another drill (`== serial`).
     own_drill: Vec<u32>,
@@ -483,8 +483,10 @@ impl World {
             field,
             n,
             lean,
-            tile,
-            tile_cols,
+            tile_row: (0..field.rows)
+                .map(|r| (r / tile * tile_cols) as u32)
+                .collect(),
+            tile_col: (0..field.cols).map(|c| (c / tile) as u32).collect(),
             history: vec![vec![0; tiles]; slots.len()],
             own_drill: vec![0; n],
             serial: 0,
@@ -499,7 +501,7 @@ impl World {
     }
 
     fn tile_of(&self, c: usize, r: usize) -> usize {
-        (r / self.tile) * self.tile_cols + c / self.tile
+        (self.tile_row[r] + self.tile_col[c]) as usize
     }
 }
 
@@ -632,11 +634,10 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     } else {
         vec![]
     };
-    let h = |i: usize| -> u32 {
+    let h = |c: usize, r: usize| -> u32 {
         if !guided {
             return 0;
         }
-        let (c, r) = (i % cols, i / cols);
         let to_box = |b: &GoalBox| {
             let dx = b.c0.saturating_sub(c).max(c.saturating_sub(b.c1)) as u32;
             let dy = b.r0.saturating_sub(r).max(r.saturating_sub(b.r1)) as u32;
@@ -653,7 +654,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
             s.parent[st] = NONE;
             s.last_via[st] = NONE;
             s.dir[st] = DIR_NONE;
-            let f = p.cost.saturating_add(h(st % n));
+            let f = p.cost.saturating_add(h(st % n % cols, st % n / cols));
             heap.push(Reverse((f, NONE - p.cost, p.state)));
         }
     }
@@ -739,7 +740,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
                 s.parent[ns] = state;
                 s.last_via[ns] = s.last_via[st];
                 s.dir[ns] = d as u8;
-                heap.push(Reverse((ng.saturating_add(h(ni)), NONE - ng, ns as u32)));
+                heap.push(Reverse((ng.saturating_add(h(nc, nr)), NONE - ng, ns as u32)));
             }
         }
         // Layer change, or a via onto a pour.
@@ -773,7 +774,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
                 s.parent[ns] = state;
                 s.last_via[ns] = i as u32;
                 s.dir[ns] = DIR_VIA;
-                heap.push(Reverse((ng.saturating_add(h(i)), NONE - ng, ns as u32)));
+                heap.push(Reverse((ng.saturating_add(h(c, r)), NONE - ng, ns as u32)));
             }
         }
         for (k, pour) in q.pours.iter().enumerate() {
@@ -876,14 +877,37 @@ fn best_phase(coords: impl Iterator<Item = Nm>, start: Nm, pitch: Nm) -> Nm {
         .map_or(0, |x| x.0)
 }
 
+/// A finished negotiation whose routes are not cleaned up yet.
+pub(super) struct Pending<'a> {
+    router: Router<'a>,
+    passes: Vec<PassSummary>,
+    stagnated: bool,
+}
+
 /// Route `nets` (each with at least one open connection) around the fixed copper and `fixed`.
-pub(super) fn run(env: &Env, nets: &[String], fixed: &[Placed]) -> Outcome {
-    let mut r = Router::new(env, nets, fixed);
-    let (passes, stagnated) = r.negotiate();
-    r.settle();
-    r.recover();
-    r.clean_up();
-    r.finish(passes, stagnated)
+pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) -> Pending<'a> {
+    let mut router = Router::new(env, nets, fixed);
+    let (passes, stagnated) = router.negotiate();
+    router.settle();
+    router.recover();
+    Pending {
+        router,
+        passes,
+        stagnated,
+    }
+}
+
+impl Pending<'_> {
+    /// Connections still open.
+    pub(super) fn open(&self) -> usize {
+        let jobs = self.router.jobs.iter();
+        jobs.map(|j| j.route.open.len()).sum()
+    }
+
+    pub(super) fn finish(mut self) -> Outcome {
+        self.router.clean_up();
+        self.router.finish(self.passes, self.stagnated)
+    }
 }
 
 fn find(uf: &mut [usize], mut x: usize) -> usize {
