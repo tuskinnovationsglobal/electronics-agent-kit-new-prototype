@@ -4,16 +4,16 @@ The single place to take a new rule ID, ADR number or schema version. Take the n
 change this file **in the same pull request** that uses it. If two pull requests take the same value,
 the one that merges second renumbers. IDs are never reused.
 
-Maxima computed from `main` at `ab9acb4` on 2026-12-25.
+Maxima computed from `main` at `ba4e06b` on 2026-12-25.
 
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
 | DRC rule | DRC-033 | DRC-034, DRC-035: work in progress on 2026-12-25. From DRC-040: open stacks | **DRC-036** (to 039) |
 | ERC rule | ERC-025 | ERC-026 to ERC-032: work in progress on 2026-12-25. From ERC-040: open stacks | **ERC-033** (to 039) |
-| MECH rule | MECH-004 | MECH-005: #183 | **MECH-006** |
+| MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-015 | none | **SCH-016** |
-| ADR | 0073 | 0071 to 0084: allocated on 2026-12-25. From 0090: open stacks | **0085** (to 0089) |
-| IR schema version | 11 | none; see below | **12** |
+| ADR | 0098 | 0071 to 0084: allocated on 2026-12-25. 0085: #235. From 0099: open stacks | **0086** (to 0089) |
+| IR schema version | 11 | 12: #237 | **13** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
 `RULES` in `crates/eak-validation/src/readability.rs` (SCH), the files in this folder (ADR),
@@ -22,13 +22,13 @@ gap in the numbers needs a change to that check first.
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack
-is integrated, renumber it into the block from DRC-040, ERC-040 or ADR 0090, and record it here:
+is integrated, renumber it into the block from DRC-040, ERC-040 or ADR 0099, and record it here:
 
 - **DRC-034 to DRC-037** (#170 to #177): renumber from DRC-040.
-- **ADR 0061 to 0077** in the open stacks: renumber from 0090. The numbers 0061 to 0069 are not on
+- **ADR 0061 to 0077** in the open stacks: renumber from 0099 (0090 to 0098 were used by #232). The numbers 0061 to 0069 are not on
   `main`; do not use them for new work.
 - **Schema versions 12 to 15** are claimed by several stacks for different changes. A version number
-  is fixed only on merge: the first to merge takes 12, and the others move up.
+  is fixed only on merge, so each stack takes the next free one when it is integrated.
 
 ## Known debt: duplicate ADR numbers
 Two files on `main` share each of these numbers. Code and documents already cite them, so they are not

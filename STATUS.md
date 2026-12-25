@@ -1,6 +1,6 @@
 # EAK status
 
-The only status document. Checked against the code on `main` on 2026-12-25 (after #229). Direction:
+The only status document. Checked against the code on `main` on 2026-12-25 (after #232). Direction:
 [ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md). The previous long
 per-feature table is in git history (`git show ab9acb4:STATUS.md`).
 
@@ -27,9 +27,9 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 | Requirements | Structured record with status, source and conflicts; requirements panel; domain classifier; DRC-031 compares confirmed values with the design |
 | Library | Built-in generic parts, project library, **personal (user) library**, imported libraries with licence; symbol and footprint editors; KiCad symbol/footprint import; SQLite library database |
 | 3D | Board viewer with cut-outs, camera presets, measuring and cross-probing |
-| Outputs | Gerber, Excellon, BOM (CSV/XLSX), CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG, manifest. Bound to a revision and labelled DRAFT while any gate blocks |
+| Outputs | Gerber, Excellon, BOM (CSV/XLSX), CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG, manifest. Netlists are part of the package, and its files are compared with each other. Bound to a revision and labelled DRAFT while any gate blocks |
 | Router exchange | Specctra `.dsn` export and `.ses` import (`eak export-dsn`, `eak import-ses`) |
-| Simulation | ngspice netlist, `.op` and `.tran`, if ngspice is installed; generic device models only |
+| Simulation | ngspice netlist, `.op` and `.tran`, if ngspice is installed; generic device models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
 | Agents | `eak` CLI, `eak-mcp` server and app endpoint; proposals a person reviews; agent-to-agent messages (WEFT); Agents workspace with conversations; embedded terminal |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
 | Releases | v0.2.0-rc.7 has unsigned packages for Linux x64, Windows x64 and macOS (arm64, x64), and `eak`/`eak-mcp` archives |
@@ -41,7 +41,7 @@ equal to the ERC, DRC, DFM, MECH and SRC rule tables). Every report also lists i
 
 | ERC | DRC | DFM | MECH | SRC (sourcing) | FP (footprint) | PP (pin-to-pad) | SCH (readability) |
 |---|---|---|---|---|---|---|---|
-| 25 | 33 | 10 | 4 | 12 | 9 | 5 | 15 |
+| 25 | 33 | 10 | 5 | 12 | 9 | 5 | 15 |
 
 Free IDs: [docs/decisions/REGISTRY.md](docs/decisions/REGISTRY.md).
 
@@ -64,6 +64,7 @@ Free IDs: [docs/decisions/REGISTRY.md](docs/decisions/REGISTRY.md).
 ## Code exists, but no user can reach it
 These have unit tests in their crate, but no command, app function or agent tool calls them:
 - STEP assembly export (`eak-manufacturing/src/step.rs`);
+- the write-once evidence seal for a package (`eak-manufacturing/src/seal.rs`);
 - KiCad `.kicad_pcb` and `.kicad_sch` import and export (`eak-library/src/kicad_project.rs`);
 - live distributor and datasheet adapter (`eak-library/src/sources/live.rs`). The LCSC source reports
   "not connected".
@@ -71,7 +72,8 @@ These have unit tests in their crate, but no command, app function or agent tool
 ## Not implemented
 - Hierarchical sheets; bus aliases.
 - Single-ended impedance checks and signal integrity beyond declared pairs.
-- Thermal analysis beyond the power-density budget and declared junction temperatures; current density
+- Thermal analysis beyond the power-density budget, track heating (each track alone, reported by the
+  `thermal_analysis` agent tool) and declared junction temperatures; current density
   in zones; creepage along the surface.
 - STEP-model collision; acid-trap, copper-sliver, solder-mask web and paste checks.
 - Panelisation; IPC-2581, ODB++ and GenCAD output.
