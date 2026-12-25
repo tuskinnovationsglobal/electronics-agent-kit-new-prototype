@@ -158,6 +158,8 @@ fn layer_count_changes_are_refused_while_layers_are_in_use() {
         command: eak_runtime::Command::SetLayerCount {
             count: 2,
             board_thickness: None,
+            force: false,
+            reset: false,
         },
         approval: None,
     });
