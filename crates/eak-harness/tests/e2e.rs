@@ -246,6 +246,83 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An agent draws the schematic, looks at the files and measures it (ADR-0073); neither call
+/// moves the revision.
+#[test]
+fn cli_renders_the_schematic_and_reports_its_readability() {
+    let root = temp_dir("eyes");
+    let dir = root.join("eyes.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Eyes"]);
+    assert_eq!(code, 0, "{v}");
+    let r = exec(
+        &dir,
+        0,
+        json!({"type": "PlaceSymbol", "component_id": "C_0805", "position": {"x": 101600000, "y": 101600000}}),
+    );
+    let c1 = r["result"]["created"][0].as_str().unwrap().to_string();
+    let r = exec(
+        &dir,
+        rev(&r),
+        json!({"type": "LabelPin", "symbol_id": c1, "pin": "2", "name": "GND", "kind": "power"}),
+    );
+    // Far off the A4 sheet.
+    let r = exec(
+        &dir,
+        rev(&r),
+        json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": 508000000, "y": 101600000}}),
+    );
+    let r1 = r["result"]["created"][0].as_str().unwrap().to_string();
+
+    let (code, v) = eak(&dir, &["render"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(rev(&v), rev(&r));
+    let files = v["result"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{v}");
+    for f in files {
+        let path = Path::new(f["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("output")), "{f}");
+        let head = std::fs::read(path).unwrap();
+        let magic: &[u8] = if f["format"] == "pdf" {
+            b"%PDF-"
+        } else {
+            b"<?xml"
+        };
+        assert!(head.starts_with(magic), "{f}");
+    }
+    let sheet = &v["result"]["sheets"][0];
+    assert_eq!(sheet["width"], 297000000);
+    assert_eq!(sheet["outside_page"], json!([r1]));
+    let objects = sheet["objects"].as_array().unwrap();
+    let cap = objects.iter().find(|o| o["id"] == c1.as_str()).unwrap();
+    assert!(cap["bbox"]["min"]["x"].as_i64().unwrap() < 101600000);
+
+    // One sheet by number or name; an unknown one is refused with the list of sheets.
+    let (code, v) = eak(&dir, &["render", "1"]);
+    assert_eq!(code, 0, "{v}");
+    let args = r#"{"sheet": "sheet 1", "formats": ["svg"]}"#;
+    let (_, v) = eak(&dir, &["call", "render_schematic", args]);
+    assert_eq!(v["result"]["files"].as_array().unwrap().len(), 1, "{v}");
+    let (_, v) = eak(&dir, &["render", "Power"]);
+    assert_eq!(v["error"]["code"], "not_found", "{v}");
+    assert_eq!(v["error"]["details"]["sheets"][0]["number"], 1);
+
+    // The off-sheet part is an error: exit code 3, not neat, stored as evidence.
+    let (code, v) = eak(&dir, &["readability"]);
+    assert_eq!(code, 3, "{v}");
+    let rep = &v["result"];
+    assert_eq!(rep["neat"], false);
+    assert!(rep["score"].is_number() && rep["not_implemented"].is_array());
+    let off = rep["findings"].as_array().unwrap();
+    assert!(off
+        .iter()
+        .any(|f| f["rule_id"] == "SCH-001" && f["objects"] == json!([r1])));
+    assert_eq!(rep["sheets"][0]["symbols"], 2);
+    assert!(Path::new(rep["evidence_path"].as_str().unwrap()).exists());
+    let (_, v) = eak(&dir, &["readability", "1"]);
+    assert!(v["result"]["evidence_path"].is_null(), "{v}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn mcp_stdio_round_trip() {
     let root = temp_dir("mcp");
@@ -449,5 +526,87 @@ fn cli_records_requirements_and_an_agent_never_confirms_them() {
     let usb = &r["result"]["record"]["fields"]["domain.usb_interface"];
     assert_eq!(usb["status"], "NEEDS_CONFIRMATION", "{r}");
     assert_eq!(usb["source"]["kind"], "calculation", "{r}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ADR-0090 (M8.2) through the real CLI: the spacing tables come with per-cell provenance, every
+/// cell is PROVISIONAL, the loader finds no problem and nothing is a compliance claim.
+#[test]
+fn cli_reads_spacing_tables_with_per_cell_provenance() {
+    let root = temp_dir("tables");
+    let dir = root.join("tables.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Tables"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "spacing_tables"]);
+    assert_eq!(code, 0, "{r}");
+    let t = &r["result"];
+    assert_eq!(t["loader_problems"], json!([]), "{r}");
+    assert_eq!(t["compliance_claim"], false);
+    let sets = t["datasets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2);
+    for d in sets {
+        assert!(d["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["status"] == "PROVISIONAL"));
+        assert_eq!(d["content_sha256"].as_str().unwrap().len(), 64);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ADR-0091 (M8.4) through the real CLI: the thermal report states its allowed rise, what it does
+/// not model and the junction-temperature state; an empty board evaluates no track.
+#[test]
+fn cli_reads_the_thermal_analysis_with_its_limits() {
+    let root = temp_dir("thermal");
+    let dir = root.join("thermal.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Thermal"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "thermal_analysis"]);
+    assert_eq!(code, 0, "{r}");
+    let t = &r["result"];
+    assert_eq!(t["tracks"], json!([]), "{r}");
+    assert!(t["allowed_rise_c"].as_f64().unwrap() > 0.0);
+    assert!(!t["not_implemented"].as_array().unwrap().is_empty());
+    assert!(t["junction_state"].is_string());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ADR-0093 (M8.7) through the real CLI: the fabrication profile is readable with its hash, is
+/// unverified, and has no loader problems.
+#[test]
+fn cli_reads_the_fabrication_profile_with_its_hash() {
+    let root = temp_dir("fabprofile");
+    let dir = root.join("fab.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Fab"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "fab_profile"]);
+    assert_eq!(code, 0, "{r}");
+    let f = &r["result"];
+    assert_eq!(f["problems"], json!([]), "{r}");
+    assert_eq!(f["verified"], false);
+    assert_eq!(f["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(f["profile"]["id"], "fabricator-standard-2layer");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ADR-0094 (M9.1) through the real CLI: the simulation status carries the documented model
+/// scope, and its results are never verification evidence. Runs without ngspice.
+#[test]
+fn cli_reports_the_simulation_model_scope() {
+    let root = temp_dir("simscope");
+    let dir = root.join("sim.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Sim"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "simulation_status"]);
+    assert_eq!(code, 0, "{r}");
+    let s = &r["result"]["scope"];
+    assert_eq!(s["elements"].as_array().unwrap().len(), 7, "{r}");
+    assert!(s["evidence_status"]
+        .as_str()
+        .unwrap()
+        .contains("never verification evidence"));
+    assert!(!s["not_supported"].as_array().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(root);
 }

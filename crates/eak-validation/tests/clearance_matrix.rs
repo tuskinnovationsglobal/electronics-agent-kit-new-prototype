@@ -140,7 +140,8 @@ fn set_cell(e: &mut Engine, a: ObjectClass, b: ObjectClass, mm: f64) {
     );
 }
 
-/// The 20 enforced cells, each with its rule.
+/// The enforced cells, each with its rule. Zone / zone (DRC-032) is not built here: the zone fill
+/// itself keeps that cell, so DRC stays silent; `copper::tests` checks the gap it leaves.
 #[test]
 fn every_enforced_cell_is_enforced_by_its_rule() {
     use ObjectClass::*;
@@ -151,6 +152,10 @@ fn every_enforced_cell_is_enforced_by_its_rule() {
             let Some(rule) = matrix_cell_rule(*a, *b) else {
                 continue;
             };
+            if (*a, *b) == (Zone, Zone) {
+                assert_eq!(rule, "DRC-032");
+                continue;
+            }
             let mut e = board();
             let cell_mm = if *a == Outline || *b == Outline {
                 // One object 8 mm inside the left edge: far beyond the default edge clearance.
@@ -199,7 +204,7 @@ fn every_enforced_cell_is_enforced_by_its_rule() {
         }
     }
     assert_eq!(checked, 20);
-    assert_eq!(unenforced_cells().len(), 36 - 20);
+    assert_eq!(unenforced_cells().len(), 36 - 21);
 }
 
 #[test]
