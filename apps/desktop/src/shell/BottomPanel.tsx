@@ -1,7 +1,8 @@
-// Bottom panel: the component library (Phase 1 A3 moved it here from the side panel), ERC/DRC/DFM
-// findings, a BOM derived from the schematic, simulation, the engine log, this session's tasks,
-// and (slice E4) the Property List grid, the Find Results of the B3 find bar and Diagnostics;
-// Problems (report §10 S3) lists findings, UNKNOWN rules, release blockers and agent tasks in one.
+// Bottom panel. Two tabs are always there: Messages (findings, rules that could not be checked,
+// release blockers, agent tasks and the log in one list) and Find Results. The rest open on demand
+// from the View menu (the library from the rail, Simulation from its menu) and stay until the
+// panel is hidden: check reports, the component library, Property List, netlist, BOM, search, tasks
+// and diagnostics.
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { EngineeringMonitor, type FindingsFormat } from "../EngineeringMonitor";
@@ -9,20 +10,19 @@ import { tip } from "../design/shortcuts";
 import { useActionKey } from "../settings/keymap";
 import { SimulationPanel } from "../SimulationPanel";
 import type { FindHit } from "../tools/schematic/find";
-import type { Check, CheckResult, Command, EngineEvent, Finding, Id, Snapshot } from "../types";
+import type { Check, CheckResult, Command, Finding, Id, Snapshot } from "../types";
 import { DiagnosticsTab } from "./DiagnosticsTab";
 import { FindResultsTab } from "./FindResultsTab";
 import { PropertyList } from "./PropertyList";
 import type { Task } from "./tasks";
 
-export type BottomTab = "library" | "findings" | "problems" | "proplist" | "find" | "bom" | "sim" | "log" | "tasks" | "diagnostics" | (string & {});
+export type BottomTab = "messages" | "find" | "library" | "findings" | "proplist" | "netlist" | "bom" | "search" | "sim" | "tasks" | "diagnostics" | (string & {});
 
 interface Props {
   tab: BottomTab;
   onTab: (t: BottomTab) => void;
   snapshot: Snapshot;
   results: Partial<Record<Check, CheckResult>>;
-  events: EngineEvent[];
   onProbe: (id: Id) => void;
   onClose: () => void;
   height?: number;
@@ -39,8 +39,8 @@ interface Props {
   onClearTasks?: () => void;
   /** Content of the Library tab (the library and distributor search, owned by the workspace). */
   library?: ReactNode;
-  /** Content of the Problems tab (ProblemsPanel, fed by the workspace) and its row count. */
-  problems?: ReactNode;
+  /** Content of the Messages tab (MessagesPanel, fed by the workspace) and its problem count. */
+  messages?: ReactNode;
   problemCount?: number;
   /** Engine command execution for the Property List's batch edits (absent: the grid is read-only). */
   execute?: (c: Command) => Promise<void>;
@@ -92,9 +92,6 @@ export function searchDesign(s: Snapshot, query: string): SearchHit[] {
   return out.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
-/** Tabs that have no backend yet are shown disabled with the reason (never decorative). */
-const DISABLED: Partial<Record<string, string>> = {};
-
 type NetRow = Awaited<ReturnType<typeof api.netlist>>[number];
 
 /** The engine's own netlist (eak-engineering), refetched when the revision changes. */
@@ -127,17 +124,17 @@ function NetlistTab({ revision }: { revision: number }) {
   );
 }
 
-const TABS: [BottomTab, string][] = [
-  ["library", "Library"],
-  ["findings", "Findings"],
-  ["problems", "Problems"],
-  ["proplist", "Property List"],
+const PERMANENT: readonly BottomTab[] = ["messages", "find"];
+const TABS: readonly [BottomTab, string][] = [
+  ["messages", "Messages"],
   ["find", "Find Results"],
+  ["findings", "Check reports"],
+  ["library", "Library"],
+  ["proplist", "Property List"],
   ["netlist", "Netlist"],
   ["bom", "BOM"],
   ["search", "Search"],
   ["sim", "Simulation"],
-  ["log", "Log"],
   ["tasks", "Tasks"],
   ["diagnostics", "Diagnostics"],
 ];
@@ -183,18 +180,21 @@ function SearchTab({ snapshot, onProbe }: { snapshot: Snapshot; onProbe: (id: Id
   );
 }
 
-export function BottomPanel({ tab, onTab, snapshot, results, events, onProbe, onClose, height, onNavigate, onObject, onExport, exportBlocked, realtimeDrc, onRealtimeDrc, activeFinding, tasks = [], onClearTasks, library, problems, problemCount = 0, execute, busy = false, onFindPick }: Props) {
+export function BottomPanel({ tab, onTab, snapshot, results, onProbe, onClose, height, onNavigate, onObject, onExport, exportBlocked, realtimeDrc, onRealtimeDrc, activeFinding, tasks = [], onClearTasks, library, messages, problemCount = 0, execute, busy = false, onFindPick }: Props) {
   const hideKey = useActionKey("toggle-bottom");
+  // On-demand tabs opened since the panel was shown.
+  const [opened, setOpened] = useState<readonly BottomTab[]>([]);
+  if (!PERMANENT.includes(tab) && !opened.includes(tab)) setOpened([...opened, tab]);
   const bom = bomLines(snapshot);
   const running = tasks.filter((t) => t.status === "running").length;
   return (
     <section className="bottom" aria-label="Bottom panel" style={height ? { height } : undefined}>
       <div className="tabs" role="tablist">
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "tab on" : "tab"} disabled={!!DISABLED[id]} title={DISABLED[id]} onClick={() => onTab(id)}>
+        {TABS.filter(([id]) => PERMANENT.includes(id) || id === tab || opened.includes(id)).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "tab on" : "tab"} onClick={() => onTab(id)}>
             {label}
             {id === "tasks" && running > 0 && <span className="count">{running}</span>}
-            {id === "problems" && problemCount > 0 && <span className="count">{problemCount}</span>}
+            {id === "messages" && problemCount > 0 && <span className="count">{problemCount}</span>}
           </button>
         ))}
         <span className="spacer" />
@@ -202,7 +202,7 @@ export function BottomPanel({ tab, onTab, snapshot, results, events, onProbe, on
       </div>
       <div className="bottom-body">
         {tab === "library" && <div className="bottom-library">{library}</div>}
-        {tab === "problems" && (problems ?? <p className="empty-state">Problems are listed when a project is open in the workspace.</p>)}
+        {tab === "messages" && messages}
         {tab === "findings" && <EngineeringMonitor snapshot={snapshot} results={results} onProbe={onProbe} onNavigate={onNavigate} onObject={onObject} activeFinding={activeFinding} onExport={onExport} exportBlocked={exportBlocked} realtimeDrc={realtimeDrc} onRealtimeDrc={onRealtimeDrc} />}
         {tab === "bom" &&
           (bom.length === 0 ? (
@@ -232,21 +232,6 @@ export function BottomPanel({ tab, onTab, snapshot, results, events, onProbe, on
         {tab === "netlist" && <NetlistTab revision={snapshot.project.revision} />}
         {tab === "search" && <SearchTab snapshot={snapshot} onProbe={onProbe} />}
         {tab === "sim" && <SimulationPanel revision={snapshot.project.revision} />}
-        {tab === "log" && (
-          <section className="activity" aria-label="Activity">
-            {events.length === 0 ? (
-              <p className="empty-state">No engine events yet.</p>
-            ) : (
-              <ol>
-                {events.slice().reverse().map((e) => (
-                  <li key={e.seq}>
-                    <span className="muted">r{e.revision}</span> {e.summary} <span className="muted">({e.actor})</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        )}
       </div>
     </section>
   );

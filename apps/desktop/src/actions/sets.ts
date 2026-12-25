@@ -118,6 +118,20 @@ const runVia = (d: ActionDeps, op: string, fallback: () => void) => {
 /** The handler of an action that has no implementation; such an action must be unavailable with a reason (`qa/uiInventory.ts`). */
 export const NO_HANDLER = () => {};
 
+/** View menu entries of the bottom panel's tabs: action id, tab and name (Simulation has its own menu). */
+const BOTTOM_VIEWS: readonly [id: string, tab: BottomTab, label: string][] = [
+  ["show-messages", "messages", "Messages"],
+  ["show-find", "find", "Find Results"],
+  ["show-reports", "findings", "check reports"],
+  ["library", "library", "library"],
+  ["show-proplist", "proplist", "Property List"],
+  ["show-netlist", "netlist", "netlist"],
+  ["bom", "bom", "BOM"],
+  ["show-search", "search", "search"],
+  ["show-tasks", "tasks", "tasks"],
+  ["show-diagnostics", "diagnostics", "diagnostics"],
+];
+
 /** File, Edit, View, Project, Tools, Settings and Help: the chrome every document shares. */
 export function commonActions(d: ActionDeps): Action[] {
   const idle = () => (d.busy ? "An engine command is running" : true);
@@ -157,9 +171,8 @@ export function commonActions(d: ActionDeps): Action[] {
     ...d.sideViews.map<Action>((v, i) => ({ id: `show-${v.id}`, label: `Show ${v.label}`, whileTyping: v.id === "project", menu: "View", sep: i === 0, checked: d.sideOpen && d.sideView === v.id, enabled: () => true, run: () => d.showSide(v.id) })),
     { id: "show-properties", label: "Show Properties", menu: "View", sep: true, enabled: () => true, run: () => d.showRight("properties") },
     { id: "show-layers", label: "Show Layers", docs: PCB, menu: "View", enabled: () => true, run: () => d.showRight("layers") },
-    { id: "library", label: "Show library", menu: "View", sep: true, enabled: () => true, run: () => d.showBottom("library") },
-    { id: "bom", label: "Show BOM", menu: "View", enabled: () => true, run: () => d.showBottom("bom") },
-    { id: "log", label: "Show log", menu: "View", enabled: () => true, run: () => d.showBottom("log") },
+    // The bottom panel's tabs: Messages and Find Results are always there, the others open here.
+    ...BOTTOM_VIEWS.map<Action>(([id, tab, label], i) => ({ id, label: `Show ${label}`, menu: "View", sep: i === 0, enabled: () => true, run: () => d.showBottom(tab) })),
     { id: "ws-schematic", label: "Go to Schematic editor", whileTyping: true, menu: "View", sep: true, enabled: () => true, run: () => d.showWorkspace("schematic") },
     { id: "ws-pcb", label: "Go to PCB editor", whileTyping: true, menu: "View", enabled: () => true, run: () => d.showWorkspace("pcb") },
     ...d.edaViews.map<Action>((w) => ({ id: `ws-${w.id}`, label: `Go to ${w.label}`, keys: w.shortcut ? [w.shortcut] : [], whileTyping: true, menu: "View", enabled: () => true, run: () => d.showWorkspace(w.id) })),

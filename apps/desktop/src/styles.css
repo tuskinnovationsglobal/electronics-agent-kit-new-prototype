@@ -285,8 +285,6 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .finding .ask { font-size: var(--fs-xs); color: var(--accent); border-color: transparent; background: transparent; }
 .finding.error .sev { color: var(--err); }
 .finding.warning .sev { color: var(--warn); }
-.activity ol { list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); display: grid; gap: 2px; font-family: var(--mono); }
-.activity h2 { display: none; }
 
 /* Palette */
 .palette-backdrop { position: fixed; inset: 0; background: var(--overlay); display: grid; justify-items: center; align-items: start; padding-top: 12vh; z-index: var(--z-popover); animation: fade var(--t-fast) var(--ease); }
@@ -955,7 +953,8 @@ button.danger { color: var(--err); border-color: var(--err); }
 .journey-stage[data-state="done"] .journey-mark { background: var(--ok); box-shadow: none; }
 .journey-stage[data-state="fail"] .journey-mark { background: var(--err); box-shadow: none; }
 
-/* Problems tab (report §10 S3): one list over findings, UNKNOWN rules, release blockers, agent tasks. */
+/* Messages tab (report §10 S3): findings, unchecked rules, release blockers, agent tasks and the log. */
+.message-log { padding: var(--s-quarter) var(--s-1); overflow-wrap: anywhere; }
 .problems-bar { justify-content: flex-start; }
 .problems-bar .problems-text { min-width: 0; width: calc(var(--s-4) * 6); }
 .problem-list .problem { align-items: flex-start; }

@@ -34,7 +34,7 @@ import { ProposalReviewDialog } from "./shell/ProposalReviewDialog";
 import { ActivityDialog } from "./shell/ActivityDialog";
 import { ProjectStatusDialog } from "./shell/ProjectStatusDialog";
 import { journeyStages, type StageId } from "./shell/journey";
-import { ProblemsPanel } from "./shell/ProblemsPanel";
+import { MessagesPanel } from "./shell/MessagesPanel";
 import { collectProblems, uncheckedChecks, type Problem } from "./shell/problems";
 import { outputRevisions } from "./shell/assetsModel";
 import { RulesDialog } from "./shell/RulesDialog";
@@ -263,6 +263,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const rightOpen = layout.right.open;
   const sideView: SideView = SIDE_VIEWS.some((v) => v.id === layout.left.tab) ? (layout.left.tab as SideView) : "project";
   const bottomTab: BottomTab = layout.bottom.tab;
+  // Where a finished check shows: Messages, unless the user is reading Check reports.
+  const reportTab: BottomTab = bottomOpen && bottomTab === "findings" ? "findings" : "messages";
   const rightTab = shownRightTab(layout.right.tab, ctx === "pcb");
   const toggler = (dock: DockId) => (f: boolean | ((o: boolean) => boolean)) => docks.patch(ctx, dock, (d) => ({ open: typeof f === "function" ? f(d.open) : f }));
   const setSideOpen = toggler("left");
@@ -597,7 +599,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const redo = () => submit(() => api.redo(revision));
   // Zone fill is derived from the board at analysis time (the IR stores only the outline), so
   // "refill" recomputes the engine's connectivity (islands, airwires) and re-runs DRC for this
-  // revision, and shows the results in Findings. It changes no design data.
+  // revision, and lists the results. It changes no design data.
   const refillZones = () =>
     guarded(async () => {
       const out = await track(
@@ -607,14 +609,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       );
       setConn(out.conn);
       setResults((old) => ({ ...old, drc: out.drc }));
-      setBottomTab("findings");
+      setBottomTab(reportTab);
       setMessage(`Zones refilled: connectivity and DRC recomputed for revision ${out.drc.report.revision}`);
     });
-  const check = (c: Check, tab: BottomTab = "findings") =>
+  const check = (c: Check) =>
     guarded(async () => {
       const result = await track(`Run ${c.toUpperCase()}`, () => api.runCheck(c), (r) => `${r.report.findings.length} finding(s) at revision ${r.report.revision}`);
       setResults((old) => ({ ...old, [c]: result }));
-      setBottomTab(tab);
+      setBottomTab(reportTab);
       setMessage(`${result.report.check} ran on revision ${result.report.revision}`);
       await syncTo(result.report.revision);
     });
@@ -766,7 +768,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const navigateFinding = (f: Finding, checkName: Check, tab: BottomTab = "findings") => {
     const kind = checkName === "erc" ? "schematic" : "pcb";
     setActiveFinding(findingKey(f));
-    // The findings (or the Problems list it came from) stay in view in the workspace the finding opened.
+    // The findings (or the Messages list it came from) stay in view in the workspace the finding opened.
     setBottomTab(tab, kind);
     if (kind === "schematic") {
       setFocus(null);
@@ -811,13 +813,13 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       case "schematic":
       case "erc":
         showWorkspace("schematic");
-        if (id === "erc") setBottomTab("problems", "schematic");
+        if (id === "erc") setBottomTab("messages", "schematic");
         return;
       case "layout":
       case "routing":
       case "drc":
         showWorkspace("pcb");
-        if (id === "drc") setBottomTab("problems", "pcb");
+        if (id === "drc") setBottomTab("messages", "pcb");
         return;
       case "3d":
         return showWorkspace("viewer3d");
@@ -827,14 +829,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         return setDialog("release");
     }
   };
-  // Problems tab (S3): findings go through the F7 navigation (the Problems tab stays in view);
+  // Messages tab (S3): findings go through the F7 navigation (the Messages tab stays in view);
   // the other rows open the view that holds what is missing.
   const goProblem = (p: Problem) => {
     if (!p.go) return;
     setActiveProblem(p.key);
     switch (p.go.kind) {
       case "finding":
-        return navigateFinding(p.go.finding, p.go.check, "problems");
+        return navigateFinding(p.go.finding, p.go.check, "messages");
       case "rules":
         return setDialog("rules");
       case "assets":
@@ -1116,7 +1118,6 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                 onCheck={check}
                 onFindings={() => {
                   setBottomTab("findings");
-                  setBottomOpen(true);
                 }}
                 onLayers={() => {
                   showWorkspace("pcb");
@@ -1225,7 +1226,6 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onTab={(t) => setBottomTab(t)}
               snapshot={snapshot}
               results={results}
-              events={events}
               onProbe={setSelected}
               tasks={tasks}
               onClearTasks={clearFinished}
@@ -1241,13 +1241,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onFindPick={navigateFind}
               onClose={() => setBottomOpen(false)}
               problemCount={problems.length}
-              problems={
-                <ProblemsPanel
+              messages={
+                <MessagesPanel
                   problems={problems}
+                  events={events}
                   revision={revision}
                   unchecked={uncheckedChecks(results, revision)}
                   onGo={goProblem}
-                  onCheck={(c) => void check(c, "problems")}
+                  onCheck={(c) => void check(c)}
                   onRelease={() => setDialog("release")}
                   busy={busy}
                   activeKey={activeProblem}
