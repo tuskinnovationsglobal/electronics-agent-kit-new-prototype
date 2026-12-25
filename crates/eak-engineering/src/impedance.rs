@@ -6,8 +6,18 @@
 //!   `Z0 = 87 / sqrt(er + 1.41) * ln(5.98 h / (0.8 w + t))`, valid for `0.1 <= w/h <= 2.0`, `1 <= er <= 15`;
 //! * symmetric stripline (inner layer centred between two planes), IPC-2141A eq. 4-5:
 //!   `Z0 = 60 / sqrt(er) * ln(4 b / (0.67 pi (0.8 w + t)))`, valid for `w/b < 0.35`, `t/b < 0.25`;
+//! * asymmetric (offset) stripline, IPC-D-317A eq. 5.38a:
+//!   `Z0 = 80 / sqrt(er) * ln(1.9 (2 h1 + t) / (0.8 w + t)) * (1 - h1 / (4 h2))` with `h1 <= h2` the
+//!   distances to the two planes, valid for `0.1 < w/h1 < 2`, `t/h1 < 0.25`, `1 < er < 15`;
+//! * embedded microstrip (one plane, dielectric above the track), IPC-D-317A:
+//!   `Z0 = 56 / sqrt(er') * ln(5.98 h / (0.8 w + t))`, `er' = er (1 - exp(-1.55 H / h))` with `H` the
+//!   height of the dielectric surface over the plane, valid for `H > 1.2 h`, `1 < er < 15`. The
+//!   source gives no width range; the surface microstrip's `0.1 <= w/h <= 2` is applied;
 //! * edge-coupled differential, IPC-2141A eq. 4-9 / 4-10:
-//!   microstrip `Zdiff = 2 Z0 (1 - 0.48 exp(-0.96 s/h))`, stripline `Zdiff = 2 Z0 (1 - 0.347 exp(-2.9 s/b))`.
+//!   microstrip `Zdiff = 2 Z0 (1 - 0.48 exp(-0.96 s/h))`, stripline `Zdiff = 2 Z0 (1 - 0.347 exp(-2.9 s/b))`;
+//! * edge-coupled offset stripline: eq. 4-10 applied to the symmetric line each plane would make
+//!   on its own (`b = 2 h1 + t` and `b = 2 h2 + t`), the two halves in parallel. This superposition
+//!   is EAK's own step, not a published equation; it equals eq. 4-10 when the planes are equidistant.
 //!
 //! `h` is the dielectric to the reference plane, `t` the copper thickness (oz x 34.8 µm), `b` the
 //! plane-to-plane spacing, `s` the edge-to-edge gap. All come from the EAK-IR stack-up; a missing
@@ -15,8 +25,13 @@
 //! formula's validity) makes the result `Unknown` with that input named. A width is never
 //! guessed. These are estimates (typically within ±10 % of a field solver inside their validity
 //! range); the fabricator's controlled-impedance stack-up is authoritative.
+//!
+//! Where two signal layers share a pair of planes (dual stripline), each is an offset stripline
+//! and the other signal layer is ignored: route the two at right angles. Solder mask over an outer
+//! track is ignored too: it is thinner than the embedded model's range, and typically lowers Z0
+//! by a few ohms.
 
-use eak_core::{CopperLayer, LayerKind, Nm, Stackup, COPPER_UM_PER_OZ};
+use eak_core::{CopperLayer, LayerKind, Nm, Stackup, StackupLayer, COPPER_UM_PER_OZ};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -24,10 +39,16 @@ pub const MICROSTRIP: &str =
     "IPC-2141A eq. 4-1 surface microstrip: Z0 = 87/sqrt(er+1.41) ln(5.98h/(0.8w+t))";
 pub const STRIPLINE: &str =
     "IPC-2141A eq. 4-5 symmetric stripline: Z0 = 60/sqrt(er) ln(4b/(0.67 pi (0.8w+t)))";
+pub const OFFSET_STRIPLINE: &str =
+    "IPC-D-317A eq. 5.38a asymmetric stripline: Z0 = 80/sqrt(er) ln(1.9(2h1+t)/(0.8w+t)) (1 - h1/(4h2))";
+pub const EMBEDDED_MICROSTRIP: &str =
+    "IPC-D-317A embedded microstrip: Z0 = 56/sqrt(er') ln(5.98h/(0.8w+t)), er' = er(1 - exp(-1.55H/h))";
 pub const DIFF_MICROSTRIP: &str =
     "IPC-2141A eq. 4-9 edge-coupled microstrip: Zdiff = 2 Z0 (1 - 0.48 exp(-0.96 s/h))";
 pub const DIFF_STRIPLINE: &str =
     "IPC-2141A eq. 4-10 edge-coupled stripline: Zdiff = 2 Z0 (1 - 0.347 exp(-2.9 s/b))";
+pub const DIFF_OFFSET_STRIPLINE: &str =
+    "edge-coupled offset stripline: IPC-2141A eq. 4-10 for each plane, halves in parallel (EAK superposition)";
 
 /// Cross-section of a track on one layer, in mm.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -37,6 +58,20 @@ pub enum Geometry {
     Microstrip { h_mm: f64, t_mm: f64, er: f64 },
     /// Inner layer centred between two planes `b` apart.
     Stripline { b_mm: f64, t_mm: f64, er: f64 },
+    /// Inner layer between two planes, `h1` from the nearer and `h2` from the farther one.
+    OffsetStripline {
+        h1_mm: f64,
+        h2_mm: f64,
+        t_mm: f64,
+        er: f64,
+    },
+    /// Inner layer `h` from its only plane, under dielectric that ends `surface` above the plane.
+    EmbeddedMicrostrip {
+        h_mm: f64,
+        surface_mm: f64,
+        t_mm: f64,
+        er: f64,
+    },
 }
 
 /// An impedance figure or the reason it cannot be given.
@@ -83,8 +118,77 @@ fn unknown(why: impl Into<String>) -> Estimate {
     }
 }
 
-/// The cross-section of `layer`: microstrip on an outer layer whose neighbour is a plane,
-/// stripline on an inner layer between two planes at (within 10 %) equal distance.
+fn copper_mm(l: &StackupLayer) -> f64 {
+    l.copper_oz * COPPER_UM_PER_OZ / 1000.0
+}
+
+/// Thickness (mm) and permittivity of the dielectric below `l`.
+fn dielectric_below(l: &StackupLayer) -> Result<(f64, f64), String> {
+    if l.dielectric_after_um == 0 {
+        return Err(format!("dielectric thickness below {}", l.layer.name()));
+    }
+    if !(l.er.is_finite() && l.er > 1.0) {
+        return Err(format!(
+            "dielectric permittivity (er) below {}",
+            l.layer.name()
+        ));
+    }
+    Ok((f64::from(l.dielectric_after_um) / 1000.0, l.er))
+}
+
+/// What lies from an inner layer outwards, up or down.
+struct Reach {
+    /// Distance to the nearest plane, or to the dielectric surface if there is none.
+    mm: f64,
+    er: f64,
+    plane: bool,
+    /// The plane is the very next copper layer.
+    adjacent: bool,
+}
+
+/// Walk from inner layer `i` to the nearest plane, across signal layers, or to the surface.
+fn reach(st: &Stackup, i: usize, up: bool) -> Result<Reach, String> {
+    let end = if up { 0 } else { st.layers.len() - 1 };
+    let (mut j, mut mm, mut er) = (i, 0.0, None);
+    while j != end {
+        let owner = if up { j - 1 } else { j };
+        j = if up { j - 1 } else { j + 1 };
+        let (gap, e) = dielectric_below(&st.layers[owner])?;
+        if let Some(first) = er.filter(|x: &f64| (x - e).abs() > 1e-9) {
+            return Err(mixed(st.layers[i].layer, first, e));
+        }
+        er = Some(e);
+        mm += gap;
+        if st.layers[j].kind == LayerKind::Plane {
+            return Ok(Reach {
+                mm,
+                er: e,
+                plane: true,
+                adjacent: j.abs_diff(i) == 1,
+            });
+        }
+        if j != end {
+            mm += copper_mm(&st.layers[j]);
+        }
+    }
+    Ok(Reach {
+        mm,
+        er: er.ok_or("a dielectric next to the layer")?,
+        plane: false,
+        adjacent: false,
+    })
+}
+
+fn mixed(layer: CopperLayer, a: f64, b: f64) -> String {
+    format!(
+        "one permittivity around {}: {a} and {b} (mixed dielectric is not modelled)",
+        layer.name()
+    )
+}
+
+/// The cross-section of `layer`: microstrip on an outer layer whose neighbour is a plane; on an
+/// inner layer next to a plane, stripline (symmetric when the two planes are within 10 % of equal
+/// distance, else offset) or, with a plane on one side only, embedded microstrip.
 pub fn geometry(st: &Stackup, layer: CopperLayer) -> Result<Geometry, String> {
     let Some(i) = st.index_of(layer) else {
         return Err(format!("layer {} in the stack-up", layer.name()));
@@ -97,56 +201,61 @@ pub fn geometry(st: &Stackup, layer: CopperLayer) -> Result<Geometry, String> {
     if !(l.copper_oz.is_finite() && l.copper_oz > 0.0) {
         return Err(format!("copper weight of {}", layer.name()));
     }
-    let t_mm = l.copper_oz * COPPER_UM_PER_OZ / 1000.0;
-    // Reference layer `j`; the dielectric between it and `layer` is recorded on `owner`
-    // (the upper of the two).
-    let side = |j: usize, owner: usize| -> Result<(f64, f64), String> {
-        if st.layers[j].kind != LayerKind::Plane {
+    let t_mm = copper_mm(l);
+    if i == 0 || i + 1 == n {
+        // The neighbour, and the upper of the two layers, which records the dielectric between.
+        let (next, owner) = if i == 0 { (1, 0) } else { (n - 2, n - 2) };
+        if st.layers[next].kind != LayerKind::Plane {
             return Err(format!(
                 "reference plane next to {}: {} is a signal layer (declare it a plane if it is solid copper)",
                 layer.name(),
-                st.layers[j].layer.name()
+                st.layers[next].layer.name()
             ));
         }
-        let d = &st.layers[owner];
-        if d.dielectric_after_um == 0 {
-            return Err(format!("dielectric thickness below {}", d.layer.name()));
-        }
-        if !(d.er.is_finite() && d.er > 1.0) {
-            return Err(format!(
-                "dielectric permittivity (er) below {}",
-                d.layer.name()
-            ));
-        }
-        Ok((f64::from(d.dielectric_after_um) / 1000.0, d.er))
-    };
-    if i == 0 || i + 1 == n {
-        let (h_mm, er) = if i == 0 {
-            side(1, 0)?
-        } else {
-            side(n - 2, n - 2)?
-        };
+        let (h_mm, er) = dielectric_below(&st.layers[owner])?;
         return Ok(Geometry::Microstrip { h_mm, t_mm, er });
     }
-    let (h1, er1) = side(i - 1, i - 1)?;
-    let (h2, er2) = side(i + 1, i)?;
-    if (h1 - h2).abs() > 0.1 * h1.max(h2) {
+    let (up, down) = (reach(st, i, true)?, reach(st, i, false)?);
+    if !(up.adjacent || down.adjacent) {
         return Err(format!(
-            "symmetric stripline on {}: planes are {h1:.3} and {h2:.3} mm away (offset stripline is not modelled)",
-            layer.name()
+            "reference plane next to {}: {} and {} are signal layers (declare one a plane if it is solid copper)",
+            layer.name(),
+            st.layers[i - 1].layer.name(),
+            st.layers[i + 1].layer.name()
         ));
     }
-    if (er1 - er2).abs() > 1e-9 {
-        return Err(format!(
-            "one permittivity around {}: {er1} above, {er2} below (mixed dielectric is not modelled)",
-            layer.name()
-        ));
+    if (up.er - down.er).abs() > 1e-9 {
+        return Err(mixed(layer, up.er, down.er));
     }
-    Ok(Geometry::Stripline {
-        b_mm: h1 + h2 + t_mm,
+    let er = up.er;
+    if !(up.plane && down.plane) {
+        let (plane, cover) = if up.plane { (up, down) } else { (down, up) };
+        return Ok(Geometry::EmbeddedMicrostrip {
+            h_mm: plane.mm,
+            surface_mm: plane.mm + t_mm + cover.mm,
+            t_mm,
+            er,
+        });
+    }
+    let (h1_mm, h2_mm) = (up.mm.min(down.mm), up.mm.max(down.mm));
+    if h2_mm - h1_mm <= 0.1 * h2_mm {
+        return Ok(Geometry::Stripline {
+            b_mm: h1_mm + h2_mm + t_mm,
+            t_mm,
+            er,
+        });
+    }
+    Ok(Geometry::OffsetStripline {
+        h1_mm,
+        h2_mm,
         t_mm,
-        er: er1,
+        er,
     })
+}
+
+/// `ln(4 b / (0.67 pi (0.8 w + t)))` of the symmetric stripline (IPC-2141A eq. 4-5).
+fn stripline_ln(b: f64, w: f64, t: f64) -> f64 {
+    (4.0 * b / (0.67 * PI * (0.8 * w + t))).ln()
 }
 
 /// Single-ended impedance of a `width_nm` track in `g`, inside the formula's validity range.
@@ -186,8 +295,50 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
                 ));
             }
             Estimate::Known {
-                ohm: 60.0 / er.sqrt() * (4.0 * b / (0.67 * PI * (0.8 * w + t))).ln(),
+                ohm: 60.0 / er.sqrt() * stripline_ln(b, w, t),
                 formula: STRIPLINE.into(),
+                geometry: g,
+            }
+        }
+        Geometry::OffsetStripline {
+            h1_mm: h1,
+            h2_mm: h2,
+            t_mm: t,
+            er,
+        } => {
+            let near = 0.1..=2.0;
+            if !near.contains(&(w / h1)) || t / h1 >= 0.25 || !(1.0..=15.0).contains(&er) {
+                return unknown(format!(
+                    "geometry inside the offset stripline model's validity (0.1 <= w/h1 <= 2, t/h1 < 0.25, 1 <= er <= 15): w/h1 = {:.3}, t/h1 = {:.3}, er = {er}",
+                    w / h1,
+                    t / h1
+                ));
+            }
+            let ln = (1.9 * (2.0 * h1 + t) / (0.8 * w + t)).ln();
+            Estimate::Known {
+                ohm: 80.0 / er.sqrt() * ln * (1.0 - h1 / (4.0 * h2)),
+                formula: OFFSET_STRIPLINE.into(),
+                geometry: g,
+            }
+        }
+        Geometry::EmbeddedMicrostrip {
+            h_mm: h,
+            surface_mm: surface,
+            t_mm: t,
+            er,
+        } => {
+            let ratio = surface / h;
+            let near = 0.1..=2.0;
+            if !near.contains(&(w / h)) || ratio <= 1.2 || !(1.0..=15.0).contains(&er) {
+                return unknown(format!(
+                    "geometry inside the embedded microstrip model's validity (0.1 <= w/h <= 2, H/h > 1.2, 1 <= er <= 15): w/h = {:.3}, H/h = {ratio:.3}, er = {er}",
+                    w / h
+                ));
+            }
+            let covered = er * (1.0 - (-1.55 * ratio).exp());
+            Estimate::Known {
+                ohm: 56.0 / covered.sqrt() * (5.98 * h / (0.8 * w + t)).ln(),
+                formula: EMBEDDED_MICROSTRIP.into(),
                 geometry: g,
             }
         }
@@ -211,6 +362,33 @@ pub fn zdiff(g: Geometry, width_nm: Nm, gap_nm: Nm) -> Estimate {
             DIFF_STRIPLINE,
             STRIPLINE,
         ),
+        (
+            Estimate::Known { ohm, .. },
+            Geometry::OffsetStripline {
+                h1_mm: h1,
+                h2_mm: h2,
+                t_mm: t,
+                ..
+            },
+        ) => {
+            let w = width_nm as f64 / 1e6;
+            // Each plane's half: its symmetric line's relative impedance, alone and coupled.
+            let half = |h: f64| {
+                let b = 2.0 * h + t;
+                let alone = stripline_ln(b, w, t);
+                (alone, alone * (1.0 - 0.347 * (-2.9 * s / b).exp()))
+            };
+            let parallel = |x: f64, y: f64| x * y / (x + y);
+            let ((a1, c1), (a2, c2)) = (half(h1), half(h2));
+            (
+                2.0 * ohm * parallel(c1, c2) / parallel(a1, a2),
+                DIFF_OFFSET_STRIPLINE,
+                OFFSET_STRIPLINE,
+            )
+        }
+        (Estimate::Known { .. }, Geometry::EmbeddedMicrostrip { .. }) => {
+            return unknown("a second plane: edge-coupled embedded microstrip is not modelled")
+        }
         (u, _) => return u,
     };
     Estimate::Known {
@@ -279,9 +457,15 @@ pub fn width_for(st: &Stackup, layer: CopperLayer, target_ohm: f64) -> Sizing {
     let mm = |x: f64| (x * 1e6) as Nm;
     // Search bounds that keep the model valid.
     let (lo, hi) = match g {
-        Geometry::Microstrip { h_mm, .. } => (mm(0.1 * h_mm) + 1_000, mm(2.0 * h_mm)),
+        Geometry::Microstrip { h_mm: h, .. }
+        | Geometry::EmbeddedMicrostrip { h_mm: h, .. }
+        | Geometry::OffsetStripline { h1_mm: h, .. } => (mm(0.1 * h) + 1_000, mm(2.0 * h)),
         Geometry::Stripline { b_mm, .. } => (10_000, mm(0.35 * b_mm) - 1_000),
     };
+    // A cross-section outside the model fails for every width: say why, not "search bounds".
+    if let Estimate::Unknown { missing } = z0(g, lo) {
+        return Sizing::Unknown { missing };
+    }
     sized(solve(lo, hi, target_ohm, |w| z0(g, w)))
 }
 
@@ -291,8 +475,8 @@ pub fn gap_for(st: &Stackup, layer: CopperLayer, width_nm: Nm, target_ohm: f64) 
         Ok(g) => g,
         Err(missing) => return Sizing::Unknown { missing },
     };
-    // A width outside the model fails for every gap: say so, not "search bounds".
-    if let Estimate::Unknown { missing } = z0(g, width_nm) {
+    // A width or cross-section outside the model fails for every gap: say so.
+    if let Estimate::Unknown { missing } = zdiff(g, width_nm, 10_000) {
         return Sizing::Unknown { missing };
     }
     // Zdiff rises with the gap: solve on the negated gap so the function decreases.
@@ -300,6 +484,56 @@ pub fn gap_for(st: &Stackup, layer: CopperLayer, width_nm: Nm, target_ohm: f64) 
         zdiff(g, width_nm, -neg)
     });
     sized(r.map(|(neg, e)| (-neg, e)))
+}
+
+/// What to work out for every signal layer of a stack-up.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ImpedanceQuery {
+    /// Track width the impedances are for.
+    pub width: Nm,
+    /// Edge-to-edge gap of a pair of such tracks.
+    #[serde(default)]
+    pub gap: Option<Nm>,
+    #[serde(default)]
+    pub target_z0_ohm: Option<f64>,
+    #[serde(default)]
+    pub target_zdiff_ohm: Option<f64>,
+}
+
+/// Impedances on one signal layer. A field is `None` when the query did not ask for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerEstimate {
+    pub layer: CopperLayer,
+    /// Single-ended impedance at the query's width.
+    pub z0: Estimate,
+    /// Width for the single-ended target.
+    pub width_for_target: Option<Sizing>,
+    /// Differential impedance at the query's width and gap.
+    pub zdiff: Option<Estimate>,
+    /// Gap for the differential target at the query's width.
+    pub gap_for_target: Option<Sizing>,
+}
+
+/// `q` worked out on every signal layer, top to bottom.
+pub fn by_layer(st: &Stackup, q: &ImpedanceQuery) -> Vec<LayerEstimate> {
+    let width = q.width;
+    let signal = st.layers.iter().filter(|l| l.kind == LayerKind::Signal);
+    signal
+        .map(|l| {
+            let geo = geometry(st, l.layer);
+            let estimate = |f: &dyn Fn(Geometry) -> Estimate| match &geo {
+                Ok(g) => f(*g),
+                Err(missing) => unknown(missing.clone()),
+            };
+            LayerEstimate {
+                layer: l.layer,
+                z0: estimate(&|g| z0(g, width)),
+                width_for_target: q.target_z0_ohm.map(|z| width_for(st, l.layer, z)),
+                zdiff: q.gap.map(|s| estimate(&|g| zdiff(g, width, s))),
+                gap_for_target: q.target_zdiff_ohm.map(|z| gap_for(st, l.layer, width, z)),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -387,8 +621,147 @@ mod tests {
         assert!(missing.contains("w/h"), "{missing}");
     }
 
+    /// Exact impedance of a zero-thickness centred stripline (Cohn's conformal mapping):
+    /// `Z0 = 376.73 / (4 sqrt(er)) K(k') / K(k)`, `k = tanh(pi w / 2b)`.
+    fn exact_stripline(w: f64, b: f64, er: f64) -> f64 {
+        let agm = |mut a: f64, mut g: f64| {
+            for _ in 0..20 {
+                (a, g) = ((a + g) / 2.0, (a * g).sqrt());
+            }
+            a
+        };
+        let x = PI * w / (2.0 * b);
+        // K(k')/K(k) = agm(1, k') / agm(1, k).
+        376.73 / (4.0 * er.sqrt()) * agm(1.0, 1.0 / x.cosh()) / agm(1.0, x.tanh())
+    }
+
     #[test]
-    fn stripline_needs_symmetric_planes() {
+    fn symmetric_stripline_agrees_with_the_exact_solution() {
+        for w in [0.05, 0.1, 0.2, 0.3] {
+            let g = Geometry::Stripline {
+                b_mm: 1.0,
+                t_mm: 1e-6,
+                er: 4.5,
+            };
+            let z = z0(g, (w * 1e6) as Nm).ohm().unwrap();
+            let exact = exact_stripline(w, 1.0, 4.5);
+            assert!((z / exact - 1.0).abs() < 0.05, "w/b {w}: {z} vs {exact}");
+        }
+    }
+
+    fn offset(h1_mm: f64, h2_mm: f64) -> Geometry {
+        Geometry::OffsetStripline {
+            h1_mm,
+            h2_mm,
+            t_mm: 0.0175,
+            er: 4.5,
+        }
+    }
+
+    #[test]
+    fn offset_stripline_matches_a_hand_calculation_and_two_symmetric_halves() {
+        // 80/sqrt(4.5) * ln(1.9 * 0.2175 / 0.0975) * (1 - 0.1/0.8)
+        // = 37.712 * 1.4443 * 0.875 = 47.66 ohm.
+        let z = z0(offset(0.1, 0.2), 100_000).ohm().unwrap();
+        assert!((z - 47.66).abs() < 0.05, "{z}");
+        // Independent reference: each plane alone makes half of a symmetric line; the halves are
+        // in parallel (exact for the fields when neither disturbs the other).
+        for h2 in [0.1, 0.15, 0.2, 0.3] {
+            let z = z0(offset(0.1, h2), 100_000).ohm().unwrap();
+            let k = 60.0 / 4.5_f64.sqrt();
+            let line = |h: f64| k * stripline_ln(2.0 * h + 0.0175, 0.1, 0.0175);
+            let (a, b) = (line(0.1), line(h2));
+            let halves = 2.0 * a * b / (a + b);
+            assert!((z / halves - 1.0).abs() < 0.05, "h2 {h2}: {z} vs {halves}");
+        }
+        // Outside the published range the answer is Unknown, not a number.
+        for (w, h1) in [(5_000, 0.1), (250_000, 0.1), (60_000, 0.06)] {
+            let Estimate::Unknown { missing } = z0(offset(h1, 0.2), w) else {
+                panic!("w {w} nm at h1 {h1} mm is outside the model");
+            };
+            assert!(missing.contains("offset stripline"), "{missing}");
+        }
+    }
+
+    #[test]
+    fn embedded_microstrip_matches_a_hand_calculation() {
+        let g = |surface_mm| Geometry::EmbeddedMicrostrip {
+            h_mm: 0.2,
+            surface_mm,
+            t_mm: 0.035,
+            er: 4.5,
+        };
+        // er' = 4.5 (1 - e^-3.875) = 4.4066; 56/sqrt(er') * ln(1.196/0.275) = 26.677 * 1.4700.
+        let z = z0(g(0.5), 300_000).ohm().unwrap();
+        assert!((z - 39.21).abs() < 0.05, "{z}");
+        // Buried deeper, the field is all in the dielectric: lower, towards 56/sqrt(er).
+        assert!(z0(g(2.0), 300_000).ohm().unwrap() < z);
+        // A thin coat such as solder mask is outside the model.
+        assert_eq!(z0(g(0.23), 300_000).ohm(), None);
+        assert_eq!(zdiff(g(0.5), 300_000, 200_000).ohm(), None);
+    }
+
+    #[test]
+    fn offset_pairs_reduce_to_the_published_stripline_equation() {
+        let (w, s) = (100_000, 150_000);
+        let pair = |g| zdiff(g, w, s).ohm().unwrap();
+        let single = z0(offset(0.2, 0.2), w).ohm().unwrap();
+        let b = 0.4175_f64;
+        let want = 2.0 * single * (1.0 - 0.347 * (-2.9 * 0.15 / b).exp());
+        assert!((pair(offset(0.2, 0.2)) - want).abs() < 1e-6);
+        // Coupling only lowers it, and it fades with distance.
+        let g = offset(0.1, 0.3);
+        let alone = 2.0 * z0(g, w).ohm().unwrap();
+        assert!(pair(g) < alone);
+        let far = zdiff(g, w, 5_000_000).ohm().unwrap();
+        assert!((far / alone - 1.0).abs() < 1e-3, "{far} vs {alone}");
+    }
+
+    /// ADR-0082: on every template from 4 layers up, every signal layer has a known impedance and
+    /// a width for 50 ohm.
+    #[test]
+    fn every_template_signal_layer_can_be_sized_for_50_ohm() {
+        for n in [4, 6, 8, 10, 12, 14, 16] {
+            let st = Stackup::template(n, 1_600_000, "FR-4", FR4_ER);
+            let q = ImpedanceQuery {
+                width: 60_000,
+                gap: Some(150_000),
+                target_z0_ohm: Some(50.0),
+                target_zdiff_ohm: None,
+            };
+            let rows = by_layer(&st, &q);
+            let signals = st.layers.iter().filter(|l| l.kind == LayerKind::Signal);
+            assert_eq!(rows.len(), signals.count());
+            for r in rows {
+                let Some(Sizing::Known {
+                    value,
+                    achieved_ohm,
+                    ..
+                }) = r.width_for_target
+                else {
+                    panic!("{n} layers, {:?}: {:?}", r.layer, r.width_for_target);
+                };
+                assert!((achieved_ohm - 50.0).abs() < 0.6, "{n} {:?}", r.layer);
+                assert!(value > 40_000, "{n} {:?}: {value} nm", r.layer);
+                assert!(r.zdiff.is_some() && r.gap_for_target.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_layer_with_one_plane_is_embedded_and_one_without_is_unknown() {
+        // F.Cu and In1 signal over the In2 plane: In1 is covered by the dielectric below F.Cu.
+        let mut st = four_layer();
+        st.layers[1].kind = LayerKind::Signal;
+        let g = geometry(&st, CopperLayer::Inner(1)).unwrap();
+        assert!(matches!(g, Geometry::EmbeddedMicrostrip { .. }), "{g:?}");
+        st.layers[2].kind = LayerKind::Signal;
+        let e = geometry(&st, CopperLayer::Inner(1)).unwrap_err();
+        assert!(e.contains("reference plane"), "{e}");
+    }
+
+    #[test]
+    fn stripline_is_symmetric_or_offset_by_its_planes() {
         let mut st = Stackup::multilayer(6, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER);
         for l in &mut st.layers {
             l.kind = LayerKind::Plane;
@@ -398,8 +771,12 @@ mod tests {
         assert!(matches!(g, Geometry::Stripline { .. }));
         assert!(z0(g, 150_000).ohm().is_some());
         st.layers[2].dielectric_after_um *= 3;
+        let g = geometry(&st, CopperLayer::Inner(2)).unwrap();
+        assert!(matches!(g, Geometry::OffsetStripline { .. }), "{g:?}");
+        // Two dielectrics around the track are not modelled.
+        st.layers[2].er = 3.5;
         assert!(geometry(&st, CopperLayer::Inner(2))
             .unwrap_err()
-            .contains("offset"));
+            .contains("mixed"));
     }
 }

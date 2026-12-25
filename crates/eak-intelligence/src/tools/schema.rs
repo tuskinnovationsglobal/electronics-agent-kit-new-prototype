@@ -237,6 +237,13 @@ pub fn stackup() -> Value {
                 integer("dielectric thickness below this layer, µm (0 for the bottom layer)"),
             ),
             ("er", number("relative permittivity of that dielectric")),
+            (
+                "dielectric_type",
+                enumeration(
+                    &["core", "prepreg"],
+                    "how that dielectric is made; omit when not known",
+                ),
+            ),
         ],
         &["layer", "copper_oz", "dielectric_after_um", "er"],
     );
@@ -268,7 +275,7 @@ pub fn net_class() -> Value {
             (
                 "target_z0_ohm",
                 nullable(number(
-                    "single-ended target impedance in ohm (omit = none declared)",
+                    "single-ended target impedance in ohm (omit = keep the stored one, if any)",
                 )),
             ),
         ],
