@@ -35,6 +35,8 @@
     1 oz finished, inner 0.5 oz. The default thickness is 1.6 mm, and the desktop offers 2.0 and
     2.4 mm from 12 layers. Prefer those on 14 and 16 layers: at 1.6 mm the gaps are about 75 µm, so
     50 Ω needs tracks narrower than 0.1 mm.
+  - On 8 layers the inner signal layers sit off centre (150 µm core, 200 µm prepreg). Centred, 50 Ω
+    would need a track wider than the centred-stripline formula covers.
   - Thicknesses and εr (FR-4, 4.5) are **nominal**. They are not a fabricator's verified stack, and
     the dialog and `stackup.json` say so.
 - **Decision (layer count):**

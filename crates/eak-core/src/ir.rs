@@ -686,6 +686,9 @@ fn template_gaps(n: usize, budget_um: f64) -> Vec<u32> {
         .map(|i| match i {
             i if fill.contains(&i) => 0.0,
             i if i == 0 || i == n - 2 => scaled(outer),
+            // Cores thinner than the prepregs: centred, these layers would need a 50 ohm track
+            // wider than the centred stripline model covers.
+            1 | 5 if n == 8 => scaled(150.0),
             _ => scaled(near),
         })
         .collect();
