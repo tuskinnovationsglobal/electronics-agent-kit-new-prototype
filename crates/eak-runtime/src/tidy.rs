@@ -84,7 +84,9 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
     }
     prove_unchanged(&before, &netlist::build(&next))?;
     *p = next;
-    applied.warnings.extend(better.map(|b| format!("tidy: {b}")));
+    applied
+        .warnings
+        .extend(better.map(|b| format!("tidy: {b}")));
     Ok(applied)
 }
 

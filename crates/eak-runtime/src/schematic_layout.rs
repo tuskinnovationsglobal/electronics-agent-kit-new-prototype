@@ -799,7 +799,14 @@ impl<'a> Ctx<'a> {
                 let anchor = |b: usize| &self.parts[blocks[b].anchor];
                 let best = (0..blocks.len())
                     .filter(|&b| self.may_join(i, &blocks[b]))
-                    .map(|b| (score(b), anchor(b).crystal, !anchor(b).connector, Reverse(b)))
+                    .map(|b| {
+                        (
+                            score(b),
+                            anchor(b).crystal,
+                            !anchor(b).connector,
+                            Reverse(b),
+                        )
+                    })
                     .filter(|(s, ..)| *s > 0)
                     .max();
                 if let Some((_, _, _, Reverse(b))) = best {
@@ -1720,7 +1727,10 @@ impl Canvas {
             let mut ink = ink.iter().map(|d| d.shape.bounds());
             clear(q) && !ink.any(|b| self.boxes.iter().any(|o| o.overlaps(&b)))
         };
-        let good = places.iter().find(open).or_else(|| places.iter().find(clear));
+        let good = places
+            .iter()
+            .find(open)
+            .or_else(|| places.iter().find(clear));
         let good = good.copied();
         if good.is_none() {
             self.blocked = Some(net);
@@ -2215,7 +2225,10 @@ mod tests {
             ..c.clone()
         };
         assert!(!wired.glyph_clear(&bar, 1, g(10, 0)));
-        assert!(wired.glyph_clear(&bar, 0, g(10, 0)), "its own net may touch it");
+        assert!(
+            wired.glyph_clear(&bar, 0, g(10, 0)),
+            "its own net may touch it"
+        );
         assert!(wired.label_clear(&label, 1, &[], true).is_none());
         // The port first: the wire goes around it.
         c.glyphs.push((bar, 1));

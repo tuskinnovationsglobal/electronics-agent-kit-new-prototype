@@ -240,7 +240,7 @@ fn laid_out(d: Draw) -> Project {
         .findings
         .iter()
         .filter(|f| f.severity != eak_validation::report::Severity::Info)
-        .map(|f| format!("{} {}", f.rule_id, f.message))
+        .map(|f| format!("{} {} {:?}", f.rule_id, f.message, f.location))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}\n{:#?}", drawing(&after));
     assert!(report.neat);
@@ -357,20 +357,27 @@ fn a_module_with_a_label_on_every_pin() {
     assert!(p.schematic.labels.values().any(|l| l.orientation == left));
 }
 
+/// A circuit block, the chip size of its passives and its port bindings.
+type Added = (
+    serde_json::Value,
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+);
+
 /// A USB sensor node from seven circuit blocks, with a sensor, its capacitor and a data line
 /// pull-up placed by hand: the sheet on which the layout of release candidate 8 drew supply ports
 /// on signal wires and took parts away from their blocks.
 fn node(switch_only: bool) -> Draw {
     let mut e = Engine::in_memory(Project::new("node"));
     let supply = ("vcc", "+3V3");
-    let blocks: Vec<(serde_json::Value, &str, Vec<(&str, &str)>)> = vec![
+    let blocks: Vec<Added> = vec![
         (
             json!({"kind": "usb_c_sink", "current_a": 0.3}),
             "0603",
             vec![("vbus", "VBUS"), ("dp", "USB_DP"), ("dm", "USB_DM")],
         ),
         (
-            json!({"kind": "ldo_regulator", "regulator": "LD1117S33_SOT-223", "vin_v": 5.25,
+            json!({"kind": "ldo_regulator", "regulator": "LD1117S33_SOT-223", "vin_v": 5.0,
                 "vin_min_v": 4.75, "vout_v": 3.3, "iout_a": 0.2}),
             "0805",
             vec![("vin", "VBUS"), ("vout", "+3V3")],
@@ -517,14 +524,16 @@ fn node_laid_out(switch_only: bool) {
         .schematic
         .groups
         .values()
-        .map(|g| {
+        .filter_map(|g| {
             let members = g.members.iter().filter_map(|m| p.schematic.symbols.get(m));
-            let bodies = members.map(|s| body(&p, s));
-            let hull = bodies.reduce(draw::Bounds::union).unwrap();
-            (g.name.as_str(), hull)
+            let bodies: Vec<draw::Bounds> = members.map(|s| body(&p, s)).collect();
+            // A lone switch is no block; it joins the part it resets.
+            let whole = bodies.len() > 1;
+            let hull = bodies.into_iter().reduce(draw::Bounds::union);
+            Some((g.name.as_str(), hull.filter(|_| whole)?))
         })
         .collect();
-    assert_eq!(hulls.len(), 7);
+    assert_eq!(hulls.len(), if switch_only { 6 } else { 7 });
     for (i, (a, x)) in hulls.iter().enumerate() {
         for (b, y) in &hulls[i + 1..] {
             assert!(!x.overlaps(y), "{a} and {b} are mixed: {x:?} {y:?}");
