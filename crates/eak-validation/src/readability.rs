@@ -1244,7 +1244,8 @@ mod tests {
         (s.width, s.height) = (mm(100.0), mm(60.0));
         for (i, id) in ["U1", "U2", "U3", "U4", "U5", "U6"].iter().enumerate() {
             let i = i as i64;
-            x.part(id, "LMR33630_HSOIC-8", g(14 + 18 * (i % 3), 14 + 20 * (i / 3)));
+            let at = g(14 + 18 * (i % 3), 14 + 20 * (i / 3));
+            x.part(id, "LMR33630_HSOIC-8", at);
         }
         let f = x.found("SCH-015");
         assert_eq!((f.len(), f[0].severity), (1, Warning));
