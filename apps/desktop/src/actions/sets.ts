@@ -444,7 +444,7 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     op("distribute-x", "Distribute horizontally", { title: "Space three or more parts evenly from left to right", context: ["symbol"] }),
     op("distribute-y", "Distribute vertically", { title: "Space three or more parts evenly from bottom to top", context: ["symbol"] }),
     op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one undo step)", context: OBJ }),
-    op("tidy", "Tidy sheet", { title: "Move the parts of this sheet onto a non-overlapping 2.54 mm grid; attached wires and labels stay connected" }),
+    op("arrange", "Auto-arrange sheet", { title: "Place and wire this sheet again from its netlist: parts grouped by function, short wires, labels and power ports on stubs. Connections never change." }),
     op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
     op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are", hint: "Mod+Shift+G", context: OBJ }),
   ];

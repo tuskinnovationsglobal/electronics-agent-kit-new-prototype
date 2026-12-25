@@ -352,8 +352,12 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       setArraying(false);
       submit(S.arrayCommands(c, sheet.id, cols, rows, { x: mmToNm(stepXmm), y: mmToNm(stepYmm) }), `Array ${cols}×${rows}: ${cols * rows - 1} copies`);
     },
-    /** The engine moves the parts onto a non-overlapping grid; attached wires and labels stay connected. */
-    tidy: () => submit([{ type: "TidySheet", sheet_id: sheet.id }], "Tidy schematic sheet"),
+    /** The engine places and wires the sheet again from its netlist; connections never change. */
+    arrange: () => {
+      // LayoutSchematic refuses sheets with buses (ADR-0076); those still get the older tidy.
+      const buses = Object.values(schematic.buses ?? {}).some((b) => b.sheet_id === sheet.id);
+      submit([{ type: buses ? "TidySheet" : "LayoutSchematic", sheet_id: sheet.id }], "Auto-arrange sheet");
+    },
     /** Highlights the net of a wire or label: the engine netlist names it, the sheet's drawing shows it. */
     highlight: (id: Id) => {
       const groups = sheetGroups(snapshot, sheet.id);
@@ -405,7 +409,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           "distribute-x": { state: needParts(3), run: () => actions.distribute("x") },
           "distribute-y": { state: needParts(3), run: () => actions.distribute("y") },
           array: { state: needSel(), run: () => setArraying(true) },
-          tidy: { state: idle(), run: actions.tidy },
+          arrange: { state: idle(), run: actions.arrange },
           group: {
             state: typeof groupCmd === "string" ? groupCmd : idle(),
             run: () => {

@@ -293,10 +293,11 @@ fn the_same_board_routes_to_the_same_copper_every_run() {
     use std::io::Write;
     // Pinned from CI run after router obstacle inflation & dynamic via radius fixes,
     // equal on linux, windows, macos-arm and macos-intel. A deliberate router change
-    // updates these values (and says so in its commit).
+    // updates these values (and says so in its commit). route_ref4 is placed by AutoPlace, so a
+    // deliberate placement change updates it too (last: ADR-0081).
     let pinned: [(&str, (usize, usize, u64)); 3] = [
         ("route_inner_keepout", (13, 4, 0x3c7e_6d50_88ea_36e1)),
-        ("route_ref4", (123, 12, 0x21dc_579a_d31f_9a1a)),
+        ("route_ref4", (93, 11, 0x77cf_578f_1456_2da4)),
         ("route_constrained4", (46, 2, 0xb19b_3f00_8dfe_6f5f)),
     ];
     let mut mismatches = Vec::new();

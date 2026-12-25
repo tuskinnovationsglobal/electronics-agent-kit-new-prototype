@@ -9,11 +9,15 @@
 //! functional clustering (passives grouped around the IC they share nets with) → routability.
 //!
 //! `plan` feeds `placer::place` (the `AutoPlace` command); `analyze` is the read-only
-//! `analyze_placement` harness tool. Roles come from reference-designator prefixes and net
-//! names: a heuristic, so every result carries its limitations and is never a certification.
+//! `analyze_placement` harness tool, which measures the board as it is and explains every part.
+//! Roles come from the library category first and the reference-designator prefix second; what a
+//! part serves comes from the netlist (ADR-0081). Both are heuristics, so every result carries its
+//! limitations and is never a certification.
 
-use eak_core::geom::point_segment_distance;
-use eak_core::{Id, Point, Project, Rect};
+use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
+use eak_core::{
+    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Rotation, Side,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +35,12 @@ pub const MOUNT_HOLE_KEEPOUT_MM: f64 = 3.5;
 pub enum Role {
     MountingHole,
     Connector,
+    /// Radio module with an on-board antenna.
+    AntennaModule,
+    /// Button or switch a person operates.
+    Switch,
+    /// Indicator LED.
+    Indicator,
     Ic,
     Crystal,
     DecouplingCapacitor,
@@ -45,7 +55,7 @@ impl Role {
     pub fn phase(self) -> u8 {
         match self {
             Role::MountingHole => 0,
-            Role::Connector => 1,
+            Role::Connector | Role::AntennaModule | Role::Switch => 1,
             Role::Ic | Role::Crystal => 2,
             _ => 3,
         }
@@ -57,12 +67,14 @@ impl Role {
 pub struct AnchorTarget {
     pub footprint_id: Id,
     pub pad: String,
+    /// The pad of the part itself that connects to `pad`.
+    pub own_pad: String,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
     pub roles: BTreeMap<Id, Role>,
-    /// Candidate anchor pads per snapped part; the nearest placed one wins.
+    /// Pads each supporting part must stay close to; the first one decides which part it follows.
     pub anchors: BTreeMap<Id, Vec<AnchorTarget>>,
     pub reasons: BTreeMap<Id, String>,
 }
@@ -105,114 +117,538 @@ fn base_role(refdes: &str) -> Role {
         "J" | "P" | "CN" | "USB" | "FPC" | "CON" | "BAT" | "ANT" | "TB" => Role::Connector,
         "U" | "IC" | "Q" => Role::Ic,
         "Y" | "XTAL" => Role::Crystal,
+        "SW" | "BTN" | "S" => Role::Switch,
+        "LED" => Role::Indicator,
         "D" | "TVS" | "ESD" | "ZD" => Role::Protection,
         "R" | "C" | "L" | "FB" => Role::Passive,
         _ => Role::Other,
     }
 }
 
-/// Classify every footprint and compute topological snaps.
+/// Upper-case identity text of a library part (id, name, MPN, footprint name).
+fn identity(def: &ComponentDef) -> String {
+    format!(
+        "{} {} {} {}",
+        def.id,
+        def.name,
+        def.mpn.as_deref().unwrap_or(""),
+        def.footprint.name
+    )
+    .to_ascii_uppercase()
+}
+
+/// Role of a footprint: the library category and identity first, the reference-designator prefix
+/// as the fallback for parts whose category says nothing.
+pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
+    let base = base_role(refdes);
+    let Some(def) = def else { return base };
+    if base == Role::MountingHole {
+        return base;
+    }
+    if antenna(def).is_some() {
+        return Role::AntennaModule;
+    }
+    let category = def.category.to_ascii_lowercase();
+    let id = identity(def);
+    let has = |k: &str| category.contains(k);
+    if has("mounting") {
+        Role::MountingHole
+    } else if has("connector") {
+        Role::Connector
+    } else if has("switch") || has("button") {
+        Role::Switch
+    } else if category == "led" || has("indicator") || id.starts_with("LED") {
+        Role::Indicator
+    } else if has("crystal") {
+        Role::Crystal
+    } else if ["ESD", "TVS", "USBLC"].iter().any(|k| id.contains(k)) {
+        Role::Protection
+    } else if has("resistor") || has("capacitor") || has("inductor") {
+        Role::Passive
+    } else {
+        base
+    }
+}
+
+/// Which way a part must face at the board edge, in footprint coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facing {
+    /// Unit vector out of the board (the mating face or the antenna end).
+    pub dir: Point,
+    /// Distance from the footprint origin to the board edge along `dir`.
+    pub edge_offset: Nm,
+}
+
+/// Library rating (unit mm) that states the distance from the footprint origin to the board edge
+/// on the mating side; it replaces the inferred overhang.
+pub const EDGE_OFFSET_RATING: &str = "board_edge_offset";
+/// Panel connectors (USB, HDMI, jacks): how far the courtyard front stands beyond the board edge.
+/// A courtyard is about 0.25 to 0.5 mm larger than the body, so the body overhangs about 1 mm.
+pub const PANEL_OVERHANG_MM: f64 = 1.5;
+/// Side margin of an antenna keep-out, next to and in front of the module.
+pub const ANTENNA_MARGIN_MM: f64 = 5.0;
+/// A part faces the edge when its expected edge line is this close to the real board edge.
+const FACING_TOLERANCE_MM: f64 = 1.5;
+
+const DIRS: [Point; 4] = [
+    Point::new(0, 1),
+    Point::new(0, -1),
+    Point::new(1, 0),
+    Point::new(-1, 0),
+];
+
+fn dot(p: Point, d: Point) -> Nm {
+    p.x * d.x + p.y * d.y
+}
+
+/// `p` moved by `d` along the unit vector `dir`.
+pub fn along(p: Point, dir: Point, d: Nm) -> Point {
+    Point::new(p.x + dir.x * d, p.y + dir.y * d)
+}
+
+/// Courtyard half extent along `dir`.
+fn half_along(def: &ComponentDef, dir: Point) -> Nm {
+    if dir.x != 0 {
+        def.footprint.courtyard_half_w
+    } else {
+        def.footprint.courtyard_half_h
+    }
+}
+
+/// Outermost pad copper along `dir`.
+fn copper_front(def: &ComponentDef, dir: Point) -> Nm {
+    def.footprint
+        .pads
+        .iter()
+        .map(|p| {
+            let size = if dir.x != 0 { p.size_x } else { p.size_y };
+            dot(p.position, dir) + size / 2
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Antenna end of a module with an on-board antenna: the pad-free end of its courtyard. `None`
+/// for any other part, and for variants with a connector for an external antenna.
+pub fn antenna(def: &ComponentDef) -> Option<Facing> {
+    let id = identity(def);
+    let named = ["ANTENNA", "WROOM", "WROVER", "-MINI-1", "ESP-12"]
+        .iter()
+        .any(|k| id.contains(k));
+    let external = [
+        "WROOM-1U",
+        "WROOM-32U",
+        "WROOM-32UE",
+        "WROOM-02U",
+        "MINI-1U",
+    ]
+    .iter()
+    .any(|k| id.contains(k));
+    if !named || external || def.footprint.pads.len() < 8 {
+        return None;
+    }
+    let gap = |d: Point| half_along(def, d) - copper_front(def, d);
+    let dir = DIRS.into_iter().max_by_key(|d| gap(*d))?;
+    (gap(dir) >= mm(3.0)).then(|| Facing {
+        dir,
+        edge_offset: half_along(def, dir),
+    })
+}
+
+/// Mating side of a connector: opposite its row of signal pads, when that row is clearly off the
+/// footprint centre. A vertical header has none.
+fn mating_side(def: &ComponentDef) -> Option<Point> {
+    let pads = &def.footprint.pads;
+    let any_smd = pads.iter().any(|p| p.kind == PadKind::Smd);
+    // Shell and mounting tabs do not say where the contacts are.
+    let contacts: Vec<Point> = pads
+        .iter()
+        .filter(|p| !any_smd || p.kind == PadKind::Smd)
+        .filter(|p| !p.number.starts_with('S') && !p.number.starts_with("MP"))
+        .map(|p| p.position)
+        .collect();
+    let bb = Rect::from_points(&contacts)?;
+    let c = bb.center();
+    let (dir, off, spread, row) = if bb.width() >= bb.height() {
+        (Point::new(0, -c.y.signum()), c.y, bb.height(), bb.width())
+    } else {
+        (Point::new(-c.x.signum(), 0), c.x, bb.width(), bb.height())
+    };
+    let half = half_along(def, dir);
+    (off.abs() > mm(0.4) && off.abs() * 6 > half && spread < row).then_some(dir)
+}
+
+/// How a part of this role must face the board edge; `None` when it has no outward side.
+pub fn facing(role: Role, def: &ComponentDef, edge_clearance: Nm) -> Option<Facing> {
+    match role {
+        Role::AntennaModule => antenna(def),
+        Role::Connector => {
+            let dir = mating_side(def)?;
+            let half = half_along(def, dir);
+            let stated = def
+                .ratings
+                .iter()
+                .find(|r| r.name == EDGE_OFFSET_RATING && r.unit == "mm" && r.value > 0.0)
+                .map(|r| mm(r.value));
+            let id = identity(def);
+            let panel = ["USB", "HDMI", "JACK", "RJ45"]
+                .iter()
+                .any(|k| id.contains(k));
+            let wanted = stated.unwrap_or(if panel {
+                half - mm(PANEL_OVERHANG_MM)
+            } else {
+                half + edge_clearance
+            });
+            // Never so far out that a pad breaks the copper-to-edge clearance.
+            Some(Facing {
+                dir,
+                edge_offset: wanted.max(copper_front(def, dir) + edge_clearance),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `local` (footprint coordinates) turned to the board: mirrored on the bottom side, then rotated.
+pub fn turned(local: Point, rot: Rotation, side: Side) -> Point {
+    let x = if side == Side::Bottom {
+        -local.x
+    } else {
+        local.x
+    };
+    rot.apply(Point::new(x, local.y))
+}
+
+/// The area to keep free of parts and copper around the antenna of a module at `at`.
+pub fn antenna_keepout(
+    def: &ComponentDef,
+    at: Point,
+    rot: Rotation,
+    side: Side,
+    margin: Nm,
+) -> Option<Rect> {
+    let f = antenna(def)?;
+    let lateral = Point::new(f.dir.y.abs(), f.dir.x.abs());
+    let half = half_along(def, lateral) + margin;
+    let near = along(Point::new(0, 0), f.dir, copper_front(def, f.dir));
+    let far = along(Point::new(0, 0), f.dir, f.edge_offset + margin);
+    let corners = [along(near, lateral, -half), along(far, lateral, half)];
+    Rect::from_points(&corners.map(|c| at.plus(turned(c, rot, side))))
+}
+
+/// Pads of `fp` on `net`, supply pins first when the symbol types them. The flag says whether
+/// they are supply pins.
+fn supply_pads(fp: &FootprintInstance, def: Option<&ComponentDef>, net: &str) -> (Vec<Id>, bool) {
+    let on_net: Vec<Id> = fp
+        .pad_nets
+        .iter()
+        .filter(|(_, n)| n.as_str() == net)
+        .map(|(pad, _)| pad.clone())
+        .collect();
+    let typed: Vec<Id> = on_net
+        .iter()
+        .filter(|pad| {
+            def.is_some_and(|d| {
+                d.symbol.pins.iter().any(|pin| {
+                    matches!(pin.electrical_type, PinType::PowerIn | PinType::PowerOut)
+                        && d.pin_map
+                            .get(&pin.number)
+                            .is_some_and(|pads| pads.contains(pad))
+                })
+            })
+        })
+        .cloned()
+        .collect();
+    if typed.is_empty() {
+        (on_net, false)
+    } else {
+        (typed, true)
+    }
+}
+
+/// A regulator or converter: the library category, or a supply output pin.
+pub fn is_regulator(def: &ComponentDef) -> bool {
+    def.category.eq_ignore_ascii_case("power")
+        || def
+            .symbol
+            .pins
+            .iter()
+            .any(|p| p.electrical_type == PinType::PowerOut)
+}
+
+/// Capacitance in farads of a value such as `100n`, `4.7uF` or `10u 16V`.
+fn farads(value: &str) -> Option<f64> {
+    let v = value.trim();
+    let end = v
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(v.len());
+    let n: f64 = v[..end].parse().ok()?;
+    let scale = match v[end..].trim_start().chars().next()? {
+        'p' => 1e-12,
+        'n' => 1e-9,
+        'u' | 'µ' | 'μ' => 1e-6,
+        'm' => 1e-3,
+        _ => return None,
+    };
+    Some(n * scale)
+}
+
+/// Capacitors from this value up are bulk: they serve a regulator before a logic supply pin.
+const BULK_FARADS: f64 = 0.99e-6;
+
+/// Distance between two parts' symbols on the same schematic sheet (nm).
+fn symbol_distance(p: &Project, a: &str, b: &str) -> i64 {
+    let sym = |id: &str| {
+        p.schematic
+            .symbols
+            .get(&p.pcb.footprints.get(id)?.symbol_id)
+    };
+    match (sym(a), sym(b)) {
+        (Some(x), Some(y)) if x.sheet_id == y.sheet_id => {
+            x.position.dist(y.position).round() as i64
+        }
+        _ => i64::MAX,
+    }
+}
+
+/// Which IC supply pin each bypass capacitor of `net` serves. Every IC gets one capacitor of a
+/// kind before any gets a second; bulk values go to regulators first and small values to the
+/// other ICs first; the schematic distance decides between equals.
+fn attribute_decaps(p: &Project, net: &str, caps: &[Id], ics: &[Id]) -> Vec<(Id, AnchorTarget)> {
+    struct Consumer {
+        id: Id,
+        pads: Vec<Id>,
+        typed: bool,
+        regulator: bool,
+        given: [usize; 2],
+    }
+    let mut users: Vec<Consumer> = ics
+        .iter()
+        .filter_map(|id| {
+            let fp = &p.pcb.footprints[id];
+            let def = p.library.get(&fp.component_id);
+            let (pads, typed) = supply_pads(fp, def, net);
+            (!pads.is_empty()).then(|| Consumer {
+                id: id.clone(),
+                pads,
+                typed,
+                regulator: def.is_some_and(is_regulator),
+                given: [0, 0],
+            })
+        })
+        .collect();
+    if users.iter().any(|u| u.typed) {
+        users.retain(|u| u.typed);
+    }
+    let bulk = |id: &Id| {
+        let fp = &p.pcb.footprints[id];
+        let value = p
+            .schematic
+            .symbols
+            .get(&fp.symbol_id)
+            .map(|s| s.value.clone())
+            .or_else(|| {
+                p.library
+                    .get(&fp.component_id)
+                    .map(|d| d.default_value.clone())
+            });
+        value
+            .and_then(|v| farads(&v))
+            .is_some_and(|f| f >= BULK_FARADS)
+    };
+    let mut left: Vec<(&Id, bool)> = caps.iter().map(|c| (c, bulk(c))).collect();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let mut best: Option<((usize, bool, i64), usize, usize)> = None;
+        for (ci, (cap, big)) in left.iter().enumerate() {
+            for (ui, u) in users.iter().enumerate() {
+                let key = (
+                    u.given[usize::from(*big)],
+                    u.regulator != *big,
+                    symbol_distance(p, cap, &u.id),
+                );
+                if best.is_none_or(|b| key < b.0) {
+                    best = Some((key, ci, ui));
+                }
+            }
+        }
+        let Some((_, ci, ui)) = best else { break };
+        let (cap, big) = left.remove(ci);
+        let u = &mut users[ui];
+        let pad = u.pads[(u.given[0] + u.given[1]) % u.pads.len()].clone();
+        u.given[usize::from(big)] += 1;
+        out.push((
+            cap.clone(),
+            AnchorTarget {
+                footprint_id: u.id.clone(),
+                pad,
+                own_pad: pad_on(&p.pcb.footprints[cap], net),
+            },
+        ));
+    }
+    out
+}
+
+/// First pad of `fp` on `net` (empty when it has none).
+fn pad_on(fp: &FootprintInstance, net: &str) -> String {
+    fp.pad_nets
+        .iter()
+        .find(|(_, n)| n.as_str() == net)
+        .map(|(pad, _)| pad.clone())
+        .unwrap_or_default()
+}
+
+/// Classify every footprint and compute which pins each supporting part serves.
 pub fn plan(p: &Project) -> Plan {
     let mut out = Plan::default();
-    for fp in p.pcb.footprints.values() {
-        out.roles.insert(fp.id.clone(), base_role(&fp.refdes));
-    }
-    let nets_of = |id: &str| -> BTreeMap<String, String> {
-        p.pcb
-            .footprints
-            .get(id)
-            .map(|f| f.pad_nets.clone())
-            .unwrap_or_default()
-    };
     // In refdes order, not id order: ids are random per run and the anchor candidates built from
     // these lists break placement ties, so the same board would place differently each run.
-    let ids_of = |r: Role, roles: &BTreeMap<Id, Role>| -> Vec<Id> {
-        let mut v: Vec<Id> = roles
-            .iter()
-            .filter(|(_, x)| **x == r)
-            .map(|(id, _)| id.clone())
-            .collect();
-        v.sort_by_key(|id| p.pcb.footprints[id].refdes.clone());
-        v
+    let mut ids: Vec<Id> = p.pcb.footprints.keys().cloned().collect();
+    ids.sort_by_key(|id| p.pcb.footprints[id].refdes.clone());
+    for id in &ids {
+        let fp = &p.pcb.footprints[id];
+        out.roles.insert(
+            id.clone(),
+            classify(&fp.refdes, p.library.get(&fp.component_id)),
+        );
+    }
+    let of = |wanted: &[Role]| -> Vec<Id> {
+        ids.iter()
+            .filter(|id| wanted.contains(&out.roles[*id]))
+            .cloned()
+            .collect()
     };
-    let ics = ids_of(Role::Ic, &out.roles);
-    let crystals = ids_of(Role::Crystal, &out.roles);
-    let connectors = ids_of(Role::Connector, &out.roles);
-    // Pads of `targets` that carry any net in `wanted`.
-    let pads_on = |targets: &[Id], wanted: &BTreeSet<String>| -> Vec<AnchorTarget> {
+    let ics = of(&[Role::Ic, Role::AntennaModule]);
+    let regulators: Vec<Id> = ics
+        .iter()
+        .filter(|id| {
+            p.library
+                .get(&p.pcb.footprints[*id].component_id)
+                .is_some_and(is_regulator)
+        })
+        .cloned()
+        .collect();
+    let crystals = of(&[Role::Crystal]);
+    let connectors = of(&[Role::Connector]);
+    // Pads of `targets` on any net of `nets`, each with the pad of `fp` on that net.
+    let pads_on = |fp: &FootprintInstance, targets: &[Id], nets: &[String]| -> Vec<AnchorTarget> {
         let mut v = vec![];
-        for t in targets {
-            for (pad, n) in nets_of(t) {
-                if wanted.contains(&n) {
+        for t in targets.iter().filter(|t| **t != fp.id) {
+            for (pad, n) in &p.pcb.footprints[t].pad_nets {
+                if nets.contains(n) {
                     v.push(AnchorTarget {
                         footprint_id: t.clone(),
-                        pad,
+                        pad: pad.clone(),
+                        own_pad: pad_on(fp, n),
                     });
                 }
             }
         }
         v
     };
+    // A rail by name, or a net that feeds a supply pin whatever it is called.
+    let is_rail = |net: &str| {
+        is_power(net)
+            || (!is_ground(net)
+                && ics.iter().any(|id| {
+                    let fp = &p.pcb.footprints[id];
+                    supply_pads(fp, p.library.get(&fp.component_id), net).1
+                }))
+    };
 
-    let ids: Vec<Id> = p.pcb.footprints.keys().cloned().collect();
-    for id in ids {
-        let fp = &p.pcb.footprints[&id];
-        let nets = fp.pad_nets.clone();
-        let two_pad = nets.len() == 2;
-        let gnd_side = nets.values().any(|n| is_ground(n));
-        let other: Vec<String> = nets.values().filter(|n| !is_ground(n)).cloned().collect();
-
-        if prefix(&fp.refdes) == "C" && two_pad && gnd_side && other.len() == 1 {
-            let net = other[0].clone();
-            let wanted: BTreeSet<String> = [net.clone()].into();
-            if is_power(&net) {
-                let cands = pads_on(&ics, &wanted);
-                if !cands.is_empty() {
-                    out.roles.insert(id.clone(), Role::DecouplingCapacitor);
-                    out.reasons.insert(
-                        id.clone(),
-                        format!(
-                            "decoupling on {net}: keep within {DECAP_MAX_MM} mm of the IC supply pad"
-                        ),
-                    );
-                    out.anchors.insert(id.clone(), cands);
-                    continue;
+    let mut rail_caps: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+    let mut anchors: Vec<(Id, Option<Role>, Vec<AnchorTarget>, String)> = vec![];
+    for id in &ids {
+        let fp = &p.pcb.footprints[id];
+        let role = out.roles[id];
+        let mut nets: Vec<String> = fp
+            .pad_nets
+            .values()
+            .filter(|n| !n.is_empty() && !is_ground(n))
+            .cloned()
+            .collect();
+        nets.sort();
+        nets.dedup();
+        let grounded = fp.pad_nets.values().any(|n| is_ground(n));
+        let kind = prefix(&fp.refdes);
+        let signals: Vec<String> = nets.iter().filter(|n| !is_rail(n)).cloned().collect();
+        match role {
+            Role::Passive if kind == "C" && grounded && nets.len() == 1 => {
+                let net = &nets[0];
+                let load = pads_on(fp, &crystals, &nets);
+                if !load.is_empty() {
+                    let why = format!("crystal load capacitor on {net}");
+                    anchors.push((id.clone(), Some(Role::CrystalLoadCapacitor), load, why));
+                } else if is_rail(net) && !pads_on(fp, &ics, &nets).is_empty() {
+                    rail_caps.entry(net.clone()).or_default().push(id.clone());
+                } else {
+                    let mut near = pads_on(fp, &ics, &nets);
+                    if near.is_empty() {
+                        near = pads_on(fp, &connectors, &nets);
+                    }
+                    near.truncate(1);
+                    anchors.push((id.clone(), None, near, format!("filter capacitor on {net}")));
                 }
             }
-            let cands = pads_on(&crystals, &wanted);
-            if !cands.is_empty() {
-                out.roles.insert(id.clone(), Role::CrystalLoadCapacitor);
-                out.reasons.insert(
-                    id.clone(),
-                    format!("crystal load capacitor on {net}: next to the crystal pad"),
-                );
-                out.anchors.insert(id.clone(), cands);
-                continue;
+            Role::Passive if kind == "L" || kind == "FB" => {
+                let mut near = pads_on(fp, &regulators, &signals);
+                if near.is_empty() {
+                    near = pads_on(fp, &regulators, &nets);
+                }
+                near.truncate(1);
+                let why = "inductor or bead in the regulator loop".to_string();
+                anchors.push((id.clone(), None, near, why));
             }
-        }
-        if out.role(&id) == Role::Protection {
-            let wanted: BTreeSet<String> = other.into_iter().collect();
-            let cands = pads_on(&connectors, &wanted);
-            if !cands.is_empty() {
-                out.reasons.insert(
-                    id.clone(),
-                    "ESD/protection part: immediately behind the connector pin it protects".into(),
-                );
-                out.anchors.insert(id.clone(), cands);
+            Role::Passive => {
+                let mut near = pads_on(fp, &ics, &signals);
+                if near.is_empty() {
+                    near = pads_on(fp, &connectors, &signals);
+                }
+                near.truncate(1);
+                let why = if nets.len() > signals.len() || grounded {
+                    "pull or bias part"
+                } else {
+                    "series part"
+                };
+                let net = signals.first().map_or("", String::as_str);
+                anchors.push((id.clone(), None, near, format!("{why} on {net}")));
             }
+            Role::Crystal => {
+                let why = "crystal next to its oscillator pins".to_string();
+                anchors.push((id.clone(), None, pads_on(fp, &ics, &signals), why));
+            }
+            Role::Protection => {
+                let mut near = pads_on(fp, &connectors, &signals);
+                if near.is_empty() {
+                    near = pads_on(fp, &connectors, &nets);
+                }
+                let why = "ESD/protection part behind the connector pin it protects".to_string();
+                anchors.push((id.clone(), None, near, why));
+            }
+            _ => {}
         }
+    }
+    for (net, caps) in &rail_caps {
+        for (id, target) in attribute_decaps(p, net, caps, &ics) {
+            let why = format!("decoupling on {net}");
+            anchors.push((id, Some(Role::DecouplingCapacitor), vec![target], why));
+        }
+    }
+    for (id, role, targets, why) in anchors {
+        if targets.is_empty() {
+            continue;
+        }
+        if let Some(r) = role {
+            out.roles.insert(id.clone(), r);
+        }
+        out.reasons.insert(id.clone(), why);
+        out.anchors.insert(id, targets);
     }
     out
 }
 
 /// Absolute position of `pad` on footprint `id` if the footprint stood at `pos`/`rot`.
-pub fn pad_at(
-    p: &Project,
-    id: &str,
-    pos: Point,
-    rot: eak_core::Rotation,
-    pad: &str,
-) -> Option<Point> {
+pub fn pad_at(p: &Project, id: &str, pos: Point, rot: Rotation, pad: &str) -> Option<Point> {
     let fp = p.pcb.footprints.get(id)?;
     let def = p.library.get(&fp.component_id)?;
     let pd = def.footprint.pads.iter().find(|x| x.number == pad)?;
@@ -254,8 +690,23 @@ pub struct SnapEntry {
     pub anchor: String,
     pub anchor_pad: String,
     pub reason: String,
+    /// Pad to pad, centre to centre.
     pub distance_mm: f64,
     pub within_limit: Option<bool>,
+}
+
+/// Why one part stands where it stands, measured on the current board.
+#[derive(Debug, Clone, Serialize)]
+pub struct PartRationale {
+    pub refdes: String,
+    pub role: Role,
+    /// The rule that decided the position: `decoupling`, `edge_connector`, `antenna_edge`, ...
+    pub rule: String,
+    /// The part it serves, for a supporting part.
+    pub serves: Option<String>,
+    pub pin: Option<String>,
+    pub distance_mm: Option<f64>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -286,6 +737,8 @@ pub struct Analysis {
     pub roles: Vec<RoleEntry>,
     pub snaps: Vec<SnapEntry>,
     pub clusters: Vec<Cluster>,
+    /// One entry per footprint, sorted by reference designator.
+    pub rationale: Vec<PartRationale>,
     pub findings: Vec<Finding>,
     pub limitations: Vec<&'static str>,
 }
@@ -298,7 +751,7 @@ pub fn analyze(p: &Project) -> Analysis {
         total_airwire_mm: total,
         longest_nets: longest,
         hierarchy: vec![
-            "1 mechanical integrity: mounting holes in corners, connectors at the board edge",
+            "1 mechanical integrity: mounting holes in corners, connectors and antennas at the board edge facing out",
             "2 footprint integrity: courtyards never overlap, inside the board edge clearance",
             "3 electrical integrity: decoupling / crystal load / ESD parts snapped to their pin",
             "4 functional clustering: passives grouped around the IC they share nets with",
@@ -307,11 +760,14 @@ pub fn analyze(p: &Project) -> Analysis {
         roles: vec![],
         snaps: vec![],
         clusters: vec![],
+        rationale: vec![],
         findings: vec![],
         limitations: vec![
-            "roles are inferred from reference-designator prefixes and net names (heuristic)",
-            "distances are centre-to-pad on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
-            "not evaluated: switching-node separation, analog/digital partitioning, RF and antenna keep-outs, differential pairs, escape feasibility, copper area",
+            "roles are inferred from the library category, then reference-designator prefixes and net names (heuristic)",
+            "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
+            "mating faces and antenna ends are inferred from the pad pattern and a courtyard symmetric about the origin; state the library rating board_edge_offset (mm) to fix the overhang",
+            "antenna keep-outs are checked for parts only: add a keep-out region (AddRegion) for tracks, vias and zones",
+            "not evaluated: switching-node separation, analog/digital partitioning, differential pairs, escape feasibility, copper area",
             "a clean result is not a certification; run DRC / MECH / DFM for verification",
         ],
     };
@@ -331,7 +787,8 @@ pub fn analyze(p: &Project) -> Analysis {
             .filter_map(|c| {
                 let anchor = p.pcb.footprints.get(&c.footprint_id)?;
                 let pos = pad_at(p, &c.footprint_id, anchor.position, anchor.rotation, &c.pad)?;
-                Some((fp.position.dist(pos), c, anchor.refdes.clone()))
+                let own = pad_at(p, id, fp.position, fp.rotation, &c.own_pad)?;
+                Some((own.dist(pos), c, anchor.refdes.clone()))
             })
             .min_by(|x, y| x.0.total_cmp(&y.0));
         let Some((d, c, anchor_ref)) = best else {
@@ -383,7 +840,7 @@ pub fn analyze(p: &Project) -> Analysis {
     let ics: Vec<Id> = pl
         .roles
         .iter()
-        .filter(|(_, r)| **r == Role::Ic)
+        .filter(|(_, r)| matches!(r, Role::Ic | Role::AntennaModule))
         .map(|(i, _)| i.clone())
         .collect();
     let signal = |id: &str| -> BTreeSet<String> {
@@ -426,7 +883,199 @@ pub fn analyze(p: &Project) -> Analysis {
     }
     a.clusters.sort_by(|x, y| x.ic.cmp(&y.ic));
     thermal(p, &mut a);
+    explain(p, &pl, &mut a);
     a
+}
+
+/// Name of the board side a position is nearest to.
+fn side_name(at: Point, bb: &Rect) -> &'static str {
+    [
+        (at.y - bb.min.y, "bottom"),
+        (bb.max.x - at.x, "right"),
+        (bb.max.y - at.y, "top"),
+        (at.x - bb.min.x, "left"),
+    ]
+    .into_iter()
+    .min_by_key(|(d, _)| *d)
+    .map_or("", |(_, name)| name)
+}
+
+/// Whether the edge line of `f` lies on the board edge, facing out of the board.
+fn faces_edge(fp: &FootprintInstance, f: Facing, outline: &[Point]) -> bool {
+    let dir = turned(f.dir, fp.rotation, fp.side);
+    let tol = mm(FACING_TOLERANCE_MM);
+    !point_in_polygon(along(fp.position, dir, f.edge_offset + tol), outline)
+        && point_in_polygon(along(fp.position, dir, f.edge_offset - tol), outline)
+}
+
+/// The per-part rationale, and the findings on edge facing, antenna keep-outs and capacitors that
+/// stand nearer to another IC than to their own.
+fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
+    let outline = p.pcb.board.outline_path();
+    let Some(bb) = Rect::from_points(&outline) else {
+        return;
+    };
+    let mut fps: Vec<&FootprintInstance> = p.pcb.footprints.values().collect();
+    fps.sort_by(|x, y| x.refdes.cmp(&y.refdes));
+    let snaps: BTreeMap<String, SnapEntry> = a
+        .snaps
+        .iter()
+        .map(|s| (s.refdes.clone(), s.clone()))
+        .collect();
+    let mut finding = |rule: &str, refdes: &str, message: String| {
+        a.findings.push(Finding {
+            rule: rule.into(),
+            refdes: refdes.into(),
+            message,
+        });
+    };
+    for fp in &fps {
+        let role = pl.role(&fp.id);
+        let def = p.library.get(&fp.component_id);
+        let on_board = point_in_polygon(fp.position, &outline);
+        let mut why = PartRationale {
+            refdes: fp.refdes.clone(),
+            role,
+            rule: "connectivity".into(),
+            serves: None,
+            pin: None,
+            distance_mm: None,
+            text: format!("{}: near the parts it connects to", fp.refdes),
+        };
+        let edge = side_name(fp.position, &bb);
+        let front = def.and_then(|d| facing(role, d, p.constraints.board_edge_clearance));
+        if !on_board {
+            why.rule = "unplaced".into();
+            why.text = format!("{}: not on the board", fp.refdes);
+        } else if let Some(s) = snaps.get(&fp.refdes) {
+            why.rule = match role {
+                Role::DecouplingCapacitor => "decoupling",
+                Role::Crystal | Role::CrystalLoadCapacitor => "crystal",
+                Role::Protection => "protection",
+                _ => "supports_pin",
+            }
+            .into();
+            why.serves = Some(s.anchor.clone());
+            why.pin = Some(s.anchor_pad.clone());
+            why.distance_mm = Some(s.distance_mm);
+            why.text = format!(
+                "{}: {} for {} pin {}, {:.1} mm from pin",
+                fp.refdes, s.reason, s.anchor, s.anchor_pad, s.distance_mm
+            );
+        } else if let Some(f) = front {
+            let faces = faces_edge(fp, f, &outline);
+            let (rule, what) = if role == Role::AntennaModule {
+                ("antenna_edge", "antenna")
+            } else {
+                ("edge_connector", "mating face")
+            };
+            why.rule = rule.into();
+            why.text = if faces {
+                format!("{}: {edge} edge, {what} outward", fp.refdes)
+            } else {
+                format!("{}: {what} does not face a board edge", fp.refdes)
+            };
+            if !faces {
+                let rule = if role == Role::AntennaModule {
+                    "PLACE-ANTENNA-EDGE"
+                } else {
+                    "PLACE-CONNECTOR-FACING"
+                };
+                let message = format!(
+                    "the {what} of {} is not at a board edge facing out; rotate and move it to an edge",
+                    fp.refdes
+                );
+                finding(rule, &fp.refdes, message);
+            }
+        } else if matches!(role, Role::Connector | Role::Switch | Role::Indicator) {
+            let d = edge_distance(fp.position, &outline) / 1_000_000.0;
+            why.rule = "board_edge".into();
+            why.text = format!("{}: centre {d:.1} mm from the {edge} edge", fp.refdes);
+        } else if role == Role::MountingHole {
+            why.rule = "corner".into();
+            why.text = format!("{}: mounting hole near a corner", fp.refdes);
+        } else if fp.pad_nets.is_empty() {
+            why.rule = "free_area".into();
+            why.text = format!("{}: no nets, placed in free area", fp.refdes);
+        }
+        if fp.locked {
+            why.text.push_str(" (locked)");
+        }
+        a.rationale.push(why);
+
+        // Parts inside the antenna keep-out.
+        let margin = mm(ANTENNA_MARGIN_MM);
+        let keep = def
+            .filter(|_| on_board && role == Role::AntennaModule)
+            .and_then(|d| antenna_keepout(d, fp.position, fp.rotation, fp.side, margin));
+        if let Some(keep) = keep {
+            for other in fps.iter().filter(|o| o.id != fp.id) {
+                let Some(od) = p.library.get(&other.component_id) else {
+                    continue;
+                };
+                let (w, h) = other.rotation.apply_size(
+                    od.footprint.courtyard_half_w * 2,
+                    od.footprint.courtyard_half_h * 2,
+                );
+                if Rect::centered(other.position, w, h).intersects(&keep) {
+                    let message = format!(
+                        "{} stands in the antenna keep-out of {} (x {:.1} to {:.1} mm, y {:.1} to {:.1} mm)",
+                        other.refdes,
+                        fp.refdes,
+                        to_mm(keep.min.x),
+                        to_mm(keep.max.x),
+                        to_mm(keep.min.y),
+                        to_mm(keep.max.y)
+                    );
+                    finding("PLACE-ANTENNA-KEEPOUT", &other.refdes, message);
+                }
+            }
+        }
+
+        // A bypass capacitor nearer to another IC on the same rail than to its own.
+        if role == Role::DecouplingCapacitor && on_board {
+            if let Some((other, own)) = nearer_ic(p, pl, fp) {
+                let message = format!(
+                    "{} decouples {own} but stands nearer to a supply pin of {other}",
+                    fp.refdes
+                );
+                finding("PLACE-DECAP-IC", &fp.refdes, message);
+            }
+        }
+    }
+}
+
+/// The IC on the same rail whose supply pin is nearer to capacitor `fp` than its own IC's pin, as
+/// (that IC, own IC).
+fn nearer_ic(p: &Project, pl: &Plan, fp: &FootprintInstance) -> Option<(String, String)> {
+    let target = pl.anchors.get(&fp.id)?.first()?;
+    let net = fp.pad_nets.get(&target.own_pad)?;
+    let own_pad = pad_at(p, &fp.id, fp.position, fp.rotation, &target.own_pad)?;
+    let own_ic = p.pcb.footprints.get(&target.footprint_id)?;
+    let (pos, rot) = (own_ic.position, own_ic.rotation);
+    let own = own_pad.dist(pad_at(p, &own_ic.id, pos, rot, &target.pad)?);
+    rival_pads(p, pl, &target.footprint_id, net)
+        .into_iter()
+        .filter_map(|(id, pad)| {
+            let ic = &p.pcb.footprints[&id];
+            let at = pad_at(p, &id, ic.position, ic.rotation, &pad)?;
+            (own_pad.dist(at) < own).then(|| (ic.refdes.clone(), own_ic.refdes.clone()))
+        })
+        .min()
+}
+
+/// Supply pads on `net` of every IC but `own`.
+pub fn rival_pads(p: &Project, pl: &Plan, own: &str, net: &str) -> Vec<(Id, String)> {
+    let mut out = vec![];
+    for (id, role) in &pl.roles {
+        if id == own || !matches!(role, Role::Ic | Role::AntennaModule) {
+            continue;
+        }
+        let fp = &p.pcb.footprints[id];
+        let (pads, _) = supply_pads(fp, p.library.get(&fp.component_id), net);
+        out.extend(pads.into_iter().map(|pad| (id.clone(), pad)));
+    }
+    out
 }
 
 /// Per-net airwire length: minimum spanning tree (Prim) over the pad positions of each net.
@@ -533,9 +1182,33 @@ mod tests {
         assert_eq!(base_role("U3"), Role::Ic);
         assert_eq!(base_role("Y1"), Role::Crystal);
         assert_eq!(base_role("R7"), Role::Passive);
+        assert_eq!(base_role("SW2"), Role::Switch);
         assert!(Role::MountingHole.phase() < Role::Connector.phase());
         assert!(Role::Connector.phase() < Role::Ic.phase());
         assert!(Role::Ic.phase() < Role::DecouplingCapacitor.phase());
+    }
+
+    #[test]
+    fn library_identity_comes_before_the_prefix() {
+        let get = |id: &str| eak_core::builtin::get(id).unwrap();
+        let role = |refdes: &str, id: &str| classify(refdes, Some(&get(id)));
+        assert_eq!(role("U1", "ESP32-C3-MINI-1"), Role::AntennaModule);
+        assert_eq!(role("D1", "LED_0603"), Role::Indicator);
+        assert_eq!(role("D1", "D_SMA"), Role::Protection);
+        assert_eq!(role("X1", "TERM_1x02_P5.08"), Role::Connector);
+        assert_eq!(role("K1", "SW_Tactile_6x6_THT"), Role::Switch);
+        assert_eq!(role("U2", "SHT40_DFN-4"), Role::Ic);
+        // The antenna of the C3 module is its pad-free +Y end; a vertical header faces nowhere.
+        let f = antenna(&get("ESP32-C3-MINI-1")).unwrap();
+        assert_eq!((f.dir, f.edge_offset), (Point::new(0, 1), mm(8.55)));
+        assert!(facing(Role::Connector, &get("CONN_1x04_P2.54"), 300_000).is_none());
+    }
+
+    #[test]
+    fn capacitor_values_parse() {
+        let near = |v: &str, f: f64| (farads(v).unwrap() / f - 1.0).abs() < 1e-9;
+        assert!(near("100n", 1e-7) && near("4.7uF", 4.7e-6) && near("10u 16V", 1e-5));
+        assert!(near("22pF", 2.2e-11) && farads("DNP").is_none() && farads("").is_none());
     }
 
     #[test]

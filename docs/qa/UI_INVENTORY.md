@@ -139,7 +139,7 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | `distribute-x` | Distribute horizontally | schematic | Edit |  |  | state-dependent |
 | `distribute-y` | Distribute vertically | schematic | Edit |  |  | state-dependent |
 | `array` | Array… | schematic | Edit |  |  | state-dependent |
-| `tidy` | Tidy sheet | schematic | Edit |  |  | state-dependent |
+| `arrange` | Auto-arrange sheet | schematic | Edit |  |  | state-dependent |
 | `group` | Group | schematic | Edit |  |  | state-dependent |
 | `ungroup` | Ungroup | schematic | Edit |  |  | state-dependent |
 | `erc` | Run ERC | schematic | Design | checks |  | state-dependent |

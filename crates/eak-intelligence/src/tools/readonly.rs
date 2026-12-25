@@ -4,6 +4,7 @@
 //! Instructions §9.1); reports come from `eak-validation` and carry their own
 //! `not_implemented` and `limitations` lists.
 
+use super::parts;
 use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::Project;
@@ -25,10 +26,6 @@ fn tool(name: &str, description: &str, input_schema: Value, reads_project: bool)
         },
         reads_project,
     }
-}
-
-fn num_or_value(desc: &str) -> Value {
-    json!({"type": ["number", "string"], "description": format!("{desc}; a number or engineering notation such as 4k7, 100n")})
 }
 
 pub fn read_tools() -> Vec<ReadTool> {
@@ -53,7 +50,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_placement",
-            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds decoupling/crystal/ESD snaps with measured pad distances, functional clusters per IC, total and longest airwire length (MST), and findings (decap > 2 mm from its IC pad, connector far from the board edge, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
+            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
             obj(&[], &[]),
             true,
         ),
@@ -77,8 +74,20 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "list_library_components",
-            "Components available for placement (built-in and project library) with their pins.",
+            "Components available for placement (built-in and project library). Pins are listed for project parts only; use search_parts to find a part and describe_part for the pins and pads of any part.",
             obj(&[], &[]),
+            true,
+        ),
+        tool(
+            "search_parts",
+            "Find library parts (project and built-in) by words, category, package and rating ranges. Returns id, package, value, manufacturer, MPN and ratings of each hit, and what its footprint cannot express. partial_match = true means no part had every word. Ratings with verified = false have not been compared with a datasheet by a person.",
+            parts::search_schema(),
+            true,
+        ),
+        tool(
+            "describe_part",
+            "One library part in full: pins with their pads, pad geometry, ratings with sources, provenance, verification status and the results of the pin-map and pin-pad checks.",
+            parts::describe_schema(),
             true,
         ),
         tool(
@@ -280,29 +289,27 @@ fn summary(p: &Project) -> Value {
     })
 }
 
+/// Every usable part. Pins are listed for project parts only: with them for each built-in part
+/// the answer would be too long to be useful (ADR-0078).
 fn library(p: &Project) -> Value {
-    let mut defs: Vec<(eak_core::ComponentDef, bool)> =
-        p.library.values().cloned().map(|d| (d, true)).collect();
-    for d in eak_core::builtin::components() {
-        if !p.library.contains_key(&d.id) {
-            defs.push((d, false));
-        }
-    }
-    Value::Array(
-        defs.into_iter()
-            .map(|(d, in_project)| {
+    let row = |(d, in_project): (eak_core::ComponentDef, bool)| {
+        let mut v = json!({
+            "id": d.id, "name": d.name, "category": d.category,
+            "refdes_prefix": d.refdes_prefix, "default_value": d.default_value,
+            "in_project": in_project, "pin_count": d.symbol.pins.len(),
+        });
+        if in_project {
+            let pin = |pin: &eak_core::SymbolPin| {
                 json!({
-                    "id": d.id, "name": d.name, "category": d.category,
-                    "refdes_prefix": d.refdes_prefix, "default_value": d.default_value,
-                    "in_project": in_project,
-                    "pins": d.symbol.pins.iter().map(|pin| json!({
-                        "number": pin.number, "name": pin.name, "type": pin.electrical_type,
-                        "offset": pin.position,
-                    })).collect::<Vec<_>>(),
+                    "number": pin.number, "name": pin.name, "type": pin.electrical_type,
+                    "offset": pin.position,
                 })
-            })
-            .collect(),
-    )
+            };
+            v["pins"] = d.symbol.pins.iter().map(pin).collect();
+        }
+        v
+    };
+    parts::all_parts(p).into_iter().map(row).collect()
 }
 
 fn nets(p: &Project, only: Option<&str>) -> Value {
@@ -351,6 +358,8 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
             args.get("preview").and_then(Value::as_bool).unwrap_or(true),
         )),
         "verify_routing" => Ok(verify_routing(p)),
+        "search_parts" => parts::search(args, p),
+        "describe_part" => parts::describe(args, p),
         "list_library_components" => Ok(json!({"revision": p.revision, "components": library(p)})),
         "get_netlist" => Ok(nets(p, args.get("net").and_then(Value::as_str))),
         "run_erc" => serde_json::to_value(eak_validation::erc::run(p)).map_err(|e| e.to_string()),
