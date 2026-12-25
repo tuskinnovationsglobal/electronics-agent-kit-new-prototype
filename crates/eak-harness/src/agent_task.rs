@@ -164,6 +164,7 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
     "DeleteSheet",
     "ReorderSheets",
     "TidySheet",
+    "AddCircuitBlock",
     "PlaceSymbol",
     "MoveSymbol",
     "RotateSymbol",
@@ -484,7 +485,7 @@ fn command_names(tool: &str, args: &Value) -> Vec<String> {
             })
             .unwrap_or_default()
     } else {
-        vec![tool.to_string()]
+        vec![crate::circuit_block::command_name(tool).to_string()]
     }
 }
 

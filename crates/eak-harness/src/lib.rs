@@ -11,6 +11,7 @@
 //! * `tools`    – the typed tool registry and its dispatcher over an `Engine`; every response is
 //!   one structured JSON envelope.
 //! * `engineering` – unit-aware copper/power calculations and the fail-closed gates as tools.
+//! * `circuit_block` – the `add_circuit_block` tool and its report (ADR-0077).
 //! * `eyes`     – schematic rendering (SVG, PDF) and the readability report (ADR-0073).
 //! * `endpoint` – the authenticated local socket the desktop app serves while it has a project
 //!   open (single writer), and its client.
@@ -25,6 +26,7 @@
 
 pub mod activity;
 pub mod agent_task;
+pub mod circuit_block;
 pub mod cli;
 pub mod context;
 pub mod conversation;

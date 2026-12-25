@@ -602,6 +602,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         );
         s.class = Some(t.class);
         s.rerun_checks = t.domain.checks().iter().map(|c| c.to_string()).collect();
+        if s.name == crate::circuit_block::COMMAND {
+            v.push(ToolSpec {
+                name: crate::circuit_block::TOOL.into(),
+                ..s.clone()
+            });
+        }
         v.push(s);
     }
     for (name, what) in [
@@ -960,7 +966,8 @@ fn propose_design(
     let command = if spec.name == "import_ses" {
         build_ses_batch_command(args)?.0
     } else {
-        decode_command(&spec.name, &command_args(args))
+        let name = crate::circuit_block::command_name(&spec.name);
+        decode_command(name, &command_args(args))
             .map_err(|e| fail(ErrorCode::InvalidArguments, e))?
     };
     // The same ERC gate as standing mode guards a proposed PCB synchronisation (ADR-0036).
@@ -973,7 +980,17 @@ fn propose_design(
             )
         })?;
     }
+    // Planned on what the session sees: the project with its own open proposal applied.
+    let is_block = matches!(command, eak_runtime::Command::AddCircuitBlock { .. });
+    let plan = is_block.then(|| {
+        let view = crate::proposal::session_view(engine, ctx);
+        let before = view.as_ref().map_or(engine.project(), |(e, _)| e.project());
+        eak_runtime::plan_circuit_block(before, &command)
+    });
     let mut v = crate::proposal::propose(engine, ctx, &spec.name, command, expected)?;
+    if let Some(Some(Ok(plan))) = plan {
+        v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
+    }
     v["rerun_checks"] = json!(spec.rerun_checks);
     Ok(v)
 }
@@ -996,6 +1013,7 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let mut plan = None;
     let resp = match spec.name.as_str() {
         "Undo" => engine.undo(expected, &actor),
         "Redo" => engine.redo(expected, &actor),
@@ -1003,6 +1021,7 @@ fn design(
             let (command, unmapped_layers) = if name == "import_ses" {
                 build_ses_batch_command(args)?
             } else {
+                let name = crate::circuit_block::command_name(name);
                 (
                     decode_command(name, &command_args(args))
                         .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
@@ -1019,6 +1038,7 @@ fn design(
                     )
                 })?;
             }
+            plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             let resp = engine.execute(CommandRequest {
                 expected_revision: expected,
                 actor,
@@ -1049,6 +1069,9 @@ fn design(
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["rerun_checks"] = json!(spec.rerun_checks);
+    if let Some(Ok(plan)) = plan {
+        v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
+    }
     Ok(v)
 }
 

@@ -592,6 +592,67 @@ pub fn pin_map() -> Value {
     })
 }
 
+/// Schema of a `CircuitBlock`, generated from its catalogue (ADR-0077): one branch per kind.
+pub fn circuit_block() -> Value {
+    use eak_engineering::circuit_blocks::{ParamInfo, ParamType, CATALOGUE};
+    let param = |p: &ParamInfo| {
+        let text = match p.unit {
+            "" => p.description.to_string(),
+            unit => format!("{} [{unit}]", p.description),
+        };
+        let v = match p.ty {
+            ParamType::Number => number(&text),
+            ParamType::Boolean => boolean(&text),
+            ParamType::Text => string(&text),
+            ParamType::Choice(names) => enumeration(names, &text),
+            // Lists and maps have an empty default, not null.
+            ParamType::TextList => return array(string("entry"), &text),
+            ParamType::Straps => {
+                let strap = obj(
+                    &[
+                        ("pin", string("pin number or name")),
+                        ("level", enumeration(&["high", "low"], "level at reset")),
+                        ("ohm", nullable(number("resistance, default 10 kΩ [Ω]"))),
+                    ],
+                    &["pin", "level"],
+                );
+                return array(strap, &text);
+            }
+            ParamType::PinNets => return text_map("net name", &text),
+        };
+        if p.required {
+            v
+        } else {
+            nullable(v)
+        }
+    };
+    let branches: Vec<Value> = CATALOGUE
+        .iter()
+        .map(|b| {
+            let mut props = vec![("kind", enumeration(&[b.kind], "block kind"))];
+            props.extend(b.params.iter().map(|p| (p.name, param(p))));
+            let mut required = vec!["kind"];
+            required.extend(b.params.iter().filter(|p| p.required).map(|p| p.name));
+            let mut v = obj(&props, &required);
+            v["description"] = Value::String(b.summary.into());
+            v
+        })
+        .collect();
+    json!({"description": "the circuit block and its parameters, SI base units", "anyOf": branches})
+}
+
+/// Block port -> net name.
+pub fn net_bindings() -> Value {
+    text_map(
+        "net name",
+        "block port -> net name, e.g. {\"vdd\": \"3V3_MCU\"}; an omitted port uses its default net (describe_circuit_block)",
+    )
+}
+
+fn text_map(value: &str, desc: &str) -> Value {
+    json!({"type": "object", "additionalProperties": string(value), "description": desc})
+}
+
 pub fn component_def() -> Value {
     let pin = obj(
         &[

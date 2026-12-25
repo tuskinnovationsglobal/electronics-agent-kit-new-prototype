@@ -130,9 +130,68 @@ pub fn buck_inductor_ripple_a(
     Ok((vin - vout) * d / (l * f))
 }
 
+/// Top resistor of an unloaded divider: R1 = R2 · (Vin / Vout − 1).
+pub fn divider_top_ohm(vin: f64, vout: f64, r2: f64) -> Result<f64, CalcError> {
+    pos("input voltage", vin)?;
+    pos("output voltage", vout)?;
+    pos("R2", r2)?;
+    if vout >= vin {
+        return Err(CalcError::InvalidInput(
+            "a divider needs input voltage above output voltage".into(),
+        ));
+    }
+    Ok(r2 * (vin / vout - 1.0))
+}
+
+/// Smallest open-drain bus pull-up: Rmin = (Vdd − VOL) / IOL (the driver must reach VOL).
+pub fn i2c_pullup_min_ohm(vdd: f64, vol: f64, iol: f64) -> Result<f64, CalcError> {
+    pos("bus voltage", vdd)?;
+    pos("low-level output voltage", vol)?;
+    pos("low-level output current", iol)?;
+    if vol >= vdd {
+        return Err(CalcError::InvalidInput(
+            "bus voltage must exceed the low-level output voltage".into(),
+        ));
+    }
+    Ok((vdd - vol) / iol)
+}
+
+/// Largest I²C pull-up: Rmax = tr / (0.8473 · Cb), the RC rise from 0.3 to 0.7 Vdd
+/// (ln(0.7 / 0.3) = 0.8473).
+pub fn i2c_pullup_max_ohm(rise_time_s: f64, bus_capacitance_f: f64) -> Result<f64, CalcError> {
+    let tr = pos("rise time", rise_time_s)?;
+    let cb = pos("bus capacitance", bus_capacitance_f)?;
+    Ok(tr / ((0.7f64 / 0.3).ln() * cb))
+}
+
+/// Each of two equal crystal load capacitors: C = 2 · (CL − Cstray).
+pub fn crystal_load_capacitor_f(load_f: f64, stray_f: f64) -> Result<f64, CalcError> {
+    pos("crystal load capacitance", load_f)?;
+    if !stray_f.is_finite() || stray_f < 0.0 || stray_f >= load_f {
+        return Err(CalcError::InvalidInput(
+            "stray capacitance must be at least 0 and below the crystal load capacitance".into(),
+        ));
+    }
+    Ok(2.0 * (load_f - stray_f))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circuit_block_formulas() {
+        let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-3;
+        assert!(near(divider_top_ohm(12.0, 3.0, 10e3).unwrap(), 30e3));
+        assert!(divider_top_ohm(3.0, 3.0, 10e3).is_err());
+        assert!(near(i2c_pullup_min_ohm(3.3, 0.4, 3e-3).unwrap(), 966.67));
+        assert!(i2c_pullup_min_ohm(0.4, 0.4, 3e-3).is_err());
+        assert!(near(i2c_pullup_max_ohm(300e-9, 100e-12).unwrap(), 3540.7));
+        assert!(i2c_pullup_max_ohm(300e-9, 0.0).is_err());
+        assert!(near(crystal_load_capacitor_f(12e-12, 3e-12).unwrap(), 18e-12));
+        assert!(crystal_load_capacitor_f(12e-12, 12e-12).is_err());
+        assert!(crystal_load_capacitor_f(12e-12, -1e-12).is_err());
+    }
 
     #[test]
     fn parses_engineering_notation() {

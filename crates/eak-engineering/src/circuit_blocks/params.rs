@@ -1,0 +1,565 @@
+//! Typed parameters of the circuit blocks and the catalogue that describes them. The tool input
+//! schema and `describe_circuit_block` are both generated from [`CATALOGUE`]; a test holds it to
+//! the serde shape of the types.
+
+use super::NetKind;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// One circuit block with its parameters. Quantities are SI base units (V, A, Ω, F, Hz, s, °C).
+/// An omitted optional parameter takes the default the catalogue states; an unknown one is
+/// refused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CircuitBlock {
+    UsbCSink(UsbCSink),
+    LdoRegulator(LdoRegulator),
+    McuMinimum(McuMinimum),
+    I2cPullups(I2cPullups),
+    IndicatorLed(IndicatorLed),
+    Crystal(Crystal),
+    ResetButton(ResetButton),
+    ResistorDivider(ResistorDivider),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbCSink {
+    #[serde(default)]
+    pub receptacle: Option<String>,
+    #[serde(default)]
+    pub current_a: Option<f64>,
+    #[serde(default)]
+    pub vbus_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub usb2_data: Option<bool>,
+    #[serde(default)]
+    pub esd: Option<bool>,
+    #[serde(default)]
+    pub esd_part: Option<String>,
+    #[serde(default)]
+    pub shield: Option<ShieldTie>,
+}
+
+/// How the connector shield meets circuit ground.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShieldTie {
+    #[default]
+    Direct,
+    /// 1 MΩ in parallel with 4.7 nF.
+    Rc,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LdoRegulator {
+    pub regulator: String,
+    pub vin_v: f64,
+    pub vout_v: f64,
+    pub iout_a: f64,
+    #[serde(default)]
+    pub vin_min_v: Option<f64>,
+    #[serde(default)]
+    pub input_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub output_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub output_esr_ohm: Option<f64>,
+    #[serde(default)]
+    pub enable_pullup: Option<bool>,
+    #[serde(default)]
+    pub ambient_c: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McuMinimum {
+    pub mcu: String,
+    pub supply_v: f64,
+    #[serde(default)]
+    pub decoupling_f: Option<f64>,
+    #[serde(default)]
+    pub bulk_f: Option<f64>,
+    #[serde(default)]
+    pub reset_pin: Option<String>,
+    #[serde(default)]
+    pub reset_pullup_ohm: Option<f64>,
+    #[serde(default)]
+    pub reset_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub straps: Vec<Strap>,
+    #[serde(default)]
+    pub header: Vec<String>,
+    #[serde(default)]
+    pub pin_nets: BTreeMap<String, String>,
+    #[serde(default)]
+    pub unused_pins: Option<UnusedPins>,
+}
+
+/// A boot or strapping resistor on one MCU pin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strap {
+    /// Pin number or name.
+    pub pin: String,
+    pub level: StrapLevel,
+    #[serde(default)]
+    pub ohm: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrapLevel {
+    High,
+    Low,
+}
+
+/// What happens to MCU pins the block connects to nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnusedPins {
+    /// Left open for later wiring: ERC-001 reports each until it is used.
+    #[default]
+    Leave,
+    /// Marked no-connect.
+    NoConnect,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct I2cPullups {
+    pub supply_v: f64,
+    pub speed: I2cSpeed,
+    pub bus_capacitance_f: f64,
+    #[serde(default)]
+    pub pullup_ohm: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum I2cSpeed {
+    /// 100 kHz.
+    #[default]
+    Standard,
+    /// 400 kHz.
+    Fast,
+    /// 1 MHz.
+    FastPlus,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndicatorLed {
+    pub supply_v: f64,
+    pub forward_v: f64,
+    pub current_a: f64,
+    #[serde(default)]
+    pub drive: Option<LedDrive>,
+    #[serde(default)]
+    pub led: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedDrive {
+    /// Supply to ground.
+    #[default]
+    AlwaysOn,
+    /// Signal net to ground: lit when the signal is high.
+    ActiveHigh,
+    /// Supply to signal net: lit when the signal is low.
+    ActiveLow,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crystal {
+    pub frequency_hz: f64,
+    #[serde(default)]
+    pub load_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub stray_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub crystal: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResetButton {
+    pub supply_v: f64,
+    #[serde(default)]
+    pub pullup_ohm: Option<f64>,
+    #[serde(default)]
+    pub debounce_s: Option<f64>,
+    #[serde(default)]
+    pub switch_only: Option<bool>,
+    #[serde(default)]
+    pub switch: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResistorDivider {
+    pub vin_v: f64,
+    pub vout_v: f64,
+    #[serde(default)]
+    pub bottom_ohm: Option<f64>,
+    #[serde(default)]
+    pub tolerance_pct: Option<f64>,
+    #[serde(default)]
+    pub filter_f: Option<f64>,
+}
+
+impl CircuitBlock {
+    /// The serde tag, which is the id the catalogue lists.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            CircuitBlock::UsbCSink(_) => "usb_c_sink",
+            CircuitBlock::LdoRegulator(_) => "ldo_regulator",
+            CircuitBlock::McuMinimum(_) => "mcu_minimum",
+            CircuitBlock::I2cPullups(_) => "i2c_pullups",
+            CircuitBlock::IndicatorLed(_) => "indicator_led",
+            CircuitBlock::Crystal(_) => "crystal",
+            CircuitBlock::ResetButton(_) => "reset_button",
+            CircuitBlock::ResistorDivider(_) => "resistor_divider",
+        }
+    }
+
+    pub fn info(&self) -> &'static BlockInfo {
+        info(self.kind()).expect("every block kind is in the catalogue")
+    }
+
+    /// A working example of every block, in catalogue order.
+    pub fn examples() -> Vec<CircuitBlock> {
+        vec![
+            CircuitBlock::UsbCSink(UsbCSink::default()),
+            CircuitBlock::LdoRegulator(LdoRegulator {
+                regulator: "LDO_SOT-23-5".into(),
+                vin_v: 5.0,
+                vout_v: 3.3,
+                iout_a: 0.15,
+                ..LdoRegulator::default()
+            }),
+            CircuitBlock::McuMinimum(McuMinimum {
+                mcu: "ESP32-C3-MINI-1".into(),
+                supply_v: 3.3,
+                straps: ["IO2", "IO8", "IO9"]
+                    .map(|pin| Strap {
+                        pin: pin.into(),
+                        level: StrapLevel::High,
+                        ohm: None,
+                    })
+                    .to_vec(),
+                header: ["VDD", "GND", "TXD0", "RXD0", "RESET", "IO9"]
+                    .map(String::from)
+                    .to_vec(),
+                ..McuMinimum::default()
+            }),
+            CircuitBlock::I2cPullups(I2cPullups {
+                supply_v: 3.3,
+                speed: I2cSpeed::Fast,
+                bus_capacitance_f: 100e-12,
+                pullup_ohm: None,
+            }),
+            CircuitBlock::IndicatorLed(IndicatorLed {
+                supply_v: 3.3,
+                forward_v: 2.0,
+                current_a: 0.005,
+                ..IndicatorLed::default()
+            }),
+            CircuitBlock::Crystal(Crystal {
+                frequency_hz: 16e6,
+                load_capacitance_f: Some(12e-12),
+                stray_capacitance_f: Some(3e-12),
+                crystal: None,
+            }),
+            CircuitBlock::ResetButton(ResetButton {
+                supply_v: 3.3,
+                ..ResetButton::default()
+            }),
+            CircuitBlock::ResistorDivider(ResistorDivider {
+                vin_v: 12.0,
+                vout_v: 3.0,
+                ..ResistorDivider::default()
+            }),
+        ]
+    }
+}
+
+/// JSON shape of a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParamType {
+    Number,
+    Boolean,
+    Text,
+    Choice(&'static [&'static str]),
+    /// List of strings.
+    TextList,
+    /// List of `{pin, level: high|low, ohm?}`.
+    Straps,
+    /// Object: pin number or name -> net name.
+    PinNets,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ParamInfo {
+    pub name: &'static str,
+    #[serde(rename = "type")]
+    pub ty: ParamType,
+    pub unit: &'static str,
+    pub required: bool,
+    /// Meaning, with the default of an optional parameter.
+    pub description: &'static str,
+}
+
+/// A net of the block the caller may name through `net_bindings`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PortInfo {
+    pub name: &'static str,
+    /// Net used without a binding. Empty: a supply is named from its voltage (`3V3`, `5V`), a
+    /// signal `<main part>_<PORT>`, unique to the instance.
+    pub default_net: &'static str,
+    pub kind: NetKind,
+    pub description: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct BlockInfo {
+    pub kind: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub params: &'static [ParamInfo],
+    pub ports: &'static [PortInfo],
+    /// Library parts the block uses besides R/C chip parts.
+    pub parts: &'static str,
+}
+
+const fn req(name: &'static str, unit: &'static str, description: &'static str) -> ParamInfo {
+    ParamInfo {
+        name,
+        ty: ParamType::Number,
+        unit,
+        required: true,
+        description,
+    }
+}
+
+const fn num(name: &'static str, unit: &'static str, description: &'static str) -> ParamInfo {
+    opt(name, ParamType::Number, unit, description)
+}
+
+const fn opt(
+    name: &'static str,
+    ty: ParamType,
+    unit: &'static str,
+    description: &'static str,
+) -> ParamInfo {
+    ParamInfo {
+        name,
+        ty,
+        unit,
+        required: false,
+        description,
+    }
+}
+
+const fn part(name: &'static str, description: &'static str) -> ParamInfo {
+    ParamInfo {
+        name,
+        ty: ParamType::Text,
+        unit: "",
+        required: true,
+        description,
+    }
+}
+
+const fn port(
+    name: &'static str,
+    default_net: &'static str,
+    kind: NetKind,
+    description: &'static str,
+) -> PortInfo {
+    PortInfo {
+        name,
+        default_net,
+        kind,
+        description,
+    }
+}
+
+const GND: PortInfo = port("gnd", "GND", NetKind::Ground, "circuit ground");
+
+pub const CATALOGUE: &[BlockInfo] = &[
+    BlockInfo {
+        kind: "usb_c_sink",
+        title: "USB-C power sink",
+        summary: "USB Type-C receptacle as a 5 V sink: separate 5.1 kΩ Rd on CC1 and CC2, VBUS capacitor, shield tie, USB 2.0 pairs joined on both sides with an optional ESD array.",
+        params: &[
+            opt("receptacle", ParamType::Text, "", "library id of the receptacle; default: the first library part with VBUS, GND, CC1 and CC2 pins"),
+            num("current_a", "A", "current the design draws from VBUS; default 0.5, at most 3 (above 0.5 the design must read the CC voltage)"),
+            num("vbus_capacitance_f", "F", "capacitor directly on VBUS, 1 µF to 10 µF; default 4.7 µF"),
+            opt("usb2_data", ParamType::Boolean, "", "connect D+ and D-; default true (false marks them no-connect)"),
+            opt("esd", ParamType::Boolean, "", "ESD array on D+ and D-; default: same as usb2_data"),
+            opt("esd_part", ParamType::Text, "", "library id of a 2-line ESD array; default: the first library part with IO1, IO2, GND and VBUS pins"),
+            opt("shield", ParamType::Choice(&["direct", "rc"]), "", "shield to ground: direct (default) or rc = 1 MΩ in parallel with 4.7 nF"),
+        ],
+        ports: &[
+            port("vbus", "VBUS", NetKind::Supply, "5 V from the cable"),
+            GND,
+            port("dp", "USB_DP", NetKind::Signal, "USB 2.0 D+"),
+            port("dm", "USB_DM", NetKind::Signal, "USB 2.0 D-"),
+        ],
+        parts: "USB-C receptacle (pins VBUS, GND, CC1, CC2, optionally D+/D-, SBU, SHIELD); ESD array (IO1, IO2, GND, VBUS) when esd is on",
+    },
+    BlockInfo {
+        kind: "ldo_regulator",
+        title: "LDO regulator",
+        summary: "Fixed-output linear regulator with input and output capacitors, optional output series resistance for stability, enable pull-up, and dissipation check.",
+        params: &[
+            part("regulator", "library id of a fixed-output regulator, e.g. LDO_SOT-23-5"),
+            req("vin_v", "V", "highest input voltage"),
+            req("vout_v", "V", "output voltage; must match the part's fixed output when its value states one"),
+            req("iout_a", "A", "highest output current"),
+            num("vin_min_v", "V", "lowest input voltage, for the dropout check; default vin_v"),
+            num("input_capacitance_f", "F", "input capacitor; default 10 µF, or twice the part's stated minimum"),
+            num("output_capacitance_f", "F", "output capacitor; default 10 µF (22 µF for 1117-class parts), or twice the part's stated minimum"),
+            num("output_esr_ohm", "Ω", "resistor in series with the output capacitor, for parts that need ESR; default: the part's stated minimum ESR, else none"),
+            opt("enable_pullup", ParamType::Boolean, "", "100 kΩ from EN to the input when the part has EN; default true"),
+            num("ambient_c", "°C", "ambient for the junction estimate; default: the project's declared ambient, else 25"),
+        ],
+        ports: &[
+            port("vin", "", NetKind::Supply, "regulator input"),
+            port("vout", "", NetKind::Supply, "regulator output"),
+            GND,
+            port("en", "", NetKind::Signal, "enable, when the part has the pin"),
+        ],
+        parts: "the named regulator (pins VIN, VOUT, GND, optional EN)",
+    },
+    BlockInfo {
+        kind: "mcu_minimum",
+        title: "MCU minimum system",
+        summary: "Microcontroller with one decoupling capacitor per supply pin, one bulk capacitor, reset pull-up and capacitor, strapping resistors and a programming header.",
+        params: &[
+            part("mcu", "library id of the MCU or module"),
+            req("supply_v", "V", "supply voltage, checked against the part's ratings"),
+            num("decoupling_f", "F", "capacitor per supply pin; default 100 nF"),
+            num("bulk_f", "F", "bulk capacitor; default 10 µF"),
+            opt("reset_pin", ParamType::Text, "", "reset or enable pin, number or name; default: the pin named EN, NRST, RESET, RST, RUN, MCLR or CHIP_PU"),
+            num("reset_pullup_ohm", "Ω", "reset pull-up; default 10 kΩ"),
+            num("reset_capacitance_f", "F", "reset capacitor to ground; default 100 nF (1 µF for ESP32 parts)"),
+            opt("straps", ParamType::Straps, "", "boot/strapping resistors: pin, level high or low, ohm (default 10 kΩ); none by default"),
+            opt("header", ParamType::TextList, "", "programming header, pin 1 first: VDD, GND, RESET or an MCU pin; 2 to 10 entries; none by default"),
+            opt("pin_nets", ParamType::PinNets, "", "nets for other MCU pins, e.g. {\"IO4\": \"SDA\"}"),
+            opt("unused_pins", ParamType::Choice(&["leave", "no_connect"]), "", "leave (default): open pins stay for later wiring and ERC-001 reports them; no_connect: mark them unused"),
+        ],
+        ports: &[
+            port("vdd", "", NetKind::Supply, "MCU supply"),
+            GND,
+            port("reset", "", NetKind::Signal, "reset / enable"),
+        ],
+        parts: "the named MCU; CONN_1xNN_P2.54 when header is given",
+    },
+    BlockInfo {
+        kind: "i2c_pullups",
+        title: "I2C bus pull-ups",
+        summary: "One pair of pull-ups for a whole I2C bus, sized between the sink-current and rise-time limits. Refused when the bus already has pull-ups.",
+        params: &[
+            req("supply_v", "V", "bus pull-up voltage"),
+            ParamInfo {
+                name: "speed",
+                ty: ParamType::Choice(&["standard", "fast", "fast_plus"]),
+                unit: "",
+                required: true,
+                description: "bus mode: 100 kHz, 400 kHz or 1 MHz",
+            },
+            req("bus_capacitance_f", "F", "total capacitance of one line: pins, tracks and cable"),
+            num("pullup_ohm", "Ω", "use this value instead; refused outside the computed limits"),
+        ],
+        ports: &[
+            port("vcc", "", NetKind::Supply, "bus pull-up supply"),
+            port("sda", "SDA", NetKind::Signal, "serial data"),
+            port("scl", "SCL", NetKind::Signal, "serial clock"),
+        ],
+        parts: "none",
+    },
+    BlockInfo {
+        kind: "indicator_led",
+        title: "Indicator LED",
+        summary: "LED with a series resistor computed from supply, forward voltage and current.",
+        params: &[
+            req("supply_v", "V", "voltage across resistor and LED when lit"),
+            req("forward_v", "V", "LED forward voltage at current_a"),
+            req("current_a", "A", "largest LED current wanted"),
+            opt("drive", ParamType::Choice(&["always_on", "active_high", "active_low"]), "", "always_on (default): supply to ground; active_high: signal to ground; active_low: supply to signal"),
+            opt("led", ParamType::Text, "", "library id of the LED; default LED_0603"),
+            opt("color", ParamType::Text, "", "value text of the LED, e.g. Red"),
+        ],
+        ports: &[
+            port("vcc", "", NetKind::Supply, "LED supply (always_on, active_low)"),
+            GND,
+            port("signal", "", NetKind::Signal, "driving signal (active_high, active_low)"),
+        ],
+        parts: "LED_0603 or the named LED (pins A and K)",
+    },
+    BlockInfo {
+        kind: "crystal",
+        title: "Crystal with load capacitors",
+        summary: "Parallel-resonant crystal with two equal load capacitors computed from its load capacitance and the stray capacitance.",
+        params: &[
+            req("frequency_hz", "Hz", "crystal frequency, written as the part value"),
+            num("load_capacitance_f", "F", "crystal load capacitance CL; default: the part's load_capacitance rating"),
+            num("stray_capacitance_f", "F", "stray capacitance seen by the crystal, pins and tracks; default 3 pF (an assumption)"),
+            opt("crystal", ParamType::Text, "", "library id of the crystal; default XTAL_3225"),
+        ],
+        ports: &[
+            port("xin", "", NetKind::Signal, "oscillator input"),
+            port("xout", "", NetKind::Signal, "oscillator output"),
+            GND,
+        ],
+        parts: "XTAL_3225 or the named crystal",
+    },
+    BlockInfo {
+        kind: "reset_button",
+        title: "Reset button",
+        summary: "Push button to ground with pull-up and debounce capacitor. switch_only adds just the button to a net that already has them.",
+        params: &[
+            req("supply_v", "V", "pull-up voltage"),
+            num("pullup_ohm", "Ω", "pull-up; default 10 kΩ"),
+            num("debounce_s", "s", "wanted RC time constant; default 1 ms"),
+            opt("switch_only", ParamType::Boolean, "", "place only the switch; default false"),
+            opt("switch", ParamType::Text, "", "library id of the switch; default SW_Tactile_6x6_THT"),
+        ],
+        ports: &[
+            port("vcc", "", NetKind::Supply, "pull-up supply (not used with switch_only)"),
+            GND,
+            port("out", "", NetKind::Signal, "button net, low while pressed"),
+        ],
+        parts: "SW_Tactile_6x6_THT or the named switch",
+    },
+    BlockInfo {
+        kind: "resistor_divider",
+        title: "Resistor divider",
+        summary: "Unloaded two-resistor divider in 1 % values, with the worst-case output and an optional filter capacitor.",
+        params: &[
+            req("vin_v", "V", "input voltage"),
+            req("vout_v", "V", "wanted output voltage"),
+            num("bottom_ohm", "Ω", "bottom resistor; default 10 kΩ"),
+            num("tolerance_pct", "%", "resistor tolerance for the worst case; default 1"),
+            num("filter_f", "F", "capacitor from the output to ground; none by default"),
+        ],
+        ports: &[
+            port("vin", "", NetKind::Supply, "divider input"),
+            port("out", "", NetKind::Signal, "divider output"),
+            GND,
+        ],
+        parts: "none",
+    },
+];
+
+pub fn info(kind: &str) -> Option<&'static BlockInfo> {
+    CATALOGUE.iter().find(|b| b.kind == kind)
+}

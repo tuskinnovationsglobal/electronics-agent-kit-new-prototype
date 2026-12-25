@@ -1,5 +1,6 @@
 //! # eak-runtime — application runtime
 //!
+//! * `circuit_block` – expands a planned circuit block into ordinary commands (ADR-0077).
 //! * `command` – the typed command set and its preconditions (single mutation path).
 //! * `delta`   – reversible change sets (undo/redo).
 //! * `engine`  – per-project command engine: revisions, approvals, transactions, events.
@@ -9,6 +10,7 @@
 //! * `tidy`    – connectivity-preserving `TidySheet`.
 //! * `index`   – SQLite metadata index (recent projects, event log); rebuildable cache.
 
+mod circuit_block;
 pub mod command;
 pub mod delta;
 pub mod engine;
@@ -20,6 +22,7 @@ pub mod store;
 pub mod tasks;
 mod tidy;
 
+pub use circuit_block::plan_circuit_block;
 pub use command::{
     sync_changes, AnnotateOrder, AnnotateScope, Command, CommandError, OperationClass, SyncChange,
 };
