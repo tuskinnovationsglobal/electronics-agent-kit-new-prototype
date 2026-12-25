@@ -281,6 +281,78 @@ fn edit_track_changes_width_layer_ends_and_arc() {
     ));
 }
 
+fn span(from: CopperLayer, to: CopperLayer) -> ViaSpanRule {
+    ViaSpanRule {
+        from,
+        to,
+        drill: 300_000,
+        diameter: 600_000,
+    }
+}
+
+/// Regression (ADR-0070): on a 16-layer board, AddVia made any blind or buried span asked for.
+#[test]
+fn add_via_refuses_a_span_the_board_does_not_allow() {
+    let mut e = board();
+    ok(
+        &mut e,
+        C::SetLayerCount {
+            count: 16,
+            board_thickness: None,
+        },
+    );
+    let via = |from: Option<CopperLayer>, to: Option<CopperLayer>| C::AddVia {
+        position: mm(10.0, 10.0),
+        net: "N".into(),
+        drill: None,
+        diameter: None,
+        from,
+        to,
+    };
+    let (top, in2) = (CopperLayer::Top, CopperLayer::Inner(2));
+    // Through is the default and needs no declaration, whichever way round it is given.
+    let id = ok(&mut e, via(None, None)).created[0].clone();
+    assert_eq!(e.project().pcb.vias[&id].kind(), ViaKind::Through);
+    ok(&mut e, via(Some(CopperLayer::Bottom), Some(top)));
+
+    let err = refused(&mut e, via(Some(top), Some(in2)));
+    let CommandError::Precondition(m) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(m.contains("F.Cu-In2.Cu"), "{m}");
+    assert!(m.contains("allowed: F.Cu-B.Cu (through)."), "{m}");
+    refused(&mut e, via(None, Some(in2)));
+
+    ok(
+        &mut e,
+        C::SetViaSpans {
+            spans: vec![span(top, in2)],
+        },
+    );
+    let id = ok(&mut e, via(Some(in2), Some(top))).created[0].clone();
+    let v = &e.project().pcb.vias[&id];
+    assert_eq!((v.from, v.to), (top, in2));
+    // Only the declared span: not a shorter or a buried one.
+    let err = refused(&mut e, via(Some(top), Some(CopperLayer::Inner(1))));
+    assert!(err.to_string().contains("(through), F.Cu-In2.Cu"), "{err}");
+    refused(&mut e, via(Some(CopperLayer::Inner(1)), Some(in2)));
+}
+
+#[test]
+fn add_zone_refuses_a_negative_clearance() {
+    let mut e = board();
+    let err = refused(
+        &mut e,
+        C::AddZone {
+            layer: CopperLayer::Top,
+            net: "N".into(),
+            outline: vec![mm(1.0, 1.0), mm(9.0, 1.0), mm(9.0, 9.0)],
+            clearance: Some(-1),
+        },
+    );
+    assert!(matches!(err, CommandError::Invalid(_)), "{err:?}");
+}
+
 #[test]
 fn move_via_drags_track_ends_on_the_layers_it_spans() {
     let mut e = board();
@@ -289,6 +361,12 @@ fn move_via_drags_track_ends_on_the_layers_it_spans() {
         C::SetLayerCount {
             count: 4,
             board_thickness: None,
+        },
+    );
+    ok(
+        &mut e,
+        C::SetViaSpans {
+            spans: vec![span(CopperLayer::Top, CopperLayer::Inner(1))],
         },
     );
     let via = ok(

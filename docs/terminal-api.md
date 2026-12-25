@@ -1,7 +1,9 @@
 # Terminal control API
 
 EAK's terminal sessions are controlled through this API (and the `eak-term` CLI). It is
-separate from the engineering harness CLI.
+separate from the engineering harness CLI (`eak`), whose tools are listed in
+[`ENGINEERING_API.md`](ENGINEERING_API.md); an agent in a session looks at its schematic with
+`eak render` and `eak readability` (see [`AGENT_HARNESS.md`](AGENT_HARNESS.md)).
 
 ## Transport and authentication
 - Newline-delimited JSON over TCP on `127.0.0.1`, ephemeral port.

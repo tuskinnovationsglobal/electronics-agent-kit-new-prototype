@@ -256,7 +256,7 @@ Rules:\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
 - For clean, readable schematics (even on multi-sheet designs):\n\
   * Never create duplicate sheets; inspect existing sheet ids/names in get_design_summary first.\n\
-  * Place symbols on a 2.54 mm (2540000 nm) grid with at least 25 mm (25000000 nm) horizontal and 20 mm (20000000 nm) vertical spacing; never overlap symbol bodies (if PlaceSymbol warns of overlap, move or call TidySheet).\n\
+  * Place symbols on a 2.54 mm (2540000 nm) grid with at least 25 mm (25000000 nm) horizontal and 20 mm (20000000 nm) vertical spacing; never overlap symbol bodies (if PlaceSymbol warns of overlap, move that symbol to a free grid position).\n\
   * Prefer ConnectPins (for pin-to-pin wires on the same sheet) and LabelPin (for power/net labels) instead of raw AddWire/AddNetLabel with guessed coordinates.\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
 - A command being accepted is not validation. Never claim a design is verified, correct, or manufacturing-ready; report ERC/DRC findings and their not_implemented/limitations lists as given.\n\

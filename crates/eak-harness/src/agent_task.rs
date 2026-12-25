@@ -163,6 +163,7 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
     "RenameSheet",
     "DeleteSheet",
     "ReorderSheets",
+    "TidySheet",
     "PlaceSymbol",
     "MoveSymbol",
     "RotateSymbol",
@@ -809,6 +810,17 @@ mod tests {
         l.observe(&ev(design(&["PlaceSymbol"]), 0, 1, 1)).unwrap();
         l.observe(&ev(erc(0), 1, 1, 1)).unwrap();
         l.observe(&ev(design(&["AddWire"]), 1, 2, 1)).unwrap();
+        assert_eq!(l.tasks[0].phase, Phase::SchematicCommitted);
+        assert_eq!(l.tasks[0].last_erc_errors, None);
+    }
+
+    #[test]
+    fn tidying_a_sheet_withdraws_the_approval() {
+        let mut l = Ledger::default();
+        l.observe(&ev(design(&["PlaceSymbol"]), 0, 1, 1)).unwrap();
+        l.observe(&ev(erc(0), 1, 1, 1)).unwrap();
+        assert_eq!(l.tasks[0].phase, Phase::SchematicApproved);
+        l.observe(&ev(design(&["TidySheet"]), 1, 2, 1)).unwrap();
         assert_eq!(l.tasks[0].phase, Phase::SchematicCommitted);
         assert_eq!(l.tasks[0].last_erc_errors, None);
     }

@@ -1423,6 +1423,15 @@ export interface Constraints {
   clearance_matrix?: ClearanceCell[];
   /** Net-to-net clearances (schema v7, Phase 1 C5). */
   net_pair_rules?: NetPairRule[];
+  /** Blind/buried via spans the board allows besides through vias (schema v8, ADR-0055). */
+  via_spans?: ViaSpanRule[];
+}
+
+export interface ViaSpanRule {
+  from: CopperLayer;
+  to: CopperLayer;
+  drill: Nm;
+  diameter: Nm;
 }
 
 export type RuleSeverity = "error" | "warning" | "info";

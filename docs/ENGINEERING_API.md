@@ -7,7 +7,7 @@ schemas is `eak tools --json` (or MCP `tools/list`).
 ## Transport
 
 * **CLI** `eak` — `--json` prints exactly one envelope; subcommands `tools`, `guide`, `new`,
-  `info`, `call`, `exec`, `check`, `history`, `export`, `mcp`.
+  `info`, `call`, `exec`, `check`, `render`, `readability`, `history`, `export`, `mcp`.
 * **MCP** — `eak mcp` / `eak-mcp`: JSON-RPC 2.0 over stdio (`initialize`, `tools/list`,
   `tools/call`, `ping`). `tools/call` returns the envelope as text and `structuredContent`;
   `isError` mirrors `ok == false`.
@@ -34,8 +34,9 @@ project's current id and revision when it was opened.
 `get_component`, `list_footprints` (pads with absolute position, size, drill, net), `get_board`
 (outline, stackup, tracks, vias, zones, constraints), `get_connectivity` (copper groups, shorts,
 ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence files),
-`get_design_summary`, `get_netlist`, `list_library_components`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies), and the
-calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
+`get_design_summary`, `get_netlist`, `list_library_components`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
+`render_schematic` (optional `sheet`, `formats`: SVG and PDF files under `output/schematic-rev-N/`,
+with sheet size, frame and object bounding boxes; ADR-0073), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
 `calc_voltage_divider`, `calc_linear_regulator`, `calc_rc_time_constant`.
 
 **Design** (one revision per call; `expected_revision` required): one tool per
@@ -52,6 +53,9 @@ class; the session approves up to `engineering_impacting` unless the user opted 
 report: `check`, `revision`, `input_sha256`, `outcome`, `errors`, `warnings`, `findings[]`
 (`id`, `rule_id`, `severity`, `message`, `objects`, `location`, `measured`, `required`,
 `suggested_fix`), `not_implemented`, `limitations`, `rules_evaluated`, `evidence_path`.
+
+`schematic_readability` (optional `sheet`) is one such report about neatness, rules SCH-001..015,
+with `neat`, `score` and `sheets[]` metrics added; a run on one sheet stores no evidence.
 
 **Manufacturing** (writes `output/rev-N/`): `export_manufacturing` (optional
 `expected_revision`); re-runs every check, stores evidence, returns the manifest (gates,
