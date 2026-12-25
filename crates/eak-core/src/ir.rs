@@ -1163,7 +1163,7 @@ pub enum RuleSeverity {
 /// the checks' rule tables by an eak-validation test, so the engine can refuse a configuration for
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
-    ("ERC", 25),
+    ("ERC", 32),
     ("DRC", 35),
     ("DFM", 10),
     ("MECH", 5),
