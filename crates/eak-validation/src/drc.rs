@@ -768,6 +768,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         ));
     }
 
+    f.extend(crate::silk_text::check(p));
+
     // DRC-007: courtyard overlaps on the same side.
     let fps: Vec<_> = p.pcb.footprints.values().collect();
     let court = |fp: &eak_core::FootprintInstance| {
@@ -1135,13 +1137,14 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "no via copper on a surface-mount pad, of any net; exposed (thermal) pads and tabs are left out",
         "EAK default (common assembly practice; unverified)",
     ));
+    rules.push(crate::silk_text::rule_info());
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
         "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
         "Creepage (surface path) analysis — only voltage-based clearance (air gap) is checked"
             .into(),
-        "Silkscreen overlap/legibility, solder-mask sliver and paste checks".into(),
+        "Solder-mask sliver and paste checks".into(),
         "Acid traps and copper slivers".into(),
         "Region clearance rules, keep-outs on silkscreen or mask layers, and priority between overlapping regions".into(),
         format!(
@@ -1157,7 +1160,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "The autorouter routes every signal layer with through vias, and blind/buried vias of an allowed span (SetViaSpans) only where a through via does not fit. Via aspect ratio and drill-to-layer-span limits are not checked".into(),
         "Pad shapes: rectangle, circle, oval (no rounded-rectangle or custom polygons)".into(),
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
-        "Text and dimensions on the documentation layer are not fabricated and not checked; silk text is not checked against other silk or the courtyards".into(),
+        "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
         "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep only the zone / zone cell (ADR-0046)".into(),
         "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled".into(),
         "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
@@ -1419,7 +1422,7 @@ pub fn undeclared_nets_not_evaluated(p: &Project) -> Vec<String> {
 
 /// DRC-023 minimum silkscreen character height (EAK default, common fabricator practice;
 /// unverified).
-pub const MIN_SILK_TEXT: Nm = 800_000;
+pub const MIN_SILK_TEXT: Nm = silk::MIN_TEXT_HEIGHT;
 
 fn region_object_name(o: RegionObject) -> &'static str {
     match o {
@@ -1477,7 +1480,7 @@ fn core_to_ring(core: &Core, ring: &[Point]) -> (f64, Point) {
 /// keeps the same value.
 pub const HOLE_TO_HOLE_MIN: Nm = eak_engineering::clearance::HOLE_TO_HOLE_MIN;
 /// DRC-020 minimum legend-to-board-edge clearance (EAK default, unverified).
-pub const SILK_TO_EDGE_MIN: Nm = 200_000;
+pub const SILK_TO_EDGE_MIN: Nm = silk::EDGE_CLEARANCE;
 
 /// Minimum number of relief spokes that must land in zone fill.
 pub const MIN_SPOKES: usize = 2;

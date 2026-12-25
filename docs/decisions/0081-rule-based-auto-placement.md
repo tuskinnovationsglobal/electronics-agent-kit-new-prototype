@@ -29,6 +29,14 @@
     standing in a track keep-out (for such an IC also a via keep-out) is a last resort. These are
     costs, not hard rules: a crowded board still gets placed. Found on the routing benchmark
     (`keepout_cutout_2l`, `bga256_6l`), where parts packed around an IC closed its pins in.
+  - A sensor (library category) keeps 10 mm from regulators and 5 mm from processors and radio
+    modules, because their heat reads as ambient. A cost, like the fan-out channel.
+  - Reference designators have no stored position. `silk::labels` derives it from the board: the first
+    free slot above, below, left or right of the part, then turned, then at 0.8 mm height, clear of
+    pads, other parts, other legend and the board edge. It follows every move and every routed via
+    without a command. The Gerber legend, 2D and 3D views, renders and the KiCad export all use it.
+    A designator without a slot is not printed, and DRC-038 names it. The legend is clipped to the
+    board and off cut-outs.
   - `AutoPlace` gains `only_unplaced` and `bottom_passives`, both false by default. No IR change.
   - Reasons and unmet rules are measured on the finished board by `placement_intel::analyze`, not
     reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,
@@ -37,7 +45,7 @@
 - **Consequences:**
   - Snap distances in `analyze_placement` are now pad to pad instead of part centre to pad.
   - The legend outline of an overhanging connector, and the reference text above a module on the top
-    edge, are off the board: DRC-020 warns about them.
+    edge, are off the board: they are clipped there.
   - Not covered: tracks and zones in the antenna keep-out (add a keep-out region), thermal spacing,
     differential-pair escape, edges that are neither horizontal nor vertical, and connectors whose
     footprint gives no sign of the mating face.

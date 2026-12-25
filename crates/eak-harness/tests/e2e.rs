@@ -360,7 +360,7 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
         assert!(std::fs::read_to_string(path).unwrap().starts_with(head));
     }
     assert_eq!(files.len(), 2, "{v}");
-    assert!(!files[1]["losses"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(files[1]["losses"], json!([]), "{v}");
     let r = exec(&dir, rev(&r), json!({"type": "AddSheet", "name": "Power"}));
     let (_, v) = eak(&dir, &["export-kicad"]);
     assert_eq!(rev(&v), rev(&r));

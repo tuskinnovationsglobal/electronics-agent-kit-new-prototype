@@ -15,6 +15,7 @@ use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
 use eak_core::{CopperLayer, PadKind, Pcb, Project, Side, Via, ViaKind, Zone};
 use eak_engineering::copper::zone_outranks;
+use eak_engineering::silk;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -111,7 +112,7 @@ pub struct KicadSchImport {
 }
 
 /// Non-copper layers the board file uses, with their numbers in format 20240108.
-const TECH_LAYERS: [(u8, &str); 7] = [
+const TECH_LAYERS: [(u8, &str); 11] = [
     (34, "B.Paste"),
     (35, "F.Paste"),
     (36, "B.SilkS"),
@@ -119,6 +120,10 @@ const TECH_LAYERS: [(u8, &str); 7] = [
     (38, "B.Mask"),
     (39, "F.Mask"),
     (44, "Edge.Cuts"),
+    (46, "B.CrtYd"),
+    (47, "F.CrtYd"),
+    (48, "B.Fab"),
+    (49, "F.Fab"),
 ];
 
 fn kicad_layer(layer: CopperLayer) -> String {
@@ -286,6 +291,11 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
 
     // Footprints. The file stores a pad's offset in the footprint's own unrotated frame, already
     // mirrored for the bottom side, and a pad's angle as the angle on the board.
+    let labels: BTreeMap<_, _> = [Side::Top, Side::Bottom]
+        .iter()
+        .flat_map(|side| silk::labels(project, *side).placed)
+        .map(|l| (l.footprint_id.clone(), l))
+        .collect();
     for fp in project.pcb.footprints.values() {
         let (side, mirror) = match fp.side {
             Side::Top => ("F", ""),
@@ -295,13 +305,35 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         writeln!(out, "  (footprint {}", quote(&fp.component_id)).unwrap();
         writeln!(out, "    (layer \"{side}.Cu\")").unwrap();
         writeln!(out, "    (at {} {rot})", xy_down(fp.position)).unwrap();
+        // The designator where the legend prints it, its middle in the footprint's frame like a
+        // pad; hidden where the legend has no room for it.
+        let label = labels.get(&fp.id);
+        let at = label.map_or(Point::default(), |l| {
+            let off = l.center().minus(fp.position);
+            fp.rotation.inverse().apply(off)
+        });
+        let size = mm_text(label.map_or(silk::TEXT_HEIGHT, |l| l.height));
         writeln!(
             out,
-            "    (property \"Reference\" {} (at 0 0 0) (layer \"{side}.SilkS\") (effects (font (size 1 1) (thickness 0.15)){mirror}))",
-            quote(&fp.refdes)
+            "    (property \"Reference\" {} (at {} {}) (layer \"{side}.SilkS\"){} (effects (font (size {size} {size}) (thickness 0.15)){mirror}))",
+            quote(&fp.refdes),
+            xy_down(at),
+            label.map_or(0, |l| l.rotation.degrees()),
+            if label.is_some() { "" } else { " (hide yes)" }
         )
         .unwrap();
         if let Some(def) = project.library.get(&fp.component_id) {
+            // EAK knows a part's outline as a rectangle about its origin: the courtyard.
+            let f = &def.footprint;
+            let (w, h) = (f.courtyard_half_w, f.courtyard_half_h);
+            let (a, b) = (xy_down(Point::new(-w, h)), xy_down(Point::new(w, -h)));
+            for (layer, width) in [("CrtYd", "0.05"), ("Fab", "0.1")] {
+                writeln!(
+                    out,
+                    "    (fp_rect (start {a}) (end {b}) (stroke (width {width}) (type solid)) (fill none) (layer \"{side}.{layer}\"))"
+                )
+                .unwrap();
+            }
             for pad in &def.footprint.pads {
                 let net_clause = fp
                     .pad_nets
@@ -412,7 +444,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         losses.push("zone fills are not written; refill the zones after opening".into());
     }
     let pcb = &project.pcb;
-    lose(&mut losses, pcb.footprints.len(), "footprint outlines");
+    lose(&mut losses, pcb.footprints.len(), "footprint silkscreens");
     lose(&mut losses, pcb.regions.len(), "rule regions");
     lose(&mut losses, pcb.texts.len(), "board texts");
     lose(&mut losses, pcb.dimensions.len(), "dimensions");

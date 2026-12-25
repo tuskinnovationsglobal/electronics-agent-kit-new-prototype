@@ -7,6 +7,7 @@ use eak_core::{
     CopperLayer, Cutout, FootprintInstance, LabelKind, NetLabel, NetScope, PadKind, PadShape,
     Project, Side, Slot, SlotAxis, SymbolInstance, Track, Via, Wire, Zone,
 };
+use eak_engineering::silk;
 use eak_library::kicad_project::{export_kicad_pcb, import_kicad_pcb, import_kicad_sch};
 use eak_library::kicad_schematic::export_kicad_sch;
 use std::collections::BTreeMap;
@@ -163,16 +164,28 @@ fn placed_pads_keep_their_position_shape_hole_and_angle_on_both_sides() {
     let text = export_kicad_pcb(&p).text;
     for expected in [
         "(at 12 -5 90)",
+        "(fp_rect (start -",
         "(pad \"1\" smd oval (at 1 -2 90) (size 1.5 0.6) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net 1 \"VCC\"))",
         "(pad \"2\" thru_hole oval (at -3 -0.5 90) (size 1 2.1) (drill oval 0.6 1.7) (layers \"*.Cu\" \"*.Mask\"))",
         "(pad \"\" np_thru_hole circle (at 4 1 90) (size 0.6 0.6) (drill 0.6) (layers \"*.Cu\" \"*.Mask\"))",
         // The bottom side is stored mirrored.
         "(at 12 -5 270)",
         "(pad \"1\" smd oval (at -1 -2 270) (size 1.5 0.6) (layers \"B.Cu\" \"B.Paste\" \"B.Mask\") (net 1 \"VCC\"))",
-        "(property \"Reference\" \"J2\" (at 0 0 0) (layer \"B.SilkS\") (effects (font (size 1 1) (thickness 0.15)) (justify mirror)))",
     ] {
         assert!(text.contains(expected), "{expected} not in\n{text}");
     }
+
+    // The designator is written where the legend prints it, turned back like a pad.
+    let label = &silk::labels(&p, Side::Bottom).placed[0];
+    let off = label.center().minus(at);
+    let off = Rotation::R270.inverse().apply(off);
+    let text_at = format!(
+        "(property \"Reference\" \"J2\" (at {} {} {})",
+        eak_core::geom::to_mm(off.x),
+        eak_core::geom::to_mm(-off.y),
+        label.rotation.degrees()
+    );
+    assert!(text.contains(&text_at), "{text_at} not in\n{text}");
 
     // The rule a reader of the file applies: turn the stored offset counter-clockwise on screen
     // (Y down) and add the footprint position. It must land on EAK's own pad position.
@@ -301,8 +314,8 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
     for expected in [
         "(wire (pts (xy 10 -20) (xy 10 -35)) ",
         "(global_label \"VCC\" (at 10 -35 0) ",
-        "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 90)\n",
-        "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 270) (mirror y)\n",
+        "(symbol (lib_id \"EAK:CONN_1x02_P2.54\") (at 10 -20 90)\n",
+        "(symbol (lib_id \"EAK:CONN_1x02_P2.54\") (at 10 -20 270) (mirror y)\n",
         "(property \"Reference\" \"J1\" (at 10 -20 0))",
         "(property \"Value\" \"Header\" (at 10 -18 0))",
     ] {

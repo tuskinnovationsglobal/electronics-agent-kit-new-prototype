@@ -8,7 +8,7 @@ use crate::holes;
 use crate::report::{finding, rule, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
-use eak_core::{Nm, PadKind, Project, Rect};
+use eak_core::{Nm, PadKind, Project, Rect, Side};
 use eak_engineering::silk;
 use serde::{Deserialize, Serialize};
 
@@ -445,6 +445,33 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
         fab.min_silk_text_height_mm,
         "Legend text is generated at a fixed height; this profile needs taller text.",
     );
+    // Designators in tight places are smaller; a small one is a legibility risk, not a stop.
+    let small: Vec<_> = [Side::Top, Side::Bottom]
+        .iter()
+        .flat_map(|side| silk::labels(p, *side).placed)
+        .filter(|l| l.height < silk::TEXT_HEIGHT)
+        .collect();
+    if let Some(l) = small.first() {
+        if to_mm(l.height) + 1e-9 < fab.min_silk_text_height_mm {
+            f.push(
+                finding(
+                    "DFM-010",
+                    Warning,
+                    format!(
+                        "{} reference designator(s) had to shrink to {:.3} mm, below the fabricator minimum {:.3} mm; they may print illegibly",
+                        small.len(),
+                        to_mm(l.height),
+                        fab.min_silk_text_height_mm
+                    ),
+                    small.iter().map(|l| l.footprint_id.clone()).collect(),
+                    Some(l.at),
+                )
+                .key("designator height")
+                .mm_min(to_mm(l.height), fab.min_silk_text_height_mm)
+                .fix("Give these parts more room so their designators fit at full height."),
+            );
+        }
+    }
 
     let src = format!(
         "{} ({}; retrieved {}; verified = {})",
