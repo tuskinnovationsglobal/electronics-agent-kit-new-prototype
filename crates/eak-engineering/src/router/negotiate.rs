@@ -2399,8 +2399,8 @@ fn fixed_maps(
             .map_or(c.min_clearance, |m| m.max(c.min_clearance)) as f64
     };
     for h in &env.geo.holes {
-        let core = Core::Segment(h.center, h.center);
-        let r = h.drill as f64 / 2.0;
+        // A slot blocks its whole length.
+        let Shape { core, radius: r } = h.shape();
         let id = map_id(env, &h.net);
         for (map, &l) in track.iter_mut().zip(slots) {
             let need = on_grid(hole_gap(ObjectClass::Track) + half(l), field.pitch);
