@@ -1,4 +1,5 @@
-//! MECH-001 bottom-side height limit and MECH-004 enclosure mounting holes (ADR-0055 inputs):
+//! MECH-001 bottom-side height limit, MECH-004 enclosure mounting holes (ADR-0055 inputs) and
+//! MECH-005 bodies within the board outline (ADR-0067):
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
@@ -124,4 +125,45 @@ fn bottom_side_parts_use_the_enclosure_bottom_limit() {
     let tall = messages(&r, "MECH-001");
     assert_eq!(tall.len(), 1, "{tall:?}");
     assert!(tall[0].starts_with(&format!("{refdes} is")), "{tall:?}");
+}
+
+/// MECH-005 (ADR-0067): a body wholly off the board fails, one straddling the edge warns (edge
+/// connectors overhang on purpose), and without an outline the rule is UNKNOWN, never a pass.
+#[test]
+fn part_bodies_are_checked_against_the_board_outline() {
+    let mut e = Engine::in_memory(Project::new("fit"));
+    fixtures::build_schematic(&mut e).unwrap();
+    fixtures::build_pcb(&mut e).unwrap();
+    let base = e.project().clone();
+    let has_body = |id: &&String| body_rect(&base, id).is_some();
+    let id = base.pcb.footprints.keys().find(has_body).cloned().unwrap();
+    let refdes = base.pcb.footprints[&id].refdes.clone();
+    let moved = |x: f64, y: f64| {
+        let mut p = base.clone();
+        p.pcb.footprints.get_mut(&id).unwrap().position = Point::mm(x, y);
+        p
+    };
+    let off = mech::run(&moved(500.0, 500.0));
+    let want = format!("{refdes} body is outside the board outline");
+    assert!(messages(&off, "MECH-005").contains(&want), "{off:?}");
+    assert_eq!(off.state_of("MECH-005"), CheckState::Fail);
+    assert_eq!(gate(&moved(500.0, 500.0)), GateState::Fail);
+    // Straddling the left edge (x = 0) is a warning, not an error.
+    let edge = mech::run(&moved(0.0, 15.0));
+    let hits: Vec<_> = on(&edge, "MECH-005")
+        .into_iter()
+        .filter(|f| f.objects.contains(&id))
+        .collect();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(
+        hits[0].message.ends_with("overhangs the board edge"),
+        "{hits:?}"
+    );
+    assert_eq!(hits[0].severity, eak_validation::Severity::Warning);
+    // No outline: nothing to check against, so UNKNOWN.
+    let mut bare = base.clone();
+    bare.pcb.board.outline.clear();
+    bare.pcb.board.outline_arcs.clear();
+    let r = mech::run(&bare);
+    assert_eq!(r.state_of("MECH-005"), CheckState::Unknown);
 }
