@@ -52,8 +52,8 @@
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
 - **Addition of 2026-12-25, quick grid:** a board small enough for the 0.05 mm pitch is first routed
-  at 0.1 mm. That result is used only if it leaves nothing open; otherwise the board is routed at
-  0.05 mm as before. A pitch given by the caller is used as it is.
+  at 0.1 mm. If that leaves something open, the board is also routed at 0.05 mm, and the result with
+  fewer open connections is used. A pitch given by the caller is used as it is.
 - **Addition of 2026-12-25, declared pairs out of ball grids and fine-pitch rows:** a declared pair
   was coupled only if both members could leave their pads side by side on one layer.
   - If they cannot, `router::negotiate::pair` first searches a common part, as wide as both members

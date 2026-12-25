@@ -60,8 +60,6 @@ const MAX_VICTIMS: usize = 10;
 /// A pad whose open surroundings are smaller than a square of this side counts as closed in.
 const POCKET_NM: Nm = 2_000_000;
 const RECOVERY_ROUNDS: usize = 12;
-/// Recovery ends after this many rounds that only traded one open connection for another.
-const RECOVERY_PATIENCE: usize = 5;
 const CLEANUP_ROUNDS: usize = 2;
 
 /// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
@@ -906,6 +904,12 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
         if quick.open() == 0 {
             return quick;
         }
+        let fine = start_at(env, nets, fixed, pitch);
+        return if quick.open() < fine.open() {
+            quick
+        } else {
+            fine
+        };
     }
     start_at(env, nets, fixed, pitch)
 }
@@ -1714,15 +1718,7 @@ impl<'a> Router<'a> {
     /// search from going in circles.
     fn recover(&mut self) {
         let limit = self.budget.saturating_add(self.budget / 2);
-        let mut fewest = usize::MAX;
-        let mut idle = 0;
         for _ in 0..RECOVERY_ROUNDS {
-            let left: usize = self.jobs.iter().map(|x| x.route.open.len()).sum();
-            idle = if left < fewest { 0 } else { idle + 1 };
-            fewest = fewest.min(left);
-            if idle >= RECOVERY_PATIENCE {
-                break;
-            }
             let mut changed = false;
             for j in 0..self.jobs.len() {
                 let job = &self.jobs[j];
