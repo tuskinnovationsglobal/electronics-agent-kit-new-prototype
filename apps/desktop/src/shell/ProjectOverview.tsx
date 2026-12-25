@@ -1,7 +1,7 @@
 // Project overview (side panel "Overview"): what an engineer needs to know on opening a project,
 // with links into the view that acts on it. Everything shown is read from real state:
 //  * the engine snapshot (schematic, PCB, library, revision, undo),
-//  * check reports run in this session (ERC/DRC/DFM; a check not run here says "Not run", never
+//  * check reports saved for this revision or run here (ERC/DRC/DFM; a check not run says "Not run", never
 //    "passing"; a report older than the current revision is marked stale),
 //  * the engine's connectivity analysis (unrouted connections, shorts) for this revision,
 //  * the domain classifier's report (project type and verification requirements, with maturity),
@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { ago } from "../ProjectHome";
 import { Fact, Pill, Section, StatusDot, type Tone } from "../design/ui";
 import { term, type SessionInfo } from "../terminal/api";
-import type { Check, CheckResult, ConnectivityReport, DomainReport, EngineEvent, Snapshot } from "../types";
+import type { Check, CheckResult, ConnectivityReport, DomainReport, EngineEvent, Project, Snapshot } from "../types";
 import { netNames } from "./panels";
 
 interface Props {
@@ -70,9 +70,28 @@ const CHECKS: { id: Check; label: string }[] = [
   { id: "dfm", label: "DFM" },
 ];
 
+/** What the project records as requirements: the brief's lines and the values of the structured
+ *  record (rails and interfaces included). An UNKNOWN entry holds no value, and the `domain.*`
+ *  entries are the classifier's output. `toConfirm` counts values no person has settled. */
+export function recordedRequirements(project: Project): { brief: number; recorded: number; toConfirm: number } {
+  const set = project.requirement_set;
+  const fields = Object.entries(set?.fields ?? {})
+    .filter(([path]) => !path.startsWith("domain."))
+    .map(([, e]) => e);
+  const items = Object.values(set?.items ?? {}).flatMap((i) => Object.values(i.fields ?? {}));
+  const values = [...fields, ...items].filter((e) => e.status !== "UNKNOWN");
+  const brief = project.requirements?.length ?? 0;
+  return {
+    brief,
+    recorded: brief + values.length,
+    toConfirm: values.filter((e) => e.status === "NEEDS_CONFIRMATION" || (e.conflicts?.length ?? 0) > 0).length,
+  };
+}
+
 export function ProjectOverview({ snapshot, results, conn, domain, events, busy, onView, views, onCheck, onFindings, onLayers, onParts }: Props) {
   const { project } = snapshot;
   const f = designFacts(snapshot);
+  const reqs = recordedRequirements(project);
   const live = conn && conn.revision === project.revision ? conn : null;
   const cls = domain?.classification;
   const guidance = cls?.guidance ?? null;
@@ -108,7 +127,12 @@ export function ProjectOverview({ snapshot, results, conn, domain, events, busy,
       </Section>
 
       <Section title="Brief" label="Design brief">
-        {(project.requirements ?? []).length === 0 ? (
+        {reqs.recorded > reqs.brief && (
+          <p className="overview-note">
+            {plural(reqs.recorded - reqs.brief, "requirement value")} recorded{reqs.toConfirm > 0 ? `, ${reqs.toConfirm} to confirm` : ""}: see Requirements.
+          </p>
+        )}
+        {reqs.recorded > 0 && reqs.brief === 0 ? null : reqs.brief === 0 ? (
           <p className="muted overview-note">No design brief yet. Starting a project from a description on Project Home records one, line by line.</p>
         ) : (
           <ol className="overview-list" aria-label="Brief lines">
@@ -199,7 +223,7 @@ export function ProjectOverview({ snapshot, results, conn, domain, events, busy,
             );
           })}
         </ul>
-        <p className="muted overview-note">Results are from checks run in this session. EAK never reports a design as manufacturing-ready.</p>
+        <p className="muted overview-note">Results are the reports saved for this revision, whoever ran the check. EAK never reports a design as manufacturing-ready.</p>
       </Section>
 
       {guidance && guidance.verification_requirements.length > 0 && (

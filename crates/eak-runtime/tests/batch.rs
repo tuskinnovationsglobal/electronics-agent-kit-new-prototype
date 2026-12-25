@@ -188,6 +188,34 @@ fn batch_class_is_its_riskiest_step_and_gates_agent_approval() {
     assert!(e.project().schematic.symbols.is_empty());
 }
 
+/// Regression: `DeleteZone` ran without the opt-in that `DeleteSymbol` and `ClearRouting` need.
+#[test]
+fn deletions_of_comparable_weight_have_the_same_class() {
+    let x = || "x".to_string();
+    let destructive = [
+        C::DeleteSymbol { symbol_id: x() },
+        C::DeleteSheet { sheet_id: x() },
+        C::DeleteFootprint { footprint_id: x() },
+        C::DeleteZone { zone_id: x() },
+        C::DeleteRegion { region_id: x() },
+        C::DeleteBoardCutout { cutout_id: x() },
+        C::DeleteRequirementItem { item_id: x() },
+        C::ClearRouting { net: None },
+    ];
+    for c in destructive {
+        assert_eq!(c.class(), OperationClass::Destructive, "{c:?}");
+    }
+    // One connection is redrawn with one command.
+    let single = [
+        C::DeleteWire { wire_id: x() },
+        C::DeleteTrack { track_id: x() },
+        C::DeleteVia { via_id: x() },
+    ];
+    for c in single {
+        assert_eq!(c.class(), OperationClass::EngineeringImpacting, "{c:?}");
+    }
+}
+
 #[test]
 fn batch_round_trips_through_json_with_the_type_tag() {
     let c = batch(vec![mv("s", 1.0, 2.0), C::annotate()]);

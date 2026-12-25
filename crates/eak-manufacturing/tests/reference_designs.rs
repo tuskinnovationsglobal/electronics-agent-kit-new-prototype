@@ -132,6 +132,8 @@ fn auto_place(e: &mut Engine) {
         e,
         C::AutoPlace {
             grid: Some(1_000_000),
+            only_unplaced: false,
+            bottom_passives: false,
         },
     );
 }
