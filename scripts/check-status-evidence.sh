@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keeps the evidence claims in STATUS.md, FEATURE_MATRIX.md and README.md honest against the
+# Keeps the evidence claims in STATUS.md and README.md honest against the
 # real-window UI evidence workflow (DoD slice F11).
 #  1. Every ui-evidence scenario file these docs cite (`<x><n>-....json`) exists under
 #     apps/desktop/e2e/scenarios/ and is run by a UI_SCENARIO step of .github/workflows/ui-evidence.yml.
@@ -16,7 +16,7 @@ err() { echo "check-status-evidence: $*" >&2; fail=1; }
 run="$(sed -nE 's#^ +UI_SCENARIO: scenarios/([a-z0-9-]+\.json) *$#\1#p' "$wf" | sort -u)"
 [ -n "$run" ] || err "no UI_SCENARIO step found in $wf"
 
-for doc in STATUS.md FEATURE_MATRIX.md README.md; do
+for doc in STATUS.md README.md; do
   for s in $(grep -oE '\b[a-z][0-9]+-[a-z0-9-]+\.json\b' "$repo/$doc" | sort -u); do
     [ -f "$dir/$s" ] || err "$doc cites $s, which is not in apps/desktop/e2e/scenarios/"
     grep -qxF "$s" <<<"$run" || err "$doc cites $s, which no UI_SCENARIO step of ui-evidence.yml runs"

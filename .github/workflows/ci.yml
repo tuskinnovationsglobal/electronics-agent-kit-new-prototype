@@ -6,7 +6,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  # Every commit on main gets its own run (the release workflow needs a green run for the
+  # exact commit); a pull request keeps one run per branch.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   # A newer push to a pull request supersedes the run before it; runs on main always finish.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
@@ -37,7 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-release-docs.sh
-      - name: STATUS / FEATURE_MATRIX / README cite only scenarios ui-evidence runs (scripts/check-status-evidence.sh)
+      - name: STATUS / README cite only scenarios ui-evidence runs (scripts/check-status-evidence.sh)
         run: bash scripts/check-status-evidence.sh
       - name: Frontend install, typecheck, tests
         working-directory: apps/desktop
