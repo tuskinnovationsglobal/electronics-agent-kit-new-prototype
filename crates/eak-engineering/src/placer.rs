@@ -33,6 +33,15 @@ const TIGHT_GAP: Nm = 200_000;
 const FINE_STEP: Nm = 100_000;
 /// Below this gap between two larger parts the routing channel gets a cost.
 const CHANNEL: Nm = MM;
+/// A surface-mount IC with at least this many signals needs room around it for its fan-out.
+const DENSE_SIGNALS: usize = 12;
+/// Most room asked for around such an IC.
+const MAX_FANOUT: Nm = 5 * MM;
+/// Gap wanted between such an IC and a small part: with the courtyard margins, a via fits between
+/// their pads.
+const VIA_GAP: Nm = 700_000;
+/// Cost of standing where the router may not bring a track or via.
+const UNREACHABLE: Cost = 300 * MM;
 /// Free width wanted beside an IC where its supporting parts will stand.
 const ESCAPE: Nm = 2_500_000;
 /// Most improvement passes, and most trial moves over all of them.
@@ -111,6 +120,10 @@ struct Part<'a> {
     pins: Vec<Pin>,
     nets: Vec<usize>,
     through_hole: bool,
+    /// Room wanted around the part for its fan-out (0 unless it is a dense IC).
+    fanout: Nm,
+    /// Signal nets that leave the part.
+    signals: usize,
     fixed: bool,
     side: Side,
     facing: Option<Facing>,
@@ -209,6 +222,8 @@ struct Model<'a> {
     boxed: bool,
     edges: Vec<Edge>,
     copper: Vec<Copper>,
+    /// Cut-outs and track keep-outs, which connections must go around.
+    walls: Vec<Rect>,
     spread: Cost,
 }
 
@@ -376,12 +391,30 @@ impl<'a> Model<'a> {
                 through_hole: def.footprint.pads.iter().any(|x| x.kind == PadKind::Tht),
                 pins,
                 nets: mine,
+                fanout: 0,
+                signals: 0,
                 fixed: fp.locked || (opt.only_unplaced && on_board),
                 side: fp.side,
                 facing: intel::facing(role, def, p.constraints.board_edge_clearance),
                 links: vec![],
                 rivals: vec![],
             });
+        }
+
+        // A dense IC needs a channel as wide as the tracks that leave one of its sides.
+        let class = &p.constraints.default_class;
+        for (i, part) in parts.iter_mut().enumerate() {
+            let leaves = |n: &&usize| {
+                let (weight, pins) = &nets[**n];
+                *weight == 10 && pins.iter().any(|(j, _)| *j != i)
+            };
+            part.signals = part.nets.iter().filter(leaves).count();
+            let dense = part.signals >= DENSE_SIGNALS && !part.through_hole;
+            if dense && part.role == Role::Ic {
+                let per_side = part.signals.div_ceil(4) as Nm;
+                let tracks = per_side * (class.track_width + class.clearance);
+                part.fanout = (CHANNEL + tracks).min(MAX_FANOUT);
+            }
         }
 
         // Links from the supporting parts to the pins they serve.
@@ -485,6 +518,13 @@ impl<'a> Model<'a> {
         } else {
             vec![]
         };
+        let cutouts = p.pcb.cutouts.values().map(|c| &c.outline);
+        let no_tracks = p.pcb.regions.values();
+        let no_tracks = no_tracks.filter(|x| x.forbids(RegionObject::Tracks));
+        let walls = cutouts
+            .chain(no_tracks.map(|x| &x.outline))
+            .filter_map(|o| Rect::from_points(o))
+            .collect();
         Model {
             edges: straight_edges(&outline),
             p,
@@ -497,6 +537,7 @@ impl<'a> Model<'a> {
             bb,
             boxed,
             copper,
+            walls,
             spread,
         }
     }
@@ -651,6 +692,57 @@ impl<'a> Model<'a> {
         cost
     }
 
+    /// Cost of the routing room missing between part `i` and the parts, cut-outs, keep-outs and
+    /// board edges around it.
+    fn channel_cost(&self, st: &State, i: usize, s: Seat) -> Cost {
+        let part = &self.parts[i];
+        let r = part.rect(s);
+        let mut cost = 0;
+        for (j, other) in self.parts.iter().enumerate() {
+            let Some(o) = st.seats[j].filter(|_| j != i) else {
+                continue;
+            };
+            let dense = part.fanout.max(other.fanout);
+            let (want, rate) = if !part.supports() && !other.supports() {
+                // More than the connections of the dense part can pull.
+                let signals = |x: &Part| if x.fanout > 0 { x.signals } else { 0 };
+                let most = signals(part).max(signals(other)) as Cost;
+                (CHANNEL.max(dense), 20 + 20 * most)
+            } else if dense > 0 && (s.side == o.side || part.through_hole || other.through_hole) {
+                (VIA_GAP, 100)
+            } else {
+                continue;
+            };
+            cost += (want - rect_gap(&r, &other.rect(o))).max(0) * rate;
+        }
+        let want = CHANNEL.max(part.fanout);
+        let rate = if part.fanout > 0 {
+            20 + 20 * part.signals as Cost
+        } else {
+            20
+        };
+        for w in &self.walls {
+            cost += (want - rect_gap(&r, w)).max(0) * rate;
+        }
+        if part.fanout > 0 {
+            let bb = &self.bb;
+            let to_side = (r.min.x - bb.min.x).min(bb.max.x - r.max.x);
+            let to_end = (r.min.y - bb.min.y).min(bb.max.y - r.max.y);
+            cost += (want - to_side.min(to_end)).clamp(0, want) * rate;
+        }
+        for reg in self.p.pcb.regions.values() {
+            let shut = reg.forbids(RegionObject::Tracks)
+                || (part.fanout > 0 && reg.forbids(RegionObject::Vias));
+            if shut
+                && (part.through_hole || reg.applies_to(s.side.copper()))
+                && !rect_clear_of_polygon(&r, &reg.outline, 0)
+            {
+                cost += UNREACHABLE;
+            }
+        }
+        cost
+    }
+
     /// Preferences of one part that are not connections: orientation, edge position, routing
     /// channels to its neighbours.
     fn bias(&self, st: &State, i: usize) -> Cost {
@@ -679,17 +771,15 @@ impl<'a> Model<'a> {
         } else {
             cost += (off.x.abs() + off.y.abs()) / 10;
         }
-        if part.supports() {
+        cost += self.channel_cost(st, i, s);
+        if part.supports() || !part.on_edge() {
             return cost;
         }
-        let r = part.rect(s);
         for (j, other) in self.parts.iter().enumerate() {
             let Some(o) = st.seats[j].filter(|_| j != i && !other.supports()) else {
                 continue;
             };
-            let gap = rect_gap(&r, &other.rect(o));
-            cost += (CHANNEL - gap).max(0) * 20;
-            if part.on_edge() && other.on_edge() {
+            if other.on_edge() {
                 cost += (15 * MM - s.at.dist(o.at).round() as Nm).max(0) * 5;
             }
         }
@@ -1411,6 +1501,61 @@ mod tests {
             assert!(rect_clear_of_polygon(&r, &keep, 0), "{m:?}");
             assert!(rect_inside(&r, &p.pcb.board.outline_path(), clearance));
         }
+    }
+
+    #[test]
+    fn a_dense_ic_keeps_room_for_its_fan_out() {
+        let mut p = Project::new("fan-out");
+        let at = Point::mm;
+        p.pcb.board.outline = vec![at(0.0, 0.0), at(55.0, 0.0), at(55.0, 40.0), at(0.0, 40.0)];
+        // Leaves one pocket for the IC, between the left header and the cut-out.
+        let cut = Rect {
+            min: at(18.0, 3.0),
+            max: at(45.0, 37.0),
+        };
+        p.pcb.cutouts.insert(
+            "cut_1".into(),
+            Cutout {
+                id: "cut_1".into(),
+                outline: rect_corners(&cut).to_vec(),
+            },
+        );
+        let u1 = part(&mut p, "STM32L432KC_QFN-32", "U1");
+        let c1 = part(&mut p, "C_0402", "C1");
+        let mut join = |id: &str, pad: usize, net: &str| {
+            let fp = p.pcb.footprints.get_mut(id).unwrap();
+            fp.pad_nets.insert(pad.to_string(), net.into());
+        };
+        for (pad, net) in [(1, "+3V3"), (2, "GND")] {
+            join(&c1, pad, net);
+        }
+        join(&u1, 1, "+3V3");
+        join(&u1, 32, "GND");
+        for (refdes, x, first) in [("J1", 3.0, 2), ("J2", 52.0, 18)] {
+            let id = part(&mut p, "CONN_1x08_P2.54", refdes);
+            for k in 0..8 {
+                let net = format!("{refdes}_{k}");
+                for (id, pad) in [(&id, k + 1), (&u1, first + k)] {
+                    let fp = p.pcb.footprints.get_mut(id).unwrap();
+                    fp.pad_nets.insert(pad.to_string(), net.clone());
+                }
+            }
+            let fp = p.pcb.footprints.get_mut(&id).unwrap();
+            (fp.position, fp.locked) = (at(x, 20.0), true);
+        }
+        let res = place(&p, &Options::default());
+        assert!(res.unplaced.is_empty(), "{:?}", res.unplaced);
+        let seat = |id: &str| {
+            let m = res.moves.iter().find(|m| m.footprint_id == id).unwrap();
+            rect_of(&p, m)
+        };
+        let ic = seat(&u1);
+        let f = &p.library["CONN_1x08_P2.54"].footprint;
+        let (w, h) = (f.courtyard_half_w * 2, f.courtyard_half_h * 2);
+        let header = Rect::centered(at(3.0, 20.0), w, h);
+        assert!(rect_gap(&ic, &header) >= mm(2.0), "{ic:?}");
+        assert!(rect_gap(&ic, &cut) >= mm(2.0), "{ic:?}");
+        assert!(rect_gap(&ic, &seat(&c1)) >= mm(0.6), "{ic:?}");
     }
 
     #[test]

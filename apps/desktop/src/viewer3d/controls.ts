@@ -9,17 +9,24 @@ export interface View3dControls {
   measuring: boolean;
   /** A completed or started measurement is on screen. */
   measured: boolean;
-  /** Placeholder labels (parts without a loaded model) are shown. */
-  labels: boolean;
+  /** Component models are shown. */
+  components: boolean;
+  /** Only laminate and copper are shown. */
+  bare: boolean;
   /** Number of parts that reference a model file (what Reload re-reads). */
   modelCount: number;
   preset: (p: View3dPreset) => void;
+  /** Look at the other side of the board. */
+  flip: () => void;
   reset: () => void;
   zoomBy: (factor: number) => void;
   setProjection: (p: Projection) => void;
   toggleMeasure: () => void;
   clearMeasure: () => void;
-  toggleLabels: () => void;
+  toggleComponents: () => void;
+  toggleBare: () => void;
+  /** Save the view as a PNG in the project. */
+  saveImage: () => void;
   reloadModels: () => void;
 }
 

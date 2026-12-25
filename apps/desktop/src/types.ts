@@ -1167,6 +1167,8 @@ export interface BoardGeometry {
   fill_views: FillView[];
   holes: BoardHole[];
   silk: { top: SilkStroke[]; bottom: SilkStroke[] };
+  /** Solder-mask openings as fabricated (vias are tented); absent from older hosts. */
+  mask?: { top: CopperShape[]; bottom: CopperShape[] };
   outline_mm: [number, number][];
   thickness_mm: number;
   bodies: SceneBody3d[];

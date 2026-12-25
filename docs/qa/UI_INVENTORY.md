@@ -172,15 +172,18 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | `v3d-left` | Left view | 3d | View |  |  | state-dependent |
 | `v3d-right` | Right view | 3d | View |  |  | state-dependent |
 | `v3d-iso` | Isometric view (fit) | 3d | View |  |  | state-dependent |
+| `v3d-flip` | Flip board | 3d | View |  |  | state-dependent |
 | `v3d-reset` | Reset view | 3d | View | view |  | state-dependent |
 | `v3d-zout` | Zoom out | 3d | View | view |  | state-dependent |
 | `v3d-zin` | Zoom in | 3d | View | view |  | state-dependent |
 | `v3d-ortho` | Orthographic projection | 3d | View |  |  | state-dependent |
-| `v3d-labels` | Placeholder labels | 3d | View |  |  | state-dependent |
+| `v3d-parts` | Components | 3d | View |  |  | state-dependent |
+| `v3d-bare` | Bare board | 3d | View |  |  | state-dependent |
 | `v3d-probe-pcb` | Show selection in PCB | 3d | View |  |  | state-dependent |
 | `v3d-probe-sch` | Show selection in schematic | 3d | View |  |  | state-dependent |
 | `v3d-measure` | Measure distance | 3d | Tools | edit |  | state-dependent |
 | `v3d-measure-clear` | Clear measurement | 3d | Tools |  |  | state-dependent |
+| `v3d-image` | Save 3D image | 3d | Tools |  |  | state-dependent |
 | `v3d-reload` | Reload 3D models | 3d | Tools |  |  | state-dependent |
 
 ## Component scan

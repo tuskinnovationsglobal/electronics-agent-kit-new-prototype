@@ -1,27 +1,27 @@
-// The 3D document (three.js, slices C6 and E6): board outline extruded at the stack-up thickness
-// in the project's solder-mask colour, copper layers in the PCB layer manager's colours, pads in the
-// surface-finish colour, tracks, vias, courtyard outlines, real STEP/WRL/GLB models where attached
-// and labelled placeholders where not. Orbit / pan / zoom, perspective or orthographic projection,
-// seven view presets, reset, a measure tool and cross-probing into the editors.
+// The 3D document (three.js, slices C6 and E6; realistic rendering ADR-0086): the board as it would
+// be made, with its solder mask, copper, finish, legend and drilled holes painted from the engine's
+// board geometry, and a model for every part: the attached STEP/WRL/GLB file, else one generated from
+// the footprint. Orbit / pan / zoom, perspective or orthographic projection, view presets, a measure
+// tool, PNG export and cross-probing into the editors.
 // It re-reads the engine snapshot whenever the project revision changes, so edits made anywhere
 // (UI, CLI, AI) show up here. Edits made from here (board colour and finish, model assignment) are
 // typed engine commands (`SetManufacturing`, `UpsertComponentDefinition`). Geometry is derived
 // data, not electrical truth.
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { api, pickModelFile } from "../api";
 import { layerColour, stackLayers } from "../layers";
 import { modelFormOf, modelRefFromForm, QUALITIES, type ModelForm } from "../shell/LibraryPanel";
 import type { BoardGeometry, Command, ComponentDef, CopperLayer, ModelQuality, ModelRef, Snapshot } from "../types";
-import { buildScene, explodeScene, modelStatus, type BoardScene, type ModelStatus } from "./scene";
+import { buildBoard, disposeGeometry, Skins } from "./boardModel";
+import { buildScene, explodeScene, modelStatus, surfaceOf, type BoardScene, type ModelStatus } from "./scene";
 import { evictModel, loadModel, modelKey } from "./modelLoader";
 import { modelToWorld } from "./modelTransform";
+import { PartsModel } from "./partsModel";
+import { FOV, Stage } from "./stage";
 import { publishView3d } from "./controls";
-import { appearance, FINISHES, MASK_COLOURS, measure, measureText, orthoHalfHeight, placeholderReason, presetPose, PRESETS, stackTable, type Projection, type View3dPreset } from "./view";
+import { appearance, FINISHES, MASK_COLOURS, measure, measureText, modelNote, orthoHalfHeight, presetPose, PRESETS, stackTable, type Projection, type View3dPreset } from "./view";
 import { onProfile, profileNow, type ResourceProfile } from "../resourceProfile";
-import { documentColour } from "../render/canvas2d";
 
 interface Props {
   projectId: string | null;
@@ -44,174 +44,23 @@ interface Props {
   onToggleLayer?: (l: CopperLayer) => void;
 }
 
-/** Layer-group keys beyond the copper layers. */
+/** Things to show or hide beyond the copper layers. */
 const GROUPS = [
-  { key: "board", label: "Board" },
-  { key: "models", label: "3D models" },
-  { key: "bodies-top", label: "Top bodies" },
-  { key: "bodies-bottom", label: "Bottom bodies" },
-  { key: "outline-top", label: "Top courtyards" },
-  { key: "outline-bottom", label: "Bottom courtyards" },
+  { key: "parts", label: "Components" },
+  { key: "mask", label: "Solder mask" },
   { key: "silk-top", label: "Top silkscreen" },
   { key: "silk-bottom", label: "Bottom silkscreen" },
-  { key: "vias", label: "Vias" },
 ] as const;
+/** What "Bare board" hides: everything but laminate, copper and pads. */
+const BARE = GROUPS.map((g) => g.key as string);
 
-const BOARD_OPACITY = 0.72;
-const BODY = 0x3a3f47;
-/** Placeholder edges: a part drawn without a loaded model is never a silent box. */
-const PLACEHOLDER = 0xe0a030;
 const HIGHLIGHT = 0x4fc3f7;
-const FOV = 40;
+/** Presets with their own toolbar button; the View menu has all of them. */
+const TOOLBAR_PRESETS = PRESETS.filter((p) => ["top", "bottom", "front", "iso"].includes(p.id));
 
-function disposeGroup(g: THREE.Object3D) {
-  g.traverse((o) => {
-    const m = o as THREE.Mesh;
-    m.geometry?.dispose?.();
-    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-    else mat?.dispose?.();
-  });
-}
-
-const tmp = new THREE.Object3D();
-/** One InstancedMesh from a list of [x, y, z, sx, sy, sz, rotY] boxes/cylinders (world units mm). */
-function instanced(geo: THREE.BufferGeometry, color: number | string, items: number[][]): THREE.InstancedMesh | null {
-  if (items.length === 0) return null;
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.25 }), items.length);
-  items.forEach(([x, y, z, sx, sy, sz, ry], i) => {
-    tmp.position.set(x, y, z);
-    tmp.rotation.set(0, ry, 0);
-    tmp.scale.set(sx, sy, sz);
-    tmp.updateMatrix();
-    mesh.setMatrixAt(i, tmp.matrix);
-  });
-  mesh.instanceMatrix.needsUpdate = true;
-  return mesh;
-}
-
-const BOX_EDGES = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-/** The 12 edges of an axis-aligned box, appended as line-segment coordinates. */
-function boxEdges(out: number[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
-  const c = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]];
-  for (const [a, b] of BOX_EDGES) out.push(...c[a], ...c[b]);
-}
-
-/** Surface height (world Y) of a board side. */
-const surfaceOf = (sc: BoardScene, side: "top" | "bottom") => {
-  const l = side === "top" ? sc.layers[0] : sc.layers[sc.layers.length - 1];
-  return side === "top" ? l.y + l.thickness / 2 : l.y - l.thickness / 2;
-};
-
-/** World-space box [x0, y0, z0, x1, y1, z1] of a part: its body box, else a thin slab on its courtyard. */
-function partBox(sc: BoardScene, footprintId: string): number[] | null {
-  const i = sc.parts.findIndex((p) => p.footprintId === footprintId);
-  const part = sc.parts[i];
-  const cy = sc.courtyards[i];
-  if (!part || !cy) return null;
-  const body = sc.bodies.find((b) => b.footprintId === footprintId);
-  const s = surfaceOf(sc, part.side);
-  const top = s + (part.side === "top" ? 1 : -1) * (body?.height ?? 0.2);
-  return [cy.x - cy.hw, Math.min(s, top), cy.y - cy.hh, cy.x + cy.hw, Math.max(s, top), cy.y + cy.hh];
-}
-
-export interface Look {
-  mask: number;
-  pad: number;
-}
-
-/** Build the three.js groups, keyed by visibility group. PCB (x, y) maps to world (X, Z); Y is up. */
-export function buildGroups(sc: BoardScene, modelled: ReadonlySet<string> = new Set(), look: Look = { mask: MASK_COLOURS.Green, pad: FINISHES.ENIG }): Map<string, THREE.Group> {
-  const groups = new Map<string, THREE.Group>();
-  const group = (key: string) => {
-    let g = groups.get(key);
-    if (!g) {
-      g = new THREE.Group();
-      g.name = key;
-      groups.set(key, g);
-    }
-    return g;
-  };
-  const box = new THREE.BoxGeometry(1, 1, 1);
-  const cyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
-  const t = sc.thickness;
-
-  if (sc.outline.length >= 3) {
-    const shape = new THREE.Shape(sc.outline.map(([x, y]) => new THREE.Vector2(x, y)));
-    for (const c of sc.cutouts) if (c.length >= 3) shape.holes.push(new THREE.Path(c.map(([x, y]) => new THREE.Vector2(x, y))));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
-    geo.rotateX(Math.PI / 2); // shape (x, y) -> world (x, -depth, y)
-    geo.translate(0, t / 2, 0);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: look.mask, transparent: true, opacity: BOARD_OPACITY, roughness: 0.8, side: THREE.DoubleSide }));
-    mesh.name = "board-slab";
-    group("board").add(mesh);
-  }
-
-  for (const l of sc.layers) {
-    const g = group(`cu:${l.key}`);
-    const tracks = sc.tracks
-      .filter((tr) => tr.layer === l.key)
-      .map((tr) => {
-        const dx = tr.bx - tr.ax;
-        const dz = tr.by - tr.ay;
-        const len = Math.hypot(dx, dz) + tr.width;
-        return [(tr.ax + tr.bx) / 2, l.y, (tr.ay + tr.by) / 2, len, l.thickness, tr.width, -Math.atan2(dz, dx)];
-      });
-    const boxPads = sc.pads.filter((p) => p.layer === l.key && p.shape !== "circle").map((p) => [p.x, l.y + 0.002, p.y, p.sx, l.thickness, p.sy, 0]);
-    const roundPads = sc.pads.filter((p) => p.layer === l.key && p.shape === "circle").map((p) => [p.x, l.y + 0.002, p.y, p.sx, l.thickness, p.sy, 0]);
-    for (const m of [instanced(box, l.colour, tracks), instanced(box, look.pad, boxPads), instanced(cyl, look.pad, roundPads)]) if (m) g.add(m);
-    // Engine zone fill: the copper DRC checks, as thin slabs just under the tracks.
-    const fill = sc.fills.filter((zf) => zf.layer === l.key).flatMap((zf) => zf.rects.map(([x0, y0, x1, y1]) => [(x0 + x1) / 2, l.y - 0.001, (y0 + y1) / 2, x1 - x0, l.thickness, y1 - y0, 0]));
-    const fillMesh = instanced(box, l.colour, fill);
-    if (fillMesh) g.add(fillMesh);
-    for (const z of sc.zones.filter((zz) => zz.layer === l.key)) {
-      const pts = z.outline.map(([x, y]) => new THREE.Vector3(x, l.y + l.thickness, y));
-      if (pts.length > 1) g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: l.colour })));
-    }
-  }
-
-  const vias = sc.vias.map((v) => [v.x, (v.yTop + v.yBottom) / 2, v.y, v.diameter, v.yTop - v.yBottom, v.diameter, 0]);
-  const viaMesh = instanced(cyl, look.pad, vias);
-  if (viaMesh) group("vias").add(viaMesh);
-
-  for (const side of ["top", "bottom"] as const) {
-    const edge = surfaceOf(sc, side);
-    const dir = side === "top" ? 1 : -1;
-    const sideBodies = sc.bodies.filter((b) => b.side === side && !modelled.has(b.footprintId));
-    const bodies = sideBodies.map((b) => [b.x, edge + (dir * b.height) / 2, b.y, b.sx, b.height, b.sy, 0]);
-    const m = instanced(box, BODY, bodies);
-    if (m) {
-      m.userData.ids = sideBodies.map((b) => b.footprintId);
-      group(`bodies-${side}`).add(m);
-      // Placeholder edges: these boxes stand in for a model that is missing or did not load.
-      const seg: number[] = [];
-      for (const b of sideBodies) boxEdges(seg, b.x - b.sx / 2, edge, b.y - b.sy / 2, b.x + b.sx / 2, edge + dir * b.height, b.y + b.sy / 2);
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
-      group(`bodies-${side}`).add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: PLACEHOLDER })));
-    }
-    // The fabricated silkscreen legend (engine strokes, mask-clipped), just above the surface.
-    const silk: number[] = [];
-    for (const st of sc.silk.filter((x) => x.side === side)) silk.push(st.ax, edge + dir * 0.012, st.ay, st.bx, edge + dir * 0.012, st.by);
-    if (silk.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(silk, 3));
-      group(`silk-${side}`).add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xf4f4f4 })));
-    }
-    // Courtyard rectangles (the placement envelope), drawn under the legend.
-    const seg: number[] = [];
-    for (const c of sc.courtyards.filter((cy) => cy.side === side)) {
-      const y = edge + dir * 0.01;
-      const x0 = c.x - c.hw, x1 = c.x + c.hw, z0 = c.y - c.hh, z1 = c.y + c.hh;
-      seg.push(x0, y, z0, x1, y, z0, x1, y, z0, x1, y, z1, x1, y, z1, x0, y, z1, x0, y, z1, x0, y, z0);
-    }
-    if (seg.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
-      group(`outline-${side}`).add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xe8e8e8 })));
-    }
-  }
-  return groups;
+/** Longest texture side for a performance tier, within what the GPU takes. */
+export function textureSide(tier: ResourceProfile["tier"], gpuMax: number): number {
+  return Math.min(tier === "low_resource" ? 2048 : tier === "high_performance" ? 8192 : 4096, gpuMax);
 }
 
 const STATUS_TEXT: Record<ModelStatus, string> = {
@@ -219,37 +68,27 @@ const STATUS_TEXT: Record<ModelStatus, string> = {
   LIBRARY_VERIFIED: "Library verified",
   DERIVED_VALIDATED: "Derived, validated",
   UNCLASSIFIED: "Model attached, quality not declared",
-  MISSING: "Missing",
+  GENERATED: "Generated",
 };
-
-/** Footprint id of whatever a ray hit: a placed model or an instanced box body. */
-function hitFootprint(h: THREE.Intersection): string | null {
-  for (let o: THREE.Object3D | null = h.object; o; o = o.parent) {
-    if (typeof o.userData.footprintId === "string") return o.userData.footprintId;
-    const ids = o.userData.ids as string[] | undefined;
-    if (ids && h.instanceId != null) return ids[h.instanceId] ?? null;
-  }
-  return null;
-}
 
 type V3 = [number, number, number];
 type Load = { ok: boolean; error?: string };
 interface Three {
-  persp: THREE.PerspectiveCamera;
-  ortho: THREE.OrthographicCamera;
-  /** Orthographic frustum half height before zoom. */
-  orthoHalf: number;
-  camera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
-  controls: OrbitControls;
-  render: () => void;
-  resize: () => void;
-  content: THREE.Group;
+  stage: Stage;
+  /** The board: faces, edge, pads, ink. Geometry is disposed per rebuild, materials with `skins`. */
+  board: THREE.Group;
+  /** Generated component models. */
+  parts: PartsModel;
+  partsRoot: THREE.Group;
   /** Placed real models. Instances share the cache's geometry, so this group is never disposed per rebuild. */
   models: THREE.Group;
-  labels: THREE.Group;
   overlay: THREE.Group;
-  groups: Map<string, THREE.Group>;
+  tint: THREE.MeshBasicMaterial;
+  hoverTint: THREE.MeshBasicMaterial;
 }
+
+/** Local time as YYYYMMDD-HHMMSS, for image names. */
+const stamp = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, "0")).join("") + "-" + [d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, "0")).join("");
 
 export function Viewer3D({ projectId, revision, active, selected = null, onSelect, onProbe, execute, busy = false, layerColourOf = layerColour, layerHidden, onToggleLayer }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -272,25 +111,31 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     for (const k of sharedKey ? sharedKey.split(",") : []) h.add(`cu:${k}`);
     return h;
   }, [ownHidden, sharedKey]);
+  const bare = BARE.every((k) => hidden.has(k));
+  const partsShown = !hidden.has("parts");
   const [projection, setProjectionState] = useState<Projection>("perspective");
   const [measuring, setMeasuring] = useState(false);
   const [points, setPoints] = useState<V3[]>([]);
-  // Off: one notice counts the parts without a model; the labels name each on the board on request.
-  const [labelsOn, setLabelsOn] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  /** Result of the last image export. */
+  const [saved, setSaved] = useState<string | null>(null);
   /** Stack-up explode, 0 (real stack-up) to 1 (layers pulled apart); view only. */
   const [explode, setExplode] = useState(0);
-  const hiddenRef = useRef(hidden);
-  hiddenRef.current = hidden;
+  const [skins, setSkins] = useState<Skins | null>(null);
   const measuringRef = useRef(measuring);
   measuringRef.current = measuring;
+  const partsShownRef = useRef(partsShown);
+  partsShownRef.current = partsShown;
   const fitted = useRef<string | null>(null);
   const pick = useRef<(id: string) => void>(() => undefined);
+  const sceneRef = useRef<BoardScene | null>(null);
 
-  // Layer colour sync: the scene is rebuilt when the PCB layer manager's colours change.
+  // Layer colour sync: the visibility list shows the PCB layer manager's colours.
   const colourSig = snapshot ? stackLayers(snapshot.project.pcb.board.stackup).map((l) => layerColourOf(l.layer)).join(",") : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const board = useMemo(() => (snapshot ? buildScene(snapshot, layerColourOf, geometry) : null), [snapshot, geometry, colourSig]);
   const scene = useMemo(() => (board ? explodeScene(board, explode) : null), [board, explode]);
+  sceneRef.current = scene;
   const look = useMemo(() => (snapshot ? appearance(snapshot) : null), [snapshot]);
   const stack = useMemo(() => (snapshot ? stackTable(snapshot) : null), [snapshot]);
   /** Footprint ids whose real model loaded (comma-joined so it works as an effect dependency). */
@@ -343,195 +188,125 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    let renderer: THREE.WebGLRenderer;
-    // Quality tier from the resource profile: antialiasing is fixed per renderer, the back-buffer
-    // pixel ratio follows profile changes live. Canvas size and geometry are never scaled.
-    const tier = profileNow();
+    let stage: Stage;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: tier.antialias });
+      stage = new Stage(el, { profile: profileNow(), onLost: () => setGpuLost(true), onRestored: () => setGpuLost(false) });
     } catch {
       setWebgl(false);
       return;
     }
-    const pixelRatio = (p: ResourceProfile) => Math.min(window.devicePixelRatio || 1, Math.max(p.pixel_ratio_cap, 0.5));
-    renderer.setPixelRatio(pixelRatio(tier));
-    // The 3D stage is elevation 0, like the 2D canvases: its background is the canvas token.
-    renderer.setClearColor(documentColour("--bg-canvas"));
-    el.appendChild(renderer.domElement);
-    renderer.domElement.style.display = "block";
-    // Placeholder labels are DOM text over the canvas (readable, and visible to UI tests).
-    const labelRenderer = new CSS2DRenderer();
-    labelRenderer.domElement.className = "v3d-labels";
-    el.appendChild(labelRenderer.domElement);
-    const sc = new THREE.Scene();
-    const persp = new THREE.PerspectiveCamera(FOV, 1, 0.1, 5000);
-    persp.position.set(0, 80, 60);
-    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 5000);
-    sc.add(new THREE.HemisphereLight(0xffffff, 0x303844, 1.1));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(40, 120, 60);
-    sc.add(sun);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.6);
-    fill.position.set(-40, -120, -60);
-    sc.add(fill);
-    const content = new THREE.Group();
-    const models = new THREE.Group();
-    const labels = new THREE.Group();
-    const overlay = new THREE.Group();
-    sc.add(content, models, labels, overlay);
-    const controls = new OrbitControls(persp, renderer.domElement);
-    controls.enableDamping = false;
-    controls.screenSpacePanning = true;
-    controls.maxPolarAngle = Math.PI;
-    const camera = () => controls.object as THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    const tint = (opacity: number) => new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const state: Three = { stage, board: new THREE.Group(), parts: new PartsModel(), partsRoot: new THREE.Group(), models: new THREE.Group(), overlay: new THREE.Group(), tint: tint(0.45), hoverTint: tint(0.2) };
+    stage.scene.add(state.board, state.partsRoot, state.models, state.overlay);
 
-    // Demand-driven: one frame per change (camera, resize, rebuild, layers, models), no loop.
-    let queued = false;
-    let contextLost = false;
-    let frame = 0;
-    const render = () => {
-      if (queued || contextLost) return;
-      queued = true;
-      frame = requestAnimationFrame(() => {
-        queued = false;
-        if (contextLost) return;
-        renderer.render(sc, camera());
-        labelRenderer.render(sc, camera());
-      });
-    };
-    controls.addEventListener("change", render);
-    const state: Three = { persp, ortho, orthoHalf: 50, camera, controls, render, resize: () => undefined, content, models, labels, overlay, groups: new Map() };
-    const resize = () => {
-      const w = Math.max(el.clientWidth, 1);
-      const h = Math.max(el.clientHeight, 1);
-      renderer.setSize(w, h, false);
-      renderer.domElement.style.width = `${w}px`;
-      renderer.domElement.style.height = `${h}px`;
-      labelRenderer.setSize(w, h);
-      persp.aspect = w / h;
-      persp.updateProjectionMatrix();
-      const half = state.orthoHalf;
-      ortho.left = -half * (w / h);
-      ortho.right = half * (w / h);
-      ortho.top = half;
-      ortho.bottom = -half;
-      ortho.updateProjectionMatrix();
-      render();
-    };
-    state.resize = resize;
-    const ro = new ResizeObserver(resize);
-    ro.observe(el);
-    resize();
     // Click (not drag): in measure mode it picks a point; otherwise it selects the part under the
     // cursor (cross-probe to the editors).
     const ray = new THREE.Raycaster();
+    const dom = stage.renderer.domElement;
+    const aim = (e: PointerEvent) => {
+      const r = dom.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), stage.camera);
+    };
+    const partAt = (e: PointerEvent): string | null => {
+      const sc = sceneRef.current;
+      if (!sc || !partsShownRef.current) return null;
+      aim(e);
+      return state.parts.pick(ray.ray, sc);
+    };
     let down: [number, number] | null = null;
-    const dom = renderer.domElement;
+    let hoverFrame = 0;
     const onDown = (e: PointerEvent) => {
       down = [e.clientX, e.clientY];
     };
     const onUp = (e: PointerEvent) => {
-      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
-      const r = dom.getBoundingClientRect();
-      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera());
-      const hits = ray.intersectObjects([models, content], true).filter((h) => (h.object as THREE.Mesh).isMesh);
+      const from = down;
+      down = null;
+      if (!from || e.button !== 0 || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
       if (measuringRef.current) {
-        const h = hits[0];
+        aim(e);
+        const h = ray.intersectObjects([state.models, state.partsRoot, state.board], true).find((x) => (x.object as THREE.Mesh).isMesh);
         if (h) setPoints((p) => [...(p.length >= 2 ? [] : p), [h.point.x, h.point.y, h.point.z] as V3]);
         return;
       }
-      for (const h of hits) {
-        const id = hitFootprint(h);
-        if (id) {
-          pick.current(id);
-          return;
-        }
-      }
+      const id = partAt(e);
+      if (id) pick.current(id);
     };
+    // Hover is looked up once per frame at most, and never while dragging.
+    const onMove = (e: PointerEvent) => {
+      if (down || hoverFrame) return;
+      hoverFrame = requestAnimationFrame(() => {
+        hoverFrame = 0;
+        setHover(measuringRef.current ? null : partAt(e));
+      });
+    };
+    const onLeave = () => setHover(null);
     dom.addEventListener("pointerdown", onDown);
     dom.addEventListener("pointerup", onUp);
-    // GPU reset or resource exhaustion: keep the editors usable, say what happened, and redraw
-    // once the browser restores the context (three.js re-uploads buffers on the next render).
-    const onLost = (e: Event) => {
-      e.preventDefault(); // allow the context to be restored
-      contextLost = true;
-      setGpuLost(true);
-    };
-    const onRestored = () => {
-      contextLost = false;
-      setGpuLost(false);
-      render();
-    };
-    dom.addEventListener("webglcontextlost", onLost);
-    dom.addEventListener("webglcontextrestored", onRestored);
-    const offProfile = onProfile((p) => {
-      renderer.setPixelRatio(pixelRatio(p));
-      resize();
-    });
+    dom.addEventListener("pointermove", onMove);
+    dom.addEventListener("pointerleave", onLeave);
+    const offProfile = onProfile((p) => stage.setProfile(p));
     three.current = state;
     setReady(true);
     return () => {
       offProfile();
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(hoverFrame);
       dom.removeEventListener("pointerdown", onDown);
       dom.removeEventListener("pointerup", onUp);
-      dom.removeEventListener("webglcontextlost", onLost);
-      dom.removeEventListener("webglcontextrestored", onRestored);
-      models.clear();
-      labels.clear();
-      ro.disconnect();
-      controls.dispose();
-      disposeGroup(content);
-      disposeGroup(overlay);
-      renderer.dispose();
-      // Release the GL context now instead of waiting for GC: WebViews cap live contexts.
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
-      labelRenderer.domElement.remove();
+      dom.removeEventListener("pointermove", onMove);
+      dom.removeEventListener("pointerleave", onLeave);
+      state.models.clear();
+      disposeGeometry(state.board);
+      state.parts.dispose();
+      state.tint.dispose();
+      state.hoverTint.dispose();
+      stage.dispose();
       three.current = null;
+      fitted.current = null;
       setReady(false);
     };
   }, []);
 
   /** Points the active camera from a preset, fitted to the board. */
   const preset = (p: View3dPreset, sc: BoardScene | null = scene) => {
-    const t = three.current;
+    const t = three.current?.stage;
     if (!t || !sc) return;
     const pose = presetPose(p, sc.bounds, FOV);
-    const cam = t.camera();
+    const cam = t.camera;
     t.controls.target.set(...pose.target);
     cam.position.set(...pose.position);
-    cam.near = Math.max(pose.distance / 500, 0.05);
-    cam.far = pose.distance * 20;
     if (cam === t.ortho) {
       t.orthoHalf = orthoHalfHeight(pose.distance, FOV);
       t.ortho.zoom = 1;
       t.resize();
     }
-    cam.updateProjectionMatrix();
+    t.controls.update();
+    t.render();
+  };
+
+  /** Turns the board over: the view from the opposite point, at the same distance. */
+  const flip = () => {
+    const t = three.current?.stage;
+    if (!t) return;
+    t.camera.position.negate().addScaledVector(t.controls.target, 2);
     t.controls.update();
     t.render();
   };
 
   /** Switches projection, keeping the viewpoint (the ortho frustum matches the perspective view). */
   const setProjection = (p: Projection) => {
-    const t = three.current;
+    const t = three.current?.stage;
     if (!t) return;
-    const from = t.camera();
+    const from = t.camera;
     const to = p === "orthographic" ? t.ortho : t.persp;
     if (from !== to) {
       to.position.copy(from.position);
       to.quaternion.copy(from.quaternion);
-      const d = from.position.distanceTo(t.controls.target);
-      to.near = Math.max(d / 500, 0.05);
-      to.far = d * 20;
       if (to === t.ortho) {
-        t.orthoHalf = orthoHalfHeight(d, FOV);
+        t.orthoHalf = orthoHalfHeight(from.position.distanceTo(t.controls.target), FOV);
         t.ortho.zoom = 1;
       }
       t.controls.object = to;
       t.resize();
-      to.updateProjectionMatrix();
       t.controls.update();
     }
     setProjectionState(p);
@@ -539,9 +314,9 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   };
 
   const zoomBy = (f: number) => {
-    const t = three.current;
+    const t = three.current?.stage;
     if (!t) return;
-    const cam = t.camera();
+    const cam = t.camera;
     if (cam === t.ortho) {
       t.ortho.zoom = Math.min(Math.max(t.ortho.zoom / f, 0.05), 200);
       t.ortho.updateProjectionMatrix();
@@ -567,75 +342,114 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     setReloadNonce((n) => n + 1);
   };
 
-  // Rebuild geometry when the scene data, appearance or loaded models change; keep the user's
-  // camera except on the first load.
+  const saveImage = async () => {
+    const t = three.current?.stage;
+    if (!t || !projectId) return;
+    try {
+      const png = await t.snapshot();
+      const file = await api.projectFileWriteBytes(projectId, `renders/board-3d-${stamp(new Date())}.png`, Array.from(png));
+      setSaved(`Image saved in the project: ${file.rel}`);
+    } catch (e) {
+      setSaved(`Image not saved: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  // Board looks: painted once per board and appearance. The bottom side follows after the first frame.
+  const hiddenKey = [...hidden].filter((k) => k !== "parts").sort().join(",");
   useEffect(() => {
     const t = three.current;
-    if (!t || !scene || !look) return;
-    t.content.clear();
-    t.groups.forEach(disposeGroup);
-    // A box is replaced only by a model that actually loaded; otherwise the placeholder stays.
-    const groups = buildGroups(scene, new Set(modelled.split(",").filter(Boolean)), look);
-    groups.forEach((g, k) => {
-      g.visible = !hiddenRef.current.has(k);
-      t.content.add(g);
+    if (!t || !board || !look || board.outline.length < 3) {
+      setSkins(null);
+      return;
+    }
+    const off = new Set(hiddenKey.split(","));
+    const { capabilities } = t.stage.renderer;
+    const s = new Skins(
+      board,
+      look,
+      { mask: !off.has("mask"), silkTop: !off.has("silk-top"), silkBottom: !off.has("silk-bottom"), hidden: new Set([...off].filter((k) => k.startsWith("cu:")).map((k) => k.slice(3))) },
+      textureSide(profileNow().tier, capabilities.maxTextureSize),
+      capabilities.getMaxAnisotropy(),
+      t.stage.render,
+    );
+    setSkins(s);
+    return () => s.dispose();
+  }, [board, look, hiddenKey, ready]);
+
+  // Board solids: rebuilt for new looks or another explode position; the camera stays, except on the first load.
+  useEffect(() => {
+    const t = three.current;
+    if (!t || !scene) return;
+    disposeGeometry(t.board);
+    t.board.clear();
+    // Right after a new revision `skins` is still the old board's; its replacement is already on the way.
+    if (skins && skins.board === board) t.board.add(buildBoard(scene, skins, explode > 0));
+    t.stage.refresh();
+  }, [scene, board, skins, explode, ready]);
+
+  // Component models: every part without its own loaded model file is generated from its footprint.
+  useEffect(() => {
+    const t = three.current;
+    if (!t || !scene) return;
+    t.partsRoot.clear();
+    t.partsRoot.add(t.parts.build(scene, new Set(modelled.split(",").filter(Boolean))));
+    let [low, high] = [surfaceOf(scene, "bottom"), surfaceOf(scene, "top")];
+    t.parts.boxes.forEach((b) => {
+      low = Math.min(low, b.min.y);
+      high = Math.max(high, b.max.y);
     });
-    t.groups = groups;
+    t.stage.fit(scene.outline, scene.bounds, low, high);
     if (fitted.current !== projectId) {
       fitted.current = projectId;
       preset("iso", scene);
-    } else t.render();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene, ready, modelled, look]);
-
-  // Placeholder labels (on request): every part without a loaded model says so on the board.
-  useEffect(() => {
-    const t = three.current;
-    if (!t || !scene) return;
-    t.labels.clear();
-    scene.parts.forEach((p) => {
-      const why = placeholderReason(p.model != null, loads[p.footprintId], scene.bodies.some((b) => b.footprintId === p.footprintId));
-      const box = why ? partBox(scene, p.footprintId) : null;
-      if (!why || !box) return;
-      const div = document.createElement("div");
-      div.className = "v3d-ph";
-      div.dataset.part = p.refdes;
-      div.textContent = `${p.refdes} · ${why}`;
-      const o = new CSS2DObject(div);
-      o.position.set((box[0] + box[3]) / 2, p.side === "top" ? box[4] : box[1], (box[2] + box[5]) / 2);
-      t.labels.add(o);
-    });
-    t.labels.visible = labelsOn;
-    t.render();
-  }, [scene, loads, labelsOn, ready]);
-
-  // Overlay: the selection highlight (cross-probe in) and the measurement.
-  useEffect(() => {
-    const t = three.current;
-    if (!t || !scene) return;
-    disposeGroup(t.overlay);
-    t.overlay.clear();
-    const box = selectedFp ? partBox(scene, selectedFp) : null;
-    if (box) {
-      const seg: number[] = [];
-      const m = 0.15;
-      boxEdges(seg, box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m);
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
-      t.overlay.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: HIGHLIGHT, depthTest: false })));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene, ready, modelled]);
+
+  // Overlay: selection and hover tints (cross-probe in) and the measurement.
+  useEffect(() => {
+    const t = three.current;
+    if (!t || !scene) return;
+    // Tinted copies share their part's geometry; only what is made here is disposed.
+    const own: { dispose: () => void }[] = [];
+    const tintPart = (id: string, material: THREE.Material) => {
+      const ghost = t.parts.ghost(id, material);
+      if (ghost) t.overlay.add(ghost);
+      else {
+        // A part drawn from its own file, or without a body: tint its envelope.
+        const box = t.parts.boxes.get(id);
+        if (!box) return;
+        const size = box.getSize(new THREE.Vector3()).addScalar(0.1);
+        const g = new THREE.BoxGeometry(size.x, size.y, size.z);
+        own.push(g);
+        const m = new THREE.Mesh(g, material);
+        box.getCenter(m.position);
+        t.overlay.add(m);
+      }
+    };
+    if (selectedFp && partsShown) tintPart(selectedFp, t.tint);
+    if (hover && hover !== selectedFp && partsShown) tintPart(hover, t.hoverTint);
     const r = Math.max((scene.bounds[2] - scene.bounds[0]) / 300, 0.08);
     for (const p of points) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: HIGHLIGHT, depthTest: false }));
+      const g = new THREE.SphereGeometry(r, 12, 8);
+      const m = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, depthTest: false });
+      own.push(g, m);
+      const s = new THREE.Mesh(g, m);
       s.position.set(...p);
       t.overlay.add(s);
     }
     if (points.length === 2) {
       const g = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(...p)));
-      t.overlay.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: HIGHLIGHT, depthTest: false })));
+      const m = new THREE.LineBasicMaterial({ color: HIGHLIGHT, depthTest: false });
+      own.push(g, m);
+      t.overlay.add(new THREE.Line(g, m));
     }
-    t.render();
-  }, [scene, selectedFp, points, ready]);
+    t.stage.render();
+    return () => {
+      t.overlay.clear();
+      own.forEach((o) => o.dispose());
+    };
+  }, [scene, selectedFp, hover, points, partsShown, modelled, ready]);
 
   // Real 3D models: loaded lazily through the cache (keyed by model file, not by revision or
   // transform), then placed with the one ECAD -> viewer transform. Instances are cheap clones.
@@ -644,80 +458,97 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     if (!t || !scene) return;
     let cancelled = false;
     t.models.clear();
+    const withModel = scene.parts.filter((p) => p.model);
+    if (withModel.length === 0) {
+      setLoads((l) => (Object.keys(l).length === 0 ? l : {}));
+      return;
+    }
     const results: Record<string, Load> = {};
     void Promise.all(
-      scene.parts
-        .filter((p) => p.model)
-        .map(async (p) => {
-          const ref = p.model!;
-          try {
-            const template = await loadModel(ref, api.libraryModelRead);
-            if (cancelled) return;
-            const obj = template.clone(true);
-            obj.matrixAutoUpdate = false;
-            obj.matrix.fromArray(modelToWorld(ref.transform, { x: p.x, y: p.y, rotationDeg: p.rotationDeg, side: p.side, surfaceY: surfaceOf(scene, p.side) }));
-            obj.userData.footprintId = p.footprintId;
-            t.models.add(obj);
-            results[p.footprintId] = { ok: true };
-          } catch (e) {
-            results[p.footprintId] = { ok: false, error: e instanceof Error ? e.message : String(e) };
-          }
-        }),
+      withModel.map(async (p) => {
+        const ref = p.model!;
+        try {
+          const template = await loadModel(ref, api.libraryModelRead);
+          if (cancelled) return;
+          const obj = template.clone(true);
+          obj.matrixAutoUpdate = false;
+          obj.matrix.fromArray(modelToWorld(ref.transform, { x: p.x, y: p.y, rotationDeg: p.rotationDeg, side: p.side, surfaceY: surfaceOf(scene, p.side) }));
+          obj.traverse((o) => {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          });
+          t.models.add(obj);
+          results[p.footprintId] = { ok: true };
+        } catch (e) {
+          results[p.footprintId] = { ok: false, error: e instanceof Error ? e.message : String(e) };
+        }
+      }),
     ).then(() => {
       if (cancelled) return;
-      t.models.visible = !hiddenRef.current.has("models");
       setLoads(results);
-      t.render();
+      t.stage.refresh();
     });
     return () => {
       cancelled = true;
     };
   }, [scene, ready, reloadNonce]);
 
-  // Layer visibility.
+  // Component visibility.
   useEffect(() => {
     const t = three.current;
     if (!t) return;
-    t.groups.forEach((g, k) => {
-      g.visible = !hidden.has(k);
-    });
-    t.models.visible = !hidden.has("models");
-    t.render();
-  }, [hidden]);
+    t.partsRoot.visible = partsShown;
+    t.models.visible = partsShown;
+    t.stage.refresh();
+  }, [partsShown, ready]);
 
   // Becoming visible again after being hidden: the canvas was 0-sized, so redraw.
   useEffect(() => {
-    if (active) three.current?.render();
+    if (active) three.current?.stage.render();
   }, [active]);
+
+  const toggleComponents = () => toggle("parts");
+  const toggleBare = () =>
+    setHidden((h) => {
+      const n = new Set(h);
+      for (const k of BARE) {
+        if (bare) n.delete(k);
+        else n.add(k);
+      }
+      return n;
+    });
 
   // Publish the controls for the 3D document's menus, palette and toolbar (A1). Re-published when
   // the state they read or show changes (not on every render: publishing re-renders the workspace,
   // which re-renders this view); withdrawn on unmount. Without WebGL nothing is published and the
   // 3D actions say why they are unavailable.
   const modelCount = scene?.parts.filter((p) => p.model).length ?? 0;
-  const unmodelled = scene?.parts.filter((p) => !loads[p.footprintId]?.ok).length ?? 0;
   useEffect(() => {
     if (!ready) return;
     publishView3d({
       projection,
       measuring,
       measured: points.length > 0,
-      labels: labelsOn,
+      components: partsShown,
+      bare,
       modelCount,
       preset: (p) => preset(p),
+      flip,
       reset,
       zoomBy,
       setProjection,
       toggleMeasure: () => setMeasuring((m) => !m),
       clearMeasure: () => setPoints([]),
-      toggleLabels: () => setLabelsOn((l) => !l),
+      toggleComponents,
+      toggleBare,
+      saveImage: () => void saveImage(),
       reloadModels,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, scene, projection, measuring, points.length, labelsOn, modelCount]);
+  }, [ready, scene, projection, measuring, points.length, partsShown, bare, modelCount, projectId]);
   useEffect(() => () => publishView3d(null), []);
 
-  const toggle = (key: string) => {
+  function toggle(key: string) {
     const shared = onToggleLayer && key.startsWith("cu:") ? scene?.layers.find((l) => `cu:${l.key}` === key)?.layer : undefined;
     if (shared !== undefined) return onToggleLayer?.(shared);
     setHidden((h) => {
@@ -726,7 +557,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       else n.add(key);
       return n;
     });
-  };
+  }
 
   const toggles: { key: string; label: string; colour?: string }[] = [
     ...GROUPS.map((g) => ({ key: g.key as string, label: g.label as string })),
@@ -738,13 +569,16 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     if (mfg) void execute?.({ type: "SetManufacturing", config: { ...mfg, ...patch } });
   };
   const measured = points.length === 2 ? measureText(measure(points[0], points[1])) : null;
+  const hovered = hover ? scene?.parts.find((p) => p.footprintId === hover) : undefined;
   const status = measured
     ? `Distance ${measured}`
     : measuring
       ? points.length === 1
         ? "Measure: click the second point"
         : "Measure: click the first point"
-      : "Left-drag orbit · right-drag pan · wheel zoom · click a part to select it";
+      : hovered
+        ? [hovered.refdes, hovered.pkg.value, hovered.pkg.footprint].filter(Boolean).join(" · ")
+        : (saved ?? "Left-drag orbit · right-drag pan · wheel zoom · click a part to select it");
   const selPart = scene?.parts.find((p) => p.footprintId === selectedFp) ?? null;
   // Without WebGL the camera and measure controls cannot do anything: they say so instead.
   const noGl = webgl ? null : "Unavailable: WebGL is not available in this window";
@@ -752,11 +586,15 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   return (
     <div className="viewer3d" aria-label="3D board viewer" data-projection={projection} data-geometry={scene?.source ?? "none"} data-explode={explode > 0 ? "on" : "off"}>
       <div className="v3d-bar" role="toolbar" aria-label="3D view">
-        {PRESETS.map((p) => (
+        {TOOLBAR_PRESETS.map((p) => (
           <button key={p.id} type="button" disabled={noGl !== null} onClick={() => preset(p.id)} title={noGl ?? p.title}>
             {p.label}
           </button>
         ))}
+        <button type="button" onClick={flip} disabled={noGl !== null} title={noGl ?? "Look at the other side of the board"}>
+          Flip
+        </button>
+        <span className="v3d-sep" />
         <button type="button" onClick={() => zoomBy(1 / 1.25)} disabled={noGl !== null} title={noGl ?? "Zoom in (or use the wheel)"} aria-label="Zoom in">
           +
         </button>
@@ -769,8 +607,15 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
         <button type="button" disabled={noGl !== null} onClick={reset} title={noGl ?? "Isometric, perspective and fit to the board; clears any measurement"}>
           Reset
         </button>
+        <span className="v3d-sep" />
+        <button type="button" aria-pressed={bare} onClick={toggleBare} disabled={noGl !== null} title={noGl ?? "Only laminate and copper: hides components, solder mask and silkscreen"}>
+          Bare board
+        </button>
         <button type="button" aria-pressed={measuring} onClick={() => setMeasuring((m) => !m)} disabled={noGl !== null} title={noGl ?? "Click two points on the board or a part; the distance is shown in mm"}>
           Measure
+        </button>
+        <button type="button" onClick={() => void saveImage()} disabled={noGl !== null || !projectId} title={noGl ?? (projectId ? "Save this view as a PNG in the project's renders folder" : "Open a project first")}>
+          Save image
         </button>
         <span className="v3d-hint" role="status" aria-label="3D status">
           {status}
@@ -787,11 +632,6 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
           )}
           {webgl && !projectId && <div className="v3d-msg">Open a project to see its board in 3D.</div>}
           {error && <div className="v3d-msg">{error}</div>}
-          {scene && unmodelled > 0 && (
-            <div className="v3d-notice" role="note" aria-label="Parts without a 3D model">
-              {unmodelled} of {scene.parts.length} parts have no 3D model loaded: drawn as amber boxes, sizes approximate
-            </div>
-          )}
         </div>
         <aside className="v3d-side" aria-label="3D properties">
           {look && (
@@ -820,6 +660,20 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               {look.unknown.length > 0 && <div className="muted">No 3D colour for {look.unknown.join(" and ")}: drawn with the default.</div>}
             </section>
           )}
+          <section aria-label="3D layers">
+            <strong>Visibility</strong>
+            {toggles.map((g) => (
+              <label key={g.key}>
+                <input type="checkbox" checked={!hidden.has(g.key)} onChange={() => toggle(g.key)} />
+                {g.colour && <i className="v3d-swatch" style={{ background: g.colour }} />}
+                {g.label}
+              </label>
+            ))}
+            <label title="Pull the copper layers apart about the board centre (view only; the stack-up is unchanged)">
+              Explode stack-up
+              <input type="range" aria-label="Explode stack-up" min={0} max={1} step={0.05} value={explode} onChange={(e) => setExplode(Number(e.target.value))} />
+            </label>
+          </section>
           {stack && (
             <section aria-label="Stack-up">
               <strong>Stack-up</strong>
@@ -848,32 +702,12 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               </table>
             </section>
           )}
-          <section aria-label="3D layers">
-            <strong>Visibility</strong>
-            <label title="Pull the copper layers apart about the board centre (view only; the stack-up is unchanged)">
-              Explode stack-up
-              <input type="range" aria-label="Explode stack-up" min={0} max={1} step={0.05} value={explode} onChange={(e) => setExplode(Number(e.target.value))} />
-            </label>
-            {toggles.map((g) => (
-              <label key={g.key}>
-                <input type="checkbox" checked={!hidden.has(g.key)} onChange={() => toggle(g.key)} />
-                {g.colour && <i className="v3d-swatch" style={{ background: g.colour }} />}
-                {g.label}
-              </label>
-            ))}
-            <label>
-              <input type="checkbox" checked={labelsOn} onChange={() => setLabelsOn((l) => !l)} />
-              Placeholder labels
-            </label>
-          </section>
           {scene && (
             <div className="v3d-note">
-              <div>
-                Board {scene.thickness.toFixed(2)} mm, {scene.layers.length} copper layer{scene.layers.length === 1 ? "" : "s"}. Copper colours follow the PCB layer manager.
-              </div>
-              {scene.outline.length < 3 && <div>No board outline set: the board slab is not drawn.</div>}
-              <div>Parts without a loaded model are boxes with amber edges, from the footprint courtyard and library body height. {scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
-              {scene.missing.length > 0 && <div>No body height in the library, outline only: {scene.missing.join(", ")}.</div>}
+              {scene.outline.length < 3 && <div>No board outline set: the board is not drawn.</div>}
+              <div>{scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
+              <div>Generated models show the package type, not the exact part.</div>
+              {scene.missing.length > 0 && <div>Height approximate, none in the library: {scene.missing.join(", ")}.</div>}
             </div>
           )}
           {scene && scene.parts.length > 0 && (
@@ -882,14 +716,14 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               <ul>
                 {scene.parts.map((p) => {
                   const st = modelStatus(p.model, loads[p.footprintId]?.ok === true);
-                  const why = placeholderReason(p.model != null, loads[p.footprintId], scene.bodies.some((b) => b.footprintId === p.footprintId));
+                  const note = modelNote(p.model != null, loads[p.footprintId], p.pkg.height !== null);
                   return (
                     <li key={p.footprintId} className={p.footprintId === selectedFp ? "on" : ""} data-status={st}>
                       <button type="button" aria-pressed={p.footprintId === selectedFp} onClick={() => pick.current(p.footprintId)} title={p.model ? modelKey(p.model) : "Select this part (also in the schematic and PCB)"}>
                         {p.refdes}
                       </button>{" "}
-                      <span data-status={st} title={why ?? undefined}>{STATUS_TEXT[st]}</span>
-                      {why && p.model && <span className="muted"> — {why}</span>}
+                      <span data-status={st} title={note ?? undefined}>{STATUS_TEXT[st]}</span>
+                      {note && p.model && <span className="muted"> — {note}</span>}
                     </li>
                   );
                 })}
