@@ -799,8 +799,7 @@ impl Stackup {
                 };
                 let old = &self.layers[j];
                 s.layers[i].er = old.er;
-                if old.dielectric_type.is_some()
-                    && old.dielectric_type != template_dielectric(m, j)
+                if old.dielectric_type.is_some() && old.dielectric_type != template_dielectric(m, j)
                 {
                     s.layers[i].dielectric_type = old.dielectric_type;
                 }
