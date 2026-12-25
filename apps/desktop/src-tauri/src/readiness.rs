@@ -210,7 +210,7 @@ fn cli_backend(t: &ToolStatus, models: &[&str]) -> Backend {
     }
 }
 
-fn provider_backend(p: &ProviderView, running: &[LocalServer]) -> Backend {
+fn provider_backend(p: &ProviderView, snapshot: &Snapshot) -> Backend {
     let spec = catalog::provider(&p.profile.provider);
     let local = spec.as_ref().is_some_and(|s| s.group == Group::Local);
     let model = p
@@ -219,11 +219,19 @@ fn provider_backend(p: &ProviderView, running: &[LocalServer]) -> Backend {
         .clone()
         .filter(|m| !m.trim().is_empty())
         .or_else(|| p.profile.kind.default_model().map(String::from));
+    let test = &p.profile.status;
+    let connected = test.state == StatusState::Connected;
+    let failed = test.state == StatusState::Failed;
+    // A connection test that passed after the probe is the newer answer.
+    let since = connected && test.checked_at_ms > Some(snapshot.checked_at_ms);
     // Only the default address was asked, so a server elsewhere is not called "not running".
     let down = local
+        && !since
         && spec.is_some_and(|s| s.base_url == Some(p.endpoint.as_str()))
-        && !running.iter().any(|r| r.provider == p.profile.provider);
-    let failed = p.profile.status.state == StatusState::Failed;
+        && !snapshot
+            .local
+            .iter()
+            .any(|r| r.provider == p.profile.provider);
     let (ready, status) = if p.needs_key && !p.has_key {
         (false, "API key needed")
     } else if down {
@@ -232,7 +240,7 @@ fn provider_backend(p: &ProviderView, running: &[LocalServer]) -> Backend {
         (false, "choose a model")
     } else if failed {
         (true, "last test failed")
-    } else if p.profile.status.state == StatusState::Connected {
+    } else if connected {
         (true, "connected")
     } else {
         (true, "configured")
@@ -297,7 +305,7 @@ pub fn readiness(
     let mut ordered: Vec<&ProviderView> = providers.iter().collect();
     ordered.sort_by_key(|p| !p.is_default);
     for p in ordered {
-        backends.push(provider_backend(p, &snapshot.local));
+        backends.push(provider_backend(p, snapshot));
     }
     let suggested = choose_backend(last.map(|l| l.0), &backends).map(|b| b.id.clone());
     let suggested_model = last
