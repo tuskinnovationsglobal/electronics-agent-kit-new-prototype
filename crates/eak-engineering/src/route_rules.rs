@@ -1,5 +1,6 @@
 //! What one new piece of copper must stay clear of: the obstacle and rule query of the route tool
-//! (`interactive`) and zone stitching (`stitch`), which place copper piece by piece.
+//! (`interactive`) and zone stitching (`stitch`), which place copper piece by piece, and of the
+//! warnings `AddTrack` and `AddVia` return ([`placement_warnings`]).
 //!
 //! It uses the board DRC checks (outline with its arcs flattened, cut-outs, `copper::items`,
 //! `board::holes`, regions) and the rules of the autorouter's exact re-check: copper clearance
@@ -13,7 +14,7 @@ use crate::clearance;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
 use crate::interactive::{ClearanceFeedback, RouteSegment};
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
-use eak_core::{Constraints, CopperLayer, Nm, ObjectClass, Point, Project, Rect};
+use eak_core::{Constraints, CopperLayer, Id, Nm, ObjectClass, Point, Project, Rect};
 use eak_core::{Region, RegionObject};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +38,75 @@ pub enum RouteRule {
     KeepOut,
     /// A region the track is too narrow or too wide for (DRC-022).
     TrackWidth,
+}
+
+impl RouteRule {
+    /// The DRC rules that check the same thing.
+    pub fn drc_rule(self) -> &'static str {
+        match self {
+            RouteRule::Clearance => "DRC-002",
+            RouteRule::BoardEdge | RouteRule::Cutout => "DRC-005",
+            RouteRule::Hole => "DRC-018/DRC-034",
+            RouteRule::HoleSpacing => "DRC-019",
+            RouteRule::KeepOut => "DRC-021",
+            RouteRule::TrackWidth => "DRC-022",
+        }
+    }
+}
+
+/// Most problems [`placement_warnings`] spells out.
+const MAX_WARNINGS: usize = 20;
+
+/// The routing rules the tracks and vias `ids` of `p` break, one line per object in the way, each
+/// starting with the DRC rule that will report it. Other ids are ignored.
+pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
+    let board = BoardRules::new(p);
+    let mut out = Vec::new();
+    for id in ids {
+        let (label, found) = if let Some(t) = p.pcb.tracks.get(id) {
+            let mut found: Vec<ClearanceFeedback> = Vec::new();
+            let around = board.track(&t.net, t.layer, t.width);
+            for w in t.path().windows(2) {
+                for f in around.violations_of(w[0], w[1], id) {
+                    if !found.iter().any(|x| x.object == f.object) {
+                        found.push(f);
+                    }
+                }
+            }
+            (format!("track {id}"), found)
+        } else if let Some(v) = p.pcb.vias.get(id) {
+            let layers = v.layers(&p.pcb.board.stackup);
+            let class = ObjectClass::Via;
+            let around = board.around(&v.net, class, &layers, v.diameter, Some(v.drill));
+            let found = around.violations_of(v.position, v.position, id);
+            (format!("via {id}"), found)
+        } else {
+            continue;
+        };
+        out.extend(found.iter().map(|f| warning(&label, f)));
+    }
+    let more = out.len().saturating_sub(MAX_WARNINGS);
+    if more > 0 {
+        out.truncate(MAX_WARNINGS);
+        out.push(format!("{more} more routing rule problem(s); run DRC"));
+    }
+    out
+}
+
+fn warning(label: &str, f: &ClearanceFeedback) -> String {
+    let mm = |v: f64| v / 1e6;
+    let rule = f.rule.drc_rule();
+    let object = &f.object;
+    match f.rule {
+        RouteRule::KeepOut => format!("{rule}: {label} enters keep-out {object}"),
+        RouteRule::TrackWidth => format!("{rule}: {label} has a width {object} does not allow"),
+        _ if f.measured <= 0.0 => format!("{rule}: {label} touches or crosses {object}"),
+        _ => format!(
+            "{rule}: {label} is {:.3} mm from {object}; the routing rules ask for {:.3} mm",
+            mm(f.measured),
+            mm(f.required as f64)
+        ),
+    }
 }
 
 /// A hole with its shape and the layers on which copper must stay clear of it: those of its own
@@ -410,7 +480,17 @@ impl<'b> Obstacles<'b> {
 
     /// Every rule the piece breaks, one entry per object.
     pub(crate) fn violations(&self, a: Point, b: Point) -> Vec<ClearanceFeedback> {
-        let hits = self.hits(a, b, 0.0);
+        self.violations_of(a, b, "")
+    }
+
+    /// [`Self::violations`] of a piece that is already on the board as object `id`.
+    fn violations_of(&self, a: Point, b: Point, id: &str) -> Vec<ClearanceFeedback> {
+        let mut hits = self.hits(a, b, 0.0);
+        hits.retain(|(o, _)| match o.thing {
+            Thing::Copper(it) => it.object_id != id,
+            Thing::Hole(h) => h.object_id != id,
+            _ => true,
+        });
         let mut out: Vec<ClearanceFeedback> = Vec::new();
         for (o, d) in &hits {
             // A pad or via in the way stands for its own hole too.

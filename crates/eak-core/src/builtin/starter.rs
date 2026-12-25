@@ -739,14 +739,15 @@ fn usb_c_receptacle() -> ComponentDef {
     ] {
         pads.push(smd(n, x, 3.625, w, 1.45));
     }
-    // Shell tabs: 0.6 x 1.7 mm (rear) and 0.6 x 1.2 mm (front) plated slots.
+    // Shell tabs: 0.6 x 1.7 mm (rear) and 0.6 x 1.2 mm (front) plated slots. The copper is
+    // 0.1 mm larger than HRO's land for a 0.25 mm ring, which common fabricators ask for.
     for (n, x, y, h, length) in [
-        ("SH1", -4.32, 2.71, 2.1, 1.7),
-        ("SH2", 4.32, 2.71, 2.1, 1.7),
-        ("SH3", -4.32, -1.47, 1.6, 1.2),
-        ("SH4", 4.32, -1.47, 1.6, 1.2),
+        ("SH1", -4.32, 2.71, 2.2, 1.7),
+        ("SH2", 4.32, 2.71, 2.2, 1.7),
+        ("SH3", -4.32, -1.47, 1.7, 1.2),
+        ("SH4", 4.32, -1.47, 1.7, 1.2),
     ] {
-        let mut p = tht(n, x, y, 1.0, 0.6, false);
+        let mut p = tht(n, x, y, 1.1, 0.6, false);
         p.shape = PadShape::Oval;
         p.size_y = mm(h);
         p.slot = Some(Slot {
@@ -762,7 +763,8 @@ fn usb_c_receptacle() -> ComponentDef {
         pads.push(p);
     }
     let basis = "contact order from the USB Type-C specification; land pattern from HRO's \
-                 published TYPE-C-31-M-12 dimensions, not compared with the drawing";
+                 published TYPE-C-31-M-12 dimensions, not compared with the drawing; shell \
+                 pads 0.1 mm larger for a 0.25 mm annular ring";
     let mut c = build(
         Head {
             id: "USB_C_Receptacle_USB2.0_16P",
@@ -1772,6 +1774,36 @@ fn mechanical() -> Vec<ComponentDef> {
             ),
             vec![],
         ));
+        // The same hole without copper, for a screw that must not touch any net. The symbol has
+        // no pin: there is nothing to connect.
+        let mut hole = tht("MP1", 0.0, 0.0, drill, drill, false);
+        hole.plated = false;
+        let half = pad / 2.0 + 0.25;
+        v.push(build(
+            Head {
+                id: &format!("MountingHole_{screw}_NPTH"),
+                name: &format!("Mounting hole {screw}, non-plated, {drill} mm"),
+                category: "Mechanical",
+                prefix: "H",
+                value: &format!("MountingHole_{screw}_NPTH"),
+                basis: "ISO 273 medium clearance hole, non-plated; the courtyard keeps parts clear \
+                        of the screw head and washer; copper is kept off the hole only, so add a \
+                        keep-out region if the head must not cover any",
+            },
+            SymbolDef {
+                graphics: vec![circle((0.0, 0.0), 1.27), circle((0.0, 0.0), 0.64)],
+                pins: vec![],
+                body_half_w: mm(1.27),
+                body_half_h: mm(1.27),
+            },
+            footprint(
+                &format!("MountingHole_{screw}_NPTH"),
+                vec![hole],
+                (half, half),
+                head,
+            ),
+            vec![],
+        ));
     }
 
     let mut pad = bare_pad(1.0);
@@ -1876,6 +1908,10 @@ mod tests {
             "SWD_2x05_P1.27_SMD",
             "TP_SMD_D1.0",
             "MountingHole_M3",
+            "MountingHole_M2_NPTH",
+            "MountingHole_M2.5_NPTH",
+            "MountingHole_M3_NPTH",
+            "MountingHole_M4_NPTH",
             "Fiducial_1.0mm",
         ] {
             part(id);
@@ -1967,8 +2003,10 @@ mod tests {
             ["D+", "D+", "D-", "D-"]
         );
         assert!(!c.provenance.contains(NEEDS_SLOT) && !c.provenance.contains(NEEDS_NPTH));
-        let slots = c.footprint.pads.iter().filter(|p| p.slot.is_some());
-        assert_eq!(slots.count(), 4);
+        let mut slots = c.footprint.pads.iter().filter(|p| p.slot.is_some());
+        assert_eq!(slots.clone().count(), 4);
+        // The default fabrication profile's plated-pad ring (DFM-004).
+        assert!(slots.all(|p| p.annular_ring() == Some(250_000)));
         let mut pegs = c.footprint.pads.iter().filter(|p| !p.plated);
         assert!(pegs.all(|p| p.number.starts_with("MP") && p.drill == Some(650_000)));
         // Contact order across the connector, mating face towards the viewer.
