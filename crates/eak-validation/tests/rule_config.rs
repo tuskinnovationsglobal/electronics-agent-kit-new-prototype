@@ -29,6 +29,8 @@ fn floating_resistor() -> Engine {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     );
     assert!(r.accepted, "{:?}", r.error);

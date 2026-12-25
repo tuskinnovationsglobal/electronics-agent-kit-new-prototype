@@ -24,3 +24,15 @@
 .label.selected .port-shape { stroke: var(--accent); }
 .label.local text { font-style: italic; }
 .guides line { stroke: var(--accent); stroke-width: 0.08; stroke-dasharray: 0.5 0.5; opacity: 0.6; pointer-events: none; }
+/* A slim outline is hard to hit: an invisible wide copy takes the pointer. */
+.gfx-hit .gfx { stroke: transparent !important; stroke-width: 1.4 !important; stroke-dasharray: none !important; fill: none !important; }
+[data-bus-id].selected .bus, [data-bus-entry-id].selected .bus-entry, .sheet-graphic.selected .gfx { stroke: var(--accent); }
+.canvas .sheet-graphic.selected .gfx-text { fill: var(--accent); }
+[data-bus-id][transform], [data-bus-entry-id][transform], .sheet-graphic[transform] { opacity: 0.75; }
+/* Move preview: the wires as they were fade while the new route is drawn over them. */
+[data-wire-id].moving .wire { opacity: 0.25; }
+/* Field texts of a part are dragged on their own with the Select tool. */
+.view[data-tool="select"] .canvas .symbol text[data-field] { pointer-events: all; cursor: move; }
+/* Border and title block, laid out by the engine exactly as on the exported page. */
+.sheet-frame line { stroke: var(--c-sheet-line); }
+.canvas .sheet-frame text { fill: var(--c-text); }

@@ -67,6 +67,8 @@ fn placed() -> Engine {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     );
     ok(&mut e, C::SyncSchematicToPcb);

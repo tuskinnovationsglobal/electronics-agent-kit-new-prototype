@@ -81,6 +81,13 @@ fn reference() -> Engine {
 fn v2_project_migrates_to_v3_with_the_same_netlist_and_pad_nets() {
     let e = reference();
     let mut original = e.project().clone();
+    // A v2 file had no drawing format and no label orientation (ADR-0084).
+    for s in original.schematic.sheets.values_mut() {
+        s.format = None;
+    }
+    for l in original.schematic.labels.values_mut() {
+        l.orientation = None;
+    }
     // A v2 file only held box symbols: reduce the drawn built-ins (slice B2) to the box v2
     // could express, so the migrated project can equal the original.
     for def in original.library.values_mut() {
@@ -197,6 +204,7 @@ fn net_label_scope_and_power_style_commands() {
             kind: LabelKind::Net,
             scope: NetScope::Local,
             power_style: None,
+            orientation: None,
         },
     )
     .created[0]
@@ -241,6 +249,7 @@ fn net_label_scope_and_power_style_commands() {
                 kind: LabelKind::Net,
                 scope: NetScope::Global,
                 power_style: Some(PowerStyle::Rail),
+                orientation: None,
             }
         ),
         CommandError::Invalid(_)
@@ -254,6 +263,7 @@ fn net_label_scope_and_power_style_commands() {
             kind: LabelKind::Power,
             scope: NetScope::Global,
             power_style: Some(PowerStyle::Ground),
+            orientation: None,
         },
     )
     .created[0]
@@ -309,6 +319,8 @@ fn two_sheet_en(scope_a: NetScope, scope_b: NetScope) -> (Engine, [Id; 2], [Id; 
                 rotation: Rotation::R0,
                 refdes: None,
                 value: None,
+                mirror: false,
+                no_connects: vec![],
             },
         )
         .created[0]
@@ -380,6 +392,7 @@ fn bus_and_bus_entry_commands_and_member_connectivity() {
             sheet_id: Some(sh.clone()),
             name: "D[0..1]".into(),
             points: vec![Point::mm(0.0, 50.0), Point::mm(100.0, 50.0)],
+            entries: vec![],
         },
     )
     .created[0]
@@ -390,11 +403,13 @@ fn bus_and_bus_entry_commands_and_member_connectivity() {
             sheet_id: None,
             name: "A[0..1]".into(),
             points: vec![Point::mm(0.0, 0.0)],
+            entries: vec![],
         },
         C::AddBus {
             sheet_id: None,
             name: " ".into(),
             points: vec![Point::mm(0.0, 0.0), Point::mm(1.0, 0.0)],
+            entries: vec![],
         },
         C::AddBusEntry {
             bus_id: bus.clone(),
@@ -427,6 +442,7 @@ fn bus_and_bus_entry_commands_and_member_connectivity() {
             sheet_id: None,
             name: "DATA".into(),
             points: vec![Point::mm(0.0, 150.0), Point::mm(50.0, 150.0)],
+            entries: vec![],
         },
     );
     assert!(odd.warnings.iter().any(|w| w.contains("ERC-017")));
@@ -452,6 +468,8 @@ fn bus_and_bus_entry_commands_and_member_connectivity() {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]

@@ -35,6 +35,8 @@ impl Builder<'_> {
             rotation: Rotation::R0,
             refdes: None,
             value: value.map(String::from),
+            mirror: false,
+            no_connects: vec![],
         })?;
         Ok(r.created[0].clone())
     }

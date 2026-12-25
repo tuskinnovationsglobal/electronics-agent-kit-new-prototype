@@ -47,16 +47,31 @@ export function GraphicShape({ g }: { g: Graphic }) {
   }
 }
 
+interface Props {
+  snapshot: Snapshot;
+  sheetId: Id;
+  /** Selected buses, bus entries and drawings. */
+  selected?: readonly Id[];
+  /** SVG transform of an object that moves with a drag in progress. */
+  shift?: (id: Id) => string | undefined;
+}
+
 /** Graphics, buses and bus entries of `sheetId`, drawn under the wires and symbols. */
-export function SheetGraphics({ snapshot, sheetId }: { snapshot: Snapshot; sheetId: Id }) {
+export function SheetGraphics({ snapshot, sheetId, selected = [], shift }: Props) {
   const sch = snapshot.project.schematic;
+  const on = (id: Id) => (selected.includes(id) ? "selected" : undefined);
   return (
     <>
       {Object.values(sch.graphics ?? {})
         .filter((g) => g.sheet_id === sheetId)
         .map((g) => (
-          <g key={g.id} className="sheet-graphic" data-graphic-id={g.id} data-graphic-kind={g.graphic.kind}>
+          <g key={g.id} className={on(g.id) ? "sheet-graphic selected" : "sheet-graphic"} transform={shift?.(g.id)} data-graphic-id={g.id} data-graphic-kind={g.graphic.kind}>
             <GraphicShape g={g.graphic} />
+            {g.graphic.kind !== "text" && (
+              <g className="gfx-hit">
+                <GraphicShape g={g.graphic} />
+              </g>
+            )}
           </g>
         ))}
       {Object.values(sch.buses ?? {})
@@ -64,7 +79,7 @@ export function SheetGraphics({ snapshot, sheetId }: { snapshot: Snapshot; sheet
         .map((b) => {
           const [lx, ly] = toView(b.points[0] ?? { x: 0, y: 0 });
           return (
-            <g key={b.id} data-bus-id={b.id}>
+            <g key={b.id} data-bus-id={b.id} className={on(b.id)} transform={shift?.(b.id)}>
               <polyline className="bus" points={pts(b.points)} />
               <polyline className="hit" points={pts(b.points)} />
               <text className="bus-name" x={lx + 0.6} y={ly - 1}>
@@ -79,7 +94,7 @@ export function SheetGraphics({ snapshot, sheetId }: { snapshot: Snapshot; sheet
           const [x1, y1] = toView(e.bus_point);
           const [x2, y2] = toView(e.wire_point);
           return (
-            <g key={e.id} data-bus-entry-id={e.id}>
+            <g key={e.id} data-bus-entry-id={e.id} className={on(e.id)} transform={shift?.(e.id)}>
               <line className="bus-entry" x1={x1} y1={y1} x2={x2} y2={y2} />
               <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
             </g>

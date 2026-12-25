@@ -42,6 +42,7 @@ impl Draw {
                 rotation: Rotation::R0,
                 mirror: false,
                 field_visibility: BTreeMap::new(),
+                field_placement: Default::default(),
             },
         );
     }
@@ -79,6 +80,7 @@ impl Draw {
                 kind,
                 scope,
                 power_style: None,
+                orientation: None,
             },
         );
     }

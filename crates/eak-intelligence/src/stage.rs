@@ -201,6 +201,8 @@ mod tests {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         }
     }
 
@@ -235,9 +237,17 @@ mod tests {
     #[test]
     fn a_part_off_the_page_holds_the_gate() {
         let mut e = Engine::in_memory(Project::new("gate"));
-        let r1 = run(&mut e, place("R_0603", 508.0)).remove(0);
+        let r1 = run(&mut e, place("R_0603", 101.6)).remove(0);
         run(&mut e, no_connect(&r1, "1"));
         run(&mut e, no_connect(&r1, "2"));
+        // Placing off the page is refused (ADR-0084); a move there only warns.
+        run(
+            &mut e,
+            Command::MoveSymbol {
+                symbol_id: r1,
+                position: Point::mm(508.0, 101.6),
+            },
+        );
         let g = pcb_sync(e.project());
         assert_eq!(g.checks[0].errors, 0, "{g:?}");
         assert_eq!(g.checks[1].check, "readability");

@@ -299,13 +299,22 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
         rev(&r),
         json!({"type": "LabelPin", "symbol_id": c1, "pin": "2", "name": "GND", "kind": "power"}),
     );
-    // Far off the A4 sheet.
+    // A part cannot be placed off the A4 sheet, only moved there afterwards.
+    let off = json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": 508000000, "y": 101600000}});
+    let (code, v) = eak(&dir, &["exec", &rev(&r).to_string(), &off.to_string()]);
+    assert_ne!(code, 0, "{v}");
+    assert!(v.to_string().contains("is outside sheet"), "{v}");
     let r = exec(
         &dir,
         rev(&r),
-        json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": 508000000, "y": 101600000}}),
+        json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": 203200000, "y": 101600000}}),
     );
     let r1 = r["result"]["created"][0].as_str().unwrap().to_string();
+    let r = exec(
+        &dir,
+        rev(&r),
+        json!({"type": "MoveSymbol", "symbol_id": r1, "position": {"x": 508000000, "y": 101600000}}),
+    );
 
     let (code, v) = eak(&dir, &["render"]);
     assert_eq!(code, 0, "{v}");

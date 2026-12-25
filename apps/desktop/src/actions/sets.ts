@@ -34,7 +34,7 @@ export interface ActionDeps {
   projects: OpenProject[];
   sideViews: { id: SideView; label: string }[];
   edaViews: { id: string; label: string; shortcut?: string }[];
-  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity" | "status") => void;
+  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity" | "status") => void;
   /** Shows Project Home; the open project stays open. */
   home: () => void;
   save: () => void;
@@ -156,7 +156,7 @@ export function commonActions(d: ActionDeps): Action[] {
     { id: "move", label: "Move tool", title: "Move tool (schematic key 6, PCB key 3)", docs: EDITING, menu: "Edit", checked: d.activeTool === "move", enabled: () => true, run: () => d.tool("move") },
     { id: "delete-tool", label: "Delete tool", title: "Delete tool: every click deletes the object under the pointer (schematic key 7, PCB key 6)", docs: EDITING, menu: "Edit", checked: d.activeTool === "delete", enabled: () => true, run: () => d.tool("delete") },
     { id: "rotate", label: "Rotate selection", title: "Rotate selection (key R)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "rotate", hint: "R", context: ["symbol"], contextSep: true, enabled: viaEditor(d, "rotate", needSel), run: () => runVia(d, "rotate", d.rotateSel) },
-    { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", context: ["symbol", "wire", "label"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
+    { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", context: ["symbol", "wire", "label", "drawn"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
     { id: "deselect", label: "Clear selection", keys: ["Escape"], menu: "Edit", enabled: () => (d.selected ? true : "Nothing is selected"), run: () => d.select(null) },
 
     { id: "zout", label: "Zoom out", docs: EDITING, menu: "View", enabled: () => true, run: () => d.zoomBy(1.4) },
@@ -312,6 +312,7 @@ export function schematicActions(d: ActionDeps): Action[] {
     { id: "erc", label: "Run ERC", docs: SCH, menu: "Design", toolbar: "checks", icon: "erc", enabled: idle, run: () => d.check("erc") },
     { id: "annotate", label: "Annotate schematic", docs: SCH, menu: "Design", enabled: idle, run: () => d.execute({ type: "Annotate" }) },
     { id: "annotate-options", label: "Annotate options…", docs: SCH, menu: "Design", enabled: idle, run: () => d.dialog("annotate") },
+    { id: "sheet-properties", label: "Sheet properties…", title: "Size, orientation and title block of this sheet", docs: SCH, menu: "Design", context: ["sheet"], contextSep: true, enabled: idle, run: () => d.dialog("sheet") },
     { id: "sim", label: "Run simulation…", title: "Open the Simulation panel (ngspice)", docs: SCH, menu: "Simulation", enabled: () => true, run: () => d.showBottom("sim") },
   ];
 }
@@ -417,7 +418,9 @@ export const workspaceActions = (d: ActionDeps): Action[] => [...commonActions(d
  * bound twice.
  */
 export function schematicEditActions(d: ActionDeps): Action[] {
-  const OBJ = ["symbol", "wire", "label"] as const;
+  const OBJ = ["symbol", "wire", "label", "drawn"] as const;
+  /** Kinds a group can hold (ADR-0045). */
+  const GROUPED = ["symbol", "wire", "label"] as const;
   const op = (id: string, label: string, more: Partial<Action> = {}): Action => ({
     id,
     label,
@@ -448,7 +451,7 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     op("distribute-y", "Distribute vertically", { title: "Space three or more parts evenly from bottom to top", context: ["symbol"] }),
     op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one undo step)", context: OBJ }),
     op("arrange", "Auto-arrange sheet", { title: "Place and wire this sheet again from its netlist: parts grouped by function, short wires, labels and power ports on stubs. Connections never change." }),
-    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
-    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are", hint: "Mod+Shift+G", context: OBJ }),
+    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (one undo step)", hint: "Mod+G", context: GROUPED, contextSep: true }),
+    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are", hint: "Mod+Shift+G", context: GROUPED }),
   ];
 }

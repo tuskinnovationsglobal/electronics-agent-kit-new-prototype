@@ -73,6 +73,27 @@ pub fn net_scope() -> Value {
 pub fn power_style() -> Value {
     enumeration(&["ground", "rail", "chassis"], "power-port drawing style")
 }
+pub fn label_orientation() -> Value {
+    enumeration(
+        &["right", "left", "up", "down"],
+        "direction the label's name grows in, away from its connection point",
+    )
+}
+pub fn field_placement() -> Value {
+    obj(
+        &[
+            (
+                "offset",
+                point("middle of the text's baseline from the symbol origin"),
+            ),
+            (
+                "rotation",
+                enumeration(&["R0", "R90"], "R0 left to right, R90 bottom to top"),
+            ),
+        ],
+        &["offset"],
+    )
+}
 pub fn symbol_field() -> Value {
     enumeration(
         &[

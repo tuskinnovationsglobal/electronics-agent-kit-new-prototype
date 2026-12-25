@@ -224,7 +224,7 @@ fn not_implemented() -> Vec<String> {
 
 fn limitations() -> Vec<String> {
     [
-        "Text is measured with Helvetica metrics at the positions of the SVG/PDF export; the desktop canvas uses another font and centres the fields of every symbol",
+        "Text is measured with Helvetica metrics at the positions of the SVG/PDF export; the desktop canvas uses the same positions with another font",
         "Bodies are bounding boxes, so a wire through the empty corner of a round or triangular body counts as inside it",
         "Label-only connectivity counts a pin with a short wire stub to a label as wired",
         "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin is assumed to be the one served",
@@ -945,7 +945,10 @@ mod tests {
 
     impl Fixture {
         fn new() -> Fixture {
-            let p = Project::new("readability");
+            let mut p = Project::new("readability");
+            for s in p.schematic.sheets.values_mut() {
+                s.format = None;
+            }
             let sheet = p.first_sheet_id().cloned().expect("a sheet");
             Fixture { p, sheet, n: 0 }
         }
@@ -967,6 +970,7 @@ mod tests {
                     rotation: Rotation::R0,
                     mirror: false,
                     field_visibility: Default::default(),
+                    field_placement: Default::default(),
                 },
             );
         }
@@ -994,6 +998,7 @@ mod tests {
                 kind,
                 scope: Default::default(),
                 power_style: None,
+                orientation: None,
             };
             self.p.schematic.labels.entry(id).or_insert(label)
         }

@@ -432,6 +432,8 @@ fn distributor_selection_reaches_the_library_bom_and_report_through_commands() {
         rotation: Rotation::R0,
         refdes: None,
         value: Some("10k".into()),
+        mirror: false,
+        no_connects: vec![],
     })
     .unwrap();
 

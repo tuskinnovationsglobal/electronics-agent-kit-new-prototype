@@ -130,14 +130,16 @@ describe("schematic editor", () => {
     fireEvent.pointerDown(body, { clientX: 5, clientY: 5, button: 0, buttons: 1 });
     fireEvent.pointerUp(body, { clientX: 5, clientY: 5, button: 0 });
     clickAt(container.querySelector("svg.canvas")!, sheetVb(), 63.5, -55.88); // on the 1.27 mm grid
-    // R1 (50,50) -> (63.5,55.88): its pin 2 (54,50) goes to (67.5,55.88) and the wire end follows
+    // R1 (50,50) -> (63.5,55.88): its pin 2 (54,50) goes to (67.5,55.88) and the wire follows with two corners
     expect(sent).toEqual([
       [
         {
           type: "Batch",
           label: "Move 1 object",
           commands: [
-            { type: "MoveWire", wire_id: "wir_1", a: { x: 67_500_000, y: 55_880_000 }, b: { x: 76_000_000, y: 50_000_000 } },
+            { type: "MoveWire", wire_id: "wir_1", a: { x: 67_500_000, y: 55_880_000 }, b: { x: 71_120_000, y: 55_880_000 } },
+            { type: "AddWire", sheet_id: "sht_1", a: { x: 71_120_000, y: 55_880_000 }, b: { x: 71_120_000, y: 50_000_000 } },
+            { type: "AddWire", sheet_id: "sht_1", a: { x: 71_120_000, y: 50_000_000 }, b: { x: 76_000_000, y: 50_000_000 } },
             { type: "MoveSymbol", symbol_id: "sym_r1", position: { x: 63_500_000, y: 55_880_000 } },
           ],
         },

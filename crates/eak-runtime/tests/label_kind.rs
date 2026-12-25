@@ -30,6 +30,7 @@ fn add_label(e: &mut Engine, sheet: &str, x: f64, kind: LabelKind, scope: NetSco
         kind,
         scope,
         power_style: None,
+        orientation: None,
     };
     ok(e, add).created[0].clone()
 }
