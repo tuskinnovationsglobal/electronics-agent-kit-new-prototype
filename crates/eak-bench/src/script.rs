@@ -242,9 +242,12 @@ impl Script {
         }
         let mut out = vec![
             json!({"type": "SetProjectName", "name": self.title}),
-            json!({"type": "SetStackup", "stackup": self.stackup}),
             json!({"type": "SetBoardOutline", "points": self.outline}),
         ];
+        // The engine refuses a command that changes nothing.
+        if self.stackup != Stackup::default() {
+            out.push(json!({"type": "SetStackup", "stackup": self.stackup}));
+        }
         out.extend(batches(place));
         out.extend(batches(label));
         out.extend(self.rules);
