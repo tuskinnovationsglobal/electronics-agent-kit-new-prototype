@@ -59,7 +59,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_routing",
-            "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs found by name, per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
+            "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs (declared ones are routed coupled and length matched), per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
             obj(
                 &[(
                     "preview",
@@ -71,7 +71,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "verify_routing",
-            "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (diff-pair coupling, length matching, impedance, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
+            "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (length-matched groups, impedance, return paths, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
             obj(&[], &[]),
             true,
         ),
@@ -473,9 +473,9 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "net_specs": specs,
         "shorts": conn.shorts.len(),
         "limitations": [
-            "differential pairs are detected by net name only",
-            "the router routes on every signal layer with through vias, and blind/buried vias only of a span the board allows (SetViaSpans) where a through via does not fit; plane layers are not routed on; differential pairs change layers with through vias only",
-            "widths are IPC-2221 current sizing only; no impedance, no length matching, no return-path analysis",
+            "only pairs declared with SetDiffPair (with a gap, or a target impedance it can be derived from) are routed coupled and length matched to max_skew; a pair listed here by net name alone is routed as two nets",
+            "the router routes on every signal layer with through vias, and blind/buried vias only of a span the board allows (SetViaSpans); plane layers are not routed on, pads of a plane's net are joined to it with a via; differential pairs change layers with through vias only",
+            "widths are IPC-2221 current sizing only; length matching covers the two members of a declared pair, not groups of nets; no return-path analysis",
             "a dry run is not applied: run AutoRoute, then verify_routing",
         ],
     });
@@ -498,6 +498,8 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "ripups": res.ripups,
         "stagnated": res.stagnated,
         "congestion_hotspots": res.congestion,
+        "outcomes": res.outcomes,
+        "effort_exhausted": res.effort_exhausted,
         "pairs": res.pairs,
         "notes": res.notes,
         "grid_pitch_nm": res.grid_pitch,
@@ -527,7 +529,7 @@ fn verify_routing(p: &Project) -> Value {
     let mut not_implemented = drc.not_implemented.clone();
     not_implemented.extend(
         [
-            "differential-pair coupling, spacing and length matching",
+            "length matching of net groups (declared pairs: see the pair report of analyze_routing)",
             "controlled impedance",
             "high-speed return-path analysis",
             "thermal verification of current-sized widths and vias",

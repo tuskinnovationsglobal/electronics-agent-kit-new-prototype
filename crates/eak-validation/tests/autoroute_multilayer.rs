@@ -6,6 +6,7 @@
 //! other field the schematic symbol with refdes R1 (ids are generated, refdes are stable).
 
 use eak_core::{CopperLayer, Project};
+use eak_engineering::router::FailReason;
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine};
 use eak_validation::drc;
 use serde_json::{json, Value};
@@ -185,8 +186,14 @@ fn the_proof_is_reported_and_a_closed_path_names_the_keepout_that_closes_it() {
     ]});
     assert!(exec(&mut e, wall).accepted);
     let r = exec(&mut e, json!({"type": "AutoRoute"}));
-    assert!(!r.accepted, "nothing can cross the wall");
-    let why = format!("{:?}", r.error);
+    // GND still routes: a via beside each pad joins it to the In1 plane, which the wall (tracks
+    // only) does not cut. SIG has no way across.
+    assert!(r.accepted, "{:?}", r.error);
+    let why = r.warnings.join("\n");
+    let route = r.route.expect("AutoRoute reports per net");
+    let sig = route.outcomes.iter().find(|o| o.net == "SIG").unwrap();
+    assert!(!sig.routed && sig.failures[0].reason == FailReason::NoPath, "{sig:?}");
+    assert!(route.outcomes.iter().any(|o| o.net == "GND" && o.routed), "{route:?}");
     assert!(
         why.contains("only keep-out regions close the path"),
         "{why}"

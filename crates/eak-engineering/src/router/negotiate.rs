@@ -1,0 +1,2417 @@
+//! Negotiated-congestion routing of every net that is not a coupled pair (ADR-0080).
+//!
+//! PathFinder style: in the first passes nets may cross each other at a low price. After each
+//! pass the nets that still conflict are ripped up and routed again, the price of sharing copper
+//! rises and the places that were fought over keep a history cost, until nothing conflicts. What
+//! still conflicts at the end is routed once more with other routes as hard obstacles, so the
+//! result never contains a conflict; a connection that then finds no path stays open, with the
+//! reason.
+//!
+//! The grid is exact, not inflated by a safety margin. Nets with the same width, via and spacing
+//! rules share a [`Profile`]; for each profile a cell is closed when a track (or via) centred on
+//! it breaks a rule. A point at distance `sqrt(r^2 + (pitch/2)^2)` from an obstacle at both ends
+//! of a grid step keeps the step itself at least `r` away, and a diagonal step needs both corner
+//! cells free, so a path over open cells keeps every spacing rule. Pads whose centre is off the
+//! grid are left through short straight stubs checked with exact geometry ([`Port`]).
+//!
+//! Every net grows as a tree: a connection may start or end anywhere on copper of the net that
+//! is already joined. A net with a pour (usually a plane) joins its pads to it with a via.
+//! Everything is ordered by geometry and net name, never by object id, and the work limit counts
+//! grid steps, not seconds, so the same board always gives the same copper.
+
+use super::*;
+use crate::copper::{core_center, ZoneFill};
+
+const CLOSED: u16 = u16::MAX;
+const NONE: u32 = u32::MAX;
+/// A straight grid step costs 10, a diagonal one 14.
+const STEP: u32 = 10;
+const DIAGONAL: u32 = 14;
+/// Grid directions, counter-clockwise, so the turn between two is their index difference.
+const DIRS: [(i64, i64); 8] = [
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+];
+const DIR_NONE: u8 = 8;
+const DIR_VIA: u8 = 9;
+/// Side of a history tile. History on single cells would only push a route one cell aside.
+const TILE_NM: Nm = 400_000;
+/// Price of crossing another route, per 0.1 mm of its width, in the first pass, and its growth.
+const PRESSURE_START: f64 = 4.0;
+const PRESSURE_GROWTH: f64 = 1.7;
+const PRESSURE_MAX: f64 = 1_500.0;
+const HISTORY_STEP: u16 = 5;
+const HISTORY_MAX: u16 = 400;
+/// Extra price of a via inside an SMD pad of its own net, as track length.
+const VIA_IN_PAD_NM: f64 = 3_000_000.0;
+/// Conflicting routes one recovery step may rip up.
+const MAX_VICTIMS: usize = 6;
+const RECOVERY_ROUNDS: usize = 3;
+const CLEANUP_ROUNDS: usize = 2;
+
+/// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
+/// Group 0 is copper without a net.
+pub(super) struct Rules {
+    group: BTreeMap<String, usize>,
+    groups: usize,
+    /// `[outer, inner][a * groups + b]`, DRC-002 without the clearance matrix.
+    need: [Vec<f64>; 2],
+}
+
+impl Rules {
+    pub(super) fn new<'n>(p: &Project, nets: impl Iterator<Item = &'n String>) -> Rules {
+        let c = &p.constraints;
+        type Key = (String, Nm, Option<u64>, String);
+        let key = |net: &str| -> Key {
+            let class = c.class_for(net);
+            let in_pair_rule = c
+                .net_pair_rules
+                .iter()
+                .any(|r| r.net_a == net || r.net_b == net);
+            (
+                class.name.clone(),
+                class.clearance,
+                c.net_voltages_v.get(net).map(|v| v.to_bits()),
+                if in_pair_rule {
+                    net.to_string()
+                } else {
+                    String::new()
+                },
+            )
+        };
+        let mut reps: Vec<String> = vec![String::new()];
+        let mut index: BTreeMap<Key, usize> = BTreeMap::new();
+        let mut group: BTreeMap<String, usize> = BTreeMap::new();
+        group.insert(String::new(), 0);
+        for net in nets.filter(|n| !n.is_empty()) {
+            let g = *index.entry(key(net)).or_insert_with(|| {
+                reps.push(net.clone());
+                reps.len() - 1
+            });
+            group.insert(net.clone(), g);
+        }
+        let table = |layer: CopperLayer| -> Vec<f64> {
+            reps.iter()
+                .flat_map(|a| reps.iter().map(move |b| (a, b)))
+                .map(|(a, b)| clearance::required(c, a, b, layer))
+                .collect()
+        };
+        Rules {
+            groups: reps.len(),
+            need: [table(CopperLayer::Top), table(CopperLayer::Inner(1))],
+            group,
+        }
+    }
+
+    /// The largest spacing any two nets need.
+    pub(super) fn largest(&self) -> f64 {
+        self.need.iter().flatten().copied().fold(0.0, f64::max)
+    }
+
+    fn of(&self, net: &str) -> usize {
+        self.group.get(net).copied().unwrap_or(0)
+    }
+
+    fn gap(
+        &self,
+        c: &Constraints,
+        inner: bool,
+        (a, ca): (usize, ObjectClass),
+        (b, cb): (usize, ObjectClass),
+    ) -> f64 {
+        let need = self.need[usize::from(inner)][a * self.groups + b];
+        if c.clearance_matrix.is_empty() {
+            return need;
+        }
+        c.matrix_cell(ca, cb)
+            .map_or(need, |m| need.max(m as f64))
+    }
+}
+
+/// Nets that take the same space: same widths, vias and spacing group.
+#[derive(Debug, Clone, PartialEq)]
+struct Profile {
+    group: usize,
+    /// Track width per stack-up plane.
+    widths: Vec<Nm>,
+    /// Vias this profile may use: the through via first, then the allowed spans.
+    spans: Vec<SpanRule>,
+}
+
+/// The search grid.
+#[derive(Debug, Clone, Copy)]
+struct Field {
+    origin: Point,
+    pitch: Nm,
+    cols: usize,
+    rows: usize,
+}
+
+impl Field {
+    fn center(&self, i: usize) -> Point {
+        Point::new(
+            self.origin.x + (i % self.cols) as Nm * self.pitch,
+            self.origin.y + (i / self.cols) as Nm * self.pitch,
+        )
+    }
+
+    fn nearest(&self, p: Point) -> Option<usize> {
+        let half = self.pitch / 2;
+        let c = (p.x - self.origin.x + half).div_euclid(self.pitch);
+        let r = (p.y - self.origin.y + half).div_euclid(self.pitch);
+        let inside = c >= 0 && r >= 0 && c < self.cols as Nm && r < self.rows as Nm;
+        inside.then(|| r as usize * self.cols + c as usize)
+    }
+
+    /// Every cell whose centre is within `radius` of `core` (inside it, for a polygon).
+    fn cells(&self, core: &Core, radius: f64, mut f: impl FnMut(usize)) {
+        let shape = Shape {
+            core: core.clone(),
+            radius: radius.max(0.0),
+        };
+        let bb = shape.bbox();
+        let lo = |v: Nm, o: Nm| (v - o).div_euclid(self.pitch).max(0) as usize;
+        let hi = |v: Nm, o: Nm, n: usize| {
+            (v - o)
+                .div_euclid(self.pitch)
+                .saturating_add(2)
+                .clamp(0, n as Nm) as usize
+        };
+        let (c0, c1) = (
+            lo(bb.min.x, self.origin.x),
+            hi(bb.max.x, self.origin.x, self.cols),
+        );
+        let (r0, r1) = (
+            lo(bb.min.y, self.origin.y),
+            hi(bb.max.y, self.origin.y, self.rows),
+        );
+        for r in r0..r1 {
+            let y = self.origin.y + r as Nm * self.pitch;
+            let (mut a, mut b) = (c0, c1);
+            if let Core::Segment(p, q) = core {
+                let Some((x0, x1)) = reach_in_row(*p, *q, y as f64, shape.radius) else {
+                    continue;
+                };
+                a = a.max(lo(x0, self.origin.x));
+                b = b.min(hi(x1, self.origin.x, self.cols));
+            }
+            for c in a..b {
+                let i = r * self.cols + c;
+                if shape.contains(self.center(i)) {
+                    f(i);
+                }
+            }
+        }
+    }
+}
+
+/// Bounds in x of the points within `radius` of segment `p`-`q` at height `y`: outside them
+/// nothing of the grown segment can lie.
+fn reach_in_row(p: Point, q: Point, y: f64, radius: f64) -> Option<(Nm, Nm)> {
+    let (px, py, qx, qy) = (p.x as f64, p.y as f64, q.x as f64, q.y as f64);
+    let (t0, t1) = if p.y == q.y {
+        if (py - y).abs() > radius {
+            return None;
+        }
+        (0.0, 1.0)
+    } else {
+        let a = (y - radius - py) / (qy - py);
+        let b = (y + radius - py) / (qy - py);
+        (a.min(b).max(0.0), a.max(b).min(1.0))
+    };
+    if t0 > t1 {
+        return None;
+    }
+    let (x0, x1) = (px + t0 * (qx - px), px + t1 * (qx - px));
+    Some((
+        (x0.min(x1) - radius).floor() as Nm,
+        (x0.max(x1) + radius).ceil() as Nm,
+    ))
+}
+
+fn claim(cell: &mut u16, id: u16) {
+    *cell = if *cell == 0 || *cell == id {
+        id
+    } else {
+        CLOSED
+    };
+}
+
+fn open_for(cell: u16, id: u16) -> bool {
+    cell == 0 || cell == id
+}
+
+/// Obstacles as one profile sees them.
+#[derive(Default)]
+struct Maps {
+    /// Per routing slot: 0 = open, a net id = open for that net only, `CLOSED`.
+    track: Vec<Vec<u16>>,
+    /// The same for a via, per via span of the profile.
+    via: Vec<Vec<u16>>,
+    /// How much copper of the routes of this run closes the cell for a track / a via.
+    routes: Vec<Vec<u16>>,
+    routes_via: Vec<Vec<u16>>,
+}
+
+/// Which fixed obstacles go into a map (some are left out to explain a failure).
+#[derive(Clone, Copy)]
+struct Parts {
+    copper: bool,
+    keepouts: bool,
+}
+
+const ALL_PARTS: Parts = Parts {
+    copper: true,
+    keepouts: true,
+};
+
+/// Copper of a net that was there before this run (or that the pair router placed).
+struct Piece {
+    plane: usize,
+    shape: Shape,
+    pad: bool,
+}
+
+/// Pieces and pour islands of one net that are already joined.
+struct Group {
+    pieces: Vec<usize>,
+    pads: Vec<Point>,
+    /// (index into `Router::fills`, island).
+    islands: Vec<(usize, u32)>,
+}
+
+/// A grid state where a route may meet a piece of copper, and how it gets there.
+#[derive(Clone)]
+struct Port {
+    state: u32,
+    cost: u32,
+    /// Off-grid stub: from the pad centre to (not including) the grid point.
+    stub: Vec<Point>,
+}
+
+/// A port of a cluster: piece and index of its port, or `NONE` for a point of an earlier leg.
+#[derive(Clone, Copy)]
+struct PortRef {
+    state: u32,
+    cost: u32,
+    piece: u32,
+    index: u32,
+}
+
+/// One routed connection of a net.
+#[derive(Clone, Default)]
+struct Leg {
+    /// Group the leg started from.
+    group: usize,
+    segs: Vec<(usize, Point, Point)>,
+    /// Via point and index into the profile's spans.
+    vias: Vec<(Point, usize)>,
+    /// Grid states later connections of the net may start from or end at.
+    states: Vec<u32>,
+}
+
+/// One track or via, for exact conflict checks and for the maps.
+#[derive(Clone)]
+struct Prim {
+    via: bool,
+    lo: usize,
+    hi: usize,
+    a: Point,
+    b: Point,
+    half: f64,
+    /// Drill radius (vias).
+    drill: f64,
+    bb: Rect,
+}
+
+/// The routes of one net.
+#[derive(Clone, Default)]
+struct Route {
+    legs: Vec<Leg>,
+    prims: Vec<Prim>,
+    bb: Option<Rect>,
+    /// Edges (`Job::edges`) that found no path.
+    open: Vec<usize>,
+    /// Track length plus vias, in step cost.
+    cost: f64,
+}
+
+struct Job {
+    net: String,
+    id: u16,
+    profile: usize,
+    groups: Vec<Group>,
+    /// Connections to make: a spanning tree over the groups with pads, shortest first.
+    edges: Vec<(usize, usize, Point, Point)>,
+    /// Edges fixed copper alone closes: never tried again.
+    dead: Vec<bool>,
+    /// Edges whose last search ran out of budget.
+    starved: Vec<bool>,
+    priority: u32,
+    length: f64,
+    route: Route,
+}
+
+#[derive(Clone, Copy)]
+struct Mode {
+    /// Price of another route's copper, per cell.
+    pressure: u32,
+    /// Other routes are obstacles, not a price.
+    hard: bool,
+    history: bool,
+}
+
+const HARD: Mode = Mode {
+    pressure: 0,
+    hard: true,
+    history: false,
+};
+
+struct Scratch {
+    g: Vec<u32>,
+    parent: Vec<u32>,
+    /// Cell of the last via on the way to the state.
+    last_via: Vec<u32>,
+    dir: Vec<u8>,
+    seen: Vec<u32>,
+    done: Vec<u32>,
+    goal: Vec<u32>,
+    goal_cost: Vec<u32>,
+    epoch: u32,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Scratch {
+        Scratch {
+            g: vec![0; n],
+            parent: vec![0; n],
+            last_via: vec![0; n],
+            dir: vec![0; n],
+            seen: vec![0; n],
+            done: vec![0; n],
+            goal: vec![0; n],
+            goal_cost: vec![0; n],
+            epoch: 0,
+        }
+    }
+}
+
+/// What the search reads besides the maps.
+struct World {
+    field: Field,
+    /// Cells per plane.
+    n: usize,
+    /// Stack-up plane of each routing slot.
+    slots: Vec<usize>,
+    /// Extra cost of a horizontal / vertical step per slot (preferred directions).
+    lean: Vec<(u32, u32)>,
+    /// Cells per history tile side, tiles per row.
+    tile: usize,
+    tile_cols: usize,
+    history: Vec<Vec<u16>>,
+    /// Cells too near a via of the net being routed for another drill (`== serial`).
+    own_drill: Vec<u32>,
+    serial: u32,
+    in_smd_pad: Vec<bool>,
+    via_cost: u32,
+    via_in_pad: u32,
+    turn: [u32; 5],
+    /// Squared least distance in cells between two vias of one route.
+    via_apart: f64,
+}
+
+impl World {
+    fn tile_of(&self, c: usize, r: usize) -> usize {
+        (r / self.tile) * self.tile_cols + c / self.tile
+    }
+}
+
+struct PourGoal<'f> {
+    plane: usize,
+    fill: &'f ZoneFill,
+    /// By island number: a route may land there.
+    wanted: Vec<bool>,
+}
+
+impl PourGoal<'_> {
+    fn island_at(&self, p: Point) -> Option<u32> {
+        let f = self.fill;
+        let c = (p.x - f.origin.x).div_euclid(f.pitch);
+        let r = (p.y - f.origin.y).div_euclid(f.pitch);
+        if c < 0 || r < 0 || c >= f.cols as Nm || r >= f.rows as Nm {
+            return None;
+        }
+        let k = f.cells[r as usize * f.cols + c as usize];
+        self.wanted
+            .get(k as usize)
+            .is_some_and(|w| *w)
+            .then_some(k)
+    }
+}
+
+struct Query<'q> {
+    id: u16,
+    maps: &'q Maps,
+    spans: &'q [SpanRule],
+    from: &'q [PortRef],
+    to: &'q [PortRef],
+    pours: &'q [PourGoal<'q>],
+    mode: Mode,
+    limit: u64,
+}
+
+struct Found {
+    states: Vec<u32>,
+    /// Span of each layer change along `states`.
+    vias: Vec<usize>,
+    /// The route ends with this via on a pour: (span, index into `pours`, island).
+    landing: Option<(usize, usize, u32)>,
+}
+
+enum End {
+    Found(Found),
+    NoPath,
+    Budget,
+}
+
+/// The cheapest via of the net at cell `i` that joins planes `a` and `b`: (span, cost).
+fn via_at(w: &World, q: &Query, i: usize, a: usize, b: usize) -> Option<(usize, u32)> {
+    let (lo, hi) = (a.min(b), a.max(b));
+    let mut best: Option<(usize, u32)> = None;
+    for (k, s) in q.spans.iter().enumerate() {
+        if s.lo > lo || s.hi < hi || !open_for(q.maps.via[k][i], q.id) {
+            continue;
+        }
+        let others = u32::from(q.maps.routes_via[k][i]);
+        if others > 0 && q.mode.hard {
+            continue;
+        }
+        // A blind or buried via is an extra drill step in fabrication: a little dearer.
+        let mut cost = w.via_cost + if k > 0 { w.via_cost / 4 } else { 0 };
+        cost = cost.saturating_add(others.saturating_mul(q.mode.pressure).saturating_mul(6));
+        if w.in_smd_pad[i] {
+            cost = cost.saturating_add(w.via_in_pad);
+        }
+        if best.is_none_or(|(_, c)| cost < c) {
+            best = Some((k, cost));
+        }
+    }
+    best
+}
+
+/// A* from any of `from` to any of `to` or onto a pour. Returns the end and the steps taken.
+fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
+    let n = w.n;
+    let (cols, rows) = (w.field.cols, w.field.rows);
+    let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
+    s.epoch += 1;
+    let epoch = s.epoch;
+    let (mut c0, mut c1, mut r0, mut r1) = (usize::MAX, 0, usize::MAX, 0);
+    for p in q.to {
+        let st = p.state as usize;
+        if s.goal[st] != epoch || p.cost < s.goal_cost[st] {
+            s.goal[st] = epoch;
+            s.goal_cost[st] = p.cost;
+        }
+        let (c, r) = (st % n % cols, st % n / cols);
+        c0 = c0.min(c);
+        c1 = c1.max(c);
+        r0 = r0.min(r);
+        r1 = r1.max(r);
+    }
+    let guided = q.pours.is_empty() && !q.to.is_empty();
+    let h = |i: usize| -> u32 {
+        if !guided {
+            return 0;
+        }
+        let (c, r) = (i % cols, i / cols);
+        let dx = c0.saturating_sub(c).max(c.saturating_sub(c1)) as u32;
+        let dy = r0.saturating_sub(r).max(r.saturating_sub(r1)) as u32;
+        let (mn, mx) = (dx.min(dy), dx.max(dy));
+        mn * DIAGONAL + (mx - mn) * STEP
+    };
+    for p in q.from {
+        let st = p.state as usize;
+        if s.seen[st] != epoch || p.cost < s.g[st] {
+            s.seen[st] = epoch;
+            s.g[st] = p.cost;
+            s.parent[st] = NONE;
+            s.last_via[st] = NONE;
+            s.dir[st] = DIR_NONE;
+            let f = p.cost.saturating_add(h(st % n));
+            heap.push(Reverse((f, NONE - p.cost, p.state)));
+        }
+    }
+    // Best end so far: total cost, state, landing.
+    let mut best: Option<(u32, u32, Option<(usize, usize, u32)>)> = None;
+    let mut steps = 0u64;
+    let has_vias = !q.spans.is_empty() && (w.slots.len() > 1 || !q.pours.is_empty());
+    while let Some(Reverse((f, _, state))) = heap.pop() {
+        if best.is_some_and(|b| b.0 <= f) {
+            break;
+        }
+        let st = state as usize;
+        if s.done[st] == epoch {
+            continue;
+        }
+        s.done[st] = epoch;
+        steps += 1;
+        if steps > q.limit {
+            return (End::Budget, steps);
+        }
+        let (slot, i) = (st / n, st % n);
+        let (c, r) = (i % cols, i / cols);
+        let g = s.g[st];
+        if s.goal[st] == epoch {
+            let total = g.saturating_add(s.goal_cost[st]);
+            if best.is_none_or(|b| total < b.0) {
+                best = Some((total, state, None));
+            }
+        }
+        let came = s.dir[st];
+        let (fixed, routes) = (&q.maps.track[slot], &q.maps.routes[slot]);
+        let history = &w.history[slot];
+        for (d, (dc, dr)) in DIRS.iter().enumerate() {
+            let turn = if came < 8 {
+                let k = (d as i32 - i32::from(came)).unsigned_abs() as usize;
+                k.min(8 - k)
+            } else {
+                0
+            };
+            if turn == 4 {
+                continue;
+            }
+            let (nc, nr) = (c as i64 + dc, r as i64 + dr);
+            if nc < 0 || nr < 0 || nc >= cols as i64 || nr >= rows as i64 {
+                continue;
+            }
+            let (nc, nr) = (nc as usize, nr as usize);
+            let ni = nr * cols + nc;
+            if !open_for(fixed[ni], q.id) {
+                continue;
+            }
+            let ns = slot * n + ni;
+            if s.done[ns] == epoch {
+                continue;
+            }
+            let mut others = routes[ni];
+            let lean = w.lean[slot];
+            let mut cost = if d % 2 == 1 {
+                let (x, y) = (r * cols + nc, nr * cols + c);
+                if !open_for(fixed[x], q.id) || !open_for(fixed[y], q.id) {
+                    continue;
+                }
+                others = others.max(routes[x]).max(routes[y]);
+                DIAGONAL + (lean.0 + lean.1) / 2
+            } else if d % 4 == 0 {
+                STEP + lean.0
+            } else {
+                STEP + lean.1
+            };
+            if others > 0 {
+                if q.mode.hard {
+                    continue;
+                }
+                cost = cost.saturating_add(u32::from(others).saturating_mul(q.mode.pressure));
+            }
+            if q.mode.history {
+                cost += u32::from(history[w.tile_of(nc, nr)]);
+            }
+            let ng = g.saturating_add(cost + w.turn[turn]);
+            if s.seen[ns] != epoch || ng < s.g[ns] {
+                s.seen[ns] = epoch;
+                s.g[ns] = ng;
+                s.parent[ns] = state;
+                s.last_via[ns] = s.last_via[st];
+                s.dir[ns] = d as u8;
+                heap.push(Reverse((ng.saturating_add(h(ni)), NONE - ng, ns as u32)));
+            }
+        }
+        // Layer change, or a via onto a pour.
+        if !has_vias || came == DIR_VIA || w.own_drill[i] == w.serial {
+            continue;
+        }
+        let lv = s.last_via[st];
+        if lv != NONE {
+            let (vc, vr) = (lv as usize % cols, lv as usize / cols);
+            let (dx, dy) = (vc as f64 - c as f64, vr as f64 - r as f64);
+            if dx * dx + dy * dy < w.via_apart {
+                continue;
+            }
+        }
+        let plane = w.slots[slot];
+        for (other, &to) in w.slots.iter().enumerate() {
+            let ns = other * n + i;
+            if other == slot || s.done[ns] == epoch {
+                continue;
+            }
+            let Some((_, cost)) = via_at(w, q, i, plane, to) else {
+                continue;
+            };
+            let ng = g.saturating_add(cost);
+            if s.seen[ns] != epoch || ng < s.g[ns] {
+                s.seen[ns] = epoch;
+                s.g[ns] = ng;
+                s.parent[ns] = state;
+                s.last_via[ns] = i as u32;
+                s.dir[ns] = DIR_VIA;
+                heap.push(Reverse((ng.saturating_add(h(i)), NONE - ng, ns as u32)));
+            }
+        }
+        for (k, pour) in q.pours.iter().enumerate() {
+            let Some(island) = pour.island_at(w.field.center(i)) else {
+                continue;
+            };
+            if let Some((span, cost)) = via_at(w, q, i, plane, pour.plane) {
+                let total = g.saturating_add(cost);
+                if best.is_none_or(|b| total < b.0) {
+                    best = Some((total, state, Some((span, k, island))));
+                }
+            }
+        }
+    }
+    let Some((_, end, landing)) = best else {
+        return (End::NoPath, steps);
+    };
+    let mut states = vec![end];
+    let mut cur = end;
+    while s.parent[cur as usize] != NONE {
+        cur = s.parent[cur as usize];
+        states.push(cur);
+    }
+    states.reverse();
+    let vias = states
+        .windows(2)
+        .filter(|p| p[0] as usize / n != p[1] as usize / n)
+        .filter_map(|p| {
+            let (a, b) = (p[0] as usize, p[1] as usize);
+            via_at(w, q, a % n, w.slots[a / n], w.slots[b / n]).map(|v| v.0)
+        })
+        .collect();
+    let found = Found {
+        states,
+        vias,
+        landing,
+    };
+    (End::Found(found), steps)
+}
+
+/// A connection the run left open.
+pub(super) struct Open {
+    pub net: String,
+    pub failure: RouteFailure,
+}
+
+pub(super) struct Outcome {
+    pub placed: Vec<Placed>,
+    pub open: Vec<Open>,
+    pub passes: Vec<PassSummary>,
+    pub ripups: usize,
+    pub stagnated: bool,
+    pub pitch: Nm,
+    /// Connections attempted.
+    pub connections: usize,
+    /// The work limit ended the negotiation early.
+    pub exhausted: bool,
+}
+
+struct Router<'a> {
+    env: &'a Env<'a>,
+    fixed: &'a [Placed],
+    world: World,
+    slot_of: Vec<Option<usize>>,
+    profiles: Vec<Profile>,
+    maps: Vec<Maps>,
+    fills: Vec<(usize, ZoneFill)>,
+    pieces: Vec<Piece>,
+    ports: Vec<Option<Vec<Port>>>,
+    jobs: Vec<Job>,
+    scratch: Scratch,
+    work: u64,
+    budget: u64,
+    ripups: usize,
+}
+
+/// The finest pitch whose grid stays searchable: 0.05 mm on small boards, 0.1 mm on most.
+fn auto_pitch(bb: &Rect, slots: usize) -> Nm {
+    let states = |p: Nm| (bb.width() / p + 1) * (bb.height() / p + 1) * slots.max(1) as Nm;
+    if states(50_000) <= FINE_STATES {
+        50_000
+    } else if states(100_000) <= COARSE_STATES {
+        100_000
+    } else if states(200_000) <= COARSE_STATES {
+        200_000
+    } else {
+        250_000
+    }
+}
+const FINE_STATES: Nm = 1_500_000;
+const COARSE_STATES: Nm = 16_000_000;
+
+/// Grid offset (0..pitch) that puts the most pad centres on grid lines of one axis.
+fn best_phase(coords: impl Iterator<Item = Nm>, start: Nm, pitch: Nm) -> Nm {
+    let mut count: BTreeMap<Nm, usize> = BTreeMap::new();
+    for x in coords {
+        *count.entry((x - start).rem_euclid(pitch)).or_insert(0) += 1;
+    }
+    count
+        .into_iter()
+        .max_by_key(|&(phase, k)| (k, Reverse(phase)))
+        .map_or(0, |x| x.0)
+}
+
+/// Route `nets` (each with at least one open connection) around the fixed copper and `fixed`.
+pub(super) fn run(env: &Env, nets: &[String], fixed: &[Placed]) -> Outcome {
+    let mut r = Router::new(env, nets, fixed);
+    let (passes, stagnated) = r.negotiate();
+    r.settle();
+    r.recover();
+    r.clean_up();
+    r.finish(passes, stagnated)
+}
+
+fn find(uf: &mut [usize], mut x: usize) -> usize {
+    while uf[x] != x {
+        uf[x] = uf[uf[x]];
+        x = uf[x];
+    }
+    x
+}
+
+fn octile(a: Point, b: Point) -> f64 {
+    let (dx, dy) = ((a.x - b.x).abs() as f64, (a.y - b.y).abs() as f64);
+    dx.max(dy) + 0.4 * dx.min(dy)
+}
+
+impl<'a> Router<'a> {
+    fn new(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) -> Router<'a> {
+        let nl = env.layers.len();
+        let slots: Vec<usize> = env.routable.to_vec();
+        let mut slot_of = vec![None; nl];
+        for (k, &l) in slots.iter().enumerate() {
+            slot_of[l] = Some(k);
+        }
+        let bb = Rect::from_points(&env.geo.outline).unwrap_or(Rect {
+            min: Point::default(),
+            max: Point::default(),
+        });
+        let pitch = env
+            .opts
+            .grid
+            .unwrap_or_else(|| auto_pitch(&bb, slots.len()));
+        let pads = || {
+            env.geo
+                .copper
+                .iter()
+                .filter(|i| i.kind == ItemKind::Pad)
+                .map(|i| core_center(&i.shape.core))
+        };
+        let origin = Point::new(
+            bb.min.x + best_phase(pads().map(|p| p.x), bb.min.x, pitch),
+            bb.min.y + best_phase(pads().map(|p| p.y), bb.min.y, pitch),
+        );
+        let field = Field {
+            origin,
+            pitch,
+            cols: ((bb.max.x - origin.x).max(0) / pitch) as usize + 1,
+            rows: ((bb.max.y - origin.y).max(0) / pitch) as usize + 1,
+        };
+        let n = field.cols * field.rows;
+
+        // Nets with the same needs share a profile.
+        let mut profiles: Vec<Profile> = vec![];
+        let mut profile_of: Vec<usize> = vec![];
+        for net in nets {
+            let s = &env.specs[net];
+            let through = SpanRule {
+                lo: 0,
+                hi: nl - 1,
+                drill: s.via_drill,
+                diameter: s.via_diameter,
+            };
+            let mut spans = vec![];
+            if nl > 1 {
+                spans.push(through);
+                spans.extend(env.base.spans.iter().copied());
+            }
+            let p = Profile {
+                group: env.rules.of(net),
+                widths: env.widths(net),
+                spans,
+            };
+            let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
+                profiles.push(p);
+                profiles.len() - 1
+            });
+            profile_of.push(k);
+        }
+        let maps: Vec<Maps> = profiles
+            .iter()
+            .map(|p| {
+                let (track, via) = fixed_maps(env, &field, &slots, p, fixed, ALL_PARTS);
+                Maps {
+                    routes: vec![vec![0; n]; track.len()],
+                    routes_via: vec![vec![0; n]; via.len()],
+                    track,
+                    via,
+                }
+            })
+            .collect();
+        let mut in_smd_pad = vec![false; n];
+        let smd = env.geo.copper.iter().zip(env.classes);
+        for (it, _) in smd.filter(|(_, k)| **k == ObjectClass::SmdPad) {
+            field.cells(&it.shape.core, it.shape.radius, |i| in_smd_pad[i] = true);
+        }
+
+        // Pours of the nets, in geometric order.
+        let mut fills: Vec<(usize, ZoneFill)> = env
+            .p
+            .pcb
+            .zones
+            .iter()
+            .filter(|(_, z)| nets.contains(&z.net))
+            .filter_map(|(id, z)| {
+                let plane = env.layers.iter().position(|l| *l == z.layer)?;
+                let fill = crate::copper::fill_zone_raw(env.p, id, &env.geo.copper)?;
+                Some((plane, fill))
+            })
+            .collect();
+        fills.sort_by_key(|(plane, f)| (*plane, f.origin, f.cols, f.rows));
+
+        let units = |nm: f64| (nm * f64::from(STEP) / pitch as f64).round() as u32;
+        let drill = profiles
+            .iter()
+            .flat_map(|p| p.spans.iter().map(|s| s.drill))
+            .max()
+            .unwrap_or(0) as f64;
+        let tile = (TILE_NM / pitch).max(1) as usize;
+        let tile_cols = field.cols.div_ceil(tile);
+        let tiles = tile_cols * field.rows.div_ceil(tile);
+        let lean = slots
+            .iter()
+            .enumerate()
+            .map(|(k, &l)| {
+                // The cost of leaving the preferred direction: small on two layers, where every
+                // layer has to carry both, larger where there are layers to choose from.
+                let price = if slots.len() > 2 { STEP * 3 / 10 } else { 1 };
+                let asked = env.opts.directions.iter();
+                let asked = asked.rev().find(|d| d.layer == env.layers[l]);
+                match asked.map(|d| d.direction).unwrap_or(match (slots.len(), k % 2) {
+                    (1, _) => Direction::Any,
+                    (_, 0) => Direction::Horizontal,
+                    _ => Direction::Vertical,
+                }) {
+                    Direction::Any => (0, 0),
+                    Direction::Horizontal => (0, price),
+                    Direction::Vertical => (price, 0),
+                }
+            })
+            .collect();
+        let world = World {
+            field,
+            n,
+            lean,
+            tile,
+            tile_cols,
+            history: vec![vec![0; tiles]; slots.len()],
+            own_drill: vec![0; n],
+            serial: 0,
+            in_smd_pad,
+            // `via_cost` is given in tenths of a 0.25 mm step.
+            via_cost: units(env.opts.via_cost as f64 * 25_000.0),
+            via_in_pad: units(VIA_IN_PAD_NM),
+            turn: [0, units(60_000.0), units(150_000.0), units(600_000.0), 0],
+            via_apart: ((env.hole_min + drill) / pitch as f64).powi(2),
+            slots,
+        };
+        let mut r = Router {
+            env,
+            fixed,
+            scratch: Scratch::new(world.slots.len() * n),
+            world,
+            slot_of,
+            profiles,
+            maps,
+            fills,
+            pieces: vec![],
+            ports: vec![],
+            jobs: vec![],
+            work: 0,
+            budget: env.opts.effort.saturating_mul(1_000_000),
+            ripups: 0,
+        };
+        for (net, profile) in nets.iter().zip(profile_of) {
+            r.add_job(net, profile);
+        }
+        r.jobs.sort_by(|a, b| {
+            let short = a.length.total_cmp(&b.length);
+            short.then_with(|| a.net.cmp(&b.net))
+        });
+        r
+    }
+
+    fn add_job(&mut self, net: &str, profile: usize) {
+        let env = self.env;
+        let Some(&id) = env.net_ids.get(net) else {
+            return;
+        };
+        // Pieces with the conductor each belongs to (a through pad is one on every layer).
+        let mut found: Vec<(usize, Shape, bool, String)> = vec![];
+        for it in env.geo.copper.iter().filter(|i| i.net == net) {
+            if let Some(l) = env.p.pcb.board.stackup.index_of(it.layer) {
+                let key = format!("{:?}/{}/{}", it.kind, it.object_id, it.sub);
+                found.push((l, it.shape.clone(), it.kind == ItemKind::Pad, key));
+            }
+        }
+        for (k, pl) in self.fixed.iter().enumerate().filter(|(_, p)| p.net == net) {
+            for (l, s) in &pl.shapes {
+                found.push((*l, s.clone(), false, format!("route/{k}")));
+            }
+        }
+        let boxed = |s: &Shape| {
+            let b = s.bbox();
+            (b.min, b.max)
+        };
+        found.sort_by_key(|(l, s, pad, _)| (*l, boxed(s), *pad));
+        let first = self.pieces.len();
+        let m = found.len();
+        // Joined pieces and islands.
+        let mut islands: Vec<(usize, u32)> = vec![];
+        for (fi, (_, f)) in self.fills.iter().enumerate() {
+            if f.net == net {
+                islands.extend((1..=f.islands).map(|k| (fi, k)));
+            }
+        }
+        let mut uf: Vec<usize> = (0..m + islands.len()).collect();
+        let mut conductor: BTreeMap<&str, usize> = BTreeMap::new();
+        for (i, f) in found.iter().enumerate() {
+            let j = *conductor.entry(f.3.as_str()).or_insert(i);
+            let (a, b) = (find(&mut uf, i), find(&mut uf, j));
+            uf[a] = b;
+        }
+        let boxes: Vec<Rect> = found.iter().map(|f| f.1.bbox().inflate(1)).collect();
+        for i in 0..m {
+            for j in i + 1..m {
+                let near = found[i].0 == found[j].0 && boxes[i].intersects(&boxes[j]);
+                if near && distance(&found[i].1, &found[j].1) <= 0.0 {
+                    let (a, b) = (find(&mut uf, i), find(&mut uf, j));
+                    uf[a] = b;
+                }
+            }
+        }
+        for (fi, (plane, f)) in self.fills.iter().enumerate() {
+            if f.net != net {
+                continue;
+            }
+            for (i, piece) in found.iter().enumerate().filter(|(_, x)| x.0 == *plane) {
+                for k in f.islands_touching(&piece.1) {
+                    if let Some(j) = islands.iter().position(|x| *x == (fi, k)) {
+                        let (a, b) = (find(&mut uf, i), find(&mut uf, m + j));
+                        uf[a] = b;
+                    }
+                }
+            }
+        }
+        let mut by_root: BTreeMap<usize, Group> = BTreeMap::new();
+        for i in 0..m + islands.len() {
+            let root = find(&mut uf, i);
+            let g = by_root.entry(root).or_insert_with(|| Group {
+                pieces: vec![],
+                pads: vec![],
+                islands: vec![],
+            });
+            if i < m {
+                g.pieces.push(first + i);
+                if found[i].2 {
+                    g.pads.push(core_center(&found[i].1.core));
+                }
+            } else {
+                g.islands.push(islands[i - m]);
+            }
+        }
+        let mut groups: Vec<Group> = by_root.into_values().collect();
+        groups.iter_mut().for_each(|g| g.pads.sort());
+        groups.sort_by(|a, b| {
+            let first = |g: &Group| g.pieces.first().copied();
+            (&a.pads, first(a), &a.islands).cmp(&(&b.pads, first(b), &b.islands))
+        });
+        drop(conductor);
+        for (plane, shape, pad, _) in found {
+            self.pieces.push(Piece { plane, shape, pad });
+            self.ports.push(None);
+        }
+
+        // Spanning tree over the groups with pads (Prim), shortest edges first.
+        let nodes: Vec<usize> = (0..groups.len())
+            .filter(|&g| !groups[g].pads.is_empty())
+            .collect();
+        let mut edges: Vec<(usize, usize, Point, Point)> = vec![];
+        let closest = |a: usize, b: usize| -> (f64, Point, Point) {
+            let mut best = (f64::INFINITY, Point::default(), Point::default());
+            for pa in &groups[a].pads {
+                for pb in &groups[b].pads {
+                    let d = pa.dist(*pb);
+                    if d < best.0 {
+                        best = (d, *pa, *pb);
+                    }
+                }
+            }
+            best
+        };
+        if let Some((&root, rest)) = nodes.split_first() {
+            let mut near: Vec<(usize, usize, (f64, Point, Point))> =
+                rest.iter().map(|&g| (g, root, closest(root, g))).collect();
+            while !near.is_empty() {
+                let k = (0..near.len())
+                    .min_by(|&x, &y| near[x].2 .0.total_cmp(&near[y].2 .0))
+                    .unwrap_or(0);
+                let (g, from, (_, a, b)) = near.remove(k);
+                edges.push((from, g, a, b));
+                for x in near.iter_mut() {
+                    let d = closest(g, x.0);
+                    if d.0 < x.2 .0 {
+                        *x = (x.0, g, d);
+                    }
+                }
+            }
+        }
+        if edges.is_empty() {
+            return;
+        }
+        edges.sort_by(|x, y| x.2.dist(x.3).total_cmp(&y.2.dist(y.3)));
+        self.jobs.push(Job {
+            net: net.to_string(),
+            id: u16::try_from(id).unwrap_or(CLOSED - 1),
+            profile,
+            groups,
+            length: edges.iter().map(|e| e.2.dist(e.3)).sum(),
+            dead: vec![false; edges.len()],
+            starved: vec![false; edges.len()],
+            edges,
+            priority: env.priority.get(net).copied().unwrap_or(0),
+            route: Route::default(),
+        });
+    }
+
+    /// Whether a track of `net` along `a`-`b` keeps every rule against the fixed copper.
+    fn clear(&self, plane: usize, a: Point, b: Point, width: Nm, net: &str) -> bool {
+        if a == b {
+            return true;
+        }
+        let shape = Shape {
+            core: Core::Segment(a, b),
+            radius: width as f64 / 2.0,
+        };
+        violation(self.env, &[(plane, shape)], &[], 0, net, self.fixed).is_none()
+    }
+
+    /// Where a route of job `j` may meet piece `piece`: the open grid points on it and, for a
+    /// pad with hardly any, stubs that leave its centre straight along an axis.
+    fn find_ports(&self, j: usize, piece: usize, track: &[Vec<u16>]) -> Vec<Port> {
+        let job = &self.jobs[j];
+        let q = &self.pieces[piece];
+        let Some(slot) = self.slot_of[q.plane] else {
+            return vec![];
+        };
+        let (w, field) = (&self.world, &self.world.field);
+        let base = slot * w.n;
+        let map = &track[slot];
+        let center = core_center(&q.shape.core);
+        let units = f64::from(STEP) / field.pitch as f64;
+        let mut out = vec![];
+        field.cells(&q.shape.core, q.shape.radius, |i| {
+            if open_for(map[i], job.id) {
+                // A little dearer than walking on, so tracks end at the middle of the pad.
+                let cost = if q.pad {
+                    (octile(center, field.center(i)) * units * 1.2) as u32
+                } else {
+                    0
+                };
+                out.push(Port {
+                    state: (base + i) as u32,
+                    cost,
+                    stub: vec![],
+                });
+            }
+        });
+        if !q.pad || out.len() >= 3 {
+            return out;
+        }
+        let bb = q.shape.bbox();
+        let width = self.profiles[job.profile].widths[q.plane];
+        for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let size = if ux != 0 { bb.width() } else { bb.height() };
+            let (mut t, mut found, mut last) = (0, 0, None);
+            while t <= size / 2 + 1_500_000 && found < 2 {
+                let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
+                t += field.pitch;
+                let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], job.id)) else {
+                    continue;
+                };
+                last = Some(i);
+                let g = field.center(i);
+                let d = g.minus(center);
+                let along = d.x * ux + d.y * uy;
+                let aside = if ux != 0 { d.y.abs() } else { d.x.abs() };
+                if along <= aside {
+                    continue;
+                }
+                let bend = Point::new(
+                    center.x + ux * (along - aside),
+                    center.y + uy * (along - aside),
+                );
+                if !self.clear(q.plane, center, bend, width, &job.net) {
+                    break;
+                }
+                if self.clear(q.plane, bend, g, width, &job.net) {
+                    out.push(Port {
+                        state: (base + i) as u32,
+                        cost: ((along as f64 + 0.4 * aside as f64) * units) as u32,
+                        stub: vec![center, bend],
+                    });
+                    found += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// The ports of every group joined with `root`, and the points of the legs among them.
+    fn cluster(&mut self, j: usize, uf: &mut [usize], root: usize, legs: &[Leg]) -> Vec<PortRef> {
+        let mut out = vec![];
+        let members: Vec<usize> = (0..uf.len()).filter(|&g| find(uf, g) == root).collect();
+        for g in members {
+            for k in 0..self.jobs[j].groups[g].pieces.len() {
+                let piece = self.jobs[j].groups[g].pieces[k];
+                if self.ports[piece].is_none() {
+                    let map = &self.maps[self.jobs[j].profile].track;
+                    let found = self.find_ports(j, piece, map);
+                    self.ports[piece] = Some(found);
+                }
+                let ports = self.ports[piece].iter().flatten().enumerate();
+                out.extend(ports.map(|(index, p)| PortRef {
+                    state: p.state,
+                    cost: p.cost,
+                    piece: piece as u32,
+                    index: index as u32,
+                }));
+            }
+        }
+        for leg in legs {
+            if find(uf, leg.group) == root {
+                out.extend(leg.states.iter().map(|&state| PortRef {
+                    state,
+                    cost: 0,
+                    piece: NONE,
+                    index: 0,
+                }));
+            }
+        }
+        out
+    }
+
+    /// Route every open connection of job `j` (whose copper is not in the maps).
+    fn build(&mut self, j: usize, mode: Mode) -> Route {
+        self.world.serial += 1;
+        let groups = self.jobs[j].groups.len();
+        let mut uf: Vec<usize> = (0..groups).collect();
+        let mut legs: Vec<Leg> = vec![];
+        let mut open = vec![];
+        let island_group: BTreeMap<(usize, u32), usize> = self.jobs[j]
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(g, x)| x.islands.iter().map(move |i| (*i, g)))
+            .collect();
+        for e in 0..self.jobs[j].edges.len() {
+            let (a, b, _, _) = self.jobs[j].edges[e];
+            let mut joined = find(&mut uf, a) == find(&mut uf, b);
+            if self.jobs[j].dead[e] && !joined {
+                open.push(e);
+                continue;
+            }
+            self.jobs[j].starved[e] = false;
+            // To the other pad group, or in two steps through a pour both can reach.
+            for _ in 0..3 {
+                if joined {
+                    break;
+                }
+                let (ra, rb) = (find(&mut uf, a), find(&mut uf, b));
+                let on_pour: BTreeSet<usize> =
+                    island_group.values().map(|&g| find(&mut uf, g)).collect();
+                let (from, to, pour) = if on_pour.is_empty() {
+                    (ra, rb, false)
+                } else if !on_pour.contains(&ra) {
+                    (ra, rb, true)
+                } else if !on_pour.contains(&rb) {
+                    (rb, ra, true)
+                } else {
+                    (ra, rb, false)
+                };
+                match self.connect(j, &mut uf, (from, to, pour), &legs, &island_group, mode) {
+                    Ok((leg, reached)) => {
+                        let (x, y) = (find(&mut uf, from), find(&mut uf, reached));
+                        uf[x] = y;
+                        legs.push(leg);
+                    }
+                    Err(End::Budget) => {
+                        self.jobs[j].starved[e] = true;
+                        break;
+                    }
+                    Err(_) => {
+                        // Vias of this net can also be what is in the way (hole spacing).
+                        let own_vias = legs.iter().any(|l| !l.vias.is_empty());
+                        if !mode.hard && !own_vias {
+                            self.jobs[j].dead[e] = true;
+                        }
+                        break;
+                    }
+                }
+                joined = find(&mut uf, a) == find(&mut uf, b);
+            }
+            if !joined {
+                open.push(e);
+            }
+        }
+        self.route_of(j, legs, open)
+    }
+
+    /// One leg from cluster `from` to cluster `to` (or onto a pour). Returns the group reached.
+    fn connect(
+        &mut self,
+        j: usize,
+        uf: &mut [usize],
+        (from, to, pour): (usize, usize, bool),
+        legs: &[Leg],
+        island_group: &BTreeMap<(usize, u32), usize>,
+        mode: Mode,
+    ) -> Result<(Leg, usize), End> {
+        let mut src = self.cluster(j, uf, from, legs);
+        let mut dst = self.cluster(j, uf, to, legs);
+        // Start from the smaller side: a pad that is closed in is found out after a few steps.
+        let swapped = !pour && src.len() > dst.len();
+        if swapped {
+            std::mem::swap(&mut src, &mut dst);
+        }
+        let mut goals: Vec<(usize, PourGoal)> = vec![];
+        if pour {
+            for (fi, (plane, fill)) in self.fills.iter().enumerate() {
+                let mut wanted = vec![false; fill.islands as usize + 1];
+                for (&(_, k), &g) in island_group.iter().filter(|(x, _)| x.0 == fi) {
+                    wanted[k as usize] = find(uf, g) != from;
+                }
+                if wanted.contains(&true) {
+                    let goal = PourGoal {
+                        plane: *plane,
+                        fill,
+                        wanted,
+                    };
+                    goals.push((fi, goal));
+                }
+            }
+        }
+        let (of_fill, pours): (Vec<usize>, Vec<PourGoal>) = goals.into_iter().unzip();
+        let job = &self.jobs[j];
+        let profile = &self.profiles[job.profile];
+        let query = Query {
+            id: job.id,
+            maps: &self.maps[job.profile],
+            spans: &profile.spans,
+            from: &src,
+            to: &dst,
+            pours: &pours,
+            mode,
+            limit: (self.world.slots.len() * self.world.n) as u64,
+        };
+        let (end, steps) = search(&self.world, &query, &mut self.scratch);
+        self.work += steps;
+        let found = match end {
+            End::Found(f) => f,
+            other => return Err(other),
+        };
+        let leg = self.leg(j, from, &found, &src, &dst);
+        for (at, k) in &leg.vias {
+            let radius = self.env.hole_min - 1.0
+                + (profile.spans[*k].drill as f64
+                    + profile.spans.iter().map(|s| s.drill).max().unwrap_or(0) as f64)
+                    / 2.0;
+            let (serial, own) = (self.world.serial, &mut self.world.own_drill);
+            let field = self.world.field;
+            field.cells(&Core::Segment(*at, *at), radius, |i| own[i] = serial);
+        }
+        let reached = match found.landing {
+            Some((_, k, island)) => island_group[&(of_fill[k], island)],
+            None => to,
+        };
+        Ok((leg, reached))
+    }
+
+    /// Geometry of a found path, with the stubs at its ends.
+    fn leg(&self, j: usize, group: usize, f: &Found, src: &[PortRef], dst: &[PortRef]) -> Leg {
+        let w = &self.world;
+        let n = w.n;
+        let profile = &self.profiles[self.jobs[j].profile];
+        let stub = |ports: &[PortRef], state: u32| -> Vec<Point> {
+            ports
+                .iter()
+                .filter(|p| p.state == state)
+                .min_by_key(|p| p.cost)
+                .filter(|p| p.piece != NONE)
+                .and_then(|p| self.ports[p.piece as usize].as_ref()?.get(p.index as usize))
+                .map_or_else(Vec::new, |p| p.stub.clone())
+        };
+        let mut leg = Leg {
+            group,
+            ..Default::default()
+        };
+        let first = f.states[0];
+        let last = f.states[f.states.len() - 1];
+        let mut run: Vec<Point> = stub(src, first);
+        let mut slot = first as usize / n;
+        let mut spans = f.vias.iter();
+        let reuse = |leg: &mut Leg, i: usize, span: usize| {
+            let s = profile.spans[span];
+            for (k, &plane) in w.slots.iter().enumerate() {
+                if (s.lo..=s.hi).contains(&plane) {
+                    leg.states.push((k * n + i) as u32);
+                }
+            }
+        };
+        for &st in &f.states {
+            let (k, i) = (st as usize / n, st as usize % n);
+            let at = w.field.center(i);
+            if k != slot {
+                push_run(&mut leg.segs, w.slots[slot], &run);
+                run.clear();
+                slot = k;
+                if let Some(&span) = spans.next() {
+                    leg.vias.push((at, span));
+                    reuse(&mut leg, i, span);
+                }
+            }
+            run.push(at);
+            leg.states.push(st);
+        }
+        match f.landing {
+            Some((span, _, _)) => {
+                let i = last as usize % n;
+                leg.vias.push((w.field.center(i), span));
+                reuse(&mut leg, i, span);
+            }
+            None => run.extend(stub(dst, last).into_iter().rev()),
+        }
+        push_run(&mut leg.segs, w.slots[slot], &run);
+        leg.states.sort_unstable();
+        leg.states.dedup();
+        leg
+    }
+
+    fn route_of(&self, j: usize, legs: Vec<Leg>, open: Vec<usize>) -> Route {
+        let profile = &self.profiles[self.jobs[j].profile];
+        let mut prims = vec![];
+        let mut cost = 0.0;
+        let boxed = |a: Point, b: Point, half: f64| Rect {
+            min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+            max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+        }
+        .inflate(half.ceil() as Nm);
+        for leg in &legs {
+            for &(l, a, b) in &leg.segs {
+                let half = profile.widths[l] as f64 / 2.0;
+                cost += a.dist(b) * f64::from(STEP) / self.world.field.pitch as f64;
+                prims.push(Prim {
+                    via: false,
+                    lo: l,
+                    hi: l,
+                    a,
+                    b,
+                    half,
+                    drill: 0.0,
+                    bb: boxed(a, b, half),
+                });
+            }
+            for &(at, k) in &leg.vias {
+                let s = profile.spans[k];
+                let half = s.diameter as f64 / 2.0;
+                cost += f64::from(self.world.via_cost);
+                prims.push(Prim {
+                    via: true,
+                    lo: s.lo,
+                    hi: s.hi,
+                    a: at,
+                    b: at,
+                    half,
+                    drill: s.drill as f64 / 2.0,
+                    bb: boxed(at, at, half),
+                });
+            }
+        }
+        Route {
+            bb: prims.iter().map(|p| p.bb).reduce(|a, b| a.union(&b)),
+            legs,
+            prims,
+            open,
+            cost,
+        }
+    }
+
+    /// Add (or take away) the space job `j`'s copper closes, in the maps of every profile.
+    fn stamp(&mut self, j: usize, add: bool) {
+        let c = &self.env.p.constraints;
+        let nl = self.env.layers.len();
+        let field = self.world.field;
+        let group = self.profiles[self.jobs[j].profile].group;
+        let change = |cell: &mut u16| {
+            *cell = if add {
+                cell.saturating_add(1)
+            } else {
+                cell.saturating_sub(1)
+            }
+        };
+        for (profile, maps) in self.profiles.iter().zip(self.maps.iter_mut()) {
+            for p in &self.jobs[j].route.prims {
+                let core = Core::Segment(p.a, p.b);
+                let class = if p.via {
+                    ObjectClass::Via
+                } else {
+                    ObjectClass::Track
+                };
+                for (k, &l) in self.world.slots.iter().enumerate() {
+                    if !(p.lo..=p.hi).contains(&l) {
+                        continue;
+                    }
+                    let inner = l != 0 && l + 1 != nl;
+                    let mine = (profile.group, ObjectClass::Track);
+                    let gap = self.env.rules.gap(c, inner, mine, (group, class));
+                    let r = on_grid(gap + profile.widths[l] as f64 / 2.0, field.pitch);
+                    let cells = &mut maps.routes[k];
+                    field.cells(&core, p.half + r - 1.0, |i| change(&mut cells[i]));
+                }
+                for (k, s) in profile.spans.iter().enumerate() {
+                    let (lo, hi) = (s.lo.max(p.lo), s.hi.min(p.hi));
+                    let mut r: f64 = 0.0;
+                    if lo <= hi {
+                        let mine = (profile.group, ObjectClass::Via);
+                        let gap = range_gap(self.env, (lo, hi), mine, (group, class));
+                        r = p.half + gap + s.diameter as f64 / 2.0;
+                    }
+                    if p.via {
+                        r = r.max(self.env.hole_min + p.drill + s.drill as f64 / 2.0);
+                    }
+                    if r > 0.0 {
+                        let cells = &mut maps.routes_via[k];
+                        field.cells(&core, r - 1.0, |i| change(&mut cells[i]));
+                    }
+                }
+            }
+        }
+    }
+
+    fn put(&mut self, j: usize, route: Route) {
+        self.jobs[j].route = route;
+        self.stamp(j, true);
+    }
+
+    fn take(&mut self, j: usize) -> Route {
+        self.stamp(j, false);
+        std::mem::take(&mut self.jobs[j].route)
+    }
+
+    /// The other jobs whose routes are too close to job `j`'s, by exact geometry.
+    fn clashes(&self, j: usize) -> Vec<usize> {
+        let mine = &self.jobs[j];
+        let Some(bb) = mine.route.bb else {
+            return vec![];
+        };
+        let reach = self.env.max_clear.max(self.env.hole_min).ceil() as Nm + 1;
+        let bb = bb.inflate(reach);
+        let ga = self.profiles[mine.profile].group;
+        let mut out = vec![];
+        for (k, other) in self.jobs.iter().enumerate() {
+            let near = other.route.bb.is_some_and(|b| b.intersects(&bb));
+            if k == j || !near {
+                continue;
+            }
+            let gb = self.profiles[other.profile].group;
+            let hit = mine.route.prims.iter().any(|p| {
+                let pb = p.bb.inflate(reach);
+                other.route.prims.iter().any(|q| {
+                    pb.intersects(&q.bb) && too_close(self.env, (ga, p), (gb, q))
+                })
+            });
+            if hit {
+                out.push(k);
+            }
+        }
+        out
+    }
+
+    fn open_edges(&self) -> usize {
+        self.jobs.iter().map(|j| j.route.open.len()).sum()
+    }
+
+    fn summary(&self, pass: usize, ripups: usize, conflicts: usize) -> PassSummary {
+        let edges: usize = self.jobs.iter().map(|j| j.edges.len()).sum();
+        let open = self.open_edges();
+        let prims = || self.jobs.iter().flat_map(|j| j.route.prims.iter());
+        let wire: f64 = prims().map(|p| p.a.dist(p.b)).sum();
+        PassSummary {
+            pass,
+            routed: edges - open,
+            unrouted: open,
+            ripups,
+            vias: prims().filter(|p| p.via).count(),
+            wire_length_mm: (wire / 1e3).round() / 1e3,
+            conflicts,
+        }
+    }
+
+    /// Passes until no two routes conflict, or the pass or work limit. Returns the passes and
+    /// whether they stopped because nothing changed any more.
+    fn negotiate(&mut self) -> (Vec<PassSummary>, bool) {
+        let mut passes = vec![];
+        let mut stagnation = Stagnation::new(self.env.opts.patience);
+        let mut pressure = PRESSURE_START;
+        for pass in 1..=self.env.opts.max_passes.max(1) {
+            let scaled = pressure * self.world.field.pitch as f64 / 100_000.0;
+            let mode = Mode {
+                pressure: scaled.round().max(1.0) as u32,
+                hard: false,
+                history: true,
+            };
+            let mut rerouted = 0;
+            for j in 0..self.jobs.len() {
+                if pass > 1 {
+                    if self.clashes(j).is_empty() {
+                        continue;
+                    }
+                    let old = self.take(j);
+                    self.remember(j, &old);
+                    rerouted += 1;
+                }
+                let route = self.build(j, mode);
+                self.put(j, route);
+                if self.work > self.budget {
+                    break;
+                }
+            }
+            self.ripups += rerouted;
+            let conflicts = (0..self.jobs.len())
+                .filter(|&j| !self.clashes(j).is_empty())
+                .count();
+            let s = self.summary(pass, rerouted, conflicts);
+            let record = PassRecord {
+                unrouted: conflicts,
+                wire_length_nm: (s.wire_length_mm * 1e6) as i64,
+                vias: s.vias,
+            };
+            passes.push(s);
+            if conflicts == 0 || self.work > self.budget {
+                break;
+            }
+            if !stagnation.record(record) {
+                return (passes, true);
+            }
+            pressure = (pressure * PRESSURE_GROWTH).min(PRESSURE_MAX);
+        }
+        (passes, false)
+    }
+
+    /// Raise the history cost of the places where `old`, a route of job `j` that is no longer in
+    /// the maps, ran into other routes.
+    fn remember(&mut self, j: usize, old: &Route) {
+        let maps = &self.maps[self.jobs[j].profile];
+        let (n, cols) = (self.world.n, self.world.field.cols);
+        let mut tiles: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for &st in old.legs.iter().flat_map(|l| &l.states) {
+            let (k, i) = (st as usize / n, st as usize % n);
+            if maps.routes[k][i] > 0 {
+                tiles.insert((k, self.world.tile_of(i % cols, i / cols)));
+            }
+        }
+        for (k, t) in tiles {
+            let h = &mut self.world.history[k][t];
+            *h = (*h + HISTORY_STEP).min(HISTORY_MAX);
+        }
+    }
+
+    /// Remove conflicts for good: take out the worst offenders until none is left, then route
+    /// them again with all other routes as obstacles. Also routes nets the work limit skipped.
+    fn settle(&mut self) {
+        let mut again: Vec<usize> = (0..self.jobs.len())
+            .filter(|&j| self.jobs[j].route.prims.is_empty())
+            .collect();
+        let mut against: Vec<Vec<usize>> = (0..self.jobs.len()).map(|j| self.clashes(j)).collect();
+        loop {
+            // Most conflicts first; then the less important, then the longer net.
+            let worst = (0..self.jobs.len())
+                .filter(|&j| !against[j].is_empty())
+                .max_by(|&a, &b| {
+                    let key = |j: usize| (against[j].len(), Reverse(self.jobs[j].priority), j);
+                    key(a).cmp(&key(b))
+                });
+            let Some(j) = worst else {
+                break;
+            };
+            self.take(j);
+            for k in std::mem::take(&mut against[j]) {
+                against[k].retain(|x| *x != j);
+            }
+            again.push(j);
+        }
+        again.sort_unstable();
+        again.dedup();
+        for j in again {
+            // Whatever is left of an unrouted job's empty route is not in the maps.
+            let route = self.build(j, HARD);
+            self.put(j, route);
+        }
+    }
+
+    /// Give open connections room: route the net through its neighbours, then route those again
+    /// around it; keep the change only when fewer connections are open.
+    fn recover(&mut self) {
+        let limit = self.budget.saturating_add(self.budget / 2);
+        for _ in 0..RECOVERY_ROUNDS {
+            let mut gained = false;
+            for j in 0..self.jobs.len() {
+                let job = &self.jobs[j];
+                if job.route.open.iter().all(|&e| job.dead[e]) {
+                    continue;
+                }
+                if self.work > limit {
+                    return;
+                }
+                let old = self.take(j);
+                let mut before = old.open.len();
+                let push = Mode {
+                    pressure: (60 * self.world.field.pitch / 100_000).max(1) as u32,
+                    hard: false,
+                    history: true,
+                };
+                let route = self.build(j, push);
+                self.put(j, route);
+                let victims = self.clashes(j);
+                let mut saved: Vec<(usize, Route)> = vec![];
+                let mut after = self.jobs[j].route.open.len();
+                let affordable = victims.len() <= MAX_VICTIMS;
+                if affordable {
+                    for &v in &victims {
+                        let r = self.take(v);
+                        before += r.open.len();
+                        saved.push((v, r));
+                    }
+                    for &v in &victims {
+                        let r = self.build(v, HARD);
+                        after += r.open.len();
+                        self.put(v, r);
+                    }
+                }
+                if affordable && after < before {
+                    self.ripups += victims.len();
+                    gained = true;
+                } else {
+                    for (v, r) in saved {
+                        self.take(v);
+                        self.put(v, r);
+                    }
+                    self.take(j);
+                    self.put(j, old);
+                }
+            }
+            if !gained {
+                break;
+            }
+        }
+    }
+
+    /// Route each net again alone, with all others fixed, to take out detours that the
+    /// negotiation made around routes that have since moved.
+    fn clean_up(&mut self) {
+        let limit = self.budget.saturating_mul(2);
+        for _ in 0..CLEANUP_ROUNDS {
+            let mut gained = false;
+            for j in 0..self.jobs.len() {
+                if self.work > limit {
+                    return;
+                }
+                let old = self.take(j);
+                let new = self.build(j, HARD);
+                let key = |r: &Route| (r.open.len(), r.cost.round() as i64);
+                let better = key(&new) < key(&old);
+                gained |= better;
+                self.put(j, if better { new } else { old });
+            }
+            if !gained {
+                break;
+            }
+        }
+    }
+
+    fn finish(mut self, passes: Vec<PassSummary>, stagnated: bool) -> Outcome {
+        let env = self.env;
+        self.world.serial += 1;
+        let nl = env.layers.len();
+        let mut placed: Vec<Placed> = self.fixed.to_vec();
+        let mut open: Vec<Open> = vec![];
+        for j in 0..self.jobs.len() {
+            let job = &self.jobs[j];
+            let profile = &self.profiles[job.profile];
+            let spec = &env.specs[&job.net];
+            for leg in &job.route.legs {
+                let through: Vec<Point> = leg
+                    .vias
+                    .iter()
+                    .filter(|v| v.1 == 0)
+                    .map(|v| v.0)
+                    .collect();
+                let blind: Vec<(Point, SpanRule)> = leg
+                    .vias
+                    .iter()
+                    .filter(|v| v.1 > 0)
+                    .map(|v| (v.0, profile.spans[v.1]))
+                    .collect();
+                let mut shapes =
+                    shapes_for(&leg.segs, &through, &profile.widths, spec.via_diameter, nl);
+                for (at, s) in &blind {
+                    shapes.extend((s.lo..=s.hi).map(|l| {
+                        let pad = Shape {
+                            core: Core::Segment(*at, *at),
+                            radius: s.diameter as f64 / 2.0,
+                        };
+                        (l, pad)
+                    }));
+                }
+                // The exact check: nothing that fails it is returned.
+                let why = violation(env, &shapes, &through, spec.via_drill, &job.net, &placed)
+                    .or_else(|| {
+                        blind.iter().find_map(|(at, s)| {
+                            violation(env, &[], &[*at], s.drill, &job.net, &placed)
+                        })
+                    });
+                if let Some(why) = why {
+                    let (a, b) = leg.segs.first().map_or_else(
+                        || (through.first().copied().unwrap_or_default(), Point::default()),
+                        |s| (s.1, s.2),
+                    );
+                    open.push(Open {
+                        net: job.net.clone(),
+                        failure: RouteFailure {
+                            from: a,
+                            to: b,
+                            reason: FailReason::NoPath,
+                            blocked_by: vec![],
+                            at: Some(a),
+                            layer: leg.segs.first().map(|s| env.layers[s.0]),
+                            detail: format!("CLEARANCE_CONFLICT: {why}"),
+                        },
+                    });
+                    continue;
+                }
+                placed.push(Placed {
+                    conn: usize::MAX,
+                    net: job.net.clone(),
+                    id: env.net_ids[&job.net],
+                    widths: profile.widths.clone(),
+                    via_drill: spec.via_drill,
+                    via_diameter: spec.via_diameter,
+                    segs: leg.segs.clone(),
+                    vias: through,
+                    blind,
+                    shapes,
+                    pair: false,
+                    moved: None,
+                });
+            }
+        }
+        let mut other_maps: BTreeMap<(usize, bool), Maps> = BTreeMap::new();
+        let mut scratch = std::mem::replace(&mut self.scratch, Scratch::new(0));
+        for j in 0..self.jobs.len() {
+            for e in self.jobs[j].route.open.clone() {
+                let failure = self.explain(j, e, &placed, &mut other_maps, &mut scratch);
+                open.push(Open {
+                    net: self.jobs[j].net.clone(),
+                    failure,
+                });
+            }
+        }
+        placed.drain(..self.fixed.len());
+        Outcome {
+            placed,
+            open,
+            passes,
+            ripups: self.ripups,
+            stagnated,
+            pitch: self.world.field.pitch,
+            connections: self.jobs.iter().map(|j| j.edges.len()).sum(),
+            exhausted: self.work > self.budget,
+        }
+    }
+
+    /// Why edge `e` of job `j` is open: which class of obstacle closes it, and where.
+    fn explain(
+        &mut self,
+        j: usize,
+        e: usize,
+        placed: &[Placed],
+        other_maps: &mut BTreeMap<(usize, bool), Maps>,
+        scratch: &mut Scratch,
+    ) -> RouteFailure {
+        let env = self.env;
+        let (a, b, from, to) = self.jobs[j].edges[e];
+        let net = self.jobs[j].net.clone();
+        let fail = |reason, detail: String| RouteFailure {
+            from,
+            to,
+            reason,
+            blocked_by: vec![],
+            at: None,
+            layer: None,
+            detail,
+        };
+        // An end that no route can leave.
+        let mut ends: Vec<Vec<PortRef>> = vec![];
+        for (g, at) in [(a, from), (b, to)] {
+            let mut alone: Vec<usize> = (0..self.jobs[j].groups.len()).collect();
+            let ports = self.cluster(j, &mut alone, g, &[]);
+            if ports.is_empty() {
+                let pieces = &self.jobs[j].groups[g].pieces;
+                let l = pieces.first().map_or(0, |&p| self.pieces[p].plane);
+                let routable = pieces
+                    .iter()
+                    .any(|&p| self.slot_of[self.pieces[p].plane].is_some());
+                if !routable {
+                    let mut f = fail(
+                        FailReason::LayerNotAllowed,
+                        format!(
+                            "LAYER_NOT_ALLOWED: the pad {} is on no layer this run may route on",
+                            super::at(env, l, at)
+                        ),
+                    );
+                    f.at = Some(at);
+                    f.layer = Some(env.layers[l]);
+                    return f;
+                }
+                let mut f = fail(
+                    FailReason::PadNotEscapable,
+                    format!(
+                        "PAD_NOT_ESCAPABLE: no {} track can leave the pad {}: {}",
+                        mm(env.widths(&net)[l] as f64),
+                        super::at(env, l, at),
+                        blocker(env, l, at, &net, placed)
+                    ),
+                );
+                f.at = Some(at);
+                f.layer = Some(env.layers[l]);
+                return f;
+            }
+            ends.push(ports);
+        }
+        if self.jobs[j].starved[e] {
+            return fail(
+                FailReason::BudgetExhausted,
+                "BUDGET_EXHAUSTED: the search limit was reached before a path was found".into(),
+            );
+        }
+        let soft = Mode {
+            pressure: 1,
+            hard: false,
+            history: false,
+        };
+        let k = self.jobs[j].profile;
+        if !self.jobs[j].dead[e] {
+            // Only routes of this run are in the way: which, and where first?
+            if let Some(f) = self.probe(j, &ends, &self.maps[k], soft, scratch) {
+                let route = self.route_of(j, vec![self.leg(j, a, &f, &ends[0], &ends[1])], vec![]);
+                let ga = self.profiles[k].group;
+                let mut names: Vec<String> = vec![];
+                let mut first: Option<(usize, Point)> = None;
+                for p in &route.prims {
+                    for other in self.jobs.iter().filter(|o| o.net != net) {
+                        let gb = self.profiles[other.profile].group;
+                        let hit = other
+                            .route
+                            .prims
+                            .iter()
+                            .find(|q| too_close(env, (ga, p), (gb, q)));
+                        if let Some(q) = hit {
+                            first.get_or_insert((p.lo.max(q.lo), nearest_on(p, q)));
+                            if !names.contains(&other.net) {
+                                names.push(other.net.clone());
+                            }
+                        }
+                    }
+                }
+                let place = first.map_or_else(String::new, |(l, p)| {
+                    format!(", first at {}", super::at(env, l, p))
+                });
+                let mut f = fail(
+                    FailReason::BlockedByRoutes,
+                    format!(
+                        "BLOCKED: routes of {} close the path{place}; neither could be moved without opening another connection",
+                        names.join(", ")
+                    ),
+                );
+                f.blocked_by = names;
+                f.at = first.map(|x| x.1);
+                f.layer = first.map(|x| env.layers[x.0]);
+                return f;
+            }
+        }
+        // Fixed obstacles close it. Without the keep-outs, is there a way?
+        for copper in [true, false] {
+            let parts = Parts {
+                copper,
+                keepouts: false,
+            };
+            let maps = other_maps.entry((k, copper)).or_insert_with(|| {
+                let (field, slots) = (&self.world.field, &self.world.slots);
+                let (track, via) =
+                    fixed_maps(env, field, slots, &self.profiles[k], self.fixed, parts);
+                Maps {
+                    routes: vec![vec![0; self.world.n]; track.len()],
+                    routes_via: vec![vec![0; self.world.n]; via.len()],
+                    track,
+                    via,
+                }
+            });
+            let Some(f) = self.probe(j, &ends, maps, soft, scratch) else {
+                continue;
+            };
+            let limit = if copper { 3 } else { 1 };
+            // The places on that way that are really closed.
+            let real = &self.maps[k];
+            let mut why: Vec<String> = vec![];
+            let mut first = None;
+            let mut spans = f.vias.iter();
+            let mut last_slot = f.states[0] as usize / self.world.n;
+            for &st in &f.states {
+                let (slot, i) = (st as usize / self.world.n, st as usize % self.world.n);
+                let pt = self.world.field.center(i);
+                let l = self.world.slots[slot];
+                let mut via_closed = false;
+                if slot != last_slot {
+                    last_slot = slot;
+                    via_closed = spans
+                        .next()
+                        .is_some_and(|&s| !open_for(real.via[s][i], self.jobs[j].id));
+                }
+                let closed = !open_for(real.track[slot][i], self.jobs[j].id);
+                if !closed && !via_closed {
+                    continue;
+                }
+                let reach = env.inflate[l] + self.world.field.pitch as f64;
+                let list = if via_closed && !closed {
+                    env.via_keepouts
+                } else {
+                    env.track_keepouts
+                };
+                let dot = Shape {
+                    core: Core::Segment(pt, pt),
+                    radius: 0.0,
+                };
+                let regions: Vec<&str> = list
+                    .iter()
+                    .filter(|r| copper && r.layers[l] && distance(&dot, &r.shape) <= reach)
+                    .map(|r| r.label.as_str())
+                    .collect();
+                let only_via = via_closed && !closed;
+                let object = if !regions.is_empty() {
+                    format!(
+                        "{}, which keep(s) {} out of {} [DRC-021]",
+                        regions.join(" and "),
+                        if only_via { "vias" } else { "tracks" },
+                        env.layers[l].name()
+                    )
+                } else if only_via {
+                    "no via fits there".to_string()
+                } else {
+                    blocker(env, l, pt, &net, placed)
+                };
+                first.get_or_insert((l, pt));
+                if !why.iter().any(|w| w.ends_with(&object)) {
+                    why.push(format!("at {}: {object}", super::at(env, l, pt)));
+                }
+                if why.len() >= limit {
+                    break;
+                }
+            }
+            let detail = if copper {
+                format!(
+                    "NO_LEGAL_PATH: only keep-out regions close the path; {}",
+                    why.join("; ")
+                )
+            } else {
+                format!(
+                    "NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path {}",
+                    why.join("; ")
+                )
+            };
+            let mut out = fail(FailReason::NoPath, detail);
+            out.at = first.map(|x: (usize, Point)| x.1);
+            out.layer = first.map(|x| env.layers[x.0]);
+            return out;
+        }
+        fail(
+            FailReason::NoPath,
+            "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]".into(),
+        )
+    }
+
+    /// A path between two ends on `maps`, for an explanation.
+    fn probe(
+        &self,
+        j: usize,
+        ends: &[Vec<PortRef>],
+        maps: &Maps,
+        mode: Mode,
+        scratch: &mut Scratch,
+    ) -> Option<Found> {
+        let job = &self.jobs[j];
+        let query = Query {
+            id: job.id,
+            maps,
+            spans: &self.profiles[job.profile].spans,
+            from: &ends[0],
+            to: &ends[1],
+            pours: &[],
+            mode,
+            limit: (self.world.slots.len() * self.world.n) as u64,
+        };
+        match search(&self.world, &query, scratch).0 {
+            End::Found(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+/// A point of track or via `p` near `q`.
+fn nearest_on(p: &Prim, q: &Prim) -> Point {
+    let mid = Point::new((q.a.x + q.b.x) / 2, (q.a.y + q.b.y) / 2);
+    let points = [
+        p.a,
+        p.b,
+        Point::new((p.a.x + p.b.x) / 2, (p.a.y + p.b.y) / 2),
+    ];
+    let mut best = p.a;
+    for x in points {
+        if x.dist(mid) < best.dist(mid) {
+            best = x;
+        }
+    }
+    best
+}
+
+/// The distance (from an obstacle's copper) grid points need so that a step between two of them
+/// keeps `r` nanometres.
+fn on_grid(r: f64, pitch: Nm) -> f64 {
+    let p = pitch as f64;
+    (r * r + p * p / 4.0)
+        .sqrt()
+        .max(p * std::f64::consts::FRAC_1_SQRT_2)
+}
+
+/// The spacing between two objects that share planes `lo..=hi`.
+fn range_gap(
+    env: &Env,
+    (lo, hi): (usize, usize),
+    a: (usize, ObjectClass),
+    b: (usize, ObjectClass),
+) -> f64 {
+    let c = &env.p.constraints;
+    let nl = env.layers.len();
+    let outer = lo == 0 || hi + 1 == nl;
+    let inner = (lo..=hi).any(|l| l != 0 && l + 1 != nl);
+    let mut need: f64 = 0.0;
+    if outer {
+        need = need.max(env.rules.gap(c, false, a, b));
+    }
+    if inner {
+        need = need.max(env.rules.gap(c, true, a, b));
+    }
+    need
+}
+
+/// Whether two tracks or vias of different nets break a spacing rule.
+fn too_close(env: &Env, (ga, p): (usize, &Prim), (gb, q): (usize, &Prim)) -> bool {
+    let d = segment_segment_distance(p.a, p.b, q.a, q.b);
+    if p.via && q.via && d - p.drill - q.drill < env.hole_min - 1.0 {
+        return true;
+    }
+    let (lo, hi) = (p.lo.max(q.lo), p.hi.min(q.hi));
+    if lo > hi {
+        return false;
+    }
+    let class = |x: &Prim| {
+        if x.via {
+            ObjectClass::Via
+        } else {
+            ObjectClass::Track
+        }
+    };
+    let need = range_gap(env, (lo, hi), (ga, class(p)), (gb, class(q)));
+    d - p.half - q.half < need - 1.0
+}
+
+/// Append the polyline `pts` on plane `l` as segments, straight runs merged.
+fn push_run(segs: &mut Vec<(usize, Point, Point)>, l: usize, pts: &[Point]) {
+    let mut out: Vec<Point> = vec![];
+    for &p in pts {
+        if out.last() == Some(&p) {
+            continue;
+        }
+        if let [.., a, b] = out[..] {
+            let (u, v) = (b.minus(a), p.minus(b));
+            let cross = i128::from(u.x) * i128::from(v.y) - i128::from(u.y) * i128::from(v.x);
+            let dot = i128::from(u.x) * i128::from(v.x) + i128::from(u.y) * i128::from(v.y);
+            if cross == 0 && dot > 0 {
+                out.pop();
+            }
+        }
+        out.push(p);
+    }
+    segs.extend(out.windows(2).map(|w| (l, w[0], w[1])));
+}
+
+type Planes = Vec<Vec<u16>>;
+
+/// The cells fixed obstacles close for tracks (per routing slot) and vias (per span) of
+/// `profile`: board edge, cut-outs, copper, holes, keep-outs and track width regions, with the
+/// rules `violation` checks.
+fn fixed_maps(
+    env: &Env,
+    field: &Field,
+    slots: &[usize],
+    profile: &Profile,
+    fixed: &[Placed],
+    parts: Parts,
+) -> (Planes, Planes) {
+    let c = &env.p.constraints;
+    let n = field.cols * field.rows;
+    let nl = env.layers.len();
+    let inside = inside_board(env, field);
+    let blank: Vec<u16> = inside.iter().map(|&i| if i { 0 } else { CLOSED }).collect();
+    let mut track: Planes = vec![blank.clone(); slots.len()];
+    let mut via: Planes = vec![blank; profile.spans.len()];
+    debug_assert_eq!(inside.len(), n);
+    let half = |l: usize| profile.widths[l] as f64 / 2.0;
+    let close = |map: &mut Vec<u16>, core: &Core, radius: f64, id: u16| {
+        field.cells(core, radius - 1.0, |i| claim(&mut map[i], id));
+    };
+
+    // Board edge and cut-outs (DRC-005).
+    let edge = |k: ObjectClass| {
+        c.board_edge_clearance
+            .max(c.matrix_cell(k, ObjectClass::Outline).unwrap_or(0)) as f64
+    };
+    for &(a, b) in env.edges {
+        let core = Core::Segment(a, b);
+        for (map, &l) in track.iter_mut().zip(slots) {
+            let r = on_grid(edge(ObjectClass::Track) + half(l), field.pitch);
+            close(map, &core, r, CLOSED);
+        }
+        for (map, s) in via.iter_mut().zip(&profile.spans) {
+            let r = edge(ObjectClass::Via) + s.diameter as f64 / 2.0;
+            close(map, &core, r, CLOSED);
+        }
+    }
+    if parts.keepouts {
+        // Keep-outs (DRC-021) and regions whose width limits the track breaks (DRC-022).
+        for k in env.track_keepouts {
+            for (map, &l) in track.iter_mut().zip(slots).filter(|(_, l)| k.layers[**l]) {
+                let r = on_grid(half(l), field.pitch) + 2.0;
+                close(map, &k.shape.core, r, CLOSED);
+            }
+        }
+        for k in env.via_keepouts {
+            for (map, s) in via.iter_mut().zip(&profile.spans) {
+                if (s.lo..=s.hi).any(|l| k.layers[l]) {
+                    let r = s.diameter as f64 / 2.0 + 2.0;
+                    close(map, &k.shape.core, r, CLOSED);
+                }
+            }
+        }
+        for reg in env.p.pcb.regions.values().filter(|r| r.outline.len() >= 3) {
+            let core = Core::Polygon(reg.outline.clone());
+            for (map, &l) in track.iter_mut().zip(slots) {
+                let w = profile.widths[l];
+                let bad = reg.min_track_width.is_some_and(|m| w < m)
+                    || reg.max_track_width.is_some_and(|m| w > m);
+                if bad && reg.applies_to(env.layers[l]) {
+                    close(map, &core, on_grid(half(l), field.pitch) + 2.0, CLOSED);
+                }
+            }
+        }
+    }
+    if !parts.copper {
+        return (track, via);
+    }
+
+    // Copper (DRC-002).
+    let id_of = |net: &str| -> u16 {
+        env.net_ids
+            .get(net)
+            .and_then(|&i| u16::try_from(i).ok())
+            .unwrap_or(CLOSED)
+    };
+    let mut copper = |l: usize, shape: &Shape, net: &str, class: ObjectClass| {
+        let (id, group) = (id_of(net), env.rules.of(net));
+        let inner = l != 0 && l + 1 != nl;
+        if let Some(k) = slots.iter().position(|&s| s == l) {
+            let mine = (profile.group, ObjectClass::Track);
+            let gap = env.rules.gap(c, inner, mine, (group, class));
+            let r = on_grid(gap + half(l), field.pitch);
+            close(&mut track[k], &shape.core, shape.radius + r, id);
+        }
+        for (map, s) in via.iter_mut().zip(&profile.spans) {
+            if (s.lo..=s.hi).contains(&l) {
+                let mine = (profile.group, ObjectClass::Via);
+                let gap = env.rules.gap(c, inner, mine, (group, class));
+                let r = gap + s.diameter as f64 / 2.0;
+                close(map, &shape.core, shape.radius + r, id);
+            }
+        }
+    };
+    for (it, class) in env.geo.copper.iter().zip(env.classes) {
+        if let Some(l) = env.p.pcb.board.stackup.index_of(it.layer) {
+            copper(l, &it.shape, &it.net, *class);
+        }
+    }
+    for pl in fixed {
+        for (l, s) in &pl.shapes {
+            let class = match s.core {
+                Core::Segment(a, b) if a == b => ObjectClass::Via,
+                _ => ObjectClass::Track,
+            };
+            copper(*l, s, &pl.net, class);
+        }
+    }
+
+    // Holes: copper to hole (DRC-018) and hole to hole (DRC-019, also within a net).
+    let hole_gap = |k: ObjectClass| {
+        c.matrix_cell(ObjectClass::Hole, k)
+            .map_or(c.min_clearance, |m| m.max(c.min_clearance)) as f64
+    };
+    for h in &env.geo.holes {
+        let core = Core::Segment(h.center, h.center);
+        let r = h.drill as f64 / 2.0;
+        let id = id_of(&h.net);
+        for (map, &l) in track.iter_mut().zip(slots) {
+            let need = on_grid(hole_gap(ObjectClass::Track) + half(l), field.pitch);
+            close(map, &core, r + need, id);
+        }
+        for (map, s) in via.iter_mut().zip(&profile.spans) {
+            let need = hole_gap(ObjectClass::Via) + s.diameter as f64 / 2.0;
+            close(map, &core, r + need, id);
+            let need = env.hole_min + s.drill as f64 / 2.0;
+            close(map, &core, r + need, CLOSED);
+        }
+    }
+    for pl in fixed {
+        let blind = pl.blind.iter().map(|(v, s)| (*v, s.drill));
+        for (v, d) in pl.vias.iter().map(|v| (*v, pl.via_drill)).chain(blind) {
+            for (map, s) in via.iter_mut().zip(&profile.spans) {
+                let need = env.hole_min + (s.drill + d) as f64 / 2.0;
+                close(map, &Core::Segment(v, v), need, CLOSED);
+            }
+        }
+    }
+    (track, via)
+}
+
+/// Cells on the board: inside the outline and outside every cut-out.
+fn inside_board(env: &Env, field: &Field) -> Vec<bool> {
+    let mut out = vec![false; field.cols * field.rows];
+    let mut fill = |ring: &[Point], value: bool| {
+        for r in 0..field.rows {
+            let y = field.origin.y + r as Nm * field.pitch;
+            let mut xs: Vec<f64> = ring_segments(ring)
+                .filter(|(a, b)| (a.y > y) != (b.y > y))
+                .map(|(a, b)| {
+                    a.x as f64 + (y - a.y) as f64 * (b.x - a.x) as f64 / (b.y - a.y) as f64
+                })
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            for w in xs.chunks_exact(2) {
+                let cell = |x: f64| (x - field.origin.x as f64) / field.pitch as f64;
+                let c0 = cell(w[0]).ceil().max(0.0) as usize;
+                let c1 = (cell(w[1]).floor() + 1.0).max(0.0) as usize;
+                for c in c0..c1.min(field.cols) {
+                    out[r * field.cols + c] = value;
+                }
+            }
+        }
+    };
+    fill(&env.geo.outline, true);
+    for cut in &env.geo.cutouts {
+        fill(cut, false);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field() -> Field {
+        Field {
+            origin: Point::new(0, 0),
+            pitch: 100_000,
+            cols: 40,
+            rows: 40,
+        }
+    }
+
+    #[test]
+    fn a_step_between_open_points_keeps_the_distance() {
+        // Both ends of a 0.1 mm step at `on_grid(r)` from a point: the step stays r away.
+        let r = 325_000.0;
+        let d = on_grid(r, 100_000);
+        let h = (d * d - 50_000.0 * 50_000.0_f64).sqrt();
+        assert!((h - r).abs() < 1.0, "{h}");
+        assert!(d - r < 5_000.0, "the margin is micrometres, not half a cell");
+    }
+
+    #[test]
+    fn cells_of_a_diagonal_track_match_the_exact_distance() {
+        let f = field();
+        let core = Core::Segment(Point::new(500_000, 600_000), Point::new(3_100_000, 2_900_000));
+        let mut got = BTreeSet::new();
+        f.cells(&core, 340_000.0, |i| {
+            got.insert(i);
+        });
+        let s = Shape {
+            core,
+            radius: 340_000.0,
+        };
+        let want: BTreeSet<usize> = (0..f.cols * f.rows)
+            .filter(|&i| s.contains(f.center(i)))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn straight_runs_are_merged_and_repeated_points_dropped() {
+        let p = |x: Nm, y: Nm| Point::new(x, y);
+        let mut segs = vec![];
+        push_run(
+            &mut segs,
+            1,
+            &[p(0, 0), p(0, 0), p(10, 0), p(20, 0), p(30, 10), p(40, 20)],
+        );
+        assert_eq!(segs, vec![(1, p(0, 0), p(20, 0)), (1, p(20, 0), p(40, 20))]);
+    }
+
+    #[test]
+    fn the_grid_is_shifted_onto_the_most_pads() {
+        let xs = [1_030_000, 1_530_000, 2_030_000, 2_110_000];
+        assert_eq!(best_phase(xs.into_iter(), 0, 100_000), 30_000);
+        assert_eq!(best_phase(std::iter::empty(), 0, 100_000), 0);
+    }
+}

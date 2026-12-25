@@ -397,7 +397,15 @@ export type Command =
   | { type: "DeleteBoardCutout"; cutout_id: Id }
   | { type: "SetOutlineArc"; edge: number; sweep_deg: number | null }
   | { type: "AutoPlace"; grid: Nm | null }
-  | { type: "AutoRoute"; nets: string[] | null }
+  | {
+      type: "AutoRoute";
+      nets: string[] | null;
+      grid?: number;
+      max_passes?: number;
+      effort?: number;
+      layers?: CopperLayer[];
+      directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
+    }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }
   | { type: "AddSheet"; name: string }
