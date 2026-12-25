@@ -36,7 +36,7 @@ Low-memory machines: `docs/dev/LOW_MEMORY_DEVELOPMENT.md`, `scripts/ci-local.sh`
 Three workflows run on GitHub; CI is the evidence the roadmap counts (`ROADMAP_EXECUTION.md`).
 - `ci.yml` (every pull request and push to `main`): `linux` (Python-free check, engine-boundary check,
   release-doc and status-evidence checks, frontend typecheck and tests, UI inventory diff, frontend
-  build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking and a large-board benchmark in Chrome under Xvfb) and `cross-platform`
+  build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking, a large-board benchmark and pictures of the 3D view in Chrome under Xvfb) and `cross-platform`
   (frontend build, clippy and workspace tests on Windows, macOS arm64 and macOS x64).
 - `ui-evidence.yml` (changes under `apps/desktop/`, or manual): builds the app, drives data-driven
   scenarios in a real window under Xvfb and uploads screenshots. Not a required check. How to add a

@@ -261,6 +261,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       state.hoverTint.dispose();
       stage.dispose();
       three.current = null;
+      fitted.current = null;
       setReady(false);
     };
   }, []);

@@ -14,8 +14,8 @@ import type { Loop } from "./boardGeometry";
 export const FOV = 40;
 export type StageCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
-/** A plain frame slower than this (ms) means no real GPU: ambient occlusion and shadows stay off. */
-const SLOW_FRAME_MS = 60;
+/** A plain frame slower than this (ms) means no real GPU: ambient occlusion and shadows stay off. The render QA page lifts it. */
+export const tuning = { slowFrameMs: 60 };
 /** Quiet time (ms) before a still view gets its ambient-occlusion frame. */
 const SETTLE_MS = 160;
 
@@ -229,7 +229,7 @@ export class Stage {
     const t = performance.now();
     this.plain();
     this.finish();
-    this.fast = performance.now() - t < SLOW_FRAME_MS;
+    this.fast = performance.now() - t < tuning.slowFrameMs;
     this.shadows();
   }
 
