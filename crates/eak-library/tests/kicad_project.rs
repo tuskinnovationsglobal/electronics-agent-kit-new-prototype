@@ -261,6 +261,7 @@ fn zone_priority_follows_the_fill_rule() {
 #[test]
 fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
     let mut p = Project::new("sheet");
+    p.schematic.sheets.clear();
     let wire = Wire {
         id: "w1".into(),
         sheet_id: "s".into(),

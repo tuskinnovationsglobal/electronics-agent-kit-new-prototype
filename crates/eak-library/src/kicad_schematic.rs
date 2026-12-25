@@ -307,7 +307,7 @@ fn sheet_file(
     let buses = sch.buses.values().filter(|b| b.sheet_id == sheet);
     let entries = sch.bus_entries.values().filter(|e| e.sheet_id == sheet);
     let graphics = sch.graphics.values().filter(|g| g.sheet_id == sheet);
-    lose(&mut losses, lost_marks, "no-connect markers on unknown pins");
+    lose(&mut losses, lost_marks, "no-connect markers");
     lose(&mut losses, buses.count(), "buses");
     lose(&mut losses, ports, "bus ports");
     lose(&mut losses, entries.count(), "bus entries");

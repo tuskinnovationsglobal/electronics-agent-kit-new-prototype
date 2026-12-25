@@ -875,6 +875,7 @@ mod tests {
     #[test]
     fn kicad_sch_bidirectional_sync_preserves_symbols_wires_and_labels() {
         let mut p = Project::new("kicad-sch-sync");
+        p.schematic.sheets.clear();
         p.schematic.sheets.insert(
             "sheet1".into(),
             Sheet {

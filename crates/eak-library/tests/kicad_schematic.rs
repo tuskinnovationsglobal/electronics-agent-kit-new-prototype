@@ -88,6 +88,8 @@ fn property(node: &Node, key: &str) -> String {
 /// Two sheets with a part and a wire at the same place, joined by name only.
 fn two_sheets() -> Project {
     let mut p = Project::new("two sheets");
+    // A new project starts with a sheet of its own.
+    p.schematic.sheets.clear();
     let part = builtin::get(PART).unwrap();
     p.library.insert(part.id.clone(), part);
     sheet(&mut p, "z_first", "Main/IO", 0);
