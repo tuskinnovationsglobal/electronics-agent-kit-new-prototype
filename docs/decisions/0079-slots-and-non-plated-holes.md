@@ -31,9 +31,11 @@
     `MPH1`, `MPH2`, ... when the file gives no number. Repeated through-hole numbers, as on
     connector shells, become `S1`, `S1_2`, ... and are mapped to the same pin.
 - **Consequences:**
-  - Footprints imported before this change keep their round holes until they are imported again.
+  - The built-in USB-C receptacle (ADR-0078) now has slotted shell tabs and non-plated pegs. Its
+    land pattern is still unverified.
+  - Footprints imported, and copies of that receptacle saved in projects, before this change keep
+    their round holes until they are replaced.
   - Limitations: the part editor shows and keeps slots and bare holes but has no control to make
-    them. The built-in library still has no USB-C receptacle. A drill offset from the pad centre is
-    imported centred, and copper around a non-plated hole is dropped; the import report says so.
+    them. A drill offset from the pad centre is imported centred, and copper around a non-plated hole is dropped; the import report says so.
     IPC-D-356 records give a slot's width, not its length. The STEP export does not cut holes.
 - **Source requirement:** product-owner instruction of 2026-12-25 (slots and NPTH).

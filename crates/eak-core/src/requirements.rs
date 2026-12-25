@@ -12,8 +12,9 @@
 //!   UNKNOWN too: a missing value is never zero and never a default.
 //! * `NEEDS_CONFIRMATION` – a working value (a client statement not yet played back, an
 //!   engineer's assumption, or an agent's proposal) with its source, the owner who must confirm
-//!   it, and the risk if it is wrong. Good enough for provisional work such as the block
-//!   plan or part candidates, never for sizing, safety spacing or release.
+//!   it, and the risk if it is wrong. Anyone, an agent included, may record one. Work goes on
+//!   with it: an operation that needs a confirmed value lists it as `unconfirmed`, apart from the
+//!   missing values that block it, until a person confirms it.
 //! * `CONFIRMED` – a value confirmed by a named owner, with its source. Only a person sets it
 //!   (the engine refuses it from an agent).
 //! * `DERIVED` – computed from other requirement fields, which it names. It is firm only while
@@ -1852,7 +1853,7 @@ pub struct FieldReport {
     pub na_allowed: bool,
 }
 
-/// A field that keeps an operation from being ready.
+/// A field that is weaker than an operation needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Blocker {
     pub path: String,
@@ -1866,8 +1867,13 @@ pub struct Blocker {
 pub struct OperationReport {
     pub operation: Operation,
     pub label: &'static str,
+    /// Nothing blocks it. It may still rest on `unconfirmed` values: only an empty list there
+    /// means every value it needs is confirmed.
     pub ready: bool,
+    /// Values that are missing, in conflict, or derived from such a value or a changed one.
     pub blocked_by: Vec<Blocker>,
+    /// Recorded values that need a person's confirmation: a warning, not a block (ADR-0072).
+    pub unconfirmed: Vec<Blocker>,
 }
 
 /// A targeted question about a missing value that changes architecture or safety.
@@ -1934,6 +1940,31 @@ fn status_level(status: ReqStatus) -> Level {
         // DERIVED is resolved through its inputs in `Ctx::level_of`.
         ReqStatus::Confirmed | ReqStatus::NotApplicable | ReqStatus::Derived => Level::Firm,
     }
+}
+
+/// Whether a value below firm only waits for confirmation: every value it rests on is recorded,
+/// not in conflict, and not changed since a value was derived from it.
+fn awaits_confirmation(set: &RequirementSet, path: &str, stack: &mut Vec<String>) -> bool {
+    let Some(e) = set.entry(path) else {
+        return false;
+    };
+    if !e.conflicts.is_empty() || e.status == ReqStatus::Unknown {
+        return false;
+    }
+    if e.status != ReqStatus::Derived {
+        return true;
+    }
+    if stack.iter().any(|p| p == path) {
+        return false;
+    }
+    stack.push(path.to_string());
+    let ok = e.derived_from.iter().all(|input| {
+        set.entry(input)
+            .is_some_and(|i| i.updated_revision <= e.updated_revision)
+            && awaits_confirmation(set, input, stack)
+    });
+    stack.pop();
+    ok
 }
 
 struct Ctx<'a> {
@@ -2114,7 +2145,7 @@ pub fn evaluate(set: &RequirementSet) -> RequirementsReport {
             }
         }
         let mut seen = BTreeSet::new();
-        let mut blocked_by = vec![];
+        let (mut blocked_by, mut unconfirmed) = (vec![], vec![]);
         for (path, need) in needs {
             if !seen.insert(path.clone()) {
                 continue;
@@ -2124,20 +2155,30 @@ pub fn evaluate(set: &RequirementSet) -> RequirementsReport {
                 .map_or((Some(ReqStatus::Unknown), Level::Missing), |f| {
                     (f.status, f.level)
                 });
-            if level < need {
-                blocked_by.push(Blocker {
-                    path,
-                    status,
-                    level,
-                    needs: need,
-                });
+            if level >= need {
+                continue;
             }
+            // An item list (no status) is provisional only through its items' own fields.
+            let waits = level == Level::Provisional
+                && (status.is_none() || awaits_confirmation(set, &path, &mut vec![]));
+            let list = if waits {
+                &mut unconfirmed
+            } else {
+                &mut blocked_by
+            };
+            list.push(Blocker {
+                path,
+                status,
+                level,
+                needs: need,
+            });
         }
         operations.push(OperationReport {
             operation: op.operation,
             label: op.label,
             ready: blocked_by.is_empty(),
             blocked_by,
+            unconfirmed,
         });
     }
 
@@ -2484,12 +2525,12 @@ mod tests {
             .blocked_by
             .iter()
             .any(|b| b.path == p));
-        let b = op(&r, Operation::PowerSizing)
-            .blocked_by
-            .iter()
-            .find(|b| b.path == p)
-            .unwrap();
+        // Sizing lists it as unconfirmed, apart from the missing values that block it.
+        let sizing = op(&r, Operation::PowerSizing);
+        assert!(!sizing.blocked_by.iter().any(|b| b.path == p));
+        let b = sizing.unconfirmed.iter().find(|b| b.path == p).unwrap();
         assert_eq!((b.level, b.needs), (Level::Provisional, Level::Firm));
+        assert!(!sizing.ready, "other values are still missing");
         // The list becomes firm only when every material field of every rail is firm.
         for id in [&vin, &v3] {
             for (key, value) in [
@@ -2527,6 +2568,35 @@ mod tests {
         s.delete_item(&v3).unwrap();
         s.delete_item(&vin).unwrap();
         assert!(s.problems().is_empty());
+    }
+
+    /// Regression: values an agent recorded with a source blocked readiness for ever, because
+    /// only a person may confirm them. They no longer block; they stay listed as unconfirmed.
+    #[test]
+    fn unconfirmed_values_are_listed_and_do_not_block() {
+        let mut s = RequirementSet::default();
+        let v3 = s
+            .upsert_item(None, ReqItemKind::Rail, "+3V3", None)
+            .unwrap()
+            .unwrap();
+        let wait = |v: ReqValue| entry(ReqStatus::NeedsConfirmation, Some(v));
+        let needs = |s: &RequirementSet| -> Vec<Blocker> {
+            op(&evaluate(s), Operation::PowerSizing).blocked_by.clone()
+        };
+        let rail = |b: &Blocker| b.path.starts_with(&v3);
+        assert!(needs(&s).iter().any(rail));
+        for (key, value) in [
+            ("voltage", volts(3.2, 3.3, 3.4)),
+            ("current_peak", amps(0.5)),
+            ("current_continuous", amps(0.3)),
+        ] {
+            s.set(&format!("{v3}/{key}"), wait(value)).unwrap();
+        }
+        assert!(!needs(&s).iter().any(rail));
+        let r = evaluate(&s);
+        let sizing = op(&r, Operation::PowerSizing);
+        assert!(sizing.unconfirmed.iter().any(rail));
+        assert_eq!(r.completeness.confirmed, 0, "assumed, not confirmed");
     }
 
     #[test]
@@ -2863,10 +2933,10 @@ mod tests {
             .find(|f| f.path == "domain.rf_wireless")
             .unwrap();
         assert_eq!(rf.level, Level::Provisional);
-        assert!(op(&r, Operation::ManufacturingRelease)
-            .blocked_by
-            .iter()
-            .any(|b| b.path == "domain.rf_wireless"));
+        let release = op(&r, Operation::ManufacturingRelease);
+        let on_rf = |b: &Blocker| b.path == "domain.rf_wireless";
+        assert!(release.unconfirmed.iter().any(on_rf));
+        assert!(!release.blocked_by.iter().any(on_rf));
         assert!(!op(&r, Operation::Architecture)
             .blocked_by
             .iter()

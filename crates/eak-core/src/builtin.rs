@@ -10,6 +10,9 @@ use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::*;
 use std::collections::BTreeMap;
 
+mod starter;
+pub use starter::{NEEDS_NO_PASTE, NEEDS_NPTH, NEEDS_SLOT};
+
 const GENERIC: &str =
     "EAK built-in generic definition (not verified against a specific manufacturer datasheet)";
 
@@ -1059,12 +1062,11 @@ pub fn components() -> Vec<ComponentDef> {
     });
 
     v.extend(board_parts());
-
-    // shortcut: no USB-C receptacle. The footprint model has the slots and non-plated holes its
-    // shell and pegs need (ADR-0079); add one from a manufacturer land pattern.
+    v.extend(starter::parts());
 
     // Schema v3 (ADR-0040): every part gets its drawing (slice B2); the rest keep their box.
-    for c in &mut v {
+    // Parts whose value is a part number bring their own drawing.
+    for c in v.iter_mut().filter(|c| c.symbol.graphics.is_empty()) {
         draw_symbol(c);
     }
     v

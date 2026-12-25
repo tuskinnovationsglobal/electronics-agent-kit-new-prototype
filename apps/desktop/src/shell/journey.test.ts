@@ -61,6 +61,22 @@ describe("journey stages", () => {
     expect(state(facts(), "schematic").state).toBe("done");
   });
 
+  it("Requirements count the structured record too, and an unconfirmed value is not done", () => {
+    const s = fixture(7);
+    const entry = { updated_at_ms: 1, updated_revision: 1 };
+    s.project.requirement_set = {
+      fields: {
+        "supply.input_voltage": { ...entry, status: "NEEDS_CONFIRMATION", value: { kind: "number", value: 5, unit: "V" } },
+        "supply.sources": { ...entry, status: "UNKNOWN" },
+        "domain.usb_interface": { ...entry, status: "DERIVED", value: { kind: "flag", value: true } },
+      },
+      items: { rail_1: { id: "rail_1", kind: "rail", name: "+3V3", fields: { voltage: { ...entry, status: "CONFIRMED", value: { kind: "number", value: 3.3, unit: "V" } } } } },
+    };
+    expect(state(facts({ snapshot: s }), "requirements")).toMatchObject({ state: "open", reason: "2 requirements recorded, 1 to confirm" });
+    s.project.requirement_set.fields!["supply.input_voltage"].status = "CONFIRMED";
+    expect(state(facts({ snapshot: s }), "requirements")).toMatchObject({ state: "done", reason: "2 requirements recorded" });
+  });
+
   it("Layout is a sync fact: a schematic part with no footprint keeps it open until Update PCB", () => {
     expect(state(facts(), "layout").state).toBe("done");
     const s = fixture(7);
