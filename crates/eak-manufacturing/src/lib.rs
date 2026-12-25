@@ -461,6 +461,25 @@ fn files_and_manifest(
             stackup::stackup_json(p),
         ),
     ]);
+    // ADR-0072: the package carries the netlists too, labelled with its own status: IPC-D-356
+    // for the fabricator's bare-board electrical test and the JSON schematic connectivity.
+    let status = status_of(&blocking);
+    let status_word = match status {
+        PackageStatus::Draft => "DRAFT",
+        PackageStatus::InternallyVerifiedReleaseCandidate => {
+            "INTERNALLY_VERIFIED_RELEASE_CANDIDATE"
+        }
+    };
+    files.push((
+        format!("{stem}-netlist.ipc"),
+        "ipc-d-356".into(),
+        netlist_export::ipc_d_356(p, outputs::status_label(status)),
+    ));
+    files.push((
+        format!("{stem}-netlist.json"),
+        "netlist-json".into(),
+        netlist_export::json(p, status_word, &input),
+    ));
     // Blind and buried vias are drilled in their own files, one per layer span.
     for span in drill::span_holes(p).into_keys() {
         files.push((
@@ -479,7 +498,7 @@ fn files_and_manifest(
             "gerber" => gerber::validate(content).problems,
             "drill" => drill::validate(content).problems,
             "stackup" => stackup::validate(content),
-            _ => vec![],
+            other => outputs::validate_output(other, content.as_bytes()),
         };
         if !problems.is_empty() {
             return Err(format!(
@@ -526,7 +545,6 @@ fn files_and_manifest(
             kind: kind.into(),
         });
     }
-    let status = status_of(&blocking);
     let manifest = Manifest {
         project_id: p.id.clone(),
         project_name: p.name.clone(),
@@ -661,6 +679,6 @@ fn pack_readme(
     for l in &st.layers {
         r.push_str(&format!("  {:<8} {} oz\n", l.layer.name(), l.copper_oz));
     }
-    r.push_str("\nBOM and pick-and-place (CPL) CSVs are delivered next to this archive.\n");
+    r.push_str("\nBOM and pick-and-place (CPL) CSVs, and the IPC-D-356 and JSON netlists, are delivered next to this archive.\n");
     r
 }

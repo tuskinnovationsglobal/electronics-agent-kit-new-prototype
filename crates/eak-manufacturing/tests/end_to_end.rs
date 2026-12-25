@@ -116,8 +116,21 @@ fn reference_design_end_to_end() {
         "{:?}",
         m.blocking_reasons
     );
-    assert_eq!(m.files.len(), 15); // 2 copper, 4 mask/paste, 2 legend, edge, drill, BOM, CPL, stackup, README, fab pack
-                                   // The fab pack holds every Gerber and drill file plus the README of layers.
+    // 2 copper, 4 mask/paste, 2 legend, edge, drill, BOM, CPL, stackup, IPC-D-356 and JSON
+    // netlists (ADR-0072), README, fab pack.
+    assert_eq!(m.files.len(), 17);
+    let ipc = m.files.iter().find(|f| f.kind == "ipc-d-356").unwrap();
+    let ipc_text = std::fs::read_to_string(dir.join(&ipc.name)).unwrap();
+    assert!(
+        ipc_text.contains("DRAFT - NOT FOR FABRICATION"),
+        "{ipc_text}"
+    );
+    assert!(m.files.iter().any(|f| f.kind == "netlist-json"));
+    assert_eq!(
+        eak_manufacturing::verify_package(&dir).unwrap(),
+        Vec::<String>::new()
+    );
+    // The fab pack holds every Gerber and drill file plus the README of layers.
     let zip = m.files.iter().find(|f| f.kind == "fab-pack").unwrap();
     let names =
         eak_manufacturing::fabpack::list(&std::fs::read(dir.join(&zip.name)).unwrap()).unwrap();
