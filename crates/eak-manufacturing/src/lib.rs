@@ -24,7 +24,9 @@ pub mod netlist_export;
 pub mod outputs;
 pub mod picture;
 pub mod provider;
+pub mod readback;
 pub mod schematic_doc;
+pub mod seal;
 pub mod sourcing;
 pub mod stackup;
 pub mod step;
@@ -46,6 +48,18 @@ pub enum PackageStatus {
     /// All supplied revision-bound checks passed. Still requires independent engineering
     /// review and fabricator DFM before ordering.
     InternallyVerifiedReleaseCandidate,
+}
+
+/// Physical validation of a board made from a package, kept apart from [`PackageStatus`]
+/// (software checks EAK ran on the design) so a passing check run is never read as a tested
+/// board (M9.9, ADR-0098). EAK records no fabrication or bench result, so the only state is
+/// `NOT_VALIDATED`; any other value in a manifest fails to parse and the package is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HardwareValidation {
+    /// No board made from these files has been fabricated, inspected or measured.
+    #[default]
+    NotValidated,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +89,9 @@ pub struct Manifest {
     pub generator: String,
     pub generated_ms: u128,
     pub status: PackageStatus,
+    /// Separate from `status`; a manifest written before M9.9 reads as `NOT_VALIDATED`.
+    #[serde(default)]
+    pub hardware_validation: HardwareValidation,
     pub gates: Vec<GateResult>,
     pub blocking_reasons: Vec<String>,
     pub files: Vec<FileEntry>,
@@ -150,8 +167,20 @@ pub fn cpl_csv(p: &Project) -> String {
     out
 }
 
+/// A sealed package is never rewritten (ADR-0097).
+fn refuse_sealed(out_dir: &Path) -> Result<(), String> {
+    if seal::is_sealed(out_dir) {
+        return Err(format!(
+            "{} holds a sealed package; it is never rewritten: export into a new folder",
+            out_dir.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Generate and validate a manufacturing package in `out_dir`.
 pub fn compile(p: &Project, reports: &[&Report], out_dir: &Path) -> Result<Manifest, String> {
+    refuse_sealed(out_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let input = project_hash(p);
     if p.pcb.board.outline.len() < 3 {
@@ -168,6 +197,7 @@ pub fn compile_with_footprints(
     footprints: &FootprintInputs,
     out_dir: &Path,
 ) -> Result<Manifest, String> {
+    refuse_sealed(out_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let input = project_hash(p);
     if p.pcb.board.outline.len() < 3 {
@@ -463,6 +493,25 @@ fn files_and_manifest(
             stackup::stackup_json(p),
         ),
     ]);
+    // ADR-0095: the package carries the netlists too, labelled with its own status: IPC-D-356
+    // for the fabricator's bare-board electrical test and the JSON schematic connectivity.
+    let status = status_of(&blocking);
+    let status_word = match status {
+        PackageStatus::Draft => "DRAFT",
+        PackageStatus::InternallyVerifiedReleaseCandidate => {
+            "INTERNALLY_VERIFIED_RELEASE_CANDIDATE"
+        }
+    };
+    files.push((
+        format!("{stem}-netlist.ipc"),
+        "ipc-d-356".into(),
+        netlist_export::ipc_d_356(p, outputs::status_label(status)),
+    ));
+    files.push((
+        format!("{stem}-netlist.json"),
+        "netlist-json".into(),
+        netlist_export::json(p, status_word, &input),
+    ));
     // Blind and buried vias are drilled in their own files, one per layer span.
     for span in drill::span_holes(p).into_keys() {
         files.push((
@@ -481,7 +530,7 @@ fn files_and_manifest(
             "gerber" => gerber::validate(content).problems,
             "drill" => drill::validate(content).problems,
             "stackup" => stackup::validate(content),
-            _ => vec![],
+            other => outputs::validate_output(other, content.as_bytes()),
         };
         if !problems.is_empty() {
             return Err(format!(
@@ -528,7 +577,6 @@ fn files_and_manifest(
             kind: kind.into(),
         });
     }
-    let status = status_of(&blocking);
     let manifest = Manifest {
         project_id: p.id.clone(),
         project_name: p.name.clone(),
@@ -537,6 +585,7 @@ fn files_and_manifest(
         generator: format!("eak-manufacturing {}", env!("CARGO_PKG_VERSION")),
         generated_ms: eak_runtime::store::now_ms(),
         status,
+        hardware_validation: HardwareValidation::NotValidated,
         gates,
         blocking_reasons: blocking,
         files: entries,
@@ -663,6 +712,6 @@ fn pack_readme(
     for l in &st.layers {
         r.push_str(&format!("  {:<8} {} oz\n", l.layer.name(), l.copper_oz));
     }
-    r.push_str("\nBOM and pick-and-place (CPL) CSVs are delivered next to this archive.\n");
+    r.push_str("\nBOM and pick-and-place (CPL) CSVs, and the IPC-D-356 and JSON netlists, are delivered next to this archive.\n");
     r
 }
