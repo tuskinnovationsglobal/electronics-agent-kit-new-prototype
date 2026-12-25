@@ -236,7 +236,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         TidySheet { .. } => (
             D::Schematic,
-            "Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid, rubber-banding attached wires and labels.",
+            "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
         PlaceSymbol { .. } => (
