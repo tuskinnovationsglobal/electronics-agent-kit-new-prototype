@@ -18,7 +18,9 @@
 //!   validation note and the checks to re-run; verification is `run_erc`/`run_drc`.
 
 use crate::message::*;
+use crate::playbook::{IN_APP_NOTE, PLAYBOOK};
 use crate::provider::Provider;
+use crate::stage;
 use crate::tools::{self, CommandTool, Domain};
 use eak_core::Id;
 use eak_runtime::{
@@ -256,17 +258,28 @@ Rules:\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
 - For clean, readable schematics (even on multi-sheet designs):\n\
   * Never create duplicate sheets; inspect existing sheet ids/names in get_design_summary first.\n\
-  * Place symbols on a 2.54 mm (2540000 nm) grid with at least 25 mm (25000000 nm) horizontal and 20 mm (20000000 nm) vertical spacing; never overlap symbol bodies (if PlaceSymbol warns of overlap, move that symbol to a free grid position).\n\
-  * Prefer ConnectPins (for pin-to-pin wires on the same sheet) and LabelPin (for power/net labels) instead of raw AddWire/AddNetLabel with guessed coordinates.\n\
+  * Place symbols roughly, on a 2.54 mm (2540000 nm) grid about 25 mm (25000000 nm) apart, inside the sheet and without overlap, so pins of different nets never touch.\n\
+  * Connect by net: ConnectPins for pins on the same sheet, LabelPin for supplies, grounds (kind power) and nets that leave the sheet; not raw AddWire/AddNetLabel with guessed coordinates.\n\
+  * Exact positions do not matter: place parts roughly, connect everything, then call LayoutSchematic once per sheet. It places and wires the sheet neatly without changing the netlist. If it does not fit, move a function to another sheet.\n\
+  * Then run the readability report (schematic_readability, where that tool is available) and fix what it finds, and run ERC again.\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
 - A command being accepted is not validation. Never claim a design is verified, correct, or manufacturing-ready; report ERC/DRC findings and their not_implemented/limitations lists as given.\n\
 - If a command is rejected as stale, refresh with get_design_summary before retrying."
     );
+    for part in [PLAYBOOK.trim_end(), IN_APP_NOTE] {
+        base.push_str("\n\n");
+        base.push_str(part);
+    }
     if let Some(s) = suffix.map(str::trim).filter(|s| !s.is_empty()) {
         base.push_str("\n\n");
         base.push_str(s);
     }
     base
+}
+
+/// What a person reads in the preview of a command that a stage gate holds (ADR-0083).
+fn gate_warning(why: &str) -> String {
+    format!("Stage gate: {why}. Approving this step means going ahead in spite of it.")
 }
 
 fn truncate(s: String, max: usize) -> String {
@@ -725,7 +738,9 @@ impl Agent {
                 .plan_sandbox
                 .as_mut()
                 .expect("manual mode has a plan sandbox");
-            let preview = dry_run(sandbox, &actor, &command, class);
+            let gate = stage::refusal(&command, sandbox.project());
+            let mut preview = dry_run(sandbox, &actor, &command, class);
+            preview.warnings.extend(gate.as_deref().map(gate_warning));
             if !preview.accepted {
                 return (
                     json!({"plan_step": null, "error": preview.error, "note": "invalid step; not recorded"}).to_string(),
@@ -821,7 +836,11 @@ impl Agent {
         }
         let actor = self.actor();
         let mut sandbox = Engine::in_memory(ctx.engine.project().clone());
-        let preview = dry_run(&mut sandbox, &actor, &command, class);
+        // A stage gate (ADR-0083) is not the agent's to pass: the scoped pre-authorisation does not
+        // cover the command, and the person who is asked sees what fails.
+        let gate = stage::refusal(&command, ctx.engine.project());
+        let mut preview = dry_run(&mut sandbox, &actor, &command, class);
+        preview.warnings.extend(gate.as_deref().map(gate_warning));
         record.preview = Some(preview.clone());
         if !preview.accepted {
             let why = format!(
@@ -841,12 +860,9 @@ impl Agent {
         }
         // Autonomous mode: the user's scoped pre-authorisation covers the command when its
         // class is within scope. Destructive commands always need explicit approval.
+        let scoped = gate.is_none() && class < OperationClass::Destructive;
         let pre_authorized = match (&self.config.mode, &self.config.pre_authorization) {
-            (AgentMode::Autonomous, Some(a))
-                if class < OperationClass::Destructive && a.max_class >= class =>
-            {
-                Some(a.clone())
-            }
+            (AgentMode::Autonomous, Some(a)) if scoped && a.max_class >= class => Some(a.clone()),
             _ => None,
         };
         let approval = match pre_authorized {
@@ -870,9 +886,12 @@ impl Agent {
         }
         .filter(|a| a.max_class >= class && !a.approved_by.trim().is_empty());
         let Some(approval) = approval else {
-            let why = format!(
+            let mut why = format!(
                 "not applied: the user did not approve this {class:?} operation; do not retry it unchanged"
             );
+            if let Some(g) = &gate {
+                why.push_str(&format!(". {g}"));
+            }
             ctx.emit(AgentEvent::ApprovalDenied {
                 call_id: call_id.into(),
                 reason: why.clone(),

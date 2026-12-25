@@ -25,7 +25,7 @@ fn is_ground_pin(name: &str) -> bool {
     )
 }
 
-fn is_supply_pin(name: &str) -> bool {
+pub(crate) fn is_supply_pin(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
     [
         "VCC", "VDD", "AVDD", "DVDD", "VDDIO", "VDDA", "VIN", "PVIN", "AVIN", "VBUS", "VBAT",
@@ -579,6 +579,7 @@ pub fn run(p: &Project) -> Report {
     bus_and_port_checks(p, &nl, &mut f);
     let stress_unknown = crate::stress::check(p, &nl, &mut f);
     let tj_unknown = crate::stress::junction(p, &mut f);
+    let review_unknown = crate::design_review::check(p, &nl, &mut f);
 
     let mut rules = vec![
         rule(
@@ -659,6 +660,7 @@ pub fn run(p: &Project) -> Report {
         ),
     ];
     rules.extend(crate::stress::rules());
+    rules.extend(crate::design_review::rules());
     let not_implemented = vec![
         "Pin-conflict cells for EasyEDA pin types EAK does not have (open emitter, ground, high impedance, terminator, undefined): OE-OUT, OE-OC, OE-OE, Power-OE, Ground-IN/OUT/BI/Power, HiZ-IN/OUT/Power and every Undefined pairing".into(),
         "Bus contention timing between tri-state/bidirectional drivers".into(),
@@ -671,14 +673,21 @@ pub fn run(p: &Project) -> Report {
         "Analog simulation, operating-point and tolerance analysis".into(),
         "Junction temperature of parts without a declared dissipation (part_dissipation_w)".into(),
         "Part current for parts other than L, D, Q and F, and the current actually flowing through a part (the net current is an upper bound)".into(),
+        "Strapping pins of a specific part from its datasheet (only pins named as enable, reset, boot or chip select are checked, ERC-028)".into(),
+        "Decoupling, load and regulator capacitor values against the part's datasheet (ERC-026 and ERC-031 check that they exist)".into(),
     ];
-    let limitations = vec![
+    let mut limitations = vec![
         "Pin-name heuristics for supply/ground pins can miss unusual naming".into(),
         "Ratings in the built-in library are unverified unless marked verified".into(),
     ];
+    limitations.extend(crate::design_review::limitations());
+    // Also here: a rule that already fails keeps FAIL, and its result has no room for the reason.
+    for (id, why) in &review_unknown {
+        limitations.push(format!("{id} {why}"));
+    }
     let mut report = Report::new("ERC", p, rules, f, not_implemented, limitations);
     // A rating rule that could not evaluate a part checked nothing for it: UNKNOWN, never PASS.
-    for (id, why) in stress_unknown {
+    for (id, why) in stress_unknown.into_iter().chain(review_unknown) {
         report = report.degrade(id, CheckState::Unknown, &why);
     }
     if let Some(why) = tj_unknown {

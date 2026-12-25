@@ -6,6 +6,7 @@
 //! other field the schematic symbol with refdes R1 (ids are generated, refdes are stable).
 
 use eak_core::{CopperLayer, Project};
+use eak_engineering::router::FailReason;
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine};
 use eak_validation::drc;
 use serde_json::{json, Value};
@@ -185,8 +186,20 @@ fn the_proof_is_reported_and_a_closed_path_names_the_keepout_that_closes_it() {
     ]});
     assert!(exec(&mut e, wall).accepted);
     let r = exec(&mut e, json!({"type": "AutoRoute"}));
-    assert!(!r.accepted, "nothing can cross the wall");
-    let why = format!("{:?}", r.error);
+    // GND still routes: a via beside each pad joins it to the In1 plane, which the wall (tracks
+    // only) does not cut. SIG has no way across.
+    assert!(r.accepted, "{:?}", r.error);
+    let why = r.warnings.join("\n");
+    let route = r.route.expect("AutoRoute reports per net");
+    let sig = route.outcomes.iter().find(|o| o.net == "SIG").unwrap();
+    assert!(
+        !sig.routed && sig.failures[0].reason == FailReason::NoPath,
+        "{sig:?}"
+    );
+    assert!(
+        route.outcomes.iter().any(|o| o.net == "GND" && o.routed),
+        "{route:?}"
+    );
     assert!(
         why.contains("only keep-out regions close the path"),
         "{why}"
@@ -293,11 +306,12 @@ fn the_same_board_routes_to_the_same_copper_every_run() {
     use std::io::Write;
     // Pinned from CI run after router obstacle inflation & dynamic via radius fixes,
     // equal on linux, windows, macos-arm and macos-intel. A deliberate router change
-    // updates these values (and says so in its commit).
+    // updates these values (and says so in its commit). route_ref4 is placed by AutoPlace, so a
+    // deliberate placement change updates it too (last: the router of ADR-0080).
     let pinned: [(&str, (usize, usize, u64)); 3] = [
-        ("route_inner_keepout", (13, 4, 0x3c7e_6d50_88ea_36e1)),
-        ("route_ref4", (123, 12, 0x21dc_579a_d31f_9a1a)),
-        ("route_constrained4", (46, 2, 0xb19b_3f00_8dfe_6f5f)),
+        ("route_inner_keepout", (7, 4, 0x8d9e_c503_6033_4742)),
+        ("route_ref4", (25, 8, 0xd8aa_7797_9c75_29c0)),
+        ("route_constrained4", (16, 5, 0x3bba_4cb4_f34e_b1f7)),
     ];
     let mut mismatches = Vec::new();
     for (board, want) in pinned {
@@ -377,10 +391,9 @@ fn a_blind_span_is_used_where_no_through_via_fits() {
     );
 }
 
-/// Per-net inflation: a 3 A +5V rail (about 1.3 mm wide) inflates the shared grid by more than
-/// the 0.67 mm gap between the SOIC-8 pads, so on that grid every pad's own cell is blocked and
-/// the escapes found no path (NO_LEGAL_PATH). Each signal net now retries on a grid inflated for
-/// its own clearance and width, and the board routes complete and DRC clean.
+/// A 3 A +5V rail (about 1.3 mm wide) next to SOIC-8 pads with 0.67 mm gaps: inflating every net
+/// for the widest one closed every pad. Each net routes on a grid of its own width and spacing, and
+/// the board routes complete and DRC clean.
 #[test]
 fn fine_pitch_escapes_route_next_to_a_wide_power_net() {
     let (e, warnings) = build("route_fine_pitch", 0);

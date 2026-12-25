@@ -13,7 +13,27 @@ your agent name and session, and lets EAK's deterministic validators (not you) j
 | MCP (stdio) | `eak mcp` or `eak-mcp` — e.g. `claude mcp add eak -- eak mcp` |
 | Any tool by name | `eak call <TOOL> '<ARGS_JSON>' --json` |
 
-List tools with `eak tools --json` (or MCP `tools/list`). Full reference: `docs/ENGINEERING_API.md`.
+List every tool with `eak tools --json`. MCP `tools/list` shows a core set (ADR-0083): find the rest
+with `find_tools`, read a schema with `describe_tool`, and run any tool with `call_tool`. Start the
+server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full reference:
+`docs/ENGINEERING_API.md`.
+
+How to engineer with these tools, and what to do about each kind of finding, is in the playbook:
+`eak playbook`, or `guide {"topic":"playbook"}`.
+
+## Stages and gates (ADR-0083)
+
+`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate and
+which tool to run next. Two gates are enforced for agents:
+
+| Gate | Holds | Clear when |
+|---|---|---|
+| `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
+| `release` | `export_manufacturing {"draft":false}` | ERC and DRC have no error |
+
+A refusal is `precondition` with `details.gate`, the failing `checks` with the tool to `run`, and the
+findings. Disabling a rule does not open a gate. Only a person can waive `pcb_sync`, in an
+interactive terminal: `eak gate waive <FINGERPRINT> <REASON>`. A new error needs a new decision.
 
 ## Project context
 
@@ -105,10 +125,10 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
 | `knowledge` | none for the design; `knowledge_import` writes only `knowledge/index.json` | `knowledge_search`, `knowledge_lookup`, `knowledge_cite`, `knowledge_import` (ADR-0024): advisory text with source/page/revision/hash, **never a validation result** |
-| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until ERC has run on the committed schematic |
+| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until the `pcb_sync` gate is clear. `save_checkpoint` saves a named snapshot |
 | `proposal` | `<project>/proposals/` only; never applies | `proposal_begin`, `proposal_status`, `proposal_list`, `proposal_submit`, `proposal_discard` (ADR-0051, see "Propose mode") |
 | `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_history` (ADR-0053, see "WEFT orchestration") |
-| `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `guide`, `design_spec_schema` |
+| `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `find_tools`, `describe_tool`, `call_tool`, `guide`, `design_spec_schema` |
 
 ## Requirements (schema v9, ADR-0057; conflicts and domain classification v11, ADR-0060)
 
@@ -166,12 +186,13 @@ and text over wires passes ERC. After you finish or change a sheet:
    and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
    sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
    `neat`.
-3. Fix the findings with typed commands and repeat. Do not call a schematic done while `neat` is
+3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and
+   wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. Do not call a schematic done while `neat` is
    false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an
    almost empty sheet) yourself: they do not affect `neat`.
 
 `neat: true` means every rule ran and none reported a warning or an error. It is not an
-electrical check: run ERC as well. No tool blocks on it yet. In propose mode both tools show the
+electrical check: run ERC as well. Error-level findings hold the `pcb_sync` gate. In propose mode both tools show the
 copy with your proposal applied. The rule table is at the top of
 `crates/eak-validation/src/readability.rs`.
 
@@ -199,6 +220,34 @@ the pictures **after placement** and again **after routing**:
 
 A picture proves nothing: run `run_check drc` as well. A PNG leaves out pad numbers too small to
 read (`pad_numbers_too_small`); raise `png_size` or open the SVG for them.
+
+## Design review checks (ERC-026..032)
+
+`run_check erc` also looks for what a senior engineer looks for in a schematic review. Run it
+before you sync to the PCB and fix the findings; a schematic that only connects is not complete.
+
+| Rule | Expects | Severity |
+|---|---|---|
+| ERC-026 | per supply net, one local capacitor (below 22 µF) to ground per IC on it, plus one per regulator on it | warning |
+| ERC-027 | exactly one pull-up per SDA/SCL line, not below (V - 0.4 V) / 3 mA (1 kΩ if the rail voltage is not declared) | warning |
+| ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
+| ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
+| ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck) | warning |
+| ERC-032 | a series resistance for every LED | warning; error straight across a supply |
+
+- `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
+  why (an IC without a supply pin in its library definition, a crystal without a
+  `load_capacitance` rating, a bus that leaves through a connector). Fix the library data or check
+  it yourself and say so. Do not report it as passed.
+- The rules go by library `category`, reference prefix, pin names and pin types. Give parts you
+  create a real category (`Capacitor`, `Connector`, `Crystal`, `Power`, ...), datasheet pin names
+  and correct pin types, or the rules cannot see them.
+- They do not know your part's datasheet. Strapping pins named as GPIO (ESP32 IO0, IO2, IO8, IO9),
+  capacitor values, internal pull-ups and built-in crystal load capacitors are yours to check. If
+  a warning does not apply for such a reason, say why instead of adding parts.
+
+The heuristics are listed at the top of `crates/eak-validation/src/design_review.rs`.
 
 ## Board flow (DESK method; heuristics, not a certification)
 

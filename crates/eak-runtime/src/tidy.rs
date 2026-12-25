@@ -39,7 +39,7 @@ fn snap_up(v: Nm) -> Nm {
 }
 
 /// Designator order people expect: C2 before C10.
-fn natural_key(refdes: &str) -> (String, u64, String) {
+pub(crate) fn natural_key(refdes: &str) -> (String, u64, String) {
     let digits = refdes
         .find(|c: char| c.is_ascii_digit())
         .unwrap_or(refdes.len());
@@ -81,7 +81,7 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
 }
 
 /// Refuse a result whose connectivity, net names included, is not exactly the original one.
-fn prove_unchanged(before: &Netlist, after: &Netlist) -> Result<(), CommandError> {
+pub(crate) fn prove_unchanged(before: &Netlist, after: &Netlist) -> Result<(), CommandError> {
     let mut changed: BTreeSet<&str> = BTreeSet::new();
     for (a, b) in [(before, after), (after, before)] {
         for net in a.nets.values() {
@@ -106,14 +106,14 @@ fn prove_unchanged(before: &Netlist, after: &Netlist) -> Result<(), CommandError
         what.push("bus connections");
     }
     Err(CommandError::Integrity(format!(
-        "tidy would change connectivity ({} net(s): {}); nothing was changed",
+        "the new drawing would change connectivity ({} net(s): {}); nothing was changed",
         changed.len(),
         what.join(", ")
     )))
 }
 
 /// The sheet's netlist when labels join nothing by name: each net is one island.
-fn islands(p: &Project, sheet: &Id) -> Netlist {
+pub(crate) fn islands(p: &Project, sheet: &Id) -> Netlist {
     let mut q = p.clone();
     let s = &mut q.schematic;
     s.symbols.retain(|_, x| x.sheet_id == *sheet);
@@ -444,7 +444,7 @@ struct Island {
     net: String,
 }
 
-fn near(q: Point, a: Point, b: Point) -> bool {
+pub(crate) fn near(q: Point, a: Point, b: Point) -> bool {
     let tol = ON_SEGMENT_TOL_NM as Nm;
     q.x >= a.x.min(b.x) - tol
         && q.x <= a.x.max(b.x) + tol
@@ -454,7 +454,7 @@ fn near(q: Point, a: Point, b: Point) -> bool {
 }
 
 /// Whether the netlist would join two wires. Wires that merely cross are not joined.
-fn wires_join(a: Point, b: Point, c: Point, d: Point) -> bool {
+pub(crate) fn wires_join(a: Point, b: Point, c: Point, d: Point) -> bool {
     near(a, c, d) || near(b, c, d) || near(c, a, b) || near(d, a, b)
 }
 
@@ -714,7 +714,11 @@ fn rewire(
             labelled.join(", ")
         ));
     }
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route: None,
+    })
 }
 
 /// The sheet with the symbols in their new places and only the fixed wiring on it.
