@@ -19,13 +19,13 @@ export interface ToolbarItem {
   disabled?: string;
   pressed?: boolean;
   title?: string;
-  /** Functional group (file/history, edit tools, view, design checks, manufacturing, app). */
+  /** Functional group (file/history, edit tools, view, design checks, manufacturing). */
   group?: ToolbarGroupId;
   icon?: IconName;
   /** Tool family shown as one split button. */
   split?: SplitId;
 }
-export type ToolbarGroupId = "file" | "edit" | "view" | "checks" | "mfg" | "app";
+export type ToolbarGroupId = "file" | "edit" | "view" | "checks" | "mfg";
 
 /** Name of each group (assistive tech), and the toolbar width (px) below which the group moves into "More". */
 export const GROUPS: Record<ToolbarGroupId, { label: string; minWidth: number }> = {
@@ -34,15 +34,12 @@ export const GROUPS: Record<ToolbarGroupId, { label: string; minWidth: number }>
   checks: { label: "Design · Checks", minWidth: 860 },
   view: { label: "View", minWidth: 1000 },
   mfg: { label: "Manufacturing", minWidth: 1100 },
-  app: { label: "App", minWidth: 1200 },
 };
 /** Name of each split-button family (its group label and dropdown title). */
 export const SPLITS: Record<SplitId, string> = {
   "sch-marks": "Net marks",
   "sch-labels": "Net labels and ports",
   "sch-power": "Power ports",
-  "sch-bus": "Bus tools",
-  "sch-graphics": "Graphics and text",
   "pcb-regions": "Board regions",
   "pcb-checks": "PCB checks",
 };
