@@ -283,7 +283,7 @@ fn esp32_module_gets_its_enable_delay_and_straps() {
     }
     add(&mut e, block);
     let nets = topology(&e);
-    assert_eq!(nets["U1_EN"], ["C3.1", "J1.5", "R1.2", "U1.8"]);
+    assert_eq!(nets["U1_RESET"], ["C3.1", "J1.5", "R1.2", "U1.8"]);
     assert_eq!(nets["U1_IO9"], ["J1.6", "R4.2", "U1.23"]);
     assert_eq!(nets["U1_IO2"], ["R2.2", "U1.5"]);
     assert_values(&e, &[("C3", "1u"), ("R1", "10k"), ("R4", "10k")]);
