@@ -169,8 +169,8 @@ pub(crate) fn render(
             let path = out.join(format!("{stem}-{part}.{format}"));
             let mut entry = json!({"format": format, "path": path});
             let bytes = if *format == "png" {
-                let png = picture::png(&drawn.picture, size)
-                    .map_err(|e| fail(ErrorCode::Internal, e))?;
+                let png =
+                    picture::png(&drawn.picture, size).map_err(|e| fail(ErrorCode::Internal, e))?;
                 entry["width_px"] = json!(png.width);
                 entry["height_px"] = json!(png.height);
                 entry["pad_numbers_too_small"] = json!(png.omitted_text);

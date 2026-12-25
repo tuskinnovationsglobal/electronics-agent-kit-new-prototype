@@ -162,7 +162,11 @@ fn ink_attributes(ink: &Ink) -> String {
         s.push_str(&format!(" fill=\"{}\"", hex(c)));
     }
     if let Some((c, w)) = ink.stroke {
-        s.push_str(&format!(" stroke=\"{}\" stroke-width=\"{}\"", hex(c), num(w)));
+        s.push_str(&format!(
+            " stroke=\"{}\" stroke-width=\"{}\"",
+            hex(c),
+            num(w)
+        ));
     }
     if !ink.dash.is_empty() {
         let dash: Vec<String> = ink.dash.iter().map(|d| num(*d)).collect();
@@ -370,10 +374,7 @@ fn label_path(face: &Face, l: &Label, scale: f64) -> Option<tiny_skia::Path> {
     let mut out = Glyphs {
         path: PathBuilder::new(),
         along: (along.0 * kx, along.1 * kx),
-        up: (
-            (up.0 + along.0 * slant) * ky,
-            (up.1 + along.1 * slant) * ky,
-        ),
+        up: ((up.0 + along.0 * slant) * ky, (up.1 + along.1 * slant) * ky),
         origin: (0.0, 0.0),
     };
     let mut pen = -back;

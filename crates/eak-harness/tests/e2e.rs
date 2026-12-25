@@ -338,7 +338,8 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
         let place = json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": x, "y": 101600000}});
         let r = exec(&dir, last, place);
         let id = r["result"]["created"][0].as_str().unwrap().to_string();
-        let label = json!({"type": "LabelPin", "symbol_id": id, "pin": "1", "name": "SIG", "kind": "net"});
+        let label =
+            json!({"type": "LabelPin", "symbol_id": id, "pin": "1", "name": "SIG", "kind": "net"});
         last = rev(&exec(&dir, rev(&r), label));
     }
     // Synchronisation is refused until ERC has run on this schematic.

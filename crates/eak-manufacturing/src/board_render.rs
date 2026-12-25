@@ -1013,7 +1013,10 @@ mod tests {
         assert_eq!(lit.len(), 1);
         // The track and both pins of net A.
         assert_eq!(lit[0].elements.len(), 3);
-        assert!(lit[0].elements.iter().all(|e| e.net.as_deref() == Some("A")));
+        assert!(lit[0]
+            .elements
+            .iter()
+            .all(|e| e.net.as_deref() == Some("A")));
         assert_eq!(b.picture.count("marker"), 2);
         let svg = picture::svg(&b.picture, "t");
         assert!(svg.contains("data-id=\"DRC-001-aa\"") && svg.contains(">2 DRC-002</text>"));
