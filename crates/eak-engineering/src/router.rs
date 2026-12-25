@@ -193,6 +193,20 @@ pub struct RouteReport {
     pub routing_layers: Vec<CopperLayer>,
 }
 
+/// Why a declared pair with a known gap was not routed coupled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairFail {
+    /// No layer the run may route on gives the declared impedance at the pair's width and gap.
+    NoLayerInBand,
+    /// No corridor wide enough for both members over a useful length.
+    NoCorridor,
+    /// The members cannot both get from their pads to a common coupled part.
+    NoEscape,
+    /// Coupled it left more connections open than routed as two nets.
+    CostsConnections,
+}
+
 /// Routed state of one differential pair: a declared one (`Constraints::diff_pairs`, routed
 /// coupled by `diffpair`) or one detected by name (`routing_intel`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +226,12 @@ pub struct PairReport {
     /// Every connection of both members was routed coupled at `gap_mm`.
     #[serde(default)]
     pub coupled: bool,
+    /// Share of both members' length that runs beside the partner at the pair gap.
+    #[serde(default)]
+    pub coupled_fraction: f64,
+    /// Why (part of) the pair was routed as two single nets.
+    #[serde(default)]
+    pub not_coupled: Option<PairFail>,
     #[serde(default)]
     pub width_mm: Option<f64>,
     #[serde(default)]
@@ -1002,6 +1022,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     // Declared pairs first, coupled, around the fixed copper.
     let mut placed: Vec<Placed> = vec![];
     let mut pair_notes: BTreeMap<usize, String> = BTreeMap::new();
+    let mut pair_fails: BTreeMap<usize, PairFail> = BTreeMap::new();
+    // Connections of pairs that needed the escape router: given up if they cost connections.
+    let mut escaped: BTreeMap<usize, usize> = BTreeMap::new();
     let mut cong = congestion_map(&env, &base).step_penalties();
     for (ci, mate) in mates.iter().enumerate() {
         let Some(cj) = mate.filter(|&cj| cj > ci) else {
@@ -1021,11 +1044,15 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         match diffpair::attempt(&env, rule, pos, neg, &placed, &costs) {
             Ok(pr) => {
                 pair_notes.insert(ip, pr.note);
+                if pr.escaped {
+                    escaped.insert(ip, inn);
+                }
                 placed.extend(pr.placed);
                 let grid = grid_with(&env, placed.iter());
                 cong = congestion_map(&env, &grid).step_penalties();
             }
-            Err(why) => {
+            Err((reason, why)) => {
+                pair_fails.insert(ip, reason);
                 pair_notes.insert(
                     ip,
                     format!("one connection routed as two single nets: {why}"),
@@ -1035,16 +1062,34 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     }
 
     // Everything else, negotiated.
-    let nets: BTreeSet<&String> = conns
-        .iter()
-        .enumerate()
-        .filter(|(ci, _)| !placed.iter().any(|pl| pl.conn == *ci))
-        .map(|(_, c)| &c.net)
-        .collect();
-    let nets: Vec<String> = nets.into_iter().cloned().collect();
+    let unplaced = |placed: &[Placed]| -> Vec<String> {
+        let left = conns.iter().enumerate();
+        let left = left.filter(|(ci, _)| !placed.iter().any(|pl| pl.conn == *ci));
+        let nets: BTreeSet<&String> = left.map(|(_, c)| &c.net).collect();
+        nets.into_iter().cloned().collect()
+    };
+    let nets = unplaced(&placed);
     let mut open: Vec<negotiate::Open> = vec![];
     if !nets.is_empty() {
-        let out = negotiate::run(&env, &nets, &placed);
+        let mut out = negotiate::run(&env, &nets, &placed);
+        if !out.open.is_empty() && !escaped.is_empty() {
+            // A coupled pair is never worth an open connection.
+            let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
+            let kept: Vec<Placed> = placed.iter().filter(|x| !gone(x.conn)).cloned().collect();
+            let alone = negotiate::run(&env, &unplaced(&kept), &kept);
+            if alone.open.len() < out.open.len() {
+                for ci in escaped.keys() {
+                    let why = format!(
+                        "one connection routed as two single nets: COSTS_CONNECTIONS: with the pair coupled {} connection(s) stay open, without {}",
+                        out.open.len(),
+                        alone.open.len()
+                    );
+                    pair_notes.insert(*ci, why);
+                    pair_fails.insert(*ci, PairFail::CostsConnections);
+                }
+                (out, placed) = (alone, kept);
+            }
+        }
         placed.extend(out.placed);
         result.passes = out.passes;
         result.ripups = out.ripups;
@@ -1074,8 +1119,23 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         }
     }
     let open_nets: BTreeSet<&str> = open.iter().map(|o| o.net.as_str()).collect();
+    // Length matching of declared pairs over their whole nets, now that all copper is known.
+    let mut matched: Vec<String> = vec![];
+    for d in &declared {
+        if open_nets.contains(d.positive.as_str()) || open_nets.contains(d.negative.as_str()) {
+            continue;
+        }
+        if let Some(added) = diffpair::match_lengths(&env, d, &mut placed) {
+            matched.push(format!(
+                "{} / {}: {:.3} mm of serpentine added to the shorter net to match lengths",
+                d.positive,
+                d.negative,
+                added / 1e6
+            ));
+        }
+    }
 
-    let mut notes: BTreeSet<String> = BTreeSet::new();
+    let mut notes: BTreeSet<String> = matched.into_iter().collect();
     for pl in &placed {
         for (l, s, e) in &pl.segs {
             result.tracks.push(RoutedTrack {
@@ -1142,7 +1202,15 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         ));
     }
     result.notes = notes.into_iter().collect();
-    result.pairs = pair_reports(&env, &pairs, &placed, &open_nets, &pair_notes, &conns);
+    result.pairs = pair_reports(
+        &env,
+        &pairs,
+        &placed,
+        &open_nets,
+        &pair_notes,
+        &pair_fails,
+        &conns,
+    );
     let final_grid = grid_with(&env, placed.iter());
     result.congestion = congestion_map(&env, &final_grid).hotspots(5, base.origin, opts.pitch);
     let mut nets: BTreeMap<String, usize> = BTreeMap::new();
@@ -1189,12 +1257,49 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> Vec<Conn> {
     out
 }
 
+/// Share of the length of nets `a` and `b` that has the other one beside it (edge to edge at most
+/// one and a half times `gap`), and the planes where that is so.
+fn beside(placed: &[Placed], a: &str, b: &str, gap: Nm) -> (f64, BTreeSet<usize>) {
+    const STEP: f64 = 100_000.0;
+    let of = |net: &str| -> Vec<(usize, Point, Point, Nm)> {
+        let own = placed.iter().filter(|pl| pl.net == net);
+        own.flat_map(|pl| pl.segs.iter().map(|&(l, s, e)| (l, s, e, pl.widths[l])))
+            .collect()
+    };
+    let (pa, pb) = (of(a), of(b));
+    let (mut all, mut near) = (0usize, 0usize);
+    let mut planes = BTreeSet::new();
+    for (own, other) in [(&pa, &pb), (&pb, &pa)] {
+        for &(l, s, e, w) in own {
+            let n = (s.dist(e) / STEP).ceil().max(1.0) as usize;
+            for i in 0..n {
+                let f = (i as f64 + 0.5) / n as f64;
+                let at = Point::new(
+                    s.x + ((e.x - s.x) as f64 * f) as Nm,
+                    s.y + ((e.y - s.y) as f64 * f) as Nm,
+                );
+                let hit = other.iter().any(|&(ol, x, y, ow)| {
+                    let edges = (w + ow) as f64 / 2.0;
+                    ol == l && point_segment_distance(at, x, y) - edges <= gap as f64 * 1.5
+                });
+                all += 1;
+                if hit {
+                    near += 1;
+                    planes.insert(l);
+                }
+            }
+        }
+    }
+    (near as f64 / all.max(1) as f64, planes)
+}
+
 fn pair_reports(
     env: &Env,
     pairs: &[(String, String)],
     placed: &[Placed],
     open: &BTreeSet<&str>,
     pair_notes: &BTreeMap<usize, String>,
+    pair_fails: &BTreeMap<usize, PairFail>,
     conns: &[Conn],
 ) -> Vec<PairReport> {
     let length_nm = |net: &str| -> f64 {
@@ -1233,6 +1338,8 @@ fn pair_reports(
                 note: "found by name only: routed as two independent nets; spacing, coupled impedance and length matching are NOT controlled or verified (declare the pair with SetDiffPair to route it coupled)".into(),
                 declared: false,
                 coupled: false,
+                coupled_fraction: 0.0,
+                not_coupled: None,
                 width_mm: None,
                 gap_mm: None,
                 max_skew_mm: None,
@@ -1262,11 +1369,14 @@ fn pair_reports(
                     .max_skew
                     .map(|s| (length_nm(a) - length_nm(b)).abs() <= s as f64 + 1.0);
             }
+            let (fraction, layers) = beside(placed, a, b, rule.gap);
+            r.coupled_fraction = (fraction * 1e3).round() / 1e3;
+            r.not_coupled = conns
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| &c.net == a)
+                .find_map(|(ci, _)| pair_fails.get(&ci).copied());
             if r.coupled {
-                let layers: BTreeSet<usize> = members
-                    .iter()
-                    .flat_map(|pl| pl.segs.iter().map(|(l, _, _)| *l))
-                    .collect();
                 let (est, ok) = diffpair::impedance_on(env, rule, &layers);
                 r.impedance = est
                     .into_iter()
@@ -1370,6 +1480,29 @@ fn grid_with<'a>(env: &Env, placed: impl Iterator<Item = &'a Placed>) -> Grid {
 }
 
 /// Ids of the pre-existing tracks the given placed copper replaces.
+/// All copper of `pl`: tracks, through vias on every layer, blind and buried vias on theirs.
+fn placed_shapes(pl: &Placed, nl: usize) -> Vec<(usize, Shape)> {
+    let mut out = shapes_for(&pl.segs, &pl.vias, &pl.widths, pl.via_diameter, nl);
+    for (at, s) in &pl.blind {
+        out.extend((s.lo..=s.hi).map(|l| {
+            let pad = Shape {
+                core: Core::Segment(*at, *at),
+                radius: s.diameter as f64 / 2.0,
+            };
+            (l, pad)
+        }));
+    }
+    out
+}
+
+/// The rule `pl` breaks against the fixed copper or `placed`, if any.
+fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
+    violation(env, &pl.shapes, &pl.vias, pl.via_drill, &pl.net, placed).or_else(|| {
+        let mut blind = pl.blind.iter();
+        blind.find_map(|(at, s)| violation(env, &[], &[*at], s.drill, &pl.net, placed))
+    })
+}
+
 fn moved_ids<'a>(placed: impl Iterator<Item = &'a Placed>) -> BTreeSet<String> {
     placed.filter_map(|pl| pl.moved.clone()).collect()
 }

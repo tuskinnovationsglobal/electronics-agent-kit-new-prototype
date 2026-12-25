@@ -3,7 +3,7 @@
 
 use eak_core::pcb_objects::{Region, RegionObject};
 use eak_core::{
-    CopperLayer, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point, Project, Rotation,
+    CopperLayer, DiffPairRule, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point, Project, Rotation,
     Side, Stackup, Track, Via, FR4_ER,
 };
 use eak_engineering::copper;
@@ -378,4 +378,83 @@ fn auto_route_commands_written_before_the_options_still_decode() {
         json,
         serde_json::json!({"type": "AutoRoute", "nets": ["A"]})
     );
+}
+
+/// Two 6 x 6 ball grids at 0.8 mm pitch; the balls named in `nets` (column, row) carry a net.
+fn ball_grids(nets: &[(&str, (usize, usize), (usize, usize))]) -> Project {
+    let mut p = empty("balls", 40.0, 16.0, layers(4, &[1]));
+    let grid = |x0: f64, pick: &dyn Fn(usize) -> (usize, usize)| -> Vec<(f64, f64, &str)> {
+        let mut out = vec![];
+        for r in 0..6 {
+            for c in 0..6 {
+                let net = (0..nets.len()).find(|&k| pick(k) == (c, r));
+                let at = (x0 + 0.8 * c as f64, 6.0 + 0.8 * r as f64);
+                out.push((at.0, at.1, net.map_or("GND", |k| nets[k].0)));
+            }
+        }
+        out
+    };
+    let left = grid(5.0, &|k| nets[k].1);
+    let right = grid(31.0, &|k| nets[k].2);
+    pads(&mut p, "U1", Side::Top, (0.4, 0.4), &left);
+    pads(&mut p, "U2", Side::Top, (0.4, 0.4), &right);
+    p.constraints.default_class.track_width = 125_000;
+    p.constraints.default_class.clearance = 100_000;
+    p.constraints.default_class.via_drill = 200_000;
+    p.constraints.default_class.via_diameter = 400_000;
+    p.constraints.min_track_width = 100_000;
+    p.constraints.min_clearance = 100_000;
+    p.constraints.min_drill = 200_000;
+    p.constraints.min_annular_ring = 100_000;
+    p
+}
+
+fn declare(p: &mut Project, gap: Option<i64>) {
+    p.constraints.diff_pairs.push(DiffPairRule {
+        positive: "SER_P".into(),
+        negative: "SER_N".into(),
+        width: Some(125_000),
+        gap,
+        target_zdiff_ohm: None,
+        zdiff_tolerance_pct: None,
+        max_skew: Some(100_000),
+    });
+}
+
+#[test]
+fn a_declared_pair_couples_between_two_ball_grids() {
+    let balls = [("SER_P", (4, 2), (1, 2)), ("SER_N", (4, 3), (1, 3))];
+    let mut p = ball_grids(&balls);
+    declare(&mut p, Some(150_000));
+    let opts = RouterOptions {
+        nets: Some(vec!["SER_P".into(), "SER_N".into()]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &opts);
+    assert!(res.failed_connections.is_empty(), "{:?}", res.outcomes);
+    commit(&p, &res);
+    let pair = &res.pairs[0];
+    assert!(pair.coupled && pair.not_coupled.is_none(), "{pair:?}");
+    assert!(pair.coupled_fraction > 0.6, "{pair:?}");
+    assert_eq!(pair.skew_within_tolerance, Some(true), "{pair:?}");
+}
+
+/// A pair that cannot be routed coupled (no gap known) still gets members of equal length.
+#[test]
+fn members_routed_alone_are_still_matched_in_length() {
+    let mut p = empty("alone", 30.0, 20.0, layers(2, &[]));
+    let size = (0.8, 0.8);
+    let left = [(4.0, 6.0, "SER_P"), (4.0, 14.0, "SER_N")];
+    let right = [(24.0, 6.0, "SER_P"), (20.0, 14.0, "SER_N")];
+    pads(&mut p, "J1", Side::Top, size, &left);
+    pads(&mut p, "J2", Side::Top, size, &right);
+    declare(&mut p, None);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let length = |net: &str| -> f64 {
+        let own = res.tracks.iter().filter(|t| t.net == net);
+        own.map(|t| t.a.dist(t.b)).sum()
+    };
+    let skew = (length("SER_P") - length("SER_N")).abs();
+    assert!(skew <= 100_000.0, "skew {skew} nm: {:?}", res.notes);
 }

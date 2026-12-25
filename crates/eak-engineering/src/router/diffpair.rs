@@ -149,7 +149,7 @@ fn mid(a: Point, b: Point) -> Point {
 
 /// `pts` offset by `o` to the left of the direction of travel (negative = right), mitred.
 /// `None` when a corner is sharper than 135 degrees (the offset would fold over).
-fn offset(pts: &[Point], o: f64) -> Option<Vec<Point>> {
+pub(super) fn offset(pts: &[Point], o: f64) -> Option<Vec<Point>> {
     let n = pts.len();
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -472,11 +472,212 @@ fn serpentine(
 pub(super) struct PairRoute {
     pub placed: [Placed; 2],
     pub note: String,
+    /// Routed on exact grids with single escapes (`negotiate::couple`).
+    pub escaped: bool,
 }
 
 /// Route a declared pair's matched connections (`cp` of the positive net, `cn` of the negative)
-/// coupled, or say why not.
+/// coupled, or say why not: side by side from pad to pad if there is room, else with each member
+/// escaping from its pads alone to a coupled middle part.
 pub(super) fn attempt(
+    env: &Env,
+    rule: &Coupled,
+    (cp, ip): (&Conn, usize),
+    (cn, inn): (&Conn, usize),
+    placed: &[Placed],
+    costs: &Costs,
+) -> Result<PairRoute, (PairFail, String)> {
+    let why = match side_by_side(env, rule, (cp, ip), (cn, inn), placed, costs) {
+        Ok(pr) => return Ok(pr),
+        Err(why) => why,
+    };
+    let both = |x: String| format!("{why}; {x}");
+    let (layers, off_band) = in_band(env, rule).map_err(|e| (PairFail::NoLayerInBand, e))?;
+    let (na, nb) = partner_ends(cp, cn);
+    let ends = [[cp.a, na], [cp.b, nb]];
+    let (mut pair, share) = negotiate::couple(env, rule, [ip, inn], ends, &layers, placed)
+        .map_err(|(reason, e)| (reason, both(e)))?;
+    let mut note = format!(
+        "coupled over {:.0} % of its length: width {:.3} mm, gap {:.3} mm, each member leaves its pads alone",
+        share * 100.0,
+        rule.width as f64 / 1e6,
+        rule.gap as f64 / 1e6
+    );
+    if !off_band.is_empty() {
+        note.push_str(&format!(
+            "; layers outside the impedance band not used: {}",
+            off_band.join(", ")
+        ));
+    }
+    // Match this connection now, while there is room beside it.
+    if let Some(max) = rule.max_skew {
+        let len = |pl: &Placed| length(&pl.segs);
+        let skew = len(&pair[0]) - len(&pair[1]);
+        if skew.abs() > max as f64 {
+            let short = usize::from(skew > 0.0);
+            let mut all = placed.to_vec();
+            all.extend(pair.iter().cloned());
+            if lengthen(env, &mut all, &pair[short].net, rule.gap, skew.abs(), max as f64) {
+                let own = all.split_off(placed.len());
+                if let Ok(own) = <[Placed; 2]>::try_from(own) {
+                    pair = own;
+                    note.push_str(&format!(
+                        "; length matched with a serpentine ({:.3} mm added)",
+                        skew.abs() / 1e6
+                    ));
+                }
+            }
+        }
+    }
+    Ok(PairRoute {
+        placed: pair,
+        note,
+        escaped: true,
+    })
+}
+
+/// The ends of the negative connection nearest to the positive one's `a` and `b`.
+fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
+    if cp.a.dist(cn.a) + cp.b.dist(cn.b) <= cp.a.dist(cn.b) + cp.b.dist(cn.a) {
+        (cn.a, cn.b)
+    } else {
+        (cn.b, cn.a)
+    }
+}
+
+/// Give the shorter of two complete nets of a declared pair the length it lacks, over the whole
+/// net: DRC-024 sums every track, also the parts that are not coupled. Returns the length added.
+pub(super) fn match_lengths(
+    env: &Env,
+    rule: &DiffPairRule,
+    placed: &mut [Placed],
+) -> Option<f64> {
+    let max = rule.max_skew? as f64;
+    let total = |net: &str| -> f64 {
+        let old = env.p.pcb.tracks.values().filter(|t| t.net == net);
+        let new = placed.iter().filter(|pl| pl.net == net);
+        old.map(|t| t.length()).sum::<f64>() + new.map(|pl| length(&pl.segs)).sum::<f64>()
+    };
+    let skew = total(&rule.positive) - total(&rule.negative);
+    if skew.abs() <= max {
+        return None;
+    }
+    let short = if skew > 0.0 {
+        &rule.negative
+    } else {
+        &rule.positive
+    };
+    lengthen(env, placed, short, rule.gap.unwrap_or(0), skew.abs(), max).then(|| skew.abs())
+}
+
+/// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly
+/// and kept `gap` from other nets' tracks. Nothing changes unless less than `spare` is missing in
+/// the end.
+fn lengthen(
+    env: &Env,
+    placed: &mut [Placed],
+    net: &str,
+    gap: Nm,
+    extra: f64,
+    spare: f64,
+) -> bool {
+    let mine: Vec<usize> = (0..placed.len()).filter(|&k| placed[k].net == net).collect();
+    let mut order: Vec<(usize, usize)> = mine
+        .iter()
+        .flat_map(|&k| (0..placed[k].segs.len()).map(move |i| (k, i)))
+        .collect();
+    let len = |&(k, i): &(usize, usize)| placed[k].segs[i].1.dist(placed[k].segs[i].2);
+    order.sort_by(|x, y| len(y).total_cmp(&len(x)));
+    let bar = |l: usize, a: Point, b: Point, w: Nm| {
+        let shape = Shape {
+            core: Core::Segment(a, b),
+            radius: w as f64 / 2.0,
+        };
+        (l, shape)
+    };
+    // Copper of the net itself a bump must not touch, by segment; bumps join it as they come.
+    let mut own: Vec<((usize, usize), (usize, Shape))> = order
+        .iter()
+        .map(|&(k, i)| {
+            let (l, a, b) = placed[k].segs[i];
+            ((k, i), bar(l, a, b, placed[k].widths[l]))
+        })
+        .collect();
+    let mut rest = extra;
+    let mut bumps: BTreeMap<(usize, usize), Vec<[Point; 4]>> = BTreeMap::new();
+    for &(k, i) in &order {
+        let (l, a, b) = placed[k].segs[i];
+        let w = placed[k].widths[l];
+        let q = ((3 * w).max(w + 2 * gap)) as f64;
+        let fit = ((a.dist(b) - q) / (2.0 * q)).floor().max(0.0) as usize;
+        let (d, n) = (unit(a, b), left(unit(a, b)));
+        for j in 0..fit {
+            if rest < 1.0 {
+                break;
+            }
+            let s0 = q + 2.0 * q * j as f64;
+            let (p0, p1) = (shift(a, d, s0), shift(a, d, s0 + q));
+            let sizes = [6.0, 4.0, 3.0, 2.0, 1.0].map(|x: f64| (x * q).min(rest / 2.0));
+            let tried = sizes.iter().flat_map(|&h| [(h, 1.0), (h, -1.0)]);
+            let mut last = f64::NAN;
+            for (h, side) in tried {
+                // The remaining length caps several sizes at the same height.
+                if side > 0.0 && h == last {
+                    break;
+                }
+                if side < 0.0 {
+                    last = h;
+                }
+                let (u0, u1) = (shift(p0, n, side * h), shift(p1, n, side * h));
+                let three = [bar(l, p0, u0, w), bar(l, u0, u1, w), bar(l, u1, p1, w)];
+                let blocked = violation(env, &three, &[], 0, net, placed).is_some()
+                    || placed.iter().filter(|o| o.net != net).any(|o| {
+                        let tracks = o.segs.iter().filter(|s| s.0 == l);
+                        tracks.map(|s| bar(l, s.1, s.2, o.widths[l])).any(|t| {
+                            three.iter().any(|x| distance(&x.1, &t.1) < gap as f64 - 1.0)
+                        })
+                    })
+                    || own.iter().any(|(at, o)| {
+                        *at != (k, i)
+                            && o.0 == l
+                            && three.iter().any(|x| distance(&x.1, &o.1) < w as f64)
+                    });
+                if blocked {
+                    continue;
+                }
+                own.extend(three.map(|x| ((k, i), x)));
+                bumps.entry((k, i)).or_default().push([p0, u0, u1, p1]);
+                rest -= 2.0 * h;
+                break;
+            }
+        }
+    }
+    if rest > spare {
+        return false;
+    }
+    let nl = env.layers.len();
+    for k in mine {
+        let mut segs = vec![];
+        for (i, &(l, a, b)) in placed[k].segs.iter().enumerate() {
+            let mut cur = a;
+            for p in bumps.get(&(k, i)).into_iter().flatten().flatten() {
+                if cur != *p {
+                    segs.push((l, cur, *p));
+                }
+                cur = *p;
+            }
+            if cur != b {
+                segs.push((l, cur, b));
+            }
+        }
+        placed[k].segs = segs;
+        placed[k].shapes = placed_shapes(&placed[k], nl);
+    }
+    true
+}
+
+/// The pair as one centreline from pad to pad, or why there is no room for it.
+fn side_by_side(
     env: &Env,
     rule: &Coupled,
     (cp, ip): (&Conn, usize),
@@ -487,12 +688,7 @@ pub(super) fn attempt(
     let (Some(&idp), Some(&idn)) = (env.net_ids.get(&cp.net), env.net_ids.get(&cn.net)) else {
         return Err("NO_NET: a member has no net".into());
     };
-    // Pair the negative ends with the positive ones they are nearest to.
-    let (na, nb) = if cp.a.dist(cn.a) + cp.b.dist(cn.b) <= cp.a.dist(cn.b) + cp.b.dist(cn.a) {
-        (cn.a, cn.b)
-    } else {
-        (cn.b, cn.a)
-    };
+    let (na, nb) = partner_ends(cp, cn);
     let (ca, cb) = (mid(cp.a, na), mid(cp.b, nb));
     let w = rule.width as f64;
     let o = (rule.gap as f64 + w) / 2.0;
@@ -659,6 +855,7 @@ pub(super) fn attempt(
     Ok(PairRoute {
         placed: [make(0, ip, cp, idp, sp), make(1, inn, cn, idn, sn)],
         note,
+        escaped: false,
     })
 }
 

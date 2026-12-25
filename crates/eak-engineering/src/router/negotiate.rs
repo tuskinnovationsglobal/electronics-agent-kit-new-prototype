@@ -22,6 +22,9 @@
 use super::*;
 use crate::copper::{core_center, ZoneFill};
 
+mod pair;
+pub(super) use pair::couple;
+
 const CLOSED: u16 = u16::MAX;
 const NONE: u32 = u32::MAX;
 /// A straight grid step costs 10, a diagonal one 14.
@@ -56,7 +59,7 @@ const STUB_CELLS: u32 = 8;
 const MAX_VICTIMS: usize = 10;
 /// A pad whose open surroundings are smaller than a square of this side counts as closed in.
 const POCKET_NM: Nm = 2_000_000;
-const RECOVERY_ROUNDS: usize = 12;
+const RECOVERY_ROUNDS: usize = 4;
 const CLEANUP_ROUNDS: usize = 2;
 
 /// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
@@ -157,6 +160,16 @@ struct Field {
 }
 
 impl Field {
+    /// The grid with a point at `origin` (inside `bb`, near its lower corner) that covers `bb`.
+    fn covering(bb: &Rect, origin: Point, pitch: Nm) -> Field {
+        Field {
+            origin,
+            pitch,
+            cols: ((bb.max.x - origin.x).max(0) / pitch) as usize + 1,
+            rows: ((bb.max.y - origin.y).max(0) / pitch) as usize + 1,
+        }
+    }
+
     fn center(&self, i: usize) -> Point {
         Point::new(
             self.origin.x + (i % self.cols) as Nm * self.pitch,
@@ -430,6 +443,59 @@ struct World {
 }
 
 impl World {
+    fn new(env: &Env, field: Field, slots: Vec<usize>, drill: f64) -> World {
+        let pitch = field.pitch;
+        let n = field.cols * field.rows;
+        let units = |nm: f64| (nm * f64::from(STEP) / pitch as f64).round() as u32;
+        let mut in_smd_pad = vec![false; n];
+        let smd = env.geo.copper.iter().zip(env.classes);
+        for (it, _) in smd.filter(|(_, k)| **k == ObjectClass::SmdPad) {
+            field.cells(&it.shape.core, it.shape.radius, |i| in_smd_pad[i] = true);
+        }
+        let tile = (TILE_NM / pitch).max(1) as usize;
+        let tile_cols = field.cols.div_ceil(tile);
+        let tiles = tile_cols * field.rows.div_ceil(tile);
+        let lean = slots
+            .iter()
+            .enumerate()
+            .map(|(k, &l)| {
+                // The cost of leaving the preferred direction: small on two layers, where every
+                // layer has to carry both, larger where there are layers to choose from.
+                let price = if slots.len() > 2 { STEP * 3 / 10 } else { 1 };
+                let asked = env.opts.directions.iter();
+                let asked = asked.rev().find(|d| d.layer == env.layers[l]);
+                match asked
+                    .map(|d| d.direction)
+                    .unwrap_or(match (slots.len(), k % 2) {
+                        (1, _) => Direction::Any,
+                        (_, 0) => Direction::Horizontal,
+                        _ => Direction::Vertical,
+                    }) {
+                    Direction::Any => (0, 0),
+                    Direction::Horizontal => (0, price),
+                    Direction::Vertical => (price, 0),
+                }
+            })
+            .collect();
+        World {
+            field,
+            n,
+            lean,
+            tile,
+            tile_cols,
+            history: vec![vec![0; tiles]; slots.len()],
+            own_drill: vec![0; n],
+            serial: 0,
+            in_smd_pad,
+            // `via_cost` is given in tenths of a 0.25 mm step.
+            via_cost: units(env.opts.via_cost as f64 * 25_000.0),
+            via_in_pad: units(VIA_IN_PAD_NM),
+            turn: [0, units(60_000.0), units(150_000.0), units(600_000.0), 0],
+            via_apart: ((env.hole_min + drill) / pitch as f64).powi(2),
+            slots,
+        }
+    }
+
     fn tile_of(&self, c: usize, r: usize) -> usize {
         (r / self.tile) * self.tile_cols + c / self.tile
     }
@@ -537,7 +603,13 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
         let dx = c0.saturating_sub(c).max(c.saturating_sub(c1)) as u32;
         let dy = r0.saturating_sub(r).max(r.saturating_sub(r1)) as u32;
         let (mn, mx) = (dx.min(dy), dx.max(dy));
-        mn * DIAGONAL + (mx - mn) * STEP
+        let least = mn * DIAGONAL + (mx - mn) * STEP;
+        // Negotiation passes only need good routes, found fast; `clean_up` takes the detours out.
+        if q.mode.history {
+            least + least / 5
+        } else {
+            least
+        }
     };
     for p in q.from {
         let st = p.state as usize;
@@ -820,12 +892,7 @@ impl<'a> Router<'a> {
             bb.min.x + best_phase(pads().map(|p| p.x), bb.min.x, pitch),
             bb.min.y + best_phase(pads().map(|p| p.y), bb.min.y, pitch),
         );
-        let field = Field {
-            origin,
-            pitch,
-            cols: ((bb.max.x - origin.x).max(0) / pitch) as usize + 1,
-            rows: ((bb.max.y - origin.y).max(0) / pitch) as usize + 1,
-        };
+        let field = Field::covering(&bb, origin, pitch);
         let n = field.cols * field.rows;
 
         // Nets with the same needs share a profile.
@@ -833,21 +900,10 @@ impl<'a> Router<'a> {
         let mut profile_of: Vec<usize> = vec![];
         for net in nets {
             let s = &env.specs[net];
-            let through = SpanRule {
-                lo: 0,
-                hi: nl - 1,
-                drill: s.via_drill,
-                diameter: s.via_diameter,
-            };
-            let mut spans = vec![];
-            if nl > 1 {
-                spans.push(through);
-                spans.extend(env.base.spans.iter().copied());
-            }
             let p = Profile {
                 group: env.rules.of(net),
                 widths: env.widths(net),
-                spans,
+                spans: spans_of(env, s),
             };
             let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
@@ -867,11 +923,6 @@ impl<'a> Router<'a> {
                 }
             })
             .collect();
-        let mut in_smd_pad = vec![false; n];
-        let smd = env.geo.copper.iter().zip(env.classes);
-        for (it, _) in smd.filter(|(_, k)| **k == ObjectClass::SmdPad) {
-            field.cells(&it.shape.core, it.shape.radius, |i| in_smd_pad[i] = true);
-        }
 
         // Pours of the nets, in geometric order.
         let mut fills: Vec<(usize, ZoneFill)> = env
@@ -888,54 +939,12 @@ impl<'a> Router<'a> {
             .collect();
         fills.sort_by_key(|(plane, f)| (*plane, f.origin, f.cols, f.rows));
 
-        let units = |nm: f64| (nm * f64::from(STEP) / pitch as f64).round() as u32;
         let drill = profiles
             .iter()
             .flat_map(|p| p.spans.iter().map(|s| s.drill))
             .max()
             .unwrap_or(0) as f64;
-        let tile = (TILE_NM / pitch).max(1) as usize;
-        let tile_cols = field.cols.div_ceil(tile);
-        let tiles = tile_cols * field.rows.div_ceil(tile);
-        let lean = slots
-            .iter()
-            .enumerate()
-            .map(|(k, &l)| {
-                // The cost of leaving the preferred direction: small on two layers, where every
-                // layer has to carry both, larger where there are layers to choose from.
-                let price = if slots.len() > 2 { STEP * 3 / 10 } else { 1 };
-                let asked = env.opts.directions.iter();
-                let asked = asked.rev().find(|d| d.layer == env.layers[l]);
-                match asked
-                    .map(|d| d.direction)
-                    .unwrap_or(match (slots.len(), k % 2) {
-                        (1, _) => Direction::Any,
-                        (_, 0) => Direction::Horizontal,
-                        _ => Direction::Vertical,
-                    }) {
-                    Direction::Any => (0, 0),
-                    Direction::Horizontal => (0, price),
-                    Direction::Vertical => (price, 0),
-                }
-            })
-            .collect();
-        let world = World {
-            field,
-            n,
-            lean,
-            tile,
-            tile_cols,
-            history: vec![vec![0; tiles]; slots.len()],
-            own_drill: vec![0; n],
-            serial: 0,
-            in_smd_pad,
-            // `via_cost` is given in tenths of a 0.25 mm step.
-            via_cost: units(env.opts.via_cost as f64 * 25_000.0),
-            via_in_pad: units(VIA_IN_PAD_NM),
-            turn: [0, units(60_000.0), units(150_000.0), units(600_000.0), 0],
-            via_apart: ((env.hole_min + drill) / pitch as f64).powi(2),
-            slots,
-        };
+        let world = World::new(env, field, slots, drill);
         let mut r = Router {
             env,
             fixed,
@@ -1105,87 +1114,20 @@ impl<'a> Router<'a> {
         });
     }
 
-    /// Whether a track of `net` along `a`-`b` keeps every rule against the fixed copper.
-    fn clear(&self, plane: usize, a: Point, b: Point, width: Nm, net: &str) -> bool {
-        if a == b {
-            return true;
-        }
-        let shape = Shape {
-            core: Core::Segment(a, b),
-            radius: width as f64 / 2.0,
-        };
-        violation(self.env, &[(plane, shape)], &[], 0, net, self.fixed).is_none()
-    }
-
-    /// Where a route of job `j` may meet piece `piece`: the open grid points on it and, for a
-    /// pad with hardly any, stubs that leave its centre straight along an axis.
+    /// Where a route of job `j` may meet piece `piece`.
     fn find_ports(&self, j: usize, piece: usize, track: &[Vec<u16>]) -> Vec<Port> {
         let job = &self.jobs[j];
         let q = &self.pieces[piece];
         let Some(slot) = self.slot_of[q.plane] else {
             return vec![];
         };
-        let (w, field) = (&self.world, &self.world.field);
-        let base = slot * w.n;
-        let map = &track[slot];
-        let center = core_center(&q.shape.core);
-        let units = f64::from(STEP) / field.pitch as f64;
-        let mut out = vec![];
-        field.cells(&q.shape.core, q.shape.radius, |i| {
-            if open_for(map[i], job.id) {
-                // A little dearer than walking on, so tracks end at the middle of the pad.
-                let cost = if q.pad {
-                    (octile(center, field.center(i)) * units * 1.2) as u32
-                } else {
-                    0
-                };
-                out.push(Port {
-                    state: (base + i) as u32,
-                    cost,
-                    stub: vec![],
-                });
-            }
-        });
-        if !q.pad || out.len() >= 3 {
-            return out;
-        }
-        let bb = q.shape.bbox();
         let width = self.profiles[job.profile].widths[q.plane];
-        for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let size = if ux != 0 { bb.width() } else { bb.height() };
-            let (mut t, mut found, mut last) = (0, 0, None);
-            while t <= size / 2 + 1_500_000 && found < 2 {
-                let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
-                t += field.pitch;
-                let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], job.id)) else {
-                    continue;
-                };
-                last = Some(i);
-                let g = field.center(i);
-                let d = g.minus(center);
-                let along = d.x * ux + d.y * uy;
-                let aside = if ux != 0 { d.y.abs() } else { d.x.abs() };
-                if along <= aside {
-                    continue;
-                }
-                let bend = Point::new(
-                    center.x + ux * (along - aside),
-                    center.y + uy * (along - aside),
-                );
-                if !self.clear(q.plane, center, bend, width, &job.net) {
-                    break;
-                }
-                if self.clear(q.plane, bend, g, width, &job.net) {
-                    out.push(Port {
-                        state: (base + i) as u32,
-                        cost: ((along as f64 + 0.4 * aside as f64) * units) as u32,
-                        stub: vec![center, bend],
-                    });
-                    found += 1;
-                }
-            }
-        }
-        out
+        ports_of(
+            (self.env, self.fixed, &self.world),
+            (slot, q),
+            (job.id, &job.net, width),
+            &track[slot],
+        )
     }
 
     /// Whether a stub of job `j` on plane `l` (from a pad to grid point `end`) is too close to a
@@ -1408,8 +1350,6 @@ impl<'a> Router<'a> {
 
     /// Geometry of a found path, with the stubs at its ends.
     fn leg(&self, j: usize, group: usize, f: &Found, src: &[PortRef], dst: &[PortRef]) -> Leg {
-        let w = &self.world;
-        let n = w.n;
         let profile = &self.profiles[self.jobs[j].profile];
         let stub = |ports: &[PortRef], state: u32| -> Vec<Point> {
             ports
@@ -1420,50 +1360,14 @@ impl<'a> Router<'a> {
                 .and_then(|p| self.ports[p.piece as usize].as_ref()?.get(p.index as usize))
                 .map_or_else(Vec::new, |p| p.stub.clone())
         };
-        let mut leg = Leg {
+        let (head, tail) = (
+            stub(src, f.states[0]),
+            stub(dst, f.states[f.states.len() - 1]),
+        );
+        Leg {
             group,
-            ..Default::default()
-        };
-        let first = f.states[0];
-        let last = f.states[f.states.len() - 1];
-        let mut run: Vec<Point> = stub(src, first);
-        let mut slot = first as usize / n;
-        let mut spans = f.vias.iter();
-        let reuse = |leg: &mut Leg, i: usize, span: usize| {
-            let s = profile.spans[span];
-            for (k, &plane) in w.slots.iter().enumerate() {
-                if (s.lo..=s.hi).contains(&plane) {
-                    leg.states.push((k * n + i) as u32);
-                }
-            }
-        };
-        for &st in &f.states {
-            let (k, i) = (st as usize / n, st as usize % n);
-            let at = w.field.center(i);
-            if k != slot {
-                push_run(&mut leg.segs, w.slots[slot], &run);
-                run.clear();
-                slot = k;
-                if let Some(&span) = spans.next() {
-                    leg.vias.push((at, span));
-                    reuse(&mut leg, i, span);
-                }
-            }
-            run.push(at);
-            leg.states.push(st);
+            ..trace(&self.world, profile, f, head, tail)
         }
-        match f.landing {
-            Some((span, _, _)) => {
-                let i = last as usize % n;
-                leg.vias.push((w.field.center(i), span));
-                reuse(&mut leg, i, span);
-            }
-            None => run.extend(stub(dst, last).into_iter().rev()),
-        }
-        push_run(&mut leg.segs, w.slots[slot], &run);
-        leg.states.sort_unstable();
-        leg.states.dedup();
-        leg
     }
 
     fn route_of(&self, j: usize, legs: Vec<Leg>, open: Vec<usize>) -> Route {
@@ -1827,29 +1731,27 @@ impl<'a> Router<'a> {
                     .filter(|v| v.1 > 0)
                     .map(|v| (v.0, profile.spans[v.1]))
                     .collect();
-                let mut shapes =
-                    shapes_for(&leg.segs, &through, &profile.widths, spec.via_diameter, nl);
-                for (at, s) in &blind {
-                    shapes.extend((s.lo..=s.hi).map(|l| {
-                        let pad = Shape {
-                            core: Core::Segment(*at, *at),
-                            radius: s.diameter as f64 / 2.0,
-                        };
-                        (l, pad)
-                    }));
-                }
+                let mut pl = Placed {
+                    conn: usize::MAX,
+                    net: job.net.clone(),
+                    id: env.net_ids[&job.net],
+                    widths: profile.widths.clone(),
+                    via_drill: spec.via_drill,
+                    via_diameter: spec.via_diameter,
+                    segs: leg.segs.clone(),
+                    vias: through,
+                    blind,
+                    shapes: vec![],
+                    pair: false,
+                    moved: None,
+                };
+                pl.shapes = placed_shapes(&pl, nl);
                 // The exact check: nothing that fails it is returned.
-                let why = violation(env, &shapes, &through, spec.via_drill, &job.net, &placed)
-                    .or_else(|| {
-                        blind.iter().find_map(|(at, s)| {
-                            violation(env, &[], &[*at], s.drill, &job.net, &placed)
-                        })
-                    });
-                if let Some(why) = why {
+                if let Some(why) = conflict(env, &pl, &placed) {
                     let (a, b) = leg.segs.first().map_or_else(
                         || {
                             (
-                                through.first().copied().unwrap_or_default(),
+                                pl.vias.first().copied().unwrap_or_default(),
                                 Point::default(),
                             )
                         },
@@ -1869,20 +1771,7 @@ impl<'a> Router<'a> {
                     });
                     continue;
                 }
-                placed.push(Placed {
-                    conn: usize::MAX,
-                    net: job.net.clone(),
-                    id: env.net_ids[&job.net],
-                    widths: profile.widths.clone(),
-                    via_drill: spec.via_drill,
-                    via_diameter: spec.via_diameter,
-                    segs: leg.segs.clone(),
-                    vias: through,
-                    blind,
-                    shapes,
-                    pair: false,
-                    moved: None,
-                });
+                placed.push(pl);
             }
         }
         let mut other_maps: BTreeMap<(usize, bool), Maps> = BTreeMap::new();
@@ -2173,6 +2062,158 @@ impl<'a> Router<'a> {
     }
 }
 
+/// The vias a net may use: its through via, then the allowed blind and buried spans.
+fn spans_of(env: &Env, spec: &NetSpec) -> Vec<SpanRule> {
+    let nl = env.layers.len();
+    let mut spans = vec![];
+    if nl > 1 {
+        spans.push(SpanRule {
+            lo: 0,
+            hi: nl - 1,
+            drill: spec.via_drill,
+            diameter: spec.via_diameter,
+        });
+        spans.extend(env.base.spans.iter().copied());
+    }
+    spans
+}
+
+/// Whether a track of `net` along `a`-`b` keeps every rule against the fixed copper and `placed`.
+fn clear(
+    env: &Env,
+    placed: &[Placed],
+    plane: usize,
+    (a, b): (Point, Point),
+    width: Nm,
+    net: &str,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let shape = Shape {
+        core: Core::Segment(a, b),
+        radius: width as f64 / 2.0,
+    };
+    violation(env, &[(plane, shape)], &[], 0, net, placed).is_none()
+}
+
+/// Where a track of net `id` may meet piece `q` on routing slot `slot` (`map`: the closed cells
+/// there): the open grid points on it and, for a pad with hardly any, stubs that leave its
+/// centre straight along an axis.
+fn ports_of(
+    (env, fixed, w): (&Env, &[Placed], &World),
+    (slot, q): (usize, &Piece),
+    (id, net, width): (u16, &str, Nm),
+    map: &[u16],
+) -> Vec<Port> {
+    let field = &w.field;
+    let base = slot * w.n;
+    let center = core_center(&q.shape.core);
+    let units = f64::from(STEP) / field.pitch as f64;
+    let mut out = vec![];
+    field.cells(&q.shape.core, q.shape.radius, |i| {
+        if open_for(map[i], id) {
+            // A little dearer than walking on, so tracks end at the middle of the pad.
+            let cost = if q.pad {
+                (octile(center, field.center(i)) * units * 1.2) as u32
+            } else {
+                0
+            };
+            out.push(Port {
+                state: (base + i) as u32,
+                cost,
+                stub: vec![],
+            });
+        }
+    });
+    if !q.pad || out.len() >= 3 {
+        return out;
+    }
+    let bb = q.shape.bbox();
+    for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let size = if ux != 0 { bb.width() } else { bb.height() };
+        let (mut t, mut found, mut last) = (0, 0, None);
+        while t <= size / 2 + 1_500_000 && found < 2 {
+            let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
+            t += field.pitch;
+            let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], id)) else {
+                continue;
+            };
+            last = Some(i);
+            let g = field.center(i);
+            let d = g.minus(center);
+            let along = d.x * ux + d.y * uy;
+            let aside = if ux != 0 { d.y.abs() } else { d.x.abs() };
+            if along <= aside {
+                continue;
+            }
+            let bend = Point::new(
+                center.x + ux * (along - aside),
+                center.y + uy * (along - aside),
+            );
+            if !clear(env, fixed, q.plane, (center, bend), width, net) {
+                break;
+            }
+            if clear(env, fixed, q.plane, (bend, g), width, net) {
+                out.push(Port {
+                    state: (base + i) as u32,
+                    cost: ((along as f64 + 0.4 * aside as f64) * units) as u32,
+                    stub: vec![center, bend],
+                });
+                found += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Geometry of a found path between a stub at each end: `head` from the start pad to the first
+/// grid point, `tail` from the last one, both given outwards from their pad.
+fn trace(w: &World, profile: &Profile, f: &Found, head: Vec<Point>, tail: Vec<Point>) -> Leg {
+    let n = w.n;
+    let mut leg = Leg::default();
+    let first = f.states[0];
+    let last = f.states[f.states.len() - 1];
+    let mut run: Vec<Point> = head;
+    let mut slot = first as usize / n;
+    let mut spans = f.vias.iter();
+    let reuse = |leg: &mut Leg, i: usize, span: usize| {
+        let s = profile.spans[span];
+        for (k, &plane) in w.slots.iter().enumerate() {
+            if (s.lo..=s.hi).contains(&plane) {
+                leg.states.push((k * n + i) as u32);
+            }
+        }
+    };
+    for &st in &f.states {
+        let (k, i) = (st as usize / n, st as usize % n);
+        let at = w.field.center(i);
+        if k != slot {
+            push_run(&mut leg.segs, w.slots[slot], &run);
+            run.clear();
+            slot = k;
+            if let Some(&span) = spans.next() {
+                leg.vias.push((at, span));
+                reuse(&mut leg, i, span);
+            }
+        }
+        run.push(at);
+        leg.states.push(st);
+    }
+    match f.landing {
+        Some((span, _, _)) => {
+            let i = last as usize % n;
+            leg.vias.push((w.field.center(i), span));
+            reuse(&mut leg, i, span);
+        }
+        None => run.extend(tail.into_iter().rev()),
+    }
+    push_run(&mut leg.segs, w.slots[slot], &run);
+    leg.states.sort_unstable();
+    leg.states.dedup();
+    leg
+}
+
 /// Bounding box of a track along `a`-`b`.
 fn boxed(a: Point, b: Point, half: f64) -> Rect {
     Rect {
@@ -2285,7 +2326,6 @@ fn fixed_maps(
 ) -> (Planes, Planes) {
     let c = &env.p.constraints;
     let n = field.cols * field.rows;
-    let nl = env.layers.len();
     let inside = inside_board(env, field);
     let blank: Vec<u16> = inside.iter().map(|&i| if i { 0 } else { CLOSED }).collect();
     let mut track: Planes = vec![blank.clone(); slots.len()];
@@ -2345,44 +2385,13 @@ fn fixed_maps(
     }
 
     // Copper (DRC-002).
-    let id_of = |net: &str| -> u16 {
-        env.net_ids
-            .get(net)
-            .and_then(|&i| u16::try_from(i).ok())
-            .unwrap_or(CLOSED)
-    };
-    let mut copper = |l: usize, shape: &Shape, net: &str, class: ObjectClass| {
-        let (id, group) = (id_of(net), env.rules.of(net));
-        let inner = l != 0 && l + 1 != nl;
-        if let Some(k) = slots.iter().position(|&s| s == l) {
-            let mine = (profile.group, ObjectClass::Track);
-            let gap = env.rules.gap(c, inner, mine, (group, class));
-            let r = on_grid(gap + half(l), field.pitch);
-            close(&mut track[k], &shape.core, shape.radius + r, id);
-        }
-        for (map, s) in via.iter_mut().zip(&profile.spans) {
-            if (s.lo..=s.hi).contains(&l) {
-                let mine = (profile.group, ObjectClass::Via);
-                let gap = env.rules.gap(c, inner, mine, (group, class));
-                let r = gap + s.diameter as f64 / 2.0;
-                close(map, &shape.core, shape.radius + r, id);
-            }
-        }
-    };
     for (it, class) in env.geo.copper.iter().zip(env.classes) {
         if let Some(l) = env.p.pcb.board.stackup.index_of(it.layer) {
-            copper(l, &it.shape, &it.net, *class);
+            let to = (&mut track, &mut via);
+            close_copper((env, field, slots, profile), (l, &it.shape, &it.net, *class), to);
         }
     }
-    for pl in fixed {
-        for (l, s) in &pl.shapes {
-            let class = match s.core {
-                Core::Segment(a, b) if a == b => ObjectClass::Via,
-                _ => ObjectClass::Track,
-            };
-            copper(*l, s, &pl.net, class);
-        }
-    }
+    close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
 
     // Holes: copper to hole (DRC-018) and hole to hole (DRC-019, also within a net).
     let hole_gap = |k: ObjectClass| {
@@ -2392,7 +2401,7 @@ fn fixed_maps(
     for h in &env.geo.holes {
         let core = Core::Segment(h.center, h.center);
         let r = h.drill as f64 / 2.0;
-        let id = id_of(&h.net);
+        let id = map_id(env, &h.net);
         for (map, &l) in track.iter_mut().zip(slots) {
             let need = on_grid(hole_gap(ObjectClass::Track) + half(l), field.pitch);
             close(map, &core, r + need, id);
@@ -2404,16 +2413,70 @@ fn fixed_maps(
             close(map, &core, r + need, CLOSED);
         }
     }
-    for pl in fixed {
+    (track, via)
+}
+
+/// A net's id in the maps; `CLOSED` for copper without a net.
+fn map_id(env: &Env, net: &str) -> u16 {
+    env.net_ids
+        .get(net)
+        .and_then(|&i| u16::try_from(i).ok())
+        .unwrap_or(CLOSED)
+}
+
+/// Close the cells copper of `net` on plane `l` keeps tracks and vias of `profile` out of.
+fn close_copper(
+    (env, field, slots, profile): (&Env, &Field, &[usize], &Profile),
+    (l, shape, net, class): (usize, &Shape, &str, ObjectClass),
+    (track, via): (&mut Planes, &mut Planes),
+) {
+    let c = &env.p.constraints;
+    let (id, group) = (map_id(env, net), env.rules.of(net));
+    let inner = l != 0 && l + 1 != env.layers.len();
+    if let Some(k) = slots.iter().position(|&s| s == l) {
+        let mine = (profile.group, ObjectClass::Track);
+        let gap = env.rules.gap(c, inner, mine, (group, class));
+        let r = on_grid(gap + profile.widths[l] as f64 / 2.0, field.pitch);
+        let map = &mut track[k];
+        field.cells(&shape.core, shape.radius + r - 1.0, |i| claim(&mut map[i], id));
+    }
+    for (map, s) in via.iter_mut().zip(&profile.spans) {
+        if (s.lo..=s.hi).contains(&l) {
+            let mine = (profile.group, ObjectClass::Via);
+            let gap = env.rules.gap(c, inner, mine, (group, class));
+            let r = gap + s.diameter as f64 / 2.0;
+            field.cells(&shape.core, shape.radius + r - 1.0, |i| claim(&mut map[i], id));
+        }
+    }
+}
+
+/// Close the cells the copper and the drills of `placed` keep `profile` out of.
+fn close_placed(
+    env: &Env,
+    field: &Field,
+    slots: &[usize],
+    profile: &Profile,
+    placed: &[Placed],
+    track: &mut Planes,
+    via: &mut Planes,
+) {
+    for pl in placed {
+        for (l, s) in &pl.shapes {
+            let class = match s.core {
+                Core::Segment(a, b) if a == b => ObjectClass::Via,
+                _ => ObjectClass::Track,
+            };
+            let what = (*l, s, pl.net.as_str(), class);
+            close_copper((env, field, slots, profile), what, (&mut *track, &mut *via));
+        }
         let blind = pl.blind.iter().map(|(v, s)| (*v, s.drill));
         for (v, d) in pl.vias.iter().map(|v| (*v, pl.via_drill)).chain(blind) {
             for (map, s) in via.iter_mut().zip(&profile.spans) {
-                let need = env.hole_min + (s.drill + d) as f64 / 2.0;
-                close(map, &Core::Segment(v, v), need, CLOSED);
+                let need = env.hole_min + (s.drill + d) as f64 / 2.0 - 1.0;
+                field.cells(&Core::Segment(v, v), need, |i| map[i] = CLOSED);
             }
         }
     }
-    (track, via)
 }
 
 /// Cells on the board: inside the outline and outside every cut-out.
