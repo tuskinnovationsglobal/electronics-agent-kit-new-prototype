@@ -1,33 +1,20 @@
 // Agents workspace (M2.1/M2.2, docs/product/EAK_AGENT_WORKSPACE_SPEC.md, ADR-0058): the control
-// room for agent work on the open project. Context bar · roster (Needs you, Agents, Tasks,
-// Sessions, Runtimes) · work surface for the selection · inspector · activity timeline.
+// room for agent work on the open project. Context bar · roster (Conversations, Needs you, Agents,
+// Tasks, Sessions) · work surface for the selection · inspector · activity timeline.
 //
-// It reads only what EAK recorded: the WEFT journal (`weft_state`), the engineer's review queue and
-// conflicts (ADR-0053), the activity timeline, and the AI tools' sessions and probes (ADR-0054). Its
-// actions are the existing paths: Launch / Sign in / Connect / Stop / Restart through the AI tools
-// IPC, a verdict on the WEFT bus, and Apply inside EAK's proposal review. A capability that does not
-// exist yet (send a message to a session, interrupt, resume, create a task) is said to be
+// It opens on one composer whose agent is already chosen (ADR-0075, ./readiness.ts). The rest reads
+// only what EAK recorded: the agents' message journal (`weft_state`), the engineer's review queue
+// and conflicts (ADR-0053), the activity timeline, and the AI tools' sessions (ADR-0054). A
+// capability that does not exist yet (interrupt or resume a session, create a task) is said to be
 // unavailable, with the reason; nothing here is simulated. It polls files while shown, never a model.
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { EmptyState, Pill } from "../design/ui";
-import type { AiProposal, AiStep, ProviderView } from "../types";
-import {
-  connectBlocker,
-  connectedText,
-  eventText,
-  foundText,
-  launchBlocker,
-  loginBlocker,
-  reasonText,
-  SESSION_STATE_LABEL,
-  signedInText,
-  type AgentSession,
-  type Surface,
-  type ToolStatus,
-} from "../settings/aiTools";
-import { actorName, type ActivityItem, type EngineerRequest, type WeftConflict } from "../shell/activity";
+import { ModelSettings, type ConnectStart } from "../ModelSettings";
+import type { AiProposal, AiStep } from "../types";
+import { eventText, SESSION_STATE_LABEL, type AgentSession } from "../settings/aiTools";
+import { actorName, kindLabel, type ActivityItem, type EngineerRequest, type WeftConflict } from "../shell/activity";
 import { ProposalReviewDialog } from "../shell/ProposalReviewDialog";
 import {
   CHAT,
@@ -41,7 +28,6 @@ import {
   OVERVIEW,
   permissionText,
   revisionText,
-  runtimeText,
   selectionKey,
   SESSION_TONE,
   sessionOf,
@@ -54,23 +40,19 @@ import {
   type NeedsYou,
   type Selection,
 } from "./agentsModel";
-import { ConversationPanel, TASK_TONE_MAP, type StreamingState } from "./ConversationPanel";
-import type {
-  AgentMode,
-  ChatAttachment,
-  ChatEventPayload,
-  Conversation,
-  ConversationSummary,
-  OrchestratedTask,
-  ProjectMemory,
-  RuntimeCapabilityEntry,
-} from "./chatTypes";
+import { IDLE, reduceStream, WAITING, type StreamingState } from "./chatStream";
+import { ConversationList } from "./ConversationList";
+import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type StepStates } from "./ConversationPanel";
+import type { AgentMode, ChatAttachment, ChatEventPayload, Conversation, ConversationSummary, OrchestratedTask } from "./chatTypes";
+import { MemoryPanel } from "./MemoryPanel";
+import { backendOf, choosePick, cliTool, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
+import { useReadiness } from "./useReadiness";
 import type { WeftMessageView, WeftView } from "./weft";
 import "./agents.css";
 
 /** How often the journals and sessions are re-read while the workspace is shown. */
 export const POLL_MS = 2000;
-const NO_PROJECT = "No project is open: the WEFT bus, its tasks and the activity timeline belong to a project. Sessions and runtimes are listed in the roster.";
+const NO_PROJECT = "No project is open: agent messages, tasks and the activity timeline belong to a project. Sessions are listed in the roster.";
 const message = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "");
 const secs = (s: number) => (s ? new Date(s * 1000).toLocaleString() : "—");
 
@@ -107,10 +89,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [readErrors, setReadErrors] = useState<string[]>([]);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
-  const [tools, setTools] = useState<ToolStatus[] | null>(null);
-  const [toolsError, setToolsError] = useState<string | null>(null);
-  const [probing, setProbing] = useState(false);
-  const [probed, setProbed] = useState(false);
   const [sel, setSel] = useState<Selection>(CHAT);
   const [filter, setFilter] = useState("");
   const [thisProject, setThisProject] = useState(true);
@@ -119,8 +97,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<string | null>(null);
-  const [surface, setSurface] = useState<Surface>("terminal");
-  const [prompt, setPrompt] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
 
   // Conversational orchestration state
@@ -128,57 +104,31 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [convSearch, setConvSearch] = useState("");
   const [convProjectOnly, setConvProjectOnly] = useState(true);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [providers, setProviders] = useState<ProviderView[]>([]);
-  const [capabilities, setCapabilities] = useState<RuntimeCapabilityEntry[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
+  const [picked, setPicked] = useState<AgentPick | null>(null);
+  const [connect, setConnect] = useState<ConnectStart | null>(null);
   const [selectedLeadAgent, setSelectedLeadAgent] = useState("lead");
   const [selectedMode, setSelectedMode] = useState<AgentMode>("manual");
-  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<{ text: string; retry: boolean } | null>(null);
   const [proposalsById, setProposalsById] = useState<Record<number, AiProposal>>({});
-  const [stepStates, setStepStates] = useState<
-    Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>
-  >({});
+  const [stepStates, setStepStates] = useState<StepStates>({});
   const [busyStepId, setBusyStepId] = useState<number | null>(null);
   const [chatEvents, setChatEvents] = useState<ActivityItem[]>([]);
-  const [streaming, setStreaming] = useState<StreamingState>({
-    active: false,
-    text: "",
-    thinking: "",
-    activeTools: [],
-    timeline: [],
-    tasks: [],
-    domain: null,
-  });
+  const [streaming, setStreaming] = useState<StreamingState>(IDLE);
   const [selectedOrchTask, setSelectedOrchTask] = useState<OrchestratedTask | null>(null);
-  const [projectMemory, setProjectMemory] = useState<ProjectMemory | null>(null);
-  const [memObjectives, setMemObjectives] = useState("");
-  const [memNotes, setMemNotes] = useState("");
-  const [memSaving, setMemSaving] = useState(false);
-  const prevProviderModelsRef = useRef<Record<string, string>>({});
 
-  useEffect(() => {
-    if (!active) return;
-    if (!projectId) {
-      setProjectMemory(null);
-      setMemObjectives("");
-      setMemNotes("");
-      return;
-    }
-    api
-      .projectMemoryGet(projectId)
-      .then((m) => {
-        setProjectMemory(m);
-        setMemObjectives(m.objectives ?? "");
-        setMemNotes(m.notes ?? "");
-      })
-      .catch(() => {
-        setProjectMemory(null);
-      });
-  }, [active, projectId]);
+  const agentsReady = useReadiness(active, (cli, ok) =>
+    setNotice(ok ? { ok: true, text: `${cli.label} is signed in and ready.` } : { ok: false, text: `${cli.label} is still signed out. Sign in again, or choose another agent.` }),
+  );
+  const { readiness, recheck } = agentsReady;
+  const summary = activeConv?.summary;
+  const pick = choosePick(
+    readiness,
+    picked,
+    summary?.provider_id ? { pick: { backend: summary.provider_id, model: summary.model ?? "" }, answered: (activeConv?.messages.length ?? 0) > 0 } : null,
+  );
+  const backend = backendOf(readiness, pick?.backend);
+  const model = modelOf(backend, pick);
+  const failChat = (e: unknown, retry = false) => setChatError({ text: message(e), retry });
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -196,7 +146,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       setWeft(w.value);
     } else {
       setWeft(null);
-      errors.push(`WEFT journal: ${message(w.reason)}`);
+      errors.push(`Agent messages: ${message(w.reason)}`);
     }
     if (q.status === "fulfilled") {
       setQueue(Array.isArray(q.value) ? q.value : []);
@@ -236,20 +186,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   }, []);
 
-  const probe = useCallback(async () => {
-    setProbing(true);
-    try {
-      const t = await api.agentTools();
-      setTools(Array.isArray(t) ? t : []);
-      setToolsError(null);
-    } catch (e) {
-      setTools(null);
-      setToolsError(message(e));
-    } finally {
-      setProbing(false);
-    }
-  }, []);
-
   const loadConversations = useCallback(async () => {
     try {
       const list = await api.chatListConversations(
@@ -263,8 +199,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           const full = await api.chatGetConversation(next[0].id);
           setActiveConv(full);
           setSel({ kind: "conversation", id: full.summary.id });
-          if (full.summary.provider_id) setSelectedProviderId(full.summary.provider_id);
-          if (full.summary.model) setSelectedModel(full.summary.model);
           setSelectedLeadAgent(full.summary.lead_agent || "lead");
           setSelectedMode(full.summary.agent_mode || "manual");
         } catch {
@@ -276,56 +210,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   }, [convProjectOnly, convSearch, projectId, sel]);
 
-  // Fast local read of saved provider profiles (safe to run on refresh; spawns no CLIs).
-  const loadProviders = useCallback(async () => {
-    try {
-      const provs = await api.modelProviders();
-      if (!Array.isArray(provs)) return;
-      setProviders(provs);
-      const prevMap = prevProviderModelsRef.current;
-      const nextMap: Record<string, string> = {};
-      for (const p of provs) {
-        nextMap[p.id] = p.model ?? "";
-      }
-      prevProviderModelsRef.current = nextMap;
-
-      setSelectedProviderId((prevId) => {
-        const current = provs.find((p) => p.id === prevId);
-        if (current) {
-          const oldModel = prevMap[current.id];
-          const newModel = current.model ?? "";
-          if (oldModel !== undefined && oldModel !== newModel && newModel) {
-            setSelectedModel(newModel);
-          } else {
-            setSelectedModel((m) => m || newModel || current.models?.[0]?.id || "");
-          }
-          return prevId;
-        }
-        const def = provs.find((p) => p.is_default) ?? provs[0];
-        if (def) {
-          setSelectedModel(def.model || def.models?.[0]?.id || "");
-          return def.id;
-        }
-        return "";
-      });
-    } catch {
-      // Ignore if unavailable
-    }
-  }, []);
-
-  // Probes external CLIs + builds capability matrix; called only on initial open & Check again.
-  const loadRuntimeCapabilities = useCallback(async () => {
-    try {
-      const caps = await api.chatRuntimeCapabilities();
-      if (Array.isArray(caps)) setCapabilities(caps);
-    } catch {
-      // Ignore if unavailable
-    }
-  }, []);
-
   const refresh = useCallback(async () => {
-    await Promise.all([loadProject(), loadSessions(), loadConversations(), loadProviders()]);
-  }, [loadProject, loadSessions, loadConversations, loadProviders]);
+    await Promise.all([loadProject(), loadSessions(), loadConversations()]);
+  }, [loadProject, loadSessions, loadConversations]);
 
   // Listen to real-time streaming and orchestration events from eak://chat-event
   useEffect(() => {
@@ -356,87 +243,25 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           },
         ]);
       };
+      setStreaming((s) => reduceStream(s, k));
       if (k.type === "run_started") {
-        setStreaming({ active: true, text: "", thinking: "", activeTools: [], timeline: [], tasks: k.tasks, domain: k.domain });
-        pushActivity("run_started", `Orchestrating (${k.domain}): ${k.tasks.length} task(s)`);
-      } else if (k.type === "task_updated") {
-        setStreaming((s) => ({
-          ...s,
-          tasks: s.tasks.some((t) => t.id === k.task.id)
-            ? s.tasks.map((t) => (t.id === k.task.id ? k.task : t))
-            : [...s.tasks, k.task],
-        }));
-      } else if (k.type === "text_delta") {
-        setStreaming((s) => {
-          const last = s.timeline[s.timeline.length - 1];
-          const timeline =
-            last && last.kind === "text"
-              ? [...s.timeline.slice(0, -1), { kind: "text" as const, text: last.text + k.text }]
-              : [...s.timeline, { kind: "text" as const, text: k.text }];
-          return { ...s, text: s.text + k.text, timeline };
-        });
-      } else if (k.type === "thinking_delta") {
-        setStreaming((s) => ({ ...s, thinking: s.thinking + k.text }));
+        pushActivity("run_started", k.tasks.length > 0 ? `Working (${k.domain}): ${k.tasks.length} task(s)` : `Working (${k.domain})`);
       } else if (k.type === "tool_call_started") {
-        setStreaming((s) => ({
-          ...s,
-          activeTools: [...s.activeTools, { id: k.id, name: k.name, status: "running" }],
-          timeline: [
-            ...s.timeline,
-            { kind: "tool", id: k.id, name: k.name, status: "running" },
-          ],
-        }));
         pushActivity("tool_call", `Running ${k.name}`);
-      } else if (k.type === "tool_call_input") {
-        setStreaming((s) => ({
-          ...s,
-          timeline: s.timeline.some((e) => e.kind === "tool" && e.id === k.call_id)
-            ? s.timeline.map((e) =>
-                e.kind === "tool" && e.id === k.call_id ? { ...e, inputPreview: k.input_preview } : e,
-              )
-            : [
-                ...s.timeline,
-                { kind: "tool", id: k.call_id, name: k.name, inputPreview: k.input_preview, status: "running" },
-              ],
-        }));
-      } else if (k.type === "tool_call_output") {
-        setStreaming((s) => ({
-          ...s,
-          timeline: s.timeline.map((e) =>
-            e.kind === "tool" && e.id === k.call_id
-              ? { ...e, summary: k.summary, status: k.is_error ? "error" : "done" }
-              : e,
-          ),
-        }));
-      } else if (k.type === "tool_executed") {
-        setStreaming((s) => ({
-          ...s,
-          activeTools: s.activeTools.map((t) =>
-            t.id === k.call_id ? { ...t, status: k.is_error ? "error" : "done" } : t,
-          ),
-          timeline: s.timeline.map((e) =>
-            e.kind === "tool" && e.id === k.call_id
-              ? { ...e, status: k.is_error ? "error" : "done" }
-              : e,
-          ),
-        }));
       } else if (k.type === "proposal_created") {
         setProposalsById((prev) => ({ ...prev, [k.proposal.id]: k.proposal }));
-        pushActivity("proposal", `Proposed ${k.proposal.steps.length} step(s) (#${k.proposal.id})`);
+        pushActivity("proposal", `Proposed ${k.proposal.steps.length} step(s)`);
       } else if (k.type === "run_completed") {
-        setStreaming((s) => ({ ...s, active: false }));
         setActiveConv(k.conversation);
         setChatError(null);
         void loadConversations();
       } else if (k.type === "run_cancelled") {
-        setStreaming((s) => ({ ...s, active: false }));
         setActiveConv(k.conversation);
         pushActivity("cancelled", "Generation stopped by user");
         void loadConversations();
       } else if (k.type === "run_failed") {
-        setStreaming((s) => ({ ...s, active: false }));
         setActiveConv(k.conversation);
-        setChatError(k.error);
+        setChatError({ text: k.error, retry: true });
         pushActivity("error", k.error);
         void loadConversations();
       }
@@ -467,14 +292,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     const t = window.setInterval(() => void tick(), POLL_MS);
     return () => window.clearInterval(t);
   }, [active, refresh]);
-
-  useEffect(() => {
-    if (active && !probed) {
-      setProbed(true);
-      void probe();
-      void loadRuntimeCapabilities();
-    }
-  }, [active, probed, probe, loadRuntimeCapabilities]);
 
   const selSession = sel.kind === "session" ? (sessions.find((s) => s.id === sel.id) ?? null) : null;
   const selSessionId = selSession?.id ?? null;
@@ -514,7 +331,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
   };
 
-  // The engineer's answer goes on the WEFT bus to the proposal's author, then the proposal is
+  // The engineer's answer goes to the proposal's author as an agent message, then the proposal is
   // discarded (weft::engineer_verdict, ADR-0053). Nothing here applies a proposal.
   const verdict = (id: string, v: "request_changes" | "reject", body: string, done: string) =>
     act(`verdict:${id}`, async () => {
@@ -526,10 +343,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const dir = weft?.project_dir ?? projectDir;
   const needs = needsYou(weft, queue, conflicts, sessions.filter((s) => inProject(s, dir)));
   const agents = (weft?.agents ?? []).filter((a) => matches(filter, a.card.id, a.card.name, a.card.tool, a.card.model));
+  const taskTitles = (ids: string[]) => ids.map((id) => weft?.tasks.find((t) => t.task.id === id)?.task.title ?? id).join(", ");
   const tree = taskTree(weft?.tasks ?? []);
   const tasks = tree.filter((r) => matches(filter, r.task.task.id, r.task.task.title, r.task.task.owner, r.task.task.status));
   const shownSessions = sessions.filter((s) => (!thisProject || inProject(s, dir)) && matches(filter, s.id, s.label, s.tool, s.state, s.prompt));
-  const runtimes = (tools ?? []).filter((t) => matches(filter, t.id, t.label));
   const messages = weft?.messages ?? [];
   const off = busy !== null;
 
@@ -547,7 +364,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   // Keyboard: "/" focuses the filter, Escape goes back to the overview (or clears the filter),
   // ↑/↓ move between roster rows. Keys typed into a field stay there.
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (review) return;
+    if (review || connect) return;
     const t = e.target as HTMLElement;
     const typing = t.tagName === "INPUT" || t.tagName === "TEXTAREA";
     if (typing) {
@@ -577,12 +394,12 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       <button
         type="button"
         disabled={off}
-        title="Discard it and ask its agent on the WEFT bus to propose again on the current revision"
-        onClick={() => void verdict(pid, "request_changes", `Propose again on revision ${revision ?? "now"}.`, `Proposal ${pid} sent back: discarded, and its agent was asked on the WEFT bus to propose again.`)}
+          title="Discard it and ask its agent to propose again on the current revision"
+          onClick={() => void verdict(pid, "request_changes", `Propose again on revision ${revision ?? "now"}.`, `Proposal sent back: discarded, and its agent was asked to propose again.`)}
       >
         Request changes
       </button>
-      <button type="button" disabled={off} title="Discard it and tell its agent on the WEFT bus" onClick={() => void verdict(pid, "reject", "Rejected by the engineer.", `Proposal ${pid} rejected: discarded, and its agent was told on the WEFT bus.`)}>
+      <button type="button" disabled={off} title="Discard it and tell its agent" onClick={() => void verdict(pid, "reject", "Rejected by the engineer.", `Proposal rejected: discarded, and its agent was told.`)}>
         Reject
       </button>
     </span>
@@ -625,7 +442,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               <div className="ag-msg-meta muted">
                 {m.message.verdict && <span>verdict: {m.message.verdict.replace("_", " ")} · </span>}
                 {m.message.status && <span>status: {TASK_STATUS_LABEL[m.message.status]} · </span>}
-                {m.message.proposal_id && <span>proposal {m.message.proposal_id} · </span>}
+                {m.message.proposal_id && <span title={m.message.proposal_id}>with a proposal · </span>}
                 <span data-delivery={d.answered === null ? "none" : d.answered ? "answered" : "awaiting"}>{d.text}</span>
               </div>
             </li>
@@ -644,26 +461,11 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       const conv = await api.chatGetConversation(id);
       setActiveConv(conv);
       setSel({ kind: "conversation", id: conv.summary.id });
-      const prov = conv.summary.provider_id
-        ? providers.find((p) => p.id === conv.summary.provider_id)
-        : undefined;
-      if (prov) {
-        setSelectedProviderId(prov.id);
-        const savedModel = conv.summary.model ?? "";
-        const validForProv =
-          savedModel &&
-          (!prov.models?.length ||
-            prov.models.some((m) => m.id === savedModel) ||
-            prov.model === savedModel);
-        setSelectedModel(validForProv ? savedModel : (prov.model || prov.models?.[0]?.id || ""));
-      } else if (conv.summary.provider_id && providers.length === 0) {
-        setSelectedProviderId(conv.summary.provider_id);
-        if (conv.summary.model) setSelectedModel(conv.summary.model);
-      }
+      setPicked(null);
       setSelectedLeadAgent(conv.summary.lead_agent || "lead");
       setSelectedMode(conv.summary.agent_mode || "manual");
     } catch (e) {
-      setChatError(message(e));
+      failChat(e);
     }
   };
 
@@ -671,16 +473,13 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     setChatError(null);
     setSelectedOrchTask(null);
     try {
-      const conv = await api.chatCreateConversation(
-        null,
-        selectedProviderId || null,
-        selectedModel.trim() || null,
-      );
+      const conv = await api.chatCreateConversation(null, pick?.backend ?? null, model || null);
+      setPicked(null);
       setActiveConv(conv);
       setSel({ kind: "conversation", id: conv.summary.id });
       await loadConversations();
     } catch (e) {
-      setChatError(message(e));
+      failChat(e);
     }
   };
 
@@ -712,35 +511,32 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     return added;
   };
 
-  const handleSaveMemory = async () => {
-    if (!projectId) return;
-    setMemSaving(true);
+  const renameConversation = async (id: string, title: string) => {
     try {
-      const base: ProjectMemory = projectMemory ?? {
-        project_id: projectId,
-        objectives: "",
-        requirements: [],
-        decisions: [],
-        progress: [],
-        key_files: [],
-        notes: "",
-        updated_at_ms: 0,
-      };
-      const saved = await api.projectMemorySave({
-        ...base,
-        objectives: memObjectives,
-        notes: memNotes,
-      });
-      setProjectMemory(saved);
-      setNotice({ ok: true, text: "Project memory saved" });
+      const renamed = await api.chatRenameConversation(id, title);
+      setActiveConv((c) => (c?.summary.id === id ? { ...c, summary: { ...c.summary, title: renamed.title } } : c));
+      await loadConversations();
     } catch (e) {
-      setChatError(message(e));
-    } finally {
-      setMemSaving(false);
+      failChat(e);
     }
   };
 
-  const handleSendChat = async (text: string, attachments?: ChatAttachment[]) => {
+  const deleteConversation = async (id: string) => {
+    try {
+      await api.chatDeleteConversation(id);
+      if (activeConv?.summary.id === id) {
+        setActiveConv(null);
+        setPicked(null);
+        setSel(CHAT);
+      }
+      await loadConversations();
+    } catch (e) {
+      failChat(e);
+    }
+  };
+
+  /** Send with the chosen agent. False = nothing was sent, so the composer keeps the text. */
+  const handleSendChat = async (text: string, attachments?: ChatAttachment[]): Promise<boolean> => {
     setChatError(null);
     setSelectedOrchTask(null);
     let promptText = text;
@@ -752,36 +548,38 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       promptText = `${text}\n\n[Attached project files]\n${attLines.join("\n")}`;
     }
     let convId = activeConv?.summary.id ?? (sel.kind === "conversation" ? sel.id : null);
+    const tool = cliTool(pick?.backend);
     try {
       if (!convId) {
-        const created = await api.chatCreateConversation(
-          null,
-          selectedProviderId || null,
-          selectedModel.trim() || null,
-        );
+        const created = await api.chatCreateConversation(null, pick?.backend ?? null, model || null);
         convId = created.summary.id;
+        if (selectedLeadAgent !== "lead") await api.chatSetLeadAgent(convId, selectedLeadAgent);
         setActiveConv(created);
         setSel({ kind: "conversation", id: convId });
       }
-      setStreaming({ active: true, text: "", thinking: "", activeTools: [], timeline: [], tasks: [], domain: null });
-      const res = await api.chatSendMessage(
-        convId,
-        promptText,
-        selectedProviderId || null,
-        selectedModel.trim() || null,
-        selectedMode,
-      );
+      setStreaming(WAITING);
+      const res = await api.chatSendMessage(convId, promptText, pick?.backend ?? null, model || null, tool ? "manual" : selectedMode, tool !== null && hasConsent(tool));
       setActiveConv(res.conversation);
       if (res.proposal) {
         const prop = res.proposal;
         setProposalsById((prev) => ({ ...prev, [prop.id]: prop }));
       }
       setStreaming((s) => ({ ...s, active: false }));
+      // A CLI that failed may have been signed out meanwhile.
+      if (tool && res.run.status === "failed") void recheck(tool);
       await loadConversations();
       await loadProject();
+      return true;
     } catch (e) {
       setStreaming((s) => ({ ...s, active: false }));
-      setChatError(message(e));
+      // Was the message stored before it failed? Then it can be retried; else it goes back to the composer.
+      const conv = convId ? await api.chatGetConversation(convId).catch(() => null) : null;
+      const lastUser = [...(conv?.messages ?? [])].reverse().find((m) => m.role === "user");
+      const stored = lastUser?.text.trim() === promptText.trim() && conv?.messages.length !== activeConv?.messages.length;
+      if (conv) setActiveConv(conv);
+      failChat(e, stored);
+      if (tool) void recheck(tool);
+      return stored;
     }
   };
 
@@ -791,7 +589,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     try {
       await api.chatStopGeneration(convId);
     } catch (e) {
-      setChatError(message(e));
+      failChat(e);
     }
   };
 
@@ -812,35 +610,32 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     if (lastUser) await handleSendChat(lastUser.text);
   };
 
-  const handleSelectProvider = async (pid: string) => {
+  const handlePick = async (next: AgentPick) => {
     setChatError(null);
-    setSelectedProviderId(pid);
-    const p = providers.find((x) => x.id === pid);
-    const nextModel = p?.model || p?.models?.[0]?.id || "";
-    setSelectedModel(nextModel);
+    setPicked(next);
     if (activeConv) {
       try {
-        const sum = await api.chatSetModel(activeConv.summary.id, pid || null, nextModel || null);
+        const sum = await api.chatSetModel(activeConv.summary.id, next.backend, next.model || null);
         setActiveConv((c) => (c ? { ...c, summary: sum } : c));
-        await loadConversations();
       } catch (e) {
-        setChatError(message(e));
+        failChat(e);
       }
     }
   };
 
-  const handleSelectModel = async (m: string) => {
-    setChatError(null);
-    setSelectedModel(m);
-    if (activeConv) {
-      try {
-        const sum = await api.chatSetModel(activeConv.summary.id, selectedProviderId || null, m.trim() || null);
-        setActiveConv((c) => (c ? { ...c, summary: sum } : c));
-      } catch {
-        // Ignore transient typing error
-      }
-    }
-  };
+  const signIn = (cli: CliRef) =>
+    act(`login:${cli.tool}`, async () => {
+      await agentsReady.signIn(cli);
+      showWorkspace?.("terminal");
+      return `${cli.label} sign-in opened in the Terminal workspace. Finish it there: EAK notices by itself when you are signed in.`;
+    });
+
+  const openInTerminal = (cli: CliRef) =>
+    act(`terminal:${cli.tool}`, async () => {
+      const v = await api.agentToolLaunch(cli.tool, "terminal", null);
+      showWorkspace?.("terminal");
+      return `${v.label} session ${v.id} started in a new tab of the Terminal workspace`;
+    });
 
   const handleSelectLeadAgent = async (role: string) => {
     setSelectedLeadAgent(role);
@@ -849,7 +644,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         const sum = await api.chatSetLeadAgent(activeConv.summary.id, role);
         setActiveConv((c) => (c ? { ...c, summary: sum } : c));
       } catch (e) {
-        setChatError(message(e));
+        failChat(e);
       }
     }
   };
@@ -861,7 +656,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         const sum = await api.chatSetMode(activeConv.summary.id, mode);
         setActiveConv((c) => (c ? { ...c, summary: sum } : c));
       } catch (e) {
-        setChatError(message(e));
+        failChat(e);
       }
     }
   };
@@ -876,10 +671,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           [step.id]: {
             status: "applied",
             opId: resp.op_id,
-            message: `Applied → revision ${resp.revision_after}`,
+            message: `Applied. The project is now at revision ${resp.revision_after}.`,
           },
         }));
-        setNotice({ ok: true, text: `Applied step ${step.id} → revision ${resp.revision_after}` });
+        setNotice({ ok: true, text: `Change applied. The project is now at revision ${resp.revision_after}.` });
         await loadProject();
       } else {
         setStepStates((prev) => ({
@@ -909,7 +704,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         [step.id]: { status: "rejected", message: "Discarded; project unchanged" },
       }));
     } catch (e) {
-      setChatError(message(e));
+      failChat(e);
     } finally {
       setBusyStepId(null);
     }
@@ -922,13 +717,13 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       if (resp.accepted) {
         setStepStates((prev) => ({
           ...prev,
-          [stepId]: { status: "rejected", message: `Rolled back → revision ${resp.revision_after}` },
+          [stepId]: { status: "rejected", message: `Undone. The project is now at revision ${resp.revision_after}.` },
         }));
-        setNotice({ ok: true, text: `Rolled back step ${stepId} → revision ${resp.revision_after}` });
+        setNotice({ ok: true, text: `Change undone. The project is now at revision ${resp.revision_after}.` });
         await loadProject();
       }
     } catch (e) {
-      setChatError(message(e));
+      failChat(e);
     } finally {
       setBusyStepId(null);
     }
@@ -942,10 +737,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           conversation={activeConv}
           projectId={projectId}
           projectName={projectName}
+          projectDir={projectDir}
           projectRevision={revision}
-          providers={providers}
-          selectedProviderId={selectedProviderId}
-          selectedModel={selectedModel}
+          agents={agentsReady}
+          pick={pick}
           selectedLeadAgent={selectedLeadAgent}
           selectedMode={selectedMode}
           streaming={streaming}
@@ -953,11 +748,13 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           proposalsById={proposalsById}
           stepStates={stepStates}
           busyStepId={busyStepId}
-          onSelectProvider={(pid) => void handleSelectProvider(pid)}
-          onSelectModel={(m) => void handleSelectModel(m)}
+          onPick={(p) => void handlePick(p)}
           onSelectLeadAgent={(r) => void handleSelectLeadAgent(r)}
           onSelectMode={(m) => void handleSelectMode(m)}
-          onOpenModelSettings={openModelSettings}
+          onSignIn={(c) => void signIn(c)}
+          onConnect={setConnect}
+          onOpenInTerminal={(c) => void openInTerminal(c)}
+          onReviewProposal={setReview}
           onAttachFiles={handleAttachFiles}
           onSend={handleSendChat}
           onStop={handleStopChat}
@@ -981,7 +778,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <section className="ag-block" aria-label="Task graph">
             <h3>Task graph</h3>
             {tree.length === 0 ? (
-              <p className="muted">No task delegated on this project's WEFT bus yet. Agents delegate to each other with weft_send (kind delegate); EAK does not invent tasks for them.</p>
+              <p className="muted">No task in this project yet. Agents that work together hand tasks to each other; EAK does not invent tasks for them.</p>
             ) : (
               <table className="ag-table" aria-label="Tasks">
                 <thead>
@@ -1006,7 +803,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
                         {t.ready && <span className="muted"> ready</span>}
                       </td>
                       <td>{who(t.task.owner)}</td>
-                      <td>{t.waiting_on.length ? t.waiting_on.join(", ") : "—"}</td>
+                      <td>{t.waiting_on.length ? taskTitles(t.waiting_on) : "—"}</td>
                       <td className="muted">{revision === null ? `r${t.created_revision}` : revisionText(t.created_revision, revision)}</td>
                     </tr>
                   ))}
@@ -1016,7 +813,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           </section>
           <section className="ag-block" aria-label="Recent messages">
             <h3>Recent messages</h3>
-            {thread(messages.slice(-8), "No message on this project's WEFT bus yet.")}
+            {thread(messages.slice(-8), "No agent message in this project yet.")}
           </section>
         </>
       );
@@ -1029,7 +826,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       return (
         <>
           <h2>{who(sel.id)}</h2>
-          {!a && <EmptyState title="Not registered on this project's WEFT bus">{sel.id} sent or was named in a message but has no registration in the journal.</EmptyState>}
+          {!a && <EmptyState title="Not registered in this project">{sel.id} sent or was named in a message but has no registration in the agent message log.</EmptyState>}
           {s && (
             <p>
               Started from EAK as session{" "}
@@ -1056,7 +853,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
     if (sel.kind === "task") {
       const t = weft?.tasks.find((x) => x.task.id === sel.id) ?? null;
-      if (!t) return <EmptyState title="Task not found">No task {sel.id} in this project's WEFT journal.</EmptyState>;
+      if (!t) return <EmptyState title="Task not found">No task {sel.id} in this project's agent message log.</EmptyState>;
       const children = (weft?.tasks ?? []).filter((x) => x.task.parent === t.task.id);
       const ms = threadOf(sel, messages);
       const proposals = [...new Set(ms.map((m) => m.message.proposal_id).filter((p): p is string => !!p))];
@@ -1154,7 +951,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             <button
               type="button"
               disabled={off}
-              title={s.state === "running" ? "Stop it and start it again with the same first message (a new session)" : "Start it again with the same runtime, surface and first message (a new session)"}
+              title={s.state === "running" ? "Stop it and start it again with the same first message (a new session)" : "Start it again with the same agent, surface and first message (a new session)"}
               onClick={() =>
                 void act(`restart:${s.id}`, async () => {
                   const v = await api.agentSessionRestart(s.id);
@@ -1171,7 +968,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               </button>
             )}
           </div>
-          <p className="muted">Interrupt, resume and sending a message to a running session are not available: no adapter declares them yet (M2.8, M2.3/M2.4).</p>
+          <p className="muted">EAK cannot interrupt, resume or send a message to a session that is already running. To talk to an agent here, start a conversation.</p>
           <section className="ag-block" aria-label="Session events">
             <h3>Events</h3>
             {s.events.length === 0 ? (
@@ -1191,84 +988,11 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         </>
       );
     }
-    const t = (tools ?? []).find((x) => x.id === sel.id) ?? null;
-    if (!t) return <EmptyState title="Runtime not found">No coding-agent runtime {sel.id} was probed.</EmptyState>;
-    const projectOpen = !!projectId;
-    const launch = launchBlocker(t, surface, prompt, projectOpen);
-    const login = loginBlocker(t);
-    const connect = connectBlocker(t, projectOpen);
-    return (
-      <>
-        <h2>{t.label}</h2>
-        <p className="muted">{reasonText(t) ?? "Ready: installed, and connected to this project."}</p>
-        <section className="ag-block" aria-label="New session">
-          <h3>New session</h3>
-          <div className="ag-launch">
-            <label className="inline">
-              <input type="radio" name="ag-surface" checked={surface === "terminal"} onChange={() => setSurface("terminal")} /> In a terminal tab
-            </label>
-            <label className="inline">
-              <input type="radio" name="ag-surface" checked={surface === "headless"} onChange={() => setSurface("headless")} /> Headless (log shown here)
-            </label>
-            <label>
-              First message
-              <input type="text" aria-label="First message" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="e.g. Review the power rails" />
-            </label>
-            <p className="muted">Sessions started here run EAK's harness in propose mode: design changes come back as proposals for you to review and apply.</p>
-          </div>
-          <div className="ag-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={off || !!launch}
-              title={launch ?? `Start ${t.label} on this project`}
-              onClick={() =>
-                void act(`launch:${t.id}`, async () => {
-                  const v = await api.agentToolLaunch(t.id, surface, prompt.trim() || null);
-                  setSel({ kind: "session", id: v.id });
-                  return `${v.label} session ${v.id} started (${v.surface === "terminal" ? "a new tab in the Terminal workspace" : "headless"})`;
-                })
-              }
-            >
-              Launch session
-            </button>
-            <button
-              type="button"
-              disabled={off || !!login}
-              title={login ?? `Run ${t.label}'s own sign-in in a Terminal tab`}
-              onClick={() =>
-                void act(`login:${t.id}`, async () => {
-                  await api.agentToolLogin(t.id);
-                  return `${t.label} sign-in opened in a new tab of the Terminal workspace. Finish it there, then press Check again.`;
-                })
-              }
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              disabled={off || !!connect}
-              title={connect ?? `Register EAK's MCP server with ${t.label} for this project`}
-              onClick={() =>
-                void act(`connect:${t.id}`, async () => {
-                  const r = await api.agentToolConnect(t.id);
-                  setTools((ts) => ts?.map((x) => (x.id === r.id ? r : x)) ?? null);
-                  return `${r.label}: connected to this project: ${connectedText(r)}`;
-                })
-              }
-            >
-              Connect
-            </button>
-          </div>
-        </section>
-      </>
-    );
   };
 
   // ---- Inspector ---------------------------------------------------------------------------
   const inspectorFor = (): ReactNode => {
     if (sel.kind === "conversation") {
-      const activeProv = providers.find((p) => p.id === selectedProviderId) ?? null;
       const latestRun = activeConv?.runs.length ? activeConv.runs[activeConv.runs.length - 1] : null;
       const displayTasks = streaming.active && streaming.tasks.length > 0 ? streaming.tasks : (latestRun?.tasks ?? []);
       const pendingPropCount = Object.values(proposalsById).reduce(
@@ -1277,47 +1001,14 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       );
       return (
         <>
-          {projectId && (
-            <section className="ag-memory-panel" aria-label="Project memory">
-              <h3>Project memory</h3>
-              <label className="ag-mem-field">
-                <span className="muted">Objectives</span>
-                <textarea
-                  rows={2}
-                  value={memObjectives}
-                  placeholder="Board target, MCU, rails, form factor…"
-                  onChange={(e) => setMemObjectives(e.target.value)}
-                />
-              </label>
-              <label className="ag-mem-field">
-                <span className="muted">Decisions &amp; notes</span>
-                <textarea
-                  rows={2}
-                  value={memNotes}
-                  placeholder="Key engineering decisions, stackup, constraints…"
-                  onChange={(e) => setMemNotes(e.target.value)}
-                />
-              </label>
-              <div className="ag-actions">
-                <button type="button" disabled={memSaving} onClick={() => void handleSaveMemory()}>
-                  {memSaving ? "Saving…" : "Save memory"}
-                </button>
-              </div>
-              {projectMemory && projectMemory.progress.length > 0 && (
-                <ul className="ag-mem-progress">
-                  {projectMemory.progress.slice(-4).map((item, idx) => (
-                    <li key={idx} className="muted">• {item}</li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
+          {projectId && <MemoryPanel active={active} projectId={projectId} onSaved={() => setNotice({ ok: true, text: "Project memory saved" })} onError={failChat} />}
           <h3>Execution</h3>
           <Facts
             rows={[
               ["Project", projectName ? `${projectName} (r${revision ?? 0})` : "None open"],
-              ["Model", selectedModel || activeProv?.model || "—"],
-              ["Mode", selectedMode],
+              ["Agent", backend?.label ?? "—"],
+              ["Model", model || (backend ? "its default" : "—")],
+              ["Mode", AGENT_MODES.find((m) => m.id === (cliTool(pick?.backend) ? "manual" : selectedMode))?.label ?? selectedMode],
               ["Pending approvals", String(pendingPropCount + queue.length)],
               ...(conflicts.length > 0 ? [["Conflicts", String(conflicts.length)] as [string, string]] : []),
             ]}
@@ -1358,23 +1049,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               {selectedOrchTask.error && <p className="ag-notice bad">{selectedOrchTask.error}</p>}
             </div>
           )}
-          <details className="ag-inspector-more">
-            <summary className="muted">Runtimes &amp; capabilities ({capabilities.length})</summary>
-            {capabilities.length === 0 ? (
-              <p className="muted">No runtimes probed yet.</p>
-            ) : (
-              <ul className="ag-list" aria-label="Runtime capabilities">
-                {capabilities.map((c) => (
-                  <li key={c.id} className="ag-cap-row">
-                    <div className="ag-cap-head">
-                      <span>{c.label}</span>
-                      <span className="muted">{c.status_text}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </details>
         </>
       );
     }
@@ -1386,8 +1060,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <h3>Agent card</h3>
           <Facts
             rows={[
-              ["WEFT id", <code key="id">{a.card.id}</code>],
-              ["Runtime", a.card.tool || "not declared"],
+              ["Agent id", <code key="id">{a.card.id}</code>],
+              ["Program", a.card.tool || "not declared"],
               ["Model", a.card.model || "not declared"],
               ["Capabilities", a.card.capabilities.length ? a.card.capabilities.join(", ") : "none declared"],
               ["Registered", `${clock(a.registered_ms)} · r${a.registered_revision}`],
@@ -1407,12 +1081,12 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <Facts
             rows={[
               ["Task id", <code key="id">{t.task.id}</code>],
-              ["Parent", t.task.parent ?? "none"],
+              ["Parent", t.task.parent ? taskTitles([t.task.parent]) : "none"],
               ["Owner", who(t.task.owner)],
               ["Delegated by", who(t.task.created_by)],
               ["Status", TASK_STATUS_LABEL[t.task.status]],
-              ["Depends on", t.task.depends_on.join(", ") || "nothing"],
-              ["Waits on", t.waiting_on.join(", ") || (t.ready ? "nothing: ready" : "nothing")],
+              ["Depends on", taskTitles(t.task.depends_on) || "nothing"],
+              ["Waits on", taskTitles(t.waiting_on) || (t.ready ? "nothing: ready" : "nothing")],
               ["Revision", revision === null ? `r${t.created_revision}` : revisionText(t.created_revision, revision)],
               ["Created", clock(t.created_ms)],
               ["Last change", clock(t.updated_ms)],
@@ -1437,39 +1111,18 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <h3>Session</h3>
           <Facts
             rows={[
-              ["Runtime", s.label],
+              ["Agent", s.label],
               ["Where", s.surface === "terminal" ? "Terminal tab" : "Headless process"],
               ["Project folder", <code key="p">{s.project}</code>],
               ["Started", secs(s.started_at)],
               ["Process", s.pid !== null ? `pid ${s.pid}` : s.from_earlier_run ? "earlier run: not supervised" : "—"],
               ["Terminal tab", s.terminal_session !== null ? String(s.terminal_session) : "—"],
               ["Log file", s.log_file ? <code key="l">{s.log_file}</code> : "none"],
-              ["WEFT id", s.weft_id ? <code key="w">{s.weft_id}</code> : "not known"],
+              ["Agent id", s.weft_id ? <code key="w">{s.weft_id}</code> : "not known"],
               ["Permissions", permissionText(s)],
             ]}
           />
           {s.from_earlier_run && <p className="muted">Restored from EAK's session index: this session ran before EAK last closed.</p>}
-        </>
-      );
-    }
-    if (sel.kind === "runtime") {
-      const t = (tools ?? []).find((x) => x.id === sel.id);
-      if (!t) return <p className="muted">No runtime to inspect.</p>;
-      return (
-        <>
-          <h3>Runtime</h3>
-          <Facts
-            rows={[
-              ["Installed", foundText(t)],
-              ["Program", t.binary ? <code key="b">{t.binary}</code> : "not found"],
-              ["Signed in", signedInText(t)],
-              ["Sign-in route", t.auth_detail ?? "not reported"],
-              ["Connected to this project", connectedText(t)],
-              ["Registration", t.connection_scope ?? "—"],
-              ["Session surfaces", t.surfaces.join(", ") || "none"],
-            ]}
-          />
-          <p className="muted">Each value comes from the tool's own commands; "unknown" means the tool could not tell EAK.</p>
         </>
       );
     }
@@ -1481,7 +1134,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             ["Project", projectName ?? "none open"],
             ["Folder", dir ? <code key="d">{dir}</code> : "—"],
             ["Revision", revision === null ? "—" : `r${revision}`],
-            ["WEFT journal", weft ? `${weft.entries} entr${weft.entries === 1 ? "y" : "ies"}${weft.unreadable ? `, ${weft.unreadable} unreadable line(s) skipped` : ""}` : "not read"],
+            ["Agent message log", weft ? `${weft.entries} entr${weft.entries === 1 ? "y" : "ies"}${weft.unreadable ? `, ${weft.unreadable} unreadable line(s) skipped` : ""}` : "not read"],
             ["Agents · tasks", weft ? `${weft.agents.length} · ${weft.tasks.length}` : "—"],
             ["Sessions here", String(sessions.filter((s) => inProject(s, dir)).length)],
           ]}
@@ -1514,7 +1167,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           </Pill>
         )}
         {weft && weft.entries > 0 && (
-          <span className="muted">WEFT journal: {weft.entries} entr{weft.entries === 1 ? "y" : "ies"}</span>
+          <span className="muted">Agent messages: {weft.entries}</span>
         )}
         <span className="spacer" />
         <button type="button" disabled={off} title="Read the journals and sessions again now" onClick={() => void refresh()}>
@@ -1540,142 +1193,19 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       )}
       <div className="ag-body">
         <nav className="ag-roster" aria-label="Roster">
-          <section aria-label="Conversations">
-            <div className="ag-conv-head">
-              <h3>
-                Conversations <span className="count">{conversations.length}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => void handleNewConversation()}
-                disabled={streaming.active}
-                title="Start a new persistent conversation"
-              >
-                + New
-              </button>
-            </div>
-            <input
-              type="search"
-              className="ag-filter"
-              aria-label="Search conversations"
-              placeholder="Search conversations…"
-              value={convSearch}
-              onChange={(e) => setConvSearch(e.target.value)}
-            />
-            <label className="inline ag-toggle">
-              <input
-                type="checkbox"
-                checked={convProjectOnly}
-                onChange={(e) => setConvProjectOnly(e.target.checked)}
-              />{" "}
-              This project only
-            </label>
-            {conversations.length === 0 && !activeConv ? (
-              <p className="muted">No saved conversations yet.</p>
-            ) : (
-              <ul className="ag-list ag-conv-list">
-                {(conversations.length > 0
-                  ? conversations
-                  : activeConv
-                    ? [activeConv.summary]
-                    : []
-                ).map((c) => {
-                  const isSel = sel.kind === "conversation" && sel.id === c.id;
-                  return (
-                    <li key={c.id} className="ag-conv-item">
-                      {renamingId === c.id ? (
-                        <form
-                          className="ag-conv-rename"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const t = renameDraft.trim();
-                            if (!t) return;
-                            void api.chatRenameConversation(c.id, t).then(() => {
-                              setRenamingId(null);
-                              void loadConversations();
-                              if (activeConv?.summary.id === c.id) {
-                                setActiveConv((prev) =>
-                                  prev ? { ...prev, summary: { ...prev.summary, title: t } } : prev,
-                                );
-                              }
-                            });
-                          }}
-                        >
-                          <input
-                            type="text"
-                            aria-label="Rename conversation"
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            autoFocus
-                          />
-                          <button type="submit">Save</button>
-                          <button type="button" onClick={() => setRenamingId(null)}>
-                            Cancel
-                          </button>
-                        </form>
-                      ) : confirmDeleteId === c.id ? (
-                        <div className="ag-conv-confirm">
-                          <span>Delete?</span>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => {
-                              void api.chatDeleteConversation(c.id).then(() => {
-                                setConfirmDeleteId(null);
-                                if (activeConv?.summary.id === c.id) {
-                                  setActiveConv(null);
-                                  setSel(CHAT);
-                                }
-                                void loadConversations();
-                              });
-                            }}
-                          >
-                            Confirm
-                          </button>
-                          <button type="button" onClick={() => setConfirmDeleteId(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="ag-conv-row">
-                          <button
-                            type="button"
-                            className={isSel ? "ag-row on" : "ag-row"}
-                            aria-current={isSel ? "true" : undefined}
-                            onClick={() => void openConversation(c.id)}
-                          >
-                            <span>{c.title}</span>
-                            <span className="count">{c.message_count}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ag-icon-btn"
-                            title="Rename conversation"
-                            aria-label={`Rename ${c.title}`}
-                            onClick={() => {
-                              setRenamingId(c.id);
-                              setRenameDraft(c.title);
-                            }}
-                          >
-                            ✎
-                          </button>
-                          <button
-                            type="button"
-                            className="ag-icon-btn"
-                            title="Delete conversation"
-                            aria-label={`Delete ${c.title}`}
-                            onClick={() => setConfirmDeleteId(c.id)}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+          <ConversationList
+            conversations={conversations.length === 0 && activeConv ? [activeConv.summary] : conversations}
+            selectedId={sel.kind === "conversation" ? sel.id : null}
+            newBlocker={streaming.active ? "Wait for the answer, or stop it" : null}
+            search={convSearch}
+            projectOnly={convProjectOnly}
+            onSearch={setConvSearch}
+            onProjectOnly={setConvProjectOnly}
+            onNew={() => void handleNewConversation()}
+            onOpen={(id) => void openConversation(id)}
+            onRename={renameConversation}
+            onDelete={deleteConversation}
+          />
           <details
             className="ag-roster-more"
             open={
@@ -1687,7 +1217,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               sel.kind !== "conversation"
             }
           >
-            <summary className="muted">Runtimes &amp; WEFT ({runtimes.length})</summary>
+            <summary className="muted">Agent activity ({needs.length + agents.length + tasks.length + shownSessions.length})</summary>
             <input ref={filterRef} type="search" className="ag-filter" aria-label="Filter agents, tasks and sessions" placeholder="Filter  (/)" value={filter} onChange={(e) => setFilter(e.target.value)} />
             {row(OVERVIEW, <span>Overview</span>, "Overview")}
           <section aria-label="Needs you">
@@ -1711,7 +1241,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             {!projectId ? (
               <p className="muted">Open a project to see its agents.</p>
             ) : agents.length === 0 ? (
-              <p className="muted">No agent registered on this project's WEFT bus. Sessions started from EAK register themselves; any MCP client can call weft_register.</p>
+              <p className="muted">No agent has worked on this project yet. An agent started from EAK appears here by itself.</p>
             ) : (
               <ul className="ag-list">
                 {agents.map((a) => {
@@ -1770,7 +1300,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               </p>
             )}
             {shownSessions.length === 0 ? (
-              <p className="muted">No session started from EAK{thisProject ? " in this project" : ""}. Start one from a runtime below.</p>
+              <p className="muted">No session started from EAK{thisProject ? " in this project" : ""}.</p>
             ) : (
               <ul className="ag-list">
                 {shownSessions.map((s) => (
@@ -1789,30 +1319,6 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               </ul>
             )}
           </section>
-          <section aria-label="Runtimes">
-            <h3>
-              Runtimes <span className="count">{runtimes.length}</span>
-            </h3>
-            <button type="button" disabled={probing} title={probing ? "Checking the coding-agent CLIs on this computer…" : "Probe the coding-agent CLIs on this computer again"} onClick={() => void probe()}>
-              {probing ? "Checking…" : "Check again"}
-            </button>
-            {toolsError && <p className="muted">Could not check the runtimes: {toolsError}</p>}
-            {!tools && !toolsError && <p className="muted">Checking the coding-agent CLIs on this computer…</p>}
-            <ul className="ag-list">
-              {runtimes.map((t) => (
-                <li key={t.id} data-runtime={t.id}>
-                  {row(
-                    { kind: "runtime", id: t.id },
-                    <>
-                      <span>{t.label}</span>
-                      <span className="muted">{runtimeText(t)}</span>
-                    </>,
-                    `Runtime ${t.label}`,
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
           </details>
         </nav>
         <main className="ag-surface" aria-label="Work surface" data-selection={selectionKey(sel)}>
@@ -1827,7 +1333,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <h3>
             Activity <span className="count">{shownActivity.length}</span>
           </h3>
-          <span className="muted">{sel.kind === "overview" || sel.kind === "runtime" ? "everything recorded in this project" : `for the selected ${sel.kind}`} · from the project journals</span>
+          <span className="muted">{sel.kind === "overview" ? "everything recorded in this project" : `for the selected ${sel.kind}`} · from the project journals</span>
           <span className="spacer" />
           <button type="button" aria-expanded={activityOpen} onClick={() => setActivityOpen((o) => !o)}>
             {activityOpen ? "Hide activity" : "Show activity"}
@@ -1840,7 +1346,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             <ol className="ag-timeline">
               {shownActivity.map((it, i) => (
                 <li key={`${it.source}-${it.ts_ms}-${i}`} data-activity={it.source} data-kind={it.kind}>
-                  <span className="muted">{clock(it.ts_ms)}</span> <Pill>{it.source}</Pill> <span>{actorName(it.actor)}</span> <strong>{it.kind}</strong> <span>{it.summary}</span>
+                  <span className="muted">{clock(it.ts_ms)}</span> <Pill>{it.source === "weft" ? "agents" : it.source}</Pill> <span>{actorName(it.actor)}</span> <strong>{kindLabel(it)}</strong> <span>{it.summary}</span>
                   {it.revision_after !== null && <span className="muted"> r{it.revision_after}</span>}
                   {it.source === "check" && it.errors !== null && <span className="muted"> · {it.errors} error(s)</span>}
                 </li>
@@ -1855,10 +1361,19 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           busy={false}
           onApplied={(out) => {
             setReview(null);
-            setNotice({ ok: true, text: `Applied as one undo step: proposal ${out.proposal.id} → revision ${out.response.revision_after} (checkpoint ${out.checkpoint})` });
+            setNotice({ ok: true, text: `Proposal applied as one undo step. The project is now at revision ${out.response.revision_after}.` });
             void refresh();
           }}
           onClose={() => setReview(null)}
+        />
+      )}
+      {connect && (
+        <ModelSettings
+          start={connect}
+          onClose={() => {
+            setConnect(null);
+            void recheck();
+          }}
         />
       )}
     </div>

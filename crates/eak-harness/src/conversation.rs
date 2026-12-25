@@ -57,6 +57,9 @@ pub struct ConversationMessage {
     pub tool_calls: Vec<ToolCallRecord>,
     #[serde(default)]
     pub proposal_ids: Vec<u64>,
+    /// Ids of the harness proposals (`<project>/proposals/`) a coding-agent CLI made in this turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_proposals: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +158,17 @@ pub struct ConversationSummary {
     pub last_revision: Option<u64>,
 }
 
+/// The session a coding-agent CLI keeps for a conversation, to resume it on the next turn (ADR-0075).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSession {
+    /// EAK's id of the tool (`claude`, `codex`).
+    pub tool: String,
+    pub session_id: String,
+    /// How many of the conversation's messages the session knows; later ones came from another
+    /// agent or model and are repeated to it.
+    pub messages: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
     pub summary: ConversationSummary,
@@ -165,6 +179,8 @@ pub struct Conversation {
     pub transcript: Vec<ChatMessage>,
     #[serde(default)]
     pub runs: Vec<TaskRunRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<AgentSession>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -312,6 +328,7 @@ impl ConversationStore {
             messages: vec![],
             transcript: vec![],
             runs: vec![],
+            agent_session: None,
         };
         {
             let mut map = self
@@ -548,6 +565,20 @@ impl ConversationStore {
         };
         self.write_index()?;
         Ok(summary)
+    }
+
+    /// Remember (or forget) the CLI session that continues this conversation.
+    pub fn set_agent_session(&self, id: &str, session: Option<AgentSession>) -> Result<(), String> {
+        validate_id(id)?;
+        let mut map = self
+            .guard
+            .lock()
+            .map_err(|_| "conversation store poisoned".to_string())?;
+        let conv = map
+            .get_mut(id)
+            .ok_or_else(|| format!("conversation '{id}' not found"))?;
+        conv.agent_session = session;
+        self.persist_one(conv)
     }
 
     pub fn append_message(
@@ -1025,6 +1056,7 @@ mod tests {
                         agent_role: Some("lead".into()),
                         tool_calls: vec![],
                         proposal_ids: vec![],
+                        agent_proposals: vec![],
                         outcome: None,
                         error: None,
                         revision_before: Some(1),
@@ -1211,6 +1243,7 @@ mod tests {
                     agent_role: None,
                     tool_calls: vec![],
                     proposal_ids: vec![],
+                    agent_proposals: vec![],
                     outcome: None,
                     error: None,
                     revision_before: None,
@@ -1233,6 +1266,7 @@ mod tests {
                     agent_role: None,
                     tool_calls: vec![],
                     proposal_ids: vec![],
+                    agent_proposals: vec![],
                     outcome: Some("failed".into()),
                     error: Some("HTTP 404".into()),
                     revision_before: None,
@@ -1266,6 +1300,7 @@ mod tests {
                     agent_role: None,
                     tool_calls: vec![],
                     proposal_ids: vec![],
+                    agent_proposals: vec![],
                     outcome: None,
                     error: None,
                     revision_before: None,
@@ -1294,6 +1329,7 @@ mod tests {
                         is_error: false,
                     }],
                     proposal_ids: vec![],
+                    agent_proposals: vec![],
                     outcome: Some("failed".into()),
                     error: Some("timeout: global".into()),
                     revision_before: Some(14),
@@ -1311,6 +1347,29 @@ mod tests {
             )
             .unwrap());
         assert_eq!(store.get(&c.summary.id).unwrap().messages.len(), 2);
+    }
+
+    #[test]
+    fn the_cli_session_survives_a_restart_and_older_files_have_none() {
+        let dir = std::env::temp_dir().join(format!("eak-conv-session-{}", Uuid::new_v4()));
+        let store = ConversationStore::open(Some(dir.clone())).unwrap();
+        let c = store.create(None, None, None, None, None, None).unwrap();
+        assert_eq!(c.agent_session, None);
+        assert!(!serde_json::to_string(&c).unwrap().contains("agent_session"));
+        let session = AgentSession {
+            tool: "claude".into(),
+            session_id: "s-1".into(),
+            messages: 2,
+        };
+        store
+            .set_agent_session(&c.summary.id, Some(session.clone()))
+            .unwrap();
+        let again = ConversationStore::open(Some(dir.clone())).unwrap();
+        assert_eq!(
+            again.get(&c.summary.id).unwrap().agent_session,
+            Some(session)
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

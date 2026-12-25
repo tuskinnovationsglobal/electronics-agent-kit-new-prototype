@@ -246,6 +246,41 @@ pub fn infer(kind: ProviderKind, base_url: Option<&str>) -> &'static str {
     }
 }
 
+/// General chat models with tool calling to start with, best first, for providers whose list has many
+/// models that are not (embeddings, vision-only, small distillations). Names change: a name counts
+/// only when the provider lists it.
+fn preferred(provider: &str) -> &'static [&'static str] {
+    match provider {
+        "openai" => &["gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"],
+        "anthropic" => &["claude-opus-5-5", "claude-sonnet-5-5"],
+        "google" => &["gemini-2.5-pro", "gemini-2.5-flash"],
+        "mistral" => &["mistral-large-latest", "mistral-medium-latest"],
+        "groq" => &["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
+        "xai" => &["grok-4", "grok-3"],
+        "deepseek" => &["deepseek-chat"],
+        "cerebras" => &["gpt-oss-120b", "llama-3.3-70b"],
+        "ollama" => &["qwen3", "gpt-oss", "llama3.3", "llama3.1", "mistral"],
+        _ => &[],
+    }
+}
+
+/// A model to start with, chosen only from those the provider listed: a preferred one, else the
+/// only one, else the first the provider says can call tools. `None` = the person has to choose.
+pub fn suggest_model(provider: &str, listed: &[ModelInfo]) -> Option<String> {
+    let named = |name: &str| {
+        // Ollama lists `name:tag`.
+        listed
+            .iter()
+            .find(|m| m.id == name || m.id.split(':').next() == Some(name))
+    };
+    preferred(provider)
+        .iter()
+        .find_map(|n| named(n))
+        .or_else(|| listed.first().filter(|_| listed.len() == 1))
+        .or_else(|| listed.iter().find(|m| m.tools == Some(true)))
+        .map(|m| m.id.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +326,32 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), all.len(), "duplicate provider ids");
+    }
+
+    #[test]
+    fn a_model_is_suggested_only_from_the_provider_list() {
+        let list = |ids: &[&str]| -> Vec<ModelInfo> {
+            ids.iter()
+                .map(|i| ModelInfo::bare(i, ModelSource::Discovered))
+                .collect()
+        };
+        let openai = list(&["babbage-002", "gpt-4o", "gpt-5", "text-embedding-3-small"]);
+        assert_eq!(suggest_model("openai", &openai).as_deref(), Some("gpt-5"));
+        let ollama = list(&["nomic-embed-text:latest", "qwen3:8b"]);
+        assert_eq!(
+            suggest_model("ollama", &ollama).as_deref(),
+            Some("qwen3:8b")
+        );
+        // Nothing known in the list: the only model, or one the provider says can call tools.
+        assert_eq!(
+            suggest_model("lmstudio", &list(&["x"])).as_deref(),
+            Some("x")
+        );
+        let mut two = list(&["a", "b"]);
+        assert_eq!(suggest_model("openrouter", &two), None);
+        two[1].tools = Some(true);
+        assert_eq!(suggest_model("openrouter", &two).as_deref(), Some("b"));
+        assert_eq!(suggest_model("openai", &[]), None);
     }
 
     #[test]

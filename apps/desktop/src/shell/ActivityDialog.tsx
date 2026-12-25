@@ -8,7 +8,7 @@
 // changed part or footprint.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { actorName, checkDeltas, conflictText, firstChanged, groupByActor, latestRevision, type ActivityItem, type EngineerRequest, type WeftConflict } from "./activity";
+import { actorName, checkDeltas, conflictText, firstChanged, groupByActor, kindLabel, latestRevision, type ActivityItem, type EngineerRequest, type WeftConflict } from "./activity";
 import { useEscape } from "./useEscape";
 
 const message = (e: unknown) => String(e).replace(/^Error: /, "");
@@ -197,7 +197,7 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
                   const isLatest = latest !== null && it === latest && !/^(undo|redo)$/i.test(it.kind);
                   return (
                     <li key={`${it.source}-${it.op_id ?? it.proposal_id ?? ""}-${it.ts_ms}-${i}`} data-activity={it.source} data-kind={it.kind}>
-                      <span className="muted">{time(it.ts_ms)}</span> <span className="pill">{it.source}</span> <strong>{it.kind}</strong> {it.summary}
+                      <span className="muted">{time(it.ts_ms)}</span> <span className="pill">{it.source === "weft" ? "agents" : it.source}</span> <strong>{kindLabel(it)}</strong> {it.summary}
                       {it.source === "revision" && it.revision_before !== null && (
                         <span className="muted">
                           {" "}

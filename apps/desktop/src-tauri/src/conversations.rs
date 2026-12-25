@@ -4,11 +4,9 @@
 //! task planning, dependency/write-scope scheduling, restart reconciliation) and
 //! `eak_intelligence::Agent::run_streaming` (streaming multi-turn loop over EAK's typed tools).
 
-use crate::agents::AgentsState;
 use crate::ai::{AiProposal, AiState, AGENT_NAME};
-use crate::models::{ModelSettings, StatusState};
+use crate::models::ModelSettings;
 use crate::Session;
-use eak_agents::{RuntimeCapabilities, RuntimeKind};
 use eak_core::Project;
 use eak_harness::conversation::{
     classify_request_domain, plan_tasks, ready_task_indices, Conversation, ConversationMessage,
@@ -32,7 +30,7 @@ pub const CHAT_EVENT: &str = "eak://chat-event";
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn next_id(prefix: &str) -> String {
+pub(crate) fn next_id(prefix: &str) -> String {
     format!(
         "{prefix}_{}_{}",
         now_ms(),
@@ -40,7 +38,7 @@ fn next_id(prefix: &str) -> String {
     )
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -74,7 +72,7 @@ impl ChatState {
         }
     }
 
-    fn register_cancel(&self, conversation_id: &str) -> CancelToken {
+    pub(crate) fn register_cancel(&self, conversation_id: &str) -> CancelToken {
         let tok = CancelToken::new();
         if let Ok(mut map) = self.cancellations.lock() {
             map.insert(conversation_id.to_string(), tok.clone());
@@ -82,7 +80,7 @@ impl ChatState {
         tok
     }
 
-    fn clear_cancel(&self, conversation_id: &str) {
+    pub(crate) fn clear_cancel(&self, conversation_id: &str) {
         if let Ok(mut map) = self.cancellations.lock() {
             map.remove(conversation_id);
         }
@@ -175,90 +173,6 @@ pub struct ChatSendResult {
     pub run: TaskRunRecord,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct RuntimeCapabilityEntry {
-    pub id: String,
-    pub label: String,
-    pub kind: RuntimeKind,
-    pub provider_id: Option<String>,
-    pub model: Option<String>,
-    pub status_text: String,
-    pub capabilities: RuntimeCapabilities,
-}
-
-pub fn runtime_capabilities(
-    models: &ModelSettings,
-    agents: &AgentsState,
-    project_dir: Option<&std::path::Path>,
-) -> Vec<RuntimeCapabilityEntry> {
-    let mut out = Vec::new();
-    if let Ok(providers) = models.list() {
-        for p in providers {
-            let authenticated = p.profile.status.state == StatusState::Connected
-                || p.profile.status.state == StatusState::Authenticated
-                || p.has_key
-                || !p.needs_key;
-            let model_str = p.profile.model.clone().unwrap_or_default();
-            let has_model = !model_str.trim().is_empty();
-            let status_text = match p.profile.status.state {
-                StatusState::Connected => "Connected".into(),
-                StatusState::Authenticated => "Key accepted".into(),
-                StatusState::Failed => format!(
-                    "Failed: {}",
-                    p.profile
-                        .status
-                        .message
-                        .clone()
-                        .unwrap_or_else(|| "check settings".into())
-                ),
-                StatusState::Untested => {
-                    if p.needs_key && !p.has_key {
-                        "API key required".into()
-                    } else if !has_model {
-                        "Choose a model".into()
-                    } else {
-                        "Configured".into()
-                    }
-                }
-            };
-            out.push(RuntimeCapabilityEntry {
-                id: format!("provider:{}", p.profile.id),
-                label: p.profile.label.clone(),
-                kind: RuntimeKind::NativeProvider,
-                provider_id: Some(p.profile.id),
-                model: if has_model { Some(model_str) } else { None },
-                status_text,
-                capabilities: RuntimeCapabilities::native_provider(
-                    authenticated,
-                    has_model,
-                    "manual_approval",
-                ),
-            });
-        }
-    }
-    for t in crate::agents::tools(agents, project_dir) {
-        let status_text = if !t.capabilities.installed {
-            "Not installed".into()
-        } else if t.signed_in == Some(false) {
-            "Not signed in".into()
-        } else if t.connected == Some(true) {
-            "Connected (MCP)".into()
-        } else {
-            "Installed".into()
-        };
-        out.push(RuntimeCapabilityEntry {
-            id: format!("cli:{}", t.id),
-            label: t.label,
-            kind: RuntimeKind::ExternalCli,
-            provider_id: None,
-            model: None,
-            status_text,
-            capabilities: t.capabilities,
-        });
-    }
-    out
-}
-
 pub fn send_message_with_provider(
     s: &Session,
     ai: &AiState,
@@ -321,6 +235,7 @@ pub fn send_message_with_provider(
         agent_role: Some("engineer".into()),
         tool_calls: vec![],
         proposal_ids: vec![],
+        agent_proposals: vec![],
         outcome: None,
         error: None,
         revision_before: Some(revision_before),
@@ -618,6 +533,7 @@ pub fn send_message_with_provider(
         agent_role: Some(existing.summary.lead_agent.clone()),
         tool_calls: tool_records,
         proposal_ids: proposal.iter().map(|p| p.id).collect(),
+        agent_proposals: vec![],
         outcome: Some(outcome_label.into()),
         error: error_text.clone(),
         revision_before: Some(revision_before),
@@ -720,6 +636,8 @@ pub fn send_message_with_provider(
 
 pub mod cmd {
     use super::*;
+    use crate::agents::AgentsState;
+    use crate::cli_chat::{cli_tool, send_message_with_cli, CliMessage};
     use tauri::{AppHandle, Emitter, State};
 
     type R<T> = Result<T, String>;
@@ -836,16 +754,33 @@ pub mod cmd {
         session: State<'_, Session>,
         ai: State<'_, AiState>,
         models: State<'_, ModelSettings>,
+        agents: State<'_, AgentsState>,
         chat: State<'_, ChatState>,
         conversation_id: String,
         prompt: String,
         provider_id: Option<String>,
         model: Option<String>,
         mode: Option<AgentMode>,
+        connect_tools: Option<bool>,
     ) -> R<ChatSendResult> {
         let conv = chat.store.get(&conversation_id)?;
-        let eff_provider_id = provider_id.or(conv.summary.provider_id);
-        let eff_model = model.or(conv.summary.model);
+        // A model belongs to its provider: the stored one applies only when neither is named.
+        let (eff_provider_id, eff_model) = match provider_id {
+            Some(p) => (Some(p), model),
+            None => (conv.summary.provider_id, model.or(conv.summary.model)),
+        };
+        if let Some(tool) = cli_tool(eff_provider_id.as_deref()) {
+            let msg = CliMessage {
+                conversation_id: &conversation_id,
+                prompt: &prompt,
+                tool,
+                model: eff_model.as_deref(),
+                connect: connect_tools.unwrap_or(false),
+            };
+            return send_message_with_cli(&session, &agents, &chat, &msg, |payload| {
+                let _ = app.emit(CHAT_EVENT, &payload);
+            });
+        }
         let eff_mode = mode.unwrap_or(conv.summary.agent_mode);
         let provider = models
             .resolve(eff_provider_id.as_deref(), eff_model.as_deref())
@@ -908,23 +843,6 @@ pub mod cmd {
     }
 
     #[tauri::command(async, rename_all = "snake_case")]
-    pub fn chat_runtime_capabilities(
-        models: State<'_, ModelSettings>,
-        agents: State<'_, AgentsState>,
-        session: State<'_, Session>,
-    ) -> R<Vec<RuntimeCapabilityEntry>> {
-        let dir = session
-            .with_engine(|e| e.dir().map(std::path::Path::to_path_buf))
-            .ok()
-            .flatten();
-        Ok(super::runtime_capabilities(
-            &models,
-            &agents,
-            dir.as_deref(),
-        ))
-    }
-
-    #[tauri::command(async, rename_all = "snake_case")]
     pub fn project_memory_get(chat: State<'_, ChatState>, project_id: String) -> R<ProjectMemory> {
         match chat.memory.as_ref() {
             Some(store) => store.get(&project_id),
@@ -944,7 +862,7 @@ pub mod cmd {
     }
 }
 
-pub const CHAT_COMMANDS: [&str; 11] = [
+pub const CHAT_COMMANDS: [&str; 10] = [
     "chat_list_conversations",
     "chat_create_conversation",
     "chat_get_conversation",
@@ -955,5 +873,4 @@ pub const CHAT_COMMANDS: [&str; 11] = [
     "chat_set_lead_agent",
     "chat_send_message",
     "chat_stop_generation",
-    "chat_runtime_capabilities",
 ];

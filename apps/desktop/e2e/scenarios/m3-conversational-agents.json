@@ -1,6 +1,6 @@
 {
   "name": "M3 Conversational agent orchestration",
-  "description": "End-to-end chat-first Agents workspace in a real Tauri window using a deterministic local OpenAI-compatible test provider: create conversation, select model, send request, execute read-only tool, generate and apply proposal, confirm revision increment, send follow-up, and restore conversation after reload.",
+  "description": "End-to-end chat-first Agents workspace in a real Tauri window using a deterministic local OpenAI-compatible test provider: create conversation with the provider EAK preselects, send request, execute read-only tool, generate and apply proposal, confirm revision increment, send follow-up, and restore conversation after reload.",
   "steps": [
     { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
     { "id": "mock-prov", "do": "fixture-mock-provider", "title": "Start deterministic test provider (SETUP)", "shot": false },
@@ -9,6 +9,7 @@
     { "id": "m3-open-agents", "do": "click", "title": "Open Agents workspace", "selector": "nav button[data-nav=\"agents\"]", "expect": "[role=\"region\"][aria-label=\"Agents workspace\"] textarea[aria-label=\"Engineering instruction\"]" },
     { "id": "m3-new-chat", "do": "click", "title": "Create a new persistent conversation", "selector": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] button", "text": "+ New", "expect": "nav[aria-label=\"Roster\"] section[aria-label=\"Conversations\"] .ag-conv-row" },
     { "id": "m3-type-req", "do": "type", "title": "Type natural-language engineering request", "selector": "textarea[aria-label=\"Engineering instruction\"]", "value": "Inspect design and rename project to M3 Updated Board" },
+    { "id": "m3-agent", "do": "wait", "title": "The configured provider is already chosen in the one agent chip, so Send is enabled", "selector": "footer.ag-chat-composer button.primary:not([disabled])", "text": "Send", "timeout": 60000 },
     { "id": "m3-send", "do": "click", "title": "Send request to test provider", "selector": "footer.ag-chat-composer button.primary", "text": "Send", "expect": "div.ag-proposal-card button.primary", "expectText": "Apply step", "timeout": 30000 },
     { "id": "m3-tool", "do": "wait", "title": "Read-only tool get_design_summary executed", "selector": "[aria-label=\"Tool calls\"] code", "text": "get_design_summary", "shot": false },
     { "id": "m3-apply", "do": "click", "title": "Approve and apply proposed step", "selector": "div.ag-proposal-card button.primary", "text": "Apply step", "expect": "div.ag-proposal-card p.ag-notice", "expectText": "Applied" },

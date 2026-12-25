@@ -514,3 +514,37 @@ fn resolve_gives_integrations_the_default_provider_and_model_override() {
     let p = s.resolve(None, Some("other-model")).unwrap();
     assert_eq!(p.label(), "openai-compatible:other-model");
 }
+
+/// ADR-0075: pasting a key is enough. A model the provider lists is chosen, and only kept when it
+/// answered; with nothing suitable the person still has to choose.
+#[test]
+fn a_test_without_a_model_picks_one_that_answers() {
+    use eak_desktop::models::StatusState;
+    let s = settings(None, Arc::new(MemoryKeyStore::default()));
+    let base = format!("{}/v1", ok_server());
+    let v = s
+        .save(input(ProviderKind::OpenAiCompatible, &base, None), None)
+        .unwrap();
+    let r = s.test_connection(&v.profile.id).unwrap();
+    assert!(r.ok, "{r:?}");
+    let v = &s.list().unwrap()[0];
+    assert_eq!(v.profile.model.as_deref(), Some("gpt-local"));
+    assert_eq!(v.profile.status.state, StatusState::Connected);
+
+    // The only listed model does not answer: it is not kept.
+    let (base, _) = serve(|m, p| match (m, p) {
+        ("GET", "/v1/models") => (200, r#"{"data":[{"id":"broken"}]}"#.into()),
+        _ => (500, "{}".into()),
+    });
+    let v = s
+        .save(
+            input(ProviderKind::OpenAiCompatible, &format!("{base}/v1"), None),
+            None,
+        )
+        .unwrap();
+    let r = s.test_connection(&v.profile.id).unwrap();
+    assert!(!r.ok);
+    let v = &s.list().unwrap()[1];
+    assert_eq!(v.profile.model, None);
+    assert_eq!(v.profile.status.state, StatusState::Authenticated);
+}
