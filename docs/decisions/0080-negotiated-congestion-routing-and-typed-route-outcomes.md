@@ -41,6 +41,7 @@
     optional field `route` (`RouteReport`): totals, and per net the length, vias and each open
     connection with a reason (`no_path`, `blocked_by_routes`, `pad_not_escapable`,
     `layer_not_allowed`, `budget_exhausted`, `pour_split`), the nets in the way and the place.
+    A refused `AutoRoute` (nothing could be routed) names every connection in its error instead.
 - **Consequences:**
   - No IR change and no schema bump. The warning texts of `AutoRoute` keep their form.
   - Routes of all boards change. A pair found by name only is routed as two independent nets.

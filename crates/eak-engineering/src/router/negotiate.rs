@@ -50,11 +50,13 @@ const HISTORY_STEP: u16 = 5;
 const HISTORY_MAX: u16 = 400;
 /// Extra price of a via inside an SMD pad of its own net, as track length.
 const VIA_IN_PAD_NM: f64 = 3_000_000.0;
+/// A pad stub that crosses another route is priced like this many cells of it.
+const STUB_CELLS: u32 = 8;
 /// Conflicting routes one recovery step may rip up.
-const MAX_VICTIMS: usize = 6;
+const MAX_VICTIMS: usize = 10;
 /// A pad whose open surroundings are smaller than a square of this side counts as closed in.
 const POCKET_NM: Nm = 2_000_000;
-const RECOVERY_ROUNDS: usize = 3;
+const RECOVERY_ROUNDS: usize = 12;
 const CLEANUP_ROUNDS: usize = 2;
 
 /// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
@@ -978,11 +980,11 @@ impl<'a> Router<'a> {
                 found.push((*l, s.clone(), false, format!("route/{k}")));
             }
         }
-        let boxed = |s: &Shape| {
+        let extent = |s: &Shape| {
             let b = s.bbox();
             (b.min, b.max)
         };
-        found.sort_by_key(|(l, s, pad, _)| (*l, boxed(s), *pad));
+        found.sort_by_key(|(l, s, pad, _)| (*l, extent(s), *pad));
         let first = self.pieces.len();
         let m = found.len();
         // Joined pieces and islands.
@@ -1186,8 +1188,47 @@ impl<'a> Router<'a> {
         out
     }
 
+    /// Whether a stub of job `j` on plane `l` (from a pad to grid point `end`) is too close to a
+    /// route of this run. The maps only answer that for grid points.
+    fn stub_clash(&self, j: usize, l: usize, stub: &[Point], end: Point) -> bool {
+        let job = &self.jobs[j];
+        let profile = &self.profiles[job.profile];
+        let half = profile.widths[l] as f64 / 2.0;
+        let reach = self.env.max_clear.ceil() as Nm + 1;
+        stub.iter().enumerate().any(|(k, &a)| {
+            let b = stub.get(k + 1).copied().unwrap_or(end);
+            let p = Prim {
+                via: false,
+                lo: l,
+                hi: l,
+                a,
+                b,
+                half,
+                drill: 0.0,
+                bb: boxed(a, b, half),
+            };
+            let near = p.bb.inflate(reach);
+            self.jobs.iter().enumerate().any(|(o, other)| {
+                let group = self.profiles[other.profile].group;
+                o != j
+                    && other.route.bb.is_some_and(|b| b.intersects(&near))
+                    && other.route.prims.iter().any(|q| {
+                        near.intersects(&q.bb)
+                            && too_close(self.env, (profile.group, &p), (group, q))
+                    })
+            })
+        })
+    }
+
     /// The ports of every group joined with `root`, and the points of the legs among them.
-    fn cluster(&mut self, j: usize, uf: &mut [usize], root: usize, legs: &[Leg]) -> Vec<PortRef> {
+    fn cluster(
+        &mut self,
+        j: usize,
+        uf: &mut [usize],
+        root: usize,
+        legs: &[Leg],
+        mode: Mode,
+    ) -> Vec<PortRef> {
         let mut out = vec![];
         let members: Vec<usize> = (0..uf.len()).filter(|&g| find(uf, g) == root).collect();
         for g in members {
@@ -1198,13 +1239,22 @@ impl<'a> Router<'a> {
                     let found = self.find_ports(j, piece, map);
                     self.ports[piece] = Some(found);
                 }
-                let ports = self.ports[piece].iter().flatten().enumerate();
-                out.extend(ports.map(|(index, p)| PortRef {
-                    state: p.state,
-                    cost: p.cost,
-                    piece: piece as u32,
-                    index: index as u32,
-                }));
+                for (index, p) in self.ports[piece].iter().flatten().enumerate() {
+                    let end = self.world.field.center(p.state as usize % self.world.n);
+                    let mut cost = p.cost;
+                    if self.stub_clash(j, self.pieces[piece].plane, &p.stub, end) {
+                        if mode.hard {
+                            continue;
+                        }
+                        cost = cost.saturating_add(mode.pressure.saturating_mul(STUB_CELLS));
+                    }
+                    out.push(PortRef {
+                        state: p.state,
+                        cost,
+                        piece: piece as u32,
+                        index: index as u32,
+                    });
+                }
             }
         }
         for leg in legs {
@@ -1296,8 +1346,8 @@ impl<'a> Router<'a> {
         island_group: &BTreeMap<(usize, u32), usize>,
         mode: Mode,
     ) -> Result<(Leg, usize), End> {
-        let mut src = self.cluster(j, uf, from, legs);
-        let mut dst = self.cluster(j, uf, to, legs);
+        let mut src = self.cluster(j, uf, from, legs, mode);
+        let mut dst = self.cluster(j, uf, to, legs, mode);
         // Start from the smaller side: a pad that is closed in is found out after a few steps.
         let swapped = !pour && src.len() > dst.len();
         if swapped {
@@ -1420,13 +1470,6 @@ impl<'a> Router<'a> {
         let profile = &self.profiles[self.jobs[j].profile];
         let mut prims = vec![];
         let mut cost = 0.0;
-        let boxed = |a: Point, b: Point, half: f64| {
-            Rect {
-                min: Point::new(a.x.min(b.x), a.y.min(b.y)),
-                max: Point::new(a.x.max(b.x), a.y.max(b.y)),
-            }
-            .inflate(half.ceil() as Nm)
-        };
         for leg in &legs {
             for &(l, a, b) in &leg.segs {
                 let half = profile.widths[l] as f64 / 2.0;
@@ -1683,11 +1726,13 @@ impl<'a> Router<'a> {
     }
 
     /// Give open connections room: route the net through its neighbours, then route those again
-    /// around it; keep the change only when fewer connections are open.
+    /// around it. Keep the change unless more connections are open: with as many, another net is
+    /// now the open one, which leads out of dead ends, and the history cost of the place keeps the
+    /// search from going in circles.
     fn recover(&mut self) {
         let limit = self.budget.saturating_add(self.budget / 2);
         for _ in 0..RECOVERY_ROUNDS {
-            let mut gained = false;
+            let mut changed = false;
             for j in 0..self.jobs.len() {
                 let job = &self.jobs[j];
                 if job.route.open.iter().all(|&e| job.dead[e]) {
@@ -1704,6 +1749,7 @@ impl<'a> Router<'a> {
                     history: true,
                 };
                 let route = self.build(j, push);
+                self.remember(j, &route);
                 self.put(j, route);
                 let victims = self.clashes(j);
                 let mut saved: Vec<(usize, Route)> = vec![];
@@ -1721,9 +1767,9 @@ impl<'a> Router<'a> {
                         self.put(v, r);
                     }
                 }
-                if affordable && after < before {
+                if affordable && (after < before || (after == before && !victims.is_empty())) {
                     self.ripups += victims.len();
-                    gained = true;
+                    changed = true;
                 } else {
                     for (v, r) in saved {
                         self.take(v);
@@ -1733,7 +1779,7 @@ impl<'a> Router<'a> {
                     self.put(j, old);
                 }
             }
-            if !gained {
+            if !changed {
                 break;
             }
         }
@@ -1883,11 +1929,16 @@ impl<'a> Router<'a> {
             layer: None,
             detail,
         };
+        let soft = Mode {
+            pressure: 1,
+            hard: false,
+            history: false,
+        };
         // An end that no route can leave.
         let mut ends: Vec<Vec<PortRef>> = vec![];
         for (g, at) in [(a, from), (b, to)] {
             let mut alone: Vec<usize> = (0..self.jobs[j].groups.len()).collect();
-            let ports = self.cluster(j, &mut alone, g, &[]);
+            let ports = self.cluster(j, &mut alone, g, &[], soft);
             if ports.is_empty() {
                 let pieces = &self.jobs[j].groups[g].pieces;
                 let l = pieces.first().map_or(0, |&p| self.pieces[p].plane);
@@ -1927,11 +1978,6 @@ impl<'a> Router<'a> {
                 "BUDGET_EXHAUSTED: the search limit was reached before a path was found".into(),
             );
         }
-        let soft = Mode {
-            pressure: 1,
-            hard: false,
-            history: false,
-        };
         let k = self.jobs[j].profile;
         if !self.jobs[j].dead[e] {
             // Only routes of this run are in the way: which, and where first?
@@ -2125,6 +2171,15 @@ impl<'a> Router<'a> {
             _ => None,
         }
     }
+}
+
+/// Bounding box of a track along `a`-`b`.
+fn boxed(a: Point, b: Point, half: f64) -> Rect {
+    Rect {
+        min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+        max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+    }
+    .inflate(half.ceil() as Nm)
 }
 
 /// A point of track or via `p` near `q`.

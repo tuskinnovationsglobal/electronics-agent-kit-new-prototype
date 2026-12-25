@@ -308,9 +308,9 @@ fn the_same_board_routes_to_the_same_copper_every_run() {
     // equal on linux, windows, macos-arm and macos-intel. A deliberate router change
     // updates these values (and says so in its commit).
     let pinned: [(&str, (usize, usize, u64)); 3] = [
-        ("route_inner_keepout", (13, 4, 0x3c7e_6d50_88ea_36e1)),
-        ("route_ref4", (123, 12, 0x21dc_579a_d31f_9a1a)),
-        ("route_constrained4", (46, 2, 0xb19b_3f00_8dfe_6f5f)),
+        ("route_inner_keepout", (7, 4, 0x8d9e_c503_6033_4742)),
+        ("route_ref4", (31, 11, 0xd54b_a442_9c18_b4e3)),
+        ("route_constrained4", (16, 5, 0x3bba_4cb4_f34e_b1f7)),
     ];
     let mut mismatches = Vec::new();
     for (board, want) in pinned {
