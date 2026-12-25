@@ -7,7 +7,7 @@
 //! a snapshot for review, not a quote.
 
 use crate::sourcing::SourcingRecord;
-use eak_core::{PadKind, Project};
+use eak_core::Project;
 use eak_validation::sourcing::is_distributor_part_number;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -129,8 +129,7 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
             }
             None => (None, None, None),
         };
-        let smd = !def.footprint.pads.is_empty()
-            && def.footprint.pads.iter().all(|pd| pd.kind == PadKind::Smd);
+        let smd = def.footprint.is_surface_mount();
         if n_placed < refs.len() {
             issues.push(format!(
                 "{} of {} designator(s) have no footprint on the PCB",

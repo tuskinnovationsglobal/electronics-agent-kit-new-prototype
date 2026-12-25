@@ -149,8 +149,29 @@ pub enum PadShape {
 pub enum PadKind {
     /// Surface mount on the component side.
     Smd,
-    /// Plated through-hole on all copper layers.
+    /// Through-hole on all copper layers: plated, or a bare hole when `PadDef::plated` is false.
     Tht,
+}
+
+/// Direction of a slot's long side in the footprint's own frame, before the placed footprint is
+/// rotated. Pads turn in quarter steps only, so a slot always lies along one of the two axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotAxis {
+    X,
+    Y,
+}
+
+/// An oblong (routed) hole. Its width is the pad's `drill`, the diameter of the tool that cuts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slot {
+    /// Overall length, rounded end to rounded end.
+    pub length: Nm,
+    pub axis: SlotAxis,
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -161,7 +182,7 @@ pub struct PadDef {
     pub position: Point,
     pub size_x: Nm,
     pub size_y: Nm,
-    /// Finished hole diameter for THT pads.
+    /// Finished hole diameter for THT pads; the width of the hole when `slot` is set.
     #[serde(default)]
     pub drill: Option<Nm>,
     /// Solder-mask expansion of this pad on each side (negative shrinks the opening). `None`
@@ -172,6 +193,13 @@ pub struct PadDef {
     /// `None` means 0: the aperture is the pad (schema v5, ADR-0044). THT pads get no paste.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paste_expansion: Option<Nm>,
+    /// Oblong hole of a THT pad; `None` = a round hole (schema v12, ADR-0079).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<Slot>,
+    /// False for a non-plated hole (NPTH): no copper on any layer and no net; the pad size is then
+    /// the size of the hole (schema v12, ADR-0079).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub plated: bool,
 }
 
 /// Largest per-pad mask or paste expansion, either way (1 mm): a larger value is a typing slip.
@@ -186,6 +214,71 @@ impl PadDef {
     /// Paste expansion of this pad (0 when not set).
     pub fn paste_or_zero(&self) -> Nm {
         self.paste_expansion.unwrap_or(0)
+    }
+
+    /// Whether the pad has copper: every pad except a non-plated hole.
+    pub fn has_copper(&self) -> bool {
+        self.kind == PadKind::Smd || self.plated
+    }
+
+    /// Hole extents (X, Y) in the footprint's frame, `None` for a pad without a hole.
+    pub fn hole_size(&self) -> Option<(Nm, Nm)> {
+        if self.kind != PadKind::Tht {
+            return None;
+        }
+        let d = self.drill?;
+        Some(match self.slot {
+            None => (d, d),
+            Some(s) if s.axis == SlotAxis::X => (s.length, d),
+            Some(s) => (d, s.length),
+        })
+    }
+
+    /// Narrowest copper left around a plated hole, `None` without a hole or without plating.
+    pub fn annular_ring(&self) -> Option<Nm> {
+        let (x, y) = self.hole_size().filter(|_| self.plated)?;
+        // A circular pad is as wide as its smaller size in every direction.
+        let (w, h) = match self.shape {
+            PadShape::Circle => {
+                let d = self.size_x.min(self.size_y);
+                (d, d)
+            }
+            _ => (self.size_x, self.size_y),
+        };
+        Some((w - x).min(h - y) / 2)
+    }
+
+    /// Problems with the pad's hole: a missing drill, a slot no longer than wide, no copper left
+    /// around a plated hole, or hole data on an SMD pad (empty when valid).
+    pub fn hole_problems(&self) -> Vec<String> {
+        let n = &self.number;
+        let mut out = Vec::new();
+        if self.kind == PadKind::Smd {
+            if self.drill.is_some() {
+                out.push(format!("SMD pad {n} has a drill"));
+            }
+            if self.slot.is_some() || !self.plated {
+                out.push(format!("SMD pad {n} has a slot or a non-plated hole"));
+            }
+            return out;
+        }
+        let (Some(d), Some((x, y))) = (self.drill, self.hole_size()) else {
+            out.push(format!("THT pad {n} has no drill"));
+            return out;
+        };
+        if d <= 0 {
+            out.push(format!("pad {n} has a non-positive drill"));
+        }
+        if self.slot.is_some_and(|s| s.length <= d) {
+            out.push(format!("pad {n} slot must be longer than it is wide"));
+        }
+        if self.annular_ring().is_some_and(|r| r <= 0) {
+            out.push(format!("pad {n} drill leaves no annular ring"));
+        }
+        if !self.plated && (self.size_x < x || self.size_y < y) {
+            out.push(format!("non-plated hole {n} is larger than its pad size"));
+        }
+        out
     }
 
     /// Problems with the pad's own mask and paste expansion (empty when valid).
@@ -228,6 +321,15 @@ pub struct FootprintDef {
     pub courtyard_half_h: Nm,
     /// Body height above board for 3D / mechanical checks; `None` means unknown.
     pub body_height: Option<Nm>,
+}
+
+impl FootprintDef {
+    /// Every pad with copper is surface-mount and there is at least one. Locating pegs in
+    /// non-plated holes do not make a part through-hole.
+    pub fn is_surface_mount(&self) -> bool {
+        let mut copper = self.pads.iter().filter(|p| p.has_copper()).peekable();
+        copper.peek().is_some() && copper.all(|p| p.kind == PadKind::Smd)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -569,21 +671,18 @@ impl ComponentDef {
                     self.id, pad.number
                 ));
             }
-            match (pad.kind, pad.drill) {
-                (PadKind::Tht, None) => {
-                    out.push(format!("{}: THT pad {} has no drill", self.id, pad.number))
-                }
-                (PadKind::Tht, Some(d)) if d >= pad.size_x.min(pad.size_y) => out.push(format!(
-                    "{}: pad {} drill leaves no annular ring",
-                    self.id, pad.number
-                )),
-                (PadKind::Smd, Some(_)) => {
-                    out.push(format!("{}: SMD pad {} has a drill", self.id, pad.number))
-                }
-                _ => {}
-            }
-            for problem in pad.expansion_problems() {
+            for problem in pad
+                .hole_problems()
+                .into_iter()
+                .chain(pad.expansion_problems())
+            {
                 out.push(format!("{}: {problem}", self.id));
+            }
+            if !pad.has_copper() && self.pin_map.values().flatten().any(|m| *m == pad.number) {
+                out.push(format!(
+                    "{}: a pin is mapped to non-plated hole {}, which has no copper",
+                    self.id, pad.number
+                ));
             }
         }
         if let Some(m) = &self.model3d.model_ref {

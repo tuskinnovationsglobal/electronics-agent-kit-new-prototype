@@ -25,6 +25,12 @@ pub struct FabProfile {
     pub min_clearance_mm: f64,
     pub min_drill_mm: f64,
     pub max_drill_mm: f64,
+    /// Narrowest plated and non-plated slots the fabricator routes; absent = not stated, so slot
+    /// widths are only held to the drill range.
+    #[serde(default)]
+    pub min_plated_slot_width_mm: Option<f64>,
+    #[serde(default)]
+    pub min_npth_slot_width_mm: Option<f64>,
     pub min_via_annular_ring_mm: f64,
     pub min_pth_annular_ring_mm: f64,
     pub min_hole_to_hole_mm: f64,
@@ -42,6 +48,19 @@ pub struct FabProfile {
 pub fn fabricator_standard() -> FabProfile {
     serde_json::from_str(include_str!("../data/fab-fabricator-standard.json"))
         .expect("built-in fabrication profile is valid JSON")
+}
+
+/// The profile's slot widths in words.
+fn slot_limits(fab: &FabProfile) -> String {
+    let one = |what: &str, v: Option<f64>| match v {
+        Some(v) => format!("{what} ≥ {v:.3} mm"),
+        None => format!("{what} not stated by the profile (held to the smallest drill)"),
+    };
+    format!(
+        "{}, {}",
+        one("plated", fab.min_plated_slot_width_mm),
+        one("non-plated", fab.min_npth_slot_width_mm)
+    )
 }
 
 fn nm(mm: f64) -> Nm {
@@ -120,6 +139,35 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
     // DFM-003: drill sizes.
     for h in holes::holes(p) {
         let d = to_mm(h.drill);
+        if h.is_slot() {
+            let slot_min = if h.plated {
+                fab.min_plated_slot_width_mm
+            } else {
+                fab.min_npth_slot_width_mm
+            };
+            let min = slot_min.unwrap_or(fab.min_drill_mm);
+            if d + 1e-9 < min {
+                f.push(
+                    finding(
+                        "DFM-003",
+                        Error,
+                        format!(
+                            "slot of {} is {d:.3} mm wide; {} routes slots from {min:.3} mm",
+                            h.label, fab.name
+                        ),
+                        vec![h.object_id.clone()],
+                        Some(h.center),
+                    )
+                    .key(&h.label)
+                    .mm_min(d, min)
+                    .fix(format!(
+                        "Use a footprint whose slot {} is at least {min:.3} mm wide.",
+                        h.label
+                    )),
+                );
+            }
+            continue;
+        }
         let (bad, bound, limit) = if d + 1e-9 < fab.min_drill_mm {
             (true, crate::Bound::Min, fab.min_drill_mm)
         } else if d > fab.max_drill_mm + 1e-9 {
@@ -169,12 +217,14 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
             continue;
         };
         for pad in def.footprint.pads.iter().filter(|p| p.kind == PadKind::Tht) {
-            let Some(drill) = pad.drill else { continue };
+            let Some(ring) = pad.annular_ring() else {
+                continue;
+            };
             rings.push((
                 fp.id.clone(),
                 format!("{}.{}", fp.refdes, pad.number),
                 p.pad_position(fp, pad),
-                (pad.size_x.min(pad.size_y) - drill) / 2,
+                ring,
                 fab.min_pth_annular_ring_mm,
             ));
         }
@@ -329,8 +379,13 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
         ),
         rule(
             "DFM-003",
-            "Drill range",
-            format!("{:.3}-{:.3} mm", fab.min_drill_mm, fab.max_drill_mm),
+            "Drill range and slot width",
+            format!(
+                "{:.3}-{:.3} mm; slot width: {}",
+                fab.min_drill_mm,
+                fab.max_drill_mm,
+                slot_limits(fab)
+            ),
             &src,
         ),
         rule(

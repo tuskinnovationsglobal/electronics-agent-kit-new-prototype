@@ -85,7 +85,7 @@ eak_runtime::Engine::execute
         └──► Emits revision notification to Desktop / Agents
                 │
                 ├──► eak-engineering (netlist, copper, impedance, pathres, placer, router, scene3d, specctra)
-                ├──► eak-validation  (ERC, DRC-001..033, MECH, DFM, FP/PP checks, requirements trace)
+                ├──► eak-validation  (ERC, DRC-001..035, MECH, DFM, FP/PP checks, requirements trace)
                 ├──► eak-manufacturing (Gerber RS-274X, Excellon, BOM, CPL, IPC-D-356, STEP AP214)
                 └──► eak-simulation  (ngspice netlist generation & simulation)
 ```
@@ -102,7 +102,7 @@ In **Propose mode** (`g4-proposal.json`), agent mutations run against an isolate
 | **Schematic Capture** | Multi-sheet editor, component placement, wires, junctions, net labels, power ports, buses and bus entries, off-page connectors, annotation, mirroring/rotation |
 | **PCB Layout & Routing** | 2–16 layer stack-up, flattened arc outlines (`Board::outline_path()`), cutouts and keep-out/constraint regions, constructive auto-placer (4 rotations + cutout/region avoidance), multilayer grid router + coupled differential-pair routing, interactive push-and-shove/walkaround routing, adaptive copper zone fills with 45° thermal relief spokes and solid-connect mode |
 | **2D / 3D & Mechanical** | 2D Canvas2D renderer, 3D Three.js board viewer with cross-probing and cutout rendering, explicit `height_unknown` fallback reporting, pure-Rust ISO-10303-21 AP214 `.step` assembly export (`eak-manufacturing::step`) |
-| **Verification (Fail-Closed)** | ERC (`ERC-001..025`), DRC (`DRC-001..033` including IPC-2221 track/via current, `DRC-028` DC voltage drop, `DRC-029` IEC-style creepage/clearance, `DRC-030` thermal power density, `DRC-031` requirements traceability, `DRC-032` zone-to-zone clearance, `DRC-033` allowed via spans), MECH (`MECH-001..004`), DFM (`DFM-001..010`), footprint (`FP-001..010`) and pin-to-pad (`PP-001..`) checks |
+| **Verification (Fail-Closed)** | ERC (`ERC-001..025`), DRC (`DRC-001..035` including IPC-2221 track/via current, `DRC-028` DC voltage drop, `DRC-029` IEC-style creepage/clearance, `DRC-030` thermal power density, `DRC-031` requirements traceability, `DRC-032` zone-to-zone clearance, `DRC-033` allowed via spans), MECH (`MECH-001..004`), DFM (`DFM-001..010`), footprint (`FP-001..010`) and pin-to-pad (`PP-001..`) checks |
 | **Interchange & Ecosystem** | Pure-Rust Specctra `.dsn` export and `.ses` import (`eak-engineering::specctra` + `eak export-dsn` / `eak import-ses`), bidirectional KiCad `.kicad_sym`, `.kicad_mod`, `.kicad_pcb`, and `.kicad_sch` sync (`eak-library::kicad`, `kicad_project`), pluggable `LiveDistributorAdapter` & `DatasheetAdapter` |
 | **Manufacturing Outputs** | Revision-bound draft packages: Gerber RS-274X (with X2 attributes), Excellon drill (`PTH`/`NPTH`), BOM (CSV/XLSX), CPL, IPC-D-356/JSON netlists, schematic PDF/SVG, SHA-256 manifest, and CI differential verification |
 | **Agents, Files & Terminal** | Conversational multi-turn Agents workspace with live step-by-step execution timeline, VS Code-style project `Files` explorer, chat file/screenshot attachments, persistent project memory (`crates/eak-harness/src/memory.rs`), WEFT agent-to-agent bus, embedded PTY terminal (`eak-terminal`), `eak` CLI, and `eak-mcp` stdio server |
@@ -133,7 +133,7 @@ flowchart LR
   AGENT[Agents: Native Loop / eak CLI / eak-mcp] --> CMD
   CMD --> IR[(EAK-IR: eak-core)]
   IR --> ENG[eak-engineering: Geometry, Netlist, Placer, Router, Specctra]
-  IR --> VAL[eak-validation: ERC / DRC-001..033 / MECH / DFM / Requirements]
+  IR --> VAL[eak-validation: ERC / DRC-001..035 / MECH / DFM / Requirements]
   IR --> MFG[eak-manufacturing: Gerber / Excellon / BOM / CPL / STEP]
   IR --> SIM[eak-simulation: ngspice]
 ```
@@ -143,7 +143,7 @@ flowchart LR
 | `crates/eak-core` | Canonical `EAK-IR` design model, S-expression parser (`sexpr`), KiCad import, `RequirementSet`, schema migration (`v1` → `v11`) |
 | `crates/eak-runtime` | `Engine::execute` command engine, deltas, undo/redo, revisioning, project store, property invariant tests |
 | `crates/eak-engineering` | Deterministic physical/electrical calculations, netlist builder, constructive placer, multilayer/diff-pair router, zone copper fills, 3D scene, Specctra `.dsn`/`.ses` |
-| `crates/eak-validation` | ERC, DRC (`DRC-001..033`), MECH, DFM, footprint/pin-pad checks, executable requirements traceability (`requirements.rs`) |
+| `crates/eak-validation` | ERC, DRC (`DRC-001..035`), MECH, DFM, footprint/pin-pad checks, executable requirements traceability (`requirements.rs`) |
 | `crates/eak-manufacturing` | Gerber RS-274X, Excellon, BOM/XLSX, CPL, IPC-D-356, ISO-10303-21 AP214 `.step`, SHA-256 manifest, distributor OpenAPI client |
 | `crates/eak-simulation` | `ngspice` netlist generation and execution |
 | `crates/eak-library` | Native SQLite part DB, `PartSource` resolver, KiCad `.kicad_sym`/`.kicad_mod`/`.kicad_pcb`/`.kicad_sch` sync, `LiveDistributorAdapter` |
@@ -396,7 +396,7 @@ eak --project /path/to/project import-ses 12 board.ses
 |---|---|---|
 | Canonical `EAK-IR`, `Engine::execute`, undo/redo, schema v1–v11 | **Available** | Verified in CI + property-based fuzzer (`property_invariants.rs`) |
 | Schematic capture, ERC (`ERC-001..025`), ECO sync | **Available** | Verified in CI + real-window Xvfb tests |
-| PCB layout, interactive routing, zone fills, DRC (`DRC-001..033`) | **Available** | Verified in CI + real-window Xvfb tests |
+| PCB layout, interactive routing, zone fills, DRC (`DRC-001..035`) | **Available** | Verified in CI + real-window Xvfb tests |
 | Executable requirements traceability, IEC clearance (`DRC-029`), thermal density (`DRC-030`) | **Available** | Verified in CI (`eak-validation::requirements::tests`) |
 | 2D Canvas2D + 3D board viewer + STEP AP214 export (`step.rs`) | **Available** | Unknown `body_height` parts reported in `StepExportReport` |
 | Manufacturing exports (Gerber, Excellon, BOM, CPL, IPC-D-356) | **Available as DRAFT** | Differential verification in CI; no physical board fabricated yet |

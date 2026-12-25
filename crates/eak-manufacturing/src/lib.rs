@@ -461,6 +461,14 @@ fn files_and_manifest(
             stackup::stackup_json(p),
         ),
     ]);
+    // Non-plated holes are drilled after plating, so they get a file of their own.
+    if !drill::npth_holes(p).is_empty() {
+        files.push((
+            format!("{stem}-NPTH.drl"),
+            "drill".into(),
+            drill::excellon_npth(p),
+        ));
+    }
     // Blind and buried vias are drilled in their own files, one per layer span.
     for span in drill::span_holes(p).into_keys() {
         files.push((

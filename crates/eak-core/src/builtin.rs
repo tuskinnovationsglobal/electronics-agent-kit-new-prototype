@@ -37,6 +37,8 @@ fn smd(number: &str, x: f64, y: f64, w: f64, h: f64) -> PadDef {
         drill: None,
         mask_expansion: None,
         paste_expansion: None,
+        slot: None,
+        plated: true,
     }
 }
 
@@ -55,6 +57,8 @@ fn tht(number: &str, x: f64, y: f64, d: f64, drill: f64, square: bool) -> PadDef
         drill: Some(mm(drill)),
         mask_expansion: None,
         paste_expansion: None,
+        slot: None,
+        plated: true,
     }
 }
 
@@ -1056,8 +1060,8 @@ pub fn components() -> Vec<ComponentDef> {
 
     v.extend(board_parts());
 
-    // shortcut: no USB-C receptacle; its shell and locating pegs need slotted / non-plated
-    // holes that FootprintDef cannot express. Add one when the footprint model gains them.
+    // shortcut: no USB-C receptacle. The footprint model has the slots and non-plated holes its
+    // shell and pegs need (ADR-0079); add one from a manufacturer land pattern.
 
     // Schema v3 (ADR-0040): every part gets its drawing (slice B2); the rest keep their box.
     for c in &mut v {

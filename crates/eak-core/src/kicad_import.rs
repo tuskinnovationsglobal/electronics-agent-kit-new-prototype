@@ -18,7 +18,8 @@
 use crate::geom::{Nm, Point, Rotation};
 use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::{
-    FootprintDef, PadDef, PadKind, PadShape, PinOrientation, PinType, SymbolDef, SymbolPin,
+    FootprintDef, PadDef, PadKind, PadShape, PinOrientation, PinType, Slot, SlotAxis, SymbolDef,
+    SymbolPin,
 };
 use crate::sexpr::{parse, Limits, Node, ParseError};
 use serde::{Deserialize, Serialize};
@@ -665,14 +666,29 @@ fn pad_shape(s: &str) -> (PadShape, Option<&'static str>) {
     }
 }
 
-fn drill_of(pad: &Node) -> Option<f64> {
-    let d = pad.child("drill")?;
-    items(d)
+/// Hole extents (X, Y) of a pad in mm, before its rotation. They differ only for `(drill oval X Y)`.
+fn drill_of(pad: &Node) -> Option<(f64, f64)> {
+    let d = items(pad.child("drill")?);
+    let mut sizes = d
         .iter()
         .skip(1)
         .filter_map(|n| n.text()?.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |x| x.min(v))))
+        .filter(|v| v.is_finite() && *v > 0.0);
+    let x = sizes.next()?;
+    let oval = d.iter().any(|n| n.text() == Some("oval"));
+    let y = sizes.next().filter(|_| oval).unwrap_or(x);
+    Some((x, y))
+}
+
+/// The first of `{prefix}{k}`, `{prefix}{k+1}`, ... that is not a pad number yet.
+fn free_number(taken: &BTreeSet<String>, prefix: &str, mut k: u32) -> String {
+    loop {
+        let n = format!("{prefix}{k}");
+        if !taken.contains(&n) {
+            return n;
+        }
+        k += 1;
+    }
 }
 
 /// Parse one footprint file.
@@ -735,16 +751,17 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             p,
             &["at", "size", "drill", "layers", "rect_delta"],
         );
-        let number = items(p)
+        let mut number = items(p)
             .get(1)
             .and_then(Node::text)
             .unwrap_or("")
             .to_string();
         let ptype = items(p).get(2).and_then(Node::text).unwrap_or("");
         let shape_text = items(p).get(3).and_then(Node::text).unwrap_or("");
-        let kind = match ptype {
-            "smd" => PadKind::Smd,
-            "thru_hole" => PadKind::Tht,
+        let (kind, plated) = match ptype {
+            "smd" => (PadKind::Smd, true),
+            "thru_hole" => (PadKind::Tht, true),
+            "np_thru_hole" => (PadKind::Tht, false),
             other => {
                 notes.push(format!(
                     "pad '{number}' of type {other} skipped (mechanical or connect-only)"
@@ -753,15 +770,29 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             }
         };
         if number.is_empty() {
-            notes.push("unnumbered pad skipped".into());
-            continue;
+            if plated {
+                notes.push("unnumbered pad skipped".into());
+                continue;
+            }
+            // `MP...` is the number of a mechanical pad throughout EAK.
+            number = free_number(&numbers, "MPH", 1);
         }
-        if !numbers.insert(number.clone()) {
+        if numbers.contains(&number) {
+            // Connector shells repeat one number on several tabs; each tab needs its own hole.
+            let holes = |q: &PadDef| q.number == number && q.kind == PadKind::Tht;
+            if kind != PadKind::Tht || !pads.iter().any(holes) {
+                notes.push(format!(
+                    "pad number {number} repeated; kept the first (split or thermal pads are not merged)"
+                ));
+                continue;
+            }
+            let next = free_number(&numbers, &format!("{number}_"), 2);
             notes.push(format!(
-                "pad number {number} repeated; kept the first (split or thermal pads are not merged)"
+                "through-hole pad number {number} repeated; this one is imported as {next}"
             ));
-            continue;
+            number = next;
         }
+        numbers.insert(number.clone());
         let (x, y, rot) = match p.child("at") {
             Some(a) => (num_at(a, 1), num_at(a, 2), num_at(a, 3).unwrap_or(0.0)),
             None => (None, None, 0.0),
@@ -774,37 +805,61 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             notes.push(format!("pad {number} lacks position or size; skipped"));
             continue;
         };
+        let mut hole = drill_of(p).filter(|_| kind == PadKind::Tht);
         let r = rot.rem_euclid(360.0);
         if (r - 90.0).abs() < 1e-6 || (r - 270.0).abs() < 1e-6 {
             std::mem::swap(&mut w, &mut h);
+            hole = hole.map(|(x, y)| (y, x));
         } else if r.abs() > 1e-6 && (r - 180.0).abs() > 1e-6 {
             notes.push(format!(
                 "pad {number} rotated {r} degrees imported unrotated"
             ));
         }
-        let (shape, note) = pad_shape(shape_text);
+        let (mut shape, note) = pad_shape(shape_text);
         if let Some(n) = note {
             notes.push(format!("pad {number}: {n}"));
         }
-        let drill = if kind == PadKind::Tht {
-            drill_of(p)
-        } else {
-            None
-        };
-        if kind == PadKind::Tht && drill.is_none() {
+        if kind == PadKind::Tht && hole.is_none() {
             notes.push(format!("through-hole pad {number} has no drill; skipped"));
             continue;
+        }
+        let hole = hole.map(|(x, y)| (mm_nm(x), mm_nm(y)));
+        let slot = hole.filter(|(x, y)| x != y).map(|(x, y)| Slot {
+            length: x.max(y),
+            axis: if x > y { SlotAxis::X } else { SlotAxis::Y },
+        });
+        if hole.is_some() && p.child("drill").and_then(|d| d.child("offset")).is_some() {
+            notes.push(format!(
+                "pad {number}: the hole is offset from the pad centre in the file; imported centred"
+            ));
+        }
+        let (mut size_x, mut size_y) = (mm_nm(w), mm_nm(h));
+        // A non-plated hole is only the hole: EAK gives it no copper.
+        if let Some((x, y)) = hole.filter(|_| !plated) {
+            if size_x > x || size_y > y {
+                notes.push(format!(
+                    "non-plated hole {number}: the copper around it is not imported"
+                ));
+            }
+            (size_x, size_y) = (x, y);
+            shape = if slot.is_some() {
+                PadShape::Oval
+            } else {
+                PadShape::Circle
+            };
         }
         pads.push(PadDef {
             number,
             kind,
             shape,
             position: Point::mm(x, y),
-            size_x: mm_nm(w),
-            size_y: mm_nm(h),
-            drill: drill.map(mm_nm),
+            size_x,
+            size_y,
+            drill: hole.map(|(x, y)| x.min(y)),
             mask_expansion: None,
             paste_expansion: None,
+            slot,
+            plated,
         });
     }
     if pads.is_empty() {
@@ -1075,7 +1130,11 @@ mod tests {
     fn footprint_import_keeps_pads_courtyard_and_reports_skips() {
         let r = import_footprint(FP, Limits::default()).unwrap();
         let f = r.footprint.expect("imported");
-        assert_eq!(f.def.pads.len(), 2);
+        // Two pads and the unnumbered non-plated hole.
+        assert_eq!(f.def.pads.len(), 3);
+        let bare = &f.def.pads[2];
+        assert_eq!((bare.number.as_str(), bare.plated), ("MPH1", false));
+        assert_eq!((bare.kind, bare.drill), (PadKind::Tht, Some(1_000_000)));
         assert_eq!(f.def.pads[0].shape, PadShape::Rect);
         // Second pad was rotated 90 degrees: width and height swap.
         assert_eq!(f.def.pads[1].size_x, 1_400_000);
@@ -1086,7 +1145,6 @@ mod tests {
         assert_eq!(f.description.as_deref(), Some("resistor 0805"));
         let notes = &r.report.items[0].notes;
         assert!(notes.iter().any(|n| n.contains("repeated")));
-        assert!(notes.iter().any(|n| n.contains("np_thru_hole")));
         assert_eq!(r.report.unsupported.get("footprint/fp_text"), Some(&1));
         assert_eq!(
             r.report
@@ -1094,6 +1152,38 @@ mod tests {
                 .get("footprint_graphics/fp_line:F.SilkS"),
             Some(&1)
         );
+    }
+
+    #[test]
+    fn oval_drills_and_non_plated_holes_keep_their_shape() {
+        let src = r#"(footprint "USB_C"
+          (pad "A1" smd rect (at 0 -4) (size 0.3 1.1) (layers "F.Cu"))
+          (pad "S1" thru_hole oval (at -4.3 0) (size 1 2.1) (drill oval 0.6 1.7) (layers "*.Cu"))
+          (pad "S1" thru_hole oval (at 4.3 0 90) (size 2.1 1) (drill oval 1.7 0.6) (layers "*.Cu"))
+          (pad "" np_thru_hole circle (at -2.9 -3) (size 0.65 0.65) (drill 0.65) (layers "*.Cu"))
+          (pad "" np_thru_hole oval (at 2.9 -3) (size 1.4 1) (drill oval 1.4 1) (layers "*.Cu")))"#;
+        let f = import_footprint(src, Limits::default())
+            .unwrap()
+            .footprint
+            .expect("imported");
+        let slot = |length, axis| Some(Slot { length, axis });
+        let got: Vec<_> = f
+            .def
+            .pads
+            .iter()
+            .map(|p| (p.number.as_str(), p.drill, p.slot, p.plated))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("A1", None, None, true),
+                ("S1", Some(600_000), slot(1_700_000, SlotAxis::Y), true),
+                ("S1_2", Some(600_000), slot(1_700_000, SlotAxis::Y), true),
+                ("MPH1", Some(650_000), None, false),
+                ("MPH2", Some(1_000_000), slot(1_400_000, SlotAxis::X), false),
+            ]
+        );
+        assert!(f.def.pads.iter().all(|p| p.hole_problems().is_empty()));
     }
 
     #[test]

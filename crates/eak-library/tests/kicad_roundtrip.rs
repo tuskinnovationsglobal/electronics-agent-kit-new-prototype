@@ -4,7 +4,7 @@
 
 use eak_core::geom::Point;
 use eak_core::kicad_import::{FootprintImport, SymbolImport};
-use eak_core::library::{PadKind, PadShape, PinOrientation, PinType};
+use eak_core::library::{PadKind, PadShape, PinOrientation, PinType, Slot, SlotAxis};
 use eak_core::sexpr::Limits;
 use eak_core::Graphic;
 use eak_library::kicad::{
@@ -110,7 +110,14 @@ fn through_hole_footprint_round_trips_with_rotation_and_drills_normalised() {
     assert_eq!(
         p2.drill,
         Some(1_000_000),
-        "slot imported by its smaller size"
+        "a slot's drill is its width"
+    );
+    assert_eq!(
+        p2.slot,
+        Some(Slot {
+            length: 1_200_000,
+            axis: SlotAxis::Y
+        })
     );
     let p3 = &a.def.pads[2];
     assert_eq!(

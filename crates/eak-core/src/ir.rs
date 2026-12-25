@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 
 pub type Id = String;
 
@@ -1527,6 +1527,22 @@ impl Project {
             local.x = -local.x;
         }
         fp.position.plus(fp.rotation.apply(local))
+    }
+
+    /// Centres of the two rounded ends of a pad's hole on the board: the same point twice for a
+    /// round hole. The hole is that segment widened by half the pad's `drill`.
+    pub fn pad_hole(
+        &self,
+        fp: &FootprintInstance,
+        pad: &crate::library::PadDef,
+    ) -> Option<(Point, Point)> {
+        let (x, y) = pad.hole_size()?;
+        let d = x.min(y);
+        // A slot is symmetric about the pad centre, so mirroring to the bottom changes nothing.
+        let half = fp.rotation.apply(Point::new((x - d) / 2, (y - d) / 2));
+        let half = Point::new(half.x.abs(), half.y.abs());
+        let c = self.pad_position(fp, pad);
+        Some((c.minus(half), c.plus(half)))
     }
 }
 

@@ -45,6 +45,10 @@
 //!   keys; a v10 record has neither, exactly the v11 meaning. Only the version number changes; a
 //!   v11 file is refused by v10 builds, which would silently drop the conflicts and so show a
 //!   disputed value as settled.
+//! * v11 → v12 (ADR-0079): slotted and non-plated holes. `PadDef::slot` and `PadDef::plated` are
+//!   new and absent means a round, plated hole, exactly the v11 meaning. Only the version number
+//!   changes; a v12 file is refused by v11 builds, which would silently drill a slot round and
+//!   plate a bare hole.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -77,10 +81,10 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v9 → v10 and v10 → v11 only add optional data: the version number is all that
+    // v6 → v7 up to v9 → v10, v10 → v11 and v11 → v12 only add optional data: the version number is all that
     // changes.
-    if found <= 10 {
-        raw["schema_version"] = Value::from(11);
+    if found <= 11 {
+        raw["schema_version"] = Value::from(12);
     }
     Ok(raw)
 }
@@ -984,13 +988,45 @@ mod tests {
         assert_eq!(problems.len(), 2, "{problems:?}");
     }
 
+    /// v11 → v12 (ADR-0079): a v11 pad loads as a round plated hole and saves without the new
+    /// keys; slots and non-plated holes round-trip.
     #[test]
-    fn v1_through_v11_round_trip_and_idempotency() {
-        // v1 fixture upgrades cleanly through v2..v11 and is idempotent on re-migration.
+    fn v12_slots_and_non_plated_holes_migrate_and_round_trip() {
+        use crate::{Slot, SlotAxis};
+        let mut old = Project::new("v11-board");
+        let def = crate::builtin::get("CONN_1x02_P2.54").unwrap();
+        let id = def.id.clone();
+        old.library.insert(id.clone(), def);
+        let json = to_json(&old);
+        assert!(!json.contains("\"slot\"") && !json.contains("\"plated\""));
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(11);
+        let p = from_json(&v.to_string()).expect("v11 project loads");
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
+        assert_eq!(p, old);
+        let pads = &p.library[&id].footprint.pads;
+        assert!(pads.iter().all(|x| x.plated && x.slot.is_none()));
+
+        let mut new = p;
+        let pads = &mut new.library.get_mut(&id).unwrap().footprint.pads;
+        pads[0].slot = Some(Slot {
+            length: 1_400_000,
+            axis: SlotAxis::Y,
+        });
+        pads[1].plated = false;
+        let a = to_json(&new);
+        let back = from_json(&a).expect("v12 project loads");
+        assert_eq!(back, new);
+        assert_eq!(a, to_json(&back));
+    }
+
+    #[test]
+    fn v1_through_v12_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v12 and is idempotent on re-migration.
         let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
-        let migrated = migrate(v1_val).expect("v1 migrates to v11");
+        let migrated = migrate(v1_val).expect("v1 migrates to v12");
         assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));
-        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v11");
+        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v12");
         assert_eq!(migrated, remigrated);
 
         let project = from_json(&migrated.to_string()).expect("migrated v1 loads as Project");
@@ -1005,7 +1041,7 @@ mod tests {
         for ver in 2..=SCHEMA_VERSION {
             let mut val: Value = serde_json::from_str(&v2_json).unwrap();
             val["schema_version"] = Value::from(ver);
-            let up = migrate(val).expect("version migrates to v11");
+            let up = migrate(val).expect("version migrates to v12");
             assert_eq!(up["schema_version"], Value::from(SCHEMA_VERSION));
             let up2 = migrate(up.clone()).expect("re-migrate is idempotent");
             assert_eq!(up, up2);

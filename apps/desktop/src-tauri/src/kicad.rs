@@ -55,6 +55,8 @@ pub fn default_footprint_for_pins(name: &str, pins: &[SymbolPin]) -> FootprintDe
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         });
         if count == 2 {
             pads.push(PadDef {
@@ -67,6 +69,8 @@ pub fn default_footprint_for_pins(name: &str, pins: &[SymbolPin]) -> FootprintDe
                 drill: None,
                 mask_expansion: None,
                 paste_expansion: None,
+                slot: None,
+                plated: true,
             });
         }
     } else {
@@ -90,6 +94,8 @@ pub fn default_footprint_for_pins(name: &str, pins: &[SymbolPin]) -> FootprintDe
                 drill: None,
                 mask_expansion: None,
                 paste_expansion: None,
+                slot: None,
+                plated: true,
             });
         }
     }
@@ -326,6 +332,8 @@ pub fn import_commit_into(
                     .def
                     .pads
                     .iter()
+                    // A non-plated hole has no copper for a pin to reach.
+                    .filter(|pad| pad.has_copper())
                     .enumerate()
                     .map(|(i, pad)| SymbolPin {
                         length: 0,
