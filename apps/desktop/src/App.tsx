@@ -16,9 +16,7 @@ import { ProjectHome, saveSession } from "./ProjectHome";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { ActivityBar, type ShellArea } from "./shell/ActivityBar";
 import { Tour } from "./shell/onboarding/Tour";
-import { setTourState, tourState } from "./shell/onboarding/tourState";
 import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
-import { TopBar } from "./shell/TopBar";
 import { modalOpen } from "./shell/viewState";
 import "./shell/workspaces";
 import type { OpenProject, Snapshot } from "./types";
@@ -32,13 +30,10 @@ export function App() {
     setLanding(to ?? null);
     setOpenedState(s);
   };
-  // First-run tour (slice S1): shown in Home at first launch until finished or skipped; replayed
-  // from Help, in Home or (from the workspace Help menu) as a corner panel over the workspace.
-  const [tour, setTour] = useState<null | "home" | "floating">(() => (tourState() === "unseen" ? "home" : null));
-  const closeTour = (how: "done" | "skipped") => {
-    setTourState(how);
-    setTour(null);
-  };
+  // The introduction tour (slice S1) runs only when asked for from Help: in Home, or as a corner
+  // panel over the workspace.
+  const [tour, setTour] = useState<null | "home" | "floating">(null);
+  const closeTour = () => setTour(null);
   const [settings, setSettings] = useState(false);
   // Settings opened beside Home, Agents or Terminal; the EDA workspace opens its own (with the hotkeys).
   const [prefs, setPrefs] = useState(false);
@@ -80,11 +75,6 @@ export function App() {
   const show = (id: string) => {
     setCurrent(id);
     if (id !== "eda" && id !== "home") setVisited((v) => new Set(v).add(id));
-  };
-  const newSpace = () => {
-    if (!creator) return;
-    creator.onNew?.();
-    show(creator.id);
   };
   // After a project closes the engine may still hold another one: go back to it, else to Home.
   const onClosed = async () => {
@@ -138,62 +128,52 @@ export function App() {
       settings={{ current: prefs, run: () => setPrefs(true) }}
     />
   );
-  const activeProject = projects.find((p) => p.active);
 
   return (
     <div className="app">
-      <TopBar
-        project={opened ? { name: activeProject?.name ?? opened.project.name, dir: (activeProject?.dir ?? opened.dir) || null } : null}
-        create={creator ? { label: creator.newLabel ?? `New ${creator.label} space`, shortcut: SHORTCUTS.newTerminalSpace, run: newSpace } : null}
-      />
-      <div className="app-main">
-        <div className="ws-host" hidden={active !== "eda" || !opened}>
-          {opened && (
-            <Workspace
-              key={opened.project.id}
-              initial={opened}
-              visible={active === "eda"}
-              onClosed={onClosed}
-              onOpened={setOpened}
-              landing={landing}
-              onTour={() => setTour("floating")}
-              onSettings={() => setSettings(true)}
-              theme={theme}
-              onTheme={toggleTheme}
-              projects={projects}
-              onProjectsChanged={() => void refreshProjects()}
-              onHome={() => show("home")}
-              apps={appAreas}
-              libraryRequest={libraryRequest}
-            />
-          )}
-        </div>
-        {(!opened || active === "home") && (
-          <div className="ws-host rail-host" hidden={!homeShown}>
-            {rail}
-            <div className="rail-content">
-              <ProjectHome
-                onOpened={openedFromHome}
-                active={homeShown}
-                theme={theme}
-                onTheme={toggleTheme}
-                onSettings={() => setSettings(true)}
-                tourOpen={tour !== null}
-                onTourClose={closeTour}
-                onTourReplay={() => setTour("home")}
-              />
-            </div>
-          </div>
+      <div className="ws-host" hidden={active !== "eda" || !opened}>
+        {opened && (
+          <Workspace
+            key={opened.project.id}
+            initial={opened}
+            visible={active === "eda"}
+            onClosed={onClosed}
+            onOpened={setOpened}
+            landing={landing}
+            onTour={() => setTour("floating")}
+            onSettings={() => setSettings(true)}
+            theme={theme}
+            onTheme={toggleTheme}
+            projects={projects}
+            onProjectsChanged={() => void refreshProjects()}
+            onHome={() => show("home")}
+            apps={appAreas}
+            libraryRequest={libraryRequest}
+          />
         )}
-        {apps
-          .filter((a) => a.id === active || visited.has(a.id))
-          .map((a) => (
-            <div key={a.id} className="ws-host rail-host" hidden={active !== a.id}>
-              {rail}
-              <div className="rail-content">{a.render(ctx(active === a.id))}</div>
-            </div>
-          ))}
       </div>
+      {(!opened || active === "home") && (
+        <div className="ws-host rail-host" hidden={!homeShown}>
+          {rail}
+          <div className="rail-content">
+            <ProjectHome
+              onOpened={openedFromHome}
+              active={homeShown}
+              tourOpen={tour !== null}
+              onTourClose={closeTour}
+              onTour={() => setTour("home")}
+            />
+          </div>
+        </div>
+      )}
+      {apps
+        .filter((a) => a.id === active || visited.has(a.id))
+        .map((a) => (
+          <div key={a.id} className="ws-host rail-host" hidden={active !== a.id}>
+            {rail}
+            <div className="rail-content">{a.render(ctx(active === a.id))}</div>
+          </div>
+        ))}
       {tour === "floating" && opened && active === "eda" && <Tour floating onClose={closeTour} />}
       {prefs && <SettingsDialog actions={null} theme={theme} onTheme={toggleTheme} onModel={() => (setPrefs(false), setSettings(true))} onClose={() => setPrefs(false)} />}
       {settings && <ModelSettings onClose={() => setSettings(false)} />}

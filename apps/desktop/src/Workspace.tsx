@@ -108,7 +108,7 @@ interface Props {
   libraryRequest?: number;
   /** Where to land on opening, when Project Home asked for a place (Continue, Needs attention). Applied once. */
   landing?: HomeTarget | null;
-  /** Help › Replay first-run tour. */
+  /** Help › Take the tour. */
   onTour?: () => void;
 }
 
