@@ -1,4 +1,4 @@
-# ADR-0066: Thermal analysis: copper heating per track and junction temperature in one report
+# ADR-0091: Thermal analysis: copper heating per track and junction temperature in one report
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M8.4 increment; task eak-eng-rules).
 - **Context:** DRC-008 sizes each track for its declared current at the project's allowed rise
@@ -26,4 +26,4 @@
 - Each track is treated as isolated. Heat spreading into zones and planes, zone and pour heating,
   IPC-2152, transient and pulsed heating, and board-level and enclosure simulation are not
   modelled, and the report lists each of these.
-- The IPC-2221 constants are not verified against the standard text (ADR-0065).
+- The IPC-2221 constants are not verified against the standard text (ADR-0090).

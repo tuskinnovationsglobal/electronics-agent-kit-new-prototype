@@ -40,7 +40,7 @@ pub struct FabProfile {
 }
 
 impl FabProfile {
-    /// Loader check (ADR-0068): empty when the profile can be checked against. Refuses a
+    /// Loader check (ADR-0093): empty when the profile can be checked against. Refuses a
     /// profile without identity or source, a non-positive or non-finite limit, and a minimum
     /// above its maximum.
     pub fn problems(&self) -> Vec<String> {
@@ -465,7 +465,7 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
         format!("Fabrication profile {} sha256 {}", fab.id, fab.sha256()),
     ];
     let mut report = Report::new("DFM", p, rules, f, not_implemented, limitations);
-    // A malformed profile checks nothing: every rule is UNKNOWN, never a pass (ADR-0068).
+    // A malformed profile checks nothing: every rule is UNKNOWN, never a pass (ADR-0093).
     let problems = fab.problems();
     if !problems.is_empty() {
         let why = format!(

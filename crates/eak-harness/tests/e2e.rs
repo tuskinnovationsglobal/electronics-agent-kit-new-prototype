@@ -529,7 +529,7 @@ fn cli_records_requirements_and_an_agent_never_confirms_them() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// ADR-0065 (M8.2) through the real CLI: the spacing tables come with per-cell provenance, every
+/// ADR-0090 (M8.2) through the real CLI: the spacing tables come with per-cell provenance, every
 /// cell is PROVISIONAL, the loader finds no problem and nothing is a compliance claim.
 #[test]
 fn cli_reads_spacing_tables_with_per_cell_provenance() {
@@ -555,7 +555,7 @@ fn cli_reads_spacing_tables_with_per_cell_provenance() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// ADR-0066 (M8.4) through the real CLI: the thermal report states its allowed rise, what it does
+/// ADR-0091 (M8.4) through the real CLI: the thermal report states its allowed rise, what it does
 /// not model and the junction-temperature state; an empty board evaluates no track.
 #[test]
 fn cli_reads_the_thermal_analysis_with_its_limits() {
@@ -573,7 +573,7 @@ fn cli_reads_the_thermal_analysis_with_its_limits() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// ADR-0068 (M8.7) through the real CLI: the fabrication profile is readable with its hash, is
+/// ADR-0093 (M8.7) through the real CLI: the fabrication profile is readable with its hash, is
 /// unverified, and has no loader problems.
 #[test]
 fn cli_reads_the_fabrication_profile_with_its_hash() {
@@ -591,7 +591,7 @@ fn cli_reads_the_fabrication_profile_with_its_hash() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// ADR-0071 (M9.1) through the real CLI: the simulation status carries the documented model
+/// ADR-0094 (M9.1) through the real CLI: the simulation status carries the documented model
 /// scope, and its results are never verification evidence. Runs without ngspice.
 #[test]
 fn cli_reports_the_simulation_model_scope() {

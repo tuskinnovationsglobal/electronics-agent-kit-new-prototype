@@ -1250,7 +1250,7 @@ fn simulation(engine: &mut Engine, name: &str, args: &Value) -> Result<Value, Fa
     }
     let r = eak_simulation::run(p, &req)
         .map_err(|e| fail(ErrorCode::SimulationFailed, e.to_string()))?;
-    // ADR-0071: bound to the revision and input, labelled an engineering aid, kept as evidence.
+    // ADR-0094: bound to the revision and input, labelled an engineering aid, kept as evidence.
     let mut out = json!({
         "revision": p.revision,
         "input_sha256": eak_validation::report::project_hash(p),

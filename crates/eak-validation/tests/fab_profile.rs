@@ -1,4 +1,4 @@
-//! ADR-0068 (M8.7): a fabrication profile is checked before it is used, and a DFM report names
+//! ADR-0093 (M8.7): a fabrication profile is checked before it is used, and a DFM report names
 //! the exact profile by hash. A malformed profile leaves every DFM rule UNKNOWN, never a pass.
 
 use eak_core::Project;

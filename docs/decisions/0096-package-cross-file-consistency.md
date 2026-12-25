@@ -1,6 +1,6 @@
-# ADR-0073: Cross-file consistency of a written package, read back from disk
+# ADR-0096: Cross-file consistency of a written package, read back from disk
 - **Date:** 2026-11-27
-- **Status:** Accepted (roadmap M9.3 increment; task eak-eng-rules). Stacked on ADR-0072.
+- **Status:** Accepted (roadmap M9.3 increment; task eak-eng-rules). Stacked on ADR-0095.
 - **Context:** `verify_package` checks each file's hash and syntax. Nothing compared the files
   with each other, so a package could pass while its CPL placed a part the BOM does not buy, or
   a BOM line's quantity disagreed with its designators. That happens when a package is assembled

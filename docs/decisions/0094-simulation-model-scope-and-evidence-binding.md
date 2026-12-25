@@ -1,4 +1,4 @@
-# ADR-0071: Documented simulation model scope, and simulation results bound to the revision
+# ADR-0094: Documented simulation model scope, and simulation results bound to the revision
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M9.1 increment; task eak-eng-rules).
 - **Context:** `eak-simulation` exports R, C, L, D/LED, V and I to an external ngspice. Its scope

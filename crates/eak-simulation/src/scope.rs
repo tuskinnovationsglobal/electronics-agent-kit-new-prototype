@@ -1,4 +1,4 @@
-//! The documented model scope of EAK simulation (M9.1, ADR-0071): which schematic parts become
+//! The documented model scope of EAK simulation (M9.1, ADR-0094): which schematic parts become
 //! SPICE elements and with which model, which analyses run, and what is outside the scope. The
 //! table is the exporter's own mapping (`export.rs`); docs/engineering/SIMULATION_SCOPE.md
 //! describes the same scope for people.

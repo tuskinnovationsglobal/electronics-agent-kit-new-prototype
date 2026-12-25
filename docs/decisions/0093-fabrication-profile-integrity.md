@@ -1,4 +1,4 @@
-# ADR-0068: Fabrication profile integrity, a loader check and a content hash
+# ADR-0093: Fabrication profile integrity, a loader check and a content hash
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M8.7 increment; task eak-eng-rules).
 - **Context:** DFM-001..010 and the `fabricator_capability` gate read a `FabProfile` (a

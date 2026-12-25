@@ -50,7 +50,7 @@ pub enum PackageStatus {
 
 /// Physical validation of a board made from a package, kept apart from [`PackageStatus`]
 /// (software checks EAK ran on the design) so a passing check run is never read as a tested
-/// board (M9.9, ADR-0075). EAK records no fabrication or bench result, so the only state is
+/// board (M9.9, ADR-0098). EAK records no fabrication or bench result, so the only state is
 /// `NOT_VALIDATED`; any other value in a manifest fails to parse and the package is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -165,7 +165,7 @@ pub fn cpl_csv(p: &Project) -> String {
     out
 }
 
-/// A sealed package is never rewritten (ADR-0074).
+/// A sealed package is never rewritten (ADR-0097).
 fn refuse_sealed(out_dir: &Path) -> Result<(), String> {
     if seal::is_sealed(out_dir) {
         return Err(format!(
@@ -491,7 +491,7 @@ fn files_and_manifest(
             stackup::stackup_json(p),
         ),
     ]);
-    // ADR-0072: the package carries the netlists too, labelled with its own status: IPC-D-356
+    // ADR-0095: the package carries the netlists too, labelled with its own status: IPC-D-356
     // for the fabricator's bare-board electrical test and the JSON schematic connectivity.
     let status = status_of(&blocking);
     let status_word = match status {

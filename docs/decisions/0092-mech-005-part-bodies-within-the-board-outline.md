@@ -1,4 +1,4 @@
-# ADR-0067: MECH-005, part bodies within the board outline and clear of cut-outs
+# ADR-0092: MECH-005, part bodies within the board outline and clear of cut-outs
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M8.6 increment; task eak-eng-rules). Adds a rule ID to
   `eak_core::RULE_FAMILIES` (MECH 4 → 5); no schema change.

@@ -1,4 +1,4 @@
-//! Standard tables as datasets with per-cell provenance (M8.2, ADR-0065).
+//! Standard tables as datasets with per-cell provenance (M8.2, ADR-0090).
 //!
 //! The spacing rules (DRC-002 voltage clearance, `eak_engineering::clearance`, `verify`) read
 //! IPC-2221B Table 6-1 and IEC 60664-1 Table F.4 as transcribed in `eak_engineering::ipc`. This

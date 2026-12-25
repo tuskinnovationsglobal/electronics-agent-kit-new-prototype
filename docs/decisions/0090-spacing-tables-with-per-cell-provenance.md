@@ -1,4 +1,4 @@
-# ADR-0065: Spacing tables as datasets with per-cell provenance
+# ADR-0090: Spacing tables as datasets with per-cell provenance
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M8.2 increment; DESK study §4.3-§4.4; task eak-eng-rules).
 - **Context:** DRC-002, `eak_engineering::clearance` and `verify` read IPC-2221B Table 6-1 and
@@ -31,4 +31,4 @@
   review, which EAK cannot store yet (IR decision). "Verified tables" therefore stays open.
 - DRC-002 findings do not yet cite the cell key; `clearance_cell` makes that the next step.
 - Creepage applies only where an insulation is declared (unchanged); surface creepage paths are
-  not computed (ADR-0061 lists it as an uncovered concern).
+  not computed.

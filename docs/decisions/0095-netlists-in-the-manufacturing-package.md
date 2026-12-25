@@ -1,4 +1,4 @@
-# ADR-0072: IPC-D-356 and JSON netlists in the revision-bound manufacturing package
+# ADR-0095: IPC-D-356 and JSON netlists in the revision-bound manufacturing package
 - **Date:** 2026-11-27
 - **Status:** Accepted (roadmap M9.2 increment; task eak-eng-rules).
 - **Context:** The manufacturing package (`compile`) holds the Gerbers, drill files, BOM, CPL,

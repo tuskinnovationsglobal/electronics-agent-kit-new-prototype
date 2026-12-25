@@ -1,4 +1,4 @@
-# ADR-0075: Hardware validation is recorded apart from software check status
+# ADR-0098: Hardware validation is recorded apart from software check status
 - **Date:** 2026-11-28
 - **Status:** Accepted (roadmap M9.9; task eak-eng-rules). Changes the manufacturing manifest
   (a report type), so it needs this ADR. No EAK-IR change.
@@ -15,18 +15,9 @@
   - A manifest written before this field reads as `NOT_VALIDATED` (`serde(default)`).
   - Any other value in `manifest.json` fails to parse, so `verify_package` refuses a package
     whose hardware claim was edited in by hand.
-- **Status model:** STATUS.md has a `## Hardware and manufacturing validation` table, separate
-  from `## Capability labels`. Its labels are:
-  - *not fabricated*;
-  - *fabricated, not tested*;
-  - *bench-tested*: inspected and measured, results recorded.
-
-  `scripts/check-status-evidence.sh` (run by CI) refuses:
-  - a missing hardware table;
-  - an unknown hardware label;
-  - any hardware label but *not fabricated* that does not cite an existing
-    `docs/hardware-evidence/` file;
-  - a hardware label in the capability table.
+- **Status documents:** STATUS.md is unchanged by this ADR. A separate hardware-validation table in
+  STATUS.md, and a CI check that keeps its labels apart from the capability labels, were proposed
+  with this decision and are left to the status-document consolidation.
 
 ## Consequences and limitations
 - Recording real fabrication and bench results is M9.8. It needs:

@@ -1,5 +1,5 @@
 //! Thermal analysis: copper heating of every track that carries a declared current, and the
-//! junction-temperature rule ERC-025, in one report (M8.4, ADR-0066).
+//! junction-temperature rule ERC-025, in one report (M8.4, ADR-0091).
 //!
 //! Copper heating uses `verify::copper_temperature_rise`, the IPC-2221 conductor formula solved
 //! for the temperature rise, on each track with the copper weight of its own layer and the

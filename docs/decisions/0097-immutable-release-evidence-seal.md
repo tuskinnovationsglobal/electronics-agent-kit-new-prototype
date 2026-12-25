@@ -1,7 +1,7 @@
-# ADR-0074: Immutable release evidence: a write-once seal over the package and its reports
+# ADR-0097: Immutable release evidence: a write-once seal over the package and its reports
 - **Date:** 2026-11-27
-- **Status:** Accepted (roadmap M9.4 increment; task eak-eng-rules). Stacked on ADR-0072 and
-  ADR-0073. The human approval step depends on M3.8 (approval and decision requests, owned
+- **Status:** Accepted (roadmap M9.4 increment; task eak-eng-rules). Stacked on ADR-0095 and
+  ADR-0096. The human approval step depends on M3.8 (approval and decision requests, owned
   elsewhere) and is not part of this increment.
 - **Context:** A package's manifest hashes its files, but the check reports its gates decided
   on were not kept with it. Re-exporting into the same folder silently replaced everything.
@@ -10,7 +10,7 @@
 ## Decision
 - **`eak_manufacturing::seal::seal(dir, p, reports)`** refuses unless:
   - `verify_package_for(dir, p)` finds nothing (right project, revision and hash; files intact);
-  - `readback::consistency` finds no problem (ADR-0073);
+  - `readback::consistency` finds no problem (ADR-0096);
   - at least one report is supplied and every report is bound to this revision and EAK-IR hash.
 
   It then writes each report to `evidence/<CHECK>.json` and writes `evidence-seal.json`. The

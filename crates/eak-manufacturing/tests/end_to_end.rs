@@ -118,7 +118,7 @@ fn reference_design_end_to_end() {
         m.blocking_reasons
     );
     // 2 copper, 4 mask/paste, 2 legend, edge, drill, BOM, CPL, stackup, IPC-D-356 and JSON
-    // netlists (ADR-0072), README, fab pack.
+    // netlists (ADR-0095), README, fab pack.
     assert_eq!(m.files.len(), 17);
     let ipc = m.files.iter().find(|f| f.kind == "ipc-d-356").unwrap();
     let ipc_text = std::fs::read_to_string(dir.join(&ipc.name)).unwrap();
@@ -131,7 +131,7 @@ fn reference_design_end_to_end() {
         eak_manufacturing::verify_package(&dir).unwrap(),
         Vec::<String>::new()
     );
-    // ADR-0073: the files agree with each other when read back.
+    // ADR-0096: the files agree with each other when read back.
     let c = eak_manufacturing::readback::consistency(&dir).unwrap();
     assert_eq!(c.problems, Vec::<String>::new(), "{c:?}");
     assert_eq!(c.checked.len(), 3, "{c:?}");
@@ -161,7 +161,7 @@ fn reference_design_end_to_end() {
     assert_eq!(count("D01*"), legend.iter().filter(|s| s.a != s.b).count());
     assert_eq!(count("D03*"), legend.iter().filter(|s| s.a == s.b).count());
 
-    // ADR-0074: seal the package with the reports its gates used; the seal is write-once.
+    // ADR-0097: seal the package with the reports its gates used; the seal is write-once.
     let reports = [&erc_r, &drc_r, &mech_r, &dfm_r];
     let mut stale = erc_r.clone();
     stale.revision += 1;
@@ -188,7 +188,7 @@ fn reference_design_end_to_end() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// M9.9 (ADR-0075): the manifest records hardware validation apart from the software status,
+/// M9.9 (ADR-0098): the manifest records hardware validation apart from the software status,
 /// a manifest from before M9.9 reads as NOT_VALIDATED, and a hand-edited hardware claim makes
 /// the package unreadable. Restores the manifest it edits.
 fn hardware_validation_stays_separate_and_cannot_be_forged(dir: &std::path::Path, m: &Manifest) {

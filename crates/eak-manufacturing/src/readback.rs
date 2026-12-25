@@ -1,4 +1,4 @@
-//! Cross-file consistency of a written package (M9.3, ADR-0073): the files are read back from
+//! Cross-file consistency of a written package (M9.3, ADR-0096): the files are read back from
 //! disk and compared with each other, not with the project, so a package that was assembled,
 //! copied or edited inconsistently is caught even when every file parses on its own.
 //!

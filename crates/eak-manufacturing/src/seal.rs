@@ -1,4 +1,4 @@
-//! Immutable release evidence (M9.4, ADR-0074): a written package is sealed together with the
+//! Immutable release evidence (M9.4, ADR-0097): a written package is sealed together with the
 //! check reports its gates decided on, under one root digest, and never rewritten.
 //!
 //! [`seal`] refuses unless the package verifies for this exact project revision

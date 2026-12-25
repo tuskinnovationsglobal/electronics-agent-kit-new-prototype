@@ -1,5 +1,5 @@
 //! MECH-001 bottom-side height limit, MECH-004 enclosure mounting holes (ADR-0055 inputs) and
-//! MECH-005 bodies within the board outline (ADR-0067):
+//! MECH-005 bodies within the board outline (ADR-0092):
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
@@ -127,7 +127,7 @@ fn bottom_side_parts_use_the_enclosure_bottom_limit() {
     assert!(tall[0].starts_with(&format!("{refdes} is")), "{tall:?}");
 }
 
-/// MECH-005 (ADR-0067): a body wholly off the board fails, one straddling the edge warns (edge
+/// MECH-005 (ADR-0092): a body wholly off the board fails, one straddling the edge warns (edge
 /// connectors overhang on purpose), and without an outline the rule is UNKNOWN, never a pass.
 #[test]
 fn part_bodies_are_checked_against_the_board_outline() {
