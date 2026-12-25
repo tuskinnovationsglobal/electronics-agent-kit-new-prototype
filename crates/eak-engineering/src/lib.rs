@@ -22,6 +22,8 @@
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
+//! * `schematic_draw` – the one derived drawing of a schematic sheet (symbols, pins, ports, wires,
+//!   text) that the SVG/PDF export draws and the readability report measures (ADR-0073).
 //! * `verify`  – verification engines: typed inputs to PASS / FAIL / UNKNOWN / BLOCKED with sources.
 
 pub mod board;
@@ -43,6 +45,7 @@ pub mod rating;
 pub mod router;
 pub mod routing_intel;
 pub mod scene3d;
+pub mod schematic_draw;
 pub mod silk;
 pub mod specctra;
 pub mod stitch;

@@ -1,0 +1,1274 @@
+//! Schematic readability report (ADR-0073): is the sheet neat enough for a person to read?
+//!
+//! Deterministic and purely geometric. It measures the shapes of
+//! `eak_engineering::schematic_draw`, the same ones the SVG/PDF export draws, so a finding is
+//! something visible in the export. ERC decides whether the circuit is electrically sound; this
+//! report never does, and a neat sheet can still be a wrong circuit.
+//!
+//! | Rule | Finding | Severity |
+//! |---|---|---|
+//! | SCH-001 | object outside the sheet; outside the border or over the title block | error; warning |
+//! | SCH-002 | symbol origin off the 1.27 mm grid | warning |
+//! | SCH-003 | symbol bodies overlap | error |
+//! | SCH-004 | wire runs through a symbol body | error |
+//! | SCH-005 | two wires cross without joining | info |
+//! | SCH-006 | wire is neither horizontal nor vertical | warning |
+//! | SCH-007 | text, port outline or power glyph over a symbol body or pin | warning |
+//! | SCH-008 | text over a wire or bus | warning |
+//! | SCH-009 | text over other text | warning |
+//! | SCH-010 | same-name labels stacked on each other | warning |
+//! | SCH-011 | most signal pins connected by a label alone, no wire | warning; error from 90 % |
+//! | SCH-012 | floating symbol: no pin on a wire | warning |
+//! | SCH-013 | decoupling capacitor far from the supply pin it serves | warning |
+//! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
+//! | SCH-015 | sheet too dense; almost empty | warning; info |
+//!
+//! `neat` is the one value an orchestrator can gate on. Nothing in EAK blocks on it yet. The
+//! rules are not in `eak_core::RULE_FAMILIES`, so a project cannot disable or re-grade them.
+
+use crate::erc::is_ground_net;
+use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
+use crate::state::CheckState;
+use eak_core::geom::{mm, point_segment_distance, segments_intersect};
+use eak_core::{
+    Id, LabelKind, NetLabel, Nm, PinType, Point, PowerStyle, Project, Rect, Sheet, SymbolInstance,
+    Wire, ON_SEGMENT_TOL_NM,
+};
+use eak_engineering::netlist::{self, Netlist};
+use eak_engineering::schematic_draw::{self as draw, Bounds, Drawn, PlacedPin, Pos, Role, Shape};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Schematic grid (the editor's default), nm.
+pub const GRID: Nm = 1_270_000;
+/// Farthest a decoupling capacitor may sit from the supply pin it serves, mm.
+pub const DECOUPLING_MM: f64 = 50.8;
+/// Largest share of signal pins connected by a label alone, and the share that is an error.
+pub const LABEL_ONLY_MAX: f64 = 0.5;
+pub const LABEL_ONLY_ERROR: f64 = 0.9;
+/// Fewest label-only pins that count as a pattern (warning, error).
+const LABEL_ONLY_PINS: (usize, usize) = (4, 10);
+/// Share of the usable sheet area covered by symbols and labels.
+pub const DENSE: f64 = 0.5;
+pub const SPARSE: f64 = 0.01;
+/// Same-name labels closer than this are stacked, mm.
+const STACKED_MM: f64 = 1.27;
+/// Overlaps shallower than this are touching, not overlapping, mm.
+const TOUCH: f64 = 0.1;
+
+const RULES: [(&str, &str, &str); 15] = [
+    (
+        "SCH-001",
+        "Object outside the sheet, its border or over the title block",
+        "every drawn object, text included; border 4 mm inside the sheet edge",
+    ),
+    ("SCH-002", "Symbol off the grid", "origin on 1.27 mm"),
+    ("SCH-003", "Symbol bodies overlap", "drawn body extents"),
+    (
+        "SCH-004",
+        "Wire through a symbol body",
+        "more than 0.1 mm inside",
+    ),
+    ("SCH-005", "Wires cross without joining", "each crossing"),
+    ("SCH-006", "Wire not horizontal or vertical", "each wire"),
+    (
+        "SCH-007",
+        "Text or port drawing over a symbol",
+        "Helvetica text extents as exported",
+    ),
+    (
+        "SCH-008",
+        "Text over a wire or bus",
+        "Helvetica text extents as exported",
+    ),
+    (
+        "SCH-009",
+        "Text over other text",
+        "Helvetica text extents as exported",
+    ),
+    ("SCH-010", "Stacked duplicate labels", "within 1.27 mm"),
+    (
+        "SCH-011",
+        "Label-only connectivity",
+        "at most 50 % of signal pins, from 4 pins; error from 90 % and 10 pins",
+    ),
+    ("SCH-012", "Floating symbol", "no pin on a wire"),
+    (
+        "SCH-013",
+        "Decoupling capacitor far from its supply pin",
+        "at most 50.8 mm on the same sheet",
+    ),
+    (
+        "SCH-014",
+        "Power port wrong way round",
+        "ground down, supply up, conductor on the other side",
+    ),
+    (
+        "SCH-015",
+        "Sheet occupancy",
+        "1 % to 50 % of the area inside the border",
+    ),
+];
+
+/// Counts and ratios of one sheet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SheetMetrics {
+    pub sheet_id: Id,
+    pub sheet: String,
+    /// 1-based position in the sheet order.
+    pub number: usize,
+    /// Drawn size, nm.
+    pub width: Nm,
+    pub height: Nm,
+    pub symbols: usize,
+    pub wires: usize,
+    pub labels: usize,
+    /// Extent of everything drawn on the sheet, nm.
+    pub content: Option<Rect>,
+    /// Objects outside the sheet, the border or over the title block.
+    pub misplaced_objects: usize,
+    pub off_grid_symbols: usize,
+    pub body_overlaps: usize,
+    pub wires_through_bodies: usize,
+    pub wire_crossings: usize,
+    pub non_orthogonal_wires: usize,
+    /// Text over a symbol, a wire or other text.
+    pub text_overlaps: usize,
+    pub stacked_labels: usize,
+    /// Pins on a wire or on a net label (pins carrying a power port directly are not counted).
+    pub signal_pins: usize,
+    /// Signal pins whose only connection is a label placed on the pin.
+    pub label_only_pins: usize,
+    /// `label_only_pins / signal_pins`; `None` without signal pins.
+    pub label_only_ratio: Option<f64>,
+    pub floating_symbols: usize,
+    pub distant_decoupling: usize,
+    pub misdirected_power_ports: usize,
+    /// Symbol and label extents over the area inside the border less the title block.
+    pub occupancy: f64,
+}
+
+/// The readability report of a project or of one sheet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Readability {
+    #[serde(flatten)]
+    pub report: Report,
+    /// Every rule was evaluated and none reported a warning or an error. The value to gate on;
+    /// says nothing about electrical correctness.
+    pub neat: bool,
+    /// 0 to 100, falling with the findings per drawn object (error 10, warning 3, info 0.25).
+    /// For comparing two layouts of a design; `None` when nothing is drawn.
+    pub score: Option<f64>,
+    pub sheets: Vec<SheetMetrics>,
+}
+
+/// Check every sheet, or only `only` (a sheet id).
+pub fn run(p: &Project, only: Option<&str>) -> Readability {
+    let nl = netlist::build(p);
+    let mut findings = vec![];
+    let mut sheets = vec![];
+    for (i, s) in p.sheets_in_order().into_iter().enumerate() {
+        if only.is_none_or(|id| id == s.id) {
+            let (f, m) = check_sheet(p, &nl, s, i + 1);
+            findings.extend(f);
+            sheets.push(m);
+        }
+    }
+    let shown: BTreeSet<&str> = sheets.iter().map(|m| m.sheet_id.as_str()).collect();
+    let placed = || p.schematic.symbols.values();
+    let checked = placed().filter(|s| shown.contains(s.sheet_id.as_str()));
+    let missing: Vec<&str> = checked
+        .filter(|s| !p.library.contains_key(&s.component_id))
+        .map(|s| s.refdes.as_str())
+        .collect();
+    let objects: usize = sheets.iter().map(|m| m.symbols + m.wires + m.labels).sum();
+    let symbols: usize = sheets.iter().map(|m| m.symbols).sum();
+    let rules = RULES
+        .iter()
+        .map(|(id, what, how)| rule(id, what, *how, "EAK drawing practice (ADR-0073)"))
+        .collect();
+    let mut report = Report::new("SCH", p, rules, findings, not_implemented(), limitations());
+    for (id, _, _) in RULES {
+        if symbols == 0 {
+            report = report.degrade(id, CheckState::Unknown, "no symbol on the checked sheets");
+        } else if !missing.is_empty() {
+            let why = format!("no library definition for {}", missing.join(", "));
+            report = report.degrade(id, CheckState::Unknown, &why);
+        }
+    }
+    let infos = report.findings.len() - report.errors - report.warnings;
+    let weight = 10.0 * report.errors as f64 + 3.0 * report.warnings as f64 + 0.25 * infos as f64;
+    let n = objects as f64;
+    let score = (objects > 0).then(|| (1000.0 * n / (n + weight)).round() / 10.0);
+    Readability {
+        neat: report.overall == CheckState::Pass,
+        report,
+        score,
+        sheets,
+    }
+}
+
+fn not_implemented() -> Vec<String> {
+    [
+        "Signal flow (inputs left, outputs right) and functional grouping of parts",
+        "Wire detours, needless bends and wires that run on top of each other",
+        "Consistent spacing and alignment of rows and columns of parts",
+        "Net names, reference designator order and other naming quality",
+        "Electrical correctness (run ERC)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+fn limitations() -> Vec<String> {
+    [
+        "Text is measured with Helvetica metrics at the positions of the SVG/PDF export; the desktop canvas uses another font and centres the fields of every symbol",
+        "Bodies are bounding boxes, so a wire through the empty corner of a round or triangular body counts as inside it",
+        "Label-only connectivity counts a pin with a short wire stub to a label as wired",
+        "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin is assumed to be the one served",
+        "Occupancy adds up extents, so overlapping objects count twice",
+        "Thresholds are EAK drawing practice, not a published standard",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+fn at_mm((x, y): Pos) -> Option<Point> {
+    Some(Point::mm(x, y))
+}
+
+/// A symbol of the sheet whose definition is known.
+struct Part<'a> {
+    s: &'a SymbolInstance,
+    body: Bounds,
+    pins: Vec<PlacedPin>,
+}
+
+/// A text with the object it belongs to.
+struct Text<'a> {
+    owner: &'a Id,
+    role: Role,
+    text: &'a str,
+    b: Bounds,
+}
+
+impl Text<'_> {
+    fn on_pin(&self) -> bool {
+        matches!(self.role, Role::PinName | Role::PinNumber)
+    }
+}
+
+/// Everything one sheet's rules look at.
+struct View<'a> {
+    p: &'a Project,
+    sheet: &'a Sheet,
+    drawn: &'a [Drawn],
+    parts: Vec<Part<'a>>,
+    wires: Vec<&'a Wire>,
+    labels: Vec<&'a NetLabel>,
+    texts: Vec<Text<'a>>,
+}
+
+impl View<'_> {
+    /// Name of an object for a message.
+    fn name(&self, id: &str) -> String {
+        let sch = &self.p.schematic;
+        if let Some(s) = sch.symbols.get(id) {
+            s.refdes.clone()
+        } else if let Some(l) = sch.labels.get(id) {
+            format!("label {}", l.name)
+        } else if let Some(b) = sch.buses.get(id) {
+            format!("bus {}", b.name)
+        } else if sch.wires.contains_key(id) {
+            "a wire".into()
+        } else {
+            "a sheet drawing".into()
+        }
+    }
+
+    fn on_wire(&self, at: Point) -> bool {
+        self.wires
+            .iter()
+            .any(|w| point_segment_distance(at, w.a, w.b) <= ON_SEGMENT_TOL_NM)
+    }
+}
+
+fn check_sheet(p: &Project, nl: &Netlist, s: &Sheet, n: usize) -> (Vec<Finding>, SheetMetrics) {
+    let sch = &p.schematic;
+    let drawn = draw::draw_sheet(p, Some(&s.id));
+    let on = |id: &Id| *id == s.id;
+    let placed = sch.symbols.values().filter(|x| on(&x.sheet_id));
+    let symbols = placed.clone().count();
+    let v = View {
+        p,
+        sheet: s,
+        drawn: &drawn,
+        parts: placed
+            .filter_map(|x| {
+                let def = &p.library.get(&x.component_id)?.symbol;
+                Some(Part {
+                    s: x,
+                    body: draw::symbol_body(def, x),
+                    pins: draw::placed_pins(def, x),
+                })
+            })
+            .collect(),
+        wires: sch.wires.values().filter(|x| on(&x.sheet_id)).collect(),
+        labels: sch.labels.values().filter(|x| on(&x.sheet_id)).collect(),
+        texts: drawn
+            .iter()
+            .filter_map(|d| match (&d.shape, &d.object) {
+                (Shape::Text { text, .. }, Some(owner)) => Some(Text {
+                    owner,
+                    role: d.role,
+                    text,
+                    b: d.shape.bounds(),
+                }),
+                _ => None,
+            })
+            .collect(),
+    };
+    let mut f = vec![];
+    off_sheet(&v, &mut f);
+    off_grid(&v, &mut f);
+    bodies(&v, &mut f);
+    wires(&v, &mut f);
+    text_over_symbols(&v, &mut f);
+    text_over_wires(&v, &mut f);
+    text_over_text(&v, &mut f);
+    stacked_labels(&v, &mut f);
+    let (signal_pins, label_only_pins) = connectivity(&v, &mut f);
+    decoupling(&v, nl, &mut f);
+    power_ports(&v, &mut f);
+    let occupancy = occupancy(&v, &mut f);
+    let count = |rules: &[&str]| {
+        f.iter()
+            .filter(|x| rules.contains(&x.rule_id.as_str()))
+            .count()
+    };
+    let (w, h) = draw::page_size(s);
+    let metrics = SheetMetrics {
+        sheet_id: s.id.clone(),
+        sheet: s.name.clone(),
+        number: n,
+        width: mm(w),
+        height: mm(h),
+        symbols,
+        wires: v.wires.len(),
+        labels: v.labels.len(),
+        content: drawn
+            .iter()
+            .map(|d| d.shape.bounds())
+            .reduce(Bounds::union)
+            .map(Bounds::to_rect),
+        misplaced_objects: count(&["SCH-001"]),
+        off_grid_symbols: count(&["SCH-002"]),
+        body_overlaps: count(&["SCH-003"]),
+        wires_through_bodies: count(&["SCH-004"]),
+        wire_crossings: count(&["SCH-005"]),
+        non_orthogonal_wires: count(&["SCH-006"]),
+        text_overlaps: count(&["SCH-007", "SCH-008", "SCH-009"]),
+        stacked_labels: count(&["SCH-010"]),
+        signal_pins,
+        label_only_pins,
+        label_only_ratio: ratio(label_only_pins, signal_pins),
+        floating_symbols: count(&["SCH-012"]),
+        distant_decoupling: count(&["SCH-013"]),
+        misdirected_power_ports: count(&["SCH-014"]),
+        occupancy,
+    };
+    (f, metrics)
+}
+
+fn ratio(part: usize, all: usize) -> Option<f64> {
+    (all > 0).then(|| (1000.0 * part as f64 / all as f64).round() / 1000.0)
+}
+
+/// Extent of each object's ink.
+fn extents<'a>(drawn: &'a [Drawn], roles: &dyn Fn(Role) -> bool) -> BTreeMap<&'a Id, Bounds> {
+    let mut m: BTreeMap<&Id, Bounds> = BTreeMap::new();
+    for d in drawn.iter().filter(|d| roles(d.role)) {
+        if let Some(id) = &d.object {
+            let b = d.shape.bounds();
+            m.entry(id).and_modify(|x| *x = x.union(b)).or_insert(b);
+        }
+    }
+    m
+}
+
+/// SCH-001.
+fn off_sheet(v: &View, f: &mut Vec<Finding>) {
+    let size = draw::page_size(v.sheet);
+    let page = Bounds::new(0.0, 0.0, size.0, size.1);
+    let format = v.sheet.format.as_ref();
+    let border = draw::border(size);
+    let has_border = format.is_none_or(|x| x.border);
+    let (block, _) = draw::title_block(size, draw::title_rows(format).len());
+    for (id, b) in extents(v.drawn, &|_| true) {
+        let (severity, place) = if !b.inside(&page) {
+            (Error, "outside the page")
+        } else if has_border && !b.inside(&border) {
+            (Warning, "outside the border")
+        } else if b.overlaps(&block) {
+            (Warning, "over the title block")
+        } else {
+            continue;
+        };
+        f.push(
+            finding(
+                "SCH-001",
+                severity,
+                format!("{} is {place} of sheet '{}'", v.name(id), v.sheet.name),
+                vec![id.clone()],
+                at_mm(b.center()),
+            )
+            .fix("Move it inside the border and clear of the title block, or put it on another sheet."),
+        );
+    }
+}
+
+/// SCH-002.
+fn off_grid(v: &View, f: &mut Vec<Finding>) {
+    for part in &v.parts {
+        let at = part.s.position;
+        if at.x % GRID != 0 || at.y % GRID != 0 {
+            let near = |c: Nm| (c as f64 / GRID as f64).round() as Nm * GRID;
+            f.push(
+                finding(
+                    "SCH-002",
+                    Warning,
+                    format!("{} is off the 1.27 mm grid", part.s.refdes),
+                    vec![part.s.id.clone()],
+                    Some(at),
+                )
+                .fix(format!(
+                    "Move it to x {}, y {} nm with its wires and labels.",
+                    near(at.x),
+                    near(at.y)
+                )),
+            );
+        }
+    }
+}
+
+/// SCH-003 and SCH-004.
+fn bodies(v: &View, f: &mut Vec<Finding>) {
+    for (i, a) in v.parts.iter().enumerate() {
+        let inner = a.body.inflate(-TOUCH / 2.0);
+        for b in &v.parts[i + 1..] {
+            if inner.overlaps(&b.body.inflate(-TOUCH / 2.0)) {
+                f.push(
+                    finding(
+                        "SCH-003",
+                        Error,
+                        format!("{} and {} overlap", a.s.refdes, b.s.refdes),
+                        vec![a.s.id.clone(), b.s.id.clone()],
+                        at_mm(b.body.center()),
+                    )
+                    .fix("Move one of them until the bodies, pins and texts are apart."),
+                );
+            }
+        }
+        for w in &v.wires {
+            let inside = inner.length_inside(draw::pos(w.a), draw::pos(w.b));
+            if inside > TOUCH {
+                f.push(
+                    finding(
+                        "SCH-004",
+                        Error,
+                        format!("a wire runs through the body of {}", a.s.refdes),
+                        vec![w.id.clone(), a.s.id.clone()],
+                        at_mm(a.body.center()),
+                    )
+                    .fix(format!("Route the wire around {}.", a.s.refdes)),
+                );
+            }
+        }
+    }
+}
+
+/// SCH-005 and SCH-006.
+fn wires(v: &View, f: &mut Vec<Finding>) {
+    for (i, w) in v.wires.iter().enumerate() {
+        if w.a.x != w.b.x && w.a.y != w.b.y {
+            f.push(
+                finding(
+                    "SCH-006",
+                    Warning,
+                    "a wire is neither horizontal nor vertical",
+                    vec![w.id.clone()],
+                    Some(w.a),
+                )
+                .fix("Replace it with horizontal and vertical segments."),
+            );
+        }
+        for o in &v.wires[i + 1..] {
+            if let Some(at) = crossing(w, o) {
+                f.push(
+                    finding(
+                        "SCH-005",
+                        Info,
+                        "two wires cross without joining",
+                        vec![w.id.clone(), o.id.clone()],
+                        Some(at),
+                    )
+                    .fix("Reroute one wire or move a part if the crossing can be avoided."),
+                );
+            }
+        }
+    }
+}
+
+/// Where two wires cross in both interiors (an end on the other wire is a junction).
+fn crossing(w: &Wire, o: &Wire) -> Option<Point> {
+    let touches = |p: Point, s: &Wire| point_segment_distance(p, s.a, s.b) <= ON_SEGMENT_TOL_NM;
+    if !segments_intersect(w.a, w.b, o.a, o.b)
+        || touches(w.a, o)
+        || touches(w.b, o)
+        || touches(o.a, w)
+        || touches(o.b, w)
+    {
+        return None;
+    }
+    let ((ax, ay), (bx, by)) = (draw::pos(w.a), draw::pos(w.b));
+    let ((cx, cy), (dx, dy)) = (draw::pos(o.a), draw::pos(o.b));
+    let (rx, ry, sx, sy) = (bx - ax, by - ay, dx - cx, dy - cy);
+    let t = ((cx - ax) * sy - (cy - ay) * sx) / (rx * sy - ry * sx);
+    at_mm((ax + t * rx, ay + t * ry))
+}
+
+/// SCH-007: texts over bodies and pins; port outlines and power glyphs over bodies.
+fn text_over_symbols(v: &View, f: &mut Vec<Finding>) {
+    let ports = extents(v.drawn, &|r| matches!(r, Role::PortShape | Role::PowerPort));
+    for part in &v.parts {
+        let body = part.body.inflate(-TOUCH);
+        let mut hits: BTreeSet<&Id> = ports
+            .iter()
+            .filter(|(_, b)| b.overlaps(&body))
+            .map(|(id, _)| *id)
+            .collect();
+        for t in v.texts.iter().filter(|t| !t.on_pin()) {
+            if t.role == Role::SymbolText {
+                continue;
+            }
+            let b = t.b.inflate(-TOUCH);
+            let over_pin = |q: &PlacedPin| b.length_inside(draw::pos(q.at), q.inner) > 0.0;
+            if b.overlaps(&body) || part.pins.iter().any(over_pin) {
+                hits.insert(t.owner);
+            }
+        }
+        for id in hits {
+            let mut objects = vec![id.clone()];
+            if *id != part.s.id {
+                objects.push(part.s.id.clone());
+            }
+            let at = v.texts.iter().find(|t| t.owner == id);
+            f.push(
+                finding(
+                    "SCH-007",
+                    Warning,
+                    format!("{} is drawn over {}", v.name(id), part.s.refdes),
+                    objects,
+                    at.and_then(|t| at_mm(t.b.center())),
+                )
+                .fix("Move the label onto a short wire away from the symbol, or move the symbol."),
+            );
+        }
+    }
+}
+
+/// SCH-008.
+fn text_over_wires(v: &View, f: &mut Vec<Finding>) {
+    let mut lines: Vec<(&Id, Pos, Pos)> = vec![];
+    for w in &v.wires {
+        lines.push((&w.id, draw::pos(w.a), draw::pos(w.b)));
+    }
+    for b in v.p.schematic.buses.values() {
+        if b.sheet_id == v.sheet.id {
+            for q in b.points.windows(2) {
+                lines.push((&b.id, draw::pos(q[0]), draw::pos(q[1])));
+            }
+        }
+    }
+    for t in &v.texts {
+        let b = t.b.inflate(-TOUCH);
+        let over: BTreeSet<&Id> = lines
+            .iter()
+            .filter(|(_, p, q)| b.length_inside(*p, *q) > 0.0)
+            .map(|(id, _, _)| *id)
+            .collect();
+        if over.is_empty() {
+            continue;
+        }
+        let mut objects = vec![t.owner.clone()];
+        objects.extend(over.into_iter().cloned());
+        f.push(
+            finding(
+                "SCH-008",
+                Warning,
+                format!("the text '{}' is drawn over a wire or bus", t.text),
+                objects,
+                at_mm(t.b.center()),
+            )
+            .key(&format!("{:?} {}", t.role, t.text))
+            .fix("Move the wire or the object the text belongs to."),
+        );
+    }
+}
+
+/// Whether two labels are the same name in the same place.
+fn stacked(a: &NetLabel, b: &NetLabel) -> bool {
+    a.name.trim() == b.name.trim() && a.position.dist(b.position) < mm(STACKED_MM) as f64
+}
+
+/// SCH-009: one finding per pair of objects.
+fn text_over_text(v: &View, f: &mut Vec<Finding>) {
+    let labels = &v.p.schematic.labels;
+    let mut seen: BTreeSet<(&Id, &Id)> = BTreeSet::new();
+    for (i, a) in v.texts.iter().enumerate() {
+        let ab = a.b.inflate(-TOUCH);
+        for b in &v.texts[i + 1..] {
+            if a.owner == b.owner || !ab.overlaps(&b.b.inflate(-TOUCH)) {
+                continue;
+            }
+            let pair = labels.get(a.owner).zip(labels.get(b.owner));
+            if pair.is_some_and(|(x, y)| stacked(x, y)) {
+                continue; // SCH-010
+            }
+            let key = (a.owner.min(b.owner), a.owner.max(b.owner));
+            if !seen.insert(key) {
+                continue;
+            }
+            f.push(
+                finding(
+                    "SCH-009",
+                    Warning,
+                    format!("the texts '{}' and '{}' overlap", a.text, b.text),
+                    vec![a.owner.clone(), b.owner.clone()],
+                    at_mm(a.b.center()),
+                )
+                .fix("Move one of the two objects."),
+            );
+        }
+    }
+}
+
+/// SCH-010: one finding per stack.
+fn stacked_labels(v: &View, f: &mut Vec<Finding>) {
+    let mut used: BTreeSet<&Id> = BTreeSet::new();
+    for (i, a) in v.labels.iter().enumerate() {
+        if used.contains(&a.id) {
+            continue;
+        }
+        let same: Vec<&Id> = v.labels[i + 1..]
+            .iter()
+            .filter(|b| stacked(a, b) && !used.contains(&b.id))
+            .map(|b| &b.id)
+            .collect();
+        if same.is_empty() {
+            continue;
+        }
+        used.extend(same.iter().copied());
+        let mut objects = vec![a.id.clone()];
+        objects.extend(same.into_iter().cloned());
+        f.push(
+            finding(
+                "SCH-010",
+                Warning,
+                format!("{} labels '{}' are stacked", objects.len(), a.name),
+                objects,
+                Some(a.position),
+            )
+            .fix("Delete all but one of them."),
+        );
+    }
+}
+
+/// How one pin is connected on its sheet.
+#[derive(Clone, Copy, PartialEq)]
+enum Link {
+    /// On a wire, or directly on another symbol's pin.
+    Drawn,
+    Label,
+    PowerPort,
+    Open,
+}
+
+/// SCH-011 and SCH-012. Returns (signal pins, label-only pins).
+fn connectivity(v: &View, f: &mut Vec<Finding>) -> (usize, usize) {
+    let sch = &v.p.schematic;
+    let nc: BTreeSet<(&Id, &str)> = sch
+        .no_connects
+        .values()
+        .map(|n| (&n.symbol_id, n.pin.as_str()))
+        .collect();
+    let (mut drawn, mut label_only) = (0, 0);
+    for part in &v.parts {
+        let links: Vec<Link> = part
+            .pins
+            .iter()
+            .filter(|q| !nc.contains(&(&part.s.id, q.number.as_str())))
+            .map(|q| link(v, part, q.at))
+            .collect();
+        let count = |k: Link| links.iter().filter(|l| **l == k).count();
+        drawn += count(Link::Drawn);
+        label_only += count(Link::Label);
+        // A part between power ports only (a bypass capacitor) is complete as it is.
+        if count(Link::Drawn) == 0 && count(Link::PowerPort) < links.len() {
+            f.push(
+                finding(
+                    "SCH-012",
+                    Warning,
+                    format!("{} floats: none of its pins is on a wire", part.s.refdes),
+                    vec![part.s.id.clone()],
+                    Some(part.s.position),
+                )
+                .fix("Place it next to the part it works with and wire them together."),
+            );
+        }
+    }
+    let signal = drawn + label_only;
+    let share = label_only as f64 / signal.max(1) as f64;
+    let (warn, fail) = LABEL_ONLY_PINS;
+    if share > LABEL_ONLY_MAX && label_only >= warn {
+        let severity = if share >= LABEL_ONLY_ERROR && label_only >= fail {
+            Error
+        } else {
+            Warning
+        };
+        let name = &v.sheet.name;
+        f.push(
+            finding(
+                "SCH-011",
+                severity,
+                format!("{label_only} of {signal} signal pins on sheet '{name}' are connected by a label alone"),
+                vec![v.sheet.id.clone()],
+                None,
+            )
+            .measured((share * 1000.0).round() / 1000.0, "ratio")
+            .required(Bound::Max, LABEL_ONLY_MAX, "ratio")
+            .fix("Draw wires between parts of one function; keep labels for nets that cross the sheet or leave it."),
+        );
+    }
+    (signal, label_only)
+}
+
+fn link(v: &View, part: &Part, at: Point) -> Link {
+    let touching = |o: &Part| o.s.id != part.s.id && o.pins.iter().any(|q| q.at == at);
+    if v.on_wire(at) || v.parts.iter().any(touching) {
+        return Link::Drawn;
+    }
+    let mut here = v.labels.iter().filter(|l| l.position == at).peekable();
+    if here.peek().is_none() {
+        Link::Open
+    } else if here.any(|l| l.kind == LabelKind::Power) {
+        Link::PowerPort
+    } else {
+        Link::Label
+    }
+}
+
+/// SCH-013.
+fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
+    for cap in &v.parts {
+        let category = v.p.library.get(&cap.s.component_id).map(|d| &d.category);
+        let is_cap = category.is_some_and(|c| c.to_ascii_lowercase().contains("capacitor"));
+        if !is_cap || cap.pins.len() != 2 {
+            continue;
+        }
+        let net = |q: &PlacedPin| nl.pin_net.get(&(cap.s.id.clone(), q.number.clone()));
+        let (Some(a), Some(b)) = (net(&cap.pins[0]), net(&cap.pins[1])) else {
+            continue;
+        };
+        let (rail, pin) = match (is_ground_net(a), is_ground_net(b)) {
+            (false, true) => (a, &cap.pins[0]),
+            (true, false) => (b, &cap.pins[1]),
+            _ => continue,
+        };
+        let served: Vec<_> = nl
+            .nets
+            .get(rail)
+            .map(|n| n.pins.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter(|q| matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut))
+            .collect();
+        let nearest = served
+            .iter()
+            .filter_map(|q| {
+                let part = v.parts.iter().find(|x| x.s.id == q.symbol_id)?;
+                let at = part.pins.iter().find(|x| x.number == q.pin)?.at;
+                Some((at.dist(pin.at) / 1e6, *q))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0));
+        let c = &cap.s.refdes;
+        let found = match (nearest, served.first()) {
+            (Some((d, q)), _) if d > DECOUPLING_MM => finding(
+                "SCH-013",
+                Warning,
+                format!("{c} on {rail} is {d:.1} mm from {} pin {}", q.refdes, q.pin),
+                vec![cap.s.id.clone(), q.symbol_id.clone()],
+                Some(cap.s.position),
+            )
+            .measured((d * 1000.0).round() / 1000.0, "mm")
+            .required(Bound::Max, DECOUPLING_MM, "mm"),
+            (None, Some(q)) => finding(
+                "SCH-013",
+                Warning,
+                format!(
+                    "{c} on {rail} is not on the sheet of {}, the part it serves",
+                    q.refdes
+                ),
+                vec![cap.s.id.clone(), q.symbol_id.clone()],
+                Some(cap.s.position),
+            ),
+            _ => continue,
+        };
+        f.push(found.fix("Move the capacitor next to the supply pin it decouples."));
+    }
+}
+
+/// Whether a net name reads as a positive supply (`+5V`, `3V3`, `VCC`).
+fn looks_like_supply(name: &str) -> bool {
+    let n = name.trim().to_ascii_uppercase();
+    let volts = n.starts_with(|c: char| c.is_ascii_digit()) && n.contains('V');
+    !draw::looks_like_ground(&n)
+        && (n.starts_with('+')
+            || volts
+            || ["VCC", "VDD", "VIN", "VBUS", "VBAT", "VSYS"]
+                .iter()
+                .any(|p| n.starts_with(p)))
+}
+
+/// SCH-014. A port has no rotation in the IR: ground glyphs point down and rails up, so a
+/// conductor leaving the same way is drawn over.
+fn power_ports(v: &View, f: &mut Vec<Finding>) {
+    for l in v.labels.iter().filter(|l| l.kind == LabelKind::Power) {
+        let up = draw::power_style(l) == PowerStyle::Rail;
+        let what = if up && draw::looks_like_ground(&l.name) {
+            "is a ground drawn as a supply rail, pointing up"
+        } else if !up && looks_like_supply(&l.name) {
+            "is a supply drawn as a ground, pointing down"
+        } else if runs_into(v, l.position, up) {
+            if up {
+                "points up into its own conductor; bring the conductor in from below"
+            } else {
+                "points down into its own conductor; bring the conductor in from above"
+            }
+        } else {
+            continue;
+        };
+        f.push(
+            finding(
+                "SCH-014",
+                Warning,
+                format!("power port {} {what}", l.name),
+                vec![l.id.clone()],
+                Some(l.position),
+            )
+            .fix("Use the port style of the net, and end the wire so that grounds hang below it and supplies stand above it."),
+        );
+    }
+}
+
+/// Whether a wire or a pin leaves `at` upwards (`up`) or downwards.
+fn runs_into(v: &View, at: Point, up: bool) -> bool {
+    let sign = if up { 1 } else { -1 };
+    let wire = v.wires.iter().any(|w| {
+        w.a.x == at.x
+            && w.b.x == at.x
+            && point_segment_distance(at, w.a, w.b) <= ON_SEGMENT_TOL_NM
+            && [w.a, w.b].iter().any(|e| (e.y - at.y) * sign > 0)
+    });
+    let mut pins = v.parts.iter().flat_map(|x| &x.pins);
+    wire || pins.any(|q| q.at == at && q.direction().1 * sign as f64 > 0.5)
+}
+
+/// SCH-015. Returns the occupancy.
+fn occupancy(v: &View, f: &mut Vec<Finding>) -> f64 {
+    let size = draw::page_size(v.sheet);
+    let rows = draw::title_rows(v.sheet.format.as_ref()).len();
+    let usable = draw::border(size).area() - draw::title_block(size, rows).0.area();
+    let sch = &v.p.schematic;
+    let covered: f64 = extents(v.drawn, &|_| true)
+        .into_iter()
+        .filter(|(id, _)| sch.symbols.contains_key(*id) || sch.labels.contains_key(*id))
+        .map(|(_, b)| b.area())
+        .sum();
+    let share = (1000.0 * covered / usable.max(1.0)).round() / 1000.0;
+    let name = &v.sheet.name;
+    let found = if share > DENSE {
+        finding(
+            "SCH-015",
+            Warning,
+            format!("sheet '{name}' is crowded"),
+            vec![v.sheet.id.clone()],
+            None,
+        )
+        .required(Bound::Max, DENSE, "ratio")
+        .fix("Split the sheet by function or use a larger one.")
+    } else if share < SPARSE && !v.parts.is_empty() {
+        finding(
+            "SCH-015",
+            Info,
+            format!("sheet '{name}' is almost empty"),
+            vec![v.sheet.id.clone()],
+            None,
+        )
+        .required(Bound::Min, SPARSE, "ratio")
+        .fix("Use a smaller sheet, or merge it with a related one.")
+    } else {
+        return share;
+    };
+    f.push(found.measured(share, "ratio"));
+    share
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eak_core::{builtin, Rotation};
+
+    /// Grid steps (1.27 mm) to a sheet point.
+    fn g(x: i64, y: i64) -> Point {
+        Point::new(x * GRID, y * GRID)
+    }
+
+    struct Fixture {
+        p: Project,
+        sheet: Id,
+        n: usize,
+    }
+
+    impl Fixture {
+        fn new() -> Fixture {
+            let p = Project::new("readability");
+            let sheet = p.first_sheet_id().cloned().expect("a sheet");
+            Fixture { p, sheet, n: 0 }
+        }
+
+        /// A part with its reference designator as id. Two-pin parts have pins 4 steps left and
+        /// right of the origin.
+        fn part(&mut self, refdes: &str, comp: &str, at: Point) {
+            let def = builtin::get(comp).expect("built-in part");
+            self.p.library.insert(comp.into(), def);
+            self.p.schematic.symbols.insert(
+                refdes.into(),
+                SymbolInstance {
+                    id: refdes.into(),
+                    sheet_id: self.sheet.clone(),
+                    component_id: comp.into(),
+                    refdes: refdes.into(),
+                    value: "1".into(),
+                    position: at,
+                    rotation: Rotation::R0,
+                    mirror: false,
+                    field_visibility: Default::default(),
+                },
+            );
+        }
+
+        fn wire(&mut self, a: Point, b: Point) {
+            self.n += 1;
+            let id = format!("w{}", self.n);
+            let wire = Wire {
+                id: id.clone(),
+                sheet_id: self.sheet.clone(),
+                a,
+                b,
+            };
+            self.p.schematic.wires.insert(id, wire);
+        }
+
+        fn label(&mut self, name: &str, at: Point, kind: LabelKind) -> &mut NetLabel {
+            self.n += 1;
+            let id = format!("l{}", self.n);
+            let label = NetLabel {
+                id: id.clone(),
+                sheet_id: self.sheet.clone(),
+                name: name.into(),
+                position: at,
+                kind,
+                scope: Default::default(),
+                power_style: None,
+            };
+            self.p.schematic.labels.entry(id).or_insert(label)
+        }
+
+        fn run(&self) -> Readability {
+            run(&self.p, None)
+        }
+
+        fn found(&self, rule: &str) -> Vec<Finding> {
+            let all = self.run().report.findings;
+            all.into_iter().filter(|f| f.rule_id == rule).collect()
+        }
+    }
+
+    /// Two resistors in series between a supply and ground, wired, clear of each other.
+    fn neat() -> Fixture {
+        let mut x = Fixture::new();
+        x.part("R1", "R_0603", g(60, 100));
+        x.part("R2", "R_0603", g(80, 100));
+        x.wire(g(64, 100), g(76, 100));
+        x.wire(g(56, 100), g(50, 100));
+        x.wire(g(84, 100), g(90, 100));
+        x.label("+5V", g(50, 100), LabelKind::Power);
+        x.label("GND", g(90, 100), LabelKind::Power);
+        x
+    }
+
+    #[test]
+    fn a_tidy_sheet_is_neat() {
+        let r = neat().run();
+        let bad: Vec<_> = r.report.findings.iter().map(|f| &f.message).collect();
+        assert!(r.neat, "{bad:?}");
+        assert!(r.score.is_some_and(|s| s > 95.0), "{:?}", r.score);
+        assert_eq!(r.report.rule_results.len(), RULES.len());
+        assert!(!r.report.not_implemented.is_empty());
+        let m = &r.sheets[0];
+        assert_eq!((m.symbols, m.wires, m.labels), (2, 3, 2));
+        assert_eq!((m.signal_pins, m.label_only_pins), (4, 0));
+        assert_eq!(m.label_only_ratio, Some(0.0));
+        // Ids and order do not depend on the instance.
+        let x = neat();
+        assert_eq!(x.run(), run(&x.p.clone(), None));
+    }
+
+    #[test]
+    fn an_empty_or_undefined_sheet_is_never_neat() {
+        let r = Fixture::new().run();
+        assert!(!r.neat);
+        assert_eq!(r.score, None);
+        assert_eq!(r.report.overall, CheckState::Unknown);
+
+        let mut x = neat();
+        x.p.library.clear();
+        let r = x.run();
+        assert!(!r.neat);
+        assert_eq!(r.report.state_of("SCH-003"), CheckState::Unknown);
+    }
+
+    #[test]
+    fn sch_001_off_sheet_border_and_title_block() {
+        let mut x = Fixture::new();
+        x.part("R1", "R_0603", g(-20, 100));
+        x.part("R2", "R_0603", g(6, 100));
+        x.part("R3", "R_0603", g(200, 12));
+        x.part("R4", "R_0603", g(100, 100));
+        let f = x.found("SCH-001");
+        let got: Vec<_> = f.iter().map(|f| (&*f.objects[0], f.severity)).collect();
+        assert_eq!(got, [("R1", Error), ("R2", Warning), ("R3", Warning)]);
+        assert!(f[0].location.is_some_and(|p| p.x < 0));
+    }
+
+    #[test]
+    fn sch_002_off_grid() {
+        let mut x = neat();
+        x.part("R3", "R_0603", Point::mm(100.0, 60.0));
+        x.part("R4", "R_0603", g(60, 60));
+        let f = x.found("SCH-002");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["R3"]);
+    }
+
+    #[test]
+    fn sch_003_body_overlap() {
+        let mut x = Fixture::new();
+        x.part("R1", "R_0603", g(60, 100));
+        x.part("R2", "R_0603", g(61, 100));
+        x.part("R3", "R_0603", g(60, 80));
+        let f = x.found("SCH-003");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["R1", "R2"]);
+        assert_eq!(f[0].severity, Error);
+    }
+
+    #[test]
+    fn sch_004_wire_through_body() {
+        let mut x = neat();
+        assert!(x.found("SCH-004").is_empty());
+        x.wire(g(60, 90), g(60, 110));
+        let f = x.found("SCH-004");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["w6", "R1"]);
+    }
+
+    #[test]
+    fn sch_005_crossing_is_not_a_junction() {
+        let mut x = Fixture::new();
+        x.wire(g(50, 50), g(70, 50));
+        x.wire(g(60, 40), g(60, 60));
+        x.wire(g(65, 50), g(65, 60));
+        let f = x.found("SCH-005");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].location, Some(g(60, 50)));
+        assert_eq!(x.run().sheets[0].wire_crossings, 1);
+    }
+
+    #[test]
+    fn sch_006_slanted_wire() {
+        let mut x = Fixture::new();
+        x.wire(g(50, 50), g(70, 50));
+        x.wire(g(50, 60), g(70, 70));
+        let f = x.found("SCH-006");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["w2"]);
+    }
+
+    #[test]
+    fn sch_007_label_over_a_symbol() {
+        let mut x = neat();
+        assert!(x.found("SCH-007").is_empty());
+        x.label("SIGNAL", g(58, 100), LabelKind::Net);
+        let f = x.found("SCH-007");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["l6", "R1"]);
+    }
+
+    #[test]
+    fn sch_008_text_over_a_wire() {
+        let mut x = neat();
+        x.label("SIGNAL", g(60, 60), LabelKind::Net);
+        assert!(x.found("SCH-008").is_empty());
+        x.wire(g(63, 55), g(63, 65));
+        let f = x.found("SCH-008");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["l6", "w7"]);
+    }
+
+    #[test]
+    fn sch_009_text_over_text_and_sch_010_stacked_labels() {
+        let mut x = Fixture::new();
+        x.label("ALPHA", g(60, 60), LabelKind::Net);
+        x.label("BRAVO", g(61, 60), LabelKind::Net);
+        let f = x.found("SCH-009");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["l1", "l2"]);
+        assert!(x.found("SCH-010").is_empty());
+
+        // The same name in the same place is a duplicate, reported once per stack.
+        let mut x = Fixture::new();
+        for _ in 0..3 {
+            x.label("ALPHA", g(60, 60), LabelKind::Net);
+        }
+        x.label("ALPHA", g(100, 60), LabelKind::Net);
+        let f = x.found("SCH-010");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["l1", "l2", "l3"]);
+        assert!(x.found("SCH-009").is_empty());
+    }
+
+    #[test]
+    fn sch_011_label_only_and_sch_012_floating() {
+        let mut x = Fixture::new();
+        for i in 0..5 {
+            let at = g(60, 40 + 20 * i);
+            x.part(&format!("R{i}"), "R_0603", at);
+            x.label("A", at.plus(g(-4, 0)), LabelKind::Net);
+            x.label("B", at.plus(g(4, 0)), LabelKind::Net);
+        }
+        let f = x.found("SCH-011");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Error);
+        assert_eq!(f[0].measured.as_ref().map(|q| q.value), Some(1.0));
+        assert_eq!(x.found("SCH-012").len(), 5);
+        let r = x.run();
+        let m = &r.sheets[0];
+        assert_eq!((m.signal_pins, m.label_only_pins), (10, 10));
+        assert_eq!(m.floating_symbols, 5);
+        assert!(!r.neat);
+
+        // Wired parts, and a part between two power ports, do not float.
+        let mut x = neat();
+        x.part("C1", "C_0603", g(60, 60));
+        x.label("+5V", g(56, 60), LabelKind::Power);
+        x.label("GND", g(64, 60), LabelKind::Power);
+        assert!(x.found("SCH-012").is_empty());
+        assert!(x.found("SCH-011").is_empty());
+    }
+
+    #[test]
+    fn sch_013_distant_decoupling() {
+        let far = |x_steps: i64| {
+            let mut x = Fixture::new();
+            x.part("U1", "LMR33630_HSOIC-8", g(40, 100));
+            let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
+            let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
+            x.label("VIN", vin, LabelKind::Net);
+            x.part("C1", "C_0603", g(x_steps, 70));
+            x.label("VIN", g(x_steps - 4, 70), LabelKind::Net);
+            x.label("GND", g(x_steps + 4, 70), LabelKind::Power);
+            x.found("SCH-013")
+        };
+        let f = far(120);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects, ["C1", "U1"]);
+        assert!(f[0].measured.as_ref().is_some_and(|q| q.value > 50.8));
+        assert!(far(36).is_empty(), "{:?}", far(36));
+    }
+
+    #[test]
+    fn sch_014_power_port_direction() {
+        let mut x = Fixture::new();
+        // Wrong glyph for the name.
+        x.label("GND", g(40, 40), LabelKind::Power).power_style = Some(PowerStyle::Rail);
+        x.label("+5V", g(60, 40), LabelKind::Power).power_style = Some(PowerStyle::Ground);
+        // A ground standing on top of its wire, and a supply hanging under one.
+        x.label("GND", g(80, 40), LabelKind::Power);
+        x.wire(g(80, 40), g(80, 30));
+        x.label("+5V", g(100, 40), LabelKind::Power);
+        x.wire(g(100, 40), g(100, 50));
+        // The right way round.
+        x.label("GND", g(120, 40), LabelKind::Power);
+        x.wire(g(120, 40), g(120, 50));
+        x.label("+5V", g(140, 40), LabelKind::Power);
+        x.wire(g(140, 40), g(130, 40));
+        let f = x.found("SCH-014");
+        let mut ids: Vec<&str> = f.iter().map(|f| f.objects[0].as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["l1", "l2", "l3", "l5"]);
+    }
+
+    #[test]
+    fn sch_015_occupancy() {
+        let mut x = Fixture::new();
+        x.part("R1", "R_0603", g(100, 100));
+        let f = x.found("SCH-015");
+        assert_eq!((f.len(), f[0].severity), (1, Info));
+
+        // The smallest sheet, filled with regulators.
+        let s = x.p.schematic.sheets.values_mut().next().expect("a sheet");
+        (s.width, s.height) = (mm(100.0), mm(60.0));
+        for (i, id) in ["U1", "U2", "U3", "U4", "U5", "U6"].iter().enumerate() {
+            let i = i as i64;
+            let at = g(14 + 18 * (i % 3), 14 + 20 * (i / 3));
+            x.part(id, "LMR33630_HSOIC-8", at);
+        }
+        let f = x.found("SCH-015");
+        assert_eq!((f.len(), f[0].severity), (1, Warning));
+        assert!(x.run().sheets[0].occupancy > DENSE);
+    }
+
+    #[test]
+    fn one_sheet_can_be_checked_alone() {
+        let mut x = neat();
+        let mut other = x.p.schematic.sheets[&x.sheet].clone();
+        other.id = "sht_other".into();
+        other.name = "Other".into();
+        other.order = 1;
+        x.p.schematic.sheets.insert(other.id.clone(), other);
+        x.sheet = "sht_other".into();
+        x.wire(g(50, 60), g(70, 70));
+        let first = x.p.first_sheet_id().cloned().expect("a sheet");
+        let one = run(&x.p, Some(&first));
+        assert_eq!(one.sheets.len(), 1);
+        assert!(one.neat);
+        let all = x.run();
+        assert_eq!(all.sheets.len(), 2);
+        assert_eq!(all.sheets[1].non_orthogonal_wires, 1);
+        assert!(!all.neat);
+    }
+}

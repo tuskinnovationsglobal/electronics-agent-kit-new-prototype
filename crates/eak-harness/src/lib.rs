@@ -11,6 +11,7 @@
 //! * `tools`    – the typed tool registry and its dispatcher over an `Engine`; every response is
 //!   one structured JSON envelope.
 //! * `engineering` – unit-aware copper/power calculations and the fail-closed gates as tools.
+//! * `eyes`     – schematic rendering (SVG, PDF) and the readability report (ADR-0073).
 //! * `endpoint` – the authenticated local socket the desktop app serves while it has a project
 //!   open (single writer), and its client.
 //! * `route`    – picks the running app's engine (socket) or a direct engine under the project
@@ -30,6 +31,7 @@ pub mod conversation;
 pub mod design;
 pub mod endpoint;
 pub mod engineering;
+pub mod eyes;
 pub mod intel;
 pub mod knowledge;
 pub mod mcp;
