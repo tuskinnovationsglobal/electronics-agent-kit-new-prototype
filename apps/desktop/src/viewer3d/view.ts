@@ -143,7 +143,7 @@ const MASK_LOOKS: Record<string, [laminate: string, copper: string]> = {
 export function maskLook(name: string): MaskLook {
   const [laminate, copper] = MASK_LOOKS[name] ?? MASK_LOOKS.Green;
   const matte = name.startsWith("Matte");
-  return { laminate, copper, roughness: matte ? 0.8 : 0.42, clearcoat: matte ? 0 : 0.6 };
+  return { laminate, copper, roughness: matte ? 0.8 : 0.55, clearcoat: matte ? 0 : 0.35 };
 }
 /** Legend ink: white, or black where white would not show. */
 export const silkColour = (mask: string) => (mask === "White" ? "#1b1c1e" : "#f2f2ec");
