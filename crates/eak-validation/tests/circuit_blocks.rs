@@ -438,6 +438,123 @@ fn blocks_pass_the_design_review_rules() {
     }
 }
 
+/// Messages of one rule after these parts are deleted and the rest is left as drawn.
+fn without(e: &Engine, gone: &[&str], rule: &str) -> Vec<String> {
+    let mut p = e.project().clone();
+    let before = p.schematic.symbols.len();
+    let kept = |s: &SymbolInstance| !gone.contains(&s.refdes.as_str());
+    p.schematic.symbols.retain(|_, s| kept(s));
+    assert_eq!(p.schematic.symbols.len() + gone.len(), before);
+    let mut f = eak_validation::erc::run(&p).findings;
+    f.retain(|f| f.rule_id == rule);
+    f.into_iter().map(|f| f.message).collect()
+}
+
+/// LDO (U1, input C1, output C2), STM32 (U2, C3 to C7 at its five supply pins, bulk C8, reset
+/// C9) and a sensor (U3, C10) on one 3V3 rail.
+#[test]
+fn removing_capacitors_from_a_shared_rail_is_reported() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(1));
+    let q = McuMinimum {
+        mcu: "STM32F103CB_LQFP-48".into(),
+        supply_v: 3.3,
+        straps: vec![Strap {
+            pin: "BOOT0".into(),
+            level: StrapLevel::Low,
+            ohm: None,
+        }],
+        unused_pins: Some(UnusedPins::NoConnect),
+        ..McuMinimum::default()
+    };
+    add(&mut e, CircuitBlock::McuMinimum(q));
+    // The sensor has a sheet of its own; global power labels join the rails.
+    let first = e.project().schematic.sheets.keys().next().cloned();
+    let sheet = C::AddSheet {
+        name: "Sensor".into(),
+    };
+    let sheet = run(&mut e, sheet).created.first().cloned();
+    assert!(sheet.is_some() && sheet != first);
+    let sensor = [("3", "3V3"), ("4", "GND")];
+    let capacitor = [("1", "3V3"), ("2", "GND")];
+    for (component, value, x, nets) in [
+        ("SHT40_DFN-4", None, 80.0, sensor),
+        ("C_0603", Some("100n"), 140.0, capacitor),
+    ] {
+        let place = C::PlaceSymbol {
+            sheet_id: sheet.clone(),
+            component_id: component.into(),
+            position: Point::mm(x, 100.0),
+            rotation: Rotation::R0,
+            refdes: None,
+            value: value.map(String::from),
+            mirror: false,
+            no_connects: vec![],
+        };
+        let r = run(&mut e, place);
+        assert!(r.accepted, "{:?}", r.error);
+        for (pin, net) in nets {
+            let label = C::LabelPin {
+                symbol_id: r.created[0].clone(),
+                pin: pin.into(),
+                name: net.into(),
+                kind: LabelKind::Power,
+                scope: NetScope::Global,
+                power_style: None,
+            };
+            let r = run(&mut e, label);
+            assert!(r.accepted, "{:?}", r.error);
+        }
+    }
+    assert_values(&e, &[("C2", "10u"), ("C7", "100n"), ("C8", "10u")]);
+    assert_values(&e, &[("C9", "100n"), ("C10", "100n")]);
+    for rule in ["ERC-026", "ERC-031"] {
+        let state = eak_validation::erc::run(e.project()).state_of(rule);
+        assert_eq!(state, eak_validation::CheckState::Pass, "{rule}");
+    }
+
+    // The regulator's output capacitor: the bulk capacitor of the STM32 does not replace it.
+    let f = without(&e, &["C2"], "ERC-031");
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].contains("U1 output net 3V3"), "{f:?}");
+    assert!(f[0].contains("bulk capacitor of U2"), "{f:?}");
+    assert!(without(&e, &["C2"], "ERC-026").is_empty());
+
+    // One, three and four of the six 100 nF capacitors.
+    let gone = ["C3", "C4", "C5", "C6"];
+    for n in [1, 3, 4] {
+        let f = without(&e, &gone[..n], "ERC-026");
+        assert_eq!(f.len(), 1, "{f:?}");
+        let count = format!("6 supply pin(s) share {} local", 6 - n);
+        assert!(f[0].contains(&count), "{f:?}");
+        assert!(f[0].contains("left for U"), "{f:?}");
+        assert!(without(&e, &gone[..n], "ERC-031").is_empty());
+    }
+    let f = without(&e, &["C10"], "ERC-026");
+    assert_eq!(f.len(), 1, "{f:?}");
+}
+
+#[test]
+fn an_indicator_led_without_its_resistor_is_reported() {
+    let rule = "ERC-032";
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(4));
+    let mut p = e.project().clone();
+    let r = eak_validation::erc::run(&p);
+    assert_eq!(r.state_of(rule), eak_validation::CheckState::Pass);
+    // A 0 Ω link in place of the resistor limits nothing.
+    let mut symbols = p.schematic.symbols.values_mut();
+    symbols.find(|s| s.refdes == "R1").unwrap().value = "0".into();
+    let mut f = eak_validation::erc::run(&p).findings;
+    f.retain(|f| f.rule_id == rule);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].message.contains("D1"), "{f:?}");
+    // With the resistor deleted the LED hangs open: not a pass either.
+    p.schematic.symbols.retain(|_, s| s.refdes != "R1");
+    let r = eak_validation::erc::run(&p);
+    assert_ne!(r.state_of(rule), eak_validation::CheckState::Pass);
+}
+
 #[test]
 fn a_block_is_one_undo_step_and_one_group() {
     let mut e = engine();

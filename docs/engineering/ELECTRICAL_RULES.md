@@ -7,7 +7,7 @@
 | Creepage, PD1 / PD2 (I, II, III) | `ipc.rs::creepage_mm` | IEC 60664-1 Table F.4 via DESK | **Flagged:** discontinuity at 50 V suggests mixed table columns; review required. Not used by DRC yet. |
 | Via current (barrel π(d+t)t, internal k) | `ipc.rs::via_current_a` | IPC-2221 via DESK | 12 mil / 1 mil ≈ 1.0 A at 10 °C; DESK header/code inconsistency noted |
 | Capacitor voltage margin (< rail error, < 1.5× warning) | ERC-011 | DESK `erc.py` | Heuristic; ratings in the built-in library are unverified |
-| Decoupling per IC, floating control pins, regulator capacitors, LED series resistance | ERC-026, 028, 031, 032 (`design_review.rs`) | Schematic review practice | Heuristic: names, pin types and counts, not the part's datasheet |
+| Decoupling per IC, floating control pins, regulator capacitors, LED series resistance | ERC-026, 028, 031, 032 (`design_review.rs`) | Schematic review practice | Heuristic: names, pin types, counts and general limits (4.7 µF at most per supply pin, 1 µF at least per regulator output), not the part's datasheet |
 | I2C pull-up minimum (V - 0.4 V) / 3 mA | ERC-027 | I2C-bus specification (standard/fast mode sink current) | From general knowledge; **not checked against the specification text** |
 | USB-C sink Rd 5.1 kΩ ±10 % per CC pin | ERC-029 | USB Type-C specification | From general knowledge; **not checked against the specification text** |
 | Crystal load C = 2 (CL - Cstray), Cstray 2 to 7 pF | ERC-030 | Common oscillator design formula | Heuristic; the stray range is an assumption |
