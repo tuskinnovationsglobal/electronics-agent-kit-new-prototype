@@ -2,49 +2,21 @@
 //! SVG (one file per sheet) and as one PDF with a page per sheet. This is the SVG export
 //! backend of AD-4: the on-screen editor uses the Canvas2D renderer, documents use this.
 //!
+//! The sheet's objects come from `eak_engineering::schematic_draw` (library symbol graphics, pin
+//! names and numbers, power ports, off-page labels, buses, sheet graphics; ADR-0073), which the
+//! readability report measures too. This module adds the page: the border, reference zones and
+//! title block of the sheet's drawing format, and the SVG and PDF writers.
+//!
 //! Each page carries a title block with the project name, sheet, revision, date, package
-//! status (DRAFT unless the release gate passed) and the EAK-IR hash it was drawn from.
-//! The PDF uses the standard Helvetica fonts (not embedded) and needs no dependency.
+//! status (DRAFT unless the release gate passed) and the EAK-IR hash it was drawn from; the
+//! fields a sheet's own format declares come first. In the SVG every element has its role as
+//! `class` and the EAK-IR id of its object as `data-id`. Pages are black on white. The PDF uses
+//! the standard Helvetica fonts (not embedded) and needs no dependency; characters outside
+//! Latin-1 have no glyph there and print as `?` (an ohm sign prints as `Ohm`).
 
-use eak_core::geom::{point_segment_distance, to_mm};
-use eak_core::{LabelKind, Point, Project};
-use std::collections::BTreeMap;
-
-/// Text anchor (horizontal alignment).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Anchor {
-    Start,
-    Middle,
-    End,
-}
-
-/// One drawing primitive, in millimetres, Y up, origin at the sheet's lower-left corner
-/// (the schematic's own coordinates).
-#[derive(Debug, Clone, PartialEq)]
-pub enum Shape {
-    Line {
-        a: (f64, f64),
-        b: (f64, f64),
-        width: f64,
-    },
-    Rect {
-        at: (f64, f64),
-        w: f64,
-        h: f64,
-        width: f64,
-    },
-    Dot {
-        at: (f64, f64),
-        r: f64,
-    },
-    Text {
-        at: (f64, f64),
-        size: f64,
-        text: String,
-        anchor: Anchor,
-        bold: bool,
-    },
-}
+use eak_core::{LineStyle, Project, Sheet};
+use eak_engineering::schematic_draw as draw;
+pub use eak_engineering::schematic_draw::{Anchor, Bounds, Drawn, Pen, Role, Shape};
 
 /// Title-block fields shared by every page of one export.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,18 +32,24 @@ pub struct TitleBlock {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
+    /// EAK-IR id of the sheet; empty for the single page of a project without sheets.
+    pub sheet_id: String,
     pub sheet: String,
+    /// 1-based position in the sheet order, and the number of sheets.
+    pub number: usize,
+    pub count: usize,
     pub width: f64,
     pub height: f64,
-    pub shapes: Vec<Shape>,
+    /// Everything on the page in drawing order: the sheet's objects, then the frame.
+    pub items: Vec<Drawn>,
 }
 
 impl Page {
     /// Every text string drawn on the page (used by tests and checks).
     pub fn texts(&self) -> Vec<&str> {
-        self.shapes
+        self.items
             .iter()
-            .filter_map(|s| match s {
+            .filter_map(|d| match &d.shape {
                 Shape::Text { text, .. } => Some(text.as_str()),
                 _ => None,
             })
@@ -79,236 +57,135 @@ impl Page {
     }
 }
 
-fn xy(p: Point) -> (f64, f64) {
-    (to_mm(p.x), to_mm(p.y))
-}
-
-const WIRE: f64 = 0.25;
-const BODY: f64 = 0.3;
-
 /// One page per schematic sheet (a single A4 page when the project has no sheet).
 pub fn pages(p: &Project, tb: &TitleBlock) -> Vec<Page> {
-    let sheets: Vec<(String, String, f64, f64)> = if p.schematic.sheets.is_empty() {
-        vec![(String::new(), "Sheet 1".into(), 297.0, 210.0)]
-    } else {
-        p.sheets_in_order()
-            .into_iter()
-            .map(|s| {
-                (
-                    s.id.clone(),
-                    s.name.clone(),
-                    to_mm(s.width).max(100.0),
-                    to_mm(s.height).max(60.0),
-                )
-            })
-            .collect()
-    };
+    let sheets = p.sheets_in_order();
+    if sheets.is_empty() {
+        return vec![page(p, None, tb, 1, 1)];
+    }
     let count = sheets.len();
     sheets
-        .iter()
+        .into_iter()
         .enumerate()
-        .map(|(i, (id, name, w, h))| {
-            let on = |sheet: &str| p.schematic.sheets.is_empty() || sheet == id.as_str();
-            let mut shapes = vec![];
-            draw_sheet(p, &on, &mut shapes);
-            title_block(&mut shapes, *w, *h, tb, name, i + 1, count);
-            Page {
-                sheet: name.clone(),
-                width: *w,
-                height: *h,
-                shapes,
-            }
-        })
+        .map(|(i, s)| page(p, Some(s), tb, i + 1, count))
         .collect()
 }
 
-fn draw_sheet(p: &Project, on: &dyn Fn(&str) -> bool, out: &mut Vec<Shape>) {
-    let wires: Vec<_> = p
-        .schematic
-        .wires
-        .values()
-        .filter(|w| on(&w.sheet_id))
-        .collect();
-    for w in &wires {
-        out.push(Shape::Line {
-            a: xy(w.a),
-            b: xy(w.b),
-            width: WIRE,
-        });
+fn page(p: &Project, sheet: Option<&Sheet>, tb: &TitleBlock, number: usize, count: usize) -> Page {
+    let size = sheet.map_or((297.0, 210.0), draw::page_size);
+    let mut page = Page {
+        sheet_id: sheet.map(|s| s.id.clone()).unwrap_or_default(),
+        sheet: sheet.map_or("Sheet 1".into(), |s| s.name.clone()),
+        number,
+        count,
+        width: size.0,
+        height: size.1,
+        items: draw::draw_sheet(p, sheet.map(|s| s.id.as_str())),
+    };
+    let mut frame = vec![];
+    border(sheet, size, &mut frame);
+    title_block(p, sheet, &page, tb, &mut frame);
+    page.items.extend(frame.into_iter().map(|shape| Drawn {
+        object: None,
+        role: Role::Frame,
+        shape,
+    }));
+    page
+}
+
+/// Border and reference zones of the sheet's format (a plain border when it has none).
+fn border(sheet: Option<&Sheet>, size: (f64, f64), out: &mut Vec<Shape>) {
+    let format = sheet.and_then(|s| s.format.as_ref());
+    if format.is_some_and(|f| !f.border) {
+        return;
     }
-    let mut pins: Vec<Point> = vec![];
-    for s in p.schematic.symbols.values().filter(|s| on(&s.sheet_id)) {
-        let (cx, cy) = xy(s.position);
-        let Some(def) = p.library.get(&s.component_id) else {
-            out.push(Shape::Rect {
-                at: (cx - 2.0, cy - 1.5),
-                w: 4.0,
-                h: 3.0,
-                width: BODY,
-            });
-            out.push(Shape::Text {
-                at: (cx, cy - 0.6),
-                size: 1.8,
-                text: format!("{} (missing part {})", s.refdes, s.component_id),
-                anchor: Anchor::Middle,
-                bold: false,
-            });
-            continue;
-        };
-        let (hw, hh) = s
-            .rotation
-            .apply_size(def.symbol.body_half_w, def.symbol.body_half_h);
-        let (hw, hh) = (to_mm(hw), to_mm(hh));
-        for pin in &def.symbol.pins {
-            let at = s.place(pin.position);
-            pins.push(at);
-            let (px, py) = xy(at);
-            // Pin stub from the body edge to the connection point.
-            let edge = (px.clamp(cx - hw, cx + hw), py.clamp(cy - hh, cy + hh));
-            out.push(Shape::Line {
-                a: edge,
-                b: (px, py),
-                width: WIRE,
-            });
-            out.push(Shape::Text {
-                at: ((edge.0 + px) / 2.0, (edge.1 + py) / 2.0 + 0.4),
-                size: 1.0,
-                text: pin.number.clone(),
-                anchor: Anchor::Middle,
-                bold: false,
-            });
-        }
-        out.push(Shape::Rect {
-            at: (cx - hw, cy - hh),
-            w: 2.0 * hw,
-            h: 2.0 * hh,
-            width: BODY,
-        });
-        out.push(Shape::Text {
-            at: (cx, cy + hh + 1.0),
-            size: 1.8,
-            text: s.refdes.clone(),
-            anchor: Anchor::Middle,
-            bold: true,
-        });
-        out.push(Shape::Text {
-            at: (cx, cy - hh - 2.5),
-            size: 1.6,
-            text: s.value.clone(),
-            anchor: Anchor::Middle,
-            bold: false,
-        });
-    }
-    // Junction dots where three or more connections meet at a wire end.
-    let mut ends: BTreeMap<(i64, i64), usize> = BTreeMap::new();
-    for w in &wires {
-        for e in [w.a, w.b] {
-            *ends.entry((e.x, e.y)).or_default() += 1;
+    let b = draw::border(size);
+    out.push(Shape::frame(b, 0.35));
+    let Some(f) = format else { return };
+    // Columns are numbered from the left, rows lettered from the top, in the margin.
+    let gap = draw::BORDER_MARGIN / 2.0;
+    let (cols, rows) = (usize::from(f.zone_columns), usize::from(f.zone_rows));
+    for i in 0..cols {
+        let step = (b.x1 - b.x0) / cols as f64;
+        let x = b.x0 + step * i as f64;
+        let text = (i + 1).to_string();
+        for (edge, side) in [(b.y0, -1.0), (b.y1, 1.0)] {
+            if i > 0 {
+                out.push(Shape::line((x, edge), (x, edge + side * gap), 0.2));
+            }
+            let at = (x + step / 2.0, edge + side * gap - 0.7);
+            out.push(Shape::text(at, 2.0, &text, Anchor::Middle, false));
         }
     }
-    for (&(x, y), &n) in &ends {
-        let e = Point::new(x, y);
-        let on_pins = pins.iter().filter(|q| **q == e).count();
-        let through = wires
-            .iter()
-            .filter(|w| w.a != e && w.b != e && point_segment_distance(e, w.a, w.b) < 1_000.0)
-            .count();
-        if n + on_pins + 2 * through >= 3 {
-            out.push(Shape::Dot { at: xy(e), r: 0.45 });
-        }
-    }
-    for l in p.schematic.labels.values().filter(|l| on(&l.sheet_id)) {
-        let (x, y) = xy(l.position);
-        out.push(Shape::Dot { at: (x, y), r: 0.4 });
-        out.push(Shape::Text {
-            at: (x + 1.0, y + 0.8),
-            size: 1.6,
-            text: l.name.clone(),
-            anchor: Anchor::Start,
-            bold: l.kind == LabelKind::Power,
-        });
-    }
-    for nc in p.schematic.no_connects.values() {
-        let Some(s) = p.schematic.symbols.get(&nc.symbol_id) else {
-            continue;
-        };
-        if !on(&s.sheet_id) {
-            continue;
-        }
-        if let Some(at) = p.pin_position(s, &nc.pin) {
-            let (x, y) = xy(at);
-            out.push(Shape::Line {
-                a: (x - 1.0, y - 1.0),
-                b: (x + 1.0, y + 1.0),
-                width: WIRE,
-            });
-            out.push(Shape::Line {
-                a: (x - 1.0, y + 1.0),
-                b: (x + 1.0, y - 1.0),
-                width: WIRE,
-            });
+    for i in 0..rows {
+        let step = (b.y1 - b.y0) / rows as f64;
+        let y = b.y1 - step * i as f64;
+        let text = char::from(b'A' + (i % 26) as u8).to_string();
+        for (edge, side) in [(b.x0, -1.0), (b.x1, 1.0)] {
+            if i > 0 {
+                out.push(Shape::line((edge, y), (edge + side * gap, y), 0.2));
+            }
+            let at = (edge + side * gap, y - step / 2.0 - 0.7);
+            out.push(Shape::text(at, 2.0, &text, Anchor::Middle, false));
         }
     }
 }
 
-/// Frame and title block in the lower-right corner.
+/// Title block in the lower-right corner.
 fn title_block(
-    out: &mut Vec<Shape>,
-    w: f64,
-    h: f64,
+    p: &Project,
+    sheet: Option<&Sheet>,
+    page: &Page,
     tb: &TitleBlock,
-    sheet: &str,
-    n: usize,
-    count: usize,
+    out: &mut Vec<Shape>,
 ) {
-    out.push(Shape::Rect {
-        at: (4.0, 4.0),
-        w: w - 8.0,
-        h: h - 8.0,
-        width: 0.35,
-    });
-    let (bw, bh) = (96.0_f64.min(w - 8.0), 30.0);
-    let (x0, y0) = (w - 4.0 - bw, 4.0);
-    out.push(Shape::Rect {
-        at: (x0, y0),
-        w: bw,
-        h: bh,
-        width: 0.35,
-    });
-    let sha: String = tb.input_sha256.chars().take(16).collect();
-    let rows = [
-        (format!("Project: {}", tb.project), 2.6, true),
-        (format!("Sheet: {sheet} ({n} of {count})"), 2.0, false),
-        (
-            format!("Revision: {}    Date: {}", tb.revision, tb.date),
-            2.0,
-            false,
-        ),
-        (format!("Status: {}", tb.status), 2.0, true),
-        (format!("EAK-IR sha256: {sha}"), 1.6, false),
-        (
-            format!("eak-manufacturing {}", env!("CARGO_PKG_VERSION")),
-            1.6,
-            false,
-        ),
-    ];
-    let mut y = y0 + bh - 4.5;
-    for (i, (text, size, bold)) in rows.into_iter().enumerate() {
+    let format = sheet.and_then(|s| s.format.as_ref());
+    let rows = draw::title_rows(format);
+    let (block, pitch) = draw::title_block((page.width, page.height), rows.len());
+    out.push(Shape::frame(block, 0.35));
+    let scale = pitch / 4.6;
+    let mut y = block.y1 - 4.5 * scale;
+    for (i, row) in rows.into_iter().enumerate() {
+        let (text, size) = match row {
+            draw::TitleRow::Field(n) => match (sheet, format.and_then(|f| f.title_block.get(n))) {
+                (Some(s), Some(f)) => {
+                    let value = p.title_block_value(s, &f.value);
+                    (format!("{}: {value}", f.label), 2.0)
+                }
+                _ => continue,
+            },
+            draw::TitleRow::Project => (format!("Project: {}", tb.project), 2.6),
+            draw::TitleRow::Sheet => {
+                let of = format!("({} of {})", page.number, page.count);
+                (format!("Sheet: {} {of}", page.sheet), 2.0)
+            }
+            draw::TitleRow::Revision => {
+                let text = format!("Revision: {}    Date: {}", tb.revision, tb.date);
+                (text, 2.0)
+            }
+            draw::TitleRow::Date => (format!("Date: {}", tb.date), 2.0),
+            draw::TitleRow::Status => (format!("Status: {}", tb.status), 2.0),
+            draw::TitleRow::Hash => {
+                let sha: String = tb.input_sha256.chars().take(16).collect();
+                (format!("EAK-IR sha256: {sha}"), 1.6)
+            }
+            draw::TitleRow::Tool => {
+                let version = env!("CARGO_PKG_VERSION");
+                (format!("eak-manufacturing {version}"), 1.6)
+            }
+        };
+        let bold = i == 0 || row == draw::TitleRow::Status;
         if i > 0 {
-            out.push(Shape::Line {
-                a: (x0, y + size + 1.2),
-                b: (x0 + bw, y + size + 1.2),
-                width: 0.15,
-            });
+            let above = y + 3.2 * scale;
+            out.push(Shape::line((block.x0, above), (block.x1, above), 0.15));
         }
-        out.push(Shape::Text {
-            at: (x0 + 2.0, y),
-            size,
-            text,
-            anchor: Anchor::Start,
-            bold,
-        });
-        y -= 4.6;
+        // A long name is set smaller rather than run out of the block.
+        let room = block.x1 - block.x0 - 4.0;
+        let wide = draw::text_width(&text, size * scale, bold);
+        let size = size * scale * (room / wide.max(room));
+        let at = (block.x0 + 2.0, y);
+        out.push(Shape::text(at, size, text, Anchor::Start, bold));
+        y -= pitch;
     }
 }
 
@@ -321,6 +198,29 @@ fn num(v: f64) -> String {
     } else {
         s.into()
     }
+}
+
+/// Dash pattern as space-separated millimetres; empty for a solid pen.
+fn dashes(pen: &Pen) -> String {
+    let parts: Vec<String> = pen.dash().into_iter().map(num).collect();
+    parts.join(" ")
+}
+
+/// Stroke and fill attributes of an SVG shape (the document's defaults are a black stroke and no
+/// fill).
+fn svg_style(pen: &Pen, filled: bool) -> String {
+    let mut s = if pen.width > 0.0 {
+        format!(" stroke-width=\"{}\"", num(pen.width))
+    } else {
+        " stroke=\"none\"".to_string()
+    };
+    if pen.style != LineStyle::Solid {
+        s.push_str(&format!(" stroke-dasharray=\"{}\"", dashes(pen)));
+    }
+    if filled {
+        s.push_str(" fill=\"#000000\"");
+    }
+    s
 }
 
 /// SVG document of one page (millimetre units, Y down as SVG requires).
@@ -337,50 +237,94 @@ pub fn svg(page: &Page, title: &str) -> String {
         num(w),
         num(h)
     );
-    for s in &page.shapes {
-        match s {
-            Shape::Line { a, b, width } => out.push_str(&format!(
-                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke-width=\"{}\"/>\n",
+    for d in &page.items {
+        let mut tag = format!(" class=\"{}\"", d.role.name());
+        if let Some(id) = &d.object {
+            tag.push_str(&format!(" data-id=\"{}\"", crate::xlsx::xml_text(id)));
+        }
+        let element = match &d.shape {
+            Shape::Line { a, b, pen } => format!(
+                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"{}{tag}/>",
                 num(a.0),
                 fy(a.1),
                 num(b.0),
                 fy(b.1),
-                num(*width)
-            )),
-            Shape::Rect { at, w, h, width } => out.push_str(&format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" stroke-width=\"{}\"/>\n",
+                svg_style(pen, false)
+            ),
+            Shape::Path {
+                points,
+                closed,
+                filled,
+                pen,
+            } => {
+                let list: Vec<String> = points
+                    .iter()
+                    .map(|q| format!("{},{}", num(q.0), fy(q.1)))
+                    .collect();
+                format!(
+                    "<{} points=\"{}\"{}{tag}/>",
+                    if *closed { "polygon" } else { "polyline" },
+                    list.join(" "),
+                    svg_style(pen, *filled)
+                )
+            }
+            Shape::Rect {
+                at,
+                w,
+                h,
+                filled,
+                pen,
+            } => format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{}{tag}/>",
                 num(at.0),
                 fy(at.1 + h),
                 num(*w),
                 num(*h),
-                num(*width)
-            )),
-            Shape::Dot { at, r } => out.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#000000\" stroke=\"none\"/>\n",
+                svg_style(pen, *filled)
+            ),
+            Shape::Circle { at, r, filled, pen } => format!(
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\"{}{tag}/>",
                 num(at.0),
                 fy(at.1),
-                num(*r)
-            )),
+                num(*r),
+                svg_style(pen, *filled)
+            ),
             Shape::Text {
                 at,
                 size,
                 text,
                 anchor,
                 bold,
-            } => out.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"{}\" text-anchor=\"{}\"{} fill=\"#000000\" stroke=\"none\">{}</text>\n",
-                num(at.0),
-                fy(at.1),
-                num(*size),
-                match anchor {
+                italic,
+                rotation,
+            } => {
+                let (x, y) = (num(at.0), fy(at.1));
+                let mut style = String::new();
+                if *bold {
+                    style.push_str(" font-weight=\"bold\"");
+                }
+                if *italic {
+                    style.push_str(" font-style=\"italic\"");
+                }
+                let deg = rotation.degrees();
+                if deg != 0 {
+                    // SVG turns clockwise.
+                    style.push_str(&format!(" transform=\"rotate(-{deg} {x} {y})\""));
+                }
+                let anchor = match anchor {
                     Anchor::Start => "start",
                     Anchor::Middle => "middle",
                     Anchor::End => "end",
-                },
-                if *bold { " font-weight=\"bold\"" } else { "" },
-                crate::xlsx::xml_text(text)
-            )),
-        }
+                };
+                format!(
+                    "<text x=\"{x}\" y=\"{y}\" font-family=\"Helvetica, Arial, sans-serif\" font-size=\"{}\" text-anchor=\"{anchor}\"{style} fill=\"#000000\" stroke=\"none\"{tag}>{}</text>",
+                    num(*size),
+                    crate::xlsx::xml_text(text)
+                )
+            }
+        };
+        out.push_str(&element);
+        out.push('\n');
     }
     out.push_str("</g>\n</svg>\n");
     out
@@ -398,39 +342,39 @@ pub fn validate_svg(text: &str) -> Vec<String> {
     out
 }
 
-/// Helvetica advance widths (1/1000 em) of the printable ASCII characters 32..=126.
-const HELVETICA: [u16; 95] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
-    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
-    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
-    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
-    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-];
-
-/// Text in the PDF's WinAnsi range: printable ASCII, anything else as `?`.
+/// Text in the PDF's WinAnsi range: Latin-1, with an ohm sign written out, a Greek mu as the
+/// micro sign, and anything else as `?`.
 fn pdf_chars(s: &str) -> String {
-    s.chars()
-        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            ' '..='~' | '\u{a0}'..='\u{ff}' => out.push(c),
+            '\u{3a9}' | '\u{2126}' => out.push_str("Ohm"),
+            '\u{3bc}' => out.push('\u{b5}'),
+            _ => out.push('?'),
+        }
+    }
+    out
 }
 
-/// A PDF literal string body: `pdf_chars` text with `\`, `(` and `)` escaped.
+/// A PDF literal string body: `pdf_chars` text with `\`, `(` and `)` escaped and everything
+/// above ASCII as an octal escape, so the file stays ASCII.
 fn pdf_string(s: &str) -> String {
-    pdf_chars(s)
-        .replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
+    let mut out = String::with_capacity(s.len());
+    for c in pdf_chars(s).chars() {
+        match c {
+            '\\' | '(' | ')' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_ascii() => out.push(c),
+            c => out.push_str(&format!("\\{:03o}", c as u32)),
+        }
+    }
+    out
 }
 
-fn text_width(s: &str, size: f64) -> f64 {
-    s.chars()
-        .map(|c| f64::from(HELVETICA[(c as usize).saturating_sub(32).min(94)]))
-        .sum::<f64>()
-        * size
-        / 1000.0
-}
-
-/// A filled circle as four Bezier curves (PDF has no circle operator).
+/// The path of a circle as four Bezier curves (PDF has no circle operator).
 fn circle(x: f64, y: f64, r: f64) -> String {
     let k = 0.552_284_75 * r;
     let pts = [
@@ -454,56 +398,104 @@ fn circle(x: f64, y: f64, r: f64) -> String {
         let i = 1 + 3 * c;
         s.push_str(&format!(" {} {} {} c", p(i), p(i + 1), p(i + 2)));
     }
-    s.push_str(" f\n");
     s
 }
 
 fn content(page: &Page) -> String {
     // Work in millimetres: scale the page's point space once.
     let mut s = String::from("2.834646 0 0 2.834646 0 0 cm 1 J 1 j 0 0 0 RG 0 0 0 rg\n");
-    for shape in &page.shapes {
-        match shape {
-            Shape::Line { a, b, width } => s.push_str(&format!(
-                "{} w {} {} m {} {} l S\n",
-                num(*width),
-                num(a.0),
-                num(a.1),
-                num(b.0),
-                num(b.1)
-            )),
-            Shape::Rect { at, w, h, width } => s.push_str(&format!(
-                "{} w {} {} {} {} re S\n",
-                num(*width),
-                num(at.0),
-                num(at.1),
-                num(*w),
-                num(*h)
-            )),
-            Shape::Dot { at, r } => s.push_str(&circle(at.0, at.1, *r)),
+    for d in &page.items {
+        match &d.shape {
+            Shape::Line { a, b, pen } => {
+                let path = format!("{} {} m {} {} l", num(a.0), num(a.1), num(b.0), num(b.1));
+                s.push_str(&pdf_path(&path, pen, false));
+            }
+            Shape::Path {
+                points,
+                closed,
+                filled,
+                pen,
+            } => {
+                let mut path: Vec<String> = points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| {
+                        let op = if i == 0 { "m" } else { "l" };
+                        format!("{} {} {op}", num(q.0), num(q.1))
+                    })
+                    .collect();
+                if *closed {
+                    path.push("h".into());
+                }
+                s.push_str(&pdf_path(&path.join(" "), pen, *filled));
+            }
+            Shape::Rect {
+                at,
+                w,
+                h,
+                filled,
+                pen,
+            } => {
+                let path = format!("{} {} {} {} re", num(at.0), num(at.1), num(*w), num(*h));
+                s.push_str(&pdf_path(&path, pen, *filled));
+            }
+            Shape::Circle { at, r, filled, pen } => {
+                s.push_str(&pdf_path(&circle(at.0, at.1, *r), pen, *filled));
+            }
             Shape::Text {
                 at,
                 size,
                 text,
                 anchor,
                 bold,
+                italic,
+                rotation,
             } => {
-                let dx = match anchor {
+                let width = draw::text_width(&pdf_chars(text), *size, *bold);
+                let back = match anchor {
                     Anchor::Start => 0.0,
-                    Anchor::Middle => text_width(&pdf_chars(text), *size) / 2.0,
-                    Anchor::End => text_width(&pdf_chars(text), *size),
+                    Anchor::Middle => width / 2.0,
+                    Anchor::End => width,
                 };
+                let (cos, sin) = match rotation.degrees() {
+                    90 => (0.0, 1.0),
+                    180 => (-1.0, 0.0),
+                    270 => (0.0, -1.0),
+                    _ => (1.0, 0.0),
+                };
+                // Italic (a sheet-local label) is a 12 degree slant of the upright font.
+                let slant = if *italic { 0.21 } else { 0.0 };
                 s.push_str(&format!(
-                    "BT /{} {} Tf {} {} Td ({}) Tj ET\n",
+                    "BT /{} {} Tf {} {} {} {} {} {} Tm ({}) Tj ET\n",
                     if *bold { "F2" } else { "F1" },
                     num(*size),
-                    num(at.0 - dx),
-                    num(at.1),
+                    num(cos),
+                    num(sin),
+                    num(slant * cos - sin),
+                    num(slant * sin + cos),
+                    num(at.0 - back * cos),
+                    num(at.1 - back * sin),
                     pdf_string(text)
                 ));
             }
         }
     }
     s
+}
+
+/// A path painted with a pen: stroked, filled, or both.
+fn pdf_path(path: &str, pen: &Pen, filled: bool) -> String {
+    let paint = match (pen.width > 0.0, filled) {
+        (true, true) => "B",
+        (false, true) => "f",
+        _ => "S",
+    };
+    let width = num(pen.width);
+    if pen.style == LineStyle::Solid {
+        return format!("{width} w {path} {paint}\n");
+    }
+    let dash = dashes(pen);
+    format!("{width} w [{dash}] 0 d {path} {paint} [] 0 d\n")
 }
 
 /// PDF document with one page per [`Page`]. Everything in the file is ASCII.
@@ -616,6 +608,7 @@ pub fn validate_pdf(bytes: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eak_core::{LabelKind, Point, Rotation};
 
     fn tb() -> TitleBlock {
         TitleBlock {
@@ -645,6 +638,116 @@ mod tests {
             assert!(texts.contains(&want), "missing {want:?} in {texts:?}");
         }
         assert_eq!(pages[0].width, 297.0);
+        assert_eq!((pages[0].number, pages[0].count), (1, 1));
+    }
+
+    /// A sheet with a resistor, a capacitor, an IC, a ground port and a net label.
+    fn small_sheet() -> Project {
+        let mut p = Project::new("Small");
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        for (i, (refdes, comp, value)) in [
+            ("R1", "R_0603", "10k"),
+            ("C1", "C_0603", "100n"),
+            ("U1", "LMR33630_HSOIC-8", "LMR33630"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let def = eak_core::builtin::get(comp).expect("built-in part");
+            p.library.insert(comp.into(), def);
+            let id = refdes.to_lowercase();
+            p.schematic.symbols.insert(
+                id.clone(),
+                eak_core::SymbolInstance {
+                    id,
+                    sheet_id: sheet_id.clone(),
+                    component_id: comp.into(),
+                    refdes: refdes.into(),
+                    value: value.into(),
+                    position: Point::mm(50.8 + 50.8 * i as f64, 101.6),
+                    rotation: Rotation::R0,
+                    mirror: false,
+                    field_visibility: Default::default(),
+                },
+            );
+        }
+        for (id, name, x, kind) in [
+            ("gnd", "GND", 106.68, LabelKind::Power),
+            ("sig", "SDA", 45.72, LabelKind::Net),
+        ] {
+            let label = eak_core::NetLabel {
+                id: id.into(),
+                sheet_id: sheet_id.clone(),
+                name: name.into(),
+                position: Point::mm(x, 101.6),
+                kind,
+                scope: Default::default(),
+                power_style: None,
+            };
+            p.schematic.labels.insert(id.into(), label);
+        }
+        p
+    }
+
+    #[test]
+    fn symbols_are_drawn_from_the_library_graphics() {
+        let p = small_sheet();
+        let page = &pages(&p, &tb())[0];
+        let count = |id: &str, role: Role| {
+            let is = |d: &&Drawn| d.object.as_deref() == Some(id) && d.role == role;
+            page.items.iter().filter(is).count()
+        };
+        assert_eq!(count("r1", Role::Body), 1, "resistor rectangle");
+        assert_eq!(count("c1", Role::Body), 2, "capacitor plates");
+        assert_eq!(count("u1", Role::Body), 1, "IC box");
+        assert_eq!(count("u1", Role::Pin), 9);
+        assert_eq!(count("u1", Role::PinNumber), 9);
+        assert_eq!(count("u1", Role::PinName), 9);
+        assert_eq!(count("gnd", Role::PowerPort), 4, "ground glyph");
+        assert_eq!(count("sig", Role::LabelText), 1);
+        let texts = page.texts();
+        for want in ["R1", "C1", "100n", "U1", "LMR33630", "FB", "GND", "SDA"] {
+            assert!(texts.contains(&want), "missing {want:?} in {texts:?}");
+        }
+        let s = svg(page, "t");
+        assert!(validate_svg(&s).is_empty());
+        assert!(s.contains("class=\"power-port\" data-id=\"gnd\"/>"), "{s}");
+        let doc = pdf(std::slice::from_ref(page), "t");
+        assert!(validate_pdf(&doc).is_empty(), "{:?}", validate_pdf(&doc));
+    }
+
+    #[test]
+    fn a_drawing_format_adds_zones_and_its_own_fields() {
+        let mut p = small_sheet();
+        for s in p.schematic.sheets.values_mut() {
+            s.format = Some(eak_core::DrawingFormat::standard());
+        }
+        let page = &pages(&p, &tb())[0];
+        let texts = page.texts();
+        for want in [
+            "Title: Small",
+            "Sheet: Sheet 1",
+            "Sheet no.: 1",
+            "Sheets: 1",
+            "Revision: 0",
+            "Date: 2026-11-23",
+            "Status: DRAFT - NOT FOR FABRICATION",
+            "6",
+            "D",
+        ] {
+            assert!(texts.contains(&want), "missing {want:?} in {texts:?}");
+        }
+        // Everything of the frame stays on the page.
+        let sheet = Bounds::new(0.0, 0.0, page.width, page.height);
+        for d in page.items.iter().filter(|d| d.role == Role::Frame) {
+            assert!(d.shape.bounds().inside(&sheet), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn pdf_text_keeps_latin_1_and_stays_ascii() {
+        assert_eq!(pdf_string("10\u{b5}F (x)"), "10\\265F \\(x\\)");
+        assert_eq!(pdf_string("4k7 \u{3a9} \u{4e2d}"), "4k7 Ohm ?");
     }
 
     #[test]
@@ -668,29 +771,30 @@ mod tests {
     #[test]
     fn svg_flips_y_and_escapes_text() {
         let page = Page {
+            sheet_id: "s".into(),
             sheet: "S".into(),
+            number: 1,
+            count: 1,
             width: 100.0,
             height: 60.0,
-            shapes: vec![
-                Shape::Line {
-                    a: (0.0, 0.0),
-                    b: (10.0, 10.0),
-                    width: 0.25,
-                },
-                Shape::Text {
-                    at: (5.0, 50.0),
-                    size: 2.0,
-                    text: "A<B>&".into(),
-                    anchor: Anchor::Middle,
-                    bold: true,
-                },
-            ],
+            items: [
+                Shape::line((0.0, 0.0), (10.0, 10.0), 0.25),
+                Shape::text((5.0, 50.0), 2.0, "A<B>&", Anchor::Middle, true),
+            ]
+            .into_iter()
+            .map(|shape| Drawn {
+                object: Some("a\"b".into()),
+                role: Role::Drawing,
+                shape,
+            })
+            .collect(),
         };
         let s = svg(&page, "t");
         assert!(validate_svg(&s).is_empty());
         assert!(s.contains("<line x1=\"0\" y1=\"60\" x2=\"10\" y2=\"50\""));
         assert!(s.contains(">A&lt;B&gt;&amp;</text>"));
         assert!(s.contains("y=\"10\""));
+        assert!(s.contains("data-id=\"a&quot;b\""));
         assert!(!validate_svg("<svg").is_empty());
     }
 }
