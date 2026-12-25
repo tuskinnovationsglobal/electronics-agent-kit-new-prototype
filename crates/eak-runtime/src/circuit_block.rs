@@ -121,7 +121,11 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
         created.extend(apply(p, step)?.created);
     }
     verify(&plan, &symbols, &before, &netlist::build(p))?;
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route: None,
+    })
 }
 
 /// The netlist must be the planned one: every planned pin on its net, no other pin on the nets
