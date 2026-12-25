@@ -9,7 +9,7 @@
 //! needs a person, and DRC-031 warns with the list of unconfirmed values.
 
 use crate::power_tree;
-use crate::report::{Bound, Finding, Quantity, Report, RuleInfo, Severity};
+use crate::report::{Bound, Finding, Report, RuleInfo, Severity};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
 use eak_core::requirements::{is_domain_path, ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
@@ -187,16 +187,9 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
                 "IEC-style clearance {actual_clr_mm:.3} mm is below {req_clr_mm:.3} mm required for {working_v:.1} V at {altitude_m:.0} m (minimum creepage {req_crp_mm:.3} mm{basis})"
             ),
             vec![],
-        );
-        finding.measured = Some(Quantity {
-            value: actual_clr_mm,
-            unit: "mm".into(),
-        });
-        finding.required = Some(crate::report::Limit {
-            bound: Bound::Min,
-            value: req_clr_mm,
-            unit: "mm".into(),
-        });
+        )
+        .measured(actual_clr_mm, "mm")
+        .required(Bound::Min, req_clr_mm, "mm");
         finding.suggested_fix = Some(format!(
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
@@ -268,16 +261,9 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
                 "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
             ),
             vec![],
-        );
-        finding.measured = Some(Quantity {
-            value: density_mw_cm2,
-            unit: "mW/cm2".into(),
-        });
-        finding.required = Some(crate::report::Limit {
-            bound: Bound::Max,
-            value: limit_mw_cm2,
-            unit: "mW/cm2".into(),
-        });
+        )
+        .measured(density_mw_cm2, "mW/cm2")
+        .required(Bound::Max, limit_mw_cm2, "mW/cm2");
         finding.suggested_fix = Some(
             "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
                 .into(),
