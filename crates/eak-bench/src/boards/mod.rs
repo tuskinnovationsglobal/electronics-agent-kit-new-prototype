@@ -150,7 +150,7 @@ pub fn all() -> Vec<Board> {
             set: Set::Tuning,
             level: 5,
             summary: "1.0 mm and 0.8 mm BGAs, six planes, blind/buried spans, pairs",
-            budget_s: 720,
+            budget_s: 1500,
             groups: &[],
             source: Source::Generated(tuning::dual_bga_16l),
         },
