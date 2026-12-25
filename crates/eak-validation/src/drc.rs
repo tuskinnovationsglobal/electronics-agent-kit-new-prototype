@@ -1010,6 +1010,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     f.extend(holes::fill_to_hole(geo, c.min_clearance));
     f.extend(holes::bare_hole_to_edge(geo, c.board_edge_clearance));
     f.extend(holes::slot_dimensions(&geo.holes));
+    f.extend(holes::via_in_pad(p, geo));
     // The hole/hole and silk/outline matrix cells raise these minimums (Phase 1 C5, ADR-0046).
     let (hole_min, hole_basis) = match c.matrix_cell(ObjectClass::Hole, ObjectClass::Hole) {
         Some(m) if m > HOLE_TO_HOLE_MIN => (m, "clearance matrix hole / hole"),
@@ -1130,6 +1131,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         ),
         "EAK default (common fabricator practice; unverified)",
     ));
+    rules.push(rule(
+        "DRC-036",
+        "Via in SMD pad",
+        "no via copper on a surface-mount pad, of any net; exposed (thermal) pads and tabs are left out",
+        "EAK default (common assembly practice; unverified)",
+    ));
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1154,7 +1161,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
         "Text and dimensions on the documentation layer are not fabricated and not checked; silk text is not checked against other silk or the courtyards".into(),
         "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep only the zone / zone cell (ADR-0046)".into(),
-        "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments".into(),
+        "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled".into(),
+        "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
     limitations.extend(undeclared_nets_not_evaluated(p));

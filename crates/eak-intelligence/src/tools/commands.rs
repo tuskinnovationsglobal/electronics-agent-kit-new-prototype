@@ -855,7 +855,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split) and where it is blocked. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),

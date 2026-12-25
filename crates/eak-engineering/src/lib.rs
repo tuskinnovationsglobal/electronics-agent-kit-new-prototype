@@ -56,3 +56,4 @@ pub mod silk;
 pub mod specctra;
 pub mod stitch;
 pub mod verify;
+pub mod via_in_pad;

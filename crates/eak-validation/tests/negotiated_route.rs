@@ -4,7 +4,7 @@
 use eak_core::pcb_objects::{Region, RegionObject};
 use eak_core::{
     CopperLayer, DiffPairRule, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point,
-    Project, Rotation, Side, Stackup, Track, Via, FR4_ER,
+    Project, Rotation, Side, Stackup, Track, Via, Zone, FR4_ER,
 };
 use eak_engineering::copper;
 use eak_engineering::router::{
@@ -485,4 +485,91 @@ fn the_finest_grid_is_used_only_where_the_quick_one_fails() {
     let res = router::route(&p, &RouterOptions::default());
     assert_eq!(res.failed_connections.len(), 1);
     assert_eq!(res.grid_pitch, 50_000);
+}
+
+fn count(p: &Project, rule: &str) -> usize {
+    let report = drc::run(p);
+    report.findings.iter().filter(|f| f.rule_id == rule).count()
+}
+
+#[test]
+fn vias_keep_off_smd_pads_and_one_placed_there_is_reported() {
+    let p = crossing("dogbone", 2, &[]);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let mut p = commit(&p, &res);
+    assert!(!res.vias.is_empty());
+    assert_eq!(count(&p, "DRC-036"), 0);
+    let mut via = p.pcb.vias.values().next().unwrap().clone();
+    via.id = "by_hand".into();
+    via.position = Point::mm(2.0, 6.5);
+    via.net = "H0".into();
+    p.pcb.vias.insert(via.id.clone(), via);
+    assert_eq!(count(&p, "DRC-036"), 1);
+}
+
+/// A pair on an otherwise empty board whose gap is below the clearance of its net class.
+#[test]
+fn a_simple_pair_runs_at_its_gap_below_the_class_clearance() {
+    let mut p = empty("usb", 30.0, 14.0, layers(4, &[1, 2]));
+    p.constraints.min_clearance = 150_000;
+    p.constraints.default_class.clearance = 200_000;
+    let ends = |x: f64| [(x, 6.0, "SER_P"), (x, 6.5, "SER_N")];
+    pads(&mut p, "J1", Side::Top, (1.0, 0.3), &ends(5.0));
+    pads(&mut p, "J2", Side::Top, (1.0, 0.3), &ends(24.0));
+    declare(&mut p, Some(150_000));
+    p.constraints.diff_pairs[0].width = Some(250_000);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let pair = &res.pairs[0];
+    assert!(pair.coupled && pair.coupled_fraction > 0.8, "{pair:?}");
+    assert_eq!(count(&commit(&p, &res), "DRC-037"), 0);
+}
+
+#[test]
+fn a_declared_pair_that_runs_apart_is_reported() {
+    let mut p = empty("apart", 30.0, 20.0, layers(2, &[]));
+    declare(&mut p, Some(150_000));
+    for (net, y) in [("SER_P", 5.0), ("SER_N", 15.0)] {
+        let track = Track {
+            id: net.into(),
+            layer: CopperLayer::Top,
+            width: 125_000,
+            a: Point::mm(5.0, y),
+            b: Point::mm(25.0, y),
+            net: net.into(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(track.id.clone(), track);
+    }
+    assert_eq!(count(&p, "DRC-037"), 1);
+}
+
+/// GND is whole before the run: only its pour joins the pads, and the one route cuts it in two. The
+/// pads are too close to the board edge for a way around them.
+#[test]
+fn a_pour_the_new_routes_cut_apart_is_a_failed_connection() {
+    let mut p = empty("cut", 20.0, 10.0, layers(2, &[]));
+    let gnd = [(0.8, 5.0, "GND"), (19.2, 5.0, "GND")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &gnd);
+    let sig = [(10.0, 0.8, "SIG"), (10.0, 9.2, "SIG")];
+    pads(&mut p, "J2", Side::Top, (1.0, 1.0), &sig);
+    let zone = Zone {
+        id: "pour".into(),
+        layer: CopperLayer::Top,
+        net: "GND".into(),
+        outline: p.pcb.board.outline.clone(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert(zone.id.clone(), zone);
+    let open = copper::analyse(&p).ratsnest;
+    assert!(open.iter().all(|c| c.0 == "SIG"), "{open:?}");
+    let top_only = RouterOptions {
+        layers: Some(vec![CopperLayer::Top]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &top_only);
+    let failed = &res.failed_connections;
+    assert_eq!(failed.len(), 1, "{:?}", res.outcomes);
+    assert_eq!(failed[0].0, "GND");
 }

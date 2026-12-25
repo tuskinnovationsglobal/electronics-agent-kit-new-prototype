@@ -8,7 +8,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
-| DRC rule | DRC-035 | From DRC-040: open stacks | **DRC-036** (to 039) |
+| DRC rule | DRC-037 | From DRC-040: open stacks | **DRC-038** (to 039) |
 | ERC rule | ERC-032 | From ERC-040: open stacks | **ERC-033** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-015 | none | **SCH-016** |
@@ -22,7 +22,7 @@ gap in the numbers needs a change to that check first.
 
 ## Taken on 2026-12-25
 
-- **DRC-032, DRC-033:** #224. **DRC-034, DRC-035:** #237.
+- **DRC-032, DRC-033:** #224. **DRC-034, DRC-035:** #237. **DRC-036, DRC-037:** router fixes for release candidate 8 (ADR-0080).
 - **ERC-026 to ERC-032:** #240. **MECH-005:** #232. **SCH-001 to SCH-015:** #229.
 - **Schema version 12:** #237.
 - **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0075 (#231), 0076 (#234), 0077 (#241), 0078 (#242), 0079 (#237),

@@ -93,13 +93,22 @@ pub fn spacing_unknown(c: &Constraints) -> Option<String> {
     }
 }
 
+/// The declared gap of the differential pair with the members `a` and `b`.
+fn pair_gap(c: &Constraints, a: &str, b: &str) -> Option<Nm> {
+    let pair = c.diff_pairs.iter().find(|d| d.has(a) && d.has(b));
+    pair.filter(|_| a != b).and_then(|d| d.gap)
+}
+
 /// The clearance (nm) DRC-002 requires between copper of nets `a` and `b` on `layer`.
 pub fn required(c: &Constraints, a: &str, b: &str, layer: CopperLayer) -> f64 {
     // A net-pair rule (Phase 1 C5, ADR-0046) raises it like a net class does.
+    let class = c.class_for(a).clearance.max(c.class_for(b).clearance);
+    // The members of a declared pair run at its gap, also where their net class keeps other nets
+    // farther away. Every other rule still holds between them.
+    let class = pair_gap(c, a, b).map_or(class, |gap| class.min(gap));
     let k = c
         .min_clearance
-        .max(c.class_for(a).clearance)
-        .max(c.class_for(b).clearance)
+        .max(class)
         .max(c.net_pair_clearance(a, b).unwrap_or(0)) as f64;
     voltage_clearance(c, a, b, layer).map_or(k, |(v, _, _)| k.max(v))
 }

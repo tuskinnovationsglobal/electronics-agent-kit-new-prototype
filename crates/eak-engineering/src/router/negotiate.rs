@@ -81,11 +81,14 @@ impl Rules {
                 .net_pair_rules
                 .iter()
                 .any(|r| r.net_a == net || r.net_b == net);
+            // So does a pair gap below the class clearance.
+            let mut pairs = c.diff_pairs.iter().filter(|d| d.has(net));
+            let close_pair = pairs.any(|d| d.gap.is_some_and(|g| g < class.clearance));
             (
                 class.name.clone(),
                 class.clearance,
                 c.net_voltages_v.get(net).map(|v| v.to_bits()),
-                if in_pair_rule {
+                if in_pair_rule || close_pair {
                     net.to_string()
                 } else {
                     String::new()
@@ -2507,6 +2510,14 @@ fn fixed_maps(
         }
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    // No via on an SMD pad, also not on one of its own net (DRC-036).
+    for (l, s) in env.no_via_pads {
+        for (map, sp) in via.iter_mut().zip(&profile.spans) {
+            if (sp.lo..=sp.hi).contains(l) {
+                close(map, &s.core, s.radius + sp.diameter as f64 / 2.0, CLOSED);
+            }
+        }
+    }
 
     // Holes: copper to hole (DRC-018) and hole to hole (DRC-019, also within a net).
     let hole_gap = |k: ObjectClass| {

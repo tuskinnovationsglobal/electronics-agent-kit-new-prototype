@@ -488,7 +488,10 @@ pub(super) fn attempt(
     costs: &Costs,
 ) -> Result<PairRoute, (PairFail, String)> {
     let why = match side_by_side(env, rule, (cp, ip), (cn, inn), placed, costs) {
-        Ok(pr) => return Ok(pr),
+        Ok(pr) => match pr.placed.iter().find_map(|pl| via_on_pad(env, pl)) {
+            None => return Ok(pr),
+            Some(why) => why,
+        },
         Err(why) => why,
     };
     let both = |x: String| format!("{why}; {x}");

@@ -45,6 +45,7 @@ use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape}
 use crate::routing_intel::{
     self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
+use crate::via_in_pad::{smd_pads, PadUse};
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
 use eak_core::{
     Constraints, CopperLayer, LayerKind, Nm, ObjectClass, Point, Project, Rect, RegionObject,
@@ -533,6 +534,8 @@ struct Env<'a> {
     edges: &'a [(Point, Point)],
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
+    /// SMD pads no via may touch, with their plane.
+    no_via_pads: &'a [(usize, Shape)],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
@@ -586,7 +589,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         return run.result;
     }
     let mut after = with_routes(p, &run.result);
-    let mut open = open_connections(&after, &run);
+    let mut open = open_connections(&after, &mut run);
     for _ in 0..POUR_REPAIRS {
         let split: BTreeSet<String> = open
             .iter()
@@ -607,7 +610,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         run.result.tracks.extend(more.tracks);
         run.result.vias.extend(more.vias);
         after = with_routes(p, &run.result);
-        open = open_connections(&after, &run);
+        open = open_connections(&after, &mut run);
     }
 
     let mut res = run.result;
@@ -681,13 +684,20 @@ fn with_routes(p: &Project, res: &RouteResult) -> Project {
 }
 
 /// The connections of the run's nets that the copper of `after` leaves open, each with the
-/// router's reason for the open connection nearest to it.
-fn open_connections(after: &Project, run: &Run) -> Vec<(String, RouteFailure)> {
+/// router's reason for the open connection nearest to it. A net that was whole before the run and
+/// is not any more, because new routes cut its pour, becomes one of the run's nets.
+fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure)> {
+    let ratsnest = crate::copper::analyse(after).ratsnest;
+    for (net, n) in per_net(&ratsnest) {
+        if !run.before.contains_key(&net) {
+            run.nets.entry(net).or_insert(n);
+        }
+    }
+    let run = &*run;
     let apart = |f: &RouteFailure, a: Point, b: Point| {
         (f.from.dist(a) + f.to.dist(b)).min(f.from.dist(b) + f.to.dist(a))
     };
-    crate::copper::analyse(after)
-        .ratsnest
+    ratsnest
         .into_iter()
         .filter(|(net, _, _)| run.nets.contains_key(net))
         .map(|(net, a, b)| {
@@ -724,6 +734,8 @@ struct Run {
     result: RouteResult,
     /// Nets attempted, with their open connections before the run.
     nets: BTreeMap<String, usize>,
+    /// Nets with open connections before the run, also those it was not asked to route.
+    before: BTreeMap<String, usize>,
     open: Vec<negotiate::Open>,
 }
 
@@ -734,6 +746,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     };
     let mut geo = BoardGeometry::build(p);
     let airwires = geo.connectivity().ratsnest;
+    let before = per_net(&airwires);
     // From here on the copper is what routes keep clear of: bare holes block every layer
     // (ADR-0079). They join nothing, so connectivity is taken first.
     geo.copper.extend(hole_obstacles(p));
@@ -748,6 +761,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         return Run {
             result,
             nets: BTreeMap::new(),
+            before,
             open: vec![],
         };
     };
@@ -925,6 +939,16 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
             via_keepouts.push(k);
         }
     }
+    // Vias keep off SMD pads (DRC-036). Balls and thermal pads are left out: a ball grid may have
+    // no other way out, and a thermal pad needs its vias.
+    let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
+        .iter()
+        .filter(|pad| pad.usage == PadUse::Ordinary)
+        .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
+        .collect();
+    for (_, s) in &no_via_pads {
+        base.forbid_via(s, max_via_d / 2.0);
+    }
     // Hole-to-hole spacing (DRC-019) around every drilled hole.
     let hole_min = c
         .matrix_cell(ObjectClass::Hole, ObjectClass::Hole)
@@ -983,6 +1007,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         return Run {
             result,
             nets: BTreeMap::new(),
+            before,
             open: vec![],
         };
     }
@@ -1018,6 +1043,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         edges: &edges,
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
+        no_via_pads: &no_via_pads,
         inflate,
         hole_min,
         via_hole_inflate,
@@ -1144,7 +1170,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
             let costs = Costs { congestion: &cong };
             let pushed = may_shove
                 .then(|| shove(&env, &conn, usize::MAX, &placed, &costs))
-                .flatten();
+                .flatten()
+                .filter(|(route, _)| via_on_pad(&env, route).is_none());
             match pushed {
                 Some((route, moved)) => {
                     placed.push(route);
@@ -1253,7 +1280,21 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     for c in &conns {
         *nets.entry(c.net.clone()).or_insert(0) += 1;
     }
-    Run { result, nets, open }
+    Run {
+        result,
+        nets,
+        before,
+        open,
+    }
+}
+
+/// How many of `connections` each net has.
+fn per_net(connections: &[(String, Point, Point)]) -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    for (net, _, _) in connections {
+        *out.entry(net.clone()).or_insert(0) += 1;
+    }
+    out
 }
 
 /// Clearance-matrix class of a copper item (a pad that owns a drilled hole is a TH pad).
@@ -1296,16 +1337,26 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> Vec<Conn> {
 /// Share of the length of nets `a` and `b` that has the other one beside it (edge to edge at most
 /// one and a half times `gap`), and the planes where that is so.
 fn beside(placed: &[Placed], a: &str, b: &str, gap: Nm) -> (f64, BTreeSet<usize>) {
-    const STEP: f64 = 100_000.0;
     let of = |net: &str| -> Vec<(usize, Point, Point, Nm)> {
         let own = placed.iter().filter(|pl| pl.net == net);
         own.flat_map(|pl| pl.segs.iter().map(|&(l, s, e)| (l, s, e, pl.widths[l])))
             .collect()
     };
-    let (pa, pb) = (of(a), of(b));
+    coupled_share(&of(a), &of(b), gap)
+}
+
+/// Share of the length of two members (layer, ends and width of each straight piece) that has the
+/// other one beside it, edge to edge at most one and a half times `gap`, and the layers where that
+/// is so. The router's `coupled_fraction` and DRC-037 both use it.
+pub fn coupled_share<L: Copy + Ord>(
+    pa: &[(L, Point, Point, Nm)],
+    pb: &[(L, Point, Point, Nm)],
+    gap: Nm,
+) -> (f64, BTreeSet<L>) {
+    const STEP: f64 = 100_000.0;
     let (mut all, mut near) = (0usize, 0usize);
     let mut planes = BTreeSet::new();
-    for (own, other) in [(&pa, &pb), (&pb, &pa)] {
+    for (own, other) in [(pa, pb), (pb, pa)] {
         for &(l, s, e, w) in own {
             let n = (s.dist(e) / STEP).ceil().max(1.0) as usize;
             for i in 0..n {
@@ -1532,9 +1583,27 @@ fn placed_shapes(pl: &Placed, nl: usize) -> Vec<(usize, Shape)> {
 
 /// The rule `pl` breaks against the fixed copper or `placed`, if any.
 fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
-    violation(env, &pl.shapes, &pl.vias, pl.via_drill, &pl.net, placed).or_else(|| {
+    let hit = violation(env, &pl.shapes, &pl.vias, pl.via_drill, &pl.net, placed);
+    let hit = hit.or_else(|| {
         let mut blind = pl.blind.iter();
         blind.find_map(|(at, s)| violation(env, &[], &[*at], s.drill, &pl.net, placed))
+    });
+    hit.or_else(|| via_on_pad(env, pl))
+}
+
+/// The first via of `pl` that touches an SMD pad it has to keep off (DRC-036).
+fn via_on_pad(env: &Env, pl: &Placed) -> Option<String> {
+    let through = pl.vias.iter();
+    let through = through.map(|v| (*v, 0, env.layers.len() - 1, pl.via_diameter));
+    let blind = pl.blind.iter().map(|(v, s)| (*v, s.lo, s.hi, s.diameter));
+    through.chain(blind).find_map(|(at, lo, hi, diameter)| {
+        let via = Shape {
+            core: Core::Segment(at, at),
+            radius: diameter as f64 / 2.0,
+        };
+        let mut pads = env.no_via_pads.iter();
+        pads.any(|(l, s)| (lo..=hi).contains(l) && distance(&via, s) < -2.0)
+            .then(|| format!("a via of {} would be on an SMD pad [DRC-036]", pl.net))
     })
 }
 
