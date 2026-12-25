@@ -119,7 +119,7 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
 
     let mut wires = vec![];
     let mut labels = vec![];
-    let mut crowded = 0;
+    let mut crowded: BTreeSet<&str> = BTreeSet::new();
     for (canvas, shift) in canvases.iter().zip(&shifts) {
         for put in &canvas.placed {
             if let Some(s) = next.schematic.symbols.get_mut(&ctx.parts[put.part].s.id) {
@@ -138,8 +138,9 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
             position: l.position.plus(*shift),
             ..l.clone()
         }));
-        crowded += canvas.crowded;
+        crowded.extend(canvas.crowded.iter().map(|n| ctx.nets[*n].name.as_str()));
     }
+    let crowded: Vec<String> = crowded.into_iter().map(String::from).collect();
     let created = put_wiring(&mut next, sheet, old, wires, labels);
     if next.schematic == p.schematic {
         return Err(CommandError::NothingTo(
@@ -149,9 +150,10 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
     prove_unchanged(&before, &netlist::build(&next))?;
     *p = next;
     let mut warnings = vec![];
-    if crowded > 0 {
+    if !crowded.is_empty() {
         warnings.push(format!(
-            "layout: {crowded} label(s) had no free place on a stub and sit on the pin or wire they name; run the readability report"
+            "layout: no free place for a stub; the label sits on the pin or wire it names: {}. Run the readability report",
+            crowded.join(", ")
         ));
     }
     if p.schematic.graphics.values().any(|g| on(&g.sheet_id)) {
@@ -850,6 +852,12 @@ impl<'a> Ctx<'a> {
             let next = (0..rest.len()).max_by_key(|&j| (ready(rest[j]), Reverse(j)));
             let i = rest.remove(next.unwrap_or_default());
             self.settle(&mut c, i, None)?;
+            // Name a net as soon as its last part is there, while there is room for the label.
+            for n in self.signals(i) {
+                if !rest.iter().any(|&j| self.parts[j].nets.contains(&Some(n))) {
+                    self.finish(&mut c, n, leaves(n), false)?;
+                }
+            }
         }
 
         let nets: Vec<usize> = inner.keys().copied().collect();
@@ -1220,8 +1228,8 @@ struct Canvas {
     holds: Vec<Hold>,
     /// Straight out of the anchor's pins: not blocked, but better left free by parts.
     corridors: Vec<Seg>,
-    /// Labels without a free place.
-    crowded: usize,
+    /// Nets with a label that found no free place.
+    crowded: Vec<usize>,
 }
 
 impl Canvas {
@@ -1458,7 +1466,7 @@ impl Canvas {
             let ink = draw::draw_label(&l);
             self.boxes.extend(ink.iter().map(|d| d.shape.bounds()));
             self.labels.push((l, net));
-            self.crowded += 1;
+            self.crowded.push(net);
         }
     }
 
@@ -1511,8 +1519,13 @@ impl Canvas {
             for q in nodes {
                 tries.push((1, 0, q, DIRS[0], 0, 0));
                 for (k, d) in DIRS.into_iter().enumerate() {
-                    for l in 1..=limit.min(16) {
+                    for l in 1..=limit {
                         tries.push((l, k, q, d, l, 0));
+                    }
+                    for l in 1..=SIDEWAYS {
+                        for turn in (-SIDEWAYS..=SIDEWAYS).filter(|m| *m != 0) {
+                            tries.push((l + turn.abs() + 3, k, q, d, l, turn));
+                        }
                     }
                 }
             }

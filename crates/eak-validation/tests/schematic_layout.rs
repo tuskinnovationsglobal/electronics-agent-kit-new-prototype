@@ -183,8 +183,13 @@ fn laid_out(d: Draw) -> Project {
     let before = e.project().clone();
     let r = layout(&mut e, &sheet);
     assert!(r.accepted, "{:?}", r.error);
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     let after = e.project().clone();
+    assert!(
+        r.warnings.is_empty(),
+        "{:?}\n{:#?}",
+        r.warnings,
+        drawing(&after)
+    );
     assert_eq!(nets(&before), nets(&after), "the netlist changed");
 
     let size = draw::page_size(&after.schematic.sheets[&sheet]);
@@ -234,7 +239,7 @@ fn laid_out(d: Draw) -> Project {
         .filter(|f| f.severity != eak_validation::report::Severity::Info)
         .map(|f| format!("{} {}", f.rule_id, f.message))
         .collect();
-    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(bad.is_empty(), "{bad:#?}\n{:#?}", drawing(&after));
     assert!(report.neat);
 
     // The result is stable, and one undo brings the old drawing back.
