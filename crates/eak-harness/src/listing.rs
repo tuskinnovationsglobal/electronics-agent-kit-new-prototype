@@ -280,6 +280,7 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn names(l: &Listing) -> Vec<String> {
         let tools = l.tools();
@@ -290,14 +291,18 @@ mod tests {
     /// Before ADR-0083 the listing was about 204 KB.
     #[test]
     fn the_default_listing_stays_within_its_budget() {
-        let tools = Listing::new(false).tools();
-        let bytes = json!({ "tools": tools }).to_string().len();
-        println!("default tools/list: {bytes} bytes, {} tools", tools.len());
+        let size = |full: bool| {
+            let tools = Listing::new(full).tools();
+            let bytes = json!({ "tools": tools }).to_string().len();
+            // Written past the test harness, so the CI log always shows the measured size.
+            let mut log = std::io::stderr();
+            let count = tools.len();
+            let _ = writeln!(log, "tools/list full={full}: {count} tools, {bytes} bytes");
+            (count, bytes)
+        };
+        let (_, bytes) = size(false);
         assert!(bytes < 40_000, "{bytes} bytes");
-        let full = Listing::new(true).tools();
-        let bytes = json!({ "tools": full }).to_string().len();
-        println!("full tools/list: {bytes} bytes, {} tools", full.len());
-        assert_eq!(full.len(), crate::tools::tool_specs().len());
+        assert_eq!(size(true).0, crate::tools::tool_specs().len());
     }
 
     #[test]
