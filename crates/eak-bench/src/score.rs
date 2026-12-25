@@ -15,8 +15,8 @@ use std::time::Instant;
 /// Rules the router checks exactly before it accepts a segment or via (module docs of
 /// `eak_engineering::router`). A new error of one of these after `AutoRoute` means the router's
 /// exact check and the DRC disagree.
-const ROUTER_RULES: [&str; 7] = [
-    "DRC-002", "DRC-003", "DRC-005", "DRC-018", "DRC-019", "DRC-021", "DRC-022",
+const ROUTER_RULES: [&str; 8] = [
+    "DRC-002", "DRC-003", "DRC-005", "DRC-018", "DRC-019", "DRC-021", "DRC-022", "DRC-033",
 ];
 /// Nets whose reference length is below this have no detour ratio (a 0.5 mm hop round a pad
 /// would dominate the worst case).

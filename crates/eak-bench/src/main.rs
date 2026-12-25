@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
 eak-bench list
-eak-bench run [--set tuning|held-out|all] [--board NAME]... [--mode given|autoplace|both]
-              [--jobs N] [--out DIR] [--baseline FILE] [--export]
+eak-bench run [--set tuning|held-out|all] [--board NAME]... [--skip NAME]...
+              [--mode given|autoplace|both] [--jobs N] [--out DIR] [--baseline FILE] [--export]
 eak-bench report RESULTS.json [--baseline FILE]
 
 `run` uses the tuning set unless told otherwise. It exits with 1 on a crash, a board that does
@@ -20,6 +20,7 @@ not build, or a new kind of inconsistency; never on a low score or a timeout.";
 struct Options {
     set: Option<Set>,
     boards: Vec<String>,
+    skip: Vec<String>,
     modes: Vec<Mode>,
     jobs: usize,
     out: PathBuf,
@@ -31,6 +32,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         set: Some(Set::Tuning),
         boards: vec![],
+        skip: vec![],
         modes: Mode::BOTH.to_vec(),
         jobs: 1,
         out: PathBuf::from("target/eak-bench"),
@@ -49,6 +51,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             ("--set", "held-out") => o.set = Some(Set::HeldOut),
             ("--set", "all") => o.set = None,
             ("--board", name) => o.boards.push(name.into()),
+            ("--skip", name) => o.skip.push(name.into()),
             ("--mode", "given") => o.modes = vec![Mode::Given],
             ("--mode", "autoplace") => o.modes = vec![Mode::Autoplace],
             ("--mode", "both") => o.modes = Mode::BOTH.to_vec(),
@@ -173,7 +176,7 @@ fn supervise(o: &Options, board: &Board, mode: Mode) -> CaseResult {
 
 fn run(o: &Options) -> Result<bool, String> {
     let mut cases: Vec<(Board, Mode)> = vec![];
-    for name in &o.boards {
+    for name in o.boards.iter().chain(&o.skip) {
         boards::get(name).ok_or_else(|| format!("no board {name} (see `eak-bench list`)"))?;
     }
     for mode in &o.modes {
@@ -183,7 +186,7 @@ fn run(o: &Options) -> Result<bool, String> {
             } else {
                 o.boards.iter().any(|n| n == board.name)
             };
-            if chosen {
+            if chosen && !o.skip.iter().any(|n| n == board.name) {
                 cases.push((board, *mode));
             }
         }

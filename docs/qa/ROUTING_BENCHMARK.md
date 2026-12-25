@@ -40,7 +40,7 @@ only the times vary.
 An inconsistency is a disagreement between parts of EAK that should agree:
 
 - `CLAIM`: the router reports fewer open connections than the copper has.
-- `DRC-002`, `-003`, `-005`, `-018`, `-019`, `-021`, `-022`: routing added errors of a rule the
+- `DRC-002`, `-003`, `-005`, `-018`, `-019`, `-021`, `-022`, `-033`: routing added errors of a rule the
   router checks exactly before it accepts a segment.
 - `DRC-004`: the DRC and the connectivity analysis count different open nets.
 - `REPEAT`: the DRC gives other findings after the board is saved and reloaded.
