@@ -2,6 +2,7 @@
 // revision the UI did not make itself (a terminal agent's harness call; src-tauri/src/sync.rs).
 // Pure decisions live here so they are testable; the Workspace applies them.
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Check, CheckResult } from "./types";
 
 /** Must match `REVISION_EVENT` in src-tauri/src/sync.rs. */
 export const REVISION_EVENT = "eak://revision-changed";
@@ -65,6 +66,23 @@ export function reconcileSelection(
 ): string | null {
   if (!selected) return null;
   return selected in project.schematic.symbols || selected in project.pcb.footprints ? selected : null;
+}
+
+/**
+ * The session's check results with the reports saved for the revision on screen, so a check run by
+ * `eak` or an agent shows here too. A result already shown for the same revision and input is kept
+ * (same object), and a saved report never replaces one of a newer revision.
+ */
+export function withSavedChecks(shown: Partial<Record<Check, CheckResult>>, saved: CheckResult[]): Partial<Record<Check, CheckResult>> {
+  let out = shown;
+  for (const r of saved) {
+    const check = r.report.check.toLowerCase();
+    if (check !== "erc" && check !== "drc" && check !== "dfm") continue;
+    const old = out[check]?.report;
+    if (old && (old.revision > r.report.revision || (old.revision === r.report.revision && old.input_sha256 === r.report.input_sha256))) continue;
+    out = { ...out, [check]: r };
+  }
+  return out;
 }
 
 export function onRevisionChange(f: (ev: RevisionChange) => void): Promise<UnlistenFn> {
