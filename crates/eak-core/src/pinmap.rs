@@ -230,7 +230,10 @@ mod tests {
             plated,
             ..pad(n)
         };
-        let s = sym(vec![pin("1", PinType::Passive), pin("S1", PinType::Passive)]);
+        let s = sym(vec![
+            pin("1", PinType::Passive),
+            pin("S1", PinType::Passive),
+        ]);
         let f = fp(vec![
             pad("1"),
             tht("S1", true),

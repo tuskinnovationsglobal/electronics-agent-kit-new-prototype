@@ -107,11 +107,7 @@ fn through_hole_footprint_round_trips_with_rotation_and_drills_normalised() {
     assert_eq!(a.def.pads.len(), 3);
     let p2 = &a.def.pads[1];
     assert_eq!((p2.kind, p2.shape), (PadKind::Tht, PadShape::Oval));
-    assert_eq!(
-        p2.drill,
-        Some(1_000_000),
-        "a slot's drill is its width"
-    );
+    assert_eq!(p2.drill, Some(1_000_000), "a slot's drill is its width");
     assert_eq!(
         p2.slot,
         Some(Slot {

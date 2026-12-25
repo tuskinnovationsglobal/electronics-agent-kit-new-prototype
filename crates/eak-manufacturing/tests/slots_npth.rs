@@ -1,7 +1,9 @@
 //! Drill output of a board with a round plated hole, a round non-plated hole, a plated slot and a
 //! non-plated slot (ADR-0079).
 
-use eak_core::{CopperLayer, FootprintInstance, Nm, Point, Project, Rotation, Side, Slot, SlotAxis};
+use eak_core::{
+    CopperLayer, FootprintInstance, Nm, Point, Project, Rotation, Side, Slot, SlotAxis,
+};
 use eak_manufacturing::{compile, drill, file_stem, gerber, netlist_export};
 
 fn place(p: &mut Project, id: &str, at: Point, plated: bool, drill: Nm, length: Option<Nm>) {
