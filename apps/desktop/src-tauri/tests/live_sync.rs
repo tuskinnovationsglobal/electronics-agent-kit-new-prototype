@@ -44,7 +44,7 @@ fn requirements_and_checks_from_the_cli_are_what_the_app_reads() {
         "expected_revision": 0,
         "path": "supply.input_voltage",
         "status": "NEEDS_CONFIRMATION",
-        "value": {"kind": "number", "value": 5.0, "unit": "V"},
+        "value": {"kind": "range", "min": 4.5, "nom": 5.0, "max": 5.5, "unit": "V"},
         "source": {"kind": "client", "reference": "chat"},
         "owner": "Client",
         "risk_if_wrong": "the regulator is re-selected",
