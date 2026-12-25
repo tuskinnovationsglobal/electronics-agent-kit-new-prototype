@@ -1,0 +1,89 @@
+name: benchmark
+# Routing and placement benchmark (docs/qa/ROUTING_BENCHMARK.md). Low scores and timeouts never
+# fail it; a crash, a board that no longer builds, or a new kind of disagreement between router,
+# connectivity and DRC does.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/eak-bench/**"
+      - "crates/eak-engineering/src/**"
+      - "crates/eak-validation/src/**"
+      - "crates/eak-core/src/geom.rs"
+      - "crates/eak-core/src/ir.rs"
+      - "crates/eak-core/src/pcb_objects.rs"
+      - "crates/eak-runtime/src/command.rs"
+      - "crates/eak-library/src/kicad_project.rs"
+      - ".github/workflows/benchmark.yml"
+permissions:
+  contents: read
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build -p eak-bench --release --locked
+      - name: Run the boards (one process and one time budget per case)
+        run: >
+          target/release/eak-bench run --set all --jobs 2 --export
+          --baseline crates/eak-bench/baseline.json --out bench-out
+      - name: Table in the job summary
+        if: always()
+        run: cat bench-out/results.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-results
+          path: |
+            bench-out/results.json
+            bench-out/results.md
+            bench-out/cases
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-boards
+          path: bench-out/export
+          if-no-files-found: warn
+
+  # Independent referee, informational only: KiCad's own DRC on EAK's .kicad_pcb export. EAK's
+  # exporter still loses data (listed in the docs page), so a violation here is a lead to look
+  # into, not a verdict on the router.
+  kicad-cross-check:
+    needs: benchmark
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: benchmark-boards
+          path: boards
+      - name: Install KiCad
+        run: |
+          sudo add-apt-repository --yes ppa:kicad/kicad-9.0-releases
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends kicad
+          kicad-cli version
+      - name: KiCad DRC on every exported board
+        run: bash scripts/bench-kicad-drc.sh boards kicad-drc
+      - name: Table in the job summary
+        if: always()
+        run: cat kicad-drc/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-kicad-drc
+          path: kicad-drc
+          if-no-files-found: warn

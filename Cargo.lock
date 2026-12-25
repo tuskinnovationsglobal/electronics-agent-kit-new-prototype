@@ -946,6 +946,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "eak-bench"
+version = "0.2.0"
+dependencies = [
+ "eak-core",
+ "eak-engineering",
+ "eak-library",
+ "eak-manufacturing",
+ "eak-runtime",
+ "eak-validation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "eak-core"
 version = "0.2.0"
 dependencies = [
