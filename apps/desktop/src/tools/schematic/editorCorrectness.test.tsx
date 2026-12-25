@@ -2,7 +2,7 @@
 // for a defect from the Phase 1 inventory: no-connect markers drawn on every sheet (F7), a
 // second marker on every click and no way to remove one (F7, ADR-0038), and a Place-tool click
 // on an existing symbol placing a new part on top of it.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";

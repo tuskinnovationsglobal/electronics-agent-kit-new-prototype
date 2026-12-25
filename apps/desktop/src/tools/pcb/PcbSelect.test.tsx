@@ -143,7 +143,7 @@ describe("PCB footprints move independently", () => {
   });
 
   it("draws a grid and rulers; spacing feeds the snap", () => {
-    const { container, svg, court } = setup();
+    const { container, court } = setup();
     expect(container.querySelector("g.grid-pcb")).toBeTruthy();
     expect(container.querySelector("g.rulers")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "1" } });
@@ -154,7 +154,7 @@ describe("PCB footprints move independently", () => {
   });
 
   it("toolbar unit and grid size move the PCB snap (slice A2): 1 mm becomes 50 mil, then 10 mil (a 1.4 mm drag snaps to 1.27 mm, then to 1.524 mm)", () => {
-    const { svg, court } = setup();
+    const { court } = setup();
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "mil" } });
     expect((screen.getByLabelText("Grid spacing") as HTMLSelectElement).value).toBe("1.27");

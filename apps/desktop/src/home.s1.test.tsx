@@ -147,7 +147,6 @@ describe("Continue and Needs attention", () => {
   });
 
   it("says when the facts cannot be read instead of showing numbers", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     mockIPC((cmd) => {
       if (cmd === "recent_projects") return [{ path: "/gone", project_id: "prj_1", name: "Moved board", revision: 3, last_opened_ms: 1 }];
       if (cmd === "home_project_facts") throw new Error("the project folder cannot be read");
@@ -164,7 +163,6 @@ describe("Continue and Needs attention", () => {
 
 describe("starting a design from Home", () => {
   it("records the typed description as the brief of a new project in the default folder (no AI)", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Describe the board"), { target: { value: "5 V input from a 2-pin header. 3.3 V rail, at most 300 mA." } });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
@@ -184,7 +182,6 @@ describe("starting a design from Home", () => {
   });
 
   it("refuses an empty description without creating anything", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Describe the board first");
@@ -192,7 +189,6 @@ describe("starting a design from Home", () => {
   });
 
   it("builds the sample board in a free folder through the engine and opens its PCB", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     render(<App />);
     // The default folder is shown once it is known (New Project form), then the sample uses it.
     fireEvent.click(await screen.findByRole("button", { name: "New Project" }));
@@ -204,7 +200,6 @@ describe("starting a design from Home", () => {
   });
 
   it("asks for a folder for the sample when there is no default, and remembers it", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     defaultDir = null;
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Open sample board" }));
@@ -214,7 +209,6 @@ describe("starting a design from Home", () => {
   });
 
   it("offers KiCad library import and shows board import as not available", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Import…" }));
     const board = screen.getByRole("menuitem", { name: /KiCad board or project/ });

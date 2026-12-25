@@ -1,7 +1,7 @@
 // Slice B4 place tools in the schematic editor: each tool's click sends its typed command (bus
 // with Enter, 45° wire legs as one Batch, power port from the list, off-page connector, text),
 // the Delete tool removes sheet drawings, and buses, entries, graphics and label scopes are drawn.
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
