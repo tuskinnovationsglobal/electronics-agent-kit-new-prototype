@@ -436,7 +436,10 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
         only_unplaced: false,
         bottom_passives: false,
     });
-    run(C::AutoRoute { nets: None });
+    run(C::AutoRoute {
+        nets: None,
+        options: Default::default(),
+    });
     let snap = current_project(&s).unwrap();
     assert_eq!(snap.geometry.footprints.len(), 2);
 
@@ -737,7 +740,10 @@ fn connectivity_reports_the_ratsnest_for_the_current_revision() {
         !before.connectivity.ratsnest.is_empty(),
         "placed but unrouted: the connection is an airwire"
     );
-    run(C::AutoRoute { nets: None });
+    run(C::AutoRoute {
+        nets: None,
+        options: Default::default(),
+    });
     let after = connectivity(&s).unwrap();
     assert_eq!(
         after.revision,

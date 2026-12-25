@@ -1,10 +1,18 @@
 //! Native multilayer grid router (EAK-owned; no Freerouting dependency).
 //!
-//! Algorithm: every copper layer of the stack-up is rasterised into an ownership grid where a
-//! cell records which net's copper (inflated by clearance + half track width + a discretisation
-//! margin) covers it. A* with 8-way moves on the signal layers and layer changes (vias) then
-//! connects each net's pads along a minimum spanning tree. Every produced segment and via is
-//! re-checked with exact geometry before it is accepted; failures are reported, never hidden.
+//! Order of work in one run (ADR-0080):
+//!
+//! 1. every differential pair declared with a known gap is routed coupled (`diffpair`: one
+//!    centreline, members offset at the gap, spread vias);
+//! 2. every other net is routed by negotiated congestion (`negotiate`): nets may cross at a price
+//!    that rises from pass to pass, so routes give way to each other instead of the first one
+//!    winning; what still conflicts is ripped up and routed around, and each net is finally
+//!    routed again alone to take out detours;
+//! 3. a connection that is still open may push pre-existing tracks of lower-priority nets aside
+//!    (`shove`);
+//! 4. the board with the new copper is analysed (`copper::analyse`), and that analysis, not the
+//!    search, decides which connections are reported as open. A pour the new routes cut apart is
+//!    joined again where possible.
 //!
 //! Obstacles come from the one board geometry (`board::BoardGeometry`, ADR-0052): pads, tracks and
 //! vias on every layer, the flattened outline and the cut-outs (board edge clearance), keep-out
@@ -12,37 +20,24 @@
 //!
 //! Layers and vias:
 //!
-//! * routing runs on every *signal* layer of the stack-up; plane layers carry pours (reached by
-//!   `stitch`) and are never routed on, but their copper is still an obstacle for vias;
-//! * a layer change places one through via (top to bottom) of the net's class size, drill and
-//!   annular ring raised to the board minimums (`routing_intel::net_spec`); a via must clear
-//!   every layer it spans. Blind and buried spans are not used: EAK-IR has no allowed-span rule yet;
-//! * vias exist only where the path changes layer.
+//! * routing runs on every *signal* layer of the stack-up (or the layers the caller allows), with
+//!   preferred directions as a small extra cost; plane layers are never routed on, but pads of a
+//!   plane's net are joined to its pour with a via;
+//! * a layer change is a through via of the net's class size, drill and annular ring raised to
+//!   the board minimums (`routing_intel::net_spec`), or a blind or buried via of a span
+//!   `Constraints::via_spans` allows; a via must clear every layer it spans.
 //!
-//! Routing intelligence on top of that (`routing_intel`, DESK-derived mental models):
+//! Track width comes from the net class and declared current (IPC-2221, external on the outer
+//! layers, internal on inner layers); a connection whose width does not fit fails and says why,
+//! it is never necked below its current-sized width. A pair found by name only is routed as two
+//! nets, and the report says spacing and length are not controlled.
 //!
-//! * connections are routed most-constrained first (`priority`), differential-pair partners
-//!   back to back. A declared pair (`Constraints::diff_pairs`, ADR-0055/0056) with a known gap
-//!   is routed coupled (`diffpair`: one centreline, members offset at the gap, spread vias);
-//!   a name-detected pair only prefers to stay near the first net, and the report says spacing
-//!   and length are not controlled;
-//! * step costs include a congestion penalty measured on the ownership grid;
-//! * routing is pass-based: a pass that leaves connections unrouted promotes them and routes
-//!   everything again; the best pass wins; passes stop on stagnation (no change in unrouted
-//!   count, wire length or vias) or `max_passes`;
-//! * inside a pass, a connection that finds no path may rip up the minimal set of
-//!   *lower-priority copper this run placed* that blocks it, route itself, then re-route the
-//!   victims; if that fails the victims are restored. Pre-existing copper is never touched;
-//! * track width comes from the net class and declared current (IPC-2221, external on the outer
-//!   layers, internal on inner layers); a connection whose width does not fit fails and says
-//!   why, it is never necked below its current-sized width.
-//!
-//! The exact check applies the DRC's own rules: `clearance::required` (DRC-002, with the
-//! declared insulation spacing), the clearance matrix, board edge (DRC-005), copper-to-hole
-//! (DRC-018), hole-to-hole (DRC-019), keep-outs (DRC-021) and constraint-region track widths
-//! (DRC-022). The router is still a heuristic: whether
-//! the resulting board is electrically or manufacturing correct is decided afterwards by
-//! `eak-validation` (DRC, connectivity), never here.
+//! Every segment and via is checked with exact geometry before it is returned (`violation`),
+//! by the DRC's own rules: `clearance::required` (DRC-002, with the declared insulation spacing),
+//! the clearance matrix, board edge (DRC-005), copper-to-hole (DRC-018), hole-to-hole (DRC-019),
+//! keep-outs (DRC-021) and constraint-region track widths (DRC-022). The router is still a
+//! heuristic: whether the resulting board is electrically or manufacturing correct is decided
+//! afterwards by `eak-validation` (DRC, connectivity), never here.
 
 use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
@@ -53,14 +48,16 @@ use crate::routing_intel::{
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
 use eak_core::{
     Constraints, CopperLayer, LayerKind, Nm, ObjectClass, Point, Project, Rect, RegionObject,
+    Track, Via,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 mod diffpair;
+mod negotiate;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedTrack {
     pub layer: CopperLayer,
     pub a: Point,
@@ -71,7 +68,7 @@ pub struct RoutedTrack {
 
 /// A via the router or the stitcher places: a through via (top to bottom), or a blind or buried
 /// via of an allowed `Constraints::via_spans` span where a through via does not fit.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedVia {
     pub position: Point,
     pub drill: Nm,
@@ -110,6 +107,90 @@ pub struct PassSummary {
     pub ripups: usize,
     pub vias: usize,
     pub wire_length_mm: f64,
+    /// Nets whose routes still ran into another net's after the pass.
+    #[serde(default)]
+    pub conflicts: usize,
+}
+
+/// Why a connection stayed open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailReason {
+    /// Fixed copper, drills, keep-outs or the board edge close every path.
+    NoPath,
+    /// Other routes of this run close the path (`RouteFailure::blocked_by`).
+    BlockedByRoutes,
+    /// No track of the net's width can leave the pad.
+    PadNotEscapable,
+    /// The pad is on no layer the run may route on.
+    LayerNotAllowed,
+    /// The search limit was reached first.
+    BudgetExhausted,
+    /// The net's pour joined the pads until other routes cut it apart.
+    PourSplit,
+}
+
+/// One open connection after routing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteFailure {
+    pub from: Point,
+    pub to: Point,
+    pub reason: FailReason,
+    /// Nets whose new routes are in the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<String>,
+    /// Where the path is first blocked, when known.
+    #[serde(default)]
+    pub at: Option<Point>,
+    #[serde(default)]
+    pub layer: Option<CopperLayer>,
+    pub detail: String,
+}
+
+/// What the run did for one net.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetOutcome {
+    pub net: String,
+    /// Every connection that was open is now joined by copper.
+    pub routed: bool,
+    /// Connections that were open before the run.
+    pub connections: usize,
+    /// Track length and vias placed for the net.
+    pub length_mm: f64,
+    pub vias: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<RouteFailure>,
+}
+
+/// Preferred track direction of a layer: leaving it costs a little more, it is never forbidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Horizontal,
+    Vertical,
+    Any,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerDirection {
+    pub layer: CopperLayer,
+    pub direction: Direction,
+}
+
+/// The routing result as `AutoRoute` returns it (ADR-0080): totals and one outcome per net.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteReport {
+    pub routed_connections: usize,
+    pub failed_connections: usize,
+    pub outcomes: Vec<NetOutcome>,
+    pub length_mm: f64,
+    pub vias: usize,
+    pub passes: usize,
+    pub ripups: usize,
+    pub stagnated: bool,
+    pub effort_exhausted: bool,
+    pub grid_pitch: Nm,
+    pub routing_layers: Vec<CopperLayer>,
 }
 
 /// Routed state of one differential pair: a declared one (`Constraints::diff_pairs`, routed
@@ -184,14 +265,35 @@ pub struct RouteResult {
     /// polylines are among `tracks`.
     #[serde(default)]
     pub replaced_tracks: Vec<String>,
+    /// One entry per attempted net, by name: joined or not, and why not.
+    #[serde(default)]
+    pub outcomes: Vec<NetOutcome>,
+    /// The search effort limit ended the negotiation early.
+    #[serde(default)]
+    pub effort_exhausted: bool,
+}
+
+impl RouteResult {
+    pub fn report(&self) -> RouteReport {
+        let length: f64 = self.tracks.iter().map(|t| t.a.dist(t.b)).sum();
+        RouteReport {
+            routed_connections: self.routed_connections,
+            failed_connections: self.failed_connections.len(),
+            outcomes: self.outcomes.clone(),
+            length_mm: (length / 1e3).round() / 1e3,
+            vias: self.vias.len(),
+            passes: self.passes.len(),
+            ripups: self.ripups,
+            stagnated: self.stagnated,
+            effort_exhausted: self.effort_exhausted,
+            grid_pitch: self.grid_pitch,
+            routing_layers: self.routing_layers.clone(),
+        }
+    }
 }
 
 const FREE: u32 = 0;
 const MULTI: u32 = u32::MAX;
-/// Extra step cost for leaving a differential-pair partner's neighbourhood.
-const AFFINITY_PENALTY: u64 = 4;
-/// Failure of the grid search; replaced by `explain_no_path` in the result.
-const NO_PATH: &str = "NO_LEGAL_PATH";
 
 #[derive(Clone)]
 struct Grid {
@@ -230,21 +332,6 @@ impl Grid {
             .round()
             .clamp(0.0, (self.rows - 1) as f64) as usize;
         (c, r)
-    }
-    /// Same geometry, nothing owned.
-    fn blank(&self) -> Grid {
-        let n = self.cols * self.rows;
-        Grid {
-            origin: self.origin,
-            pitch: self.pitch,
-            cols: self.cols,
-            rows: self.rows,
-            owner: vec![vec![FREE; n]; self.owner.len()],
-            no_via: vec![false; n],
-            no_via_on: vec![vec![false; n]; self.owner.len()],
-            spans: self.spans.clone(),
-            via_cell_radius: self.via_cell_radius,
-        }
     }
     /// Cells whose centre lies in `shape` grown by at least `0.5 * sqrt(2) * pitch` so thin
     /// diagonal tracks/keep-outs cannot slip between cell centres.
@@ -315,33 +402,44 @@ impl Grid {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct RouterOptions {
+    /// Pitch of the coarse grid of the pair router, push-and-shove and the congestion report.
     pub pitch: Nm,
+    /// Pitch of the routing grid (`None`: 0.05 to 0.25 mm, chosen by board size and layers).
+    pub grid: Option<Nm>,
     /// Only route these nets (None = all nets with unrouted connections).
     pub nets: Option<Vec<String>>,
+    /// Only route on these layers (None = every signal layer). Plane layers are never routed on.
+    pub layers: Option<Vec<CopperLayer>>,
+    /// Preferred directions; layers not named alternate horizontal and vertical from the top.
+    pub directions: Vec<LayerDirection>,
+    /// Price of a via, in tenths of a 0.25 mm step (40 = as much as 1 mm of track).
     pub via_cost: u64,
+    /// Step limit of one search on the coarse grid.
     pub max_expansions: usize,
-    /// Upper bound on routing passes (a pass routes every connection once).
+    /// Upper bound on routing passes.
     pub max_passes: usize,
     /// Consecutive unchanged passes that count as stagnation (at least 2).
     pub patience: usize,
-    /// Upper bound on routes ripped up per pass.
-    pub max_ripups: usize,
-    /// Most routes a single rip-up may remove; a connection needing more stays unrouted.
-    pub max_victims: usize,
+    /// Work limit in millions of grid steps. Counted, not timed, so results do not depend on
+    /// the speed of the machine.
+    pub effort: u64,
 }
 
 impl Default for RouterOptions {
     fn default() -> Self {
         RouterOptions {
             pitch: 250_000,
+            grid: None,
             nets: None,
+            layers: None,
+            directions: vec![],
             via_cost: 40,
             max_expansions: 2_000_000,
-            max_passes: 3,
-            patience: 2,
-            max_ripups: 24,
-            max_victims: 4,
+            max_passes: 30,
+            patience: 4,
+            effort: 400,
         }
     }
 }
@@ -354,9 +452,10 @@ struct Conn {
     b: Point,
 }
 
-/// A route this run has placed for one connection.
+/// Copper this run has placed: a member of a pair connection, one leg of a net or a moved track.
 #[derive(Clone)]
 struct Placed {
+    /// The pair connection it belongs to, `usize::MAX` for anything else.
     conn: usize,
     net: String,
     id: u32,
@@ -369,21 +468,10 @@ struct Placed {
     /// Blind/buried vias (where a through via did not fit) and their span.
     blind: Vec<(Point, SpanRule)>,
     shapes: Vec<(usize, Shape)>,
-    /// Placed by the coupled pair router; never ripped up alone (its partner would lose it).
+    /// Placed by the coupled pair router.
     pair: bool,
-    /// The pre-existing track this copper replaces (moved aside by a shove; `conn` is
-    /// `usize::MAX`). Never a rip-up victim.
+    /// The pre-existing track this copper replaces (moved aside by a shove).
     moved: Option<String>,
-}
-
-struct PassOutcome {
-    placed: Vec<Placed>,
-    failed: BTreeMap<usize, String>,
-    ripups: usize,
-    wire_nm: i64,
-    vias: usize,
-    /// Why a declared pair connection was not routed coupled, or how it was.
-    pair_notes: BTreeMap<usize, String>,
 }
 
 /// A region polygon some objects may not touch.
@@ -405,13 +493,16 @@ struct Env<'a> {
     routable: &'a [usize],
     /// Clearance-matrix class of each `geo.copper` item.
     classes: &'a [ObjectClass],
+    /// Bounding box of each `geo.copper` item.
+    boxes: &'a [Rect],
+    /// Spacing between any two nets.
+    rules: &'a negotiate::Rules,
+    /// No spacing rule asks for more than this.
+    max_clear: f64,
     net_ids: &'a BTreeMap<String, u32>,
     specs: &'a BTreeMap<String, NetSpec>,
-    pairs: &'a [(String, String)],
     /// Declared pairs by positive net: routable coupled, or why not.
     coupled: &'a BTreeMap<String, Result<diffpair::Coupled, String>>,
-    /// For each connection, the partner connection it is routed coupled with (declared pairs).
-    mates: &'a [Option<usize>],
     /// Routing priority of every net (`priority::net_priority`); a shove moves only
     /// pre-existing tracks of lower-priority nets.
     priority: &'a BTreeMap<String, u32>,
@@ -424,32 +515,37 @@ struct Env<'a> {
     via_keepouts: &'a [KeepOut],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
-    /// Per-plane own half width + margin of the nets whose pairwise retry grid (`own_grid`) is
-    /// tighter than `inflate` somewhere.
-    own_inflate: &'a BTreeMap<String, Vec<f64>>,
-    /// Discretisation margin added to every inflation.
-    margin: f64,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
     hole_min: f64,
     /// Grid inflation of a drill so another via drill keeps `hole_min`.
     via_hole_inflate: f64,
 }
 
+impl Env<'_> {
+    /// Track width of `net` on every plane.
+    fn widths(&self, net: &str) -> Vec<Nm> {
+        let spec = &self.specs[net];
+        self.layers
+            .iter()
+            .map(|l| {
+                if l.is_outer() {
+                    spec.track_width
+                } else {
+                    spec.inner_track_width
+                }
+            })
+            .collect()
+    }
+}
+
 /// Per-cell extra step costs for one attempt.
 struct Costs<'a> {
     congestion: &'a [Vec<u8>],
-    affinity: Option<&'a [Vec<bool>]>,
 }
 
 impl Costs<'_> {
     fn extra(&self, layer: usize, i: usize) -> u64 {
-        let mut e = u64::from(self.congestion[layer][i]);
-        if let Some(a) = self.affinity {
-            if !a[layer][i] {
-                e += AFFINITY_PENALTY;
-            }
-        }
-        e
+        u64::from(self.congestion[layer][i])
     }
 }
 
@@ -457,7 +553,161 @@ fn ring_segments(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     (0..ring.len()).map(move |i| (ring[i], ring[(i + 1) % ring.len()]))
 }
 
+/// Times a pour that the finished routes cut apart is joined again.
+const POUR_REPAIRS: usize = 2;
+
+/// Route the open connections of `p`: declared pairs coupled (`diffpair`), every other net by
+/// negotiated congestion (`negotiate`), then push-and-shove against pre-existing tracks for what
+/// is left. The board with the result on it is then analysed, so `failed_connections` and
+/// `outcomes` say what the copper connects, not what the router believes.
 pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
+    let mut run = route_once(p, opts, true);
+    if run.nets.is_empty() {
+        return run.result;
+    }
+    let mut after = with_routes(p, &run.result);
+    let mut open = open_connections(&after, &run);
+    for _ in 0..POUR_REPAIRS {
+        let split: BTreeSet<String> = open
+            .iter()
+            .filter(|(_, f)| f.reason == FailReason::PourSplit)
+            .map(|(net, _)| net.clone())
+            .collect();
+        if split.is_empty() {
+            break;
+        }
+        let again = RouterOptions {
+            nets: Some(split.into_iter().collect()),
+            ..opts.clone()
+        };
+        let more = route_once(&after, &again, false).result;
+        if more.tracks.is_empty() && more.vias.is_empty() {
+            break;
+        }
+        run.result.tracks.extend(more.tracks);
+        run.result.vias.extend(more.vias);
+        after = with_routes(p, &run.result);
+        open = open_connections(&after, &run);
+    }
+
+    let mut res = run.result;
+    let total: usize = run.nets.values().sum();
+    res.routed_connections = total.saturating_sub(open.len());
+    res.outcomes = run
+        .nets
+        .iter()
+        .map(|(net, &connections)| {
+            let failures: Vec<RouteFailure> = open
+                .iter()
+                .filter(|(n, _)| n == net)
+                .map(|(_, f)| f.clone())
+                .collect();
+            let length: f64 = res
+                .tracks
+                .iter()
+                .filter(|t| &t.net == net)
+                .map(|t| t.a.dist(t.b))
+                .sum();
+            NetOutcome {
+                net: net.clone(),
+                routed: failures.is_empty(),
+                connections,
+                length_mm: (length / 1e3).round() / 1e3,
+                vias: res.vias.iter().filter(|v| &v.net == net).count(),
+                failures,
+            }
+        })
+        .collect();
+    res.failed_connections = open
+        .into_iter()
+        .map(|(net, f)| (net, f.from, f.to, f.detail))
+        .collect();
+    res
+}
+
+/// `p` with a route result on it, for analysis only.
+fn with_routes(p: &Project, res: &RouteResult) -> Project {
+    let mut out = p.clone();
+    for id in &res.replaced_tracks {
+        out.pcb.tracks.remove(id);
+    }
+    for (k, t) in res.tracks.iter().enumerate() {
+        let id = format!("routed_{k}");
+        let track = Track {
+            id: id.clone(),
+            layer: t.layer,
+            width: t.width,
+            a: t.a,
+            b: t.b,
+            net: t.net.clone(),
+            arc_deg: None,
+        };
+        out.pcb.tracks.insert(id, track);
+    }
+    for (k, v) in res.vias.iter().enumerate() {
+        let id = format!("routed_{k}");
+        let via = Via {
+            id: id.clone(),
+            position: v.position,
+            drill: v.drill,
+            diameter: v.diameter,
+            net: v.net.clone(),
+            from: v.from,
+            to: v.to,
+        };
+        out.pcb.vias.insert(id, via);
+    }
+    out
+}
+
+/// The connections of the run's nets that the copper of `after` leaves open, each with the
+/// router's reason for the open connection nearest to it.
+fn open_connections(after: &Project, run: &Run) -> Vec<(String, RouteFailure)> {
+    let apart = |f: &RouteFailure, a: Point, b: Point| {
+        (f.from.dist(a) + f.to.dist(b)).min(f.from.dist(b) + f.to.dist(a))
+    };
+    crate::copper::analyse(after)
+        .ratsnest
+        .into_iter()
+        .filter(|(net, _, _)| run.nets.contains_key(net))
+        .map(|(net, a, b)| {
+            let known = run
+                .open
+                .iter()
+                .filter(|o| o.net == net)
+                .min_by(|x, y| apart(&x.failure, a, b).total_cmp(&apart(&y.failure, a, b)));
+            let failure = match known {
+                Some(o) => RouteFailure {
+                    from: a,
+                    to: b,
+                    ..o.failure.clone()
+                },
+                None => RouteFailure {
+                    from: a,
+                    to: b,
+                    reason: FailReason::PourSplit,
+                    blocked_by: vec![],
+                    at: Some(a),
+                    layer: None,
+                    detail: format!(
+                        "POUR_SPLIT: the pour of {net} no longer joins these pads once the other routes are in place"
+                    ),
+                },
+            };
+            (net, failure)
+        })
+        .collect()
+}
+
+/// One routing run before its result is analysed.
+struct Run {
+    result: RouteResult,
+    /// Nets attempted, with their open connections before the run.
+    nets: BTreeMap<String, usize>,
+    open: Vec<negotiate::Open>,
+}
+
+fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -475,7 +725,11 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
             Point::default(),
             "board outline missing".into(),
         ));
-        return result;
+        return Run {
+            result,
+            nets: BTreeMap::new(),
+            open: vec![],
+        };
     };
     let c = &p.constraints;
     let stack = &p.pcb.board.stackup;
@@ -483,6 +737,10 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     let nl = layers.len();
     let routable: Vec<usize> = (0..nl)
         .filter(|&l| stack.kind_of(layers[l]) != Some(LayerKind::Plane))
+        .filter(|&l| {
+            let allowed = opts.layers.as_ref();
+            allowed.is_none_or(|a| a.contains(&layers[l]))
+        })
         .collect();
     result.routing_layers = routable.iter().map(|&l| layers[l]).collect();
     let pitch = opts.pitch;
@@ -572,63 +830,16 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .chain(c.clearance_matrix.iter().map(|m| m.clearance))
         .max()
         .unwrap_or(200_000) as f64;
-    // Spacing each net needs from any other net, per layer: the DRC-002 rule (classes, net
-    // pairs, declared voltages) and the declared insulation (`clearance::required`).
-    let nets: Vec<&String> = net_ids.keys().collect();
-    let clear_of: BTreeMap<String, Vec<f64>> = nets
-        .iter()
-        .map(|&n| {
-            let per_layer = layers
-                .iter()
-                .map(|&layer| {
-                    nets.iter()
-                        .filter(|&&m| m != n)
-                        .map(|m| clearance::required(c, n, m, layer))
-                        .fold(floor, f64::max)
-                })
-                .collect();
-            (n.clone(), per_layer)
-        })
-        .collect();
-    let max_clear = clear_of.values().flatten().copied().fold(floor, f64::max);
+    // The largest spacing any two nets need (DRC-002 with voltages and insulation, matrix).
+    let rules = negotiate::Rules::new(p, net_ids.keys());
+    let max_clear = rules.largest().max(floor);
     let margin = pitch as f64 * 0.5;
-    // shortcut: one shared grid inflated for the most demanding net (largest spacing anywhere,
-    // widest track on the layer); a connection that finds no path on it retries once on a grid
-    // inflated for its own net (`own_grid`, rebuilt per retry). Per-net grids kept up to date
-    // through the pass would save the rebuild on boards with many such retries.
+    // This coarse grid serves the pair router, push-and-shove and the congestion report: one
+    // inflation for the most demanding net. `negotiate` builds its own exact grids.
     let inflate: Vec<f64> = width_on
         .iter()
         .map(|w| max_clear + w / 2.0 + margin)
         .collect();
-    // Nets whose retry grid can be tighter than the shared one on some layer: each obstacle is
-    // then kept at the pairwise rule with its own net (`pair_clearance`), so a fine-pitch net is
-    // not held off GND by another net's wider class. Stored: own half width + margin per layer.
-    let own_inflate: BTreeMap<String, Vec<f64>> = specs
-        .iter()
-        .filter_map(|(net, s)| {
-            let reach: Vec<f64> = layers
-                .iter()
-                .map(|layer| {
-                    let w = if layer.is_outer() {
-                        s.track_width
-                    } else {
-                        s.inner_track_width
-                    };
-                    w as f64 / 2.0 + margin
-                })
-                .collect();
-            let smaller = layers.iter().enumerate().any(|(l, &layer)| {
-                let tightest = nets
-                    .iter()
-                    .filter(|&&m| m != net)
-                    .map(|m| pair_clearance(c, net, m, layer))
-                    .fold(pair_clearance(c, net, "", layer), f64::min);
-                tightest + reach[l] < inflate[l] - 1.0
-            });
-            smaller.then(|| (net.clone(), reach))
-        })
-        .collect();
-
     // Board edge keep-out: outline and cut-outs.
     let mut edges: Vec<(Point, Point)> = ring_segments(outline).collect();
     for cut in &geo.cutouts {
@@ -712,6 +923,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         }
     }
     let classes: Vec<ObjectClass> = copper.iter().map(|it| class_of(it, &geo.holes)).collect();
+    let boxes: Vec<Rect> = copper.iter().map(|it| it.shape.bbox()).collect();
 
     // Unrouted connections per net, most constrained first, pair partners back to back.
     let mut todo: Vec<(String, Point, Point)> = airwires;
@@ -748,7 +960,11 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         &pairs,
     );
     if conns.is_empty() {
-        return result;
+        return Run {
+            result,
+            nets: BTreeMap::new(),
+            open: vec![],
+        };
     }
     // A routable declared pair's connections were put back to back by `group_pairs`.
     let mut mates: Vec<Option<usize>> = vec![None; conns.len()];
@@ -770,11 +986,12 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         layers: &layers,
         routable: &routable,
         classes: &classes,
+        boxes: &boxes,
+        rules: &rules,
+        max_clear,
         net_ids: &net_ids,
         specs: &specs,
-        pairs: &pairs,
         coupled: &coupled,
-        mates: &mates,
         priority: &priority,
         base: &base,
         outside: &outside,
@@ -782,60 +999,88 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
         inflate,
-        own_inflate: &own_inflate,
-        margin,
         hole_min,
         via_hole_inflate,
     };
 
-    // Pass-based routing: failed connections are promoted and everything is routed again; the
-    // best pass is kept; stagnation (no change) stops early.
-    let mut key: Vec<i64> = (0..conns.len() as i64).collect();
-    let mut best: Option<PassOutcome> = None;
-    let mut stagnation = Stagnation::new(opts.patience);
-    for pass in 1..=opts.max_passes.max(1) {
-        let out = run_pass(&env, &conns, &key);
-        result.ripups += out.ripups;
-        result.passes.push(PassSummary {
-            pass,
-            routed: out.placed.iter().filter(|pl| pl.moved.is_none()).count(),
-            unrouted: out.failed.len(),
-            ripups: out.ripups,
-            vias: out.vias,
-            wire_length_mm: (out.wire_nm as f64 / 1e3).round() / 1e3,
-        });
-        let unrouted = out.failed.len();
-        let keep_going = stagnation.record(PassRecord {
-            unrouted,
-            wire_length_nm: out.wire_nm,
-            vias: out.vias,
-        });
-        for ci in out.failed.keys() {
-            key[*ci] -= conns.len() as i64;
-        }
-        let better = match &best {
-            None => true,
-            Some(b) => (unrouted, out.vias, out.wire_nm) < (b.failed.len(), b.vias, b.wire_nm),
+    // Declared pairs first, coupled, around the fixed copper.
+    let mut placed: Vec<Placed> = vec![];
+    let mut pair_notes: BTreeMap<usize, String> = BTreeMap::new();
+    let mut cong = congestion_map(&env, &base).step_penalties();
+    for (ci, mate) in mates.iter().enumerate() {
+        let Some(cj) = mate.filter(|&cj| cj > ci) else {
+            continue;
         };
-        if better {
-            best = Some(out);
-        }
-        if unrouted == 0 {
-            break;
-        }
-        if !keep_going {
-            result.stagnated = true;
-            break;
+        // The positive member is the one whose net keys the declared pair.
+        let (ip, inn) = if coupled.contains_key(&conns[ci].net) {
+            (ci, cj)
+        } else {
+            (cj, ci)
+        };
+        let Some(Ok(rule)) = coupled.get(&conns[ip].net) else {
+            continue;
+        };
+        let costs = Costs { congestion: &cong };
+        let (pos, neg) = ((&conns[ip], ip), (&conns[inn], inn));
+        match diffpair::attempt(&env, rule, pos, neg, &placed, &costs) {
+            Ok(pr) => {
+                pair_notes.insert(ip, pr.note);
+                placed.extend(pr.placed);
+                let grid = grid_with(&env, placed.iter());
+                cong = congestion_map(&env, &grid).step_penalties();
+            }
+            Err(why) => {
+                pair_notes.insert(
+                    ip,
+                    format!("one connection routed as two single nets: {why}"),
+                );
+            }
         }
     }
-    let Some(mut best) = best else {
-        return result;
-    };
-    best.placed.sort_by_key(|pl| pl.conn);
 
-    // Report the winning pass.
+    // Everything else, negotiated.
+    let nets: BTreeSet<&String> = conns
+        .iter()
+        .enumerate()
+        .filter(|(ci, _)| !placed.iter().any(|pl| pl.conn == *ci))
+        .map(|(_, c)| &c.net)
+        .collect();
+    let nets: Vec<String> = nets.into_iter().cloned().collect();
+    let mut open: Vec<negotiate::Open> = vec![];
+    if !nets.is_empty() {
+        let out = negotiate::run(&env, &nets, &placed);
+        placed.extend(out.placed);
+        result.passes = out.passes;
+        result.ripups = out.ripups;
+        result.stagnated = out.stagnated;
+        result.effort_exhausted = out.exhausted;
+        result.grid_pitch = out.pitch;
+        // Last resort: move lower-priority tracks that were there before the run aside.
+        let grid = grid_with(&env, placed.iter());
+        cong = congestion_map(&env, &grid).step_penalties();
+        for o in out.open {
+            let conn = Conn {
+                net: o.net.clone(),
+                a: o.failure.from,
+                b: o.failure.to,
+            };
+            let costs = Costs { congestion: &cong };
+            let pushed = may_shove
+                .then(|| shove(&env, &conn, usize::MAX, &placed, &costs))
+                .flatten();
+            match pushed {
+                Some((route, moved)) => {
+                    placed.push(route);
+                    placed.extend(moved);
+                }
+                None => open.push(o),
+            }
+        }
+    }
+    let open_nets: BTreeSet<&str> = open.iter().map(|o| o.net.as_str()).collect();
+
     let mut notes: BTreeSet<String> = BTreeSet::new();
-    for pl in &best.placed {
+    for pl in &placed {
         for (l, s, e) in &pl.segs {
             result.tracks.push(RoutedTrack {
                 layer: layers[*l],
@@ -873,59 +1118,42 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
             }
         }
     }
-    for l in (0..nl).filter(|l| !routable.contains(l)) {
-        notes.insert(format!(
-            "{} is a plane layer: not routed on (it carries a pour; StitchZones connects plane nets)",
-            layers[l].name()
-        ));
+    for &l in &layers {
+        if stack.kind_of(l) == Some(LayerKind::Plane) {
+            notes.insert(format!(
+                "{} is a plane layer: not routed on (pads of its net are joined to the pour with a via)",
+                l.name()
+            ));
+        }
     }
     if nl > 2 && !result.vias.is_empty() {
         notes.insert(if spans.is_empty() {
             "vias are through vias: the board allows no blind/buried span (SetViaSpans)".into()
         } else {
-            "vias are through vias, or an allowed blind/buried span (SetViaSpans) where a through via does not fit".into()
+            "vias are through vias, or an allowed blind/buried span (SetViaSpans) where that is cheaper than going round".into()
         });
     }
-    result.routed_connections = best.placed.iter().filter(|pl| pl.moved.is_none()).count();
-    result.replaced_tracks = moved_ids(best.placed.iter()).into_iter().collect();
+    if result.effort_exhausted {
+        notes.insert(
+            "the search effort limit was reached: a larger `effort` may connect more".into(),
+        );
+    }
+    result.replaced_tracks = moved_ids(placed.iter()).into_iter().collect();
     if !result.replaced_tracks.is_empty() {
         notes.insert(format!(
             "{} lower-priority track(s) pushed aside (push-and-shove: 45-degree bumps that keep their ends)",
             result.replaced_tracks.len()
         ));
     }
-    let final_grid = grid_with(&env, best.placed.iter());
-    let flat = vec![vec![0u8; n]; nl];
-    let no_costs = Costs {
-        congestion: &flat,
-        affinity: None,
-    };
-    for (ci, why) in &best.failed {
-        let c = &conns[*ci];
-        let why = match env.net_ids.get(&c.net) {
-            Some(&id) if why == NO_PATH => {
-                let ends = (pad_layers(&env, c.a, &c.net), pad_layers(&env, c.b, &c.net));
-                explain_no_path(
-                    &env,
-                    &final_grid,
-                    c,
-                    id,
-                    (&ends.0, &ends.1),
-                    &best.placed,
-                    &no_costs,
-                )
-            }
-            _ => why.clone(),
-        };
-        result
-            .failed_connections
-            .push((c.net.clone(), c.a, c.b, why));
-    }
     result.notes = notes.into_iter().collect();
-    result.pairs = pair_reports(&env, &pairs, &best, &conns);
-    let cong = congestion_map(&env, &final_grid);
-    result.congestion = cong.hotspots(5, base.origin, pitch);
-    result
+    result.pairs = pair_reports(&env, &pairs, &placed, &open_nets, &pair_notes, &conns);
+    let final_grid = grid_with(&env, placed.iter());
+    result.congestion = congestion_map(&env, &final_grid).hotspots(5, base.origin, opts.pitch);
+    let mut nets: BTreeMap<String, usize> = BTreeMap::new();
+    for c in &conns {
+        *nets.entry(c.net.clone()).or_insert(0) += 1;
+    }
+    Run { result, nets, open }
 }
 
 /// Clearance-matrix class of a copper item (a pad that owns a drilled hole is a TH pad).
@@ -968,10 +1196,11 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> Vec<Conn> {
 fn pair_reports(
     env: &Env,
     pairs: &[(String, String)],
-    out: &PassOutcome,
+    placed: &[Placed],
+    open: &BTreeSet<&str>,
+    pair_notes: &BTreeMap<usize, String>,
     conns: &[Conn],
 ) -> Vec<PairReport> {
-    let (placed, failed) = (&out.placed, &out.failed);
     let length_nm = |net: &str| -> f64 {
         placed
             .iter()
@@ -988,9 +1217,8 @@ fn pair_reports(
             .map(|pl| pl.vias.len() + pl.blind.len())
             .sum()
     };
-    let complete = |net: &str| -> bool {
-        conns.iter().any(|c| c.net == net) && !failed.keys().any(|ci| conns[*ci].net == net)
-    };
+    let complete =
+        |net: &str| -> bool { conns.iter().any(|c| c.net == net) && !open.contains(net) };
     pairs
         .iter()
         .filter(|(a, b)| conns.iter().any(|c| &c.net == a || &c.net == b))
@@ -1006,7 +1234,7 @@ fn pair_reports(
                 vias_positive: vias(a),
                 vias_negative: vias(b),
                 fully_routed,
-                note: "routed adjacent (the second net prefers the first one's neighbourhood); spacing, coupled impedance and length matching are NOT controlled or verified".into(),
+                note: "found by name only: routed as two independent nets; spacing, coupled impedance and length matching are NOT controlled or verified (declare the pair with SetDiffPair to route it coupled)".into(),
                 declared: false,
                 coupled: false,
                 width_mm: None,
@@ -1056,7 +1284,7 @@ fn pair_reports(
                     .iter()
                     .enumerate()
                     .filter(|(_, c)| &c.net == a)
-                    .filter_map(|(ci, _)| out.pair_notes.get(&ci).cloned()),
+                    .filter_map(|(ci, _)| pair_notes.get(&ci).cloned()),
             );
             if rule.max_skew.is_none() {
                 notes.push("max_skew undeclared: length matching UNKNOWN".into());
@@ -1092,13 +1320,8 @@ fn pad_layers(env: &Env, pt: Point, net: &str) -> Vec<usize> {
 }
 
 fn mark_placed(grid: &mut Grid, pl: &Placed, env: &Env) {
-    mark_placed_at(grid, pl, env, &env.inflate);
-}
-
-/// As `mark_placed`, with the copper grown by `inflate` (per plane).
-fn mark_placed_at(grid: &mut Grid, pl: &Placed, env: &Env, inflate: &[f64]) {
     for (l, s) in &pl.shapes {
-        grid.mark(*l, s, inflate[*l], pl.id);
+        grid.mark(*l, s, env.inflate[*l], pl.id);
     }
     let blind = pl.blind.iter().map(|(v, s)| (*v, s.drill));
     for (v, d) in pl.vias.iter().map(|v| (*v, pl.via_drill)).chain(blind) {
@@ -1146,66 +1369,6 @@ fn grid_with<'a>(env: &Env, placed: impl Iterator<Item = &'a Placed>) -> Grid {
     let hidden = moved_ids(placed.iter().copied());
     if !hidden.is_empty() {
         unhide(&mut g, env, &hidden, &placed);
-    }
-    g
-}
-
-/// The spacing (nm) copper of net `a` keeps from copper of net `b` on `layer` when routing: the
-/// DRC-002 rule between the two (`clearance::required`: board minimum, both classes, net pairs,
-/// voltages, insulation) and no less than any clearance-matrix cell.
-fn pair_clearance(c: &Constraints, a: &str, b: &str, layer: CopperLayer) -> f64 {
-    let matrix = c
-        .clearance_matrix
-        .iter()
-        .map(|m| m.clearance)
-        .max()
-        .unwrap_or(0);
-    clearance::required(c, a, b, layer).max(matrix as f64)
-}
-
-/// The grid `net` retries on when the shared one has no path: the same board edge, keep-outs,
-/// drills and via rules, with each fixed copper item and `placed` route grown by the pairwise
-/// rule between `net` and its net (`pair_clearance`) plus `reach` (`net`'s own half width +
-/// margin, per plane). Pre-existing tracks a shove moved are left out.
-fn own_grid(env: &Env, net: &str, reach: &[f64], placed: &[Placed]) -> Grid {
-    let c = &env.p.constraints;
-    let around = |other: &str| -> Vec<f64> {
-        env.layers
-            .iter()
-            .enumerate()
-            .map(|(l, &layer)| pair_clearance(c, net, other, layer) + reach[l])
-            .collect()
-    };
-    let mut g = env.base.blank();
-    g.no_via.clone_from(&env.base.no_via);
-    g.no_via_on.clone_from(&env.base.no_via_on);
-    for (i, _) in env.outside.iter().enumerate().filter(|(_, o)| **o) {
-        for plane in g.owner.iter_mut() {
-            plane[i] = MULTI;
-        }
-    }
-    let spec = &env.specs[net];
-    for k in env.track_keepouts {
-        for (l, layer) in env.layers.iter().enumerate().filter(|(l, _)| k.layers[*l]) {
-            let w = if layer.is_outer() {
-                spec.track_width
-            } else {
-                spec.inner_track_width
-            };
-            g.mark(l, &k.shape, w as f64 / 2.0 + env.margin, MULTI);
-        }
-    }
-    let hidden = moved_ids(placed.iter());
-    let stack = &env.p.pcb.board.stackup;
-    for it in env.geo.copper.iter().filter(|it| !is_hidden(it, &hidden)) {
-        let id = env.net_ids.get(&it.net).copied().unwrap_or(MULTI);
-        if let Some(l) = stack.index_of(it.layer) {
-            let inf = pair_clearance(c, net, &it.net, it.layer) + reach[l];
-            g.mark(l, &it.shape, inf, id);
-        }
-    }
-    for pl in placed {
-        mark_placed_at(&mut g, pl, env, &around(&pl.net));
     }
     g
 }
@@ -1285,221 +1448,6 @@ fn congestion_map(env: &Env, grid: &Grid) -> CongestionMap {
     CongestionMap::new(grid.cols, grid.rows, 8, &refs, env.layers)
 }
 
-/// Cells near the already routed copper of `conn`'s differential-pair partner.
-fn affinity(env: &Env, conn: &Conn, placed: &[Placed]) -> Option<Vec<Vec<bool>>> {
-    let partner = intel::partner_of(&conn.net, env.pairs)?;
-    let mut scratch = env.base.blank();
-    let mut any = false;
-    for pl in placed.iter().filter(|pl| pl.net == partner) {
-        for (l, s) in &pl.shapes {
-            scratch.mark(*l, s, 4.0 * env.opts.pitch as f64, 1);
-            any = true;
-        }
-    }
-    any.then(|| {
-        scratch
-            .owner
-            .iter()
-            .map(|plane| plane.iter().map(|&o| o != FREE).collect())
-            .collect()
-    })
-}
-
-/// Route every connection once in priority order, with selective rip-up of lower-priority
-/// copper placed in this pass.
-fn run_pass(env: &Env, conns: &[Conn], key: &[i64]) -> PassOutcome {
-    let mut order: Vec<usize> = (0..conns.len()).collect();
-    order.sort_by_key(|&i| key[i]);
-    let mut queue: VecDeque<usize> = order.into();
-    let mut grid = env.base.clone();
-    let mut placed: Vec<Placed> = vec![];
-    let mut failed: BTreeMap<usize, String> = BTreeMap::new();
-    let mut ripups = 0usize;
-    let mut rip_tries: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut cong = congestion_map(env, &grid).step_penalties();
-    let mut since_cong = 0usize;
-    let mut pair_notes: BTreeMap<usize, String> = BTreeMap::new();
-
-    while let Some(ci) = queue.pop_front() {
-        if placed.iter().any(|pl| pl.conn == ci) {
-            continue; // routed with its pair partner
-        }
-        if since_cong >= 8 {
-            cong = congestion_map(env, &grid).step_penalties();
-            since_cong = 0;
-        }
-        let conn = &conns[ci];
-        if let Some(cj) = env.mates[ci].filter(|cj| !placed.iter().any(|pl| pl.conn == *cj)) {
-            // The positive member is the one whose net keys the declared pair.
-            let (ip, inn) = if env.coupled.contains_key(&conn.net) {
-                (ci, cj)
-            } else {
-                (cj, ci)
-            };
-            if let Some(Ok(rule)) = env.coupled.get(&conns[ip].net) {
-                let costs = Costs {
-                    congestion: &cong,
-                    affinity: None,
-                };
-                match diffpair::attempt(
-                    env,
-                    rule,
-                    (&conns[ip], ip),
-                    (&conns[inn], inn),
-                    &placed,
-                    &costs,
-                ) {
-                    Ok(pr) => {
-                        pair_notes.insert(ip, pr.note);
-                        for pl in pr.placed {
-                            mark_placed(&mut grid, &pl, env);
-                            failed.remove(&pl.conn);
-                            placed.push(pl);
-                        }
-                        since_cong += 2;
-                        continue;
-                    }
-                    Err(why) => {
-                        pair_notes.insert(
-                            ip,
-                            format!("one connection routed as two single nets: {why}"),
-                        );
-                    }
-                }
-            }
-        }
-        let aff = affinity(env, conn, &placed);
-        let costs = Costs {
-            congestion: &cong,
-            affinity: aff.as_deref(),
-        };
-        match attempt(env, &grid, conn, ci, &placed, &costs) {
-            Ok(pl) => {
-                mark_placed(&mut grid, &pl, env);
-                placed.push(pl);
-                failed.remove(&ci);
-                since_cong += 1;
-            }
-            Err(why) => {
-                // Push-and-shove first: move lower-priority pre-existing tracks aside.
-                if let Some((route, moved)) = shove(env, conn, ci, &placed, &costs) {
-                    placed.push(route);
-                    placed.extend(moved);
-                    failed.remove(&ci);
-                    grid = grid_with(env, placed.iter());
-                    cong = congestion_map(env, &grid).step_penalties();
-                    since_cong = 0;
-                    continue;
-                }
-                // Bounded fallback: rip up lower-priority copper this pass placed.
-                let tries = rip_tries.entry(ci).or_insert(0);
-                let allowed = *tries < 1 && ripups < env.opts.max_ripups;
-                *tries += 1;
-                if allowed {
-                    if let Some(victims) = find_victims(env, ci, key, conn, &placed, &costs) {
-                        let mut removed: Vec<Placed> = vec![];
-                        for &idx in victims.iter().rev() {
-                            removed.push(placed.remove(idx));
-                        }
-                        let g2 = grid_with(env, placed.iter());
-                        match attempt(env, &g2, conn, ci, &placed, &costs) {
-                            Ok(pl) => {
-                                grid = g2;
-                                mark_placed(&mut grid, &pl, env);
-                                placed.push(pl);
-                                failed.remove(&ci);
-                                ripups += removed.len();
-                                removed.sort_by_key(|r| key[r.conn]);
-                                for r in removed {
-                                    queue.push_back(r.conn);
-                                }
-                                cong = congestion_map(env, &grid).step_penalties();
-                                since_cong = 0;
-                                continue;
-                            }
-                            Err(_) => placed.extend(removed), // restore: nothing was gained
-                        }
-                    }
-                }
-                failed.insert(ci, why);
-            }
-        }
-    }
-    let wire_nm: i64 = placed
-        .iter()
-        .flat_map(|pl| pl.segs.iter())
-        .map(|(_, a, b)| a.dist(*b) as i64)
-        .sum();
-    let vias = placed.iter().map(|pl| pl.vias.len() + pl.blind.len()).sum();
-    PassOutcome {
-        placed,
-        failed,
-        ripups,
-        wire_nm,
-        vias,
-        pair_notes,
-    }
-}
-
-/// Which already placed, lower-priority routes block `conn`? Routes it on a board where only
-/// higher-priority copper exists; the lower-priority routes that path crosses are the victims.
-/// `None` when nothing ripable is in the way, the path is blocked by fixed copper, or too many
-/// routes would have to go.
-fn find_victims(
-    env: &Env,
-    ci: usize,
-    key: &[i64],
-    conn: &Conn,
-    placed: &[Placed],
-    costs: &Costs,
-) -> Option<Vec<usize>> {
-    let my_key = key[ci];
-    // Coupled pair copper is never a victim, so it stays in the way like higher-priority copper.
-    let ghost = grid_with(
-        env,
-        placed
-            .iter()
-            .filter(|pl| pl.pair || pl.moved.is_some() || key[pl.conn] <= my_key),
-    );
-    let id = *env.net_ids.get(&conn.net)?;
-    let la = pad_layers(env, conn.a, &conn.net);
-    let lb = pad_layers(env, conn.b, &conn.net);
-    let path = astar(
-        &ghost,
-        id,
-        (conn.a, &la),
-        (conn.b, &lb),
-        env.routable,
-        env.opts,
-        costs,
-    )?;
-    let mut hit: BTreeSet<usize> = BTreeSet::new();
-    for &(l, c, r) in &path {
-        let pt = ghost.center(c, r);
-        for (idx, pl) in placed.iter().enumerate() {
-            if pl.net == conn.net || pl.pair || pl.moved.is_some() || key[pl.conn] <= my_key {
-                continue;
-            }
-            let covers = pl.shapes.iter().any(|(sl, s)| {
-                *sl == l
-                    && Shape {
-                        core: s.core.clone(),
-                        radius: s.radius + env.inflate[l],
-                    }
-                    .contains(pt)
-            });
-            if covers {
-                hit.insert(idx);
-            }
-        }
-    }
-    if hit.is_empty() || hit.len() > env.opts.max_victims {
-        None
-    } else {
-        Some(hit.into_iter().collect())
-    }
-}
-
 /// Push-and-shove for a connection that found no path: route it as if the pre-existing tracks
 /// of lower-priority nets (`Env::priority`; never a declared pair's) were not there, then move
 /// each of those tracks the route crowds sideways with the route tool's 45-degree bump that
@@ -1508,7 +1456,7 @@ fn find_victims(
 /// route and every moved track pass the full exact check (`violation_hiding`: clearance, board
 /// edge, holes, keep-outs) with the originals gone; the moved tracks come back as placed copper
 /// that replaces them. `None` when nothing movable blocks, a track cannot be bumped or a check
-/// fails: the caller then falls back to rip-up.
+/// fails.
 fn shove(
     env: &Env,
     conn: &Conn,
@@ -1559,17 +1507,7 @@ fn shove(
         costs,
     )?;
     let (segs, vias) = path_to_segments(&ghost, &path, conn.a, conn.b);
-    let widths: Vec<Nm> = env
-        .layers
-        .iter()
-        .map(|l| {
-            if l.is_outer() {
-                spec.track_width
-            } else {
-                spec.inner_track_width
-            }
-        })
-        .collect();
+    let widths = env.widths(&conn.net);
     let nl = env.layers.len();
     let shapes = shapes_for(&segs, &vias, &widths, spec.via_diameter, nl);
     let net = &conn.net;
@@ -1717,137 +1655,6 @@ fn shove(
     Some((route, shoved))
 }
 
-/// Route one connection on `grid`; exact clearance is verified before it is accepted.
-fn attempt(
-    env: &Env,
-    grid: &Grid,
-    conn: &Conn,
-    ci: usize,
-    placed: &[Placed],
-    costs: &Costs,
-) -> Result<Placed, String> {
-    let Some(&id) = env.net_ids.get(&conn.net) else {
-        return Err("NO_NET: connection has no net".into());
-    };
-    let spec = &env.specs[&conn.net];
-    let la = pad_layers(env, conn.a, &conn.net);
-    let lb = pad_layers(env, conn.b, &conn.net);
-    let search = |g: &Grid| {
-        astar(
-            g,
-            id,
-            (conn.a, &la),
-            (conn.b, &lb),
-            env.routable,
-            env.opts,
-            costs,
-        )
-    };
-    // The shared grid is inflated for the most demanding net; a net that needs less (a
-    // fine-pitch escape next to a wide power net) retries on a grid inflated for itself.
-    let own;
-    let (grid, path) = match search(grid) {
-        Some(path) => (grid, path),
-        None => {
-            // Explained once, on the final board, for connections that stay unrouted (`route`).
-            let Some(inf) = env.own_inflate.get(&conn.net) else {
-                return Err(NO_PATH.into());
-            };
-            own = own_grid(env, &conn.net, inf, placed);
-            match search(&own) {
-                Some(path) => (&own, path),
-                None => return Err(NO_PATH.into()),
-            }
-        }
-    };
-    let (segs, mut vias) = path_to_segments(grid, &path, conn.a, conn.b);
-    let widths: Vec<Nm> = env
-        .layers
-        .iter()
-        .map(|l| {
-            if l.is_outer() {
-                spec.track_width
-            } else {
-                spec.inner_track_width
-            }
-        })
-        .collect();
-    // A layer change a through via cannot take uses the shortest allowed span that fits there.
-    let blind: Vec<(Point, SpanRule)> = hops(grid, &path)
-        .into_iter()
-        .filter_map(|(pt, lo, hi)| {
-            let (c, r) = grid.cell_of(pt);
-            if grid.via_ok(c, r, id) {
-                return None;
-            }
-            grid.span_fits(c, r, id, lo, hi).map(|s| (pt, s))
-        })
-        .collect();
-    vias.retain(|v| !blind.iter().any(|(b, _)| b == v));
-    let mut shapes = shapes_for(&segs, &vias, &widths, spec.via_diameter, env.layers.len());
-    for (v, s) in &blind {
-        for l in s.lo..=s.hi {
-            shapes.push((
-                l,
-                Shape {
-                    core: Core::Segment(*v, *v),
-                    radius: s.diameter as f64 / 2.0,
-                },
-            ));
-        }
-    }
-    // shortcut: hole spacing of this route's vias is checked at its largest drill (exact for
-    // through-only routes, conservative when blind and through vias mix); per-via drills in
-    // `violation` would recover that margin.
-    let drills: Vec<Point> = vias
-        .iter()
-        .copied()
-        .chain(blind.iter().map(|b| b.0))
-        .collect();
-    let drill = blind
-        .iter()
-        .map(|b| b.1.drill)
-        .fold(spec.via_drill, Nm::max);
-    if let Some(v) = violation(env, &shapes, &drills, drill, &conn.net, placed) {
-        return Err(format!("CLEARANCE_CONFLICT: {v}"));
-    }
-    Ok(Placed {
-        conn: ci,
-        net: conn.net.clone(),
-        id,
-        widths,
-        via_drill: spec.via_drill,
-        via_diameter: spec.via_diameter,
-        segs,
-        vias,
-        blind,
-        shapes,
-        pair: false,
-        moved: None,
-    })
-}
-
-/// Layer changes along a grid path: (via point, lowest plane, highest plane), consecutive
-/// changes at one cell merged, matching the vias of `path_to_segments`.
-fn hops(grid: &Grid, path: &[(usize, usize, usize)]) -> Vec<(Point, usize, usize)> {
-    let mut out: Vec<(Point, usize, usize)> = vec![];
-    for w in path.windows(2) {
-        let ((la, c, r), (lb, _, _)) = (w[0], w[1]);
-        if la == lb {
-            continue;
-        }
-        let pt = grid.center(c, r);
-        match out.last_mut() {
-            Some(h) if h.0 == pt => {
-                h.1 = h.1.min(la.min(lb));
-                h.2 = h.2.max(la.max(lb));
-            }
-            _ => out.push((pt, la.min(lb), la.max(lb))),
-        }
-    }
-    out
-}
-
 fn at(env: &Env, l: usize, pt: Point) -> String {
     format!(
         "({:.2}, {:.2}) mm on {}",
@@ -1855,127 +1662,6 @@ fn at(env: &Env, l: usize, pt: Point) -> String {
         pt.y as f64 / 1e6,
         env.layers[l].name()
     )
-}
-
-/// A grid with only some obstacle classes: the board edge always; fixed copper and drills when
-/// `fixed`; and the routes of `placed`. Keep-outs are never in it.
-fn partial_grid(env: &Env, fixed: bool, placed: &[Placed]) -> Grid {
-    let mut g = env.base.blank();
-    for (i, _) in env.outside.iter().enumerate().filter(|(_, o)| **o) {
-        for plane in g.owner.iter_mut() {
-            plane[i] = MULTI;
-        }
-    }
-    if fixed {
-        let stack = &env.p.pcb.board.stackup;
-        for it in &env.geo.copper {
-            let id = env.net_ids.get(&it.net).copied().unwrap_or(MULTI);
-            if let Some(l) = stack.index_of(it.layer) {
-                g.mark(l, &it.shape, env.inflate[l], id);
-            }
-        }
-        for h in &env.geo.holes {
-            g.forbid_via(&h.shape(), env.via_hole_inflate);
-        }
-    }
-    for pl in placed {
-        mark_placed(&mut g, pl, env);
-    }
-    g
-}
-
-/// Why `conn` has no path, as which objects of which rule close it. The obstacle classes are
-/// dropped one at a time: if a path exists without the keep-outs, the keep-outs it crosses are
-/// the cause; else if one exists with fixed copper only, the earlier routes it crosses are; else
-/// fixed copper (pads, existing tracks and vias) closes every path, and the first such obstacle
-/// on the shortest edge-only path is named.
-fn explain_no_path(
-    env: &Env,
-    grid: &Grid,
-    conn: &Conn,
-    id: u32,
-    (la, lb): (&[usize], &[usize]),
-    placed: &[Placed],
-    costs: &Costs,
-) -> String {
-    let search = |g: &Grid| {
-        astar(
-            g,
-            id,
-            (conn.a, la),
-            (conn.b, lb),
-            env.routable,
-            env.opts,
-            costs,
-        )
-    };
-    // The real-board obstacles along `path`, distinct, in path order.
-    let blockers = |path: &[(usize, usize, usize)], first_only: bool| -> Vec<String> {
-        let mut out: Vec<String> = vec![];
-        let mut prev_layer = None;
-        for &(l, c, r) in path {
-            let pt = grid.center(c, r);
-            let why = if prev_layer.is_some_and(|pl| {
-                pl != l && !grid.via_ok(c, r, id) && grid.span_fits(c, r, id, pl, l).is_none()
-            }) {
-                Some(format!(
-                    "no via fits at {}: {}",
-                    at(env, l, pt),
-                    via_blocker(env, grid, c, r, id, &conn.net, placed)
-                ))
-            } else if !grid.passable(l, grid.idx(c, r), id) {
-                Some(format!(
-                    "at {}: {}",
-                    at(env, l, pt),
-                    blocker(env, l, pt, &conn.net, placed)
-                ))
-            } else {
-                None
-            };
-            prev_layer = Some(l);
-            if let Some(w) = why {
-                // One line per object, not per grid cell it covers.
-                let object = w.split_once(": ").map_or(w.as_str(), |x| x.1).to_string();
-                if !out.iter().any(|o| o.ends_with(&object)) {
-                    out.push(w);
-                }
-                if first_only || out.len() >= 3 {
-                    break;
-                }
-            }
-        }
-        out
-    };
-    if let Some(path) = search(&partial_grid(env, true, placed)) {
-        let b = blockers(&path, false);
-        if !b.is_empty() {
-            return format!(
-                "NO_LEGAL_PATH: only keep-out regions close the path; {}",
-                b.join("; ")
-            );
-        }
-    }
-    if let Some(path) = search(&partial_grid(env, true, &[])) {
-        let b = blockers(&path, false);
-        if !b.is_empty() {
-            return format!(
-                "NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; {}",
-                b.join("; ")
-            );
-        }
-    }
-    match search(&partial_grid(env, false, &[])) {
-        None => "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]".into(),
-        Some(path) => match blockers(&path, true).pop() {
-            Some(b) => format!(
-                "NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path {b}"
-            ),
-            None => format!(
-                "NO_LEGAL_PATH: search budget exhausted ({} expansions) before a path was found",
-                env.opts.max_expansions
-            ),
-        },
-    }
 }
 
 /// The object that makes grid cell `pt` of plane `l` impassable for `net`.
@@ -2027,63 +1713,6 @@ fn blocker(env: &Env, l: usize, pt: Point, net: &str, placed: &[Placed]) -> Stri
         );
     }
     "the board edge or a cut-out (edge clearance) [DRC-005]".into()
-}
-
-/// Why no through via of `net` fits at cell (c, r).
-fn via_blocker(
-    env: &Env,
-    grid: &Grid,
-    c: usize,
-    r: usize,
-    id: u32,
-    net: &str,
-    placed: &[Placed],
-) -> String {
-    let pt = grid.center(c, r);
-    let dot = Shape {
-        core: Core::Segment(pt, pt),
-        radius: 0.0,
-    };
-    if grid.no_via[grid.idx(c, r)] {
-        if let Some(k) = env
-            .via_keepouts
-            .iter()
-            .find(|k| distance(&dot, &k.shape) <= env.inflate.iter().copied().fold(0.0, f64::max))
-        {
-            return format!("{}, which keeps vias out [DRC-021]", k.label);
-        }
-        let reach = env.via_hole_inflate;
-        if let Some(h) = env
-            .geo
-            .holes
-            .iter()
-            .find(|h| distance(&dot, &h.shape()) <= reach)
-        {
-            return format!(
-                "the drill of {} ({} hole-to-hole spacing) [DRC-019]",
-                h.label,
-                mm(env.hole_min)
-            );
-        }
-        return format!(
-            "a new via drill nearby ({} hole-to-hole spacing) [DRC-019]",
-            mm(env.hole_min)
-        );
-    }
-    // Some layer around the via site is taken: name it.
-    for dr in -1i64..=1 {
-        for dc in -1i64..=1 {
-            let (x, y) = (c as i64 + dc, r as i64 + dr);
-            if x < 0 || y < 0 || x >= grid.cols as i64 || y >= grid.rows as i64 {
-                return "the board edge (edge clearance) [DRC-005]".into();
-            }
-            let j = grid.idx(x as usize, y as usize);
-            if let Some(l) = (0..grid.owner.len()).find(|&l| !grid.passable(l, j, id)) {
-                return blocker(env, l, grid.center(x as usize, y as usize), net, placed);
-            }
-        }
-    }
-    "an obstacle on another layer of the via span".into()
 }
 
 fn shapes_for(
@@ -2162,12 +1791,22 @@ fn violation_hiding(
             let r = clearance::required(c, net, other_net, layer);
             c.matrix_cell(me, other).map_or(r, |m| r.max(m as f64))
         };
-        for (it, oc) in env.geo.copper.iter().zip(env.classes) {
-            if it.layer != layer || (it.net == net && !net.is_empty()) || is_hidden(it, &hidden) {
+        // Nothing farther away than the largest rule can break one.
+        let near = s.bbox().inflate(env.max_clear.ceil() as Nm + 1);
+        let fixed = env.geo.copper.iter().zip(env.classes).zip(env.boxes);
+        for ((it, oc), bb) in fixed {
+            if it.layer != layer
+                || !near.intersects(bb)
+                || (it.net == net && !net.is_empty())
+                || is_hidden(it, &hidden)
+            {
+                continue;
+            }
+            let d = distance(s, &it.shape);
+            if d >= env.max_clear {
                 continue;
             }
             let need = rule(&it.net, *oc);
-            let d = distance(s, &it.shape);
             if d < need - 1.0 {
                 return Some(format!(
                     "{} to {} ({}) on {} would be {}, below {} [DRC-002]",
@@ -2185,8 +1824,12 @@ fn violation_hiding(
                 if pl_l != l {
                     continue;
                 }
+                let d = distance(s, ps);
+                if d >= env.max_clear {
+                    continue;
+                }
                 let need = rule(&pl.net, class(ps));
-                if distance(s, ps) < need - 1.0 {
+                if d < need - 1.0 {
                     return Some(format!(
                         "{} would come within {} of a new {} route on {} [DRC-002]",
                         me.label(),
@@ -2553,10 +2196,7 @@ mod tests {
         g.owner[1] = vec![MULTI; 15];
         let mut pen = no_costs(2, 15);
         pen[0][g.idx(2, 1)] = 30; // the straight line passes through a congested cell
-        let costs = Costs {
-            congestion: &pen,
-            affinity: None,
-        };
+        let costs = Costs { congestion: &pen };
         let opts = RouterOptions::default();
         let path = astar(
             &g,
@@ -2583,10 +2223,7 @@ mod tests {
             g.owner[3][i] = MULTI;
         }
         let pen = no_costs(4, 45);
-        let costs = Costs {
-            congestion: &pen,
-            affinity: None,
-        };
+        let costs = Costs { congestion: &pen };
         let opts = RouterOptions::default();
         let path = astar(
             &g,
@@ -2620,10 +2257,7 @@ mod tests {
             g.owner[0][i] = MULTI;
         }
         let pen = no_costs(4, 45);
-        let costs = Costs {
-            congestion: &pen,
-            affinity: None,
-        };
+        let costs = Costs { congestion: &pen };
         let opts = RouterOptions::default();
         let route = |g: &Grid| {
             astar(
@@ -2646,13 +2280,12 @@ mod tests {
         g.spans = vec![blind];
         let path = route(&g).expect("the Top-In1 span crosses");
         assert!(path.iter().any(|&(l, _, _)| l == 1), "crosses on In1");
-        let hops = hops(&g, &path);
-        assert_eq!(hops.len(), 2, "down and up again");
-        for (pt, lo, hi) in hops {
-            let (c, r) = g.cell_of(pt);
+        let changes: Vec<_> = path.windows(2).filter(|w| w[0].0 != w[1].0).collect();
+        assert_eq!(changes.len(), 2, "down and up again");
+        for w in changes {
+            let (_, c, r) = w[0];
             assert!(!g.via_ok(c, r, 1));
-            assert_eq!((lo, hi), (0, 1));
-            assert_eq!(g.span_fits(c, r, 1, lo, hi), Some(blind));
+            assert_eq!(g.span_fits(c, r, 1, 0, 1), Some(blind));
             assert_eq!(
                 g.span_fits(c, r, 1, 0, 2),
                 None,
@@ -2719,10 +2352,7 @@ mod tests {
             g.owner[0][i] = MULTI;
         }
         let pen = no_costs(4, 45);
-        let costs = Costs {
-            congestion: &pen,
-            affinity: None,
-        };
+        let costs = Costs { congestion: &pen };
         let opts = RouterOptions::default();
         let route = |g: &Grid| {
             astar(

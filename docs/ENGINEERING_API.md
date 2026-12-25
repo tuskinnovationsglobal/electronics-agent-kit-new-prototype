@@ -2,7 +2,7 @@
 
 Implemented by `crates/eak-harness` (ADR-0018). Agent workflow and context rules:
 [`AGENT_HARNESS.md`](AGENT_HARNESS.md). The authoritative, always-current list with JSON input
-schemas is `eak tools --json` (or MCP `tools/list`).
+schemas is `eak tools --json`; MCP `tools/list` shows the core set of ADR-0083.
 
 ## Transport
 
@@ -65,7 +65,7 @@ with `neat`, `score` and `sheets[]` metrics added; a run on one sheet stores no 
 `expected_revision`); re-runs every check, stores evidence, returns the manifest (gates,
 blocking reasons, files with hashes). A package with failing gates is a draft.
 
-**Project / discovery**: `create_project`, `list_tools`, `guide`.
+**Project / discovery**: `create_project`, `list_tools`, `find_tools`, `describe_tool`, `call_tool`, `guide`.
 
 ## Provenance
 
