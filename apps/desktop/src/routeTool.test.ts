@@ -38,7 +38,7 @@ import {
   type BoardCopper,
   type RouteDraft,
 } from "./routeTool";
-import type { Constraints, FootprintGeom, Point, RouteStepReport, RoutingOptions, ShovedTrack, Track, Via } from "./types";
+import type { Constraints, FootprintGeom, Point, RouteStepReport, RoutingOptions, ShovedTrack, Track, Via, ViaSpanRule } from "./types";
 
 const P = (x: number, y: number): Point => ({ x, y });
 
@@ -240,15 +240,28 @@ describe("manual routing helpers", () => {
 // Slice E2 regressions (inventory F6 and PCB defect 7).
 describe("route via span and track layer changes (E2)", () => {
   const via = (x: number) => ({ position: P(x, 0), drill: 300_000, diameter: 600_000 });
-  it("a via onto or off an inner layer carries its span (blind/buried), outer-to-outer stays through", () => {
+  const span = (from: ViaSpanRule["from"], to: ViaSpanRule["to"]): ViaSpanRule => ({ from, to, drill: 300_000, diameter: 600_000 });
+  it("a via onto or off an inner layer is through unless the board declares that span", () => {
     let d = routeReducer(started(), { type: "fix", step: report({ segments: [{ a: P(0, 0), b: P(4, 0) }], end: P(4, 0) }) })!;
     d = routeReducer(d, { type: "switchLayer", layer: { inner: 1 } })!;
     d = routeReducer(d, { type: "fix", step: report({ layer: { inner: 1 }, via: via(4), segments: [{ a: P(4, 0), b: P(9, 0) }], end: P(9, 0) }) })!;
     d = routeReducer(d, { type: "switchLayer", layer: { inner: 2 } })!;
     d = routeReducer(d, { type: "fix", step: report({ layer: { inner: 2 }, via: via(9), segments: [{ a: P(9, 0), b: P(12, 0) }], end: P(12, 0) }) })!;
-    const b = routeBatch(d);
-    const vias = b && b.type === "Batch" ? b.commands.filter((c) => c.type === "AddVia") : [];
-    expect(vias).toEqual([
+    const viasOf = (spans?: ViaSpanRule[]) => {
+      const b = routeBatch(d, [], spans);
+      return b && b.type === "Batch" ? b.commands.filter((c) => c.type === "AddVia") : [];
+    };
+    // Regression: these were sent as blind and buried vias nobody had approved.
+    expect(viasOf()).toMatchObject([
+      { position: P(4, 0), from: null, to: null },
+      { position: P(9, 0), from: null, to: null },
+    ]);
+    expect(viasOf([span("top", { inner: 1 })])).toMatchObject([
+      { from: "top", to: { inner: 1 } },
+      { from: null, to: null },
+    ]);
+    // A declared span matches in either direction.
+    expect(viasOf([span("top", { inner: 1 }), span({ inner: 2 }, { inner: 1 })])).toEqual([
       { type: "AddVia", position: P(4, 0), net: "SIG", drill: 300_000, diameter: 600_000, from: "top", to: { inner: 1 } },
       { type: "AddVia", position: P(9, 0), net: "SIG", drill: 300_000, diameter: 600_000, from: { inner: 1 }, to: { inner: 2 } },
     ]);
@@ -257,12 +270,13 @@ describe("route via span and track layer changes (E2)", () => {
     expect(back.previousLayer).toEqual({ inner: 1 });
     expect(viaSpan("top", "bottom")).toEqual({ from: null, to: null });
     expect(viaSpan(null, { inner: 1 })).toEqual({ from: null, to: null });
+    expect(viaSpan("top", { inner: 2 }, [span("top", { inner: 1 })])).toEqual({ from: null, to: null });
   });
 
   it("a via switched before the first segment starts on the route's start layer", () => {
     let d = routeReducer(started(), { type: "switchLayer", layer: { inner: 1 } })!;
     d = routeReducer(d, { type: "fix", step: report({ layer: { inner: 1 }, via: via(0), segments: [{ a: P(0, 0), b: P(5, 0) }], end: P(5, 0) }) })!;
-    const b = routeBatch(d)!;
+    const b = routeBatch(d, [], [span("top", { inner: 1 })])!;
     expect(b.type === "Batch" && b.commands[0]).toMatchObject({ type: "AddVia", from: "top", to: { inner: 1 } });
   });
 
@@ -282,7 +296,8 @@ describe("route via span and track layer changes (E2)", () => {
         { type: "AddVia", position: P(5, 0), net: "SIG", drill: null, diameter: null, from: null, to: null },
       ],
     });
-    expect(layerChangeVias(t, { inner: 1 }, b)).toEqual({
+    expect(layerChangeVias(t, { inner: 1 }, b)).toMatchObject({ vias: [{ type: "AddVia", from: null, to: null }] });
+    expect(layerChangeVias(t, { inner: 1 }, { ...b, viaSpans: [span("top", { inner: 1 })] })).toEqual({
       vias: [{ type: "AddVia", position: P(5, 0), net: "SIG", drill: null, diameter: null, from: "top", to: { inner: 1 } }],
     });
   });

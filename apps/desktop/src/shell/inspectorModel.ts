@@ -412,7 +412,7 @@ function labelFields(s: Snapshot, ids: Id[]): PropModel {
 function trackFields(s: Snapshot, ids: Id[]): PropModel {
   const ts = ids.map((id) => s.project.pcb.tracks[id]).filter(present);
   const order = stackLayers(s.project.pcb.board.stackup).map((l) => l.layer);
-  const board = { order, tracks: Object.values(s.project.pcb.tracks), vias: Object.values(s.project.pcb.vias), footprints: s.geometry.footprints };
+  const board = { order, tracks: Object.values(s.project.pcb.tracks), vias: Object.values(s.project.pcb.vias), footprints: s.geometry.footprints, viaSpans: s.project.constraints?.via_spans };
   const edit = (change: { width?: number; layer?: CopperLayer }): Commit => {
     const out: Command[] = [];
     for (const t of ts) {
