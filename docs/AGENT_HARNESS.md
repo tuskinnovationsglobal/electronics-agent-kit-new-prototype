@@ -183,7 +183,7 @@ and text over wires passes ERC. After you finish or change a sheet:
    1-based number. Open the PNG, PDF or SVG if you can view files; otherwise use the boxes. Objects in
    `outside_page` are not visible in the files at all.
 2. `eak readability [SHEET] --json` (tool `schematic_readability {sheet?}`) measures the same drawing
-   and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
+   and returns findings `SCH-001`..`SCH-016` with `objects`, `location` and `suggested_fix`, metrics per
    sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
    `neat`.
 3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and

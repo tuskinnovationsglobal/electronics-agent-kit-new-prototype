@@ -24,6 +24,12 @@
     none reported a warning or an error.
   - Harness tools `render_schematic` (category `read`; writes only `output/schematic-rev-N/`) and
     `schematic_readability` (category `validation`; evidence `sch-rNNNNNN.json`).
+- **Added on 2026-12-26:** SCH-016, an error: a pin line, port drawing or label point is closer than
+  0.2 mm to a wire, pin or port of another net, so the drawing shows a connection the netlist does not
+  have. The sheet metrics count it as `false_connections`. Like every error of this report it holds the
+  PCB gate for agents (ADR-0083).
+  SCH-013 also accepts, inside a schematic group, a larger part of the group as the one a capacitor
+  serves (the bulk capacitor of a connector).
 - **Consequences:**
   - New rule family `SCH`. It is not in `RULE_FAMILIES`, so `SetRuleConfig` cannot disable or
     re-grade it, and the release gate, `run_check` and `run_gates` do not include it. A later sprint

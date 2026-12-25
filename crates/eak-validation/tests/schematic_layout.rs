@@ -9,6 +9,7 @@ use eak_runtime::command::Command as C;
 use eak_runtime::engine::*;
 use eak_runtime::CommandError;
 use eak_validation::readability;
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const GRID: Nm = readability::GRID;
@@ -239,7 +240,7 @@ fn laid_out(d: Draw) -> Project {
         .findings
         .iter()
         .filter(|f| f.severity != eak_validation::report::Severity::Info)
-        .map(|f| format!("{} {}", f.rule_id, f.message))
+        .map(|f| format!("{} {} {:?}", f.rule_id, f.message, f.location))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}\n{:#?}", drawing(&after));
     assert!(report.neat);
@@ -354,6 +355,233 @@ fn a_module_with_a_label_on_every_pin() {
     // Names on the left side of the module grow away from it.
     let left = Some(LabelOrientation::Left);
     assert!(p.schematic.labels.values().any(|l| l.orientation == left));
+}
+
+/// A circuit block, the chip size of its passives and its port bindings.
+type Added = (
+    serde_json::Value,
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+);
+
+/// A USB sensor node from seven circuit blocks, with a sensor, its capacitor and a data line
+/// pull-up placed by hand: the sheet on which the layout of release candidate 8 drew supply ports
+/// on signal wires and took parts away from their blocks.
+fn node(switch_only: bool) -> Draw {
+    let mut e = Engine::in_memory(Project::new("node"));
+    let supply = ("vcc", "+3V3");
+    let blocks: Vec<Added> = vec![
+        (
+            json!({"kind": "usb_c_sink", "current_a": 0.3}),
+            "0603",
+            vec![("vbus", "VBUS"), ("dp", "USB_DP"), ("dm", "USB_DM")],
+        ),
+        (
+            json!({"kind": "ldo_regulator", "regulator": "LD1117S33_SOT-223", "vin_v": 5.0,
+                "vin_min_v": 4.75, "vout_v": 3.3, "iout_a": 0.2}),
+            "0805",
+            vec![("vin", "VBUS"), ("vout", "+3V3")],
+        ),
+        (
+            json!({"kind": "mcu_minimum", "mcu": "STM32F103CB_LQFP-48", "supply_v": 3.3,
+                "header": ["VDD", "34", "37", "GND"], "straps": [{"pin": "44", "level": "low"}],
+                "pin_nets": {"32": "USB_DM", "33": "USB_DP", "42": "SCL", "43": "SDA",
+                    "5": "OSC_IN", "6": "OSC_OUT", "18": "LED"},
+                "unused_pins": "no_connect"}),
+            "0402",
+            vec![("vdd", "+3V3"), ("reset", "NRST")],
+        ),
+        (
+            json!({"kind": "crystal", "frequency_hz": 8e6, "crystal": "XTAL_3225"}),
+            "0402",
+            vec![("xin", "OSC_IN"), ("xout", "OSC_OUT")],
+        ),
+        (
+            json!({"kind": "reset_button", "supply_v": 3.3, "switch_only": switch_only,
+                "switch": "SW_Tactile_6x6_SMD"}),
+            "0402",
+            if switch_only {
+                vec![("out", "NRST")]
+            } else {
+                vec![supply, ("out", "NRST")]
+            },
+        ),
+        (
+            json!({"kind": "i2c_pullups", "supply_v": 3.3, "speed": "fast",
+                "bus_capacitance_f": 5e-11}),
+            "0402",
+            vec![supply, ("sda", "SDA"), ("scl", "SCL")],
+        ),
+        (
+            json!({"kind": "indicator_led", "supply_v": 3.3, "forward_v": 2.0,
+                "current_a": 0.003, "drive": "active_high"}),
+            "0603",
+            vec![("signal", "LED")],
+        ),
+    ];
+    for (block, size, nets) in blocks {
+        let nets = nets.into_iter().chain([("gnd", "GND")]);
+        let kind = block["kind"].clone();
+        let nets = nets.filter(|(port, _)| kind != "i2c_pullups" || *port != "gnd");
+        run(
+            &mut e,
+            C::AddCircuitBlock {
+                sheet_id: None,
+                block: serde_json::from_value(block).unwrap(),
+                net_bindings: nets.map(|(p, n)| (p.into(), n.into())).collect(),
+                position: None,
+                passive_size: Some(size.into()),
+            },
+        );
+    }
+    for (refdes, component, x, y, rotation, pins) in [
+        (
+            "U90",
+            "SHT40_DFN-4",
+            251.46,
+            101.6,
+            Rotation::R0,
+            &[("1", "SDA"), ("2", "SCL"), ("3", "+3V3"), ("4", "GND")][..],
+        ),
+        (
+            "C90",
+            "C_0402",
+            274.32,
+            101.6,
+            Rotation::R90,
+            &[("1", "+3V3"), ("2", "GND")][..],
+        ),
+        (
+            "R90",
+            "R_0402",
+            200.66,
+            101.6,
+            Rotation::R90,
+            &[("1", "+3V3"), ("2", "USB_DP")][..],
+        ),
+    ] {
+        let placed = run(
+            &mut e,
+            C::PlaceSymbol {
+                sheet_id: None,
+                component_id: component.into(),
+                position: Point::mm(x, y),
+                rotation,
+                refdes: Some(refdes.into()),
+                value: None,
+                mirror: false,
+                no_connects: vec![],
+            },
+        );
+        for (pin, net) in pins {
+            let (kind, power_style) = match *net {
+                "GND" => (LabelKind::Power, Some(PowerStyle::Ground)),
+                "+3V3" => (LabelKind::Power, Some(PowerStyle::Rail)),
+                _ => (LabelKind::Net, None),
+            };
+            run(
+                &mut e,
+                C::LabelPin {
+                    symbol_id: placed.created[0].clone(),
+                    pin: pin.to_string(),
+                    name: net.to_string(),
+                    kind,
+                    scope: NetScope::Global,
+                    power_style,
+                },
+            );
+        }
+    }
+    let p = e.project().clone();
+    let sheet = p.first_sheet_id().unwrap().clone();
+    Draw {
+        p,
+        sheet,
+        pitch: 0.0,
+    }
+}
+
+fn run(e: &mut Engine, command: C) -> CommandResponse {
+    let r = e.execute(CommandRequest {
+        expected_revision: e.project().revision,
+        actor: Actor::human(),
+        command,
+        approval: None,
+    });
+    assert!(r.accepted, "{:?}", r.error);
+    r
+}
+
+fn body(p: &Project, s: &SymbolInstance) -> draw::Bounds {
+    draw::symbol_body(&p.library[&s.component_id].symbol, s)
+}
+
+/// Lay out the node; `laid_out` allows no readability finding above info, SCH-016 included.
+fn node_laid_out(switch_only: bool) {
+    let p = laid_out(node(switch_only));
+    // The parts of a block stand together: no two blocks share an area.
+    let hulls: Vec<(&str, draw::Bounds)> = p
+        .schematic
+        .groups
+        .values()
+        .filter_map(|g| {
+            let members = g.members.iter().filter_map(|m| p.schematic.symbols.get(m));
+            let bodies: Vec<draw::Bounds> = members.map(|s| body(&p, s)).collect();
+            // A lone switch is no block; it joins the part it resets.
+            let whole = bodies.len() > 1;
+            let hull = bodies.into_iter().reduce(draw::Bounds::union);
+            Some((g.name.as_str(), hull.filter(|_| whole)?))
+        })
+        .collect();
+    assert_eq!(hulls.len(), if switch_only { 6 } else { 7 });
+    for (i, (a, x)) in hulls.iter().enumerate() {
+        for (b, y) in &hulls[i + 1..] {
+            assert!(!x.overlaps(y), "{a} and {b} are mixed: {x:?} {y:?}");
+        }
+    }
+    // The capacitor drawn at the sensor stayed there.
+    let at = |refdes: &str| {
+        let mut all = p.schematic.symbols.values();
+        let s = all.find(|s| s.refdes == refdes).unwrap();
+        body(&p, s).center()
+    };
+    let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let sensor = far(at("C90"), at("U90"));
+    assert!(sensor < 50.0, "C90 is {sensor:.0} mm from the sensor");
+}
+
+#[test]
+fn circuit_blocks_stay_together_without_false_connections() {
+    node_laid_out(false);
+}
+
+#[test]
+fn a_reset_switch_joins_the_mcu_without_false_connections() {
+    node_laid_out(true);
+}
+
+#[test]
+fn tidy_names_the_layout_command_when_that_draws_better() {
+    let d = node(true);
+    let tidy = |e: &mut Engine| {
+        e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::human(),
+            command: C::TidySheet {
+                sheet_id: Some(d.sheet.clone()),
+            },
+            approval: None,
+        })
+    };
+    let mut e = Engine::in_memory(d.p.clone());
+    let first = tidy(&mut e);
+    assert!(first.accepted, "{:?}", first.error);
+    let told = |w: &String| w.contains("run LayoutSchematic");
+    assert!(first.warnings.iter().any(told), "{:?}", first.warnings);
+    match tidy(&mut e).error {
+        Some(CommandError::NothingTo(m)) => assert!(told(&m), "{m}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
