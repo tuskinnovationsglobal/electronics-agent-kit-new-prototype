@@ -82,6 +82,7 @@ export const AGENT_IPC = [
   "agent_session_restart",
   "weft_state",
   "agent_session_index_error",
+  "agent_readiness",
 ] as const;
 
 // Terminal workspace commands: must match `TERMINAL_COMMANDS` in src-tauri/src/terminal.rs.
@@ -229,7 +230,6 @@ export const IPC_COMMANDS = [
   "chat_set_lead_agent",
   "chat_send_message",
   "chat_stop_generation",
-  "chat_runtime_capabilities",
   "project_file_write_bytes",
   "project_file_read_data_url",
   "project_memory_get",
@@ -502,6 +502,10 @@ export const api = {
   weftState: () => call<import("./agents/weft").WeftView>("weft_state"),
   // Why the session index could not be written this run (ADR-0058), or null.
   agentSessionIndexError: () => call<string | null>("agent_session_index_error"),
+  // What the Agents panel can work with now (ADR-0075): the start-up check, or a new one for
+  // one agent (`tool`) or for all of them.
+  agentReadiness: (refresh = false, tool: string | null = null) =>
+    call<import("./agents/readiness").Readiness>("agent_readiness", { refresh, tool }),
   // Conversational orchestration (Phase 1-4).
   chatListConversations: (projectId: string | null, query?: string) =>
     call<import("./agents/chatTypes").ConversationSummary[]>("chat_list_conversations", {
@@ -539,6 +543,7 @@ export const api = {
     providerId?: string | null,
     model?: string | null,
     mode?: import("./agents/chatTypes").AgentMode | null,
+    connectTools?: boolean,
   ) =>
     call<import("./agents/chatTypes").ChatSendResult>("chat_send_message", {
       conversation_id: conversationId,
@@ -546,11 +551,10 @@ export const api = {
       provider_id: providerId ?? null,
       model: model ?? null,
       mode: mode ?? null,
+      connect_tools: connectTools ?? null,
     }),
   chatStopGeneration: (conversationId: string) =>
     call<boolean>("chat_stop_generation", { conversation_id: conversationId }),
-  chatRuntimeCapabilities: () =>
-    call<import("./agents/chatTypes").RuntimeCapabilityEntry[]>("chat_runtime_capabilities"),
   projectMemoryGet: (projectId: string) =>
     call<import("./agents/chatTypes").ProjectMemory>("project_memory_get", { project_id: projectId }),
   projectMemorySave: (memory: import("./agents/chatTypes").ProjectMemory) =>
