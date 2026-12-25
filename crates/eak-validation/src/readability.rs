@@ -23,8 +23,9 @@
 //! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
 //! | SCH-015 | sheet too dense; almost empty | warning; info |
 //!
-//! `neat` is the one value an orchestrator can gate on. Nothing in EAK blocks on it yet. The
-//! rules are not in `eak_core::RULE_FAMILIES`, so a project cannot disable or re-grade them.
+//! `neat` is the one value an orchestrator can gate on. Error-level findings hold the PCB gate for
+//! agents (ADR-0083). The rules are not in `eak_core::RULE_FAMILIES`, so a project cannot
+//! disable or re-grade them.
 
 use crate::erc::is_ground_net;
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};

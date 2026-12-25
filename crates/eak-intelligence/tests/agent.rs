@@ -254,6 +254,42 @@ fn autonomous_mode_uses_the_scope_but_destructive_commands_still_ask() {
     assert_eq!(e.project().schematic.symbols.len(), 1);
 }
 
+/// ADR-0083: the pre-authorisation of an autonomous run does not carry an unverified schematic to
+/// the board. The person is asked, sees the failing findings, and may still decide to go ahead.
+#[test]
+fn an_unverified_schematic_reaches_the_board_only_by_a_persons_decision() {
+    for allow in [false, true] {
+        let sync = call("c2", "SyncSchematicToPcb", json!({}));
+        let (mut a, p) = agent(
+            vec![
+                respond(ChatResponse::tool_calls("", vec![place_r("c1"), sync])),
+                respond(ChatResponse::text("done")),
+            ],
+            AgentMode::Autonomous,
+        );
+        a.config.pre_authorization = Some(approval(OperationClass::EngineeringImpacting));
+        let mut e = engine();
+        let asked = RefCell::new(vec![]);
+        let mut approver = |r: &ApprovalRequest| {
+            asked.borrow_mut().push(r.clone());
+            allow.then(|| approval(r.class))
+        };
+        let run = a.run(&mut e, "build it", &mut approver, &CancelToken::new());
+        let asked = asked.into_inner();
+        assert_eq!(asked.len(), 1, "only the synchronisation is asked about");
+        let warnings = asked[0].preview.warnings.join(" ");
+        assert!(warnings.contains("ERC-001"), "{warnings}");
+        assert_eq!(!e.project().pcb.footprints.is_empty(), allow);
+        assert_eq!(run.actions[1].response.is_some(), allow);
+        if !allow {
+            let results = tool_results(&p.requests()[1]);
+            assert!(results[1].is_error);
+            assert!(results[1].content.contains("ERC-001"));
+        }
+        assert!(p.requests()[0].system.contains("## Decision tree"));
+    }
+}
+
 #[test]
 fn stale_view_is_refused_until_the_agent_refreshes() {
     let mut e = engine();
