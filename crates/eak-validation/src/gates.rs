@@ -324,6 +324,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         &[
             ("DRC-002", Error),
             ("DRC-018", Error),
+            ("DRC-034", Error),
             ("DRC-005", Error),
             ("DRC-032", Error),
         ],
@@ -347,9 +348,9 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
 
     gates.push(from_findings(
         "annular_ring",
-        "Drill sizes, annular rings and hole spacing",
+        "Drill sizes, slot dimensions, annular rings and hole spacing",
         &drc,
-        &[("DRC-006", Error), ("DRC-019", Error)],
+        &[("DRC-006", Error), ("DRC-019", Error), ("DRC-035", Error)],
         true,
     ));
 

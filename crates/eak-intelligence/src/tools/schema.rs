@@ -547,6 +547,16 @@ pub fn routing_options() -> Value {
 
 /// Schema of a `FootprintDef`.
 pub fn footprint_def() -> Value {
+    let slot = obj(
+        &[
+            ("length", nm("overall slot length, longer than drill")),
+            (
+                "axis",
+                enumeration(&["x", "y"], "long side in footprint coordinates"),
+            ),
+        ],
+        &["length", "axis"],
+    );
     let pad = obj(
         &[
             ("number", string("pad number")),
@@ -558,7 +568,15 @@ pub fn footprint_def() -> Value {
             ("position", point("pad centre relative to footprint origin")),
             ("size_x", nm("pad width")),
             ("size_y", nm("pad height")),
-            ("drill", nullable(nm("finished hole diameter for THT pads"))),
+            (
+                "drill",
+                nullable(nm("finished hole diameter for THT pads; slot width with slot")),
+            ),
+            ("slot", nullable(slot)),
+            (
+                "plated",
+                boolean("false for a bare hole (NPTH): no copper, no pin, pad size = hole size; omit for a plated hole"),
+            ),
             (
                 "mask_expansion",
                 nullable(nm(

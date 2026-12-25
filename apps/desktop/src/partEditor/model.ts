@@ -72,6 +72,9 @@ export const normPad = (p: PadDef): PadDef => ({
   size_x: p.size_x,
   size_y: p.size_y,
   drill: p.kind === "tht" ? (p.drill ?? null) : null,
+  // Only written when set, as the engine does, so an untouched pad compares equal.
+  ...(p.kind === "tht" && p.slot ? { slot: { ...p.slot } } : {}),
+  ...(p.kind === "tht" && p.plated === false ? { plated: false } : {}),
   mask_expansion: p.mask_expansion ?? null,
   paste_expansion: p.kind === "smd" ? (p.paste_expansion ?? null) : null,
 });
@@ -369,7 +372,14 @@ export function draftProblems(d: ComponentDef): string[] {
     padSeen.add(p.number);
     if (p.size_x <= 0 || p.size_y <= 0) out.push(`Pad ${p.number} needs a positive size.`);
     if (p.kind === "tht" && !p.drill) out.push(`Through-hole pad ${p.number} needs a drill.`);
-    if (p.kind === "tht" && p.drill && p.drill >= Math.min(p.size_x, p.size_y)) out.push(`Pad ${p.number}: the drill leaves no annular ring.`);
+    if (p.kind === "tht" && p.drill) {
+      const [hx, hy] = holeSize(p, p.drill);
+      if (p.slot && p.slot.length <= p.drill) out.push(`Pad ${p.number}: the slot must be longer than it is wide.`);
+      if (p.plated === false) {
+        if (hx > p.size_x || hy > p.size_y) out.push(`Pad ${p.number}: the non-plated hole is larger than the pad size.`);
+        if (Object.values(d.pin_map).some((ps) => ps.includes(p.number))) out.push(`Pad ${p.number} is a non-plated hole and cannot be mapped to a pin.`);
+      } else if (hx >= p.size_x || hy >= p.size_y) out.push(`Pad ${p.number}: the drill leaves no annular ring.`);
+    }
     for (const [what, e] of [
       ["mask", p.mask_expansion],
       ["paste", p.paste_expansion],
@@ -511,6 +521,9 @@ export function padOutline(p: PadDef): Pt[] {
   ];
 }
 
+/** Hole extents (X, Y) in nm for a pad whose hole is `drill` wide. */
+const holeSize = (p: PadDef, drill: number): [number, number] => (!p.slot ? [drill, drill] : p.slot.axis === "x" ? [p.slot.length, drill] : [drill, p.slot.length]);
+
 export function footprintScene(f: FootprintDef): Scene {
   const objects: RenderObject[] = [];
   const cw = toMm(f.courtyard_half_w);
@@ -527,11 +540,16 @@ export function footprintScene(f: FootprintDef): Scene {
     const w = toMm(p.size_x);
     const h = toMm(p.size_y);
     const outline = padOutline(p);
-    const ops: DrawOp[] =
-      p.shape === "circle"
+    const ops: DrawOp[] = p.kind === "tht" && p.plated === false
+      ? []
+      : p.shape === "circle"
         ? [{ t: "circle", cx, cy, r: Math.min(w, h) / 2, fill: "--c-pad" }]
         : [{ t: "rect", x: cx - w / 2, y: cy - h / 2, w, h, radius: p.shape === "oval" ? Math.min(w, h) / 2 : 0, fill: "--c-pad" }];
-    if (p.kind === "tht" && p.drill) ops.push({ t: "circle", cx, cy, r: toMm(p.drill) / 2, fill: "--c-board" });
+    if (p.kind === "tht" && p.drill) {
+      const [hw, hh] = holeSize(p, p.drill).map(toMm);
+      const edge = p.plated === false ? { stroke: "--c-edge", lineWidth: 0.05 } : {};
+      ops.push(p.slot ? { t: "rect", x: cx - hw / 2, y: cy - hh / 2, w: hw, h: hh, radius: toMm(p.drill) / 2, fill: "--c-board", ...edge } : { t: "circle", cx, cy, r: toMm(p.drill) / 2, fill: "--c-board", ...edge });
+    }
     objects.push({ key: `pad:${p.number}`, ref: { kind: "pad", id: p.number }, layerKey: "body", bbox: boxOfPts(outline), hit: (x, y, tol) => Math.abs(x - cx) <= w / 2 + tol && Math.abs(y - cy) <= h / 2 + tol, selPoly: outline, ops, sig: JSON.stringify(p) });
     objects.push({ key: `padnum:${p.number}`, ref: null, layerKey: "labels", bbox: boxOfPts(outline), hit: () => false, ops: [{ t: "label", x: cx, y: cy, text: p.number, px: 10, colour: "--c-text", fitW: w, fitH: h, angle: 0 }], sig: `${p.number}|${cx}|${cy}|${w}|${h}` });
   }

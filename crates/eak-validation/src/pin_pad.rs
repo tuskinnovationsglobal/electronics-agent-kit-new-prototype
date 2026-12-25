@@ -8,7 +8,7 @@
 //! decided is `UNKNOWN` or `REQUIRES_HUMAN_APPROVAL`, never `PASS`. Nothing here mutates a
 //! design or a library.
 
-use crate::footprint::mechanical;
+use crate::footprint::{mechanical, mechanical_pad};
 use crate::state::{CheckState, RuleResult};
 use eak_core::{ComponentDef, PadDef, PinType, SymbolPin};
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,7 @@ pub fn exposed_pads(def: &ComponentDef) -> Vec<String> {
         .footprint
         .pads
         .iter()
-        .filter(|p| !mechanical(&p.number))
+        .filter(|p| !mechanical_pad(p))
         .collect();
     if pads.len() < 3 {
         return vec![];

@@ -238,7 +238,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                     )),
                 );
             }
-            let ring = (pad.size_x.min(pad.size_y) - d) / 2;
+            // A non-plated hole has no ring to check.
+            let Some(ring) = pad.annular_ring() else {
+                continue;
+            };
             if ring < c.min_annular_ring {
                 f.push(
                     finding(
@@ -256,10 +259,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                     .key(&format!("pad:{}:ring", pad.number))
                     .mm_min(to_mm(ring), to_mm(c.min_annular_ring))
                     .fix(format!(
-                        "Pad sizes come from the footprint: use a footprint for {} whose pad {} is at least {} across (drill + 2 x minimum ring).",
+                        "Pad sizes come from the footprint: use a footprint for {} whose pad {} leaves at least {} of copper on every side of its hole.",
                         fp.refdes,
                         pad.number,
-                        mm((d + 2 * c.min_annular_ring) as f64)
+                        mm(c.min_annular_ring as f64)
                     )),
                 );
             }
@@ -1003,6 +1006,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
 
     // DRC-018 / DRC-019 / DRC-020: holes and silkscreen-to-edge.
     f.extend(holes::copper_to_hole(p, geo, c.min_clearance));
+    // DRC-034 / DRC-035 and the DRC-005 part for holes without copper (ADR-0079).
+    f.extend(holes::fill_to_hole(geo, c.min_clearance));
+    f.extend(holes::bare_hole_to_edge(geo, c.board_edge_clearance));
+    f.extend(holes::slot_dimensions(&geo.holes));
     // The hole/hole and silk/outline matrix cells raise these minimums (Phase 1 C5, ADR-0046).
     let (hole_min, hole_basis) = match c.matrix_cell(ObjectClass::Hole, ObjectClass::Hole) {
         Some(m) if m > HOLE_TO_HOLE_MIN => (m, "clearance matrix hole / hole"),
@@ -1031,7 +1038,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-002", "Copper clearance", format!("min {}, net classes, declared net voltages, clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 B2 for declared voltages (table unverified against standard text)"),
         rule("DRC-003", "Shorts between nets", "", "EAK"),
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
-        rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out", mm(c.board_edge_clearance as f64)), "Project constraints"),
+        rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
         rule("DRC-006", "Drill size / annular ring", format!("drill ≥ {}, ring ≥ {}", mm(c.min_drill as f64), mm(c.min_annular_ring as f64)), "Project constraints"),
         rule("DRC-007", "Courtyard overlap", "", "EAK"),
         rule("DRC-008", "Track current capacity", format!("ΔT {} °C, IPC-2221 k 0.048 on outer / 0.024 on inner layers, copper weight of each track's own layer ({})", c.temp_rise_c, p.pcb.board.stackup.layers.iter().map(|l| format!("{} {} oz", l.layer.name(), l.copper_oz)).collect::<Vec<_>>().join(", ")), "IPC-2221 (via DESK audit; verified_against_standard = false)"),
@@ -1044,7 +1051,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-015", "Silkscreen over soldermask openings", format!("legend ink ≥ {} from pad openings (mask expansion {})", mm(silk::MASK_CLEARANCE as f64), mm(p.manufacturing.mask_expansion as f64)), "EAK default (common fabricator practice, not an IPC value; unverified)"),
         rule("DRC-016", "Copper on layers of the stackup", "tracks, zones and via spans must use layers the stackup has", "EAK"),
         rule("DRC-017", "Plane layers carry a zone", "every plane layer needs at least one zone", "EAK"),
-        rule("DRC-018", "Copper-to-hole clearance", format!("other-net copper ≥ {} (min clearance) from drill edges, on the layers each hole spans", mm(c.min_clearance as f64)), "Project constraints"),
+        rule("DRC-018", "Copper-to-hole clearance", format!("round plated holes: other-net copper ≥ {} (min clearance) from drill edges, on the layers each hole spans", mm(c.min_clearance as f64)), "Project constraints"),
         rule("DRC-019", "Hole-to-hole spacing", format!("drill edges ≥ {} apart", mm(HOLE_TO_HOLE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),
         rule("DRC-020", "Silkscreen-to-board-edge clearance", format!("legend ink ≥ {} inside the outline", mm(SILK_TO_EDGE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),
         rule("DRC-021", "Keep-out regions", "tracks, vias and component pads may not touch a region that forbids them on its layers; copper pours are kept out of the fill", "EAK (ADR-0042)"),
@@ -1103,6 +1110,25 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Via layer spans",
         format!("allowed: {}", c.allowed_via_spans()),
         "Project constraints (SetViaSpans); EAK (ADR-0070)",
+    ));
+    rules.push(rule(
+        "DRC-034",
+        "Slot and non-plated hole to copper clearance",
+        format!(
+            "copper of another net and zone fill ≥ {} (min clearance) from the edge of every slot; for a non-plated hole all copper, on every layer",
+            mm(c.min_clearance as f64)
+        ),
+        "Project constraints; EAK (ADR-0079)",
+    ));
+    rules.push(rule(
+        "DRC-035",
+        "Slot dimensions",
+        format!(
+            "plated slot ≥ {} wide, non-plated slot ≥ {} wide, length ≥ 2 x width",
+            mm(holes::MIN_PLATED_SLOT as f64),
+            mm(holes::MIN_BARE_SLOT as f64)
+        ),
+        "EAK default (common fabricator practice; unverified)",
     ));
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
@@ -1301,7 +1327,7 @@ fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
 }
 /// The rule that enforces a clearance-matrix cell, `None` when no rule does (Phase 1 C5,
 /// ADR-0046). Copper pairs are DRC-002 (between different nets), zone to zone DRC-032, copper to
-/// holes DRC-018, holes to holes DRC-019, copper to the outline DRC-005 and silkscreen to the
+/// holes DRC-018 (DRC-034 for slots and non-plated holes), holes to holes DRC-019, copper to the outline DRC-005 and silkscreen to the
 /// outline DRC-020.
 pub fn matrix_cell_rule(a: ObjectClass, b: ObjectClass) -> Option<&'static str> {
     use ObjectClass::*;

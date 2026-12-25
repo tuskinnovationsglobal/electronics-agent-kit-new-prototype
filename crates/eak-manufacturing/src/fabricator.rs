@@ -232,7 +232,11 @@ struct PadRect {
     hh: f64,
     net: Option<String>,
     drill: Option<f64>,
+    /// Centres of the two ends of the hole (equal when round).
+    hole: Option<(Point, Point)>,
+    ring: Option<f64>,
     tht: bool,
+    copper: bool,
 }
 
 impl PadRect {
@@ -278,7 +282,10 @@ fn pads(p: &Project) -> Vec<PadRect> {
                 hh: h as f64 / 2.0,
                 net: fp.pad_nets.get(&pad.number).cloned(),
                 drill: pad.drill.filter(|_| tht).map(|d| d as f64),
+                hole: p.pad_hole(fp, pad),
+                ring: pad.annular_ring().map(|r| r as f64),
                 tht,
+                copper: pad.has_copper(),
             });
         }
     }
@@ -338,7 +345,8 @@ fn not_checked(id: &str, title: &str, why: &str) -> DfmCheck {
 /// Run the capability / DFM rule check. `bom` is the BOM view of the same project.
 pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
     let mut checks: Vec<DfmCheck> = vec![];
-    let pads = pads(p);
+    // Non-plated holes have no copper: only the drill checks see them.
+    let (pads, bare): (Vec<PadRect>, Vec<PadRect>) = pads(p).into_iter().partition(|x| x.copper);
     let edges = outline_edges(p);
     let outline_ok = p.pcb.board.outline.len() >= 3;
 
@@ -528,7 +536,7 @@ pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
     // Fab-020 drills
     let mut a = Acc::new(
         "Fab-020",
-        "Drill diameter (vias and plated holes)",
+        "Drill diameter or slot width (vias, plated and non-plated holes)",
         format!(
             ">= {} (recommended plated hole >= {})",
             fmt_mm(profile.min_drill_mm),
@@ -550,6 +558,16 @@ pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
                 mm(d),
                 profile.min_drill_mm,
                 Some(profile.recommended_pth_drill_mm),
+            );
+        }
+    }
+    for x in &bare {
+        if let Some(d) = x.drill {
+            a.measure(
+                || format!("non-plated hole {}", x.label()),
+                mm(d),
+                profile.min_drill_mm,
+                None,
             );
         }
     }
@@ -575,10 +593,10 @@ pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
         );
     }
     for x in pads.iter().filter(|x| x.tht) {
-        if let Some(d) = x.drill {
+        if let Some(ring) = x.ring {
             a.measure(
                 || format!("pad {}", x.label()),
-                mm((2.0 * x.hw.min(x.hh) - d) / 2.0),
+                mm(ring),
                 profile.min_pth_ring_mm,
                 Some(profile.recommended_pth_ring_mm),
             );
@@ -591,27 +609,25 @@ pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
         "Fab-022",
         "Hole-to-hole spacing (edge to edge)",
         format!(
-            "via-via {}, with a plated pad hole {}",
+            "via-via {}, with a pad hole {}",
             fmt_mm(profile.min_via_hole_to_hole_mm),
             fmt_mm(profile.min_pad_hole_to_hole_mm)
         ),
     );
-    let mut holes: Vec<(String, Point, f64, bool)> = vec![];
+    let mut holes: Vec<(String, (Point, Point), f64, bool)> = vec![];
     for v in p.pcb.vias.values() {
-        holes.push((format!("via {}", v.id), v.position, v.drill as f64, false));
+        let at = (v.position, v.position);
+        holes.push((format!("via {}", v.id), at, v.drill as f64, false));
     }
-    for x in pads.iter().filter(|x| x.tht) {
-        if let Some(d) = x.drill {
-            let at = Point {
-                x: x.cx as i64,
-                y: x.cy as i64,
-            };
-            holes.push((format!("hole {}", x.label()), at, d, true));
+    for x in pads.iter().chain(&bare) {
+        if let (Some(d), Some(ends)) = (x.drill, x.hole) {
+            holes.push((format!("hole {}", x.label()), ends, d, true));
         }
     }
     for i in 0..holes.len() {
         for j in i + 1..holes.len() {
-            let gap = holes[i].1.dist(holes[j].1) - (holes[i].2 + holes[j].2) / 2.0;
+            let ((a0, a1), (b0, b1)) = (holes[i].1, holes[j].1);
+            let gap = segment_segment_distance(a0, a1, b0, b1) - (holes[i].2 + holes[j].2) / 2.0;
             let lim = if holes[i].3 || holes[j].3 {
                 profile.min_pad_hole_to_hole_mm
             } else {
@@ -761,7 +777,7 @@ pub fn dfm(p: &Project, bom: &[BomLine], profile: &Profile) -> DfmReport {
         (
             "Fab-054",
             "Plated-slot, NPTH and castellation rules",
-            "the EAK-IR has no slots, NPTH or castellated holes",
+            "slot widths and NPTH clearances are checked by DRC-034/035 against EAK defaults, not against Fabricator's numbers; the EAK-IR has no castellated holes",
         ),
         (
             "Fab-055",
@@ -809,10 +825,9 @@ pub fn cpl_csv(p: &Project) -> String {
         .footprints
         .values()
         .filter(|f| {
-            p.library.get(&f.component_id).is_some_and(|d| {
-                !d.footprint.pads.is_empty()
-                    && d.footprint.pads.iter().all(|x| x.kind == PadKind::Smd)
-            })
+            p.library
+                .get(&f.component_id)
+                .is_some_and(|d| d.footprint.is_surface_mount())
         })
         .collect();
     rows.sort_by_key(|f| {

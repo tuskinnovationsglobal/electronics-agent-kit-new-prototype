@@ -305,7 +305,12 @@ export interface PadGeom {
   position: Point;
   size_x: Nm;
   size_y: Nm;
+  /** Hole diameter, or the width of a slot. */
   drill: Nm | null;
+  /** Centres of the two rounded ends of a slot; absent for a round hole. */
+  slot?: [Point, Point] | null;
+  /** False for a bare hole (NPTH): no copper. Absent = plated. */
+  plated?: boolean;
   net: string | null;
 }
 export interface FootprintGeom {
@@ -1138,7 +1143,7 @@ export interface CopperItem {
   net: string;
   shape: CopperShape;
 }
-export interface BoardHole { object_id: Id; pad: string; label: string; center: Point; drill: Nm; net: string }
+export interface BoardHole { object_id: Id; pad: string; label: string; center: Point; drill: Nm; net: string; /** Centres of the two rounded ends (equal for a round hole). */ ends?: [Point, Point]; /** False for a bare hole (NPTH); absent = plated. */ plated?: boolean }
 export interface SilkStroke { a: Point; b: Point; width: Nm }
 export interface SceneBody3d { footprint_id: Id; symbol_id: Id; refdes: string; side: Side; x: number; y: number; z: number; sx: number; sy: number; sz: number; kind: string; color: string }
 /**
@@ -1206,7 +1211,12 @@ export interface PadDef {
   position: Point;
   size_x: number;
   size_y: number;
+  /** Hole diameter, or the width of a slot. */
   drill: number | null;
+  /** Oblong hole (schema v12); absent or null = round. */
+  slot?: { length: number; axis: "x" | "y" } | null;
+  /** False for a bare hole (NPTH, schema v12); absent = plated. */
+  plated?: boolean;
   /** Own solder-mask expansion per side (schema v5); absent or null = the board default. */
   mask_expansion?: number | null;
   /** Own paste expansion per side, SMD pads only (schema v5); absent or null = none. */

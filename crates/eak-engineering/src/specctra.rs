@@ -5,6 +5,7 @@
 //! derived from `Project`, and `.ses` is parsed using `eak_core::sexpr::parse` into typed
 //! track/via records that the runtime/harness applies via `Command::AddTrack` / `Command::AddVia`.
 
+use crate::board;
 use crate::netlist;
 use eak_core::geom::{to_mm, Nm, Point, Rotation};
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
@@ -142,6 +143,29 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     }
     write!(out, " {} {}", mm_str(outline[0].x), mm_str(outline[0].y)).unwrap();
     writeln!(out, "))").unwrap();
+    // Bare holes: nothing is routed through them on any layer.
+    for h in board::holes(project).iter().filter(|h| !h.plated) {
+        let (a, b, w) = (h.ends.0, h.ends.1, mm_str(h.drill));
+        if h.is_slot() {
+            writeln!(
+                out,
+                "    (keepout (path signal {w} {} {} {} {}))",
+                mm_str(a.x),
+                mm_str(a.y),
+                mm_str(b.x),
+                mm_str(b.y)
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "    (keepout (circle signal {w} {} {}))",
+                mm_str(a.x),
+                mm_str(a.y)
+            )
+            .unwrap();
+        }
+    }
     writeln!(out, "    (via \"eak_via\")").unwrap();
     let def_class = &project.constraints.default_class;
     writeln!(
@@ -191,7 +215,7 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
     for &comp_id in by_comp.keys() {
         writeln!(out, "    (image {}", quote_id(comp_id)).unwrap();
         if let Some(def) = project.library.get(comp_id) {
-            for pad in &def.footprint.pads {
+            for pad in def.footprint.pads.iter().filter(|x| x.has_copper()) {
                 let ps_name = format!(
                     "pad_{}x{}",
                     mm_str(pad.size_x).replace('.', "_"),

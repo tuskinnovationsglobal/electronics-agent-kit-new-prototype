@@ -32,7 +32,7 @@
 //! `AddTrack`/`AddVia` steps of one `Batch` command.
 
 use crate::clearance;
-use crate::copper::{distance, items, CopperItem, Core, ItemKind, Shape};
+use crate::copper::{distance, obstacles, CopperItem, Core, ItemKind, Shape};
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
 /// Corner style, conflict mode and via size live in the EAK-IR (the board saves the route tool's
 /// options, ADR-0044); the router re-exports them under their old paths.
@@ -328,7 +328,8 @@ pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
         res.message = Some(format!("layer {:?} is not in the stackup", req.layer));
         return res;
     }
-    let copper = items(p);
+    // Bare holes block routes like netless pads (ADR-0079).
+    let copper = obstacles(p);
     let outline = &p.pcb.board.outline;
     let edge_clearance = p.constraints.board_edge_clearance as f64;
     // Update PCB stages new footprints beside the board: every segment from there fails the
@@ -1034,6 +1035,7 @@ fn walkaround(rules: &Rules, req: &RouteStepRequest) -> Option<Vec<RouteSegment>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::copper::items;
     use eak_core::{Track, Via};
 
     fn board() -> Project {
