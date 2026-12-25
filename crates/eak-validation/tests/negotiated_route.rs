@@ -61,6 +61,8 @@ fn pads(p: &mut Project, id: &str, side: Side, size: (f64, f64), at: &[(f64, f64
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         })
         .collect();
     p.pcb.footprints.insert(
