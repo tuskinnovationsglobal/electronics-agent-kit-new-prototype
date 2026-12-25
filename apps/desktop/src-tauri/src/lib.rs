@@ -838,7 +838,7 @@ pub fn run_check(s: &Session, check: Check) -> Result<CheckResult, String> {
     let report = match check {
         Check::Erc => erc::run(&p),
         Check::Drc => drc::run(&p),
-        Check::Dfm => eak_validation::dfm::run(&p, &eak_validation::dfm::fabricator_standard()),
+        Check::Dfm => eak_validation::dfm::run(&p, &eak_validation::dfm::default_profile(&p)),
     };
     let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
     s.with_engine_at(&key, |e| {
@@ -1401,7 +1401,7 @@ fn release_reports(s: &Session, key: &ProjectKey, p: &Project) -> Result<Vec<Rep
         erc::run(p),
         drc::run(p),
         eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &eak_validation::dfm::fabricator_standard()),
+        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
     ];
     let mut evidence = Vec::with_capacity(reports.len());
     for r in &reports {

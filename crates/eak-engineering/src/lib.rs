@@ -47,7 +47,7 @@ pub mod placer;
 pub mod power;
 pub mod priority;
 pub mod rating;
-mod route_rules;
+pub mod route_rules;
 pub mod router;
 pub mod routing_intel;
 pub mod scene3d;

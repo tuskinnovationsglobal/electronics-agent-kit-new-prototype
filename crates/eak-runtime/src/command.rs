@@ -6,7 +6,7 @@ use eak_core::geom::{
 };
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
-use eak_engineering::{netlist, placer, router, schematic_draw};
+use eak_engineering::{netlist, placer, route_rules, router, schematic_draw};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1820,7 +1820,24 @@ fn connectivity_proof(p: &Project) -> Vec<String> {
     out
 }
 
+/// Tracks and vias a caller places itself are accepted wherever they are, so that an agent or
+/// script can place and then check; the routing rules they break come back as warnings.
 pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
+    let mut done = apply_step(p, cmd)?;
+    let places = |c: &Command| matches!(c, Command::AddTrack { .. } | Command::AddVia { .. });
+    let placed = match cmd {
+        Command::Batch { commands, .. } => commands.iter().any(places),
+        c => places(c),
+    };
+    if placed {
+        // After the last step: a batch may delete what an earlier step ran into.
+        let found = route_rules::placement_warnings(p, &done.created);
+        done.warnings.extend(found);
+    }
+    Ok(done)
+}
+
+fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     use Command::*;
     let mut created = vec![];
     let mut warnings = vec![];
@@ -4523,7 +4540,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         i + 1
                     )));
                 }
-                let step = apply(p, c).map_err(|e| {
+                let step = apply_step(p, c).map_err(|e| {
                     let msg = format!("batch step {} ({}): {e}", i + 1, c.name());
                     match e {
                         CommandError::NotFound(_) => CommandError::NotFound(msg),

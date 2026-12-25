@@ -211,7 +211,7 @@ fn fabricator_gate(p: &Project, fab: Option<&FabProfile>) -> Gate {
     if !fab.verified {
         unknown_unless_failed(
             &mut g,
-            format!("profile {} is an unverified transcription of the fabricator's published capabilities", fab.id),
+            format!("profile {} is unverified: {}", fab.id, fab.note),
         );
     }
     g

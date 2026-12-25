@@ -265,7 +265,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    touch no GND copper are dropped from the fill as dead copper.
 4. `run_check all`, then `run_gates`; fix what they report and repeat. Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
-   capabilities; without the argument the profile the project declares (`SetManufacturing`,
+   capabilities (1-2 layers); `"eak_multilayer"` holds a 3-6 layer board to EAK's own defaults,
+   which are no fabricator's figures. Without the argument the profile the project declares (`SetManufacturing`,
    `fabricator_profile`) is used, and one EAK has no data for (or `"none"`) leaves the capability
    gate UNKNOWN.
 

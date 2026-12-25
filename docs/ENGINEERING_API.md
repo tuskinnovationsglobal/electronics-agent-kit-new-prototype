@@ -60,7 +60,7 @@ class; the session approves up to `engineering_impacting` unless the user opted 
 report: `check`, `revision`, `input_sha256`, `outcome`, `errors`, `warnings`, `findings[]`
 (`id`, `rule_id`, `severity`, `message`, `objects`, `location`, `measured`, `required`,
 `suggested_fix`), `not_implemented`, `limitations`, `rules_evaluated`, `evidence_path`.
-`run_gates` (optional `fab_profile`: `fabricator_standard` or `none`; omitted, the profile the
+`run_gates` (optional `fab_profile`: `fabricator_standard`, `eak_multilayer` or `none`; omitted, the profile the
 project declares) evaluates the fail-closed gates.
 
 `schematic_readability` (optional `sheet`) is one such report about neatness, rules SCH-001..015,
