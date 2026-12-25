@@ -11,7 +11,7 @@ export type RightTab = "properties" | "filter" | "layers";
 export function rightTabs(pcb: boolean): { id: RightTab; label: string; disabled?: string }[] {
   return [
     { id: "properties", label: "Properties" },
-    { id: "filter", label: "Filter", ...(pcb ? { disabled: "Not available yet in the PCB: the selection filter (slice B3) covers the schematic only" } : {}) },
+    { id: "filter", label: "Filter", ...(pcb ? { disabled: "Not available yet in the PCB: the selection filter covers the schematic only" } : {}) },
     ...(pcb ? [{ id: "layers" as const, label: "Layers" }] : []),
   ];
 }

@@ -2,11 +2,12 @@
 // for a defect from the Phase 1 inventory: no-connect markers drawn on every sheet (F7), a
 // second marker on every click and no way to remove one (F7, ADR-0038), and a Place-tool click
 // on an existing symbol placing a new part on top of it.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
-import { SchematicView } from "../../SchematicView";
+import { SchematicView, TOOLS } from "../../SchematicView";
+import { pressTool } from "../../shell.test-data";
 import type { Command, Snapshot } from "../../types";
 import { boundsOf, fit, type ViewBox } from "../../viewport";
 import { noConnectOn, sheetNoConnects, toggleNoConnect } from "./noConnect";
@@ -80,7 +81,7 @@ describe("no-connect markers (F7)", () => {
 
     const r = render(<SchematicView snapshot={s} selected={null} onSelect={() => {}} edit={edit()} sheetId="sht_1" />);
     const svg = r.container.querySelector("svg.canvas")!;
-    fireEvent.click(screen.getByRole("button", { name: "No connect" }));
+    pressTool(TOOLS, "No connect");
     clickOn(svg, [46.3, 50.2]); // R1 pin 1 at (46, 50): already marked
     expect(sent).toEqual([{ type: "DeleteNoConnect", no_connect_id: "nc_1" }]);
   });
@@ -89,7 +90,7 @@ describe("no-connect markers (F7)", () => {
 describe("Place tool", () => {
   it("a click on an existing symbol never places a new part on top of it", () => {
     const r = render(<SchematicView snapshot={fixture()} selected={null} onSelect={() => {}} edit={edit()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Place" }));
+    pressTool(TOOLS, "Place");
     const body = r.container.querySelector(`[data-symbol-id="sym_r1"] rect.body`)!;
     clickOn(body, [50, 50]);
     expect(sent.filter((c) => c.type === "PlaceSymbol")).toEqual([]);

@@ -1,6 +1,6 @@
 // Registers the Terminal Workspace as a top-level app workspace (see ../shell/registry.ts); the
 // navigation rail lists it as "Terminal".
-// The "+" in the app bar bumps a nonce that the workspace turns into "open or create the current
+// Mod+Shift+T bumps a nonce that the workspace turns into "open or create the current
 // project's space".
 import { useSyncExternalStore } from "react";
 import { Icons } from "../shell/icons";
@@ -32,7 +32,6 @@ registerWorkspace({
   icon: Icons.terminal,
   order: 10,
   shortcut: "Mod+Shift+T",
-  newLabel: "New terminal space",
   onNew: bump,
   render: (ctx) => (
     <Terminal

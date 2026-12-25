@@ -1,9 +1,9 @@
 // Workspace registry: how a feature adds a whole workspace without editing the shell. Two places:
-//  * placement "app" (default): a top-level area of the navigation rail, after the EDA areas, such
-//    as the Terminal Workspace. It fills the main area beside the rail and stays mounted (hidden)
+//  * placement "app" (default): a top-level entry of the navigation rail, after Library, such as
+//    the Terminal Workspace. It fills the main area beside the rail and stays mounted (hidden)
 //    while another workspace is shown, so switching never kills its processes;
 //  * placement "eda": a document of the EDA workspace next to Schematic and PCB, such as the 3D
-//    board viewer: a navigation-rail entry that opens it as a document tab (slice C6).
+//    board viewer: a View menu entry and a key that open it as a document tab (slice C6).
 // A module in `src/workspaces/` named `*.workspace.ts(x)` is imported at start-up (workspaces.ts)
 // and calls `registerWorkspace`. Nothing is registered by default: an entry exists only when a
 // module that opens something real registers it, so there are no placeholder controls.
@@ -20,7 +20,7 @@ export interface WorkspaceContext {
   revision: number | null;
   /** Every project open in the window, with its folder. */
   openProjects: OpenProject[];
-  /** Opens Model settings (providers and models), the dialog the rail's Agents item used to open. */
+  /** Opens Model settings (providers and models), a dialog. */
   openModelSettings?: () => void;
   /** Shows another top-level workspace by id (e.g. "terminal"). */
   showWorkspace?: (id: string) => void;
@@ -50,19 +50,16 @@ export interface WorkspaceEntry {
   /** Shorter name for the navigation rail (e.g. "Terminal" for "Terminal Workspace"); `label` when absent. */
   navLabel?: string;
   placement?: "app" | "eda";
-  /** 20 px icon for the navigation rail button, drawn with `currentColor`. */
+  /** Longer tooltip of the navigation rail button; `label` when absent. */
+  title?: string;
+  /** placement "app": 20 px icon for the navigation rail button, drawn with `currentColor`. */
   icon?: ReactNode;
   /** Position among registered entries (lower first). */
   order?: number;
   /** Optional shortcut spec such as "Mod+Shift+T"; shown in the tooltip and palette. */
   shortcut?: string;
-  /**
-   * placement "app": the app bar's "+" runs this (create a new terminal space). The "+" exists only
-   * while some registered workspace provides it. It should make the workspace ready; the shell
-   * switches to the workspace afterwards.
-   */
+  /** placement "app": Mod+Shift+T runs this (create a new terminal space), then shows the workspace. */
   onNew?: () => void;
-  newLabel?: string;
   /** The workspace body, mounted the first time it is opened and then kept mounted. */
   render: (ctx: WorkspaceContext) => ReactNode;
 }

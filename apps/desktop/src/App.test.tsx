@@ -1,7 +1,7 @@
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, shellCmd } from "./shell.test-data";
 // End-to-end UI flow against a mocked Tauri IPC: verifies command names and argument
 // shapes the Rust layer expects, and that the UI re-renders engine state only.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,7 +34,7 @@ const response = (command: string, accepted: boolean): CommandResponse => ({
 let closed = false;
 beforeEach(() => {
   // The dock layout, including each dock's tab, is persisted per workspace (Phase 1 A3): start
-  // every test from the defaults (bottom dock on Log) rather than the last test's layout.
+  // every test from the defaults (bottom dock closed) rather than the last test's layout.
   localStorage.clear();
   calls = [];
   closed = false;
@@ -91,9 +91,8 @@ async function openFromRecent() {
   fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
   await screen.findByRole("img", { name: "Schematic canvas" });
   // The canvas appears at commit, but Workspace attaches its global key listener in a passive
-  // effect that can run later on a slow runner. The event-log line comes from the effect declared
-  // just before it (same flush), so once it renders the Ctrl+K/Ctrl+Z listener is attached.
-  await screen.findByText(/opened at revision 7/);
+  // effect and reads the event log after that: let both settle.
+  await act(() => new Promise<void>((r) => setTimeout(r, 0)));
 }
 
 describe("desktop shell flow", () => {
@@ -103,6 +102,7 @@ describe("desktop shell flow", () => {
       path: "/projects/fixture.eak",
       take_over_lock: false,
     });
+    fireEvent.click(screen.getByRole("button", { name: "Messages" }));
     expect(await screen.findByText(/opened at revision 7/)).toBeTruthy();
     expect(screen.getByText("revision 7")).toBeTruthy();
   });
@@ -143,16 +143,17 @@ describe("desktop shell flow", () => {
     });
   });
 
-  it("runs ERC and shows findings in the Engineering Monitor", async () => {
+  it("runs ERC and shows findings in Messages", async () => {
     await openFromRecent();
     fireEvent.click(screen.getByRole("button", { name: "Run ERC" }));
     expect(await screen.findByText(/D1 pin 1 \(K\) is unconnected/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Messages" })).toBeTruthy();
     expect(calls.find((c) => c.cmd === "run_check")!.args).toEqual({ check: "erc" });
   });
 
   it("close returns to Project Home", async () => {
     await openFromRecent();
-    fireEvent.click(screen.getByRole("button", { name: "Close project" }));
+    pickMenu("File", "Close project");
     await screen.findByRole("heading", { name: "Recent projects" });
   });
 });

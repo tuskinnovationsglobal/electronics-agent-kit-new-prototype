@@ -19,7 +19,7 @@
       "expectText": "VIN"
     },
     { "id": "g-two", "do": "count", "title": "Groups: two parts on the sheet", "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id]", "equals": 2, "shot": false },
-    { "id": "g-props-tab", "do": "click", "title": "Groups: the right dock's Properties tab", "selector": "aside.right-dock [role=\"tab\"]", "text": "Properties", "expect": "section[aria-label=\"Properties\"]", "shot": false },
+    { "id": "g-props-tab", "do": "menu", "menu": "View", "item": "Show Properties", "expect": "section[aria-label=\"Properties\"]", "title": "View › Show Properties opens the right panel (closed by default in the schematic)" },
     { "id": "g-find-open", "do": "key", "title": "Rename: Ctrl+F opens Find and replace (the label is a few pixels tall at this zoom, so it is selected by name)", "keys": "ctrl+f", "expect": "[role=\"search\"][aria-label=\"Find and replace\"] input[aria-label=\"Find\"]", "shot": false },
     { "id": "g-find-type", "do": "type", "title": "Rename: find VIN", "selector": "[role=\"search\"][aria-label=\"Find and replace\"] input[aria-label=\"Find\"]", "value": "VIN", "shot": false },
     { "id": "g-label-select", "do": "click", "title": "Rename: Select matches selects the net label; the Inspector shows its net name", "selector": "[role=\"search\"][aria-label=\"Find and replace\"] button", "text": "Select matches", "expect": "section[aria-label=\"Properties\"][data-mode=\"selection\"] input[aria-label=\"Net name\"]" },
@@ -27,7 +27,7 @@
     { "id": "g-label-field", "do": "click", "title": "Rename: focus the Net name field", "selector": "section[aria-label=\"Properties\"] input[aria-label=\"Net name\"]", "shot": false },
     { "id": "g-label-all", "do": "key", "title": "Rename: select the field's text", "keys": "ctrl+a", "shot": false },
     { "id": "g-label-type", "do": "type", "title": "Rename: type the new net name", "value": "VBAT", "shot": false },
-    { "id": "g-label-commit", "do": "key", "title": "Rename: Enter commits one RenameNetLabel (no delete + add)", "keys": "Return", "expect": "footer.status span.msg", "expectText": "RenameNetLabel" },
+    { "id": "g-label-commit", "do": "key", "keys": "Return", "expect": "footer.status span.msg", "expectText": "Rename net label", "title": "Rename: Enter commits one RenameNetLabel (no delete + add)" },
     { "id": "g-label-drawn", "do": "wait", "title": "Rename: the sheet draws the label as VBAT", "selector": "section[aria-label=\"Schematic view\"] g[data-label-id] text", "text": "VBAT", "shot": false },
     { "id": "g-label-one", "do": "count", "title": "Rename: still exactly one label (renamed in place)", "selector": "section[aria-label=\"Schematic view\"] g[data-label-id]", "equals": 1, "shot": false },
     { "id": "g-focus", "do": "click", "title": "Groups: click the empty sheet (clears the selection, focuses the canvas)", "selector": "section[aria-label=\"Schematic view\"] svg.canvas", "dx": 0, "dy": -200, "shot": false },

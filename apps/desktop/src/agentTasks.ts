@@ -76,11 +76,15 @@ export function currentTask(tasks: AgentTask[]): AgentTask | null {
   return tasks.length ? tasks[tasks.length - 1] : null;
 }
 
-/** One line, identical in both workspaces: revision on screen plus the task phase. */
-export function taskSummary(task: AgentTask | null, revision: number): string {
-  if (!task) return `rev ${revision}`;
+/** The task phase and its agent, noting when the task has not seen the revision on screen. */
+export function taskPhase(task: AgentTask, revision: number): string {
   const behind = task.revision < revision ? ` (task last saw rev ${task.revision})` : "";
-  return `rev ${revision} · ${PHASE_LABEL[task.phase]} · ${task.agent}${behind}`;
+  return `${PHASE_LABEL[task.phase]} · ${task.agent}${behind}`;
+}
+
+/** Terminal workspace line: revision on screen plus the task phase. */
+export function taskSummary(task: AgentTask | null, revision: number): string {
+  return task ? `rev ${revision} · ${taskPhase(task, revision)}` : `rev ${revision}`;
 }
 
 /** Tooltip: starting revision, title and the grounded detail (ERC/DRC counts, gate refusal). */

@@ -27,7 +27,7 @@ export const NOT_CERTIFIED =
 
 export function ReleaseCheckDialog({ revision, busy, onClose, onCheck }: { revision: number; busy: boolean; onClose: () => void; onCheck?: (c: ReleaseCheck) => void }) {
   const [check, setShown] = useState<ReleaseCheck | null>(null);
-  // Every check the view reads or runs is also handed to the workspace (journey bar, Problems).
+  // Every check the view reads or runs is also handed to the workspace (Project status, Messages).
   const setCheck = (c: ReleaseCheck) => {
     setShown(c);
     onCheck?.(c);
@@ -64,7 +64,7 @@ export function ReleaseCheckDialog({ revision, busy, onClose, onCheck }: { revis
       setRunning(false);
     }
   };
-  const blocked = busy ? "An engine command is running" : undefined;
+  const blocked = busy ? "Wait for the running command to finish" : undefined;
   const required = check?.gates.filter((g) => g.required) ?? [];
   const open = required.filter((g) => g.state !== "PASS");
 
