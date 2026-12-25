@@ -1534,7 +1534,8 @@ mod tests {
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060, and LayoutSchematic of ADR-0076); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        // ClassifyDomain of ADR-0060, and LayoutSchematic of ADR-0076); keep in step with
+        // REQUIREMENTS_TRACEABILITY INT-04.
         assert_eq!(tools.len(), 101);
         for t in &tools {
             assert!(t
