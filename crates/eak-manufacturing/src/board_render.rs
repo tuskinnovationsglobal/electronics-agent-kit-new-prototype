@@ -1073,6 +1073,35 @@ mod tests {
             let png = picture::png(&b.picture, 300).expect("a PNG");
             assert!(inked(&png) > 0.05, "{} is blank", view.name());
         }
+        // TEMPORARY: pictures for a look by eye; removed before the merge.
+        for view in [View::Top, View::Bottom, View::All] {
+            use std::io::Write;
+            let mut o = options();
+            if view == View::Top {
+                o.markers = vec![Marker {
+                    id: "DRC-001-x".into(),
+                    label: "1 DRC-001".into(),
+                    at: Point::mm(30.0, 5.0),
+                    error: true,
+                }];
+            }
+            let mut unrouted = p.clone();
+            if view == View::Bottom {
+                unrouted.pcb.tracks.clear();
+            }
+            let g = BoardGeometry::build(&unrouted);
+            let b = render(&unrouted, &g, &g.connectivity(), view, &o).unwrap();
+            let png = picture::png(&b.picture, 1400).unwrap();
+            let mut text = String::new();
+            for part in png.bytes.chunks(500) {
+                text.push_str(&format!("\nPIC {} ", view.name()));
+                for byte in part {
+                    text.push_str(&format!("{byte:02x}"));
+                }
+            }
+            text.push('\n');
+            std::io::stderr().write_all(text.as_bytes()).unwrap();
+        }
         // The buried via (In1 to In2) has no copper on the top layer.
         let top = render(p, &geo, &rats, View::Top, &options()).unwrap();
         assert_eq!(top.stats.vias, p.pcb.vias.len() - 1);
