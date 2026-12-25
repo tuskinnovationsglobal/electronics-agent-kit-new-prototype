@@ -26,12 +26,7 @@ use eak_core::{
 use std::collections::BTreeMap;
 
 const MM: Nm = 1_000_000;
-const ROTATIONS: [Rotation; 4] = [
-    Rotation::R0,
-    Rotation::R90,
-    Rotation::R180,
-    Rotation::R270,
-];
+const ROTATIONS: [Rotation; 4] = [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270];
 /// Courtyard gap around a supporting part (smaller than between other parts, to keep loops short).
 const TIGHT_GAP: Nm = 200_000;
 /// Position step of a supporting part around the pin it serves.
@@ -540,10 +535,7 @@ impl<'a> Model<'a> {
                     r.min.x + over * (-dir.x).max(0),
                     r.min.y + over * (-dir.y).max(0),
                 ),
-                max: Point::new(
-                    r.max.x - over * dir.x.max(0),
-                    r.max.y - over * dir.y.max(0),
-                ),
+                max: Point::new(r.max.x - over * dir.x.max(0), r.max.y - over * dir.y.max(0)),
             };
             self.inside(&on, 0)
                 && (0..part.pins.len()).all(|k| self.inside(&self.pin_rect(i, k, s), clearance))
@@ -792,7 +784,9 @@ impl<'a> Model<'a> {
                             (_, 1) => l.max.y,
                             _ => -l.min.y,
                         };
-                        reach + clearance
+                        // On round coordinates, which routing and pours prefer.
+                        let tidy = self.opt.grid.min(500_000);
+                        (reach + clearance + tidy - 1).div_euclid(tidy) * tidy
                     }
                 };
                 let mid = Point::new((e.a.x + e.b.x) / 2, (e.a.y + e.b.y) / 2);
@@ -1090,9 +1084,18 @@ impl<'a> Model<'a> {
                 let next = left.iter().copied().max_by_key(|i| {
                     let part = &self.parts[*i];
                     let regulator = ics && intel::is_regulator(part.def);
-                    let ready = part.links.first().is_some_and(|l| st.seats[l.part].is_some());
+                    let ready = part
+                        .links
+                        .first()
+                        .is_some_and(|l| st.seats[l.part].is_some());
                     let pull = self.attraction(&st, *i);
-                    (regulator, ready, pull, part.pins.len(), std::cmp::Reverse(*i))
+                    (
+                        regulator,
+                        ready,
+                        pull,
+                        part.pins.len(),
+                        std::cmp::Reverse(*i),
+                    )
                 });
                 let Some(i) = next else { break };
                 left.retain(|x| *x != i);
@@ -1122,7 +1125,11 @@ impl<'a> Model<'a> {
             st.seats[*i] = Some(*s);
         }
         let legal = moves.iter().all(|(i, s)| self.legal(st, *i, *s));
-        let after = if legal { self.cost(st, &set) } else { Cost::MAX };
+        let after = if legal {
+            self.cost(st, &set)
+        } else {
+            Cost::MAX
+        };
         for (i, o) in set.iter().zip(&old) {
             st.seats[*i] = *o;
         }

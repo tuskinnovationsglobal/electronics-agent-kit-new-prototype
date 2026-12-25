@@ -498,7 +498,10 @@ mod previous {
                         if phase(&f.refdes) == 1 {
                             cost = 20.0 * intel::edge_distance(at, &p.pcb.board.outline);
                         }
-                        let snap = pads.iter().map(|q| at.dist(*q)).fold(f64::INFINITY, f64::min);
+                        let snap = pads
+                            .iter()
+                            .map(|q| at.dist(*q))
+                            .fold(f64::INFINITY, f64::min);
                         if snap.is_finite() {
                             cost += 10.0 * snap;
                         }

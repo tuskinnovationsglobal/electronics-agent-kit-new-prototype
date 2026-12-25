@@ -235,9 +235,15 @@ pub fn antenna(def: &ComponentDef) -> Option<Facing> {
     let named = ["ANTENNA", "WROOM", "WROVER", "-MINI-1", "ESP-12"]
         .iter()
         .any(|k| id.contains(k));
-    let external = ["WROOM-1U", "WROOM-32U", "WROOM-32UE", "WROOM-02U", "MINI-1U"]
-        .iter()
-        .any(|k| id.contains(k));
+    let external = [
+        "WROOM-1U",
+        "WROOM-32U",
+        "WROOM-32UE",
+        "WROOM-02U",
+        "MINI-1U",
+    ]
+    .iter()
+    .any(|k| id.contains(k));
     if !named || external || def.footprint.pads.len() < 8 {
         return None;
     }
@@ -642,13 +648,7 @@ pub fn plan(p: &Project) -> Plan {
 }
 
 /// Absolute position of `pad` on footprint `id` if the footprint stood at `pos`/`rot`.
-pub fn pad_at(
-    p: &Project,
-    id: &str,
-    pos: Point,
-    rot: Rotation,
-    pad: &str,
-) -> Option<Point> {
+pub fn pad_at(p: &Project, id: &str, pos: Point, rot: Rotation, pad: &str) -> Option<Point> {
     let fp = p.pcb.footprints.get(id)?;
     let def = p.library.get(&fp.component_id)?;
     let pd = def.footprint.pads.iter().find(|x| x.number == pad)?;
