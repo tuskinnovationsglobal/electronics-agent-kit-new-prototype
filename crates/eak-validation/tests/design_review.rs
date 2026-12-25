@@ -1,0 +1,403 @@
+//! Design review checks (ERC-026..032): for each rule a circuit that passes, one that is
+//! reported and one the rule cannot judge (UNKNOWN with the reason, never PASS). Every circuit
+//! is built with typed commands.
+
+use eak_core::{builtin, Id, LabelKind, PinType, Point, Project, Rotation};
+use eak_runtime::{fixtures, Actor, Command as C, CommandRequest, Engine};
+use eak_validation::{erc, Bound, CheckState, Finding, Severity};
+
+/// Builds a schematic from parts whose pins are labelled with their nets.
+struct Board {
+    e: Engine,
+    skip: Vec<String>,
+    placed: usize,
+}
+
+impl Board {
+    fn new() -> Board {
+        Board::without(&[])
+    }
+
+    /// A board that leaves out the parts with these reference designators.
+    fn without(skip: &[&str]) -> Board {
+        Board {
+            e: Engine::in_memory(Project::new("review")),
+            skip: skip.iter().map(|s| s.to_string()).collect(),
+            placed: 0,
+        }
+    }
+
+    fn run(&mut self, command: C) -> Option<Id> {
+        let r = self.e.execute(CommandRequest {
+            expected_revision: self.e.project().revision,
+            actor: Actor::human(),
+            command,
+            approval: None,
+        });
+        assert!(r.accepted, "{}: {:?}", r.command, r.error);
+        r.created.first().cloned()
+    }
+
+    /// Places `component` and labels its pins: `nets` is `1=GND 2=+3V3`; an empty `value` keeps
+    /// the library's.
+    fn part(&mut self, component: &str, refdes: &str, value: &str, nets: &str) {
+        if self.skip.iter().any(|s| s == refdes) {
+            return;
+        }
+        let (col, row) = (self.placed % 7, self.placed / 7);
+        self.placed += 1;
+        let id = self.run(C::PlaceSymbol {
+            sheet_id: None,
+            component_id: component.into(),
+            position: Point::mm(30.0 + 40.0 * col as f64, 30.0 + 50.0 * row as f64),
+            rotation: Rotation::R0,
+            refdes: Some(refdes.into()),
+            value: Some(value.to_string()).filter(|v| !v.is_empty()),
+        });
+        let id = id.expect("symbol id");
+        for word in nets.split_whitespace() {
+            let (pin, net) = word.split_once('=').expect("pin=net");
+            self.run(C::LabelPin {
+                symbol_id: id.clone(),
+                pin: pin.into(),
+                name: net.into(),
+                kind: LabelKind::Net,
+                scope: Default::default(),
+                power_style: None,
+            });
+        }
+    }
+
+    /// Adds a library part made from the built-in `base` with these pin names, in order.
+    fn define(&mut self, base: &str, id: &str, name: &str, pins: &str) {
+        let mut def = builtin::get(base).expect("built-in part");
+        def.id = id.into();
+        def.name = name.into();
+        for (pin, name) in def.symbol.pins.iter_mut().zip(pins.split_whitespace()) {
+            pin.name = name.into();
+        }
+        self.run(C::UpsertComponentDefinition {
+            definition: Box::new(def),
+        });
+    }
+
+    fn done(self) -> Project {
+        self.e.project().clone()
+    }
+}
+
+fn found(p: &Project, rule: &str) -> Vec<Finding> {
+    let mut f = erc::run(p).findings;
+    f.retain(|f| f.rule_id == rule);
+    for f in &f {
+        assert!(!f.objects.is_empty() && f.location.is_some(), "{f:?}");
+        assert!(f.suggested_fix.is_some(), "{f:?}");
+    }
+    f
+}
+
+/// The rule reports exactly one finding, a warning whose message has all these words.
+fn one(p: &Project, rule: &str, words: &[&str]) -> Finding {
+    let mut f = found(p, rule);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let f = f.remove(0);
+    assert_eq!(f.severity, Severity::Warning, "{f:?}");
+    for w in words {
+        assert!(f.message.contains(w), "{w}: {}", f.message);
+    }
+    f
+}
+
+fn passes(p: &Project, rule: &str) {
+    let r = erc::run(p);
+    let rr = r.rule_results.iter().find(|x| x.rule_id == rule).unwrap();
+    assert!(found(p, rule).is_empty(), "{:?}", found(p, rule));
+    assert_eq!(rr.state, CheckState::Pass, "{rule}: {}", rr.reason);
+}
+
+/// The rule is UNKNOWN without a finding; its reason names what was not checked, and the
+/// report's limitations repeat it.
+fn unknown(p: &Project, rule: &str, words: &str) {
+    let r = erc::run(p);
+    let rr = r.rule_results.iter().find(|x| x.rule_id == rule).unwrap();
+    assert!(found(p, rule).is_empty(), "{:?}", found(p, rule));
+    assert_eq!(rr.state, CheckState::Unknown, "{rule}");
+    assert!(rr.reason.contains("not checked"), "{}", rr.reason);
+    assert!(rr.reason.contains(words), "{}", rr.reason);
+    let listed = |l: &String| l.starts_with(rule) && l.contains(words);
+    assert!(r.limitations.iter().any(listed), "{:?}", r.limitations);
+}
+
+fn set_value(p: &mut Project, refdes: &str, value: &str) {
+    let mut all = p.schematic.symbols.values_mut();
+    all.find(|s| s.refdes == refdes).unwrap().value = value.into();
+}
+
+/// An LDO, an ESP32-C3 module and an I2C sensor with everything they need.
+fn sensor_board(skip: &[&str]) -> Board {
+    let mut b = Board::without(skip);
+    b.part("AMS1117-3.3_SOT-223", "U1", "", "1=GND 2=+3V3 3=+5V");
+    b.part("C_0805", "C1", "10u", "1=+5V 2=GND");
+    b.part("C_0805", "C2", "10u", "1=+3V3 2=GND");
+    let nets = "1=GND 3=+3V3 8=EN 18=SDA 19=SCL";
+    b.part("ESP32-C3-MINI-1", "U2", "", nets);
+    b.part("C_0603", "C3", "100n", "1=+3V3 2=GND");
+    b.part("SHT40_DFN-4", "U3", "", "1=SDA 2=SCL 3=+3V3 4=GND");
+    b.part("C_0603", "C4", "100n", "1=+3V3 2=GND");
+    b.part("R_0603", "R1", "4k7", "1=+3V3 2=SDA");
+    b.part("R_0603", "R2", "4k7", "1=+3V3 2=SCL");
+    b.part("R_0603", "R3", "10k", "1=+3V3 2=EN");
+    b.part("C_0603", "C5", "1u", "1=EN 2=GND");
+    b
+}
+
+#[test]
+fn the_reference_design_passes_every_review_rule() {
+    let mut e = Engine::in_memory(Project::new("ref"));
+    fixtures::build_schematic(&mut e).unwrap();
+    for n in 26..=32 {
+        passes(e.project(), &format!("ERC-{n:03}"));
+    }
+}
+
+#[test]
+fn a_complete_sensor_board_passes_and_a_stripped_one_does_not() {
+    let p = sensor_board(&[]).done();
+    for n in 26..=32 {
+        passes(&p, &format!("ERC-{n:03}"));
+    }
+    // The live test this module answers: no decoupling, no I2C pull-ups, no EN pull-up.
+    let p = sensor_board(&["C3", "C4", "R1", "R2", "R3"]).done();
+    one(&p, "ERC-026", &["+3V3", "U2.3V3", "U3.VDD", "3 expected"]);
+    let i2c = found(&p, "ERC-027");
+    assert_eq!(i2c.len(), 2, "{i2c:?}");
+    assert!(i2c.iter().any(|f| f.message.contains("net SDA has no")));
+    assert!(i2c.iter().any(|f| f.message.contains("net SCL has no")));
+    one(&p, "ERC-028", &["U2", "enable pin EN (8)", "only C5"]);
+}
+
+#[test]
+fn erc_026_counts_capacitors_per_ic() {
+    // One of the two IC capacitors is missing: the net still has two, ERC-010 is content.
+    let p = sensor_board(&["C4"]).done();
+    assert!(found(&p, "ERC-010").is_empty());
+    one(&p, "ERC-026", &["2 capacitor(s)", "C2, C3"]);
+    // Bulk capacitors do not decouple an IC.
+    let mut p = sensor_board(&[]).done();
+    set_value(&mut p, "C3", "100u");
+    set_value(&mut p, "C4", "47uF/10V");
+    one(&p, "ERC-026", &["2 of them bulk"]);
+    // An IC whose library part has no supply pin cannot be judged.
+    let mut p = sensor_board(&[]).done();
+    let def = p.library.get_mut("SHT40_DFN-4").unwrap();
+    def.symbol.pins[2].name = "A1".into();
+    def.symbol.pins[2].electrical_type = PinType::Bidirectional;
+    unknown(&p, "ERC-026", "U3: no supply pin");
+}
+
+#[test]
+fn erc_027_wants_one_pull_up_of_a_sane_value() {
+    let mut b = sensor_board(&[]);
+    b.part("R_0603", "R4", "10k", "1=+3V3 2=SDA");
+    one(&b.done(), "ERC-027", &["SDA", "2 pull-up resistors", "R4"]);
+
+    let mut p = sensor_board(&[]).done();
+    set_value(&mut p, "R1", "330R");
+    let f = one(&p, "ERC-027", &["SDA", "330 Ω", "1 kΩ"]);
+    assert_eq!(f.measured.unwrap().value, 330.0);
+    assert_eq!(f.required.unwrap().bound, Bound::Min);
+    // 5 V needs (5 - 0.4) V / 3 mA = 1533 Ω.
+    set_value(&mut p, "R1", "1k5");
+    passes(&p, "ERC-027");
+    p.constraints.net_voltages_v.insert("+3V3".into(), 5.0);
+    let f = one(&p, "ERC-027", &["SDA"]);
+    assert_eq!(f.required.unwrap().value, 1533.0);
+}
+
+#[test]
+fn erc_027_follows_series_resistors_and_leaves_off_board_buses_open() {
+    // The pull-up may sit on either side of a damping resistor.
+    let mut b = Board::new();
+    b.part("SHT40_DFN-4", "U1", "", "1=SDA 2=SCL 3=+3V3 4=GND");
+    b.part("R_0603", "R1", "33", "1=SDA 2=SDA_MCU");
+    b.part("R_0603", "R2", "4k7", "1=+3V3 2=SDA_MCU");
+    b.part("R_0603", "R3", "4k7", "1=+3V3 2=SCL");
+    passes(&b.done(), "ERC-027");
+    // Only the sensor is here: the pull-ups may be on the board J1 leads to.
+    let mut b = Board::new();
+    b.part("SHT40_DFN-4", "U1", "", "1=SDA 2=SCL 3=+3V3 4=GND");
+    let nets = "1=+3V3 2=GND 3=SDA 4=SCL";
+    b.part("CONN_1x04_P2.54", "J1", "", nets);
+    unknown(&b.done(), "ERC-027", "leaves the board through J1");
+}
+
+#[test]
+fn erc_028_accepts_ties_and_no_connect_and_asks_about_connectors() {
+    let ldo = |en: &str| {
+        let mut b = Board::new();
+        let nets = format!("1=VIN 2=GND 5=+3V3 {en}");
+        b.part("LDO_SOT-23-5", "U1", "", &nets);
+        b
+    };
+    passes(&ldo("3=VIN").done(), "ERC-028");
+    one(&ldo("3=EN").done(), "ERC-028", &["U1 enable pin EN (3)"]);
+    one(&ldo("").done(), "ERC-028", &["U1 enable pin EN (3)"]);
+    // Explicitly marked no-connect.
+    let mut b = ldo("");
+    let u1 = b.e.project().schematic.symbols.keys().next().cloned();
+    b.run(C::SetNoConnect {
+        symbol_id: u1.unwrap(),
+        pin: "3".into(),
+    });
+    passes(&b.done(), "ERC-028");
+    // A connector may drive it.
+    let mut b = ldo("3=EN");
+    b.part("CONN_1x02_P2.54", "J1", "", "1=EN 2=GND");
+    unknown(&b.done(), "ERC-028", "J1.P1 may set it");
+    // The ATtiny's bidirectional reset pin may have an internal pull-up.
+    let mut b = Board::new();
+    b.part("ATTINY85_SOIC-8", "U1", "", "1=RST 4=GND 8=+5V");
+    unknown(&b.done(), "ERC-028", "internal pull");
+}
+
+/// A USB-C receptacle J1 with CC1 and CC2 on these nets.
+fn usb_c(cc1: &str, cc2: &str) -> Board {
+    let mut b = Board::new();
+    let pins = "VBUS CC1 CC2 D+ D- GND";
+    b.define("CONN_1x06_P2.54", "USB_C", "USB-C receptacle", pins);
+    let nets = format!("1=VBUS 2={cc1} 3={cc2} 6=GND");
+    b.part("USB_C", "J1", "", &nets);
+    b
+}
+
+#[test]
+fn erc_029_wants_one_rd_per_cc_pin() {
+    let mut b = usb_c("CC1", "CC2");
+    b.part("R_0603", "R1", "5.1k", "1=CC1 2=GND");
+    b.part("R_0603", "R2", "5k1 1%", "1=CC2 2=GND");
+    let mut p = b.done();
+    passes(&p, "ERC-029");
+    set_value(&mut p, "R2", "56k");
+    let f = one(&p, "ERC-029", &["J1 CC2", "56 kΩ", "R2"]);
+    assert_eq!(f.measured.unwrap().value, 56000.0);
+    assert_eq!(f.required.unwrap().value, 5610.0);
+    set_value(&mut p, "R2", "tbd");
+    unknown(&p, "ERC-029", "value 'tbd' of R2");
+
+    let mut b = usb_c("CC1", "CC2");
+    b.part("R_0603", "R1", "5.1k", "1=CC1 2=GND");
+    one(&b.done(), "ERC-029", &["J1 CC2", "no 5.1 kΩ"]);
+
+    let mut b = usb_c("CC", "CC");
+    b.part("R_0603", "R1", "5.1k", "1=CC 2=GND");
+    one(&b.done(), "ERC-029", &["J1", "share net CC"]);
+}
+
+#[test]
+fn erc_029_does_not_judge_sources_or_unnamed_cc_pins() {
+    let mut b = usb_c("CC1", "CC2");
+    b.part("R_0603", "R1", "56k", "1=CC1 2=VBUS");
+    b.part("R_0603", "R2", "56k", "1=CC2 2=VBUS");
+    unknown(&b.done(), "ERC-029", "a source, not a sink");
+
+    let mut b = Board::new();
+    let pins = "A4 A5 B5 A6 A7 A1";
+    b.define("CONN_1x06_P2.54", "USB_C", "USB-C receptacle", pins);
+    b.part("USB_C", "J1", "", "1=VBUS 6=GND");
+    unknown(&b.done(), "ERC-029", "without pins named CC1 and CC2");
+}
+
+/// A crystal (library CL 20 pF) with these load capacitors; an empty value leaves one out.
+fn crystal(c1: &str, c2: &str) -> Project {
+    let mut b = Board::new();
+    b.part("XTAL_HC-49US", "Y1", "", "1=XIN 2=XOUT");
+    for (refdes, value, net) in [("C1", c1, "XIN"), ("C2", c2, "XOUT")] {
+        if !value.is_empty() {
+            b.part("C_0603", refdes, value, &format!("1={net} 2=GND"));
+        }
+    }
+    b.done()
+}
+
+#[test]
+fn erc_030_checks_presence_match_and_value() {
+    // CL 20 pF: 2 (20 - 7) = 26 pF to 2 (20 - 2) = 36 pF each.
+    passes(&crystal("33p", "33pF/50V"), "ERC-030");
+    one(&crystal("33p", ""), "ERC-030", &["Y1 pin 2", "XOUT"]);
+    let f = one(&crystal("10p", "10p"), "ERC-030", &["26 to 36 pF"]);
+    assert_eq!(f.measured.unwrap().value, 10.0);
+    assert_eq!(f.required.unwrap().value, 26.0);
+    one(&crystal("27p", "39p"), "ERC-030", &["differ", "27 pF"]);
+    // Without a CL rating the values cannot be judged.
+    let mut p = crystal("33p", "33p");
+    p.library.get_mut("XTAL_HC-49US").unwrap().ratings.clear();
+    unknown(&p, "ERC-030", "no load_capacitance rating");
+    unknown(&crystal("33p", "tbd"), "ERC-030", "C2 is not a cap");
+}
+
+/// The LMR33630 buck converter: VIN to +5V through L1.
+fn buck(skip: &[&str]) -> Project {
+    let mut b = Board::without(skip);
+    let nets = "1=GND 2=VIN 3=VIN 5=FB 6=VCC 7=BOOT 8=SW 9=GND";
+    b.part("LMR33630_HSOIC-8", "U1", "", nets);
+    b.part("C_1210", "C1", "10u", "1=VIN 2=GND");
+    b.part("C_0603", "C2", "1u", "1=VCC 2=GND");
+    b.part("C_0603", "C3", "100n", "1=BOOT 2=SW");
+    b.part("L_SRP1038A", "L1", "", "1=SW 2=+5V");
+    b.part("C_1210", "C4", "22u", "1=+5V 2=GND");
+    b.done()
+}
+
+#[test]
+fn erc_031_checks_linear_and_switching_regulators() {
+    let p = sensor_board(&["C1"]).done();
+    one(&p, "ERC-031", &["U1 input net +5V", "VIN"]);
+    let p = sensor_board(&["C2", "C3", "C4"]).done();
+    one(&p, "ERC-031", &["U1 output net +3V3", "VOUT"]);
+
+    passes(&buck(&[]), "ERC-031");
+    one(&buck(&["C1"]), "ERC-031", &["U1 input net VIN"]);
+    one(&buck(&["C2"]), "ERC-031", &["U1 output net VCC"]);
+    let p = buck(&["C4"]);
+    one(&p, "ERC-031", &["U1 output net +5V", "through L1"]);
+    // Without the inductor the output net is not known.
+    unknown(&buck(&["L1"]), "ERC-031", "no output found");
+}
+
+#[test]
+fn erc_032_wants_a_resistance_in_series_with_an_led() {
+    // LED pin 1 is the cathode, pin 2 the anode.
+    let mut b = Board::new();
+    b.part("R_0603", "R1", "330", "1=+3V3 2=A1");
+    b.part("LED_0603", "D1", "", "1=GND 2=A1");
+    passes(&b.done(), "ERC-032");
+
+    // Straight across the supply is certain, so it is an error.
+    let mut b = Board::new();
+    b.part("LED_0603", "D1", "", "1=GND 2=+3V3");
+    let f = found(&b.done(), "ERC-032");
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].severity, Severity::Error);
+
+    // From a GPIO, and through a transistor switch.
+    let mut b = Board::new();
+    b.part("ATTINY85_SOIC-8", "U1", "", "4=GND 5=LED 8=+5V");
+    b.part("LED_0603", "D1", "", "1=GND 2=LED");
+    one(&b.done(), "ERC-032", &["D1", "U1.PB0", "GND"]);
+    let switched = |source: &str| {
+        let mut b = Board::new();
+        b.part("LED_0603", "D1", "", "1=K1 2=+5V");
+        let nets = format!("1=GATE 2={source} 3=K1");
+        b.part("Q_NMOS_SOT-23", "Q1", "", &nets);
+        b.part("R_0603", "R1", "100", "1=S1 2=GND");
+        b.done()
+    };
+    one(&switched("GND"), "ERC-032", &["D1", "+5V", "GND"]);
+    passes(&switched("S1"), "ERC-032");
+
+    // What the connector leads to is not known.
+    let mut b = Board::new();
+    b.part("LED_0603", "D1", "", "1=GND 2=A1");
+    b.part("CONN_1x02_P2.54", "J1", "", "1=A1 2=GND");
+    unknown(&b.done(), "ERC-032", "leaves through J1");
+}
