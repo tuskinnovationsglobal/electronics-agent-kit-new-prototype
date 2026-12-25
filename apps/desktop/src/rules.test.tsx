@@ -165,6 +165,7 @@ describe("rule tables", () => {
     expect(matrixCellRule("via", "track")).toBe("DRC-002");
     expect(matrixCellRule("hole", "th_pad")).toBe("DRC-018");
     expect(matrixCellRule("silk", "outline")).toBe("DRC-020");
+    expect(matrixCellRule("zone", "zone")).toBe("DRC-032");
     expect(matrixCellRule("zone", "track")).toBeNull();
     open();
     expect(screen.getByLabelText("Track to Zone clearance (mm)").getAttribute("title")).toContain("UNKNOWN");

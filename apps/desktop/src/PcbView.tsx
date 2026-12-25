@@ -449,7 +449,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   // The finished route as ONE Batch (one revision, one undo step), with the committed tracks it
   // makes redundant removed in the same Batch when loop removal is on.
   const routeCommand = (d: RouteDraft) =>
-    routeBatch(d, removeLoops ? loopTracks(d, Object.values(pcb.tracks), Object.values(pcb.vias), snapshot.geometry.footprints) : []);
+    routeBatch(d, removeLoops ? loopTracks(d, Object.values(pcb.tracks), Object.values(pcb.vias), snapshot.geometry.footprints) : [], snapshot.project.constraints?.via_spans);
   const finishRoute = () => {
     const cmd = draft ? routeCommand(draft) : null;
     dispatch({ type: "cancel" });
@@ -515,7 +515,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   };
   // EditTrack keeps the track's id, so the edited track stays selected.
   const applyTrackEdit = (change: { width?: number; layer?: CopperLayer }) => {
-    const board = { order, tracks: Object.values(pcb.tracks), vias: Object.values(pcb.vias), footprints: snapshot.geometry.footprints };
+    const board = { order, tracks: Object.values(pcb.tracks), vias: Object.values(pcb.vias), footprints: snapshot.geometry.footprints, viaSpans: snapshot.project.constraints?.via_spans };
     const cmd = selTrack ? trackEdit(selTrack, change, board) : null;
     if (cmd && "refuse" in cmd) return edit?.notify(cmd.refuse);
     if (cmd && edit) void edit.execute(cmd);

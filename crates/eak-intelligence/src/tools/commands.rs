@@ -597,7 +597,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AddVia { .. } => (
             D::Pcb,
-            "Add a via on a net: through by default, or blind/buried by giving from and to layers.",
+            "Add a via on a net: a through via unless from and to are given. A blind/buried span is refused unless the board allows it (SetViaSpans); declare one only when the user has approved it, since it raises fabrication cost.",
             obj(
                 &[
                     ("position", point("via centre")),
@@ -617,7 +617,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AddZone { .. } => (
             D::Pcb,
-            "Add a copper pour zone on a net.",
+            "Add a copper pour zone on a net. Where zones of different nets overlap on a layer, the one with the smaller outline area keeps its copper and the other is cut back by the clearance (equal areas: net name, then id).",
             obj(
                 &[
                     ("layer", copper_layer()),
@@ -902,7 +902,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetViaSpans { .. } => (
             D::Constraints,
-            "Replace the blind/buried via spans the router may use besides through vias (empty = through vias only).",
+            "Replace the blind/buried via spans the board allows besides through vias (empty = through vias only). AutoRoute and AddVia use no other span, and DRC-033 reports existing vias of any other span.",
             obj(&[("spans", array(via_span(), "allowed via spans"))], &[]),
         ),
         SetEngineeringInputs { .. } => (

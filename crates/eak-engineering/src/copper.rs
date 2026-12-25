@@ -1,9 +1,14 @@
 //! PCB copper model: exact shapes for pads, tracks and vias, shape-to-shape distance,
 //! rasterised zone fill and physical copper connectivity.
 
-use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
+use crate::clearance;
+use crate::fill_view::rects_of;
+use eak_core::geom::{
+    point_in_polygon, point_segment_distance, polygon_area2, segment_segment_distance,
+};
 use eak_core::{
-    CopperLayer, Id, Nm, PadKind, PadShape, Point, Project, Rect, Rotation, Side, Zone,
+    Constraints, CopperLayer, Id, Nm, ObjectClass, PadKind, PadShape, Point, Project, Rect,
+    Rotation, Side, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -241,8 +246,9 @@ pub fn items(p: &Project) -> Vec<CopperItem> {
     out
 }
 
-/// Rasterised zone fill: zone polygon minus (other-net copper inflated by clearance), with
-/// thermal reliefs around same-net pads (a copper-free gap bridged by up to four spokes).
+/// Rasterised zone fill: zone polygon minus (other-net copper and higher-priority zones of other
+/// nets, inflated by clearance), with thermal reliefs around same-net pads (a copper-free gap
+/// bridged by up to four spokes).
 #[derive(Debug, Clone)]
 pub struct ZoneFill {
     pub zone_id: Id,
@@ -291,6 +297,79 @@ impl ZoneFill {
         let n = self.cells.iter().filter(|&&k| k != 0).count() as f64;
         n * (self.pitch as f64 / 1e6).powi(2)
     }
+    /// The raster's extent: every filled cell lies inside it.
+    fn bbox(&self) -> Rect {
+        let (w, h) = (self.cols as Nm * self.pitch, self.rows as Nm * self.pitch);
+        Rect {
+            min: self.origin,
+            max: Point::new(self.origin.x + w, self.origin.y + h),
+        }
+    }
+}
+
+/// Zone priority (ADR-0070): whether `a` keeps its copper where it overlaps `b`, a zone of
+/// another net on the same layer. The zone with the smaller outline area wins, so an island drawn
+/// inside a plane is cut out of the plane; equal areas go to the net name, then the zone id.
+/// A strict total order, so exactly one of two zones yields.
+pub fn zone_outranks(a: &Zone, b: &Zone) -> bool {
+    let area = |z: &Zone| polygon_area2(&z.outline).unsigned_abs();
+    (area(a), &a.net, &a.id) < (area(b), &b.net, &b.id)
+}
+
+/// The clearance (nm) kept between the fills of two zones of different nets on one layer: the
+/// largest of the DRC-002 rule between the nets, both zones' own clearances and the zone / zone
+/// clearance-matrix cell. The fill keeps it and DRC-032 checks it.
+pub fn zone_clearance(c: &Constraints, a: &Zone, b: &Zone) -> f64 {
+    let own = a.clearance.max(b.clearance);
+    let cell = c
+        .matrix_cell(ObjectClass::Zone, ObjectClass::Zone)
+        .unwrap_or(0);
+    clearance::required(c, &a.net, &b.net, a.layer).max(own.max(cell) as f64)
+}
+
+/// The smallest gap (nm) between the filled copper of two fills on one layer and the middle of
+/// that gap, or `None` when it is more than `limit`. 0 = the copper touches or overlaps. Measured
+/// between the filled cells themselves, which are what the Gerber writer emits.
+pub fn fill_gap(a: &ZoneFill, b: &ZoneFill, limit: f64) -> Option<(f64, Point)> {
+    let reach = limit.max(0.0).ceil() as Nm;
+    if a.layer != b.layer || !a.bbox().inflate(reach + 1).intersects(&b.bbox()) {
+        return None;
+    }
+    // Rectangles of `f` within reach of `other`, sorted by their first row.
+    let near = |f: &ZoneFill, other: &ZoneFill| {
+        let bb = other.bbox().inflate(reach);
+        let mut rects = rects_of(f);
+        rects.retain(|r| {
+            r[0] <= bb.max.x && r[2] >= bb.min.x && r[1] <= bb.max.y && r[3] >= bb.min.y
+        });
+        rects.sort_by_key(|r| r[1]);
+        rects
+    };
+    let (ra, rb) = (near(a, b), near(b, a));
+    let mut best: Option<(f64, Point)> = None;
+    let mut first = 0;
+    for r in &ra {
+        while first < rb.len() && rb[first][3] + reach < r[1] {
+            first += 1;
+        }
+        for q in &rb[first..] {
+            if q[1] > r[3] + reach {
+                break;
+            }
+            let dx = (q[0] - r[2]).max(r[0] - q[2]).max(0);
+            let dy = (q[1] - r[3]).max(r[1] - q[3]).max(0);
+            let d = (dx as f64).hypot(dy as f64);
+            if d > limit || best.is_some_and(|(g, _)| d >= g) {
+                continue;
+            }
+            let mid = |k: usize| (r[k].max(q[k]) + r[k + 2].min(q[k + 2])) / 2;
+            best = Some((d, Point::new(mid(0), mid(1))));
+            if dx == 0 && dy == 0 {
+                return best;
+            }
+        }
+    }
+    best
 }
 
 pub const ZONE_FILL_PITCH: Nm = 100_000; // 0.1 mm
@@ -555,7 +634,24 @@ pub fn fill_zone_raw_with_relief(
     {
         let keepout = Shape {
             core: it.shape.core.clone(),
-            radius: it.shape.radius + z.clearance as f64 + halo,
+            radius: it.shape.radius + z.clearance.max(0) as f64 + halo,
+        };
+        grid.mark(&keepout, |i| allowed[i] = false);
+    }
+    // Zones of other nets that outrank this one (ADR-0070): cut back from their whole outline, not
+    // their fill, so the result does not depend on fill order. Their copper reaches up to their
+    // own halo past the outline.
+    let outranking = |o: &&Zone| {
+        o.layer == z.layer && o.net != z.net && o.outline.len() >= 3 && zone_outranks(o, z)
+    };
+    for o in p.pcb.zones.values().filter(outranking) {
+        let Some(ob) = Rect::from_points(&o.outline) else {
+            continue;
+        };
+        let other_halo = adaptive_fill_pitch(&ob) as f64 * 0.71;
+        let keepout = Shape {
+            core: Core::Polygon(o.outline.clone()),
+            radius: zone_clearance(&p.constraints, o, z) + halo + other_halo,
         };
         grid.mark(&keepout, |i| allowed[i] = false);
     }
@@ -855,6 +951,24 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
             }
         }
     }
+    // Fills of different nets that touch. `fill_zone` cuts them apart, so this only finds copper
+    // that rule failed to separate.
+    for (i, a) in fills.iter().enumerate() {
+        for b in &fills[i + 1..] {
+            if a.net == b.net || a.net.is_empty() || b.net.is_empty() {
+                continue;
+            }
+            if fill_gap(a, b, 0.0).is_some() {
+                let (x, y) = if a.net < b.net { (a, b) } else { (b, a) };
+                shorts.insert((
+                    x.net.clone(),
+                    y.net.clone(),
+                    format!("zone {}", x.zone_id),
+                    format!("zone {}", y.zone_id),
+                ));
+            }
+        }
+    }
     // Count pad groups per net and compute ratsnest between groups (nearest pads).
     let mut net_pads: BTreeMap<String, Vec<(usize, Point)>> = BTreeMap::new();
     for (i, it) in items.iter().enumerate() {
@@ -912,7 +1026,7 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eak_core::{FootprintInstance, Track};
+    use eak_core::{ClearanceCell, FootprintInstance, NetPairRule, Track};
 
     /// A 20 × 20 mm board with a bottom GND zone and one single-pad THT footprint per entry
     /// of `pads` (1.7 mm square pad, 1.0 mm drill) on net GND.
@@ -1112,5 +1226,148 @@ mod tests {
         let geo = crate::board::BoardGeometry::build(&p);
         let f_solid = fill_zone_raw_with_relief(&p, "z", &geo.copper, solid_rule).unwrap();
         assert!(f_solid.reliefs.is_empty());
+    }
+
+    /// The 20 × 20 mm board without zones or pads.
+    fn bare() -> Project {
+        let mut p = board(&[], &full_zone());
+        p.pcb.zones.clear();
+        p
+    }
+
+    /// Zone `id` from x0 to x1 (y 2 to 18 mm), with a short track of its net at `anchor` that
+    /// keeps its fill from being dropped as dead copper.
+    fn add_zone(p: &mut Project, id: &str, layer: CopperLayer, net: &str, x: [f64; 3]) {
+        let [x0, x1, anchor] = x;
+        p.pcb.zones.insert(
+            id.into(),
+            Zone {
+                id: id.into(),
+                layer,
+                net: net.into(),
+                outline: vec![
+                    Point::mm(x0, 2.0),
+                    Point::mm(x1, 2.0),
+                    Point::mm(x1, 18.0),
+                    Point::mm(x0, 18.0),
+                ],
+                clearance: 300_000,
+            },
+        );
+        let t = format!("t_{id}");
+        p.pcb.tracks.insert(
+            t.clone(),
+            Track {
+                id: t,
+                layer,
+                width: 250_000,
+                a: Point::mm(anchor, 9.0),
+                b: Point::mm(anchor, 11.0),
+                net: net.into(),
+                arc_deg: None,
+            },
+        );
+    }
+
+    /// Fills of the board, in zone-id order.
+    fn fills(p: &Project) -> Vec<ZoneFill> {
+        crate::board::BoardGeometry::build(p).fills
+    }
+
+    /// Regression: overlapping zones of different nets were both filled over the overlap, a silent
+    /// short in the Gerber.
+    #[test]
+    fn overlapping_zones_of_different_nets_are_cut_apart_by_the_clearance() {
+        let mut p = bare();
+        add_zone(&mut p, "a", CopperLayer::Bottom, "GND", [2.0, 12.0, 4.0]);
+        add_zone(&mut p, "b", CopperLayer::Bottom, "PWR", [10.0, 19.0, 17.0]);
+        let f = fills(&p);
+        let (gap, at) = fill_gap(&f[0], &f[1], 1e6).expect("the zones are neighbours");
+        assert!((300_000.0..=700_000.0).contains(&gap), "{gap}");
+        assert!((9_000_000..=10_100_000).contains(&at.x), "{at:?}");
+        assert!(fill_gap(&f[0], &f[1], 299_999.0).is_none());
+        // The smaller zone keeps all its copper; the larger one yields.
+        let mut alone = p.clone();
+        alone.pcb.zones.remove("a");
+        assert_eq!(f[1].cells, fills(&alone)[0].cells);
+        assert_ne!(cell_at(&f[0], Point::mm(9.0, 10.0)), 0);
+        assert_eq!(cell_at(&f[0], Point::mm(11.0, 10.0)), 0);
+        assert!(analyse(&p).shorts.is_empty());
+    }
+
+    #[test]
+    fn overlapping_zones_of_one_net_both_keep_their_copper() {
+        let mut p = bare();
+        add_zone(&mut p, "a", CopperLayer::Bottom, "GND", [2.0, 12.0, 4.0]);
+        add_zone(&mut p, "b", CopperLayer::Bottom, "GND", [10.0, 19.0, 17.0]);
+        let f = fills(&p);
+        assert_eq!(fill_gap(&f[0], &f[1], 0.0).map(|g| g.0), Some(0.0));
+        assert_ne!(cell_at(&f[0], Point::mm(11.0, 10.0)), 0);
+        assert_ne!(cell_at(&f[1], Point::mm(11.0, 10.0)), 0);
+        assert!(analyse(&p).shorts.is_empty());
+    }
+
+    /// A supply area drawn over an inner ground plane splits the plane with the clearance the
+    /// rules ask for between the two nets.
+    #[test]
+    fn split_inner_plane_keeps_the_largest_applicable_clearance() {
+        let mut p = bare();
+        p.pcb.board.stackup = eak_core::Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR-4", 4.5);
+        let l = CopperLayer::Inner(1);
+        add_zone(&mut p, "plane", l, "GND", [1.0, 19.0, 3.0]);
+        add_zone(&mut p, "split", l, "PWR", [10.0, 18.0, 14.0]);
+        let gap = |p: &Project| {
+            let f = fills(p);
+            assert!(f.iter().all(|f| f.islands > 0), "both nets keep copper");
+            fill_gap(&f[0], &f[1], 5e6).unwrap().0
+        };
+        assert!(gap(&p) >= 300_000.0);
+        p.constraints.net_pair_rules.push(NetPairRule {
+            net_a: "GND".into(),
+            net_b: "PWR".into(),
+            clearance: 1_000_000,
+        });
+        assert!(gap(&p) >= 1_000_000.0);
+        p.constraints.clearance_matrix.push(ClearanceCell {
+            a: ObjectClass::Zone,
+            b: ObjectClass::Zone,
+            clearance: 1_500_000,
+        });
+        assert!(gap(&p) >= 1_500_000.0);
+        assert!(analyse(&p).shorts.is_empty());
+        // The same outlines on different layers do not affect each other.
+        p.pcb.zones.get_mut("split").unwrap().layer = CopperLayer::Inner(2);
+        let f = fills(&p);
+        assert_ne!(cell_at(&f[0], Point::mm(14.0, 5.0)), 0);
+    }
+
+    #[test]
+    fn zone_priority_is_a_strict_order() {
+        let mut p = bare();
+        add_zone(&mut p, "a", CopperLayer::Bottom, "PWR", [2.0, 12.0, 4.0]);
+        add_zone(&mut p, "b", CopperLayer::Bottom, "GND", [8.0, 18.0, 16.0]);
+        let (a, b) = (&p.pcb.zones["a"], &p.pcb.zones["b"]);
+        // Equal areas: the net name decides, whatever the ids are.
+        assert!(zone_outranks(b, a) && !zone_outranks(a, b));
+        assert!(!zone_outranks(a, a));
+        let f = fills(&p);
+        assert!(fill_gap(&f[0], &f[1], 0.0).is_none());
+    }
+
+    #[test]
+    fn touching_fills_of_different_nets_are_a_short() {
+        let mut p = bare();
+        add_zone(&mut p, "a", CopperLayer::Bottom, "GND", [2.0, 12.0, 4.0]);
+        add_zone(&mut p, "b", CopperLayer::Bottom, "PWR", [10.0, 19.0, 17.0]);
+        // Fill each zone as if the other did not exist, as before the priority rule.
+        let alone = |other: &str| {
+            let mut q = p.clone();
+            q.pcb.zones.remove(other);
+            fills(&q).remove(0)
+        };
+        let shorts = analyse_with(&[], &[alone("b"), alone("a")]).shorts;
+        assert_eq!(shorts.len(), 1, "{shorts:?}");
+        assert_eq!((shorts[0].0.as_str(), shorts[0].1.as_str()), ("GND", "PWR"));
+        assert_eq!(shorts[0].2, "zone a");
     }
 }

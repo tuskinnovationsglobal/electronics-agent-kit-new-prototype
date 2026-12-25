@@ -437,7 +437,8 @@ pub enum Command {
         drill: Option<Nm>,
         #[serde(default)]
         diameter: Option<Nm>,
-        /// First layer of the barrel; omit for a through via (top to bottom).
+        /// First layer of the barrel; omit for a through via (top to bottom). A blind or buried
+        /// span is refused unless `SetViaSpans` declared it (ADR-0070).
         #[serde(default)]
         from: Option<CopperLayer>,
         /// Last layer of the barrel; omit for a through via.
@@ -2980,6 +2981,15 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 } else {
                     (to, from)
                 };
+            let stackup = &p.pcb.board.stackup;
+            if !p.constraints.via_span_allowed(stackup, from, to) {
+                return Err(CommandError::Precondition(format!(
+                    "a {}-{} via is blind or buried and this board does not allow that span; allowed: {}. Omit from/to for a through via, or declare the span with SetViaSpans if the fabricator offers it",
+                    from.name(),
+                    to.name(),
+                    p.constraints.allowed_via_spans()
+                )));
+            }
             let class = p.constraints.class_for(net).clone();
             let (d, dia) = (
                 drill.unwrap_or(class.via_drill),
@@ -3030,6 +3040,11 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .clearance
                     .max(p.constraints.min_clearance),
             );
+            if cl < 0 {
+                return Err(CommandError::Invalid(
+                    "zone clearance must not be negative".into(),
+                ));
+            }
             p.pcb.zones.insert(
                 id.clone(),
                 Zone {
