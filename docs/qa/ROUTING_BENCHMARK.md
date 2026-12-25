@@ -11,8 +11,9 @@ board is correct or fit to make.
 ## Running it
 
 CI runs it (`.github/workflows/benchmark.yml`) on pull requests that touch the router, placer,
-copper, DRC or benchmark sources, and on demand from the Actions tab. The table is in the job
-summary; `results.json`, `results.md` and per-case logs are in the `benchmark-results` artifact,
+copper, DRC or benchmark sources, and on demand from the Actions tab. Pull requests leave out
+`dual_bga_16l`, which needs a quarter of an hour on its own; start the workflow by hand on the
+branch (`gh workflow run benchmark --ref <branch>`) to include it. The table is in the job summary; `results.json`, `results.md` and per-case logs are in the `benchmark-results` artifact,
 and the routed boards in `benchmark-boards`.
 
 ```bash
@@ -131,9 +132,11 @@ placement and netlist only. `losses.txt` holds what the exporters themselves rep
 
 ## Updating the baseline
 
-Change the baseline only in a pull request that changes scores on purpose, and only from CI:
+Change the baseline only in a pull request that changes scores on purpose, and only from a run
+started by hand, which has every board:
 
 ```bash
+gh workflow run benchmark --ref <branch>
 gh run download <run-id> --name benchmark-results --dir bench-results
 cp bench-results/results.json crates/eak-bench/baseline.json
 ```

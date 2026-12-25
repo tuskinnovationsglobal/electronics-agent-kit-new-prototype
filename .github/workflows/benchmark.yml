@@ -32,9 +32,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build -p eak-bench --release --locked
-      - name: Run every board (one process and one time budget per case)
+      # The 16-layer board needs a quarter of an hour on its own, so only manual runs have it.
+      - name: Run the boards (one process and one time budget per case)
         run: >
           target/release/eak-bench run --set all --jobs 2 --export
+          ${{ github.event_name == 'pull_request' && '--skip dual_bga_16l' || '' }}
           --baseline crates/eak-bench/baseline.json --out bench-out
       - name: Table in the job summary
         if: always()
