@@ -12,6 +12,11 @@ derived file carries the upstream copyright notice and a "Modified by EAK" note.
 
 MIT licence, Copyright (c) 2010-2026 three.js authors. Used unmodified as an npm package by `apps/desktop/src/viewer3d`; no source is vendored.
 
+## tiny-skia (Rust dependency, PNG renders)
+
+BSD-3-Clause, Copyright (c) 2011 Google Inc., Copyright (c) 2020 Yevhenii Reizner:
+[`tiny-skia/LICENSE`](tiny-skia/LICENSE). Used unmodified as a crate by `crates/eak-manufacturing`; no source is vendored.
+
 ## JetBrains Mono (bundled font, schematic symbol text)
 
 JetBrains Mono NL Regular 2.304, Copyright 2020 The JetBrains Mono Project Authors

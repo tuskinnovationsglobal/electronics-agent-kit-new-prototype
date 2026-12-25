@@ -63,7 +63,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Do these first, by hand or with constraints: power loops, USB and other differential pairs (`SetDiffPair`), crystals, sense lines.
 - Give power nets width from their current. Keep an unbroken ground plane under fast signals.
 - Then `AutoRoute` for the rest. Pour ground on each copper layer and run `StitchZones`.
-- Run `run_check` with drc and `verify_routing`. Look at the board with `render_board` if present, after placement and after routing; otherwise ask the person to look at it in the app.
+- Run `run_check` with drc and `verify_routing`. Look at the board with `render_board` after placement and after routing.
 
 ## 8. Outputs
 

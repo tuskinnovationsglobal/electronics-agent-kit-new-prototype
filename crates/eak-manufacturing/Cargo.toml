@@ -13,6 +13,9 @@ eak-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# PNG renders (ADR-0085): pure Rust, no system library or system font.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # Read-only HTTPS client for the Distributor provider (rustls: no system OpenSSL on any OS).
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 
