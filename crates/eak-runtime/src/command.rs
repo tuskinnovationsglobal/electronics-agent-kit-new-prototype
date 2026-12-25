@@ -556,9 +556,19 @@ pub enum Command {
         #[serde(default)]
         sweep_deg: Option<f64>,
     },
+    /// Place the unlocked footprints by layout rules (ADR-0081): connectors, switches and antenna
+    /// modules on the board edge facing out, ICs by signal flow, supporting parts at the pin they
+    /// serve, then a bounded improvement. Locked footprints never move.
     AutoPlace {
+        /// Position grid of ICs and larger parts; default 0.5 mm.
         #[serde(default)]
         grid: Option<Nm>,
+        /// Keep every footprint that is already on the board and place only the others.
+        #[serde(default)]
+        only_unplaced: bool,
+        /// Allow surface-mount passives on the bottom side (default: one side).
+        #[serde(default)]
+        bottom_passives: bool,
     },
     AutoRoute {
         #[serde(default)]
@@ -3428,21 +3438,44 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             p.pcb.board.outline_arcs = arcs;
         }
-        AutoPlace { grid } => {
+        AutoPlace {
+            grid,
+            only_unplaced,
+            bottom_passives,
+        } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before placement".into(),
                 ));
             }
-            let res = placer::place(p, grid.unwrap_or(500_000), 300_000);
-            for (id, pos, rot) in &res.moves {
+            if grid.is_some_and(|g| g <= 0) {
+                return Err(CommandError::Invalid(
+                    "the placement grid must be positive".into(),
+                ));
+            }
+            let mut opt = placer::Options {
+                only_unplaced: *only_unplaced,
+                bottom_passives: *bottom_passives,
+                ..Default::default()
+            };
+            if let Some(g) = grid {
+                opt.grid = *g;
+            }
+            let res = placer::place(p, &opt);
+            if *only_unplaced && res.moves.is_empty() && res.unplaced.is_empty() {
+                return Err(CommandError::NothingTo(
+                    "place: every footprint is already on the board".into(),
+                ));
+            }
+            for m in &res.moves {
                 let fp = p
                     .pcb
                     .footprints
-                    .get_mut(id)
+                    .get_mut(&m.footprint_id)
                     .expect("placer returns existing ids");
-                fp.position = *pos;
-                fp.rotation = *rot;
+                fp.position = m.position;
+                fp.rotation = m.rotation;
+                fp.side = m.side;
             }
             for (id, why) in res.unplaced {
                 warnings.push(format!(
@@ -3461,6 +3494,28 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for f in a.findings.iter().take(10) {
                 warnings.push(format!("{}: {}", f.rule, f.message));
             }
+            if a.findings.len() > 10 {
+                warnings.push(format!(
+                    "{} more finding(s): call analyze_placement",
+                    a.findings.len() - 10
+                ));
+            }
+            let why: Vec<&str> = a
+                .rationale
+                .iter()
+                .take(60)
+                .map(|r| r.text.as_str())
+                .collect();
+            let more = a.rationale.len() - why.len();
+            warnings.push(format!(
+                "why each part stands where it does: {}{}",
+                why.join("; "),
+                if more > 0 {
+                    format!("; and {more} more in analyze_placement")
+                } else {
+                    String::new()
+                }
+            ));
         }
         AutoRoute { nets } => {
             if p.pcb.board.outline.len() < 3 {
