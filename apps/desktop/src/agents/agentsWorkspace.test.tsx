@@ -11,7 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
 import type { AgentSession } from "../settings/aiTools";
-import { forgetConsent, type Backend, type Readiness } from "./readiness";
+import { forgetConsent, hasConsent, type Backend, type Readiness } from "./readiness";
 import type { Conversation, ConversationSummary } from "./chatTypes";
 import { AgentsWorkspace } from "./AgentsWorkspace";
 import type { WeftView } from "./weft";
@@ -70,7 +70,7 @@ const nim: Backend = {
   models: ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "discovered" as const })),
 };
 const claude: Backend = { id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: ["opus", "sonnet"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const })) };
-const ready = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [nim], suggested: "mock_nim", suggested_model: null, signed_out: [], local_detected: [], terminal_only: [], ...over });
+const ready = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [nim], suggested: "mock_nim", signed_out: [], local_detected: [], terminal_only: [], ...over });
 
 let readiness: Readiness;
 /** Set: `chat_send_message` is refused with this text and stores nothing. */
@@ -461,6 +461,8 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     fireEvent.click(button("Send"));
     const ask = within(await screen.findByRole("region", { name: "Connect Claude Code to EAK" }));
     expect(ask.getByText(/nothing changes until you\s+apply it/)).toBeTruthy();
+    expect(ask.getByText("~/.claude.json")).toBeTruthy();
+    expect(ask.getByText(/Disconnect in Settings › AI tools removes the entry/)).toBeTruthy();
     fireEvent.click(ask.getByRole("button", { name: "Cancel" }));
     expect(sent()).toHaveLength(0);
     expect((screen.getByRole("textbox", { name: "Engineering instruction" }) as HTMLTextAreaElement).value).toBe("Check the rails");
@@ -475,6 +477,41 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     fireEvent.click(button("Send"));
     await waitFor(() => expect(sent()).toHaveLength(2));
     expect(screen.queryByRole("region", { name: "Connect Claude Code to EAK" })).toBeNull();
+  });
+
+  it("declining still lets the message go, without EAK's tools and without agreeing", async () => {
+    readiness = ready({ backends: [claude], suggested: "cli:claude" });
+    mount();
+    await waitFor(() => expect(shown()).toBe("Claude Code · signed in"));
+    type("What is a via?");
+    fireEvent.click(button("Send"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send without EAK's tools" }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].args).toMatchObject({ prompt: "What is a via?", connect_tools: false, without_tools: true });
+    expect(hasConsent("claude")).toBe(false);
+  });
+
+  it("a chosen agent is preselected again the next time", async () => {
+    readiness = ready({ backends: [claude, nim], suggested: "cli:claude" });
+    mount();
+    await waitFor(() => expect(shown()).toBe("Claude Code · signed in"));
+    fireEvent.change(chip(), { target: { value: "mock_nim|nvidia/nemotron-3-ultra-550b-a55b" } });
+    await waitFor(() => expect(shown()).toContain("NVIDIA NIM"));
+    cleanup();
+    mount();
+    await waitFor(() => expect(shown()).toContain("NVIDIA NIM"));
+  });
+
+  it("lists chat models only, with a way to see the rest", async () => {
+    const embed = { ...nim.models[0], id: "nvidia/nv-embedqa-e5-v5" };
+    readiness = ready({ backends: [{ ...nim, models: [...nim.models, embed] }] });
+    mount();
+    await waitFor(() => expect(shown()).toContain("NVIDIA NIM"));
+    const texts = () => [...chip().options].map((o) => o.textContent);
+    expect(texts().some((t) => t?.includes("embedqa"))).toBe(false);
+    fireEvent.change(chip(), { target: { value: "show-all:mock_nim" } });
+    await waitFor(() => expect(texts()).toContain("NVIDIA NIM · nvidia/nv-embedqa-e5-v5"));
+    expect(shown()).toContain("nemotron-3-ultra");
   });
 
   it("a refused message is not lost: the reason is shown and the text returns to the composer", async () => {

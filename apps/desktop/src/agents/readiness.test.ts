@@ -3,32 +3,58 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { IDLE, reduceStream } from "./chatStream";
 import type { ChatEventKind } from "./chatTypes";
-import { choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, modelOf, optionsOf, optionValue, parseOption, type Backend, type Readiness } from "./readiness";
+import { choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, isChatModel, lastPick, leftOut, modelOf, optionsOf, optionValue, parseOption, rememberPick, type Backend, type Readiness } from "./readiness";
 
 const info = (id: string) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const });
 const backend = (over: Partial<Backend> = {}): Backend => ({ id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: [info("opus")], ...over });
 const api = backend({ id: "p1", kind: "api", label: "OpenAI", status: "connected", model: "gpt", models: [info("gpt"), info("gpt-mini")] });
-const all = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [backend(), api], suggested: "cli:claude", suggested_model: null, signed_out: [], local_detected: [], terminal_only: [], ...over });
+const all = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [backend(), api], suggested: "cli:claude", signed_out: [], local_detected: [], terminal_only: [], ...over });
 
 afterEach(() => forgetConsent());
 
 describe("which agent the composer shows", () => {
-  it("what was picked, else the conversation's, else the suggested one", () => {
-    const conversation = { pick: { backend: "p1", model: "gpt-mini" }, answered: true };
-    expect(choosePick(null, null, null)).toBeNull();
-    expect(choosePick(all(), null, null)).toEqual({ backend: "cli:claude", model: "" });
-    expect(choosePick(all({ suggested_model: "opus" }), null, null)).toEqual({ backend: "cli:claude", model: "opus" });
-    expect(choosePick(all(), null, conversation)).toEqual(conversation.pick);
-    expect(choosePick(all(), { backend: "cli:claude", model: "opus" }, conversation)).toEqual({ backend: "cli:claude", model: "opus" });
+  it("what was picked, else what answered here, else the last used one, else the suggested one", () => {
+    const answered = { backend: "p1", model: "gpt-mini" };
+    expect(choosePick(null, null, null, null)).toBeNull();
+    // A signed-in CLI is suggested before a connected provider.
+    expect(choosePick(all(), null, null, null)).toEqual({ backend: "cli:claude", model: "" });
+    expect(choosePick(all(), null, null, answered)).toEqual(answered);
+    expect(choosePick(all(), null, answered, { backend: "cli:claude", model: "" })).toEqual(answered);
+    expect(choosePick(all(), { backend: "cli:claude", model: "opus" }, answered, null)).toEqual({ backend: "cli:claude", model: "opus" });
   });
 
-  it("skips one that is gone, and one that is not ready unless it already answered here", () => {
+  it("skips an agent that is gone, and a last used one that is not ready", () => {
     const r = all({ backends: [backend(), { ...api, ready: false, status: "API key needed" }] });
     const pick = { backend: "p1", model: "" };
-    expect(choosePick(r, { backend: "removed", model: "" }, null)?.backend).toBe("cli:claude");
-    expect(choosePick(r, null, { pick, answered: false })?.backend).toBe("cli:claude");
-    expect(choosePick(r, null, { pick, answered: true })?.backend).toBe("p1");
-    expect(choosePick(all({ suggested: null }), null, null)).toBeNull();
+    expect(choosePick(r, { backend: "removed", model: "" }, null, null)?.backend).toBe("cli:claude");
+    expect(choosePick(r, null, null, pick)?.backend).toBe("cli:claude");
+    expect(choosePick(r, null, pick, null)?.backend).toBe("p1");
+    expect(choosePick(all({ backends: [backend(), { ...api, failed: true }] }), null, null, pick)?.backend).toBe("cli:claude");
+    expect(choosePick(all({ suggested: null }), null, null, null)).toBeNull();
+  });
+
+  it("remembers the last used agent, and ignores a damaged record", () => {
+    expect(lastPick()).toBeNull();
+    rememberPick({ backend: "p1", model: "gpt" });
+    expect(lastPick()).toEqual({ backend: "p1", model: "gpt" });
+    localStorage.setItem("eak.agents.last", "{");
+    expect(lastPick()).toBeNull();
+  });
+
+  it("leaves out models that do not chat, by what the provider says or else by a plain name", () => {
+    const chats = (id: string, over = {}) => isChatModel({ ...info(id), ...over });
+    for (const id of ["nvidia/nv-embedqa-e5-v5", "baai/bge-m3", "text-embedding-3-small", "nomic-embed-text:latest", "nvidia/llama-3.2-nv-rerankqa-1b-v2", "openai/whisper-large-v3", "nvidia/parakeet-ctc-1.1b-asr", "nvidia/magpie-tts-multilingual", "gpt-4o-mini-tts", "google/lyria-3-pro", "stabilityai/stable-diffusion-3-medium", "black-forest-labs/flux.1-dev", "dall-e-3", "gpt-image-1", "omni-moderation-latest", "meta/llama-guard-4-12b", "nvidia/nvclip"])
+      expect(chats(id), id).toBe(false);
+    for (const id of ["nvidia/nemotron-3.5-lightning-30b-a3b", "gpt-5.1", "claude-opus-5-5", "gemini-2.5-pro", "qwen3:8b", "meta/llama-3.2-90b-vision-instruct", "mistralai/mixtral-8x22b-instruct-v0.1", "deepseek-chat", "x"])
+      expect(chats(id), id).toBe(true);
+    expect(chats("my-voice", { chat: true })).toBe(true);
+    expect(chats("my-voice", { tools: true })).toBe(true);
+    expect(chats("gpt-x", { chat: false })).toBe(false);
+    // The configured model is always offered, and "all" offers everything.
+    const b = { ...api, model: "whisper-1", models: [info("whisper-1"), info("gpt"), info("tts-1")] };
+    expect(optionsOf(b, "").map((o) => o.value)).toEqual(["p1|whisper-1", "p1|gpt"]);
+    expect(leftOut(b)).toBe(1);
+    expect(optionsOf(b, "", true)).toHaveLength(3);
   });
 
   it("offers a CLI's default first, and a provider's configured model first", () => {

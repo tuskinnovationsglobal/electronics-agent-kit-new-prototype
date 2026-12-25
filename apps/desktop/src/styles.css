@@ -388,6 +388,9 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .menu-btn { border: 0; background: transparent; height: var(--h-sm); padding: 0 var(--s-1); color: var(--fg-dim); }
 .menu-btn:hover, .menu-btn.on { color: var(--fg); background: var(--bg-hover); }
 .menu-list { list-style: none; margin: 0; padding: var(--s-half); position: absolute; top: 26px; left: 0; min-width: 280px; max-height: calc(100vh - 80px); overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: var(--shadow); animation: rise var(--t-fast) var(--ease); }
+/* A long menu (View) in two columns, so it fits the default window without scrolling. */
+.menu-list.long { columns: 2; column-gap: var(--s-1); width: min(620px, calc(100vw - 260px)); }
+.menu-list.long > li { break-inside: avoid; }
 .menu-list li.sep { border-top: 1px solid var(--line); margin-top: var(--s-half); padding-top: var(--s-half); }
 .mi { width: 100%; display: flex; gap: var(--s-1); align-items: center; text-align: left; border: 0; background: transparent; padding: var(--s-half) var(--s-1); }
 .mi:hover:not(.disabled), .mi:focus-visible { background: var(--accent-soft); }
@@ -417,7 +420,11 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .tabs button.icon[aria-pressed="true"] { color: var(--accent); }
 .stackup { font-size: var(--fs-sm); }
 .stackup th { text-transform: none; letter-spacing: 0; }
-.layer-manager { overflow-x: auto; }
+/* The panel is as narrow as the person makes it: its column shrinks, and only the wide table scrolls. */
+.layer-manager { grid-template-columns: minmax(0, 1fr); }
+.layer-manager > * { min-width: 0; }
+.layer-manager select, .layer-manager input:not([type="checkbox"]):not([type="radio"]) { max-width: 100%; }
+.table-scroll { overflow-x: auto; }
 .route-blocked { stroke: var(--c-route-blocked); stroke-width: 0.15; stroke-dasharray: 0.3 0.3; pointer-events: none; }
 .track.preview.fixed { opacity: 0.8; stroke-dasharray: none; }
 
