@@ -1,6 +1,6 @@
 {
   "name": "W2-E Settings > AI tools on a computer without coding agents",
-  "description": "Opens an isolated software fixture project, then Settings > Settings… > AI tools (remap slice W2-E, ADR-0054). The CI runner has no Claude Code or Codex, so each row must read 'Not found' with an install link, never a guessed version or sign-in state; Connect, Sign in and Launch session are disabled with the reason as their tooltip; the sessions list says no session was started; the propose-mode note for new sessions is shown.",
+  "description": "Opens an isolated software fixture project, then Settings > Settings… > AI tools (remap slice W2-E, ADR-0054). The CI runner has no Claude Code or Codex, so each row must read 'Not found' with an install link, never a guessed version or sign-in state; Connect is disabled with the reason as its tooltip; Model settings opens from the same page (ADR-0075).",
   "steps": [
     { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
     { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "W2 AI Tools Fixture" },
@@ -11,8 +11,6 @@
     { "id": "w2-codex-missing", "do": "wait", "title": "W2-E: Codex reads Not found on the CI runner", "selector": "table[aria-label=\"AI tools\"] tr[data-tool=\"codex\"] td", "text": "Not found" },
     { "id": "w2-reason", "do": "wait", "title": "W2-E: the row says why and where to install it", "selector": "table[aria-label=\"AI tools\"] tr[data-tool=\"claude\"] td", "text": "Not installed on this computer" },
     { "id": "w2-connect-disabled", "do": "wait", "title": "W2-E: Connect is disabled with the reason as its tooltip", "selector": "table[aria-label=\"AI tools\"] tr[data-tool=\"claude\"] button[disabled][title=\"Claude Code is not installed\"]", "text": "Connect", "shot": false },
-    { "id": "w2-launch-disabled", "do": "wait", "title": "W2-E: Launch session is disabled with the reason as its tooltip", "selector": "table[aria-label=\"AI tools\"] tr[data-tool=\"codex\"] button[disabled][title=\"Codex is not installed\"]", "text": "Launch session", "shot": false },
-    { "id": "w2-sessions", "do": "wait", "title": "W2-E: no AI session is listed", "selector": "[role=\"dialog\"][aria-label=\"Settings\"] p.muted", "text": "No AI session started from EAK", "shot": false },
-    { "id": "w2-propose", "do": "wait", "title": "W2-E: new sessions are said to run the harness in propose mode", "selector": "[role=\"dialog\"][aria-label=\"Settings\"] p.muted", "text": "Sessions started here run EAK's harness in propose mode" }
+    { "id": "w2-models", "do": "wait", "title": "W2-E: model providers are one button away on the same page", "selector": "[role=\"dialog\"][aria-label=\"Settings\"] .ai-tools button", "text": "Model settings…" }
   ]
 }
