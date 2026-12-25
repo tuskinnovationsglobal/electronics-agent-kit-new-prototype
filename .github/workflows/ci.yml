@@ -78,8 +78,12 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
       - run: cargo fmt --all -- --check
+      # A formatting failure still fails the job, but clippy and the tests run anyway so one
+      # round reports everything. --no-fail-fast does the same across test crates.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+        if: ${{ !cancelled() }}
+      - run: cargo test --workspace --locked --no-fail-fast
+        if: ${{ !cancelled() }}
       - name: eak-intelligence offline build (no remote-http) and remote-http build
         run: |
           cargo test -p eak-intelligence --no-default-features --locked

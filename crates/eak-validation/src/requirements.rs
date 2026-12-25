@@ -4,15 +4,21 @@
 //! Binds `Project::requirement_set` (`eak_core::requirements::RequirementSet`) directly to
 //! deterministic `eak-validation` rules so every declared rail voltage, current limit,
 //! impedance target, and creepage/clearance requirement produces an explicit Pass / Fail /
-//! Unknown proof in `Report`. Unknown or unconfirmed inputs are never reported as Pass.
+//! Unknown proof in `Report`. An UNKNOWN or conflicting value is never evaluated. A recorded but
+//! unconfirmed value (NEEDS_CONFIRMATION) is evaluated, and its result is never a Pass: the proof
+//! needs a person, and DRC-031 warns with the list of unconfirmed values.
 
-use crate::report::{Bound, Finding, Quantity, Report, RuleInfo, Severity};
+use crate::power_tree;
+use crate::report::{Bound, Finding, Report, RuleInfo, Severity};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
-use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
+use eak_core::requirements::{is_domain_path, ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
 use eak_core::Project;
 use eak_engineering::impedance;
 use serde::{Deserialize, Serialize};
+
+pub(crate) const DRC_030_PARAMETERS: &str = "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget; power counted once where it enters the board, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, other converters without their losses";
+pub(crate) const DRC_031_PARAMETERS: &str = "Rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB; an unconfirmed value is compared and warned about, never passed";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RequirementProof {
@@ -51,8 +57,18 @@ fn req_finding(
     }
 }
 
-fn entry_number(entry: &ReqEntry) -> Option<f64> {
-    if !matches!(entry.status, ReqStatus::Confirmed | ReqStatus::Derived) {
+/// A recorded value nobody has confirmed yet (and not in conflict).
+fn unconfirmed(entry: &ReqEntry) -> bool {
+    entry.status == ReqStatus::NeedsConfirmation && entry.conflicts.is_empty()
+}
+
+fn evaluable(entry: &ReqEntry) -> bool {
+    matches!(entry.status, ReqStatus::Confirmed | ReqStatus::Derived) || unconfirmed(entry)
+}
+
+/// The value the checks compute with: confirmed, derived, or recorded and unconfirmed.
+pub(crate) fn entry_number(entry: &ReqEntry) -> Option<f64> {
+    if !evaluable(entry) {
         return None;
     }
     match entry.value.as_ref()? {
@@ -68,7 +84,7 @@ fn entry_number(entry: &ReqEntry) -> Option<f64> {
 }
 
 fn entry_range_max(entry: &ReqEntry) -> Option<f64> {
-    if !matches!(entry.status, ReqStatus::Confirmed | ReqStatus::Derived) {
+    if !evaluable(entry) {
         return None;
     }
     match entry.value.as_ref()? {
@@ -118,12 +134,14 @@ pub fn iec_limits_mm(working_voltage_v: f64, altitude_m: f64) -> (f64, f64) {
 
 /// DRC-029: IEC-style creepage and clearance against `safety.max_working_voltage` and
 /// `constraints.net_voltages_v`. Returns an `Unknown` reason when working voltage is missing.
+///
+/// An unconfirmed working voltage or altitude never relaxes the rule: the larger of it and the
+/// declared net voltages (or 2000 m) is used.
 pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
-    let req_voltage = p
-        .requirement_set
-        .fields
-        .get("safety.max_working_voltage")
-        .and_then(entry_number);
+    let fields = &p.requirement_set.fields;
+    let working = fields.get("safety.max_working_voltage");
+    let req_voltage = working.and_then(entry_number);
+    let assumed = working.is_some_and(unconfirmed);
     let max_net_voltage = p
         .constraints
         .net_voltages_v
@@ -131,18 +149,28 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
         .copied()
         .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
 
-    let Some(working_v) = req_voltage.or(max_net_voltage) else {
-        return Some(
-            "safety.max_working_voltage is not confirmed and no net_voltages_v are declared".into(),
-        );
+    let working_v = match (req_voltage, max_net_voltage) {
+        (Some(r), Some(n)) if assumed => r.abs().max(n.abs()),
+        (Some(v), _) | (None, Some(v)) => v,
+        (None, None) => {
+            return Some(
+                "safety.max_working_voltage is not recorded and no net_voltages_v are declared"
+                    .into(),
+            );
+        }
     };
 
-    let altitude_m = p
-        .requirement_set
-        .fields
-        .get("environment.altitude")
-        .and_then(entry_number)
-        .unwrap_or(2000.0);
+    let altitude = fields.get("environment.altitude");
+    let altitude_m = match altitude.and_then(entry_number) {
+        Some(m) if altitude.is_some_and(unconfirmed) => m.max(2000.0),
+        Some(m) => m,
+        None => 2000.0,
+    };
+    let basis = if assumed {
+        "; the working voltage is not confirmed"
+    } else {
+        ""
+    };
 
     let (req_clr_mm, req_crp_mm) = iec_limits_mm(working_v, altitude_m);
     let actual_clr_mm = to_mm(
@@ -156,19 +184,11 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
             "DRC-029",
             Severity::Error,
             format!(
-                "IEC-style clearance {actual_clr_mm:.3} mm is below {req_clr_mm:.3} mm required for {working_v:.1} V at {altitude_m:.0} m (minimum creepage {req_crp_mm:.3} mm)"
+                "IEC-style clearance {actual_clr_mm:.3} mm is below {req_clr_mm:.3} mm required for {working_v:.1} V at {altitude_m:.0} m (minimum creepage {req_crp_mm:.3} mm{basis})"
             ),
             vec![],
-        );
-        finding.measured = Some(Quantity {
-            value: actual_clr_mm,
-            unit: "mm".into(),
-        });
-        finding.required = Some(crate::report::Limit {
-            bound: Bound::Min,
-            value: req_clr_mm,
-            unit: "mm".into(),
-        });
+        )
+        .mm_min(actual_clr_mm, req_clr_mm);
         finding.suggested_fix = Some(format!(
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
@@ -192,8 +212,9 @@ fn polygon_area_mm2(pts: &[eak_core::Point]) -> f64 {
     0.5 * sum.abs()
 }
 
-/// DRC-030: Thermal power-density check (`mW/cm²`) from board outline area and declared rail
-/// voltage × current. Returns an `Unknown` reason when outline or power data is absent.
+/// DRC-030: Thermal power-density check (`mW/cm²`) from board outline area and the power the
+/// declared rails bring onto the board, a regulator's output not added to its input
+/// (`power_tree`). Returns an `Unknown` reason when outline or power data is absent.
 pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
     let outline = p.pcb.board.outline_path();
     let area_cm2 = polygon_area_mm2(&outline) / 100.0;
@@ -203,32 +224,12 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
         );
     }
 
-    let mut total_w = 0.0;
-    for (net, &amps) in &p.constraints.net_currents_a {
-        if let Some(&volts) = p.constraints.net_voltages_v.get(net) {
-            total_w += (volts.abs() * amps.abs()).max(0.0);
-        }
-    }
-    for item in p.requirement_set.items.values() {
-        if item.kind != ReqItemKind::Rail {
-            continue;
-        }
-        if let (Some(v), Some(i)) = (
-            item.fields.get("voltage").and_then(entry_number),
-            item.fields.get("current_continuous").and_then(entry_number),
-        ) {
-            // Avoid double counting if already summed via constraints.
-            if !p.constraints.net_currents_a.contains_key(&item.name) {
-                total_w += (v.abs() * i.abs()).max(0.0);
-            }
-        }
-    }
-
-    if total_w <= 0.0 {
+    let Some(power) = power_tree::board_power(p) else {
         return Some(
             "no declared rail voltage/current pairs to compute thermal power density".into(),
         );
-    }
+    };
+    let total_w = power.total_w;
 
     let max_ambient_c = p
         .requirement_set
@@ -242,23 +243,27 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
     let density_mw_cm2 = (total_w * 1000.0) / area_cm2;
 
     if density_mw_cm2 > limit_mw_cm2 {
+        let parts: Vec<String> = power
+            .linear_w
+            .iter()
+            .map(|(refdes, w)| format!("{refdes} {w:.2} W"))
+            .collect();
+        let linear = if parts.is_empty() {
+            String::new()
+        } else {
+            format!("; linear regulator dissipation: {}", parts.join(", "))
+        };
         let mut finding = req_finding(
             "DRC-030",
             Severity::Warning,
             format!(
-                "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C"
+                "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
             ),
             vec![],
-        );
-        finding.measured = Some(Quantity {
-            value: density_mw_cm2,
-            unit: "mW/cm2".into(),
-        });
-        finding.required = Some(crate::report::Limit {
-            bound: Bound::Max,
-            value: limit_mw_cm2,
-            unit: "mW/cm2".into(),
-        });
+        )
+        // To 0.001 mW/cm², so the saved report reads back as the same value.
+        .measured((density_mw_cm2 * 1e3).round() / 1e3, "mW/cm2")
+        .required(Bound::Max, limit_mw_cm2, "mW/cm2");
         finding.suggested_fix = Some(
             "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
                 .into(),
@@ -267,6 +272,51 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
     }
 
     None
+}
+
+/// The proof verdicts for a value that matches the constraints and for one that does not, and
+/// the severity of the mismatch. An unconfirmed value proves nothing until a person confirms it.
+fn verdicts(entry: &ReqEntry) -> (CheckState, CheckState, Severity) {
+    if unconfirmed(entry) {
+        let open = CheckState::RequiresHumanApproval;
+        (open, open, Severity::Warning)
+    } else {
+        (CheckState::Pass, CheckState::Fail, Severity::Error)
+    }
+}
+
+/// One warning naming every recorded value nobody has confirmed: evaluated, but not agreed.
+fn unconfirmed_values(p: &Project) -> Option<Finding> {
+    let paths: Vec<String> = p
+        .requirement_set
+        .entries()
+        .into_iter()
+        .filter(|(path, e)| unconfirmed(e) && !is_domain_path(path))
+        .map(|(path, _)| path)
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let shown = paths.iter().take(10).cloned().collect::<Vec<_>>();
+    let more = match paths.len() - shown.len() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let mut finding = req_finding(
+        "DRC-031",
+        Severity::Warning,
+        format!(
+            "{} requirement value(s) used without confirmation: {}{more}",
+            paths.len(),
+            shown.join(", ")
+        ),
+        vec![],
+    );
+    // One finding with a stable id, whichever values it lists.
+    finding.id = crate::report::finding_id("DRC-031", &[], "unconfirmed");
+    let fix = "Have a person confirm or correct each value in the requirement record.";
+    finding.suggested_fix = Some(fix.into());
+    Some(finding)
 }
 
 /// DRC-031: Bind `RequirementSet` rails, safety voltage, and `NetClass::target_z0_ohm`
@@ -280,6 +330,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
         }
         // Trace rail voltage requirement against constraints.net_voltages_v
         if let Some(v_entry) = item.fields.get("voltage") {
+            let (matched, conflict, severity) = verdicts(v_entry);
             match entry_range_max(v_entry) {
                 Some(req_v) => {
                     if let Some(&actual_v) = p.constraints.net_voltages_v.get(&item.name) {
@@ -288,7 +339,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                                 id: format!("REQ-RAIL-V:{}", item.name),
                                 category: "rail_voltage".into(),
                                 target: item.name.clone(),
-                                verdict: CheckState::Pass,
+                                verdict: matched,
                                 detail: format!(
                                     "net_voltages_v[{0}]={actual_v}V matches {req_v}V",
                                     item.name
@@ -301,7 +352,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                             );
                             f.push(req_finding(
                                 "DRC-031",
-                                Severity::Error,
+                                severity,
                                 msg.clone(),
                                 vec![item.id.clone()],
                             ));
@@ -309,7 +360,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                                 id: format!("REQ-RAIL-V:{}", item.name),
                                 category: "rail_voltage".into(),
                                 target: item.name.clone(),
-                                verdict: CheckState::Fail,
+                                verdict: conflict,
                                 detail: msg,
                             });
                         }
@@ -345,6 +396,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
 
         // Trace rail continuous current requirement against constraints.net_currents_a
         if let Some(i_entry) = item.fields.get("current_continuous") {
+            let (matched, conflict, severity) = verdicts(i_entry);
             match entry_number(i_entry) {
                 Some(req_a) => {
                     if let Some(&actual_a) = p.constraints.net_currents_a.get(&item.name) {
@@ -353,7 +405,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                                 id: format!("REQ-RAIL-I:{}", item.name),
                                 category: "rail_current".into(),
                                 target: item.name.clone(),
-                                verdict: CheckState::Pass,
+                                verdict: matched,
                                 detail: format!(
                                     "net_currents_a[{0}]={actual_a}A covers {req_a}A",
                                     item.name
@@ -366,7 +418,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                             );
                             f.push(req_finding(
                                 "DRC-031",
-                                Severity::Error,
+                                severity,
                                 msg.clone(),
                                 vec![item.id.clone()],
                             ));
@@ -374,7 +426,7 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                                 id: format!("REQ-RAIL-I:{}", item.name),
                                 category: "rail_current".into(),
                                 target: item.name.clone(),
-                                verdict: CheckState::Fail,
+                                verdict: conflict,
                                 detail: msg,
                             });
                         }
@@ -407,6 +459,8 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
             }
         }
     }
+
+    f.extend(unconfirmed_values(p));
 
     // Trace single-ended impedance targets declared on NetClass::target_z0_ohm
     for nc in &p.constraints.net_classes {
@@ -493,13 +547,13 @@ pub fn run(p: &Project) -> Report {
         RuleInfo {
             id: "DRC-030".into(),
             description: "Thermal power density".into(),
-            parameters: "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget".into(),
+            parameters: DRC_030_PARAMETERS.into(),
             source: "EAK thermal heuristic".into(),
         },
         RuleInfo {
             id: "DRC-031".into(),
             description: "Executable requirements traceability".into(),
-            parameters: "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB".into(),
+            parameters: DRC_031_PARAMETERS.into(),
             source: "EAK RequirementSet".into(),
         },
     ];
@@ -619,6 +673,101 @@ mod tests {
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-031"));
         assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
         assert_eq!(report.state_of("DRC-031"), CheckState::Fail);
+    }
+
+    /// A 3V3 rail recorded by an agent as an assumption, with matching constraints.
+    fn assumed_rail() -> Project {
+        let mut p = Project::new("req-assumed");
+        let assumed = |v: f64, unit: ReqUnit| ReqEntry {
+            status: ReqStatus::NeedsConfirmation,
+            source: Some(ReqSource {
+                kind: SourceKind::Assumption,
+                reference: "typical MCU load".into(),
+            }),
+            risk_if_wrong: Some("the regulator is re-selected".into()),
+            ..confirmed_num(v, unit)
+        };
+        let fields = [
+            ("voltage".to_string(), assumed(3.3, ReqUnit::Volt)),
+            (
+                "current_continuous".to_string(),
+                assumed(0.5, ReqUnit::Ampere),
+            ),
+        ];
+        p.requirement_set.items.insert(
+            "rail-3v3".into(),
+            eak_core::requirements::ReqItem {
+                id: "rail-3v3".into(),
+                kind: ReqItemKind::Rail,
+                name: "3V3".into(),
+                parent: None,
+                fields: fields.into(),
+            },
+        );
+        p.constraints.net_voltages_v.insert("3V3".into(), 3.3);
+        p.constraints.net_currents_a.insert("3V3".into(), 0.5);
+        p
+    }
+
+    /// Regression: a value an agent recorded with its source left DRC-031 UNKNOWN, which blocks
+    /// every gate, and an agent may not confirm it.
+    #[test]
+    fn an_unconfirmed_value_is_a_listed_warning_and_a_missing_one_is_unknown() {
+        let mut p = assumed_rail();
+        let mut f = vec![];
+        let trace = trace_requirements(&p, &mut f);
+        assert!(
+            trace.unknown_reasons.is_empty(),
+            "{:?}",
+            trace.unknown_reasons
+        );
+        assert_eq!(trace.proofs.len(), 2);
+        for proof in &trace.proofs {
+            assert_eq!(proof.verdict, CheckState::RequiresHumanApproval);
+        }
+        let report = run(&p);
+        assert_eq!(report.state_of("DRC-031"), CheckState::Warning);
+        let hits: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == "DRC-031")
+            .collect();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(hits[0].message.contains("rail-3v3/voltage"));
+
+        // A mismatch with an assumption warns: which of the two is wrong is not settled.
+        p.constraints.net_voltages_v.insert("3V3".into(), 5.0);
+        let report = run(&p);
+        assert_eq!(report.state_of("DRC-031"), CheckState::Warning);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.message.contains("conflicts with constraints")));
+
+        // No declared voltage to compare with: UNKNOWN, as for a confirmed value.
+        p.constraints.net_voltages_v.clear();
+        assert_eq!(run(&p).state_of("DRC-031"), CheckState::Unknown);
+
+        // A value in conflict is not evaluated.
+        let mut p = assumed_rail();
+        let rail = p.requirement_set.items.get_mut("rail-3v3").unwrap();
+        let entry = rail.fields.get_mut("voltage").unwrap();
+        entry.conflicts.push(confirmed_num(5.0, ReqUnit::Volt));
+        assert_eq!(run(&p).state_of("DRC-031"), CheckState::Unknown);
+    }
+
+    #[test]
+    fn an_unconfirmed_working_voltage_never_relaxes_the_spacing() {
+        let mut p = Project::new("req-hv");
+        p.constraints.min_clearance = 200_000;
+        p.constraints.default_class.clearance = 200_000;
+        p.constraints.net_voltages_v.insert("HV".into(), 240.0);
+        let mut low = confirmed_num(12.0, ReqUnit::Volt);
+        low.status = ReqStatus::NeedsConfirmation;
+        p.requirement_set
+            .fields
+            .insert("safety.max_working_voltage".into(), low);
+        assert_eq!(run(&p).state_of("DRC-029"), CheckState::Fail);
     }
 
     #[test]

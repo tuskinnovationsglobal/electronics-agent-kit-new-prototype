@@ -56,7 +56,7 @@ function view(): RequirementsView {
         field({ path: "supply.input_voltage", label: "Input voltage" }),
         field({ path: "supply.sources", label: "Power sources", status: "CONFIRMED", recorded: true, value: { kind: "text", text: "USB-C 5 V" }, source: client, owner: "Client PM", conflicts: [jack] }),
       ],
-      operations: [{ operation: "power_sizing", label: "Power sizing", ready: false, blocked_by: [{ path: "supply.input_voltage", status: "UNKNOWN", level: "missing", needs: "provisional" }] }],
+      operations: [{ operation: "power_sizing", label: "Power sizing", ready: false, blocked_by: [{ path: "supply.input_voltage", status: "UNKNOWN", level: "missing", needs: "provisional" }], unconfirmed: [{ path: "environment.operating_temp", status: "NEEDS_CONFIRMATION", level: "provisional", needs: "firm" }] }],
       questions: [],
       domain: [],
       issues: [],
@@ -118,6 +118,9 @@ describe("RequirementsPanel", () => {
     expect(unknown.textContent).toContain("no value: UNKNOWN");
     expect(unknown.textContent).not.toMatch(/\b0\s*V\b/);
     expect(container.querySelector('li[data-operation="power_sizing"]')!.textContent).toContain("supply.input_voltage (missing, needs provisional)");
+    // A recorded value nobody confirmed is listed apart from what blocks.
+    expect(container.querySelector('li[data-operation="power_sizing"]')!.textContent).not.toContain("operating_temp");
+    expect(container.querySelector('li[data-unconfirmed="power_sizing"]')!.textContent).toContain("1 value(s) to confirm environment.operating_temp");
     expect(screen.getByText(/High voltage: still UNKNOWN safety.max_working_voltage/)).toBeTruthy();
   });
 

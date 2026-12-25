@@ -150,11 +150,72 @@ fn two_net_current_takes_the_smaller_net_and_no_connect_pins_add_no_stress() {
 fn capacitor_rating_is_unknown_until_its_nets_are_declared() {
     let mut p = reference(3.3, 0.01);
     assert_ne!(erc::run(&p).state_of("ERC-011"), CheckState::Unknown);
+    // Ground is 0 V by definition: leaving it undeclared must not block the rule.
     p.constraints.net_voltages_v.remove("GND");
+    let r = erc::run(&p);
+    assert_ne!(r.state_of("ERC-011"), CheckState::Unknown);
+    for rule in ["ERC-011", "ERC-022", "ERC-024"] {
+        let why = reason(&r, rule);
+        assert!(!why.contains("GND"), "{rule}: {why}");
+    }
+    p.constraints.net_voltages_v.remove("+3V3");
     let r = erc::run(&p);
     assert_eq!(r.state_of("ERC-011"), CheckState::Unknown);
     let why = reason(&r, "ERC-011");
-    assert!(why.contains("no declared voltage on GND"), "{why}");
+    assert!(why.contains("no declared voltage on +3V3"), "{why}");
+}
+
+/// Replaces the ratings of U2 (ATtiny85: VCC on +3V3, GND).
+fn rate_u2(p: &mut Project, ratings: &[(&str, f64)]) {
+    let u2 = p.schematic.symbols.values().find(|s| s.refdes == "U2");
+    let id = u2.unwrap().component_id.clone();
+    let def = p.library.get_mut(&id).unwrap();
+    def.ratings = ratings
+        .iter()
+        .map(|(name, value)| Rating {
+            name: name.to_string(),
+            value: *value,
+            unit: "V".into(),
+            source: "test".into(),
+            verified: false,
+        })
+        .collect();
+}
+
+/// Regression: a 3.3 V rail on a part with a 3.6 V supply limit was judged against 0.8 × 3.6 V.
+#[test]
+fn a_supply_limit_is_compared_directly_and_a_recommended_maximum_warns() {
+    let mut p = reference(3.3, 0.01);
+    rate_u2(&mut p, &[("supply_voltage_max", 3.6)]);
+    let r = erc::run(&p);
+    assert!(on(&r, "ERC-022", "U2").is_empty(), "{:?}", r.findings);
+    let why = reason(&r, "ERC-022");
+    assert!(!why.contains("U2"), "{why}");
+
+    // Above the recommended operating maximum, within the hard limit: a warning.
+    let both = [
+        ("supply_voltage_max", 3.6),
+        ("supply_voltage_recommended_max", 3.0),
+    ];
+    rate_u2(&mut p, &both);
+    let r = erc::run(&p);
+    let w = on(&r, "ERC-022", "U2");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].severity, Severity::Warning);
+    assert_eq!(w[0].required.as_ref().unwrap().value, 3.0);
+
+    // Above the hard limit: one error, against the limit itself.
+    p.constraints.net_voltages_v.insert("+3V3".into(), 3.7);
+    let r = erc::run(&p);
+    let e = on(&r, "ERC-022", "U2");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].severity, Severity::Error);
+    assert_eq!(e[0].required.as_ref().unwrap().value, 3.6);
+
+    // The rail undeclared: UNKNOWN naming it, never a pass.
+    p.constraints.net_voltages_v.remove("+3V3");
+    let why = reason(&erc::run(&p), "ERC-022");
+    assert!(why.contains("U2: no declared voltage on +3V3"), "{why}");
 }
 
 #[test]

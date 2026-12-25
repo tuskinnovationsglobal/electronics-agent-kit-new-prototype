@@ -150,6 +150,7 @@ export const IPC_COMMANDS = [
   "export_bom",
   "export_documents",
   "export_findings",
+  "saved_checks",
   "release_check",
   "run_release_checks",
   "connectivity",
@@ -393,6 +394,8 @@ export const api = {
   exportDocuments: (request: OutputRequest) => call<ExportResult>("export_documents", { request }),
   /** B5: re-run `check` on the current revision and write its report as CSV or JSON into `output/rev-<N>/findings`. */
   exportFindings: (check: Check, format: "csv" | "json") => call<FindingsExport>("export_findings", { check, format }),
+  /** The saved ERC/DRC/DFM reports of the current revision, whoever ran them (this app, `eak` or an agent). */
+  savedChecks: () => call<CheckResult[]>("saved_checks"),
   // E7 release check: read-only over the saved reports and the engineering gates; the run saves ERC/DRC/MECH/DFM evidence.
   releaseCheck: () => call<ReleaseCheck>("release_check"),
   runReleaseChecks: () => call<ReleaseCheck>("run_release_checks"),

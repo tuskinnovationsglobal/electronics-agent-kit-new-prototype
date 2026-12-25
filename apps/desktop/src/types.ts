@@ -230,6 +230,8 @@ export interface Project {
   revision: number;
   /** The design brief: one line per requirement (`AddRequirement`); absent in fixtures that predate it. */
   requirements?: { id: Id; text: string }[];
+  /** The structured requirement record (`SetRequirementField`, `UpsertRequirementItem`); absent in fixtures that predate it. */
+  requirement_set?: RequirementsView["record"];
   schematic: {
     sheets: Record<Id, Sheet>;
     symbols: Record<Id, SymbolInstance>;
@@ -1009,11 +1011,20 @@ export interface ReqCompleteness {
   percent_filled: number;
   percent_firm: number;
 }
+export interface ReqBlocker {
+  path: string;
+  status: ReqStatus | null;
+  level: ReqLevel;
+  needs: ReqLevel;
+}
 export interface ReqOperation {
   operation: string;
   label: string;
+  /** Nothing blocks it; it may still rest on `unconfirmed` values. */
   ready: boolean;
-  blocked_by: { path: string; status: ReqStatus | null; level: ReqLevel; needs: ReqLevel }[];
+  blocked_by: ReqBlocker[];
+  /** Recorded values a person has not confirmed: a warning, not a block (ADR-0072). */
+  unconfirmed: ReqBlocker[];
 }
 export interface ReqFieldDef {
   key: string;

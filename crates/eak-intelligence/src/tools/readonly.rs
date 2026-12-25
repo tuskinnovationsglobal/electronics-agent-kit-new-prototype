@@ -35,13 +35,13 @@ pub fn read_tools() -> Vec<ReadTool> {
     vec![
         tool(
             "get_design_summary",
-            "Current project revision, sheets, symbols, footprints, board outline, stackup, constraints and routing counts, with object ids.",
+            "Current project revision, sheets (id and name, in order; the id is the sheet_id other tools take), symbols, footprints, board outline, stackup, constraints and routing counts, with object ids.",
             obj(&[], &[]),
             true,
         ),
         tool(
             "get_requirements",
-            "The structured requirement record (schema v11) and its deterministic evaluation: every catalogue field with value, unit, status (UNKNOWN / NEEDS_CONFIRMATION / CONFIRMED / DERIVED / NOT_APPLICABLE), source, owner and the revision that set it; rails and interfaces; completeness per section; which downstream operations each missing or unconfirmed value blocks; targeted questions for missing values that change architecture or safety; and the field catalogue with its paths and units. A missing value is never zero. A value in conflict (`conflicts` on an entry) counts as missing until a person resolves it. `classification` is the deterministic domain classifier's live result (archetypes and overlays, each with its evidence for and against; `recorded_up_to_date` says whether the stored domain.* entries match it). Edit with SetRequirementField (a different value is recorded as a conflict unless supersede), ClearRequirementField, ResolveRequirementConflict (a person only), ClassifyDomain, UpsertRequirementItem and DeleteRequirementItem.",
+            "The structured requirement record (schema v11) and its deterministic evaluation: every catalogue field with value, unit, status (UNKNOWN / NEEDS_CONFIRMATION / CONFIRMED / DERIVED / NOT_APPLICABLE), source, owner and the revision that set it; rails and interfaces; completeness per section; per downstream operation the missing values that block it (`blocked_by`) and, apart from them, the recorded values a person has not confirmed (`unconfirmed`: a warning, not a block); targeted questions for missing values that change architecture or safety; and the field catalogue with its paths and units. A missing value is never zero. A value in conflict (`conflicts` on an entry) counts as missing until a person resolves it. `classification` is the deterministic domain classifier's live result (archetypes and overlays, each with its evidence for and against; `recorded_up_to_date` says whether the stored domain.* entries match it). Edit with SetRequirementField (a different value is recorded as a conflict unless supersede), ClearRequirementField, ResolveRequirementConflict (a person only), ClassifyDomain, UpsertRequirementItem and DeleteRequirementItem.",
             obj(&[], &[]),
             true,
         ),
