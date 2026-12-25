@@ -1,3 +1,5 @@
+> **Archived 2026-12-25. Historical record, not current status:** see `STATUS.md` and `ROADMAP.md` at the repository root. Relative links are as written at the old location.
+
 # EAK feature matrix (EDA desktop directive)
 
 Status of every feature area in the owner's 2026-11-14 directive ("Transform EAK into a professional,
