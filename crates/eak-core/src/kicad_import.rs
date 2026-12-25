@@ -606,8 +606,12 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
             notes.push(format!("{} units flattened into one symbol", units.len()));
         }
         if pins.is_empty() {
-            rejected(&mut report, &name, "symbol has no usable pins");
-            continue;
+            // Mechanical parts (mounting holes) have a drawing and no pins.
+            if graphics.is_empty() && body.is_none() {
+                rejected(&mut report, &name, "symbol has no usable pins");
+                continue;
+            }
+            notes.push("no pins: usable only with a footprint of non-plated holes".into());
         }
         let (bw, bh) = match body.or_else(|| graphics_half_extents(&graphics)) {
             Some(b) => b,
@@ -1192,6 +1196,33 @@ mod tests {
         assert_eq!(f.def.pads[0].position, Point::mm(0.0, 4.0));
         assert_eq!(f.def.pads[3].position, Point::mm(-2.9, 3.0));
         assert_eq!(f.def.pads[4].position, Point::mm(2.9, 3.0));
+    }
+
+    /// KiCad's `MountingHole:MountingHole_3.2mm_M3` with `Mechanical:MountingHole`: one
+    /// unnumbered non-plated hole and a symbol without pins.
+    #[test]
+    fn a_non_plated_mounting_hole_imports() {
+        let fp = r#"(footprint "MountingHole_3.2mm_M3" (layer "F.Cu")
+          (fp_circle (center 0 0) (end 3.45 0) (layer "F.CrtYd"))
+          (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))"#;
+        let fp = import_footprint(fp, Limits::default()).unwrap();
+        let fp = fp.footprint.expect("imported").def;
+        assert_eq!(fp.pads.len(), 1);
+        assert!(!fp.pads[0].plated && fp.pads[0].drill == Some(3_200_000));
+        let sym = r#"(kicad_symbol_lib (symbol "MountingHole"
+          (property "Reference" "H" (at 0 5.08 0))
+          (symbol "MountingHole_0_1" (circle (center 0 0) (radius 1.27)
+            (stroke (width 1.27) (type default)) (fill (type none))))))"#;
+        let sym = import_symbol_lib(sym, Limits::default()).unwrap();
+        assert_eq!(sym.report.rejected(), 0, "{:?}", sym.report);
+        let mut part = crate::builtin::get("R_0603").unwrap();
+        part.symbol = sym.symbols[0].def.clone();
+        part.pin_map.clear();
+        // Without pins, copper pads cannot be connected to anything.
+        assert_eq!(part.validate().len(), 1, "{:?}", part.validate());
+        part.footprint = fp;
+        assert_eq!(part.validate(), Vec::<String>::new());
+        assert!(!crate::pinmap::check_component(&part).blocking());
     }
 
     #[test]

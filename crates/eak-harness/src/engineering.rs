@@ -69,8 +69,12 @@ pub fn power_analysis(p: &Project) -> Result<Value, String> {
 /// has it; otherwise none is, and the capability gate is UNKNOWN naming the declared one.
 pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
     let known = |id: &str| {
-        let fab = dfm::fabricator_standard();
-        (id == "fabricator_standard" || id == fab.id).then_some(fab)
+        [
+            ("fabricator_standard", dfm::fabricator_standard()),
+            ("eak_multilayer", dfm::eak_multilayer()),
+        ]
+        .into_iter()
+        .find_map(|(name, fab)| (id == name || id == fab.id).then_some(fab))
     };
     let declared = p.manufacturing.fabricator_profile.as_str();
     let mut missing = None;
@@ -79,7 +83,7 @@ pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
             let fab = known(declared);
             if fab.is_none() {
                 missing = Some(format!(
-                    "the project declares fabricator profile \"{declared}\", which EAK has no capability data for; pass fab_profile \"fabricator_standard\" or declare it with SetManufacturing"
+                    "the project declares fabricator profile \"{declared}\", which EAK has no capability data for; pass fab_profile \"fabricator_standard\" (1-2 layers) or \"eak_multilayer\" (3-6 layers), or declare one with SetManufacturing"
                 ));
             }
             fab
@@ -87,7 +91,7 @@ pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
         Some(Value::String(s)) if s == "none" => None,
         Some(v) => Some(v.as_str().and_then(known).ok_or_else(|| {
             format!(
-                "unknown fab_profile {v}: use \"fabricator_standard\" or \"none\", or omit it to use the profile the project declares"
+                "unknown fab_profile {v}: use \"fabricator_standard\", \"eak_multilayer\" or \"none\", or omit it to use the profile the project declares"
             )
         })?),
     };
@@ -127,6 +131,9 @@ mod tests {
             let r = run_gates(&p, &json!({})).unwrap();
             assert_eq!(r.fab_profile.as_deref(), Some(id.as_str()));
         }
+        let four = json!({"fab_profile": "eak_multilayer"});
+        let four = run_gates(&p, &four).unwrap();
+        assert_eq!(four.fab_profile, Some(dfm::eak_multilayer().id));
         // An explicit argument wins, and an unknown one is refused.
         let none = run_gates(&p, &json!({"fab_profile": "none"})).unwrap();
         assert_eq!(none.fab_profile, None);

@@ -45,7 +45,7 @@ import { ConversationList } from "./ConversationList";
 import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type StepStates } from "./ConversationPanel";
 import type { AgentMode, ChatAttachment, ChatEventPayload, Conversation, ConversationSummary, OrchestratedTask } from "./chatTypes";
 import { MemoryPanel } from "./MemoryPanel";
-import { backendOf, choosePick, cliTool, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
+import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, type AgentPick, type CliRef } from "./readiness";
 import { useReadiness } from "./useReadiness";
 import type { WeftMessageView, WeftView } from "./weft";
 import "./agents.css";
@@ -124,7 +124,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const pick = choosePick(
     readiness,
     picked,
-    summary?.provider_id ? { pick: { backend: summary.provider_id, model: summary.model ?? "" }, answered: (activeConv?.messages.length ?? 0) > 0 } : null,
+    summary?.provider_id && activeConv?.messages.length ? { backend: summary.provider_id, model: summary.model ?? "" } : null,
+    lastPick(),
   );
   const backend = backendOf(readiness, pick?.backend);
   const model = modelOf(backend, pick);
@@ -536,7 +537,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   };
 
   /** Send with the chosen agent. False = nothing was sent, so the composer keeps the text. */
-  const handleSendChat = async (text: string, attachments?: ChatAttachment[]): Promise<boolean> => {
+  const handleSendChat = async (text: string, attachments?: ChatAttachment[], withoutTools = false): Promise<boolean> => {
     setChatError(null);
     setSelectedOrchTask(null);
     let promptText = text;
@@ -558,7 +559,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         setSel({ kind: "conversation", id: convId });
       }
       setStreaming(WAITING);
-      const res = await api.chatSendMessage(convId, promptText, pick?.backend ?? null, model || null, tool ? "manual" : selectedMode, tool !== null && hasConsent(tool));
+      const res = await api.chatSendMessage(convId, promptText, pick?.backend ?? null, model || null, tool ? "manual" : selectedMode, tool !== null && !withoutTools && hasConsent(tool), withoutTools);
+      if (pick) rememberPick({ backend: pick.backend, model });
       setActiveConv(res.conversation);
       if (res.proposal) {
         const prop = res.proposal;
@@ -594,6 +596,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   };
 
   const handleRetryChat = async () => {
+    // Without agreement, the turn that is tried again was sent without EAK's tools.
+    const cli = cliTool(pick?.backend ?? null);
+    const withoutTools = cli !== null && canSendWithoutTools(cli) && !hasConsent(cli);
     const msgs = activeConv?.messages ?? [];
     const lastMsg = msgs[msgs.length - 1];
     const hadProgress =
@@ -603,16 +608,19 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     if (hadProgress) {
       await handleSendChat(
         "Continue from where the interrupted turn left off without repeating already completed steps.",
+        undefined,
+        withoutTools,
       );
       return;
     }
     const lastUser = [...msgs].reverse().find((m) => m.role === "user");
-    if (lastUser) await handleSendChat(lastUser.text);
+    if (lastUser) await handleSendChat(lastUser.text, undefined, withoutTools);
   };
 
   const handlePick = async (next: AgentPick) => {
     setChatError(null);
     setPicked(next);
+    rememberPick(next);
     if (activeConv) {
       try {
         const sum = await api.chatSetModel(activeConv.summary.id, next.backend, next.model || null);

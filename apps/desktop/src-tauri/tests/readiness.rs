@@ -1,5 +1,6 @@
-//! What the Agents panel preselects (ADR-0075): the last used agent, else a signed-in CLI, else a
-//! model provider, else a local model; what is not ready is offered as a way to get ready.
+//! What the Agents panel preselects (ADR-0075): a signed-in CLI, else a model provider, else a
+//! local model (the panel itself remembers the agent used last); what is not ready is offered as a
+//! way to get ready.
 
 use eak_agents::sessions::Sessions;
 use eak_agents::{builtin_tools, probe, Locator, ToolStatus};
@@ -42,18 +43,13 @@ fn add(m: &ModelSettings, provider: &str, model: Option<&str>, key: Option<&str>
     m.save(input, key.map(String::from)).unwrap().profile.id
 }
 
-fn check(
-    tools: Vec<ToolStatus>,
-    local: Vec<LocalServer>,
-    m: &ModelSettings,
-    last: Option<(&str, Option<&str>)>,
-) -> Readiness {
+fn check(tools: Vec<ToolStatus>, local: Vec<LocalServer>, m: &ModelSettings) -> Readiness {
     let snapshot = Snapshot {
         checked_at_ms: 1,
         tools,
         local,
     };
-    readiness(&snapshot, &agents(vec![]), &m.list().unwrap(), last)
+    readiness(&snapshot, &agents(vec![]), &m.list().unwrap())
 }
 
 fn both_signed_in() -> Vec<ToolStatus> {
@@ -71,27 +67,22 @@ fn ollama() -> LocalServer {
 
 #[test]
 fn nothing_installed_or_configured_suggests_nothing() {
-    let r = check(vec![], vec![], &models(), None);
+    let r = check(vec![], vec![], &models());
     assert!(r.backends.is_empty() && r.suggested.is_none());
     assert!(r.signed_out.is_empty() && r.local_detected.is_empty());
 }
 
 #[test]
-fn a_signed_in_cli_comes_before_providers_and_the_last_used_before_both() {
+fn a_signed_in_cli_comes_before_a_connected_default_provider() {
     let m = models();
-    let openai = add(&m, "openai", Some("gpt-5"), Some("sk-test"));
-    let r = check(both_signed_in(), vec![], &m, None);
+    let nim = add(&m, "nvidia", Some("nvidia/nemotron"), Some("nv-test"));
+    assert!(m.list().unwrap()[0].is_default);
+    let r = check(both_signed_in(), vec![], &m);
     assert_eq!(r.suggested.as_deref(), Some("cli:claude"));
-    let r = check(both_signed_in(), vec![], &m, Some(("cli:codex", None)));
+    let r = check(vec![installed("codex", Some(true))], vec![], &m);
     assert_eq!(r.suggested.as_deref(), Some("cli:codex"));
-    let last = Some((openai.as_str(), Some("gpt-4o")));
-    let r = check(both_signed_in(), vec![], &m, last);
-    assert_eq!(r.suggested.as_deref(), Some(openai.as_str()));
-    assert_eq!(r.suggested_model.as_deref(), Some("gpt-4o"));
-    // The last used one is gone: the next in order, without its model.
-    let r = check(both_signed_in(), vec![], &m, Some(("gone", Some("x"))));
-    assert_eq!(r.suggested.as_deref(), Some("cli:claude"));
-    assert_eq!(r.suggested_model, None);
+    let r = check(vec![], vec![], &m);
+    assert_eq!(r.suggested.as_deref(), Some(nim.as_str()));
 }
 
 #[test]
@@ -99,7 +90,7 @@ fn a_signed_out_or_unknown_cli_is_offered_for_sign_in_not_preselected() {
     let m = models();
     let openai = add(&m, "openai", Some("gpt-5"), Some("sk-test"));
     let tools = vec![installed("claude", Some(false)), installed("codex", None)];
-    let r = check(tools, vec![], &m, Some(("cli:claude", None)));
+    let r = check(tools, vec![], &m);
     assert_eq!(r.suggested.as_deref(), Some(openai.as_str()));
     let out: Vec<&str> = r.signed_out.iter().map(|c| c.tool.as_str()).collect();
     assert_eq!(out, ["claude", "codex"]);
@@ -110,7 +101,7 @@ fn a_signed_out_or_unknown_cli_is_offered_for_sign_in_not_preselected() {
 #[test]
 fn agents_without_a_verified_chat_mode_are_terminal_only() {
     let tools = ["opencode", "gemini", "kimi"].map(|t| installed(t, None));
-    let r = check(tools.to_vec(), vec![], &models(), None);
+    let r = check(tools.to_vec(), vec![], &models());
     assert!(r.backends.is_empty() && r.signed_out.is_empty());
     assert_eq!(r.terminal_only.len(), 3);
 }
@@ -120,20 +111,20 @@ fn providers_need_their_key_and_local_servers_must_be_running() {
     let m = models();
     add(&m, "openai", Some("gpt-5"), None);
     let local = add(&m, "ollama", Some("qwen3:8b"), None);
-    let r = check(vec![], vec![], &m, None);
+    let r = check(vec![], vec![], &m);
     assert_eq!(r.suggested, None);
     assert_eq!(r.backends[0].status, "API key needed");
     assert_eq!(r.backends[1].status, "not running");
-    let r = check(vec![], vec![ollama()], &m, None);
+    let r = check(vec![], vec![ollama()], &m);
     assert_eq!(r.suggested.as_deref(), Some(local.as_str()));
     assert_eq!(r.backends[1].kind, BackendKind::Local);
     // It is set up already, so it is not offered again.
     assert!(r.local_detected.is_empty());
-    let r = check(vec![], vec![ollama()], &models(), None);
+    let r = check(vec![], vec![ollama()], &models());
     assert_eq!(r.local_detected, vec![ollama()]);
     // An API provider comes before a local model.
     let groq = add(&m, "groq", Some("llama"), Some("gsk-test"));
-    let r = check(vec![], vec![ollama()], &m, None);
+    let r = check(vec![], vec![ollama()], &m);
     assert_eq!(r.suggested.as_deref(), Some(groq.as_str()));
 }
 

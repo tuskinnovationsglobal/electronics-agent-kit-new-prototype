@@ -20,7 +20,7 @@ use std::path::PathBuf;
 const CLAUDE: &str = r#"
 case "$1 $2" in
   "auth status") if [ -f "$D/out" ]; then echo '{"loggedIn":false}'; exit 1; else echo '{"loggedIn":true}'; fi; exit 0 ;;
-  "mcp get") [ -f "$D/reg" ] && { echo "Args: $(cat "$D/reg")"; exit 0; }; echo 'No MCP server named "eak".' >&2; exit 1 ;;
+  "mcp get") [ -f "$D/reg" ] && { echo "Command: $(sed 's/.* -- //; s/ .*//' "$D/reg")"; echo "Args: $(cat "$D/reg")"; exit 0; }; echo 'No MCP server named "eak".' >&2; exit 1 ;;
   "mcp remove") rm -f "$D/reg"; exit 0 ;;
   "mcp add") echo "$*" > "$D/reg"; exit 0 ;;
 esac
@@ -73,6 +73,7 @@ fn a_message_connects_eak_answers_and_resumes() {
             tool: "claude",
             model: None,
             connect,
+            no_tools: false,
         };
         send_message_with_cli(&s, agents, &chat, &msg, |e| events.push(e.event))
     };
@@ -94,6 +95,26 @@ fn a_message_connects_eak_answers_and_resumes() {
     std::fs::remove_file(bin.join("out")).unwrap();
     assert_eq!(stored(), 0);
     assert!(!bin.join("args").exists(), "the agent never ran");
+
+    // Without agreement it can still be sent without EAK's tools, and nothing is registered.
+    let other = chat
+        .store
+        .create(None, None, None, None, None, None)
+        .unwrap();
+    let msg = CliMessage {
+        conversation_id: &other.summary.id,
+        prompt: "What is a via?",
+        tool: "claude",
+        model: None,
+        connect: false,
+        no_tools: true,
+    };
+    let r = send_message_with_cli(&s, &agents, &chat, &msg, |_| {}).unwrap();
+    assert_eq!(r.run.status, TaskRunStatus::Completed);
+    assert!(!bin.join("reg").exists());
+    assert!(read("args").contains("--strict-mcp-config"));
+    assert!(read("stdin").contains("cannot see or change the design"));
+    assert!(r.conversation.agent_session.is_none());
 
     // With agreement EAK registers its server for this project, then sends.
     let r = send(&agents, "What is in the design?", true).unwrap();
@@ -126,6 +147,11 @@ fn a_message_connects_eak_answers_and_resumes() {
         again.contains("Engineer: What is in the design?"),
         "{again}"
     );
+
+    // A registration that starts another install's server is replaced by this app's.
+    agents.server = Some(PathBuf::from("/opt/eak-new/eak-mcp"));
+    send(&agents, "Once more", true).unwrap();
+    assert!(read("reg").contains("/opt/eak-new/eak-mcp"));
 
     // Nothing here changed the project.
     assert_eq!(current_project(&s).unwrap().project.revision, 0);

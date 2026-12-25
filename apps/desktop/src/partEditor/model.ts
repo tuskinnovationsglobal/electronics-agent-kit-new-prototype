@@ -351,7 +351,10 @@ export function graphicProblems(g: Graphic): string[] {
 export function draftProblems(d: ComponentDef): string[] {
   const out: string[] = [];
   const s = d.symbol;
-  if (s.pins.length === 0) out.push("The symbol has no pins.");
+  // A mounting hole has nothing to connect; any copper needs a pin.
+  const pads = d.footprint.pads;
+  const onlyHoles = pads.length > 0 && pads.every((p) => p.kind === "tht" && p.plated === false);
+  if (s.pins.length === 0 && !onlyHoles) out.push("The symbol has no pins.");
   if ((s.graphics ?? []).length === 0) out.push("Draw the symbol body: add at least one graphic.");
   (s.graphics ?? []).forEach((g, i) => graphicProblems(g).forEach((p) => out.push(`Graphic ${i + 1} (${g.kind}): ${p}.`)));
   const pinSeen = new Set<string>();

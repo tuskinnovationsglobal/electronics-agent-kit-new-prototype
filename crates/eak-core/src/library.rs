@@ -624,7 +624,10 @@ impl ComponentDef {
     /// Structural validation of a library definition. Returns human-readable problems.
     pub fn validate(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.symbol.pins.is_empty() {
+        // A mounting hole has nothing to connect; any copper needs a pin.
+        let pads = &self.footprint.pads;
+        let only_holes = !pads.is_empty() && pads.iter().all(|p| !p.has_copper());
+        if self.symbol.pins.is_empty() && !only_holes {
             out.push(format!("{}: symbol has no pins", self.id));
         }
         for (i, g) in self.symbol.graphics.iter().enumerate() {

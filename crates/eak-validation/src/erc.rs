@@ -674,7 +674,7 @@ pub fn run(p: &Project) -> Report {
         "Junction temperature of parts without a declared dissipation (part_dissipation_w)".into(),
         "Part current for parts other than L, D, Q and F, and the current actually flowing through a part (the net current is an upper bound)".into(),
         "Strapping pins of a specific part from its datasheet (only pins named as enable, reset, boot or chip select are checked, ERC-028)".into(),
-        "Decoupling, load and regulator capacitor values against the part's datasheet (ERC-026 and ERC-031 check that they exist)".into(),
+        "Decoupling, load and regulator capacitor values against the part's datasheet (ERC-026 and ERC-031 use general limits: at most 4.7 uF per supply pin, at least 1 uF per regulator output)".into(),
     ];
     let mut limitations = vec![
         "Pin-name heuristics for supply/ground pins can miss unusual naming".into(),

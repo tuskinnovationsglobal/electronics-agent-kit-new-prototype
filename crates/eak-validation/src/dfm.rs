@@ -1,5 +1,6 @@
 //! Design-for-manufacture check of the board against a fabrication profile (a fabricator's
-//! published capabilities, kept as a data file with its source URL). DFM complements DRC:
+//! published capabilities, kept as a data file with its source URL, or EAK's own multilayer
+//! defaults, labelled as such). DFM complements DRC:
 //! DRC enforces the project's own rules, DFM asks whether the board and those rules fit what
 //! the chosen fabricator can build. Profile values are unverified transcriptions.
 
@@ -119,6 +120,23 @@ impl FabProfile {
 pub fn fabricator_standard() -> FabProfile {
     serde_json::from_str(include_str!("../data/fab-fabricator-standard.json"))
         .expect("built-in fabrication profile is valid JSON")
+}
+
+/// EAK's default limits for 3-6 layer boards (`data/fab-eak-multilayer.json`): common practice,
+/// not the figures of any fabricator.
+pub fn eak_multilayer() -> FabProfile {
+    serde_json::from_str(include_str!("../data/fab-eak-multilayer.json"))
+        .expect("built-in fabrication profile is valid JSON")
+}
+
+/// The built-in profile for the board's layer count, used when nobody named one. A board with
+/// more layers than any profile covers fails DFM-008.
+pub fn default_profile(p: &Project) -> FabProfile {
+    if p.pcb.board.stackup.layers.len() > 2 {
+        eak_multilayer()
+    } else {
+        fabricator_standard()
+    }
 }
 
 /// The profile's slot widths in words.

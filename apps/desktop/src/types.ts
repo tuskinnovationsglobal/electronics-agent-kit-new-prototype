@@ -647,6 +647,8 @@ export interface ModelInfo {
   /** null = unknown, never "no". */
   tools: boolean | null;
   vision: boolean | null;
+  /** The provider says whether it writes text in a conversation; absent or null = not said. */
+  chat?: boolean | null;
   source: "catalog" | "discovered";
 }
 export interface ProviderSpec {

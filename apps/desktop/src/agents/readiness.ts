@@ -30,7 +30,6 @@ export interface Readiness {
   checked_at_ms: number;
   backends: Backend[];
   suggested: string | null;
-  suggested_model: string | null;
   signed_out: CliRef[];
   local_detected: { provider: string; label: string; models: number }[];
   /** Installed agents EAK can only open in a terminal. */
@@ -53,16 +52,48 @@ export const backendOf = (r: Readiness | null, id: string | null | undefined): B
 export const anyReady = (r: Readiness): boolean => r.backends.some((b) => b.ready);
 
 /**
- * The agent the composer shows: what the person picked, else the open conversation's, else the
- * best ready one. An agent that is gone is skipped. One that is not ready is kept only when it was
- * picked or already answered here (the composer then says how to fix it).
+ * The agent the composer shows: what the person picked, else the one that answered in the open
+ * conversation, else the one used last if it is ready, else the best ready one (a signed-in CLI
+ * before a model provider). An agent that is gone is skipped. One that is not ready is kept only
+ * when it was picked or already answered here (the composer then says how to fix it).
  */
-export function choosePick(r: Readiness | null, picked: AgentPick | null, conversation: { pick: AgentPick; answered: boolean } | null): AgentPick | null {
+export function choosePick(r: Readiness | null, picked: AgentPick | null, answered: AgentPick | null, last: AgentPick | null): AgentPick | null {
   if (!r) return null;
   if (picked && backendOf(r, picked.backend)) return picked;
-  const own = conversation && backendOf(r, conversation.pick.backend);
-  if (own && (own.ready || conversation.answered)) return conversation.pick;
-  return r.suggested ? { backend: r.suggested, model: r.suggested_model ?? "" } : null;
+  if (answered && backendOf(r, answered.backend)) return answered;
+  const used = last && backendOf(r, last.backend);
+  if (used && used.ready && !used.failed) return last;
+  return r.suggested ? { backend: r.suggested, model: "" } : null;
+}
+
+const LAST_KEY = "eak.agents.last";
+
+/** The agent the person chose or sent a message to last, on this computer. */
+export function lastPick(): AgentPick | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_KEY) ?? "null") as Partial<AgentPick> | null;
+    return typeof v?.backend === "string" && typeof v.model === "string" ? { backend: v.backend, model: v.model } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberPick(pick: AgentPick): void {
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify(pick));
+  } catch {
+    // Not remembered: the best ready agent is preselected next time.
+  }
+}
+
+/** Words in the names of models that do not hold a conversation: embeddings, speech, music, images, video, safety filters. */
+const NOT_CHAT =
+  /(^|[^a-z])(embed\w*|embedqa|embedcode|nv-?embed\w*|bge|e5|gte|rerank\w*|retriever|whisper|parakeet|canary|asr|stt|tts|fastpitch|speech|voice|audio|music|lyria|riva|transcri\w*|diffusion|sdxl|flux|dall-e|imagen|image|images|veo|sora|video|cosmos|clip|nvclip|ocr\w*|ocdrnet|segformer|moderation|guard|shieldgemma|\w*guard|reward|davinci|babbage)(?![a-z])/i;
+
+/** Can it be an agent's model? What the provider says decides; a name decides only when it is plain. */
+export function isChatModel(m: ModelInfo): boolean {
+  if (m.chat === true || m.chat === false) return m.chat;
+  return m.tools === true || !NOT_CHAT.test(m.id);
 }
 
 /** The model that is sent: the picked one, else the agent's configured one ("" = its default). */
@@ -80,11 +111,14 @@ export interface PickOption {
   text: string;
 }
 
-/** The choices of one agent: its default first, then its models. `current` is never missing. */
-export function optionsOf(b: Backend, current: string): PickOption[] {
+/** How many of an agent's models are left out of its choices because they do not chat. */
+export const leftOut = (b: Backend): number => b.models.filter((m) => !isChatModel(m) && m.id !== b.model).length;
+
+/** The choices of one agent: its default first, then its chat models (`all`: every model). `current` is never missing. */
+export function optionsOf(b: Backend, current: string, all = false): PickOption[] {
   const state = b.ready && b.kind !== "cli" && !b.failed ? "" : ` · ${b.status}`;
   const first = b.kind === "cli" ? "" : (b.model ?? "");
-  const ids = [first, ...b.models.map((m) => m.id), current].filter((id, i, all) => all.indexOf(id) === i && (id !== "" || i === 0));
+  const ids = [first, ...b.models.filter((m) => all || isChatModel(m)).map((m) => m.id), current].filter((id, i, ids) => ids.indexOf(id) === i && (id !== "" || i === 0));
   return ids.map((id) => ({
     value: optionValue(b.id, id),
     text: id === "" ? `${b.label}${state || ` · ${b.status}`}` : `${b.label} · ${b.models.find((m) => m.id === id)?.name ?? id}${b.kind === "cli" ? "" : state}`,
@@ -108,6 +142,15 @@ export function fixFor(b: Backend): { text: string; action: Fix } | null {
   return { text: `${b.label}: ${b.status}.`, action: "settings" };
 }
 
+/** What connecting changes, for the person to read before agreeing. Must match each adapter's `connect`. */
+export const CONNECT_CHANGES: Record<string, { file: string; scope: string }> = {
+  claude: { file: "~/.claude.json", scope: "It is used only in this project's folder." },
+  codex: { file: "~/.codex/config.toml", scope: "Every Codex session on this computer then sees it, for one EAK project at a time; an entry named eak for another project is replaced." },
+};
+
+/** CLIs that have a documented way to run one message without any tools. */
+export const canSendWithoutTools = (tool: string): boolean => tool === "claude";
+
 const consentKey = (tool: string) => `eak.agents.connect.${tool}`;
 const agreed = new Set<string>();
 
@@ -130,8 +173,13 @@ export function giveConsent(tool: string): void {
   }
 }
 
-/** For tests. */
+/** For tests: forget the agreements and the last used agent. */
 export function forgetConsent(): void {
+  try {
+    localStorage.removeItem(LAST_KEY);
+  } catch {
+    // Nothing was stored.
+  }
   for (const t of agreed) {
     try {
       localStorage.removeItem(consentKey(t));

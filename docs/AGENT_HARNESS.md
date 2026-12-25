@@ -228,12 +228,12 @@ before you sync to the PCB and fix the findings; a schematic that only connects 
 
 | Rule | Expects | Severity |
 |---|---|---|
-| ERC-026 | per supply net, one local capacitor (below 22 µF) to ground per IC on it, plus one per regulator on it | warning |
+| ERC-026 | for every supply pin of an IC, its own capacitor (at most 4.7 µF) to ground on that net; larger ones, one per regulator on the net and the bulk capacitor of an IC with 3 or more supply pins do not count. The finding names the pins left over | warning |
 | ERC-027 | exactly one pull-up per SDA/SCL line, not below (V - 0.4 V) / 3 mA (1 kΩ if the rail voltage is not declared) | warning |
 | ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
 | ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
 | ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
-| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck) | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
 | ERC-032 | a series resistance for every LED | warning; error straight across a supply |
 
 - `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
@@ -265,7 +265,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    touch no GND copper are dropped from the fill as dead copper.
 4. `run_check all`, then `run_gates`; fix what they report and repeat. Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
-   capabilities; without the argument the profile the project declares (`SetManufacturing`,
+   capabilities (1-2 layers); `"eak_multilayer"` holds a 3-6 layer board to EAK's own defaults,
+   which are no fabricator's figures. Without the argument the profile the project declares (`SetManufacturing`,
    `fabricator_profile`) is used, and one EAK has no data for (or `"none"`) leaves the capability
    gate UNKNOWN.
 

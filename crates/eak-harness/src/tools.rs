@@ -241,7 +241,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "run_gates",
         Validation,
         "Fail-closed engineering gates on the current revision: shorts, required pads connected, net connectivity, clearances, annular ring, outline, stackup, copper continuity, fabricator capability, electrical constraints, return path. Each gate is PASS, FAIL, UNKNOWN or NOT_RUN with evidence; only PASS passes and unknown is never a pass. Stored as evidence. Not a manufacturing-ready claim.",
-        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile. Omit it to use the one the project declares (SetManufacturing fabricator_profile); none, or a declared profile EAK has no data for, leaves the capability gate UNKNOWN"}}), &[]),
+        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard", "eak_multilayer"], "description": "capability profile: fabricator_standard covers 1-2 layers, eak_multilayer 3-6 layers with EAK defaults that are no fabricator's figures. Omit it to use the one the project declares (SetManufacturing fabricator_profile); none, or a declared profile EAK has no data for, leaves the capability gate UNKNOWN"}}), &[]),
     ));
     v.extend(
         crate::eyes::tool_specs()
@@ -295,7 +295,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "fab_profile",
         Read,
-        "The built-in fabrication profile the DFM check and the fabricator_capability gate use: every limit, its source URL and retrieval date, verified (false: transcribed, not checked against a quotation), the profile's SHA-256 (DFM reports name it) and the loader problems (a malformed profile leaves every DFM rule UNKNOWN).",
+        "The built-in fabrication profile the DFM check uses for this board's layer count (3-6 layers: EAK defaults, no fabricator's figures): every limit, its source URL and retrieval date, verified (false: transcribed, not checked against a quotation), the profile's SHA-256 (DFM reports name it) and the loader problems (a malformed profile leaves every DFM rule UNKNOWN).",
         empty(),
     ));
     v.push(spec(
@@ -1194,7 +1194,7 @@ pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
         eak_validation::erc::run(p),
         eak_validation::drc::run(p),
         eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &eak_validation::dfm::fabricator_standard()),
+        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
     ]
 }
 
@@ -1206,7 +1206,7 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
         "mech" => vec![eak_validation::mech::run(p)],
         "dfm" => vec![eak_validation::dfm::run(
             p,
-            &eak_validation::dfm::fabricator_standard(),
+            &eak_validation::dfm::default_profile(p),
         )],
         "all" => all_reports(p),
         other => {
@@ -1487,7 +1487,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         "thermal_analysis" => serde_json::to_value(eak_validation::thermal::analyse(p))
             .map_err(|e| fail(ErrorCode::Internal, e.to_string())),
         "fab_profile" => {
-            let fab = eak_validation::dfm::fabricator_standard();
+            let fab = eak_validation::dfm::default_profile(p);
             Ok(
                 json!({"sha256": fab.sha256(), "problems": fab.problems(), "verified": fab.verified, "profile": fab}),
             )
