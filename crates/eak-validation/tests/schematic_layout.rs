@@ -350,7 +350,10 @@ fn a_module_with_a_label_on_every_pin() {
             _ => d.net(&format!("NET_{}", pin.number), &[&at]),
         }
     }
-    laid_out(d);
+    let p = laid_out(d);
+    // Names on the left side of the module grow away from it.
+    let left = Some(LabelOrientation::Left);
+    assert!(p.schematic.labels.values().any(|l| l.orientation == left));
 }
 
 #[test]
