@@ -682,6 +682,20 @@ fn sheet_graphic(id: &Id, g: &Graphic, sink: &mut Sink) {
     }
 }
 
+/// What one placed symbol draws, texts included.
+pub fn draw_symbol(p: &Project, s: &SymbolInstance) -> Vec<Drawn> {
+    let mut sink = Sink { out: vec![] };
+    symbol(p, s, &mut sink);
+    sink.out
+}
+
+/// What a label or port draws when it does not sit on a pin.
+pub fn draw_label(l: &NetLabel) -> Vec<Drawn> {
+    let mut sink = Sink { out: vec![] };
+    label(l, (0.0, 0.0), &mut sink);
+    sink.out
+}
+
 /// Points that need a junction dot: three or more connections meet and at least one is a wire.
 /// A wire passing through counts as two.
 fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
