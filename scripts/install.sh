@@ -81,7 +81,7 @@ link_command() { # link_command <name> <program>
   info "command: $f"
 }
 # The per-user prebuilt (AppImage) install, except its commands and menu entry.
-drop_user_prebuilt() { killapp "$APP_ROOT/app/"; rm -rf "$APP_ROOT/app" "$APP_ROOT/bin"; }
+drop_user_prebuilt() { killapp "$APP_ROOT/app/"; rm -rf "${APP_ROOT:?}/app" "${APP_ROOT:?}/bin"; }
 # An install made by scripts/install-source.sh, recognised by its install record.
 drop_source_install() {
   local info_file dir="$HOME/Applications"
