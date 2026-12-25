@@ -189,18 +189,22 @@ fn signal_length_mm(p: &Project) -> f64 {
     nets.values().map(half).sum()
 }
 
+/// Prints the board and its findings straight to stderr, so the CI log shows it on a pass too.
 fn report(name: &str, p: &Project) {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
     let a = intel::analyze(p);
-    eprintln!("== {name}: signal length {:.1} mm", signal_length_mm(p));
+    let mut out = format!("== {name}: signal length {:.1} mm\n", signal_length_mm(p));
     for r in &a.rationale {
         let f = by_ref(p, &r.refdes);
         let (x, y) = (geom::to_mm(f.position.x), geom::to_mm(f.position.y));
         let turn = f.rotation.degrees();
-        eprintln!("  ({x:6.2}, {y:6.2}) {turn:3}  {}", r.text);
+        let _ = writeln!(out, "  ({x:6.2}, {y:6.2}) {turn:3}  {}", r.text);
     }
     for f in &a.findings {
-        eprintln!("  {}: {}", f.rule, f.message);
+        let _ = writeln!(out, "  {}: {}", f.rule, f.message);
     }
+    let _ = std::io::stderr().write_all(out.as_bytes());
 }
 
 /// Hard rules on the finished board: no courtyard overlap, everything inside the outline (an edge
