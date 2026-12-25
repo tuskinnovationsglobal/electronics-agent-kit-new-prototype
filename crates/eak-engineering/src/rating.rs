@@ -60,7 +60,8 @@ pub fn derating(refdes: &str, quantity: &str) -> Option<&'static Derating> {
         .find(|d| d.quantity == quantity && (d.refdes_prefix == "*" || d.refdes_prefix == prefix))
 }
 
-/// Rating names EAK libraries use for a voltage limit.
+/// Rating names EAK libraries use for a voltage limit that is derated ([`derating`]). A supply
+/// limit is not one of them: see [`SUPPLY_VOLTAGE_RATINGS`].
 pub const VOLTAGE_RATINGS: &[&str] = &[
     "voltage",
     "voltage_max",
@@ -68,8 +69,16 @@ pub const VOLTAGE_RATINGS: &[&str] = &[
     "vce_max",
     "reverse_voltage_max",
     "input_voltage_max",
-    "supply_voltage_max",
 ];
+
+/// Rating names for the highest supply voltage a part accepts. A hard limit compared directly
+/// with the rail, never derated: 80 % of a 3.6 V limit would refuse the 3.3 V rail the part is
+/// made for.
+pub const SUPPLY_VOLTAGE_RATINGS: &[&str] = &["supply_voltage_max"];
+
+/// Rating names for the recommended-operating supply maximum: a rail above it, but within the
+/// hard limit, is a warning.
+pub const RECOMMENDED_SUPPLY_RATINGS: &[&str] = &["supply_voltage_recommended_max"];
 
 /// Rating names EAK libraries use for a current limit of a series (rail-current) part.
 pub const CURRENT_RATINGS: &[&str] = &[
@@ -88,3 +97,24 @@ pub const THETA_JA_RATINGS: &[&str] = &["theta_ja"];
 
 /// Rating names for the maximum junction temperature (unit `°C`).
 pub const TJ_MAX_RATINGS: &[&str] = &["tj_max"];
+
+/// Rating names for a regulator's quiescent (ground) current (unit `A`).
+pub const QUIESCENT_CURRENT_RATINGS: &[&str] = &["quiescent_current"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the supply limit was in the derated list, so 3.3 V on a 3.6 V part failed.
+    #[test]
+    fn a_supply_limit_is_never_derated() {
+        for name in SUPPLY_VOLTAGE_RATINGS
+            .iter()
+            .chain(RECOMMENDED_SUPPLY_RATINGS)
+        {
+            assert!(!VOLTAGE_RATINGS.contains(name), "{name}");
+        }
+        assert!(derating("U1", "supply voltage").is_none());
+        assert_eq!(derating("U1", "voltage").unwrap().max_fraction, 0.8);
+    }
+}

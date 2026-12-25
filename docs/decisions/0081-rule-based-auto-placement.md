@@ -1,0 +1,39 @@
+# ADR-0081: Rule-based automatic placement
+- **Date:** 2026-12-25
+- **Context:** `AutoPlace` was one greedy pass that put each part near the parts it connects to. On a
+  30 x 40 mm USB-C sensor node it left the receptacle about 2 mm inside the edge, turned the ESP32
+  antenna towards the buttons, put the ESP32 decoupling capacitors beside the sensor and left the top
+  quarter of the board empty. The tester placed everything by hand.
+- **Options considered:**
+  1. Tune the weights of the greedy pass. Rejected: it has no notion of a mating face, an antenna end
+     or which IC a capacitor on a shared rail belongs to.
+  2. Simulated annealing over all parts. Rejected: random, slow to converge on hard rules, and hard to
+     explain part by part.
+  3. **Chosen:** a constructive pass in layout order with the hard rules as constraints, then a bounded
+     local search that keeps only improvements.
+- **Decision:**
+  - Roles come from the library category and identity first, the reference prefix second.
+  - The mating face of a connector is opposite its off-centre row of contacts; the antenna end of a
+    module is its pad-free end. USB, HDMI, RJ45 and jack connectors overhang so that the courtyard
+    front is 1.5 mm outside the edge, never so far that a pad breaks the edge clearance. A library
+    rating `board_edge_offset` (mm, footprint origin to board edge) replaces that estimate.
+  - Bypass capacitors are given to ICs one each before any gets a second: bulk values (1 uF and up) to
+    regulators first, small values to other ICs first, schematic distance between equals.
+  - The antenna keep-out is the pad-free end plus 5 mm on each side. It narrows only when no edge has
+    room, and `analyze_placement` still reports parts against the full 5 mm.
+  - Costs are integers, parts are ordered by reference designator and nothing is random, so there is
+    no seed parameter.
+  - `AutoPlace` gains `only_unplaced` and `bottom_passives`, both false by default. No IR change.
+  - Reasons and unmet rules are measured on the finished board by `placement_intel::analyze`, not
+    reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,
+    PLACE-ANTENNA-EDGE, PLACE-ANTENNA-KEEPOUT and PLACE-DECAP-IC. The command result carries them as
+    warnings; `analyze_placement` returns the typed form.
+- **Consequences:**
+  - Snap distances in `analyze_placement` are now pad to pad instead of part centre to pad.
+  - The legend outline of an overhanging connector, and the reference text above a module on the top
+    edge, are off the board: DRC-020 warns about them.
+  - Not covered: tracks and zones in the antenna keep-out (add a keep-out region), thermal spacing,
+    differential-pair escape, edges that are neither horizontal nor vertical, and connectors whose
+    footprint gives no sign of the mating face.
+- **Source requirement:** product spec, placement; AGENTS.md ("unknown or unimplemented checks are
+  never reported as passing").

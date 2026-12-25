@@ -351,8 +351,8 @@ fn undeclared_current_and_voltage_are_listed_as_not_evaluated() {
         .find(|l| l.contains("DRC-002") && l.contains("NOT EVALUATED"))
         .expect("voltage limitation");
     assert!(
-        cur.contains("GND") && volt.contains("GND"),
-        "{cur} / {volt}"
+        cur.contains("GND") && volt.contains("+3V3") && !volt.contains("GND"),
+        "ground is 0 V by definition: {cur} / {volt}"
     );
     // Declaring every board net clears both lines.
     for n in drc::undeclared_nets_not_evaluated(&p)
