@@ -6,9 +6,13 @@
 //! - `codex mcp add <name> -- <command>...`, `codex mcp get <name> --json`, `codex mcp remove
 //!   <name>`. Codex keeps MCP servers in its user config (`~/.codex/config.toml`), not per
 //!   project, so EAK's registration names one project folder at a time;
-//! - headless: `codex exec --json <prompt>`, one JSON event per line.
+//! - headless: `codex exec --json <prompt>`, one JSON event per line;
+//! - chat (ADR-0075; read from the open-source `codex-rs/exec` argument and event definitions and
+//!   the Codex documentation, not run by EAK): `codex exec --json --sandbox read-only -` with the
+//!   message on stdin and `resume <thread id>` for the next turn.
 
 use super::check_prompt;
+use crate::chat::{content_text, preview, ChatEvent, ChatOptions, ChatParser};
 use crate::probe::{self, Output, CHANGE_TIMEOUT, PROBE_TIMEOUT};
 use crate::{
     clip, identity_env, server_command, AgentEvent, AgentTool, Auth, Parser, Registration, Surface,
@@ -149,6 +153,101 @@ impl AgentTool for Codex {
 
     fn progress_parser(&self) -> Option<Parser> {
         Some(parse_exec_json)
+    }
+
+    /// The sandbox is read-only, so shell commands cannot change files; `required` makes Codex
+    /// stop when EAK's server does not start; EAK's tools run without a question nobody could
+    /// answer (the harness is in propose mode). `-` = read the message from stdin.
+    fn chat_args(&self, o: &ChatOptions) -> Option<Vec<String>> {
+        let mut a = self.session_args();
+        let eak = format!("mcp_servers.{MCP_SERVER_NAME}");
+        a.extend(["-c".into(), format!("{eak}.required=true")]);
+        a.extend([
+            "-c".into(),
+            format!("{eak}.default_tools_approval_mode=\"approve\""),
+        ]);
+        a.extend(["exec", "--json", "--skip-git-repo-check"].map(String::from));
+        a.extend(["--sandbox", "read-only"].map(String::from));
+        if let Some(m) = o.model {
+            a.extend(["--model", m].map(String::from));
+        }
+        if let Some(r) = o.resume {
+            a.extend(["resume", r].map(String::from));
+        }
+        a.push("-".into());
+        Some(a)
+    }
+    fn chat_parser(&self) -> Option<ChatParser> {
+        Some(parse_chat)
+    }
+}
+
+/// One line of `codex exec --json` as chat events. Codex sends whole messages, not deltas.
+pub fn parse_chat(line: &str) -> Vec<ChatEvent> {
+    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+        return vec![];
+    };
+    let s = |p: &str| v.pointer(p).and_then(Value::as_str);
+    let text = |p: &str| s(p).unwrap_or_default().to_string();
+    let id = || text("/item/id");
+    match (s("/type"), s("/item/type")) {
+        (Some("thread.started"), _) => s("/thread_id")
+            .map(|id| ChatEvent::Session { id: id.into() })
+            .into_iter()
+            .collect(),
+        (Some("item.started"), Some("mcp_tool_call")) => {
+            let server = s("/item/server").unwrap_or("mcp");
+            let tool = s("/item/tool").unwrap_or("?");
+            vec![ChatEvent::ToolStarted {
+                id: id(),
+                name: if server == MCP_SERVER_NAME {
+                    tool.into()
+                } else {
+                    format!("{server}.{tool}")
+                },
+                input: preview(v.pointer("/item/arguments")),
+            }]
+        }
+        (Some("item.started"), Some("command_execution")) => vec![ChatEvent::ToolStarted {
+            id: id(),
+            name: "shell".into(),
+            input: clip(s("/item/command").unwrap_or(""), 400),
+        }],
+        (Some("item.completed"), Some("mcp_tool_call")) => {
+            let error = s("/item/error/message");
+            vec![ChatEvent::ToolFinished {
+                id: id(),
+                is_error: error.is_some() || s("/item/status") == Some("failed"),
+                summary: match error {
+                    Some(e) => clip(e, 400),
+                    None => content_text(v.pointer("/item/result/content")),
+                },
+            }]
+        }
+        (Some("item.completed"), Some("command_execution")) => {
+            let code = v.pointer("/item/exit_code").and_then(Value::as_i64);
+            vec![ChatEvent::ToolFinished {
+                id: id(),
+                is_error: code.is_some_and(|c| c != 0),
+                summary: clip(s("/item/aggregated_output").unwrap_or(""), 400),
+            }]
+        }
+        (Some("item.completed"), Some("agent_message")) => {
+            vec![ChatEvent::Text(text("/item/text"))]
+        }
+        (Some("item.completed"), Some("reasoning")) => {
+            vec![ChatEvent::ThinkingDelta(text("/item/text") + "\n")]
+        }
+        (Some("turn.completed"), _) => vec![ChatEvent::Finished {
+            ok: true,
+            text: String::new(),
+        }],
+        (Some("turn.failed"), _) => vec![ChatEvent::Finished {
+            ok: false,
+            text: text("/error/message"),
+        }],
+        (Some("error"), _) => vec![ChatEvent::Error(text("/message"))],
+        _ => vec![],
     }
 }
 
@@ -330,5 +429,73 @@ mod tests {
             Some(AgentEvent::Finished { ok: false, .. })
         ));
         assert_eq!(parse_exec_json(r#"{"type":"turn.started"}"#), None);
+    }
+
+    #[test]
+    fn chat_turns_are_read_only_need_eak_and_resume_by_id() {
+        let a = Codex
+            .chat_args(&ChatOptions {
+                model: Some("gpt-5"),
+                resume: Some("t-1"),
+                partial: true,
+            })
+            .unwrap();
+        let line = a.join(" ");
+        assert!(line.contains("mcp_servers.eak.required=true"), "{line}");
+        assert!(line.contains("EAK_SESSION_ID"), "{line}");
+        // `--sandbox` is an option of `exec`, so it goes before `resume`.
+        assert!(
+            line.ends_with(
+                "exec --json --skip-git-repo-check --sandbox read-only --model gpt-5 resume t-1 -"
+            ),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn chat_lines_become_text_tools_and_a_result() {
+        assert_eq!(
+            parse_chat(r#"{"type":"thread.started","thread_id":"t-1"}"#),
+            vec![ChatEvent::Session { id: "t-1".into() }]
+        );
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"item.started","item":{"id":"i1","type":"mcp_tool_call","server":"eak","tool":"run_erc","arguments":{"a":1},"status":"in_progress"}}"#
+            ),
+            vec![ChatEvent::ToolStarted {
+                id: "i1".into(),
+                name: "run_erc".into(),
+                input: r#"{"a":1}"#.into()
+            }]
+        );
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"eak","tool":"run_erc","error":{"message":"no project"},"status":"failed"}}"#
+            ),
+            vec![ChatEvent::ToolFinished {
+                id: "i1".into(),
+                is_error: true,
+                summary: "no project".into()
+            }]
+        );
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Done."}}"#
+            ),
+            vec![ChatEvent::Text("Done.".into())]
+        );
+        assert_eq!(
+            parse_chat(r#"{"type":"turn.failed","error":{"message":"quota"}}"#),
+            vec![ChatEvent::Finished {
+                ok: false,
+                text: "quota".into()
+            }]
+        );
+        // Codex reports a reconnect as an error and goes on: it does not end the turn.
+        assert_eq!(
+            parse_chat(r#"{"type":"error","message":"Reconnecting"}"#),
+            vec![ChatEvent::Error("Reconnecting".into())]
+        );
+        assert!(parse_chat(r#"{"type":"turn.started"}"#).is_empty());
     }
 }
