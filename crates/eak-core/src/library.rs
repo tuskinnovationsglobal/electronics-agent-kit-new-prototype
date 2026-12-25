@@ -266,7 +266,8 @@ impl PadDef {
             out.push(format!("THT pad {n} has no drill"));
             return out;
         };
-        if d <= 0 {
+        // Round plated holes keep loading as before v12; DRC-006 reports their drill.
+        if d <= 0 && (self.slot.is_some() || !self.plated) {
             out.push(format!("pad {n} has a non-positive drill"));
         }
         if self.slot.is_some_and(|s| s.length <= d) {

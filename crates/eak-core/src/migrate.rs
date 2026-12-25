@@ -1013,7 +1013,10 @@ mod tests {
             length: 1_400_000,
             axis: SlotAxis::Y,
         });
-        pads[1].plated = false;
+        let mut peg = pads[1].clone();
+        peg.number = "MPH1".into();
+        peg.plated = false;
+        pads.push(peg);
         let a = to_json(&new);
         let back = from_json(&a).expect("v12 project loads");
         assert_eq!(back, new);
