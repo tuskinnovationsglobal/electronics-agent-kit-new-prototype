@@ -867,6 +867,8 @@ fn auto_pitch(bb: &Rect, slots: usize) -> Nm {
     }
 }
 const FINE_STATES: Nm = 1_500_000;
+/// Pitch tried first where `auto_pitch` picks a finer one.
+const QUICK_PITCH: Nm = 100_000;
 const COARSE_STATES: Nm = 16_000_000;
 
 /// Grid offset (0..pitch) that puts the most pad centres on grid lines of one axis.
@@ -890,7 +892,31 @@ pub(super) struct Pending<'a> {
 
 /// Route `nets` (each with at least one open connection) around the fixed copper and `fixed`.
 pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) -> Pending<'a> {
-    let mut router = Router::new(env, nets, fixed);
+    let board = Rect::from_points(&env.geo.outline).unwrap_or(Rect {
+        min: Point::default(),
+        max: Point::default(),
+    });
+    if let Some(pitch) = env.opts.grid {
+        return start_at(env, nets, fixed, pitch);
+    }
+    let pitch = auto_pitch(&board, env.routable.len());
+    if pitch < QUICK_PITCH {
+        // Most small boards do not need the finest grid, which has four times the points.
+        let quick = start_at(env, nets, fixed, QUICK_PITCH);
+        if quick.open() == 0 {
+            return quick;
+        }
+    }
+    start_at(env, nets, fixed, pitch)
+}
+
+fn start_at<'a>(
+    env: &'a Env<'a>,
+    nets: &[String],
+    fixed: &'a [Placed],
+    pitch: Nm,
+) -> Pending<'a> {
+    let mut router = Router::new(env, nets, fixed, pitch);
     let (passes, stagnated) = router.negotiate();
     router.settle();
     router.recover();
@@ -928,7 +954,7 @@ fn octile(a: Point, b: Point) -> f64 {
 }
 
 impl<'a> Router<'a> {
-    fn new(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) -> Router<'a> {
+    fn new(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed], pitch: Nm) -> Router<'a> {
         let nl = env.layers.len();
         let slots: Vec<usize> = env.routable.to_vec();
         let mut slot_of = vec![None; nl];
@@ -939,10 +965,6 @@ impl<'a> Router<'a> {
             min: Point::default(),
             max: Point::default(),
         });
-        let pitch = env
-            .opts
-            .grid
-            .unwrap_or_else(|| auto_pitch(&bb, slots.len()));
         let pads = || {
             env.geo
                 .copper
