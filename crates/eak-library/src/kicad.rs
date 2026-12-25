@@ -70,6 +70,13 @@ fn xy(p: Point) -> String {
     format!("{} {}", mm_text(p.x), mm_text(p.y))
 }
 
+/// `x y` of an EAK point (Y up) in a file that measures Y downwards: footprints, boards and
+/// schematic sheets. Symbol libraries measure Y upwards, like EAK, and use [`xy`]. Angles need no
+/// change: both count counter-clockwise as seen on screen.
+pub(crate) fn xy_down(p: Point) -> String {
+    xy(Point::new(p.x, -p.y))
+}
+
 fn stroke_text(s: &Stroke) -> String {
     let t = match s.style {
         LineStyle::Solid => "solid",
@@ -382,8 +389,7 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             "  (pad {} {kind} {} (at {}) (size {} {}){drill} (layers {layers}))",
             quote(n),
             pad_shape_text(p.shape),
-            // A footprint file measures Y downwards (symbol libraries, like EAK, upwards).
-            xy(Point::new(p.position.x, -p.position.y)),
+            xy_down(p.position),
             mm_text(p.size_x),
             mm_text(p.size_y)
         );
