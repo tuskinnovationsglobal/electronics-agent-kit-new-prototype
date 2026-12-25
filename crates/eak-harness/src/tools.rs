@@ -354,6 +354,14 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         class: Some(OperationClass::EngineeringImpacting),
         rerun_checks: vec!["drc".into()],
     });
+    v.push(ToolSpec {
+        name: crate::parts::IMPORT.into(),
+        category: Category::Design,
+        description: crate::parts::description().into(),
+        input_schema: crate::parts::schema(),
+        class: Some(OperationClass::EngineeringImpacting),
+        rerun_checks: vec!["erc".into(), "drc".into()],
+    });
     // Advisory knowledge retrieval (ADR-0024, `knowledge` module).
     v.push(spec(
         "knowledge_search",
@@ -991,6 +999,38 @@ fn build_ses_batch_command(args: &Value) -> Result<(eak_runtime::Command, Vec<St
     ))
 }
 
+/// The command of a design tool that reads files, with fields to add to the tool's result.
+/// `None`: the tool is a plain typed command.
+fn file_import(
+    engine: &Engine,
+    name: &str,
+    args: &Value,
+) -> Result<Option<(eak_runtime::Command, Value)>, Fail> {
+    if name == crate::parts::IMPORT {
+        let (command, notes) = crate::parts::build(args, engine.project(), engine.dir())?;
+        return Ok(Some((command, json!({"import": notes}))));
+    }
+    if name == "import_ses" {
+        let (command, unmapped) = build_ses_batch_command(args)?;
+        let extra = if unmapped.is_empty() {
+            json!({})
+        } else {
+            json!({"unmapped_layers": unmapped})
+        };
+        return Ok(Some((command, extra)));
+    }
+    Ok(None)
+}
+
+/// Adds the fields of `extra` to a tool result.
+fn add_fields(v: &mut Value, extra: Value) {
+    if let Value::Object(fields) = extra {
+        for (k, field) in fields {
+            v[k] = field;
+        }
+    }
+}
+
 fn propose_design(
     engine: &mut Engine,
     ctx: &CallContext,
@@ -1005,16 +1045,19 @@ fn propose_design(
             json!({"apply_mode": "propose"}),
         ));
     }
-    let command = if spec.name == "import_ses" {
-        build_ses_batch_command(args)?.0
-    } else {
-        decode_command(&spec.name, &command_args(args))
-            .map_err(|e| fail(ErrorCode::InvalidArguments, e))?
+    let (command, extra) = match file_import(engine, &spec.name, args)? {
+        Some(import) => import,
+        None => (
+            decode_command(&spec.name, &command_args(args))
+                .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
+            Value::Null,
+        ),
     };
     // The same stage gate as standing mode guards a proposed PCB synchronisation (ADR-0083).
     crate::stage::guard(engine, ctx, &command)?;
     let mut v = crate::proposal::propose(engine, ctx, &spec.name, command, expected)?;
     v["rerun_checks"] = json!(spec.rerun_checks);
+    add_fields(&mut v, extra);
     Ok(v)
 }
 
@@ -1042,22 +1085,22 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let mut extra = Value::Null;
     let resp = match spec.name.as_str() {
         "Undo" => engine.undo(expected, &actor),
         "Redo" => engine.redo(expected, &actor),
         name => {
-            let (command, unmapped_layers) = if name == "import_ses" {
-                build_ses_batch_command(args)?
-            } else {
-                (
-                    decode_command(name, &command_args(args))
-                        .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
-                    Vec::new(),
-                )
+            let command = match file_import(engine, name, args)? {
+                Some((command, fields)) => {
+                    extra = fields;
+                    command
+                }
+                None => decode_command(name, &command_args(args))
+                    .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
             };
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
             crate::stage::guard(engine, ctx, &command)?;
-            let resp = engine.execute(CommandRequest {
+            engine.execute(CommandRequest {
                 expected_revision: expected,
                 actor,
                 command,
@@ -1066,15 +1109,7 @@ fn design(
                     max_class: ctx.max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
-            });
-            if !unmapped_layers.is_empty() && resp.error.is_none() {
-                let mut v = serde_json::to_value(&resp)
-                    .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
-                v["rerun_checks"] = json!(spec.rerun_checks);
-                v["unmapped_layers"] = json!(unmapped_layers);
-                return Ok(v);
-            }
-            resp
+            })
         }
     };
     if let Some(e) = &resp.error {
@@ -1087,6 +1122,7 @@ fn design(
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["rerun_checks"] = json!(spec.rerun_checks);
+    add_fields(&mut v, extra);
     Ok(v)
 }
 
@@ -1341,7 +1377,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                         .ok_or_else(|| {
                             fail(
                                 ErrorCode::NotFound,
-                                format!("component {id} (call list_library_components)"),
+                                format!("component {id} (call search_parts)"),
                             )
                         })?,
                     false,

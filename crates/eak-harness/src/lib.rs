@@ -12,6 +12,7 @@
 //!   one structured JSON envelope.
 //! * `engineering` – unit-aware copper/power calculations and the fail-closed gates as tools.
 //! * `eyes`     – schematic rendering (SVG, PDF) and the readability report (ADR-0073).
+//! * `parts`    – KiCad symbol + footprint import into the project library (ADR-0078).
 //! * `endpoint` – the authenticated local socket the desktop app serves while it has a project
 //!   open (single writer), and its client.
 //! * `route`    – picks the running app's engine (socket) or a direct engine under the project
@@ -41,6 +42,7 @@ pub mod knowledge;
 pub mod listing;
 pub mod mcp;
 pub mod memory;
+pub mod parts;
 pub mod proposal;
 pub mod rework;
 pub mod route;

@@ -97,7 +97,10 @@ the response). Tests: `apps/desktop/src-tauri/tests/live_sync.rs`, `apps/desktop
 1. `eak info --json` → note `project.id`, `project.revision` and `result.sheets` (id and name):
    the ids that `sheet_id` takes in `PlaceSymbol`, `AddWire`, `AddNetLabel` and others.
 2. Read: `list_symbols`, `get_component`, `get_netlist`, `list_footprints`, `get_board`,
-   `get_connectivity`, `list_library_components`, `get_history`.
+   `get_connectivity`, `get_history`. Find parts with `search_parts` (`eak parts usb-c`) and read
+   one with `describe_part` (`eak part <ID>`): its pads, ratings, what is unverified and what its
+   footprint cannot express. Add a user's KiCad part with `import_kicad_part`
+   (`eak import-kicad`); it stays unverified (ADR-0078).
 3. Modify with **one typed command per call**, passing the revision you read:
    `eak exec <REV> '{"type":"PlaceSymbol","component_id":"R_0805","position":{"x":10000000,"y":20000000}}' --json`
    The response has `revision_after`; use it as the next `expected_revision`. Group related steps
@@ -114,8 +117,8 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
-| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `Undo`, `Redo` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `import_ses`, `import_kicad_part`, `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
 | `manufacturing` | writes `output/rev-N/` only | `export_manufacturing` |
