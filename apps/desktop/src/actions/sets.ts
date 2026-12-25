@@ -35,6 +35,8 @@ export interface ActionDeps {
   sideViews: { id: SideView; label: string }[];
   edaViews: { id: string; label: string; shortcut?: string }[];
   dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity" | "status") => void;
+  /** Shows Project Home; the open project stays open. */
+  home: () => void;
   save: () => void;
   undo: () => void;
   redo: () => void;
@@ -124,6 +126,7 @@ export function commonActions(d: ActionDeps): Action[] {
   return [
     { id: "new", label: "New project…", short: "New project", menu: "File", toolbar: "file", icon: "new", enabled: idle, run: () => d.dialog("new") },
     { id: "open", label: "Open project…", short: "Open project", menu: "File", toolbar: "file", icon: "open", enabled: idle, run: () => d.dialog("open") },
+    { id: "home", label: "Project Home", title: "Recent projects, new projects and the sample board; the open project stays open", menu: "File", enabled: () => true, run: d.home },
     ...recent.map<Action>((r, i) => ({ id: `recent-${r.project_id}`, label: `Recent: ${r.name}`, menu: "File", sep: i === 0, palette: false, enabled: idle, run: () => d.openRecent(r.path) })),
     // A-SAVE: the engine writes every accepted command before it returns, so there is nothing
     // unsaved; Save asks the engine to confirm that (and reports blocked writes). No Save as.

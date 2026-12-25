@@ -21,7 +21,7 @@ import { APP_VERSION } from "./version";
 import { useEscape } from "./shell/useEscape";
 import { docContext, type Action, type DocContext } from "./actions/types";
 import type { Theme } from "./design/theme";
-import { ActivityBar, SIDE_VIEWS, type RailDockTab, type ShellArea, type SideView } from "./shell/ActivityBar";
+import { ActivityBar, SIDE_VIEWS, type ShellArea, type SideView } from "./shell/ActivityBar";
 import { BottomPanel, type BottomTab } from "./shell/BottomPanel";
 import { ManufacturingPanel } from "./shell/panels";
 import { ProjectOverview } from "./shell/ProjectOverview";
@@ -100,12 +100,12 @@ interface Props {
   /** Every project open in the window (the engine keeps them all; one is active). */
   projects: OpenProject[];
   onProjectsChanged: () => void;
-  /** Home in the navigation rail, given by the app shell (absent when shown on its own). */
-  home?: ShellArea;
-  /** The app shell's other top-level workspaces (the Terminal) for the navigation rail. */
+  /** File › Project Home. */
+  onHome: () => void;
+  /** The app shell's top-level workspaces (Agents, Terminal) for the navigation rail. */
   apps?: ShellArea[];
-  /** An area chosen in the app shell's rail while another workspace was shown; a new seq applies it. */
-  navRequest?: { area: string; seq: number } | null;
+  /** Library clicks in the app shell's rail; each new one shows the library here. */
+  libraryRequest?: number;
   /** Where to land on opening, when Project Home asked for a place (Continue, Needs attention). Applied once. */
   landing?: HomeTarget | null;
   /** Help › Replay first-run tour. */
@@ -134,7 +134,7 @@ const writeFlag = (key: string, on: boolean) => {
   }
 };
 
-export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, home, apps, navRequest }: Props) {
+export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, onHome, apps, libraryRequest = 0 }: Props) {
   const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity" | "status">(null);
   // Proposal the activity view asked the review dialog to show first.
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -651,10 +651,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const selectedSymbol = selected ? snapshot.project.schematic.symbols[selected] : undefined;
   const selLabel = selectedSymbol ? `${selectedSymbol.refdes} (${selectedSymbol.value})` : null;
 
-  // "Show <view>" (menus, overview links) always shows; the activity bar button toggles, so
-  // pressing the open view again collapses the panel (E1). Both act on this workspace's left dock.
+  // "Show <view>" (menus, overview links, the panel's own picker) always shows (E1).
   const showSide = (v: SideView) => docks.patch(ctx, "left", { open: true, tab: v });
-  const toggleSideView = (v: SideView) => docks.patch(ctx, "left", (d) => (d.open && d.tab === v ? { open: false } : { open: true, tab: v }));
 
   // Net summary from the geometry the engine derived (no model involved).
   const showNet = (name: string) => {
@@ -671,7 +669,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     const d = docs.find((x) => x.kind === kind);
     if (d) open(d.id);
   };
-  // Activity-bar / shortcut navigation: "schematic" and "pcb" open that editor on its own;
+  // Menu and shortcut navigation: "schematic" and "pcb" open that editor on its own;
   // anything else is a registered EDA view (e.g. 3D) that opens as its own document tab (C6).
   const showWorkspace = (id: string) => {
     if (id === "schematic" || id === "pcb") {
@@ -681,21 +679,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       if (same) open(same.id);
     } else if (edaViews.some((w) => w.id === id)) open(viewDocId(id));
   };
-  // Navigation rail: Library and Checks are the bottom dock's Library and Findings tabs; pressing
-  // the shown one collapses the dock, like the side views.
-  const toggleBottomTab = (tab: RailDockTab) => (bottomOpen && bottomTab === tab ? setBottomOpen(false) : setBottomTab(tab));
-  // An area picked in the app shell's rail while this workspace was hidden: always shows it.
-  const goArea = (area: string) => {
-    if (area === "library" || area === "checks") setBottomTab(area === "checks" ? "findings" : "library");
-    else if (area === "manufacturing") showSide("manufacturing");
-    else showWorkspace(area);
-  };
-  const navSeq = useRef(navRequest?.seq ?? 0);
+  // Library in the rail: here it toggles the bottom dock's Library tab; from another workspace it shows it.
+  const libraryShown = bottomOpen && bottomTab === "library";
+  const seenLibraryRequest = useRef(libraryRequest);
   useEffect(() => {
-    if (!navRequest || navRequest.seq === navSeq.current) return;
-    navSeq.current = navRequest.seq;
-    goArea(navRequest.area);
-  });
+    if (libraryRequest === seenLibraryRequest.current) return;
+    seenLibraryRequest.current = libraryRequest;
+    setBottomTab("library");
+  }, [libraryRequest]);
   // Project Home (S1) opened the project for one item: show the place that acts on it, once.
   // A check target re-runs that read-only check so its findings are listed for this revision.
   const landed = useRef(false);
@@ -1008,6 +999,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     sideViews: SIDE_VIEWS,
     edaViews,
     dialog: setDialog,
+    home: onHome,
     save, undo, redo, close, openRecent, execute, check, syncPcb, refillZones, rotateSel, deleteSel,
     tool: toolTo,
     activeTool,
@@ -1057,20 +1049,10 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   return (
     <div className="workspace">
       <ActivityBar
-        sideView={sideView}
-        sideOpen={sideOpen}
-        onSide={toggleSideView}
-        workspace={activeKind === "view" ? (docs.find((d) => d.id === activeId)?.ref ?? "") : activeKind === "schematic" || activeKind === "pcb" ? activeKind : ""}
-        onWorkspace={showWorkspace}
-        registered={edaViews}
-        bottomTab={bottomOpen ? bottomTab : null}
-        onBottom={toggleBottomTab}
-        onSettings={onSettings}
-        onPreferences={() => setPrefs(true)}
-        home={home}
+        project={{ title: sideOpen ? "Project: hide the side panel" : "Project: show the side panel", current: sideOpen, run: () => setSideOpen((o) => !o) }}
+        library={{ current: libraryShown, run: () => (libraryShown ? setBottomOpen(false) : setBottomTab("library")) }}
         apps={apps}
-        theme={theme}
-        onTheme={onTheme}
+        settings={{ current: prefs, run: () => setPrefs(true) }}
       />
       <div className="workspace-body">
       <MenuBar menus={menus} />
@@ -1110,9 +1092,15 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         className="main"
         style={{ gridTemplateColumns: `${sideOpen ? layout.left.size : 0}px ${sideOpen ? 4 : 0}px minmax(0, 1fr) ${rightOpen ? 4 : 0}px ${rightOpen ? layout.right.size : 0}px` }}
       >
-        <aside className={sideOpen ? "side open" : "side"} aria-label="Side panel" aria-hidden={!sideOpen}>
+        <aside className={sideOpen ? "side open" : "side"} data-view={sideView} aria-label="Side panel" aria-hidden={!sideOpen}>
           <header className="panel-head">
-            <span className="title">{SIDE_VIEWS.find((v) => v.id === sideView)?.label}</span>
+            <select className="title" aria-label="Side panel view" value={sideView} onChange={(e) => showSide(e.target.value as SideView)}>
+              {SIDE_VIEWS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
           </header>
           {sideView === "overview" && (
             <div className="side-scroll">
@@ -1184,7 +1172,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               {openDocs.length === 0 && (
                 <div className="canvas-empty static" aria-label="No documents open">
                   <strong>No documents open</strong>
-                  <span>Open the schematic or the PCB from the activity bar, the Explorer or the Project menu.</span>
+                  <span>Open the schematic or the PCB from the Project menu.</span>
                 </div>
               )}
               {[...openDocs].sort((a, b) => rank(a.kind) - rank(b.kind)).map((d) => {
