@@ -995,7 +995,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // B3: the active editor's own editing operations (clipboard, arrange, find, net highlight), read
   // from the context it publishes; subscribing re-renders the menus when their state changes.
   const editorDoc = visible && activeKind !== "view" ? activeId : null;
-  useEditorContext(editorDoc);
+  const activeTool = useEditorContext(editorDoc)?.tool ?? null;
   const editorOp = (op: string) => {
     const o = editorContext(editorDoc)?.ops?.[op];
     return o ? { enabled: () => editorContext(editorDoc)?.ops?.[op]?.state ?? o.state, run: () => (editorContext(editorDoc)?.ops?.[op] ?? o).run() } : null;
@@ -1010,6 +1010,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     dialog: setDialog,
     save, undo, redo, close, openRecent, execute, check, syncPcb, refillZones, rotateSel, deleteSel,
     tool: toolTo,
+    activeTool,
     // G2: say so instead of silently doing nothing when the document has no canvas registered yet.
     zoomBy: (f) => {
       const c = canvasControls(activeId);
@@ -1195,7 +1196,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                   <DocIdContext.Provider key={d.id} value={d.id}>
                     <div className={visible ? "view-slot" : "view-slot off"} onPointerDownCapture={() => d.id !== activeId && open(d.id)}>
                       {d.kind === "schematic" ? (
-                        <SchematicView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} armPart={armPart} sheetId={d.ref} onOpenSheet={(id) => open(`sch:${id}`)} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
+                        <SchematicView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} armPart={armPart} sheetId={d.ref} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
                       ) : d.kind === "pcb" ? (
                         <PcbView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} onStatus={setStatus} layerView={layerView} focus={focus} airwires={conn && conn.revision === revision ? conn.ratsnest : null} zoneFills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
                       ) : d.kind === "view" ? (

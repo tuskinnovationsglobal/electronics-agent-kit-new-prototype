@@ -46,8 +46,10 @@ export interface ActionDeps {
   refillZones: () => void;
   rotateSel: () => void;
   deleteSel: () => void;
-  /** Arms a tool of the active editor (the same call the editor's own tool buttons make). */
+  /** Arms a tool of the active editor. */
   tool: (id: string) => void;
+  /** The tool the active editor has armed (its menu entry is checked and its toolbar button pressed). */
+  activeTool?: string | null;
   zoomBy: (f: number) => void;
   fit: () => void;
   select: (id: string | null) => void;
@@ -133,8 +135,9 @@ export function commonActions(d: ActionDeps): Action[] {
 
     { id: "undo", label: "Undo", menu: "Edit", toolbar: "file", icon: "undo", enabled: () => (d.snapshot.can_undo ? idle() : "Nothing to undo"), run: d.undo },
     { id: "redo", label: "Redo", menu: "Edit", toolbar: "file", icon: "redo", enabled: () => (d.snapshot.can_redo ? idle() : "Nothing to redo"), run: d.redo },
-    { id: "select", label: "Select tool", title: "Select tool (key 1)", docs: EDITING, menu: "Edit", sep: true, toolbar: "edit", icon: "select", enabled: () => true, run: () => d.tool("select") },
-    { id: "move", label: "Move tool", title: "Move tool (schematic key 6, PCB key 3)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "move", enabled: () => true, run: () => d.tool("move") },
+    { id: "select", label: "Select tool", title: "Select tool (key 1)", docs: EDITING, menu: "Edit", sep: true, toolbar: "edit", icon: "select", checked: d.activeTool === "select", enabled: () => true, run: () => d.tool("select") },
+    { id: "move", label: "Move tool", title: "Move tool (schematic key 6, PCB key 3)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "move", checked: d.activeTool === "move", enabled: () => true, run: () => d.tool("move") },
+    { id: "delete-tool", label: "Delete tool", title: "Delete tool: every click deletes the object under the pointer (schematic key 7, PCB key 6)", docs: EDITING, menu: "Edit", checked: d.activeTool === "delete", enabled: () => true, run: () => d.tool("delete") },
     { id: "rotate", label: "Rotate selection", title: "Rotate selection (key R)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "rotate", hint: "R", context: ["symbol"], contextSep: true, enabled: viaEditor(d, "rotate", needSel), run: () => runVia(d, "rotate", d.rotateSel) },
     { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "delete", context: ["symbol", "wire", "label"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
     { id: "deselect", label: "Clear selection", keys: ["Escape"], menu: "Edit", enabled: () => (d.selected ? true : "Nothing is selected"), run: () => d.select(null) },
@@ -225,7 +228,7 @@ export function designActions(d: ActionDeps): Action[] {
 /** Schematic editor: Place, Design (ERC, annotate) and Simulation. */
 export function schematicActions(d: ActionDeps): Action[] {
   const idle = () => (d.busy ? "An engine command is running" : true);
-  const tool = (id: string, label: string, title: string, icon: IconName, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: SCH, menu: "Place", toolbar: "edit", icon, ...more, enabled: () => true, run: () => d.tool(id) });
+  const tool = (id: string, label: string, title: string, icon: IconName, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: SCH, menu: "Place", toolbar: "edit", icon, checked: d.activeTool === id, ...more, enabled: () => true, run: () => d.tool(id) });
   // Power-port split button: one entry per item of the user's list (Settings › Power ports).
   const ports = d.powerPorts ?? powerPorts();
   const power: Action[] = ports.length
@@ -256,6 +259,7 @@ export function schematicActions(d: ActionDeps): Action[] {
   return [
     tool("place", "Place part", "Place a part from the library (editor Place tool)", "part"),
     tool("wire", "Wire", "Draw a wire; ends snap to pins (AddWire). / changes the corner mode, Space flips the bend, Shift locks the axis", "wire", { sep: true }),
+    tool("connect", "Connect pins", "Join two pins: click one, then the other (key 4)", "wire", { toolbar: undefined }),
     tool("bus", "Bus", "Draw a named bus (AddBus): click the vertices, click the last one again or press Enter to finish", "bus", { split: "sch-bus" }),
     tool("busentry", "Bus entry", "Join a member wire to a bus (AddBusEntry): click on a bus; R turns the entry", "bus-entry", { split: "sch-bus" }),
     ...power,
@@ -297,7 +301,7 @@ export function schematicActions(d: ActionDeps): Action[] {
 /** PCB editor: Place, Route, Design (DRC, DFM, placement, zones). */
 export function pcbActions(d: ActionDeps): Action[] {
   const idle = () => (d.busy ? "An engine command is running" : true);
-  const tool = (id: string, label: string, title: string, menu: "Place" | "Route", icon: IconName, split?: SplitId, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: PCB, menu, toolbar: "edit", icon, split, ...more, enabled: () => true, run: () => d.tool(id) });
+  const tool = (id: string, label: string, title: string, menu: "Place" | "Route", icon: IconName, split?: SplitId, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: PCB, menu, toolbar: "edit", icon, split, checked: d.activeTool === id, ...more, enabled: () => true, run: () => d.tool(id) });
   const fp = d.fpOfSelected;
   return [
     tool("via", "Via", "Place a via (AddVia)", "Place", "via"),
@@ -424,6 +428,7 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     op("distribute-x", "Distribute horizontally", { title: "Space three or more parts evenly from left to right", context: ["symbol"] }),
     op("distribute-y", "Distribute vertically", { title: "Space three or more parts evenly from bottom to top", context: ["symbol"] }),
     op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one Batch)", context: OBJ }),
+    op("tidy", "Tidy sheet", { title: "Move the parts of this sheet onto a non-overlapping 2.54 mm grid; attached wires and labels stay connected" }),
     op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (Group, one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
     op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are (Ungroup)", hint: "Mod+Shift+G", context: OBJ }),
   ];
