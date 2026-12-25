@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "93396d7271d4ab23a912e7566ff8320335baf303",
+  "commit": "9c7a74744ab82a849bf37ec011b4d789313c9994",
   "cases": [
     {
       "board": "usbc_sensor_2l",
@@ -63,7 +63,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.759,
+      "route_s": 0.817,
       "fingerprint": "6d2c0d19f06f9691",
       "inconsistencies": [],
       "failures": []
@@ -98,21 +98,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 326.229,
-      "reference_mm": 314.285,
-      "half_perimeter_mm": 254.435,
-      "length_ratio": 1.054,
+      "track_mm": 322.77,
+      "reference_mm": 313.781,
+      "half_perimeter_mm": 252.635,
+      "length_ratio": 1.038,
       "worst_detour": {
         "net": "RX",
-        "ratio": 1.302
+        "ratio": 1.239
       },
-      "vias": 34,
+      "vias": 36,
       "vias_by_kind": {
-        "through": 34
+        "through": 36
       },
       "layer_mm": {
-        "B.Cu": 117.183,
-        "F.Cu": 209.046
+        "B.Cu": 110.303,
+        "F.Cu": 212.468
       },
       "pairs": [],
       "groups": [],
@@ -126,16 +126,16 @@
       "router": {
         "routed": 91,
         "failed": 1,
-        "passes": 11,
-        "rip_ups": 92,
+        "passes": 10,
+        "rip_ups": 73,
         "refused": null
       },
-      "place_s": 0.069,
-      "route_s": 2.595,
-      "fingerprint": "8a0294c25bc5d3ab",
+      "place_s": 0.073,
+      "route_s": 2.334,
+      "fingerprint": "bd40784e0beb5086",
       "inconsistencies": [],
       "failures": [
-        "OSC_OUT (14.75,11.00) to (15.40,6.50) mm: BlockedByRoutes: BLOCKED: routes of NRST close the path, first at (14.75, 10.45) mm on F.Cu; neither could be moved without opening another connection"
+        "NRST (13.75,11.00) to (15.60,9.10) mm: BlockedByRoutes: BLOCKED: routes of +3V3 close the path, first at (13.75, 10.45) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -198,7 +198,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.717,
+      "route_s": 1.824,
       "fingerprint": "8a666ebe0c697bb2",
       "inconsistencies": [],
       "failures": []
@@ -262,8 +262,8 @@
         "rip_ups": 37,
         "refused": null
       },
-      "place_s": 0.128,
-      "route_s": 0.935,
+      "place_s": 0.132,
+      "route_s": 1.02,
       "fingerprint": "b4842be64f083e87",
       "inconsistencies": [],
       "failures": []
@@ -331,7 +331,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.519,
+      "route_s": 1.574,
       "fingerprint": "576d2fa2f7f0a14b",
       "inconsistencies": [],
       "failures": [
@@ -401,8 +401,8 @@
         "rip_ups": 165,
         "refused": null
       },
-      "place_s": 0.136,
-      "route_s": 0.496,
+      "place_s": 0.135,
+      "route_s": 0.549,
       "fingerprint": "07ff507e27a3ffe3",
       "inconsistencies": [],
       "failures": [
@@ -470,7 +470,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 3.381,
+      "route_s": 3.543,
       "fingerprint": "454630f0f1d76c78",
       "inconsistencies": [],
       "failures": []
@@ -535,7 +535,7 @@
         "refused": null
       },
       "place_s": 0.008,
-      "route_s": 1.441,
+      "route_s": 1.53,
       "fingerprint": "60ecaae2e49981e4",
       "inconsistencies": [],
       "failures": []
@@ -603,7 +603,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.063,
+      "route_s": 1.115,
       "fingerprint": "0dc2cf081167436b",
       "inconsistencies": [],
       "failures": [
@@ -672,8 +672,8 @@
         "rip_ups": 173,
         "refused": null
       },
-      "place_s": 0.08,
-      "route_s": 0.706,
+      "place_s": 0.082,
+      "route_s": 0.75,
       "fingerprint": "97d78b6f347c064d",
       "inconsistencies": [],
       "failures": [
@@ -782,7 +782,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.804,
+      "route_s": 0.761,
       "fingerprint": "4a459526ef1979aa",
       "inconsistencies": [],
       "failures": []
@@ -888,8 +888,8 @@
         "rip_ups": 8,
         "refused": null
       },
-      "place_s": 0.031,
-      "route_s": 0.477,
+      "place_s": 0.032,
+      "route_s": 0.502,
       "fingerprint": "81c39eafc5893735",
       "inconsistencies": [],
       "failures": []
@@ -957,7 +957,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 2.872,
+      "route_s": 2.936,
       "fingerprint": "fbe22a1a0dceb213",
       "inconsistencies": [],
       "failures": []
@@ -1024,8 +1024,8 @@
         "rip_ups": 350,
         "refused": null
       },
-      "place_s": 0.128,
-      "route_s": 5.247,
+      "place_s": 0.134,
+      "route_s": 5.33,
       "fingerprint": "c161def07be0fa1d",
       "inconsistencies": [],
       "failures": []
@@ -1134,7 +1134,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 40.485,
+      "route_s": 41.375,
       "fingerprint": "a098d3879ab16855",
       "inconsistencies": [],
       "failures": []
@@ -1242,8 +1242,8 @@
         "rip_ups": 187,
         "refused": null
       },
-      "place_s": 0.104,
-      "route_s": 20.081,
+      "place_s": 0.11,
+      "route_s": 20.323,
       "fingerprint": "f25045585689d66a",
       "inconsistencies": [],
       "failures": []
@@ -1309,7 +1309,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.42,
+      "route_s": 0.469,
       "fingerprint": "4b03cb42e04875da",
       "inconsistencies": [],
       "failures": []
@@ -1376,8 +1376,8 @@
         "rip_ups": 91,
         "refused": null
       },
-      "place_s": 0.041,
-      "route_s": 1.591,
+      "place_s": 0.037,
+      "route_s": 1.765,
       "fingerprint": "4484eb0c21c212d0",
       "inconsistencies": [],
       "failures": []
@@ -1442,7 +1442,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 24.644,
+      "route_s": 24.814,
       "fingerprint": "964a71f82600a087",
       "inconsistencies": [],
       "failures": []
@@ -1506,8 +1506,8 @@
         "rip_ups": 362,
         "refused": null
       },
-      "place_s": 0.041,
-      "route_s": 11.124,
+      "place_s": 0.042,
+      "route_s": 11.316,
       "fingerprint": "a491a4679c2c885c",
       "inconsistencies": [],
       "failures": []
@@ -1608,7 +1608,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.884,
+      "route_s": 0.932,
       "fingerprint": "9f3d61934009166b",
       "inconsistencies": [],
       "failures": []
@@ -1708,8 +1708,8 @@
         "rip_ups": 61,
         "refused": null
       },
-      "place_s": 0.052,
-      "route_s": 0.936,
+      "place_s": 0.053,
+      "route_s": 0.97,
       "fingerprint": "0d220111d433b26a",
       "inconsistencies": [],
       "failures": []
@@ -1778,7 +1778,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 6.284,
+      "route_s": 6.308,
       "fingerprint": "22ad8a78e66ea0c0",
       "inconsistencies": [],
       "failures": []
@@ -1848,8 +1848,8 @@
         "rip_ups": 254,
         "refused": null
       },
-      "place_s": 0.049,
-      "route_s": 6.778,
+      "place_s": 0.053,
+      "route_s": 6.848,
       "fingerprint": "d947a48428a6835f",
       "inconsistencies": [],
       "failures": []

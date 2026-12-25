@@ -271,11 +271,12 @@ fn drc_silkscreen_to_board_edge() {
     // The legend is clipped to the board, so only a larger declared distance is missed.
     let clipped = fired(&drc::run(&bad), "DRC-020");
     assert!(clipped.is_empty(), "{clipped:?}");
-    bad.constraints.clearance_matrix.push(eak_core::ClearanceCell {
-        a: eak_core::ObjectClass::Silk,
-        b: eak_core::ObjectClass::Outline,
+    let cell = eak_core::ClearanceCell {
+        a: eak_core::ObjectClass::Outline,
+        b: eak_core::ObjectClass::Silk,
         clearance: 1_000_000,
-    });
+    };
+    bad.constraints.clearance_matrix.push(cell);
     let f = fired(&drc::run(&bad), "DRC-020");
     assert!(!f.is_empty() && f[0].starts_with("Warning"), "{f:?}");
 }

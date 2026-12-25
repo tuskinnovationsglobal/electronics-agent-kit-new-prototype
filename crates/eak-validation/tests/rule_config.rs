@@ -3,7 +3,8 @@
 //! changes the findings' severity and is stated in the report, never the verdict of the gates.
 
 use eak_core::{
-    known_rule_id, Point, Project, Rotation, RuleConfig, RuleSeverity, RESERVED_RULES, RULE_FAMILIES,
+    known_rule_id, Point, Project, Rotation, RuleConfig, RuleSeverity, RESERVED_RULES,
+    RULE_FAMILIES,
 };
 use eak_runtime::{fixtures, Actor, Command as C, CommandRequest, CommandResponse, Engine};
 use eak_validation::{dfm, drc, erc, gates, mech, sourcing, CheckState, GateState, Severity};
