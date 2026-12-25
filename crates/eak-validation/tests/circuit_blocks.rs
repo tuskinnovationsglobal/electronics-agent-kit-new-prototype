@@ -481,6 +481,8 @@ fn removing_capacitors_from_a_shared_rail_is_reported() {
             rotation: Rotation::R0,
             refdes: None,
             value: value.map(String::from),
+            mirror: false,
+            no_connects: vec![],
         };
         let r = run(&mut e, place);
         assert!(r.accepted, "{:?}", r.error);
