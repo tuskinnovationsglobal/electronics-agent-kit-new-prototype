@@ -110,6 +110,16 @@ jobs:
           UI_SCENARIO: scenarios/w2-ai-tools.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # G5: Settings › Model settings connect flow (choose provider, key, Connect) with a real failed test.
+      - name: Run G5 model sign-in scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/g5
+          UI_SCENARIO: scenarios/g5-model-signin.json
+          GDK_BACKEND: x11
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # B1 (IR schema v3): regression that a v3 project opens and draws a placed part.
       - name: Run B1 scenario under Xvfb
         if: always()

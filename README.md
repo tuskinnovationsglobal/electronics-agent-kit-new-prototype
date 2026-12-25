@@ -157,7 +157,7 @@ flowchart LR
 
 - **Headless SDK & crate-layering boundary (`scripts/check-engine-boundary.sh`):** Core crates (`eak-core`, `eak-engineering`, `eak-validation`, `eak-manufacturing`, `eak-runtime`) cannot depend on `tauri`, `eak-desktop`, `eak-terminal`, `eak-intelligence`, or `eak-agents`, and desktop IPC handlers cannot mutate project files outside `Engine::execute`. See [docs/architecture/HEADLESS_SDK_BOUNDARY.md](docs/architecture/HEADLESS_SDK_BOUNDARY.md).
 - **Python-free policy (`scripts/check-no-python.sh`):** Pure Rust + TypeScript stack with zero Python runtime dependencies.
-- **Real-window UI evidence (`.github/workflows/ui-evidence.yml`):** 39 scenarios drive the app in a real window under Xvfb ([docs/qa/UI_EVIDENCE.md](docs/qa/UI_EVIDENCE.md)).
+- **Real-window UI evidence (`.github/workflows/ui-evidence.yml`):** 40 scenarios drive the app in a real window under Xvfb ([docs/qa/UI_EVIDENCE.md](docs/qa/UI_EVIDENCE.md)).
 - **Golden-corpus & differential verification (`.github/workflows/golden-corpus.yml`):** Fuzzes 660+ randomized commands, checks golden validation latency budgets, and cross-checks Gerber/Excellon/IPC-D-356 outputs against an independent clean-room reference parser.
 
 ---
@@ -361,7 +361,7 @@ Read the EAK README and repository setup documentation, inspect the current envi
 1. **Launch EAK** (`eak-desktop` / Start Menu / `/Applications/EAK.app`).
 2. **Create or open a project folder** from **Home**. Projects are stored as plain folders on disk (`project.eak.json` + companion artifacts).
 3. **Manage project files** in the left sidebar **Files** explorer (folders, notes, datasheets, PDFs, images, source files).
-4. **Configure an AI provider** in **Model settings** (or directly from the **Agents** header): pick a provider (e.g., OpenAI, Anthropic, Google Gemini, NVIDIA NIM, Ollama), enter your API key (saved in the OS keyring), and select a model.
+4. **Open Agents.** If Claude Code or Codex is installed and signed in, it is already chosen: type and send. The first time, EAK asks before it adds its tool server to that agent's settings. Otherwise sign in from there, use a detected local model (Ollama, LM Studio), or paste an API key (saved in the OS keyring; EAK picks a model that answers).
 5. **Use the Agents workspace** (`m3-conversational-agents.json`):
    - Describe your engineering goal in natural language and attach datasheets or screenshots if needed.
    - Follow the live step-by-step execution timeline as the agent inspects the project, checks requirements, and executes read-only tools.
