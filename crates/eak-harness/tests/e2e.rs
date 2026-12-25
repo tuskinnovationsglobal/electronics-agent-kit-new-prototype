@@ -341,6 +341,9 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
         let label = json!({"type": "LabelPin", "symbol_id": id, "pin": "1", "name": "SIG", "kind": "net"});
         last = rev(&exec(&dir, rev(&r), label));
     }
+    // Synchronisation is refused until ERC has run on this schematic.
+    let (_, erc) = eak(&dir, &["check", "erc"]);
+    assert_eq!(erc["category"], "validation", "{erc}");
     let r = exec(&dir, last, json!({"type": "SyncSchematicToPcb"}));
     let corners = [(0, 0), (30000000, 0), (30000000, 20000000), (0, 20000000)];
     let points: Vec<Value> = corners.map(|(x, y)| json!({"x": x, "y": y})).into();
