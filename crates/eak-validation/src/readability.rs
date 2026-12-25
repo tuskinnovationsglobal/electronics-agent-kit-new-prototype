@@ -17,7 +17,7 @@
 //! | SCH-008 | text over a wire or bus | warning |
 //! | SCH-009 | text over other text | warning |
 //! | SCH-010 | same-name labels stacked on each other | warning |
-//! | SCH-011 | most signal pins connected by a label alone, or by a stub to one | warning; error from 90 % |
+//! | SCH-011 | most signal pins connected by a label alone, no wire | warning; error from 90 % |
 //! | SCH-012 | floating symbol: no pin on a wire | warning |
 //! | SCH-013 | decoupling capacitor far from the supply pin it serves | warning |
 //! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
@@ -691,7 +691,6 @@ fn stacked_labels(v: &View, f: &mut Vec<Finding>) {
 enum Link {
     /// On a wire, or directly on another symbol's pin.
     Drawn,
-    /// A net label on the pin, or on a wire stub that leads nowhere else.
     Label,
     PowerPort,
     Open,
@@ -758,15 +757,8 @@ fn connectivity(v: &View, f: &mut Vec<Finding>) -> (usize, usize) {
 
 fn link(v: &View, part: &Part, at: Point) -> Link {
     let touching = |o: &Part| o.s.id != part.s.id && o.pins.iter().any(|q| q.at == at);
-    if v.parts.iter().any(touching) {
+    if v.on_wire(at) || v.parts.iter().any(touching) {
         return Link::Drawn;
-    }
-    if v.on_wire(at) {
-        return if labelled_stub(v, part, at) {
-            Link::Label
-        } else {
-            Link::Drawn
-        };
     }
     let mut here = v.labels.iter().filter(|l| l.position == at).peekable();
     if here.peek().is_none() {
@@ -776,36 +768,6 @@ fn link(v: &View, part: &Part, at: Point) -> Link {
     } else {
         Link::Label
     }
-}
-
-/// Whether the wire on a pin only leads to a net label, as `LabelPin` draws it: it reaches no other
-/// pin, power port or bus entry, so the pin is still connected by a label alone.
-fn labelled_stub(v: &View, part: &Part, at: Point) -> bool {
-    let on = |w: &Wire, q: Point| point_segment_distance(q, w.a, w.b) <= ON_SEGMENT_TOL_NM;
-    let (mut reached, mut rest): (Vec<&Wire>, Vec<&Wire>) =
-        v.wires.iter().copied().partition(|w| on(w, at));
-    let mut i = 0;
-    while i < reached.len() {
-        let w = reached[i];
-        let joins = |o: &&Wire| on(w, o.a) || on(w, o.b) || on(o, w.a) || on(o, w.b);
-        let (more, left): (Vec<&Wire>, Vec<&Wire>) = rest.into_iter().partition(joins);
-        reached.extend(more);
-        rest = left;
-        i += 1;
-    }
-    let touched = |q: Point| reached.iter().any(|w| on(w, q));
-    let other_pin = v.parts.iter().any(|o| {
-        o.pins
-            .iter()
-            .any(|q| (o.s.id != part.s.id || q.at != at) && touched(q.at))
-    });
-    let entries = v.p.schematic.bus_entries.values();
-    let entry = entries
-        .filter(|e| e.sheet_id == v.sheet.id)
-        .any(|e| touched(e.wire_point));
-    let mut labels = v.labels.iter().filter(|l| touched(l.position)).peekable();
-    let labelled = labels.peek().is_some() && labels.all(|l| l.kind == LabelKind::Net);
-    labelled && !other_pin && !entry
 }
 
 /// SCH-013.
@@ -1223,18 +1185,6 @@ mod tests {
         assert_eq!((m.signal_pins, m.label_only_pins), (10, 10));
         assert_eq!(m.floating_symbols, 5);
         assert!(!r.neat);
-
-        // A stub that only leads to the label (`LabelPin`) is not a drawn connection; a wire to
-        // another part is.
-        let mut x = Fixture::new();
-        x.part("R1", "R_0603", g(60, 100));
-        x.part("R2", "R_0603", g(80, 100));
-        x.wire(g(56, 100), g(54, 100));
-        x.label("IN", g(54, 100), LabelKind::Net);
-        x.wire(g(64, 100), g(76, 100));
-        x.label("MID", g(70, 100), LabelKind::Net);
-        let m = x.run().sheets.remove(0);
-        assert_eq!((m.signal_pins, m.label_only_pins), (3, 1));
 
         // Wired parts, and a part between two power ports, do not float.
         let mut x = neat();

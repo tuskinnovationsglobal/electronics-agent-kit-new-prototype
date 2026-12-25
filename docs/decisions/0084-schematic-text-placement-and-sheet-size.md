@@ -21,8 +21,8 @@
     (`schematic_doc::frame`), so the canvas and the PDF/SVG show the same thing.
   - `LabelPin` draws a wire stub of two grid units (2.54 mm) away from the body, one where two do
     not fit, and puts the label on its end. It falls back to the pin itself when the pin is wired or
-    the stub would touch another connection. The readability report still counts such a pin as
-    connected by a label alone (SCH-011).
+    the stub would touch another connection. The readability report counts a pin on a stub as wired
+    (SCH-011), as for `LayoutSchematic`.
   - `LayoutSchematic` (ADR-0076) sets `orientation` on the labels of its stubs by the same rule
     (names on vertical stubs stay horizontal) and clears `field_placement` of the parts it places.
   - New commands `SetFieldPlacement`, `SetNetLabelOrientation` and `SetSheetSize`. `PlaceSymbol`
