@@ -142,3 +142,50 @@ cp bench-results/results.json crates/eak-bench/baseline.json
 ```
 
 Update the table below from `results.md` in the same commit.
+
+## Baseline
+
+Measured in CI on 25 December 2026, with the engine as on `main` after #232.
+
+### Tuning boards
+
+| Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `usbc_sensor_2l` | 2 | 2 | given | 92 | 50.0 | 0 | 22 | 1.35 | 1.3 LED_A | – | 2.0 | ok |
+| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 53.3 | 0 | 20 | 1.19 | 1.2 LED_A | – | 1.2 | ok |
+| `mixed_tht_2l` | 1 | 2 | given | 79 | 97.5 | 0 | 55 | 1.28 | 3.8 SCL | – | 0.8 | ok |
+| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 79.7 | 0 | 57 | 1.38 | 4.1 DRV2 | – | 3.3 | ok |
+| `keepout_cutout_2l` | 2 | 2 | given | 67 | 61.2 | 0 | 20 | 1.11 | 1.3 LED_A | – | 2.7 | ok |
+| `keepout_cutout_2l` | 2 | 2 | autoplace | 67 | 55.2 | 0 | 16 | 1.12 | 1.5 LED_A | – | 2.0 | ok |
+| `bus_2l` | 2 | 2 | given | 66 | 81.8 | 0 | 46 | 1.30 | 1.8 BUS12 | – | 1.6 | ok |
+| `bus_2l` | 2 | 2 | autoplace | 66 | 60.6 | 0 | 29 | 1.24 | 1.5 BUS14 | – | 2.1 | ok |
+| `qfp_planes_4l` | 3 | 4 | given | 88 | 35.2 | 0 | 15 | 1.09 | 1.3 LED_A | – | 4.4 | ok |
+| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 38.6 | 0 | 17 | 1.09 | 1.1 LED_A | – | 4.1 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 86.2 | 3 | 30 | 1.15 | 1.7 LV1_N | 0 % | 2.1 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 77.5 | 3 | 45 | 1.37 | 4.8 D7 | 0 % | 1.4 | ok |
+| `bga256_6l` | 4 | 6 | given | 196 | 51.5 | 0 | 63 | 1.09 | 1.4 M0 | – | 35.8 | ok |
+| `bga256_6l` | 4 | 6 | autoplace | 196 | 43.9 | 0 | 45 | 1.24 | 1.5 E29 | – | 22.9 | ok |
+| `dual_bga_16l` | 5 | 16 | given | 320 | 30.3 | 0 | 66 | 1.05 | 1.3 E28 | 0 % | 882.4 | ok |
+| `dual_bga_16l` | 5 | 16 | autoplace | 320 | 24.1 | 0 | 37 | 1.15 | 3.8 S23 | 0 % | 1053.7 | ok |
+
+### Held-out boards
+
+| Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `usbc_charger_2l` | 2 | 2 | given | 62 | 45.2 | 0 | 6 | 1.04 | 1.0 withheld | – | 1.7 | ok |
+| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 43.5 | 0 | 9 | 1.33 | 1.3 withheld | – | 0.7 | ok |
+| `bus_slots_4l` | 3 | 4 | given | 80 | 75.0 | 0 | 74 | 1.17 | 1.7 withheld | – | 3.6 | ok |
+| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 55.0 | 0 | 32 | 1.08 | 1.2 withheld | – | 6.0 | ok |
+| `qfn_pairs_4l` | 4 | 4 | given | 72 | 91.7 | 0 | 25 | 1.15 | 1.3 withheld | 99 % | 0.8 | ok |
+| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 63.9 | 0 | 19 | 1.22 | 1.4 withheld | 0 % | 1.3 | ok |
+| `bga196_8l` | 5 | 8 | given | 168 | 41.1 | 0 | 32 | 1.07 | 1.2 withheld | – | 74.2 | INCONSISTENT |
+| `bga196_8l` | 5 | 8 | autoplace | 168 | 33.3 | 0 | 38 | 1.63 | 2.7 withheld | – | 80.0 | ok |
+
+Known problems recorded in this baseline:
+
+- `bga196_8l` (given): `AutoRoute` reports 98 open connections and the copper has 99, so one
+  connection it counts as routed is not connected. The job accepts this one until the baseline
+  changes.
+- `usb_mem_pairs_4l`: its three DRC errors are DRC-024. The router gave up on routing the pairs
+  together and routed their members apart.
+- The router made no rip-ups on any board.
