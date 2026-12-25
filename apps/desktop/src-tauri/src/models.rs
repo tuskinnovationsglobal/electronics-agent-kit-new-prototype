@@ -624,11 +624,31 @@ impl ModelSettings {
     /// The staged connection test (configuration, authentication, model, one real streamed
     /// request). The outcome is stored as the profile's status. Always returns a report
     /// (failure is data, not an `Err`), except for an unknown provider id.
+    ///
+    /// With no model chosen, a model the provider lists is tried ([`catalog::suggest_model`]) and
+    /// kept only when it answered; otherwise the person is asked to choose, as before.
     pub fn test_connection(&self, id: &str) -> Result<ConnectionReport, String> {
-        let cfg = self.config(id)?;
-        let report = adaptor::test_connection(&cfg, self.transport.clone(), &CancelToken::new());
+        let mut cfg = self.config(id)?;
+        let test = |c: &ProviderConfig| {
+            adaptor::test_connection(c, self.transport.clone(), &CancelToken::new())
+        };
+        let mut report = test(&cfg);
+        let mut picked = None;
+        if report.state == ConnectionState::Authenticated {
+            if let Some(m) = catalog::suggest_model(&self.profile(id)?.provider, &report.models) {
+                cfg.model = Some(m.clone());
+                let again = test(&cfg);
+                if again.ok {
+                    report = again;
+                    picked = Some(m);
+                }
+            }
+        }
         let r = report.clone();
         self.modify(id, move |p| {
+            if picked.is_some() {
+                p.model = picked;
+            }
             if !r.models.is_empty() {
                 p.models = r.models.clone();
             }
