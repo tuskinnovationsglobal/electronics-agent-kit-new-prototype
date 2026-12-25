@@ -1,7 +1,7 @@
 //! IPC contract tests: the desktop command layer exercised as plain Rust functions
 //! (no window, no WebView), so they run headless on every CI OS.
 
-use eak_core::{Point, Project, Rotation};
+use eak_core::{Point, Project, Rotation, SymbolField};
 use eak_desktop::*;
 use eak_runtime::command::Command as C;
 use eak_runtime::index::Index;
@@ -250,6 +250,8 @@ fn checks_are_revision_bound_and_saved_as_evidence() {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .unwrap();
@@ -313,6 +315,27 @@ fn geometry_is_derived_from_eak_ir_with_cross_probe_ids() {
             assert_eq!(Some(pin.position), p.pin_position(inst, &pin.number));
         }
     }
+
+    // The canvas gets every field and label text, and each sheet's frame, from the shared drawing.
+    let of = |id: &str, field: Option<SymbolField>| {
+        g.texts
+            .iter()
+            .find(|t| t.object == id && t.field == field)
+            .unwrap_or_else(|| panic!("no {field:?} text for {id}"))
+    };
+    for s in p.schematic.symbols.values() {
+        assert_eq!(of(&s.id, Some(SymbolField::Refdes)).text, s.refdes);
+        if !s.value.is_empty() {
+            assert_eq!(of(&s.id, Some(SymbolField::Value)).text, s.value);
+        }
+    }
+    for l in p.schematic.labels.values() {
+        assert_eq!(of(&l.id, None).text, l.name);
+    }
+    assert_eq!(g.frames.len(), 1);
+    assert!(g.frames[0].lines.len() > 8);
+    let title = format!("Title: {}", p.name);
+    assert!(g.frames[0].texts.iter().any(|t| t.text == title));
 
     // Quarter turns swap the drawn extents.
     let sym = g.symbols[0].clone();
@@ -416,10 +439,12 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
     let place = |x: f64| C::PlaceSymbol {
         sheet_id: None,
         component_id: "R_0603".into(),
-        position: Point::mm(x, -50.0),
+        position: Point::mm(x, 50.0),
         rotation: Rotation::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     };
     let a = run(place(40.0)).created[0].clone();
     let b = run(place(80.0)).created[0].clone();
@@ -504,10 +529,12 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
             C::PlaceSymbol {
                 sheet_id: None,
                 component_id: "R_0603".into(),
-                position: Point::mm(x, -50.0),
+                position: Point::mm(x, 50.0),
                 rotation: Rotation::default(),
                 refdes: None,
                 value: None,
+                mirror: false,
+                no_connects: vec![],
             },
         )
         .unwrap();
@@ -704,10 +731,12 @@ fn connectivity_reports_the_ratsnest_for_the_current_revision() {
     let place = |x: f64| C::PlaceSymbol {
         sheet_id: None,
         component_id: "R_0603".into(),
-        position: Point::mm(x, -50.0),
+        position: Point::mm(x, 50.0),
         rotation: Rotation::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     };
     let a = run(place(40.0)).created[0].clone();
     let b = run(place(80.0)).created[0].clone();
@@ -774,6 +803,8 @@ fn library_search_merges_builtin_and_project_and_keeps_provenance() {
             rotation: Rotation::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .unwrap();
@@ -848,10 +879,12 @@ fn route_step_result_commits_as_one_batch_and_undoes_in_one_step() {
     let place = |x: f64| C::PlaceSymbol {
         sheet_id: None,
         component_id: "R_0603".into(),
-        position: Point::mm(x, -50.0),
+        position: Point::mm(x, 50.0),
         rotation: Rotation::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     };
     let a = run(place(40.0)).created[0].clone();
     let b = run(place(80.0)).created[0].clone();
@@ -1014,6 +1047,8 @@ fn findings_export_writes_the_engine_report_for_the_current_revision() {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .unwrap();

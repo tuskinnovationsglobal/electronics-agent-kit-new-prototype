@@ -31,7 +31,9 @@ pub mod sync;
 pub mod terminal;
 pub mod workspace;
 
-use eak_core::{Id, Nm, PadKind, PadShape, Point, Project, Rotation, Side};
+use eak_core::{Id, Nm, PadKind, PadShape, Point, Project, Rotation, Sheet, Side, SymbolField};
+use eak_engineering::schematic_draw::{self, Anchor, Role, Shape};
+use eak_manufacturing::schematic_doc;
 use eak_runtime::index::{Index, RecentProject};
 use eak_runtime::store::{LockState, RecoveryReport};
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine, Event};
@@ -232,11 +234,44 @@ pub struct FootprintGeom {
     pub pads: Vec<PadGeom>,
 }
 
+/// A schematic text where the shared sheet drawing puts it (`eak_engineering::schematic_draw`), so
+/// the canvas and the exported document agree (ADR-0084). Millimetres, Y up.
+#[derive(Debug, Clone, Serialize)]
+pub struct SheetText {
+    /// Symbol or label the text belongs to; empty for the text of a sheet frame.
+    pub object: Id,
+    /// Symbol field the text shows; `None` for a label's name.
+    pub field: Option<SymbolField>,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+    /// `start`, `middle` or `end`.
+    pub anchor: &'static str,
+    /// Reads bottom to top.
+    pub upright: bool,
+    pub bold: bool,
+    pub italic: bool,
+    /// Middle of the baseline: what a `FieldPlacement` offset is measured to.
+    pub middle: Point,
+}
+
+/// Border, reference zones and title block of one sheet, as its exported page draws them.
+#[derive(Debug, Clone, Serialize)]
+pub struct SheetFrame {
+    pub sheet_id: Id,
+    /// `[x1, y1, x2, y2, width]` in millimetres, Y up.
+    pub lines: Vec<[f64; 5]>,
+    pub texts: Vec<SheetText>,
+}
+
 /// Placed geometry derived from the EAK-IR on every request; never stored.
 #[derive(Debug, Clone, Serialize)]
 pub struct Geometry {
     pub symbols: Vec<SymbolGeom>,
     pub footprints: Vec<FootprintGeom>,
+    pub texts: Vec<SheetText>,
+    pub frames: Vec<SheetFrame>,
 }
 
 /// Everything the UI renders. Re-fetched after each mutation; the UI keeps no model.
@@ -277,6 +312,118 @@ fn extents(rot: Rotation, w: Nm, h: Nm) -> (Nm, Nm) {
         (h, w)
     } else {
         (w, h)
+    }
+}
+
+fn sheet_text(object: Id, field: Option<SymbolField>, shape: &Shape) -> Option<SheetText> {
+    let Shape::Text {
+        at,
+        size,
+        text,
+        anchor,
+        bold,
+        italic,
+        rotation,
+    } = shape
+    else {
+        return None;
+    };
+    let upright = quarter_turned(*rotation);
+    let (cx, cy) = shape.bounds().center();
+    let middle = if upright { (at.0, cy) } else { (cx, at.1) };
+    Some(SheetText {
+        object,
+        field,
+        text: text.clone(),
+        x: at.0,
+        y: at.1,
+        size: *size,
+        anchor: match anchor {
+            Anchor::Start => "start",
+            Anchor::Middle => "middle",
+            Anchor::End => "end",
+        },
+        upright,
+        bold: *bold,
+        italic: *italic,
+        middle: Point::mm(middle.0, middle.1),
+    })
+}
+
+/// The movable texts of one sheet: symbol fields and label names.
+fn sheet_texts(p: &Project, sheet: &Sheet) -> Vec<SheetText> {
+    // Fields other than reference and value share a role; they are drawn in this order.
+    const OTHERS: [SymbolField; 4] = [
+        SymbolField::Name,
+        SymbolField::Footprint,
+        SymbolField::Manufacturer,
+        SymbolField::Mpn,
+    ];
+    let mut out: Vec<SheetText> = vec![];
+    for d in schematic_draw::draw_sheet(p, Some(&sheet.id)) {
+        let (Some(object), Shape::Text { text, .. }) = (d.object, &d.shape) else {
+            continue;
+        };
+        let field = match d.role {
+            Role::Refdes => Some(SymbolField::Refdes),
+            Role::Value => Some(SymbolField::Value),
+            Role::LabelText => None,
+            Role::Field => {
+                let Some(s) = p.schematic.symbols.get(&object) else {
+                    continue;
+                };
+                let Some(def) = p.library.get(&s.component_id) else {
+                    continue;
+                };
+                let shown = |f: &SymbolField| match f {
+                    SymbolField::Name => Some(&def.name),
+                    SymbolField::Footprint => Some(&def.footprint.name),
+                    SymbolField::Manufacturer => def.manufacturer.as_ref(),
+                    SymbolField::Mpn => def.mpn.as_ref(),
+                    _ => None,
+                };
+                let used = |f: &SymbolField| {
+                    out.iter()
+                        .any(|t| t.object == object && t.field.as_ref() == Some(f))
+                };
+                let found = OTHERS
+                    .into_iter()
+                    .find(|f| s.field_visible(*f) && shown(f) == Some(text) && !used(f));
+                if found.is_none() {
+                    continue;
+                }
+                found
+            }
+            _ => continue,
+        };
+        out.extend(sheet_text(object, field, &d.shape));
+    }
+    out
+}
+
+/// Border and title block of one sheet. The status and date are those of a draft exported now.
+fn sheet_frame(p: &Project, sheet: &Sheet, tb: &schematic_doc::TitleBlock) -> SheetFrame {
+    let mut lines = vec![];
+    let mut texts = vec![];
+    for shape in schematic_doc::frame(p, sheet, tb) {
+        match &shape {
+            Shape::Line { a, b, pen } => lines.push([a.0, a.1, b.0, b.1, pen.width]),
+            Shape::Rect { at, w, h, pen, .. } => {
+                let (x0, y0, x1, y1) = (at.0, at.1, at.0 + w, at.1 + h);
+                lines.extend([
+                    [x0, y0, x1, y0, pen.width],
+                    [x1, y0, x1, y1, pen.width],
+                    [x1, y1, x0, y1, pen.width],
+                    [x0, y1, x0, y0, pen.width],
+                ]);
+            }
+            _ => texts.extend(sheet_text(Id::new(), None, &shape)),
+        }
+    }
+    SheetFrame {
+        sheet_id: sheet.id.clone(),
+        lines,
+        texts,
     }
 }
 
@@ -366,9 +513,20 @@ pub fn geometry(p: &Project) -> Geometry {
             }
         })
         .collect();
+    let now = (eak_runtime::store::now_ms() / 1000) as u64;
+    let tb = schematic_doc::TitleBlock {
+        project: p.name.clone(),
+        revision: p.revision,
+        date: eak_manufacturing::bom_config::utc_date(now),
+        status: "DRAFT - NOT FOR FABRICATION".into(),
+        input_sha256: eak_validation::report::project_hash(p),
+    };
+    let sheets = p.sheets_in_order();
     Geometry {
         symbols,
         footprints,
+        texts: sheets.iter().flat_map(|s| sheet_texts(p, s)).collect(),
+        frames: sheets.iter().map(|s| sheet_frame(p, s, &tb)).collect(),
     }
 }
 

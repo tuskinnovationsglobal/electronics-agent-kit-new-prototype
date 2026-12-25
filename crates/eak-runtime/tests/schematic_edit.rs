@@ -34,6 +34,8 @@ fn place(e: &mut Engine, x: f64, y: f64) -> String {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]
@@ -126,6 +128,7 @@ fn move_net_label_moves_and_names_the_net_it_touches() {
             kind: LabelKind::Net,
             scope: Default::default(),
             power_style: None,
+            orientation: None,
         },
     )
     .created[0]

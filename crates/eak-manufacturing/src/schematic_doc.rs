@@ -93,6 +93,27 @@ fn page(p: &Project, sheet: Option<&Sheet>, tb: &TitleBlock, number: usize, coun
     page
 }
 
+/// Border, reference zones and title block of one sheet, as its page draws them. The desktop canvas
+/// draws the same shapes (ADR-0084).
+pub fn frame(p: &Project, sheet: &Sheet, tb: &TitleBlock) -> Vec<Shape> {
+    let (width, height) = draw::page_size(sheet);
+    let order = p.sheets_in_order();
+    let number = order.iter().position(|s| s.id == sheet.id);
+    let page = Page {
+        sheet_id: sheet.id.clone(),
+        sheet: sheet.name.clone(),
+        number: number.unwrap_or_default() + 1,
+        count: order.len(),
+        width,
+        height,
+        items: vec![],
+    };
+    let mut out = vec![];
+    border(Some(sheet), (width, height), &mut out);
+    title_block(p, Some(sheet), &page, tb, &mut out);
+    out
+}
+
 /// Border and reference zones of the sheet's format (a plain border when it has none).
 fn border(sheet: Option<&Sheet>, size: (f64, f64), out: &mut Vec<Shape>) {
     let format = sheet.and_then(|s| s.format.as_ref());
@@ -668,6 +689,7 @@ mod tests {
                     rotation: Rotation::R0,
                     mirror: false,
                     field_visibility: Default::default(),
+                    field_placement: Default::default(),
                 },
             );
         }
@@ -683,6 +705,7 @@ mod tests {
                 kind,
                 scope: Default::default(),
                 power_style: None,
+                orientation: None,
             };
             p.schematic.labels.insert(id.into(), label);
         }
@@ -737,6 +760,11 @@ mod tests {
         ] {
             assert!(texts.contains(&want), "missing {want:?} in {texts:?}");
         }
+        // The canvas gets exactly the shapes of the page.
+        let shown = p.sheets_in_order()[0].clone();
+        let of_page = page.items.iter().filter(|d| d.role == Role::Frame);
+        let of_page: Vec<Shape> = of_page.map(|d| d.shape.clone()).collect();
+        assert_eq!(frame(&p, &shown, &tb()), of_page);
         // Everything of the frame stays on the page.
         let sheet = Bounds::new(0.0, 0.0, page.width, page.height);
         for d in page.items.iter().filter(|d| d.role == Role::Frame) {

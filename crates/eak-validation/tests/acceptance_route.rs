@@ -51,6 +51,8 @@ fn place(e: &mut Engine, comp: &str, value: Option<&str>) -> Id {
             rotation: Rotation::R0,
             refdes: None,
             value: value.map(String::from),
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]

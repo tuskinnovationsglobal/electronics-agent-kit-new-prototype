@@ -575,6 +575,7 @@ mod tests {
                 kind: LabelKind::Net,
                 scope: NetScope::Global,
                 power_style: None,
+                orientation: None,
             },
         );
         p.schematic.groups.insert(

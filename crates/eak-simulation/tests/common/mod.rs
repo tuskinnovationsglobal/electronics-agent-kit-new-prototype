@@ -32,6 +32,7 @@ impl Circuit {
                 rotation: Rotation::R0,
                 mirror: false,
                 field_visibility: Default::default(),
+                field_placement: Default::default(),
             },
         );
         self.label(net1, x - 5.08);
@@ -50,6 +51,7 @@ impl Circuit {
                 kind: Default::default(),
                 scope: Default::default(),
                 power_style: None,
+                orientation: None,
             },
         );
     }

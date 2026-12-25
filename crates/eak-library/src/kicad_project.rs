@@ -836,6 +836,7 @@ mod tests {
                 kind: LabelKind::Power,
                 scope: NetScope::Global,
                 power_style: None,
+                orientation: None,
             },
         );
         p.schematic.symbols.insert(
@@ -850,6 +851,7 @@ mod tests {
                 rotation: Rotation::R0,
                 mirror: false,
                 field_visibility: BTreeMap::new(),
+                field_placement: Default::default(),
             },
         );
 

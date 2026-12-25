@@ -32,6 +32,8 @@ fn place(e: &mut Engine, x: f64, y: f64) -> String {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     );
     assert!(r.accepted, "{:?}", r.error);
@@ -65,24 +67,25 @@ fn three() -> (Engine, String, String, String) {
 }
 
 #[test]
-fn all_across_numbers_by_y_then_x_and_down_by_x_then_y() {
+fn all_across_numbers_rows_from_the_top_and_down_numbers_columns_from_the_left() {
     let (mut e, a, b, c) = three();
     ok(
         &mut e,
         annotate(AnnotateOrder::Across, AnnotateScope::All, &[], false),
     );
-    assert_eq!(
-        (refdes(&e, &c), refdes(&e, &a), refdes(&e, &b)),
-        ("R1".into(), "R2".into(), "R3".into())
-    );
-    ok(
-        &mut e,
-        annotate(AnnotateOrder::Down, AnnotateScope::All, &[], false),
-    );
+    // Y points up, so B (y 30) is the top row.
     assert_eq!(
         (refdes(&e, &b), refdes(&e, &c), refdes(&e, &a)),
         ("R1".into(), "R2".into(), "R3".into())
     );
+    // D above C in the same column comes first when numbering down.
+    let d = place(&mut e, 30.0, 50.0);
+    ok(
+        &mut e,
+        annotate(AnnotateOrder::Down, AnnotateScope::All, &[], false),
+    );
+    let order = [&b, &d, &c, &a].map(|id| refdes(&e, id));
+    assert_eq!(order, ["R1", "R2", "R3", "R4"]);
 }
 
 #[test]
@@ -98,8 +101,8 @@ fn a_selection_renumbers_only_itself_and_never_reuses_an_outside_designator() {
         ),
     );
     assert_eq!(refdes(&e, &a), "R1", "outside the scope: unchanged");
-    // B and C free R2 and R3 and take them in reading order: C (y 10) before B (y 30).
-    assert_eq!((refdes(&e, &c), refdes(&e, &b)), ("R2".into(), "R3".into()));
+    // B and C free R2 and R3 and take them in reading order: B (y 30, higher) before C (y 10).
+    assert_eq!((refdes(&e, &b), refdes(&e, &c)), ("R2".into(), "R3".into()));
 }
 
 #[test]

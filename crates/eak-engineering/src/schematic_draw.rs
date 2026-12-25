@@ -16,16 +16,17 @@
 //! * an off-page label is a pentagon around its name;
 //! * junction dots are derived from the wires and pins that meet at a point.
 //!
-//! Three things differ from the canvas on purpose, for a printed page: text is moved off its own
-//! symbol (reference and value go beside a symbol whose pins leave through its top or bottom, a
-//! label on a pin reads away from the body), hidden symbol fields stay hidden, and the canvas's
-//! connection dots on every pin end are not drawn because they would read as junctions.
+//! Text positions are decided here for the canvas too (ADR-0084): the desktop snapshot carries the
+//! texts of [`draw_sheet`]. A symbol field sits where a person put it (`field_placement`), else
+//! clear of its own symbol and the wires on its pins; a label's name grows in its `orientation`,
+//! else away from the body or the wire it ends. One thing differs from the canvas on purpose: its
+//! connection dots on every pin end are not drawn, because they would read as junctions.
 
 use eak_core::geom::{point_segment_distance, to_mm};
 use eak_core::{
-    DrawingFormat, FieldSource, Graphic, Id, LabelKind, LineStyle, NetLabel, NetScope, Nm,
-    PinOrientation, Point, PowerStyle, Project, Rect, Rotation, Sheet, Stroke, SymbolDef,
-    SymbolField, SymbolInstance, ON_SEGMENT_TOL_NM,
+    DrawingFormat, FieldSource, Graphic, Id, LabelKind, LabelOrientation, LineStyle, NetLabel,
+    NetScope, Nm, PinOrientation, Point, PowerStyle, Project, Rect, Rotation, Sheet, Stroke,
+    SymbolDef, SymbolField, SymbolInstance, ON_SEGMENT_TOL_NM,
 };
 use std::collections::BTreeMap;
 
@@ -632,13 +633,13 @@ pub fn draw_sheet(p: &Project, sheet: Option<&str>) -> Vec<Drawn> {
         sink.push(None, Role::Junction, Shape::dot(pos(at), 0.45));
     }
     for s in &symbols {
-        symbol(p, s, &mut sink);
+        symbol(p, s, &segments, &mut sink);
     }
     for l in sch.labels.values().filter(|l| on(&l.sheet_id)) {
         let body = pins
             .iter()
             .find(|q| q.at == l.position)
-            .map_or((0.0, 0.0), PlacedPin::direction);
+            .map_or_else(|| wire_direction(l.position, &segments), |q| q.direction());
         label(l, body, &mut sink);
     }
     for nc in sch.no_connects.values() {
@@ -709,7 +710,29 @@ fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
         .collect()
 }
 
-fn symbol(p: &Project, s: &SymbolInstance, sink: &mut Sink) {
+/// Unit direction of the one wire that ends at `at`; (0, 0) when none or several do.
+fn wire_direction(at: Point, wires: &[(Point, Point)]) -> Pos {
+    let mut far = wires.iter().filter_map(|&(a, b)| {
+        if a == at {
+            Some(b)
+        } else {
+            (b == at).then_some(a)
+        }
+    });
+    let (Some(to), None) = (far.next(), far.next()) else {
+        return (0.0, 0.0);
+    };
+    let ((ax, ay), (bx, by)) = (pos(at), pos(to));
+    let len = at.dist(to) / 1e6;
+    if len < 1e-6 {
+        (0.0, 0.0)
+    } else {
+        ((bx - ax) / len, (by - ay) / len)
+    }
+}
+
+/// Draw a symbol; `wires` are the sheet's wires, whose ends on its pins its fields keep clear of.
+fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut Sink) {
     let id = Some(&s.id);
     let (cx, cy) = pos(s.position);
     let Some(def) = p.library.get(&s.component_id) else {
@@ -761,27 +784,54 @@ fn symbol(p: &Project, s: &SymbolInstance, sink: &mut Sink) {
         let name = d.name_visible.then_some(&d.name);
         pin_texts(pin, name, d.number_visible, id, sink);
     }
-    let own: Vec<Bounds> = sink.out[start..].iter().map(|d| d.shape.bounds()).collect();
-    let shown = |f: SymbolField, text: &str| {
-        (s.field_visible(f) && !text.trim().is_empty()).then(|| text.to_string())
-    };
-    let mut below = vec![];
-    if let Some(v) = shown(SymbolField::Value, &s.value) {
-        below.push((Role::Value, v));
-    }
-    let extra = [
+    let mut own: Vec<Bounds> = sink.out[start..].iter().map(|d| d.shape.bounds()).collect();
+    let attached: Vec<Bounds> = wires
+        .iter()
+        .filter(|(a, b)| {
+            pins.iter()
+                .any(|q| point_segment_distance(q.at, *a, *b) <= ON_SEGMENT_TOL_NM)
+        })
+        .map(|(a, b)| Bounds::of(&[pos(*a), pos(*b)]))
+        .collect();
+    let fields = [
+        (SymbolField::Refdes, Some(&s.refdes)),
+        (SymbolField::Value, Some(&s.value)),
         (SymbolField::Name, Some(&def.name)),
         (SymbolField::Footprint, Some(&def.footprint.name)),
         (SymbolField::Manufacturer, def.manufacturer.as_ref()),
         (SymbolField::Mpn, def.mpn.as_ref()),
     ];
-    for (field, text) in extra {
-        if let Some(t) = text.and_then(|t| shown(field, t)) {
-            below.push((Role::Field, t));
+    let mut refdes = None;
+    let mut below = vec![];
+    for (field, text) in fields {
+        let Some(text) = text.filter(|t| s.field_visible(field) && !t.trim().is_empty()) else {
+            continue;
+        };
+        let role = match field {
+            SymbolField::Refdes => Role::Refdes,
+            SymbolField::Value => Role::Value,
+            _ => Role::Field,
+        };
+        if let Some(place) = s.field_placement.get(&field) {
+            let is_refdes = field == SymbolField::Refdes;
+            let shape = Shape::Text {
+                at: pos(s.position.plus(place.offset)),
+                size: if is_refdes { REFDES_TEXT } else { TEXT },
+                text: text.clone(),
+                anchor: Anchor::Middle,
+                bold: is_refdes,
+                italic: false,
+                rotation: place.rotation,
+            };
+            own.push(shape.bounds());
+            sink.push(id, role, shape);
+        } else if field == SymbolField::Refdes {
+            refdes = Some(text.clone());
+        } else {
+            below.push((role, text.clone()));
         }
     }
-    let refdes = shown(SymbolField::Refdes, &s.refdes);
-    for (role, shape) in place_fields(symbol_body(sym, s), &own, refdes, &below) {
+    for (role, shape) in place_fields(symbol_body(sym, s), &own, &attached, refdes, &below) {
         sink.push(id, role, shape);
     }
 }
@@ -833,12 +883,13 @@ fn pin_texts(pin: &PlacedPin, name: Option<&String>, number: bool, id: Option<&I
     }
 }
 
-/// Reference above and the other fields below the body, as on the canvas. When a pin or pin text
-/// is in the way: all fields to the right, all to the left, above and below but right of the
-/// centre line, else outside the whole symbol.
+/// Reference above and the other fields below the body. When a pin, its text or its wire is in the
+/// way: all fields to the right, all to the left, above and below but right of the centre line,
+/// else outside the whole symbol. Where nothing clears the wires, the symbol alone decides.
 fn place_fields(
     body: Bounds,
     own: &[Bounds],
+    wires: &[Bounds],
     refdes: Option<String>,
     below: &[(Role, String)],
 ) -> Vec<(Role, Shape)> {
@@ -870,26 +921,31 @@ fn place_fields(
         }
         v
     };
-    let candidates = [
+    let all = own.iter().copied().fold(body, Bounds::union);
+    let mut candidates = vec![
         around(body, cx, Anchor::Middle),
         beside(body.x1 + 1.0, Anchor::Start),
         beside(body.x0 - 1.0, Anchor::End),
         around(body, cx + 1.0, Anchor::Start),
+        around(all, cx, Anchor::Middle),
     ];
-    let clear = |v: &Vec<(Role, Shape)>| {
+    let clear_of = |v: &[(Role, Shape)], ink: &[Bounds]| {
         v.iter().all(|(_, shape)| {
             let b = shape.bounds();
-            own.iter().all(|o| !o.overlaps(&b))
+            ink.iter().all(|o| !o.overlaps(&b))
         })
     };
-    candidates.into_iter().find(clear).unwrap_or_else(|| {
-        let all = own.iter().copied().fold(body, Bounds::union);
-        around(all, cx, Anchor::Middle)
-    })
+    let best = candidates
+        .iter()
+        .position(|v| clear_of(v, own) && clear_of(v, wires))
+        .or_else(|| candidates.iter().position(|v| clear_of(v, own)))
+        .unwrap_or(candidates.len() - 1);
+    candidates.swap_remove(best)
 }
 
 /// A net label or port. `body` is the direction from the label to the body of the symbol whose
-/// pin it sits on ((0, 0) when it is not on a pin): the name reads away from that body.
+/// pin it sits on, or along the wire it ends ((0, 0) for neither): a label without an orientation
+/// of its own reads away from there.
 fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
     let id = Some(&l.id);
     let (x, y) = pos(l.position);
@@ -904,10 +960,34 @@ fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
         sink.push(id, Role::LabelText, text);
         return;
     }
-    let (side, anchor) = if body.0 > 0.5 {
-        (-1.0, Anchor::End)
+    let grows = l.orientation.unwrap_or(if body.0 > 0.5 {
+        LabelOrientation::Left
     } else {
-        (1.0, Anchor::Start)
+        LabelOrientation::Right
+    });
+    // From "along the text, above it" to the sheet.
+    let at = |(along, above): Pos| match grows {
+        LabelOrientation::Right => (x + along, y + above),
+        LabelOrientation::Left => (x - along, y + above),
+        LabelOrientation::Up => (x - above, y + along),
+        LabelOrientation::Down => (x - above, y - along),
+    };
+    let anchor = match grows {
+        LabelOrientation::Right | LabelOrientation::Up => Anchor::Start,
+        LabelOrientation::Left | LabelOrientation::Down => Anchor::End,
+    };
+    let rotation = match grows {
+        LabelOrientation::Right | LabelOrientation::Left => Rotation::R0,
+        LabelOrientation::Up | LabelOrientation::Down => Rotation::R90,
+    };
+    let name = |from: Pos, italic: bool| Shape::Text {
+        at: at(from),
+        size: TEXT,
+        text: l.name.clone(),
+        anchor,
+        bold: false,
+        italic,
+        rotation,
     };
     if l.scope == NetScope::OffPage {
         let w = (text_width(&l.name, TEXT, false) + 1.2).max(2.0);
@@ -920,32 +1000,20 @@ fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
             (1.0, -1.2),
         ];
         let outline = Shape::Path {
-            points: points
-                .iter()
-                .map(|(dx, dy)| (x + side * dx, y + dy))
-                .collect(),
+            points: points.into_iter().map(at).collect(),
             closed: true,
             filled: false,
             pen: Pen::solid(DRAWING),
         };
         sink.push(id, Role::PortShape, outline);
-        let at = (x + side * 1.6, y - 0.55);
-        let text = Shape::text(at, TEXT, &l.name, anchor, false);
-        sink.push(id, Role::LabelText, text);
+        sink.push(id, Role::LabelText, name((1.6, -0.55), false));
         return;
     }
     sink.push(id, Role::LabelAnchor, Shape::dot((x, y), 0.3));
     // Below the point when the body is above it, else above.
-    let dy = if body.1 > 0.5 { -2.0 } else { 0.8 };
-    let text = Shape::Text {
-        at: (x + side, y + dy),
-        size: TEXT,
-        text: l.name.clone(),
-        anchor,
-        bold: false,
-        italic: l.scope == NetScope::Local,
-        rotation: Rotation::R0,
-    };
+    let below = l.orientation.is_none() && body.1 > 0.5;
+    let from = (1.0, if below { -2.0 } else { 0.8 });
+    let text = name(from, l.scope == NetScope::Local);
     sink.push(id, Role::LabelText, text);
 }
 
@@ -1054,6 +1122,7 @@ mod tests {
                 rotation,
                 mirror: false,
                 field_visibility: Default::default(),
+                field_placement: Default::default(),
             },
         );
     }
@@ -1070,6 +1139,7 @@ mod tests {
                 kind,
                 scope: NetScope::Global,
                 power_style: None,
+                orientation: None,
             },
         );
     }
@@ -1148,6 +1218,86 @@ mod tests {
         assert_eq!(power_style(&p.schematic.labels["l2"]), PowerStyle::Ground);
         assert!(["AGND", "0V", "GND_PWR"].into_iter().all(looks_like_ground));
         assert!(!["+3V3", "SDA"].into_iter().any(looks_like_ground));
+    }
+
+    /// ADR-0084: a label's own orientation decides which way its name grows; without one it reads
+    /// away from the wire it ends.
+    #[test]
+    fn a_label_grows_in_its_orientation_or_away_from_its_wire() {
+        let (x, y) = (50.0, 50.0);
+        let mut p = Project::new("t");
+        add_label(&mut p, "l1", "RESET", (x, y), LabelKind::Net);
+        let text = |p: &Project| of(&draw(p), "l1", Role::LabelText)[0].bounds();
+        assert!(text(&p).x0 > x, "free label: to the right");
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        let wire = Wire {
+            id: "w1".into(),
+            sheet_id,
+            a: Point::mm(x, y),
+            b: Point::mm(x + 10.0, y),
+        };
+        p.schematic.wires.insert("w1".into(), wire);
+        assert!(text(&p).x1 < x, "away from the wire on its right");
+        for scope in [NetScope::Global, NetScope::OffPage] {
+            for grows in [
+                LabelOrientation::Right,
+                LabelOrientation::Left,
+                LabelOrientation::Up,
+                LabelOrientation::Down,
+            ] {
+                let l = p.schematic.labels.get_mut("l1").expect("label");
+                (l.orientation, l.scope) = (Some(grows), scope);
+                let b = text(&p);
+                let clear = match grows {
+                    LabelOrientation::Right => b.x0 > x,
+                    LabelOrientation::Left => b.x1 < x,
+                    LabelOrientation::Up => b.y0 > y,
+                    LabelOrientation::Down => b.y1 < y,
+                };
+                assert!(clear, "{scope:?} {grows:?}: {b:?}");
+            }
+        }
+    }
+
+    /// ADR-0084: a moved field is centred on its offset; the others keep clear of the wires on the
+    /// symbol's pins.
+    #[test]
+    fn fields_follow_their_placement_and_avoid_attached_wires() {
+        let mut p = Project::new("t");
+        place(&mut p, "r1", "R_0603", 50.0, 50.0, Rotation::R0);
+        let s = p.schematic.symbols.get_mut("r1").expect("symbol");
+        let moved = eak_core::FieldPlacement {
+            offset: Point::mm(0.0, 10.0),
+            rotation: Rotation::R90,
+        };
+        s.field_placement.insert(SymbolField::Refdes, moved);
+        match &of(&draw(&p), "r1", Role::Refdes)[0] {
+            Shape::Text {
+                at,
+                anchor,
+                rotation,
+                ..
+            } => {
+                assert_eq!((*anchor, *rotation), (Anchor::Middle, Rotation::R90));
+                assert!((at.0 - 50.0).abs() < 1e-9 && (at.1 - 60.0).abs() < 1e-9);
+            }
+            other => panic!("not a text: {other:?}"),
+        }
+
+        // An upright resistor has its fields on the right; a wire there sends them to the left.
+        place(&mut p, "r2", "R_0603", 100.0, 50.0, Rotation::R90);
+        let value = |p: &Project| of(&draw(p), "r2", Role::Value)[0].bounds();
+        assert!(value(&p).x0 > 100.0);
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        let pin = p.pin_position(&p.schematic.symbols["r2"], "1");
+        let wire = Wire {
+            id: "w1".into(),
+            sheet_id,
+            a: pin.expect("pin 1"),
+            b: Point::mm(110.0, 50.0),
+        };
+        p.schematic.wires.insert("w1".into(), wire);
+        assert!(value(&p).x1 < 100.0);
     }
 
     #[test]

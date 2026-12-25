@@ -188,6 +188,8 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             rotation: Rotation::R90,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
         approval: None,
     });

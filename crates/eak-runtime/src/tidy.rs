@@ -826,6 +826,7 @@ fn redo(
             .min_by_key(|t| manhattan(t.old, l.position));
         labels.push(NetLabel {
             position: home.map_or(l.position, |t| t.at),
+            orientation: None,
             ..l.clone()
         });
     }
@@ -854,6 +855,7 @@ fn redo(
             labels.push(NetLabel {
                 id,
                 position: if stub { end } else { t.at },
+                orientation: None,
                 ..template.clone()
             });
         }
@@ -894,6 +896,7 @@ fn net_name_label(p: &Project, sheet: &Id, net: &str) -> Result<NetLabel, Comman
         kind: LabelKind::Net,
         scope: NetScope::Global,
         power_style: None,
+        orientation: None,
     })
 }
 
@@ -961,6 +964,7 @@ mod tests {
             rotation: Rotation::R0,
             mirror: false,
             field_visibility: Default::default(),
+            field_placement: Default::default(),
         };
         let (a, b) = (
             p.pin_position(&s, "1").unwrap(),
