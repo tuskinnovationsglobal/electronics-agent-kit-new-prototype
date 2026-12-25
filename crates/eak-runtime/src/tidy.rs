@@ -844,9 +844,8 @@ fn redo(
             }
             let t = cluster[0];
             let end = t.escape(1);
-            let stub = end != t.at
-                && canvas.path_clear(&[t.at, end], key)
-                && canvas.label_clear(end, key);
+            let stub =
+                end != t.at && canvas.path_clear(&[t.at, end], key) && canvas.label_clear(end, key);
             if stub {
                 segments.push((t.at, end));
             }
