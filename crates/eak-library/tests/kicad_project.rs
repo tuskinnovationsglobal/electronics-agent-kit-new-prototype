@@ -7,6 +7,7 @@ use eak_core::{
     CopperLayer, Cutout, FootprintInstance, LabelKind, NetLabel, NetScope, PadKind, PadShape,
     Project, Side, Slot, SlotAxis, SymbolInstance, Track, Via, Wire, Zone,
 };
+use eak_engineering::silk;
 use eak_library::kicad_project::{export_kicad_pcb, import_kicad_pcb, import_kicad_sch};
 use eak_library::kicad_schematic::export_kicad_sch;
 use std::collections::BTreeMap;
@@ -170,10 +171,21 @@ fn placed_pads_keep_their_position_shape_hole_and_angle_on_both_sides() {
         // The bottom side is stored mirrored.
         "(at 12 -5 270)",
         "(pad \"1\" smd oval (at -1 -2 270) (size 1.5 0.6) (layers \"B.Cu\" \"B.Paste\" \"B.Mask\") (net 1 \"VCC\"))",
-        "(property \"Reference\" \"J2\" (at 0 0 0) (layer \"B.SilkS\") (effects (font (size 1 1) (thickness 0.15)) (justify mirror)))",
     ] {
         assert!(text.contains(expected), "{expected} not in\n{text}");
     }
+
+    // The designator is written where the legend prints it, turned back like a pad.
+    let label = &silk::labels(&p, Side::Bottom).placed[0];
+    let off = label.center().minus(at);
+    let off = Rotation::R270.inverse().apply(off);
+    let text_at = format!(
+        "(property \"Reference\" \"J2\" (at {} {} {})",
+        eak_core::geom::to_mm(off.x),
+        eak_core::geom::to_mm(-off.y),
+        label.rotation.degrees()
+    );
+    assert!(text.contains(&text_at), "{text_at} not in\n{text}");
 
     // The rule a reader of the file applies: turn the stored offset counter-clockwise on screen
     // (Y down) and add the footprint position. It must land on EAK's own pad position.

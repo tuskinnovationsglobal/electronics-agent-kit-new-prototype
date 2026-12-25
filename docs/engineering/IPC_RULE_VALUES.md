@@ -109,6 +109,7 @@ and against the manufacturers' recommended land patterns.
 | Zone fill raster pitch | 0.1 mm, plus a 0.071 mm halo on every keep-out | `copper::ZONE_FILL_PITCH` | EAK DEFAULT |
 | Silkscreen line width | 0.16 mm | `silk::LINE_WIDTH` | EAK DEFAULT (above the 0.153 mm Fabricator minimum checked by DFM-010; unverified) |
 | Reference-designator cap height | 1.0 mm | `silk::TEXT_HEIGHT` | EAK DEFAULT |
+| Smallest reference-designator cap height | 0.8 mm | `silk::MIN_TEXT_HEIGHT`, DRC-023, DRC-038 | EAK DEFAULT |
 | Silkscreen-to-soldermask-opening clearance | 0.1 mm | `silk::MASK_CLEARANCE`, DRC-015 | EAK DEFAULT |
 | Soldermask expansion | 0.05 mm | `ManufacturingConfig::mask_expansion` | EAK DEFAULT |
 | Minimum track / clearance / drill / annular ring / edge clearance | 0.15 / 0.15 / 0.30 / 0.13 / 0.30 mm | `Constraints::default` | EAK DEFAULT (generic low-cost 2-layer profile; not an IPC class value) |
