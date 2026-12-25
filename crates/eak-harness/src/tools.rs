@@ -814,8 +814,8 @@ fn dispatch(
         }
         Category::Manufacturing => export(engine, args),
         Category::Simulation => simulation(engine.project(), &spec.name, args),
-        Category::Read if spec.name == crate::eyes::RENDER => {
-            crate::eyes::render(engine.project(), engine.dir(), None, args)
+        Category::Read if crate::eyes::draws(&spec.name) => {
+            crate::eyes::draw(&spec.name, engine.project(), engine.dir(), None, args)
         }
         Category::Read => read(engine, &spec.name, args),
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
@@ -866,8 +866,9 @@ fn propose_mode(
             let (mut view, id) = crate::proposal::session_view(engine, ctx)?;
             let mut r = match spec.category {
                 // The copy has no folder: the render goes to the project's output area.
-                Category::Read if spec.name == crate::eyes::RENDER => {
-                    crate::eyes::render(view.project(), engine.dir(), Some(&id), args)
+                Category::Read if crate::eyes::draws(&spec.name) => {
+                    let (p, dir) = (view.project(), engine.dir());
+                    crate::eyes::draw(&spec.name, p, dir, Some(&id), args)
                 }
                 Category::Read => read(&view, &spec.name, args),
                 Category::Validation if spec.name == "run_gates" => run_gates(&mut view, args),

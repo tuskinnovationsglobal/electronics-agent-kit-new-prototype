@@ -9,6 +9,7 @@
 
 pub mod assembly;
 pub mod bom;
+pub mod board_render;
 pub mod bom_config;
 pub mod distributor;
 pub mod distributor_api;
@@ -21,6 +22,7 @@ pub mod library_link;
 pub mod matching;
 pub mod netlist_export;
 pub mod outputs;
+pub mod picture;
 pub mod provider;
 pub mod schematic_doc;
 pub mod sourcing;

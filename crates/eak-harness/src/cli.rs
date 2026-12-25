@@ -39,6 +39,8 @@ COMMANDS:
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
   render [SHEET]                draw a sheet (id, name or number; default all) to SVG and
                                 PDF files; prints paths, sizes and bounding boxes
+  render-board [VIEW]           draw the board to SVG and PNG files (top, bottom, all, layers,
+                                layer:F.Cu, ...; default top, bottom and all)
   readability [SHEET]           schematic readability report (SCH-001..015, neat, score)
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
@@ -231,6 +233,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
             None => return usage("check <erc|drc|mech|dfm|all>"),
         },
         "render" => ("render_schematic".into(), sheet_args(a(1))),
+        "render-board" => {
+            let view = a(1).map_or(json!({}), |v| json!({"view": v}));
+            ("render_board".into(), view)
+        }
         "readability" => ("schematic_readability".into(), sheet_args(a(1))),
         "history" => (
             "get_history".into(),
