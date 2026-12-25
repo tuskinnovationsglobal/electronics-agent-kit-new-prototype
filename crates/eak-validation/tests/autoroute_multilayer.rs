@@ -192,8 +192,14 @@ fn the_proof_is_reported_and_a_closed_path_names_the_keepout_that_closes_it() {
     let why = r.warnings.join("\n");
     let route = r.route.expect("AutoRoute reports per net");
     let sig = route.outcomes.iter().find(|o| o.net == "SIG").unwrap();
-    assert!(!sig.routed && sig.failures[0].reason == FailReason::NoPath, "{sig:?}");
-    assert!(route.outcomes.iter().any(|o| o.net == "GND" && o.routed), "{route:?}");
+    assert!(
+        !sig.routed && sig.failures[0].reason == FailReason::NoPath,
+        "{sig:?}"
+    );
+    assert!(
+        route.outcomes.iter().any(|o| o.net == "GND" && o.routed),
+        "{route:?}"
+    );
     assert!(
         why.contains("only keep-out regions close the path"),
         "{why}"

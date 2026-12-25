@@ -47,8 +47,8 @@ use crate::routing_intel::{
 };
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
 use eak_core::{
-    Constraints, CopperLayer, LayerKind, Nm, ObjectClass, Point, Project, Rect, RegionObject, Track,
-    Via,
+    Constraints, CopperLayer, LayerKind, Nm, ObjectClass, Point, Project, Rect, RegionObject,
+    Track, Via,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -1130,7 +1130,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         });
     }
     if result.effort_exhausted {
-        notes.insert("the search effort limit was reached: a larger `effort` may connect more".into());
+        notes.insert(
+            "the search effort limit was reached: a larger `effort` may connect more".into(),
+        );
     }
     result.replaced_tracks = moved_ids(placed.iter()).into_iter().collect();
     if !result.replaced_tracks.is_empty() {
@@ -1142,8 +1144,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     result.notes = notes.into_iter().collect();
     result.pairs = pair_reports(&env, &pairs, &placed, &open_nets, &pair_notes, &conns);
     let final_grid = grid_with(&env, placed.iter());
-    result.congestion =
-        congestion_map(&env, &final_grid).hotspots(5, base.origin, opts.pitch);
+    result.congestion = congestion_map(&env, &final_grid).hotspots(5, base.origin, opts.pitch);
     let mut nets: BTreeMap<String, usize> = BTreeMap::new();
     for c in &conns {
         *nets.entry(c.net.clone()).or_insert(0) += 1;
@@ -1212,9 +1213,8 @@ fn pair_reports(
             .map(|pl| pl.vias.len() + pl.blind.len())
             .sum()
     };
-    let complete = |net: &str| -> bool {
-        conns.iter().any(|c| c.net == net) && !open.contains(net)
-    };
+    let complete =
+        |net: &str| -> bool { conns.iter().any(|c| c.net == net) && !open.contains(net) };
     pairs
         .iter()
         .filter(|(a, b)| conns.iter().any(|c| &c.net == a || &c.net == b))

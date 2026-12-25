@@ -52,6 +52,8 @@ const HISTORY_MAX: u16 = 400;
 const VIA_IN_PAD_NM: f64 = 3_000_000.0;
 /// Conflicting routes one recovery step may rip up.
 const MAX_VICTIMS: usize = 6;
+/// A pad whose open surroundings are smaller than a square of this side counts as closed in.
+const POCKET_NM: Nm = 2_000_000;
 const RECOVERY_ROUNDS: usize = 3;
 const CLEANUP_ROUNDS: usize = 2;
 
@@ -129,8 +131,7 @@ impl Rules {
         if c.clearance_matrix.is_empty() {
             return need;
         }
-        c.matrix_cell(ca, cb)
-            .map_or(need, |m| need.max(m as f64))
+        c.matrix_cell(ca, cb).map_or(need, |m| need.max(m as f64))
     }
 }
 
@@ -448,10 +449,7 @@ impl PourGoal<'_> {
             return None;
         }
         let k = f.cells[r as usize * f.cols + c as usize];
-        self.wanted
-            .get(k as usize)
-            .is_some_and(|w| *w)
-            .then_some(k)
+        self.wanted.get(k as usize).is_some_and(|w| *w).then_some(k)
     }
 }
 
@@ -470,8 +468,8 @@ struct Found {
     states: Vec<u32>,
     /// Span of each layer change along `states`.
     vias: Vec<usize>,
-    /// The route ends with this via on a pour: (span, index into `pours`, island).
-    landing: Option<(usize, usize, u32)>,
+    /// The route ends with this via on a pour.
+    landing: Option<Landing>,
 }
 
 enum End {
@@ -504,6 +502,9 @@ fn via_at(w: &World, q: &Query, i: usize, a: usize, b: usize) -> Option<(usize, 
     }
     best
 }
+
+/// Where a route lands on a pour: (span, index into `Query::pours`, island).
+type Landing = (usize, usize, u32);
 
 /// A* from any of `from` to any of `to` or onto a pour. Returns the end and the steps taken.
 fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
@@ -549,7 +550,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
         }
     }
     // Best end so far: total cost, state, landing.
-    let mut best: Option<(u32, u32, Option<(usize, usize, u32)>)> = None;
+    let mut best: Option<(u32, u32, Option<Landing>)> = None;
     let mut steps = 0u64;
     let has_vias = !q.spans.is_empty() && (w.slots.len() > 1 || !q.pours.is_empty());
     while let Some(Reverse((f, _, state))) = heap.pop() {
@@ -648,7 +649,10 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
         let plane = w.slots[slot];
         for (other, &to) in w.slots.iter().enumerate() {
             let ns = other * n + i;
-            if other == slot || s.done[ns] == epoch {
+            // The track goes on from here on the other layer, so the point must be open there too.
+            let shut = !open_for(q.maps.track[other][i], q.id)
+                || (q.mode.hard && q.maps.routes[other][i] > 0);
+            if other == slot || s.done[ns] == epoch || shut {
                 continue;
             }
             let Some((_, cost)) = via_at(w, q, i, plane, to) else {
@@ -715,8 +719,6 @@ pub(super) struct Outcome {
     pub ripups: usize,
     pub stagnated: bool,
     pub pitch: Nm,
-    /// Connections attempted.
-    pub connections: usize,
     /// The work limit ended the negotiation early.
     pub exhausted: bool,
 }
@@ -902,11 +904,13 @@ impl<'a> Router<'a> {
                 let price = if slots.len() > 2 { STEP * 3 / 10 } else { 1 };
                 let asked = env.opts.directions.iter();
                 let asked = asked.rev().find(|d| d.layer == env.layers[l]);
-                match asked.map(|d| d.direction).unwrap_or(match (slots.len(), k % 2) {
-                    (1, _) => Direction::Any,
-                    (_, 0) => Direction::Horizontal,
-                    _ => Direction::Vertical,
-                }) {
+                match asked
+                    .map(|d| d.direction)
+                    .unwrap_or(match (slots.len(), k % 2) {
+                        (1, _) => Direction::Any,
+                        (_, 0) => Direction::Horizontal,
+                        _ => Direction::Vertical,
+                    }) {
                     Direction::Any => (0, 0),
                     Direction::Horizontal => (0, price),
                     Direction::Vertical => (price, 0),
@@ -1416,11 +1420,13 @@ impl<'a> Router<'a> {
         let profile = &self.profiles[self.jobs[j].profile];
         let mut prims = vec![];
         let mut cost = 0.0;
-        let boxed = |a: Point, b: Point, half: f64| Rect {
-            min: Point::new(a.x.min(b.x), a.y.min(b.y)),
-            max: Point::new(a.x.max(b.x), a.y.max(b.y)),
-        }
-        .inflate(half.ceil() as Nm);
+        let boxed = |a: Point, b: Point, half: f64| {
+            Rect {
+                min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+                max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+            }
+            .inflate(half.ceil() as Nm)
+        };
         for leg in &legs {
             for &(l, a, b) in &leg.segs {
                 let half = profile.widths[l] as f64 / 2.0;
@@ -1541,9 +1547,11 @@ impl<'a> Router<'a> {
             let gb = self.profiles[other.profile].group;
             let hit = mine.route.prims.iter().any(|p| {
                 let pb = p.bb.inflate(reach);
-                other.route.prims.iter().any(|q| {
-                    pb.intersects(&q.bb) && too_close(self.env, (ga, p), (gb, q))
-                })
+                other
+                    .route
+                    .prims
+                    .iter()
+                    .any(|q| pb.intersects(&q.bb) && too_close(self.env, (ga, p), (gb, q)))
             });
             if hit {
                 out.push(k);
@@ -1765,12 +1773,8 @@ impl<'a> Router<'a> {
             let profile = &self.profiles[job.profile];
             let spec = &env.specs[&job.net];
             for leg in &job.route.legs {
-                let through: Vec<Point> = leg
-                    .vias
-                    .iter()
-                    .filter(|v| v.1 == 0)
-                    .map(|v| v.0)
-                    .collect();
+                let through: Vec<Point> =
+                    leg.vias.iter().filter(|v| v.1 == 0).map(|v| v.0).collect();
                 let blind: Vec<(Point, SpanRule)> = leg
                     .vias
                     .iter()
@@ -1797,7 +1801,12 @@ impl<'a> Router<'a> {
                     });
                 if let Some(why) = why {
                     let (a, b) = leg.segs.first().map_or_else(
-                        || (through.first().copied().unwrap_or_default(), Point::default()),
+                        || {
+                            (
+                                through.first().copied().unwrap_or_default(),
+                                Point::default(),
+                            )
+                        },
                         |s| (s.1, s.2),
                     );
                     open.push(Open {
@@ -1849,7 +1858,6 @@ impl<'a> Router<'a> {
             ripups: self.ripups,
             stagnated,
             pitch: self.world.field.pitch,
-            connections: self.jobs.iter().map(|j| j.edges.len()).sum(),
             exhausted: self.work > self.budget,
         }
     }
@@ -2053,7 +2061,14 @@ impl<'a> Router<'a> {
                     why.join("; ")
                 )
             };
-            let mut out = fail(FailReason::NoPath, detail);
+            // Copper around the end itself, or somewhere on the way?
+            let shut_in = !copper && ends.iter().any(|e| self.shut_in(j, e, scratch));
+            let reason = if shut_in {
+                FailReason::PadNotEscapable
+            } else {
+                FailReason::NoPath
+            };
+            let mut out = fail(reason, detail);
             out.at = first.map(|x: (usize, Point)| x.1);
             out.layer = first.map(|x| env.layers[x.0]);
             return out;
@@ -2062,6 +2077,27 @@ impl<'a> Router<'a> {
             FailReason::NoPath,
             "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]".into(),
         )
+    }
+
+    /// Whether fixed obstacles leave a route only a pocket around the end `ports`.
+    fn shut_in(&self, j: usize, ports: &[PortRef], scratch: &mut Scratch) -> bool {
+        let job = &self.jobs[j];
+        let side = (POCKET_NM / self.world.field.pitch) as u64;
+        let query = Query {
+            id: job.id,
+            maps: &self.maps[job.profile],
+            spans: &self.profiles[job.profile].spans,
+            from: ports,
+            to: &[],
+            pours: &[],
+            mode: Mode {
+                pressure: 0,
+                hard: false,
+                history: false,
+            },
+            limit: side * side,
+        };
+        matches!(search(&self.world, &query, scratch).0, End::NoPath)
     }
 
     /// A path between two ends on `maps`, for an explanation.
@@ -2338,7 +2374,7 @@ fn inside_board(env: &Env, field: &Field) -> Vec<bool> {
                 })
                 .collect();
             xs.sort_by(f64::total_cmp);
-            for w in xs.chunks_exact(2) {
+            for w in xs.as_chunks::<2>().0 {
                 let cell = |x: f64| (x - field.origin.x as f64) / field.pitch as f64;
                 let c0 = cell(w[0]).ceil().max(0.0) as usize;
                 let c1 = (cell(w[1]).floor() + 1.0).max(0.0) as usize;
@@ -2375,13 +2411,19 @@ mod tests {
         let d = on_grid(r, 100_000);
         let h = (d * d - 50_000.0 * 50_000.0_f64).sqrt();
         assert!((h - r).abs() < 1.0, "{h}");
-        assert!(d - r < 5_000.0, "the margin is micrometres, not half a cell");
+        assert!(
+            d - r < 5_000.0,
+            "the margin is micrometres, not half a cell"
+        );
     }
 
     #[test]
     fn cells_of_a_diagonal_track_match_the_exact_distance() {
         let f = field();
-        let core = Core::Segment(Point::new(500_000, 600_000), Point::new(3_100_000, 2_900_000));
+        let core = Core::Segment(
+            Point::new(500_000, 600_000),
+            Point::new(3_100_000, 2_900_000),
+        );
         let mut got = BTreeSet::new();
         f.cells(&core, 340_000.0, |i| {
             got.insert(i);

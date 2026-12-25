@@ -236,9 +236,7 @@ fn nets_with_nothing_in_the_way_take_no_detour() {
 /// Crossing buses, west to east and south to north.
 fn crossing(name: &str, n: usize, planes: &[usize]) -> Project {
     let mut p = empty(name, 24.0, 24.0, layers(n, planes));
-    let nets: Vec<(String, String)> = (0..8)
-        .map(|i| (format!("H{i}"), format!("V{i}")))
-        .collect();
+    let nets: Vec<(String, String)> = (0..8).map(|i| (format!("H{i}"), format!("V{i}"))).collect();
     let at = |i: usize| 6.5 + 1.5 * i as f64;
     let side = |vertical: bool, far: f64| -> Vec<(f64, f64, &str)> {
         (0..8)
@@ -376,5 +374,8 @@ fn auto_route_commands_written_before_the_options_still_decode() {
     assert_eq!(options, &Default::default());
     // Unset options are not written, so an older reader sees the command it knows.
     let json = serde_json::to_value(&old).unwrap();
-    assert_eq!(json, serde_json::json!({"type": "AutoRoute", "nets": ["A"]}));
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "AutoRoute", "nets": ["A"]})
+    );
 }
