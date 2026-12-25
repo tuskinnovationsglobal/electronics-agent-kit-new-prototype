@@ -39,7 +39,7 @@ export function presetPose(p: View3dPreset, bounds: readonly [number, number, nu
   const e = d * 0.001;
   const pos: Record<View3dPreset, V3> = {
     top: [cx, d, cz + e],
-    bottom: [cx, -d, cz + e],
+    bottom: [cx, -d, cz - e], // turned over sideways, so the bottom legend reads upright
     front: [cx, e, cz + d],
     back: [cx, e, cz - d],
     left: [cx - d, e, cz],

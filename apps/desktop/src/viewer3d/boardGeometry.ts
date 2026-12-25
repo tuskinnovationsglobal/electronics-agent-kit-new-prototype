@@ -119,24 +119,21 @@ function join(gs: THREE.BufferGeometry[]): THREE.BufferGeometry {
 export const PAD_RISE = 0.02;
 export const SILK_RISE = 0.015;
 
-/** Exposed pads of one side as thin metal plates with their drills open; null when there are none. */
+/** Exposed pads of one side as metal faces with their drills open; null when there are none. They have no rims: 20 µm
+ * shows at no zoom, and a wall seen edge-on flickers through the board. */
 export function padGeometry(pads: readonly ScenePad[], holes: readonly SceneHole[], surface: number, up: boolean): THREE.BufferGeometry | null {
   if (pads.length === 0) return null;
   const drilled = new Map(holes.filter((h) => !h.via).map((h) => [`${h.x.toFixed(3)},${h.y.toFixed(3)}`, h]));
   const top = surface + (up ? PAD_RISE : -PAD_RISE);
   const none: Bounds = [0, 0, 1, 1];
   const parts: THREE.BufferGeometry[] = [];
-  const rims: { points: Loop; outward: boolean; y0: number; y1: number }[] = [];
   for (const p of pads) {
     const hole = drilled.get(`${p.x.toFixed(3)},${p.y.toFixed(3)}`);
     // An unplated hole has eaten its pad.
     if (hole && !hole.plated) continue;
-    const loop = padLoop(p);
-    parts.push(faceGeometry(loop, hole ? [holeLoop(hole)] : [], none, top, up));
-    rims.push({ points: loop, outward: true, y0: Math.min(surface, top), y1: Math.max(surface, top) });
+    parts.push(faceGeometry(padLoop(p), hole ? [holeLoop(hole)] : [], none, top, up));
   }
-  if (parts.length === 0) return null;
-  return join([...parts, wallGeometry(rims)]);
+  return parts.length === 0 ? null : join(parts);
 }
 
 /** Silkscreen strokes of one side as flat round-ended ink at their true width; null when there are none. */

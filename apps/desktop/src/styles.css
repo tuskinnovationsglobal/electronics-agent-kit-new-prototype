@@ -662,9 +662,10 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 /* The studio behind the board: the canvas itself is clear (viewer3d/stage.ts paints the same into images). */
 .v3d-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: radial-gradient(circle at 50% 42%, var(--stage-centre), var(--stage-edge) 75%); }
 .v3d-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--s-3); color: var(--fg-dim); pointer-events: none; }
-.v3d-side { width: 230px; flex: none; overflow: auto; padding: var(--s-2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-1); }
+.v3d-side { width: 260px; flex: none; overflow: auto; padding: var(--s-2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-1); }
 .v3d-side label { display: flex; align-items: center; gap: var(--s-1); color: var(--fg); }
-.v3d-models ul { max-height: 260px; overflow: auto; }
+.v3d-side input[type="range"] { flex: 1; min-width: 0; width: 100%; }
+.v3d-models ul { max-height: 260px; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-half); }
 .v3d-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .v3d-note { margin-top: var(--s-2); color: var(--fg-dim); font-size: var(--fs-sm); line-height: 1.45; display: flex; flex-direction: column; gap: var(--s-1); }
 /* Manual routing: active net pads and airwires, selected track. */

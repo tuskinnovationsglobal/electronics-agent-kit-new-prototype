@@ -59,6 +59,9 @@ describe("camera presets", () => {
     for (const p of PRESETS) expect(at(p.id).target).toEqual([20, 0, -10]);
     expect(at("top").position[1]).toBeGreaterThan(0);
     expect(at("bottom").position[1]).toBeLessThan(0);
+    // seen from below with the board's upper edge still up: the camera leans the other way than on top
+    expect(at("bottom").position[2] - at("bottom").target[2]).toBeLessThan(0);
+    expect(at("top").position[2] - at("top").target[2]).toBeGreaterThan(0);
     expect(at("front").position[2]).toBeGreaterThan(-10);
     expect(at("back").position[2]).toBeLessThan(-10);
     expect(at("left").position[0]).toBeLessThan(20);

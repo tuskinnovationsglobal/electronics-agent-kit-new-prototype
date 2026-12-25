@@ -33,7 +33,7 @@ export class Stage {
   readonly controls: OrbitControls<StageCamera>;
   /** Orthographic frustum half height before zoom. */
   orthoHalf = 50;
-  private readonly key = new THREE.DirectionalLight(0xffffff, 2);
+  private readonly key = new THREE.DirectionalLight(0xffffff, 1.7);
   private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
   private environment: THREE.WebGLRenderTarget | null = null;
   private composer: EffectComposer | null = null;
@@ -69,9 +69,9 @@ export class Stage {
     r.setPixelRatio(this.pixelRatio());
     r.domElement.style.display = "block";
     host.appendChild(r.domElement);
-    this.scene.environmentIntensity = 0.62;
+    this.scene.environmentIntensity = 0.8;
     this.light();
-    const under = new THREE.DirectionalLight(0xffffff, 0.45);
+    const under = new THREE.DirectionalLight(0xffffff, 1.3);
     under.position.set(-40, -120, 60);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);

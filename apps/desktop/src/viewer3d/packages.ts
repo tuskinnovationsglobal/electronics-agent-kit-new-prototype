@@ -349,7 +349,9 @@ function usbC(c: Ctx) {
   const ring = roundedRect(0, hh / 2, w, hh, 1.4);
   ring.holes.push(roundedRect(0, hh / 2, w - 0.6, hh - 0.6, 1.15));
   s.extrudeY(M("steel"), ring, y1 - depth, y1);
-  s.extrudeY(M("plastic"), roundedRect(0, hh / 2, w - 0.6, hh - 0.6, 1.15), y1 - 1.4, y1 - 0.05);
+  s.extrudeY(M("plastic"), roundedRect(0, hh / 2, w - 0.6, hh - 0.6, 1.15), y1 - 1.4, y1 - 0.3);
+  // The shell folds shut at the back, so only the mouth looks open.
+  s.extrudeY(M("steel"), roundedRect(0, hh / 2, w - 0.5, hh - 0.5, 1.15), y1 - 0.3, y1 - 0.05);
   s.prism(M("plastic"), 0, y1 - depth / 2 - 0.4, hh / 2 - 0.35, hh / 2 + 0.35, [6.7, depth - 2]);
   for (let i = 0; i < 12; i++) {
     const x = -2.75 + i * 0.5;

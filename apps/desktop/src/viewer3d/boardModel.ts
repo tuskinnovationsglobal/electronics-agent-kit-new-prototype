@@ -86,7 +86,7 @@ export class Skins {
   ) {
     const mask = maskLook(look.maskKey);
     const finish = `#${look.pad.toString(16).padStart(6, "0")}`;
-    const metal = { metalness: 1, roughness: look.finishKey.includes("HASL") ? 0.24 : 0.32 };
+    const metal = { metalness: 1, roughness: look.finishKey.includes("HASL") ? 0.3 : 0.42 };
     const plain = () =>
       new THREE.MeshPhysicalMaterial({
         color: options.mask ? mask.laminate : LAMINATE,

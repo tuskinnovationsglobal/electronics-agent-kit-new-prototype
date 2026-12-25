@@ -283,12 +283,11 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     t.render();
   };
 
-  /** Looks at the other side of the board from the same distance. */
+  /** Turns the board over: the view from the opposite point, at the same distance. */
   const flip = () => {
     const t = three.current?.stage;
     if (!t) return;
-    const { target } = t.controls;
-    t.camera.position.y = 2 * target.y - t.camera.position.y;
+    t.camera.position.negate().addScaledVector(t.controls.target, 2);
     t.controls.update();
     t.render();
   };
