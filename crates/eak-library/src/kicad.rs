@@ -330,8 +330,11 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
     if let Some(descr) = &fp.description {
         let _ = writeln!(t, "  (descr {})", quote(descr));
     }
-    let all_smd = d.pads.iter().all(|p| p.kind == PadKind::Smd);
-    let attr = if all_smd || d.is_surface_mount() { "smd" } else { "through_hole" };
+    let attr = if d.pads.is_empty() || d.is_surface_mount() {
+        "smd"
+    } else {
+        "through_hole"
+    };
     let _ = writeln!(t, "  (attr {attr})");
     let (cw, ch) = (d.courtyard_half_w, d.courtyard_half_h);
     let _ = write!(
