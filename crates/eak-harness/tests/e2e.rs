@@ -361,6 +361,16 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
     }
     assert_eq!(files.len(), 2, "{v}");
     assert!(!files[1]["losses"].as_array().unwrap().is_empty(), "{v}");
+    let r = exec(&dir, rev(&r), json!({"type": "AddSheet", "name": "Power"}));
+    let (_, v) = eak(&dir, &["export-kicad"]);
+    assert_eq!(rev(&v), rev(&r));
+    let kinds: Vec<&str> = v["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["board", "schematic", "sheet", "sheet"], "{v}");
 
     // The off-sheet part is an error: exit code 3, not neat, stored as evidence.
     let (code, v) = eak(&dir, &["readability"]);

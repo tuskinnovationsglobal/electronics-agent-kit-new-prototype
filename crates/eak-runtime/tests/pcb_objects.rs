@@ -299,6 +299,8 @@ fn add_via_refuses_a_span_the_board_does_not_allow() {
         C::SetLayerCount {
             count: 16,
             board_thickness: None,
+            force: false,
+            reset: false,
         },
     );
     let via = |from: Option<CopperLayer>, to: Option<CopperLayer>| C::AddVia {
@@ -361,6 +363,8 @@ fn move_via_drags_track_ends_on_the_layers_it_spans() {
         C::SetLayerCount {
             count: 4,
             board_thickness: None,
+            force: false,
+            reset: false,
         },
     );
     ok(

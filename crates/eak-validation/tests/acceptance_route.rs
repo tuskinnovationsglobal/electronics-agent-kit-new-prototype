@@ -13,7 +13,9 @@
 //! independently of the router). Complements `autoroute_multilayer.rs` (no pair, no declared
 //! currents there). Written without running (no local builds): CI decides.
 
-use eak_core::{CopperLayer, DiffPairRule, Id, LabelKind, NetClass, Point, Project, Rotation};
+use eak_core::{
+    CopperLayer, DiffPairRule, Id, LabelKind, NetClass, Point, Project, Rotation, Stackup, FR4_ER,
+};
 use eak_engineering::copper::{self, ItemKind};
 use eak_engineering::ipc;
 use eak_engineering::router::{self, RouterOptions};
@@ -167,9 +169,9 @@ fn build() -> Engine {
 
     run(
         &mut e,
-        C::SetLayerCount {
-            count: 4,
-            board_thickness: Some(1_600_000),
+        // Even spacing, not the 4-layer template: the wide pair below is sized for it.
+        C::SetStackup {
+            stackup: Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER),
         },
     );
     run(
@@ -211,6 +213,7 @@ fn build() -> Engine {
                 nets: vec![DP.into(), DN.into()],
                 target_z0_ohm: None,
             },
+            clear_target_z0: false,
         },
     );
     run(

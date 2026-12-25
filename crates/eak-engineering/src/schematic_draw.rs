@@ -699,7 +699,7 @@ pub fn draw_label(l: &NetLabel) -> Vec<Drawn> {
 
 /// Points that need a junction dot: three or more connections meet and at least one is a wire.
 /// A wire passing through counts as two.
-fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
+pub fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
     let mut nodes: BTreeMap<Point, (usize, usize)> = BTreeMap::new();
     for &(a, b) in wires {
         for e in [a, b] {

@@ -19,7 +19,7 @@
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
-//! * `impedance` – microstrip/stripline and edge-coupled differential Z0 from the stack-up (IPC-2141A).
+//! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).

@@ -984,6 +984,26 @@ pub fn connectivity(s: &Session) -> Result<ConnectivityReport, String> {
     })
 }
 
+/// Impedances of every signal layer of the current stack-up for one track width (and pair gap),
+/// with the width and gap that reach the given targets (ADR-0082). Read-only: the Layer Stack
+/// dialog and the net-class editor show it; nothing is applied from here.
+#[derive(Debug, Clone, Serialize)]
+pub struct StackupImpedance {
+    pub revision: u64,
+    pub layers: Vec<eak_engineering::impedance::LayerEstimate>,
+}
+
+pub fn stackup_impedance(
+    s: &Session,
+    query: &eak_engineering::impedance::ImpedanceQuery,
+) -> Result<StackupImpedance, String> {
+    let (_, p) = s.shared_project()?;
+    Ok(StackupImpedance {
+        revision: p.revision,
+        layers: eak_engineering::impedance::by_layer(&p.pcb.board.stackup, query),
+    })
+}
+
 /// The board as fabricated for the current revision (ADR-0052): the one geometry DRC checks
 /// (outline, cut-outs, copper, zone fills, holes, legend) plus the 3D bodies built from it. The
 /// 2D and 3D views draw this; read-only and derived per call, never stored.
@@ -1595,7 +1615,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 126] = [
+pub const IPC_COMMANDS: [&str; 127] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1606,6 +1626,7 @@ pub const IPC_COMMANDS: [&str; 126] = [
     "simulation_status",
     "run_simulation",
     "connectivity",
+    "stackup_impedance",
     "board_geometry",
     "route_step",
     "parts_search",
@@ -1905,6 +1926,17 @@ pub mod cmd {
     }
 
     #[tauri::command(rename_all = "snake_case")]
+    pub async fn stackup_impedance(
+        app: AppHandle,
+        query: eak_engineering::impedance::ImpedanceQuery,
+    ) -> Result<super::StackupImpedance, String> {
+        blocking(app, Priority::P2, move |s| {
+            super::stackup_impedance(s, &query)
+        })
+        .await
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
     pub async fn board_geometry(app: AppHandle) -> Result<BoardGeometryReport, String> {
         blocking(app, Priority::P2, super::board_geometry).await
     }
@@ -2181,6 +2213,7 @@ pub fn run() {
             cmd::library_footprint_candidates,
             cmd::library_model_read,
             cmd::connectivity,
+            cmd::stackup_impedance,
             cmd::board_geometry,
             cmd::simulation_status,
             cmd::run_simulation,

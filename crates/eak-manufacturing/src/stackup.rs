@@ -6,7 +6,7 @@
 //! the current published capabilities; the check says so in every result and never reports
 //! an unknown as a pass.
 
-use eak_core::{geom::to_mm, LayerKind, Project, Stackup, ViaKind};
+use eak_core::{geom::to_mm, DielectricType, LayerKind, Project, Stackup, ViaKind};
 use serde::{Deserialize, Serialize};
 
 /// JSON stackup file written next to the Gerbers.
@@ -17,6 +17,10 @@ pub fn stackup_json(p: &Project) -> String {
         .iter()
         .enumerate()
         .map(|(i, l)| {
+            let made = l.dielectric_type.map(|d| match d {
+                DielectricType::Core => "core",
+                DielectricType::Prepreg => "prepreg",
+            });
             serde_json::json!({
                 "order": i + 1,
                 "layer": l.layer.name(),
@@ -24,6 +28,7 @@ pub fn stackup_json(p: &Project) -> String {
                 "copper_oz": l.copper_oz,
                 "dielectric_after_um": l.dielectric_after_um,
                 "dielectric_er": l.er,
+                "dielectric_type": made,
             })
         })
         .collect();
@@ -50,7 +55,7 @@ pub fn stackup_json(p: &Project) -> String {
         "dielectric": st.dielectric,
         "layers": layers,
         "via_spans_in_use": vias,
-        "note": "Informational. Impedance is not modelled; the fabricator's stackup is authoritative.",
+        "note": "Informational: nominal thicknesses and er, not a verified stack. The fabricator's stackup is authoritative.",
     });
     serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n"
 }

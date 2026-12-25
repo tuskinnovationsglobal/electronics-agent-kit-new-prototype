@@ -655,6 +655,16 @@ pub enum LayerKind {
     Plane,
 }
 
+/// How a dielectric layer is made (ADR-0082). A core arrives cured with copper on both faces; a
+/// prepreg is laid up between cores and foils and flows when pressed, so its finished thickness
+/// depends on the copper around it. Cores and prepregs alternate through a real build-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DielectricType {
+    Core,
+    Prepreg,
+}
+
 /// One copper layer of the build-up and the dielectric beneath it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StackupLayer {
@@ -669,10 +679,92 @@ pub struct StackupLayer {
     pub dielectric_after_um: u32,
     /// Relative permittivity of that dielectric.
     pub er: f64,
+    /// Core or prepreg (ADR-0082). `None` = not recorded (older files); omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dielectric_type: Option<DielectricType>,
 }
 
 /// Most copper layers the editor and the Gerber writer support.
 pub const MAX_COPPER_LAYERS: usize = 16;
+
+/// Smallest share of its template thickness a dielectric may be squeezed to when user-edited gaps
+/// are kept through a layer-count change; below it the edited gaps do not fit.
+const MIN_GAP_SQUEEZE: f64 = 0.6;
+
+/// Share of the board thickness the build-up may be off by before the unedited gaps are scaled to
+/// make up for kept ones: half the fabrication tolerance.
+const KEPT_GAP_DRIFT: f64 = STACKUP_THICKNESS_TOLERANCE / 2.0;
+
+/// Plane positions (0 = top copper) of the `n`-layer template (ADR-0082). Every template is
+/// symmetric about the centre and every inner signal layer lies between two planes, one of them
+/// adjacent; the outer signal layers are microstrip over the plane next to them. A 2-layer board
+/// has no plane layer.
+fn template_planes(n: usize) -> &'static [usize] {
+    match n {
+        4 => &[1, 2],
+        6 => &[1, 4],
+        8 => &[1, 3, 4, 6],
+        10 => &[1, 4, 5, 8],
+        12 => &[1, 4, 7, 10],
+        14 => &[1, 4, 6, 7, 9, 12],
+        16 => &[1, 4, 6, 9, 11, 14],
+        _ => &[],
+    }
+}
+
+/// Dielectric gaps (µm) of the `n`-layer template when `budget_um` of dielectric is left by the
+/// copper. The outer prepregs and the gaps beside a plane take nominal thicknesses (stated for a
+/// 1.6 mm board, scaled with the budget, to 5 µm); the rest goes to the gaps between two signal
+/// layers, where more distance means less crosstalk, or to the centre core if there are none.
+fn template_gaps(n: usize, budget_um: f64) -> Vec<u32> {
+    let n = n.max(2);
+    let (outer, near) = match n {
+        4 => (210.0, 0.0),
+        6 => (200.0, 360.0),
+        8 => (120.0, 200.0),
+        10 => (120.0, 150.0),
+        12 => (110.0, 110.0),
+        14 => (90.0, 90.0),
+        16 => (75.0, 75.0),
+        _ => (0.0, 0.0),
+    };
+    // What the default copper (1 oz outer, 0.5 oz inner) leaves of 1.6 mm.
+    let nominal_um = 1_600.0 - n as f64 / 2.0 * COPPER_UM_PER_OZ - COPPER_UM_PER_OZ;
+    let scaled = |um: f64| (um * budget_um / nominal_um / 5.0).round() * 5.0;
+    let planes = template_planes(n);
+    let mut fill: Vec<usize> = (0..n - 1)
+        .filter(|i| !planes.contains(i) && !planes.contains(&(i + 1)))
+        .collect();
+    if fill.is_empty() {
+        fill.push((n - 2) / 2);
+    }
+    let mut gaps: Vec<f64> = (0..n - 1)
+        .map(|i| match i {
+            i if fill.contains(&i) => 0.0,
+            i if i == 0 || i == n - 2 => scaled(outer),
+            // Cores thinner than the prepregs: centred, these layers would need a 50 ohm track
+            // wider than the centred stripline model covers.
+            1 | 5 if n == 8 => scaled(150.0),
+            _ => scaled(near),
+        })
+        .collect();
+    let each = (budget_um - gaps.iter().sum::<f64>()) / fill.len() as f64;
+    for i in fill {
+        gaps[i] = each;
+    }
+    gaps.iter().map(|g| g.round().max(0.0) as u32).collect()
+}
+
+/// Core or prepreg below layer `i` of an `n`-layer foil build: the outer copper is foil on
+/// prepreg and cores alternate with prepregs inside; a 2-layer board is one core.
+fn template_dielectric(n: usize, i: usize) -> Option<DielectricType> {
+    match i {
+        i if i + 1 >= n => None,
+        _ if n == 2 => Some(DielectricType::Core),
+        i if i.is_multiple_of(2) => Some(DielectricType::Prepreg),
+        _ => Some(DielectricType::Core),
+    }
+}
 
 /// Board build-up, ordered top to bottom: one entry per copper layer. The layer count and
 /// every copper weight come from `layers`; there is no separate summary field.
@@ -692,11 +784,135 @@ impl Stackup {
         Stackup::multilayer(2, board_thickness, copper_oz, copper_oz, dielectric, er)
     }
 
-    /// An `n`-layer board (`n` even, 2..=[`MAX_COPPER_LAYERS`]). Copper is `outer_oz` on the two
-    /// outer layers and `inner_oz` inside; the dielectric between adjacent copper layers is the
-    /// same everywhere (whatever the copper leaves of `board_thickness`, split evenly). The
-    /// first and last inner layers are planes (ground and power), any others are signal; edit
-    /// the result for another arrangement. Callers pass it to `SetStackup`, which validates it.
+    /// The build-up an engineer would order for `n` copper layers (ADR-0082): 1 oz finished outer
+    /// and 0.5 oz inner copper, symmetric, a reference plane next to every signal layer (from 4
+    /// layers up), cores and prepregs alternating. The thicknesses are nominal, not a
+    /// fabricator's verified stack: the fabricator's own build-up is authoritative.
+    pub fn template(n: usize, board_thickness: Nm, dielectric: &str, er: f64) -> Stackup {
+        let mut s = Stackup::multilayer(n, board_thickness, 1.0, 0.5, dielectric, er);
+        let n = s.layers.len();
+        let gaps = template_gaps(n, s.dielectric_budget_um());
+        let planes = template_planes(n);
+        for (i, l) in s.layers.iter_mut().enumerate() {
+            l.kind = if planes.contains(&i) {
+                LayerKind::Plane
+            } else {
+                LayerKind::Signal
+            };
+            l.dielectric_after_um = gaps.get(i).copied().unwrap_or(0);
+            l.dielectric_type = template_dielectric(n, i);
+        }
+        s
+    }
+
+    /// Finished thickness less the copper: what the dielectrics must add up to, in µm.
+    fn dielectric_budget_um(&self) -> f64 {
+        let copper: f64 = self.layers.iter().map(|l| l.copper_oz).sum();
+        self.board_thickness as f64 / 1000.0 - copper * COPPER_UM_PER_OZ
+    }
+
+    /// This stackup changed to `n` layers and `board_thickness` without losing edits, with notes
+    /// on what could not be kept (ADR-0082). New inner layers go in above the bottom layer and
+    /// removed ones are taken from there, so a layer that stays keeps its name.
+    ///
+    /// A layer that stays keeps its copper weight and permittivity. It keeps its kind when that
+    /// was changed from the template's or the layer is `in_use` (carries copper), and its
+    /// dielectric thickness when that was edited; everything else follows the `n`-layer template.
+    /// The dielectric above the bottom layer stays above the bottom layer.
+    pub fn with_layer_count(
+        &self,
+        n: usize,
+        board_thickness: Nm,
+        in_use: &[CopperLayer],
+    ) -> (Stackup, Vec<String>) {
+        let er = self.layers.first().map_or(FR4_ER, |l| l.er);
+        let mut s = Stackup::template(n, board_thickness, &self.dielectric, er);
+        let was = Stackup::template(self.layers.len(), self.board_thickness, "", er);
+        for l in &mut s.layers {
+            let Some(i) = self.index_of(l.layer) else {
+                continue;
+            };
+            let old = &self.layers[i];
+            l.copper_oz = old.copper_oz;
+            if old.kind != was.layers[i].kind || in_use.contains(&l.layer) {
+                l.kind = old.kind;
+            }
+        }
+        let (n, m) = (s.layers.len(), self.layers.len());
+        let budget = s.dielectric_budget_um();
+        let base = template_gaps(n, budget);
+        let mut kept: Vec<Option<u32>> = vec![None; n - 1];
+        // The only dielectric of a 2-layer board follows from its thickness: never an edit.
+        if n > 2 && m > 2 {
+            let old_budget = self.dielectric_budget_um();
+            let old_base = template_gaps(m, old_budget);
+            let even = old_budget / (m - 1) as f64;
+            for (i, slot) in kept.iter_mut().enumerate() {
+                let j = match i {
+                    i if i == n - 2 => m - 2,
+                    i if i < m - 2 => i,
+                    _ => continue,
+                };
+                let old = &self.layers[j];
+                s.layers[i].er = old.er;
+                if old.dielectric_type.is_some() && old.dielectric_type != template_dielectric(m, j)
+                {
+                    s.layers[i].dielectric_type = old.dielectric_type;
+                }
+                // Unedited: the template's gap, or the even split older versions gave.
+                let differs = |from: f64| {
+                    (f64::from(old.dielectric_after_um) - from).abs() > (from * 0.03).max(5.0)
+                };
+                if differs(f64::from(old_base[j])) && differs(even) {
+                    *slot = Some(old.dielectric_after_um);
+                }
+            }
+        }
+        let mut notes = Vec::new();
+        let mut gaps = base.clone();
+        if kept.iter().any(Option::is_some) {
+            let fixed: f64 = kept.iter().flatten().map(|g| f64::from(*g)).sum();
+            let free: f64 = base
+                .iter()
+                .zip(&kept)
+                .filter(|(_, k)| k.is_none())
+                .map(|(g, _)| f64::from(*g))
+                .sum();
+            let declared_um = board_thickness as f64 / 1000.0;
+            let drift = (budget - fixed - free).abs();
+            let scale = if drift <= declared_um * KEPT_GAP_DRIFT {
+                1.0
+            } else {
+                (budget - fixed) / free.max(1.0)
+            };
+            let fits = if free > 0.0 {
+                scale >= MIN_GAP_SQUEEZE
+            } else {
+                drift <= declared_um * STACKUP_THICKNESS_TOLERANCE
+            };
+            if fits {
+                for (g, k) in gaps.iter_mut().zip(&kept) {
+                    *g = k.unwrap_or_else(|| (f64::from(*g) * scale).round() as u32);
+                }
+            } else {
+                notes.push(format!(
+                    "the edited dielectric thicknesses do not fit {n} layers in {:.2} mm, so the template's are used",
+                    declared_um / 1000.0
+                ));
+            }
+        }
+        for (l, g) in s.layers.iter_mut().zip(&gaps) {
+            l.dielectric_after_um = *g;
+        }
+        (s, notes)
+    }
+
+    /// An `n`-layer board (`n` even, 2..=[`MAX_COPPER_LAYERS`]) with even spacing. Copper is
+    /// `outer_oz` on the two outer layers and `inner_oz` inside; the dielectric between adjacent
+    /// copper layers is the same everywhere (whatever the copper leaves of `board_thickness`,
+    /// split evenly). The first and last inner layers are planes (ground and power), any others
+    /// are signal. This is a plain construction, not a build-up to order: see
+    /// [`Stackup::template`]. Callers pass it to `SetStackup`, which validates it.
     pub fn multilayer(
         n: usize,
         board_thickness: Nm,
@@ -740,6 +956,7 @@ impl Stackup {
                     copper_oz: oz,
                     dielectric_after_um: if i == n - 1 { 0 } else { gap_um },
                     er,
+                    dielectric_type: None,
                 }
             })
             .collect();
@@ -1632,6 +1849,104 @@ mod multilayer_tests {
                 .len(),
             3
         );
+    }
+
+    /// Every template is what ADR-0082 promises: valid, symmetric, on thickness, cores and
+    /// prepregs alternating, and an adjacent reference plane for every signal layer.
+    #[test]
+    fn templates_give_every_signal_layer_an_adjacent_plane() {
+        let mut cases: Vec<(usize, Nm)> = (1..=8).map(|half| (2 * half, 1_600_000)).collect();
+        for n in [12, 14, 16] {
+            cases.extend([(n, 2_000_000), (n, 2_400_000)]);
+        }
+        for (n, thickness) in cases {
+            let s = Stackup::template(n, thickness, "FR-4", FR4_ER);
+            let l = &s.layers;
+            assert_eq!(l.len(), n);
+            assert!(s.validate().is_empty(), "{n}: {:?}", s.validate());
+            let total: f64 = l
+                .iter()
+                .map(|l| l.copper_oz * COPPER_UM_PER_OZ + f64::from(l.dielectric_after_um))
+                .sum();
+            let want = thickness as f64 / 1000.0;
+            assert!((total - want).abs() <= 3.0, "{n}: {total} µm of {want}");
+            for i in 0..n {
+                assert_eq!(l[i].kind, l[n - 1 - i].kind, "{n}: kind of {i}");
+                assert_eq!(l[i].copper_oz, l[n - 1 - i].copper_oz, "{n}: copper {i}");
+            }
+            for i in 0..n - 1 {
+                let mirror = &l[n - 2 - i];
+                assert_eq!(
+                    l[i].dielectric_after_um, mirror.dielectric_after_um,
+                    "{n}: gap {i}"
+                );
+                assert_eq!(l[i].dielectric_type, mirror.dielectric_type, "{n}: {i}");
+                assert!(l[i].dielectric_after_um >= 70, "{n}: gap {i} is too thin");
+                if i > 0 {
+                    assert_ne!(l[i].dielectric_type, l[i - 1].dielectric_type, "{n}: {i}");
+                }
+            }
+            assert_eq!(l[n - 1].dielectric_type, None);
+            if n == 2 {
+                continue; // no plane layer exists on a 2-layer board
+            }
+            assert_eq!(l[0].dielectric_type, Some(DielectricType::Prepreg));
+            let plane = |i: usize| l[i].kind == LayerKind::Plane;
+            for i in (0..n).filter(|&i| !plane(i)) {
+                let beside = (i > 0 && plane(i - 1)) || (i + 1 < n && plane(i + 1));
+                assert!(beside, "{n}: signal layer {i} has no adjacent plane");
+            }
+        }
+    }
+
+    #[test]
+    fn a_layer_count_change_keeps_edits_and_layer_names() {
+        let mut four = Stackup::template(4, 1_600_000, "FR-4", FR4_ER);
+        four.layers[0].copper_oz = 2.0;
+        four.layers[0].dielectric_after_um = 150;
+        four.layers[2].er = 3.9;
+        let (eight, notes) = four.with_layer_count(8, 1_600_000, &[CopperLayer::Inner(2)]);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(eight.validate().is_empty(), "{:?}", eight.validate());
+        assert_eq!(eight.layers[0].copper_oz, 2.0);
+        assert_eq!(eight.layers[0].dielectric_after_um, 150);
+        // The dielectric above the bottom layer stays there.
+        assert_eq!(eight.layers[6].er, 3.9);
+        // In2 carries copper, so it stays the plane it was; In5 follows the template.
+        let kind = |i| eight.kind_of(CopperLayer::Inner(i));
+        assert_eq!(kind(2), Some(LayerKind::Plane));
+        assert_eq!(kind(5), Some(LayerKind::Signal));
+
+        // An unedited stackup becomes exactly the next template, there and back; so does the even
+        // split older versions made, apart from the kinds that differ.
+        let t = |n| Stackup::template(n, 1_600_000, "FR-4", FR4_ER);
+        assert_eq!(t(4).with_layer_count(16, 1_600_000, &[]).0, t(16));
+        assert_eq!(t(16).with_layer_count(8, 1_600_000, &[]).0, t(8));
+        assert_eq!(t(8).with_layer_count(2, 1_600_000, &[]).0, t(2));
+        let even = Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER);
+        assert_eq!(even.with_layer_count(6, 1_600_000, &[]).0, t(6));
+
+        // Edited gaps that cannot fit are reported, not squeezed into a wrong build-up.
+        let mut thick = t(4);
+        thick.layers[0].dielectric_after_um = 700;
+        thick.layers[1].dielectric_after_um = 250;
+        thick.layers[2].dielectric_after_um = 540;
+        let (s, notes) = thick.with_layer_count(16, 1_600_000, &[]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(s, t(16));
+    }
+
+    #[test]
+    fn the_dielectric_type_is_optional_in_the_file() {
+        let old = r#"{"layer":"top","copper_oz":1.0,"dielectric_after_um":100,"er":4.5}"#;
+        let l: StackupLayer = serde_json::from_str(old).unwrap();
+        assert_eq!(l.dielectric_type, None);
+        let back = serde_json::to_string(&l).unwrap();
+        assert!(!back.contains("dielectric_type"), "{back}");
+        let s = Stackup::template(4, 1_600_000, "FR-4", FR4_ER);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""dielectric_type":"prepreg""#), "{json}");
+        assert_eq!(serde_json::from_str::<Stackup>(&json).unwrap(), s);
     }
 
     #[test]

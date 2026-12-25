@@ -7,9 +7,8 @@ use eak_core::{
     CopperLayer, Cutout, FootprintInstance, LabelKind, NetLabel, NetScope, PadKind, PadShape,
     Project, Side, Slot, SlotAxis, SymbolInstance, Track, Via, Wire, Zone,
 };
-use eak_library::kicad_project::{
-    export_kicad_pcb, export_kicad_sch, import_kicad_pcb, import_kicad_sch,
-};
+use eak_library::kicad_project::{export_kicad_pcb, import_kicad_pcb, import_kicad_sch};
+use eak_library::kicad_schematic::export_kicad_sch;
 use std::collections::BTreeMap;
 
 const PART: &str = "CONN_1x02_P2.54";
@@ -262,6 +261,7 @@ fn zone_priority_follows_the_fill_rule() {
 #[test]
 fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
     let mut p = Project::new("sheet");
+    p.schematic.sheets.clear();
     let wire = Wire {
         id: "w1".into(),
         sheet_id: "s".into(),
@@ -295,10 +295,12 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
         };
         p.schematic.symbols.insert(id.into(), symbol);
     }
-    let text = export_kicad_sch(&p).text;
+    let files = export_kicad_sch(&p, "sheet");
+    assert_eq!(files.len(), 1);
+    let text = &files[0].text;
     for expected in [
-        "(wire (pts (xy 10 -20) (xy 10 -35)))",
-        "(global_label \"VCC\" (at 10 -35 0))",
+        "(wire (pts (xy 10 -20) (xy 10 -35)) ",
+        "(global_label \"VCC\" (at 10 -35 0) ",
         "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 90)\n",
         "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 270) (mirror y)\n",
         "(property \"Reference\" \"J1\" (at 10 -20 0))",
@@ -306,7 +308,7 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
     ] {
         assert!(text.contains(expected), "{expected} not in\n{text}");
     }
-    let back = import_kicad_sch(&text).unwrap();
+    let back = import_kicad_sch(text).unwrap();
     assert_eq!(back.symbols[0].position, Point::mm(10.0, 20.0));
     assert_eq!(back.wires[0].b, Point::mm(10.0, 35.0));
     assert_eq!(back.labels[0].position, Point::mm(10.0, 35.0));
