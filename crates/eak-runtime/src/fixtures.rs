@@ -6,9 +6,7 @@
 
 use crate::command::Command as C;
 use crate::engine::{Actor, CommandRequest, CommandResponse, Engine};
-use eak_core::{
-    CopperLayer, Enclosure, Id, LabelKind, Point, Rating, Rotation, ViaSpanRule,
-};
+use eak_core::{CopperLayer, Enclosure, Id, LabelKind, Point, Rating, Rotation, ViaSpanRule};
 
 pub struct Builder<'a> {
     pub engine: &'a mut Engine,
