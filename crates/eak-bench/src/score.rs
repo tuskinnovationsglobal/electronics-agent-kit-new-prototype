@@ -5,7 +5,7 @@ use crate::script::{build, execute};
 use eak_core::geom::point_segment_distance;
 use eak_core::{CopperLayer, DiffPairRule, Id, Point, Project, Rect, Track, ViaKind};
 use eak_engineering::copper::{self, ItemKind};
-use eak_engineering::router::RouterOptions;
+use eak_engineering::router::RouteReport;
 use eak_runtime::{Command, Engine};
 use eak_validation::{drc, CheckState, Report, Severity};
 use serde::{Deserialize, Serialize};
@@ -84,8 +84,7 @@ pub struct GroupScore {
     pub max_spread_mm: f64,
 }
 
-/// The router's search grid, from its default options and the board size (the engine does not
-/// report it).
+/// The router's search grid: the pitch and layers it reports, over the board's bounding box.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GridSize {
     pub pitch_mm: f64,
@@ -95,11 +94,12 @@ pub struct GridSize {
     pub cells: u64,
 }
 
-/// What `AutoRoute` said about itself, read back from its response text.
+/// What `AutoRoute` said about itself.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RouterClaim {
     pub routed: Option<usize>,
     pub failed: Option<usize>,
+    pub passes: Option<usize>,
     pub rip_ups: Option<usize>,
     /// Refusal text when the command changed nothing.
     pub refused: Option<String>,
@@ -269,7 +269,6 @@ fn case(
     r.unrouted = open.len();
     r.reference_mm = round3(reference.values().sum());
     r.half_perimeter_mm = round3(half_perimeter(p, &reference));
-    r.grid = grid_size(p);
     r.drc_errors_before_routing = errors_by_rule(&drc::run(p));
     r.drc_errors_before_routing.remove("DRC-004");
     before_routing(&r);
@@ -277,14 +276,23 @@ fn case(
     let t = Instant::now();
     let response = execute(&mut engine, with_defaults("AutoRoute"));
     r.route_s = round3(t.elapsed().as_secs_f64());
-    r.router = claim(&response.warnings);
-    r.router.refused = response.error.map(|e| e.to_string());
-    if board.set == Set::Tuning {
-        let open = |w: &String| w.starts_with("unrouted ");
-        r.failures = response.warnings.into_iter().filter(open).collect();
-    } else if r.router.refused.is_some() {
-        r.router.refused = Some("refused (reason withheld: held-out board)".into());
+    if let Some(route) = &response.route {
+        r.router = RouterClaim {
+            routed: Some(route.routed_connections),
+            failed: Some(route.failed_connections),
+            passes: Some(route.passes),
+            rip_ups: Some(route.ripups),
+            refused: None,
+        };
+        r.grid = grid_size(engine.project(), route);
+        if board.set == Set::Tuning {
+            r.failures = failures(route);
+        }
     }
+    r.router.refused = response.error.map(|e| match board.set {
+        Set::Tuning => e.to_string(),
+        Set::HeldOut => "refused (reason withheld: held-out board)".into(),
+    });
     r.status = Status::Ok;
     r.detail.clear();
     measure(&engine, board.groups, &reference, &mut r);
@@ -458,14 +466,14 @@ fn half_perimeter(p: &Project, open: &BTreeMap<String, f64>) -> f64 {
         .sum()
 }
 
-fn grid_size(p: &Project) -> GridSize {
-    let pitch = RouterOptions::default().pitch;
+fn grid_size(p: &Project, route: &RouteReport) -> GridSize {
+    let pitch = route.grid_pitch.max(1);
     let Some(bb) = Rect::from_points(&p.pcb.board.outline_path()) else {
         return GridSize::default();
     };
     let columns = (bb.width() / pitch) as u64 + 1;
     let rows = (bb.height() / pitch) as u64 + 1;
-    let layers = p.pcb.board.stackup.copper_layers() as u64;
+    let layers = route.routing_layers.len() as u64;
     GridSize {
         pitch_mm: pitch as f64 / 1e6,
         columns,
@@ -512,17 +520,22 @@ fn coupled_fraction(p: &Project, rule: &DiffPairRule) -> f64 {
     coupled as f64 / total as f64
 }
 
-/// Read the counts out of `AutoRoute`'s response text (the command returns no structured result).
-fn claim(warnings: &[String]) -> RouterClaim {
-    let number = |s: &str| s.trim().parse::<usize>().ok();
-    let mut out = RouterClaim::default();
-    for w in warnings.iter().filter_map(|w| w.strip_prefix("router: ")) {
-        if let Some((routed, rest)) = w.split_once(" connection(s) routed, ") {
-            out.routed = number(routed);
-            out.failed = rest.strip_suffix(" failed").and_then(number);
-        }
-        if let Some((_, rest)) = w.split_once(" pass(es), ") {
-            out.rip_ups = rest.split(' ').next().and_then(number);
+/// One line per connection the router left open.
+fn failures(route: &RouteReport) -> Vec<String> {
+    let mut out = vec![];
+    for net in &route.outcomes {
+        for f in &net.failures {
+            let mm = |v: i64| v as f64 / 1e6;
+            out.push(format!(
+                "{} ({:.2},{:.2}) to ({:.2},{:.2}) mm: {:?}: {}",
+                net.net,
+                mm(f.from.x),
+                mm(f.from.y),
+                mm(f.to.x),
+                mm(f.to.y),
+                f.reason,
+                f.detail
+            ));
         }
     }
     out
@@ -560,18 +573,6 @@ fn fingerprint(p: &Project) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_router_claim_is_read_from_its_own_words() {
-        let w = [
-            "router: 81 connection(s) routed, 20 failed".to_string(),
-            "router: 3 pass(es), 7 rip-up(s) of lower-priority routes".to_string(),
-            "unrouted GND (1.00,2.00)".to_string(),
-        ];
-        let c = claim(&w);
-        assert_eq!((c.routed, c.failed), (Some(81), Some(20)));
-        assert_eq!(c.rip_ups, Some(7));
-    }
 
     #[test]
     fn the_measured_commands_need_no_option() {
