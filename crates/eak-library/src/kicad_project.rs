@@ -4,10 +4,10 @@
 //! schematic symbols, wires, and labels using `eak_core::sexpr::parse`. Everything not
 //! represented is reported explicitly in `losses` (no silent data loss).
 
-use crate::kicad::{mm_text, quote, Export, GENERATOR};
+use crate::kicad::{drill_text, mm_text, pad_shape_text, quote, Export, GENERATOR};
 use eak_core::geom::{Nm, Point, Rotation};
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
-use eak_core::{CopperLayer, LabelKind, NetScope, Project, Side};
+use eak_core::{CopperLayer, LabelKind, NetScope, PadKind, Project, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -244,14 +244,24 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                     .get(&pad.number)
                     .and_then(|n| net_ids.get(n).map(|id| format!(" (net {id} {})", quote(n))))
                     .unwrap_or_default();
+                let (kind, layers) = match (pad.kind, pad.plated) {
+                    (PadKind::Smd, _) => ("smd", format!("\"{layer}\"")),
+                    (PadKind::Tht, true) => ("thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
+                    (PadKind::Tht, false) => ("np_thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
+                };
+                let shape = match (pad.kind, pad.shape) {
+                    (PadKind::Smd, _) => "rect",
+                    (_, shape) => pad_shape_text(shape),
+                };
                 writeln!(
                     out,
-                    "    (pad {} smd rect (at {} {}) (size {} {}) (layers \"{layer}\"){net_clause})",
+                    "    (pad {} {kind} {shape} (at {} {}) (size {} {}){} (layers {layers}){net_clause})",
                     quote(&pad.number),
                     mm_text(pad.position.x),
                     mm_text(pad.position.y),
                     mm_text(pad.size_x),
-                    mm_text(pad.size_y)
+                    mm_text(pad.size_y),
+                    drill_text(pad)
                 )
                 .unwrap();
             }

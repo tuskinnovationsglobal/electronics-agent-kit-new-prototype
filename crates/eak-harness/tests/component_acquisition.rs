@@ -67,6 +67,8 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         },
         PadDef {
             number: "2".into(),
@@ -78,6 +80,8 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         },
         PadDef {
             number: "3".into(),
@@ -89,6 +93,8 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         },
         PadDef {
             number: "4".into(),
@@ -100,6 +106,8 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         },
     ];
 

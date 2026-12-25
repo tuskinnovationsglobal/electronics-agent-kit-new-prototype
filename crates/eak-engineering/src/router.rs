@@ -41,7 +41,7 @@
 
 use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
-use crate::copper::{distance, CopperItem, Core, ItemKind, Shape};
+use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
 use crate::routing_intel::{
     self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
@@ -732,7 +732,11 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
         grid_pitch: opts.pitch,
         ..Default::default()
     };
-    let geo = BoardGeometry::build(p);
+    let mut geo = BoardGeometry::build(p);
+    let airwires = geo.connectivity().ratsnest;
+    // From here on the copper is what routes keep clear of: bare holes block every layer
+    // (ADR-0079). They join nothing, so connectivity is taken first.
+    geo.copper.extend(hole_obstacles(p));
     let outline = &geo.outline;
     let Some(bb) = Rect::from_points(outline).filter(|_| outline.len() >= 3) else {
         result.failed_connections.push((
@@ -942,7 +946,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     let boxes: Vec<Rect> = copper.iter().map(|it| it.shape.bbox()).collect();
 
     // Unrouted connections per net, most constrained first, pair partners back to back.
-    let mut todo: Vec<(String, Point, Point)> = geo.connectivity().ratsnest;
+    let mut todo: Vec<(String, Point, Point)> = airwires;
     if let Some(only) = &opts.nets {
         todo.retain(|(n, _, _)| only.contains(n));
     }
@@ -2084,24 +2088,28 @@ fn violation_hiding(
     }
     // Hole-to-hole spacing of the new vias against every drill: existing, placed, and each other.
     let r_new = via_drill as f64 / 2.0;
-    let mut drills: Vec<(Point, f64, String)> = env
+    let round = |at: Point, radius: f64| Shape {
+        core: Core::Segment(at, at),
+        radius,
+    };
+    let mut drills: Vec<(Shape, String)> = env
         .geo
         .holes
         .iter()
-        .map(|h| (h.center, h.drill as f64 / 2.0, h.label.clone()))
+        .map(|h| (h.shape(), h.label.clone()))
         .collect();
     for pl in placed {
         let blind = pl.blind.iter().map(|(v, s)| (*v, s.drill));
         for (v, d) in pl.vias.iter().map(|v| (*v, pl.via_drill)).chain(blind) {
-            drills.push((v, d as f64 / 2.0, format!("a new {} via", pl.net)));
+            drills.push((round(v, d as f64 / 2.0), format!("a new {} via", pl.net)));
         }
     }
     for (k, v) in vias.iter().enumerate() {
         let mine = vias[..k]
             .iter()
-            .map(|o| (*o, r_new, "another via of this route".to_string()));
-        for (at, r, label) in drills.iter().cloned().chain(mine) {
-            let gap = v.dist(at) - r - r_new;
+            .map(|o| (round(*o, r_new), "another via of this route".to_string()));
+        for (hole, label) in drills.iter().cloned().chain(mine) {
+            let gap = distance(&round(*v, r_new), &hole);
             if gap < env.hole_min - 1.0 {
                 return Some(format!(
                     "via drill would be {} from {label}, below the {} hole-to-hole spacing [DRC-019]",

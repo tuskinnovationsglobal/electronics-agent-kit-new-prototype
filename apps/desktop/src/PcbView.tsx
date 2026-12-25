@@ -109,11 +109,15 @@ function Pad({ pad, active }: { pad: PadGeom; active?: boolean }) {
   const w = mm(pad.size_x);
   const h = mm(pad.size_y);
   const r = pad.shape === "circle" ? Math.min(w, h) / 2 : pad.shape === "oval" ? Math.min(w, h) / 2 : 0;
+  const bare = pad.plated === false;
+  const dr = mm(pad.drill ?? 0) / 2;
+  const [[ax, ay], [bx, by]] = pad.slot ? [toView(pad.slot[0]), toView(pad.slot[1])] : [[x, y], [x, y]];
   return (
-    <g className={`pad ${pad.kind}${active ? " net-active" : ""}`} data-pad={pad.number}>
+    <g className={`pad ${pad.kind}${bare ? " npth" : ""}${active ? " net-active" : ""}`} data-pad={pad.number}>
       <title>{`pad ${pad.number}${pad.net ? ` · ${pad.net}` : ""}`}</title>
       <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={r} ry={r} />
-      {pad.drill !== null && <circle className="drill" cx={x} cy={y} r={mm(pad.drill) / 2} />}
+      {pad.drill !== null && !pad.slot && <circle className="drill" cx={x} cy={y} r={dr} />}
+      {pad.drill !== null && pad.slot && <rect className="drill" x={Math.min(ax, bx) - dr} y={Math.min(ay, by) - dr} width={Math.abs(bx - ax) + 2 * dr} height={Math.abs(by - ay) + 2 * dr} rx={dr} ry={dr} />}
     </g>
   );
 }

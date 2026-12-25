@@ -5,7 +5,7 @@
 //! Findings that are suspicious but legitimate (an unmapped thermal or mechanical pad, several
 //! pins sharing one pad such as a ground pad) are warnings, never silently accepted as correct.
 
-use crate::library::{ComponentDef, FootprintDef, PinType, SymbolDef};
+use crate::library::{ComponentDef, FootprintDef, PadKind, PinType, SymbolDef};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,6 +106,8 @@ pub fn check_map(
     }
     for pad in &footprint.pads {
         match used.get(pad.number.as_str()) {
+            // A non-plated hole has no copper to map.
+            None if !pad.has_copper() => {}
             None => r.unmapped_pads.push(pad.number.clone()),
             Some(v) if v.len() > 1 => r.shared_pads.push((pad.number.clone(), v.clone())),
             _ => {}
@@ -119,18 +121,33 @@ pub fn check_component(def: &ComponentDef) -> MapReport {
     check_map(&def.symbol, &def.footprint, &def.pin_map)
 }
 
-/// Propose a mapping by identical pin and pad numbers. Only exact matches are proposed; the
+/// Propose a mapping by identical pin and pad numbers. A pin also gets the pads `N_2`, `N_3`, ...
+/// that the KiCad import makes of further through-hole pads numbered `N` (the shell tabs of a
+/// connector), unless a pin has that number itself. Nothing else is proposed; the
 /// result is a suggestion for the user to confirm, never applied automatically.
 pub fn suggest_by_number(
     symbol: &SymbolDef,
     footprint: &FootprintDef,
 ) -> BTreeMap<String, Vec<String>> {
-    let pads: BTreeSet<&str> = footprint.pads.iter().map(|p| p.number.as_str()).collect();
+    let pins: BTreeSet<&str> = symbol.pins.iter().map(|p| p.number.as_str()).collect();
+    let copper = || footprint.pads.iter().filter(|p| p.has_copper());
+    let repeat_of = |pad: &str, pin: &str| {
+        let rest = pad.strip_prefix(pin).and_then(|r| r.strip_prefix('_'));
+        rest.is_some_and(|r| r.parse::<u32>().is_ok()) && !pins.contains(pad)
+    };
     symbol
         .pins
         .iter()
-        .filter(|p| pads.contains(p.number.as_str()))
-        .map(|p| (p.number.clone(), vec![p.number.clone()]))
+        .filter(|p| copper().any(|d| d.number == p.number))
+        .map(|p| {
+            let mut to = vec![p.number.clone()];
+            to.extend(
+                copper()
+                    .filter(|d| d.kind == PadKind::Tht && repeat_of(&d.number, &p.number))
+                    .map(|d| d.number.clone()),
+            );
+            (p.number.clone(), to)
+        })
         .collect()
 }
 
@@ -138,7 +155,7 @@ pub fn suggest_by_number(
 mod tests {
     use super::*;
     use crate::geom::Point;
-    use crate::library::{PadDef, PadKind, PadShape, SymbolPin};
+    use crate::library::{PadDef, PadShape, SymbolPin};
 
     fn pin(n: &str, t: PinType) -> SymbolPin {
         SymbolPin {
@@ -164,6 +181,8 @@ mod tests {
             drill: None,
             mask_expansion: None,
             paste_expansion: None,
+            slot: None,
+            plated: true,
         }
     }
 
@@ -201,6 +220,29 @@ mod tests {
         let r = check_map(&s, &f, &m);
         assert!(!r.blocking(), "{:?}", r.messages());
         assert!(r.messages().is_empty());
+    }
+
+    #[test]
+    fn repeated_shell_tabs_follow_their_pin_and_bare_holes_need_none() {
+        let tht = |n: &str, plated: bool| PadDef {
+            kind: PadKind::Tht,
+            drill: Some(600_000),
+            plated,
+            ..pad(n)
+        };
+        let s = sym(vec![
+            pin("1", PinType::Passive),
+            pin("S1", PinType::Passive),
+        ]);
+        let f = fp(vec![
+            pad("1"),
+            tht("S1", true),
+            tht("S1_2", true),
+            tht("MPH1", false),
+        ]);
+        let m = suggest_by_number(&s, &f);
+        assert_eq!(m, map(&[("1", &["1"]), ("S1", &["S1", "S1_2"])]));
+        assert!(check_map(&s, &f, &m).messages().is_empty());
     }
 
     #[test]

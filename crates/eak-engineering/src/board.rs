@@ -12,7 +12,7 @@ use crate::silk::{self, Stroke};
 use eak_core::{Id, Nm, PadKind, Point, Project, Side};
 use serde::Serialize;
 
-/// One drilled hole: a via barrel or a plated through-hole pad.
+/// One hole: a via barrel or a through-hole pad's round or slotted, plated or bare hole.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Hole {
     /// Owning object: the via id or the footprint id.
@@ -22,16 +22,28 @@ pub struct Hole {
     /// Human-readable name for messages (`via v1`, `J1.2`).
     pub label: String,
     pub center: Point,
+    /// Diameter of a round hole, width of a slot.
     pub drill: Nm,
     pub net: String,
+    /// Centres of the two rounded ends of a slot; both are `center` for a round hole.
+    pub ends: (Point, Point),
+    /// False for a bare hole (NPTH), which has no copper of its own.
+    pub plated: bool,
 }
 
 impl Hole {
     pub fn shape(&self) -> Shape {
         Shape {
-            core: Core::Segment(self.center, self.center),
+            core: Core::Segment(self.ends.0, self.ends.1),
             radius: self.drill as f64 / 2.0,
         }
+    }
+    pub fn is_slot(&self) -> bool {
+        self.ends.0 != self.ends.1
+    }
+    /// Overall length of a slot, end to end (the diameter of a round hole).
+    pub fn length(&self) -> Nm {
+        self.ends.0.dist(self.ends.1).round() as Nm + self.drill
     }
     /// True when `it` is this hole's own copper (its via barrel or its pad).
     pub fn is_owner(&self, it: &CopperItem) -> bool {
@@ -57,6 +69,8 @@ pub fn holes(p: &Project) -> Vec<Hole> {
             center: v.position,
             drill: v.drill,
             net: v.net.clone(),
+            ends: (v.position, v.position),
+            plated: true,
         })
         .collect();
     for fp in p.pcb.footprints.values() {
@@ -64,7 +78,9 @@ pub fn holes(p: &Project) -> Vec<Hole> {
             continue;
         };
         for pad in def.footprint.pads.iter().filter(|p| p.kind == PadKind::Tht) {
-            let Some(drill) = pad.drill else { continue };
+            let (Some(drill), Some(ends)) = (pad.drill, p.pad_hole(fp, pad)) else {
+                continue;
+            };
             out.push(Hole {
                 object_id: fp.id.clone(),
                 pad: pad.number.clone(),
@@ -72,6 +88,8 @@ pub fn holes(p: &Project) -> Vec<Hole> {
                 center: p.pad_position(fp, pad),
                 drill,
                 net: fp.pad_nets.get(&pad.number).cloned().unwrap_or_default(),
+                ends,
+                plated: pad.plated,
             });
         }
     }

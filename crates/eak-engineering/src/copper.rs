@@ -180,6 +180,33 @@ pub fn pad_shape(center: Point, rot: Rotation, shape: PadShape, sx: Nm, sy: Nm) 
     }
 }
 
+/// The bare (non-plated) holes as netless obstacles, one per hole and copper layer. They are not
+/// copper: only code that places copper or vias uses them (ADR-0079).
+pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
+    let layers = p.pcb.board.stackup.layer_ids();
+    let mut out = Vec::new();
+    for h in crate::board::holes(p).iter().filter(|h| !h.plated) {
+        for &layer in &layers {
+            out.push(CopperItem {
+                kind: ItemKind::Pad,
+                object_id: h.object_id.clone(),
+                sub: h.pad.clone(),
+                layer,
+                net: String::new(),
+                shape: h.shape(),
+            });
+        }
+    }
+    out
+}
+
+/// Everything new copper must stay clear of: [`items`] and [`hole_obstacles`].
+pub fn obstacles(p: &Project) -> Vec<CopperItem> {
+    let mut out = items(p);
+    out.extend(hole_obstacles(p));
+    out
+}
+
 /// Every copper item of the design except zones (zones are handled via their fill).
 pub fn items(p: &Project) -> Vec<CopperItem> {
     let mut out = Vec::new();
@@ -187,7 +214,7 @@ pub fn items(p: &Project) -> Vec<CopperItem> {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
-        for pad in &def.footprint.pads {
+        for pad in def.footprint.pads.iter().filter(|x| x.has_copper()) {
             let c = p.pad_position(fp, pad);
             let shape = pad_shape(c, fp.rotation, pad.shape, pad.size_x, pad.size_y);
             let net = fp.pad_nets.get(&pad.number).cloned().unwrap_or_default();
@@ -636,6 +663,13 @@ pub fn fill_zone_raw_with_relief(
             core: it.shape.core.clone(),
             radius: it.shape.radius + z.clearance.max(0) as f64 + halo,
         };
+        grid.mark(&keepout, |i| allowed[i] = false);
+    }
+    // Bare holes carry no copper to keep away from, but the pour must not reach their edge.
+    let hole_gap = z.clearance.max(p.constraints.min_clearance).max(0) as f64;
+    for h in crate::board::holes(p).iter().filter(|h| !h.plated) {
+        let mut keepout = h.shape();
+        keepout.radius += hole_gap + halo;
         grid.mark(&keepout, |i| allowed[i] = false);
     }
     // Zones of other nets that outrank this one (ADR-0070): cut back from their whole outline, not
@@ -1089,6 +1123,48 @@ mod tests {
         let c = ((pt.x - f.origin.x) / f.pitch) as usize;
         let r = ((pt.y - f.origin.y) / f.pitch) as usize;
         f.cells[r * f.cols + c]
+    }
+
+    #[test]
+    fn fill_keeps_clear_of_a_bare_slot_even_on_a_netless_zone() {
+        let mut p = board(&[Point::mm(10.0, 10.0)], &full_zone());
+        let id = p.pcb.footprints["fp0"].component_id.clone();
+        let pad = &mut p.library.get_mut(&id).unwrap().footprint.pads[0];
+        pad.plated = false;
+        pad.drill = Some(1_000_000);
+        pad.slot = Some(eak_core::Slot {
+            length: 4_000_000,
+            axis: eak_core::SlotAxis::X,
+        });
+        (pad.size_x, pad.size_y) = (4_000_000, 1_000_000);
+        let fp = p.pcb.footprints.get_mut("fp0").unwrap();
+        fp.pad_nets.clear();
+        fp.rotation = Rotation::R90;
+        // The slot has no copper, yet it is an obstacle on both layers.
+        assert!(items(&p).is_empty());
+        assert_eq!(obstacles(&p).len(), 2);
+        for net in ["GND", ""] {
+            p.pcb.zones.get_mut("z").unwrap().net = net.into();
+            // Raw fill: nothing touches the pour, so the finished fill would drop it as dead.
+            let f = fill_zone_raw(&p, "z", &items(&p)).unwrap();
+            // Turned with the footprint, the slot runs from y = 8 to y = 12 mm.
+            assert_eq!(cell_at(&f, Point::mm(10.05, 11.95)), 0);
+            assert_eq!(cell_at(&f, Point::mm(10.05, 12.25)), 0);
+            assert_ne!(cell_at(&f, Point::mm(11.55, 10.05)), 0);
+            let slot = crate::board::holes(&p)[0].shape();
+            for r in crate::fill_view::rects_of(&f) {
+                let copper = Shape {
+                    core: Core::Polygon(vec![
+                        Point::new(r[0], r[1]),
+                        Point::new(r[2], r[1]),
+                        Point::new(r[2], r[3]),
+                        Point::new(r[0], r[3]),
+                    ]),
+                    radius: 0.0,
+                };
+                assert!(distance(&slot, &copper) >= 300_000.0);
+            }
+        }
     }
 
     #[test]

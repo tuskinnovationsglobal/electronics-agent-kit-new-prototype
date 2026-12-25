@@ -67,6 +67,7 @@ pub fn ipc_d_356(p: &Project, status: &str) -> String {
         format!("C  Project: {} (revision {})", field(&p.name), p.revision),
         format!("C  Status: {}", field(status).replace('_', " ")),
         "C  Pads from EAK-IR footprints; vias as 317 records.".to_string(),
+        "C  D....U is a non-plated hole. The hole size of a slot is its width.".to_string(),
         "C  Solder mask coverage is not recorded in EAK-IR: S0 on every record.".to_string(),
         format!("P  JOB   {}", field(&p.name)),
         "P  CODE  00".to_string(),
@@ -91,7 +92,10 @@ pub fn ipc_d_356(p: &Project, status: &str) -> String {
                 PadKind::Tht => (
                     317,
                     pad.drill
-                        .map(|d| format!("D{:04}P", um(d).clamp(0, 9_999)))
+                        .map(|d| {
+                            let plating = if pad.plated { 'P' } else { 'U' };
+                            format!("D{:04}{plating}", um(d).clamp(0, 9_999))
+                        })
                         .unwrap_or_else(|| " ".repeat(6)),
                     0,
                 ),

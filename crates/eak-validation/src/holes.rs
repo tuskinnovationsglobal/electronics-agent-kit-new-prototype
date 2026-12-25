@@ -1,12 +1,14 @@
 //! Drilled holes and the spacing rules around them, shared by DRC (project constraints) and
-//! DFM (fabrication profile): copper-to-hole (DRC-018), hole-to-hole (DRC-019 / DFM-005)
-//! and silkscreen-to-board-edge (DRC-020).
+//! DFM (fabrication profile): copper-to-hole (DRC-018, DRC-034 for slots and non-plated holes),
+//! hole-to-hole (DRC-019 / DFM-005), non-plated hole to board edge (DRC-005), slot dimensions
+//! (DRC-035) and silkscreen-to-board-edge (DRC-020).
 
 use crate::report::{finding, Finding, Severity::*};
 use eak_core::geom::{point_in_polygon, to_mm};
-use eak_core::{CopperLayer, Nm, ObjectClass, PadKind, Point, Project, Side};
+use eak_core::{CopperLayer, Nm, ObjectClass, PadKind, Point, Project, Rect, Side};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind, Shape};
+use eak_engineering::fill_view::rects_of;
 use std::collections::BTreeSet;
 
 /// Clearance-matrix class of a copper item (Phase 1 C5): pads are SMD or TH by their footprint
@@ -36,12 +38,37 @@ pub fn object_class(p: &Project, it: &copper::CopperItem) -> ObjectClass {
 // The hole list is part of the one board geometry (ADR-0052); re-exported for DFM and tests.
 pub use eak_engineering::board::{holes, Hole};
 
+/// DRC-035 narrowest plated slot (EAK default, common fabricator practice, unverified).
+pub const MIN_PLATED_SLOT: Nm = 500_000;
+/// DRC-035 narrowest non-plated slot (EAK default, common fabricator practice, unverified).
+pub const MIN_BARE_SLOT: Nm = 1_000_000;
+
+/// The rule that owns copper clearance to `h`: DRC-034 for slots and non-plated holes, DRC-018
+/// for round plated holes.
+fn copper_rule(h: &Hole) -> &'static str {
+    if h.is_slot() || !h.plated {
+        "DRC-034"
+    } else {
+        "DRC-018"
+    }
+}
+
+fn hole_name(h: &Hole) -> &'static str {
+    match (h.plated, h.is_slot()) {
+        (true, false) => "hole",
+        (true, true) => "slot",
+        (false, false) => "non-plated hole",
+        (false, true) => "non-plated slot",
+    }
+}
+
 fn mm(v: f64) -> String {
     format!("{:.3} mm", v / 1e6)
 }
 
-/// DRC-018: copper of another net (or unconnected copper) closer than `min` to the edge of a
-/// drilled hole, on the layers the hole's own copper spans. The clearance-matrix cell between
+/// DRC-018 / DRC-034: copper of another net (or unconnected copper) closer than `min` to the edge
+/// of a hole, on the layers the hole's own copper spans; for a non-plated hole any copper, on every
+/// layer. The clearance-matrix cell between
 /// holes and the copper item's class raises `min` for that item (Phase 1 C5, ADR-0046).
 pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
     let items = &g.copper;
@@ -61,7 +88,7 @@ pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
         let reach = hs.bbox().inflate(reach_min);
         let mut seen = BTreeSet::new();
         for it in items {
-            if h.is_owner(it) || !layers.contains(&it.layer) {
+            if h.is_owner(it) || (h.plated && !layers.contains(&it.layer)) {
                 continue;
             }
             if !h.net.is_empty() && it.net == h.net {
@@ -77,13 +104,14 @@ pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
             if d < min as f64 - 1.0 && seen.insert(it.label()) {
                 f.push(
                     finding(
-                        "DRC-018",
+                        copper_rule(h),
                         Error,
                         format!(
-                            "{} ({}) is {} from the hole of {} on {} (minimum {})",
+                            "{} ({}) is {} from the {} of {} on {} (minimum {})",
                             it.label(),
                             it.net,
                             mm(d.max(0.0)),
+                            hole_name(h),
                             h.label,
                             it.layer.name(),
                             mm(min as f64)
@@ -101,6 +129,192 @@ pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
                     )),
                 );
             }
+        }
+    }
+    f
+}
+
+/// DRC-034 for zone fills: filled copper closer than `min` to a slot or non-plated hole, measured
+/// to the filled cells the Gerber emits. The fill keeps this distance itself, so a finding means
+/// that it failed to.
+pub fn fill_to_hole(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
+    let mut f = Vec::new();
+    let special = |h: &&Hole| h.is_slot() || !h.plated;
+    if !g.holes.iter().any(|h| special(&h)) {
+        return f;
+    }
+    for fill in &g.fills {
+        let rects = rects_of(fill);
+        for h in g.holes.iter().filter(special) {
+            if h.plated && !h.net.is_empty() && h.net == fill.net {
+                continue;
+            }
+            let hs = h.shape();
+            let reach = hs.bbox().inflate(min);
+            let d = rects
+                .iter()
+                .map(|r| Rect {
+                    min: Point::new(r[0], r[1]),
+                    max: Point::new(r[2], r[3]),
+                })
+                .filter(|r| reach.intersects(r))
+                .map(|r| {
+                    let cell = Shape {
+                        core: Core::Polygon(vec![
+                            r.min,
+                            Point::new(r.max.x, r.min.y),
+                            r.max,
+                            Point::new(r.min.x, r.max.y),
+                        ]),
+                        radius: 0.0,
+                    };
+                    distance(&hs, &cell)
+                })
+                .fold(f64::INFINITY, f64::min);
+            if d < min as f64 - 1.0 {
+                f.push(
+                    finding(
+                        "DRC-034",
+                        Error,
+                        format!(
+                            "copper of zone {} ({}) is {} from the {} of {} on {} (minimum {})",
+                            fill.zone_id,
+                            fill.net,
+                            mm(d.max(0.0)),
+                            hole_name(h),
+                            h.label,
+                            fill.layer.name(),
+                            mm(min as f64)
+                        ),
+                        vec![h.object_id.clone(), fill.zone_id.clone()],
+                        Some(h.center),
+                    )
+                    .key(&format!("{}|zone {}", h.pad, fill.zone_id))
+                    .mm_min(d.max(0.0) / 1e6, to_mm(min))
+                    .fix(format!(
+                        "Redraw zone {} at least {} away from {}.",
+                        fill.zone_id,
+                        mm(min as f64),
+                        h.label
+                    )),
+                );
+            }
+        }
+    }
+    f
+}
+
+/// DRC-005 for non-plated holes, which have no copper for the copper-to-edge check to find: the
+/// hole edge must stay `min` inside the outline and away from every cut-out.
+pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
+    let mut f = Vec::new();
+    if g.outline.len() < 3 {
+        return f;
+    }
+    for h in g.holes.iter().filter(|h| !h.plated) {
+        let hs = h.shape();
+        let to_ring = |ring: &Vec<Point>| {
+            (0..ring.len())
+                .map(|i| Shape {
+                    core: Core::Segment(ring[i], ring[(i + 1) % ring.len()]),
+                    radius: 0.0,
+                })
+                .map(|e| distance(&hs, &e))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let off_board = !point_in_polygon(h.center, &g.outline)
+            || g.cutouts.iter().any(|c| point_in_polygon(h.center, c));
+        let d = if off_board {
+            0.0
+        } else {
+            let cuts = g.cutouts.iter().map(to_ring);
+            cuts.fold(to_ring(&g.outline), f64::min)
+        };
+        if d < min as f64 - 1.0 {
+            f.push(
+                finding(
+                    "DRC-005",
+                    Error,
+                    format!(
+                        "the {} of {} is {} from the board edge or a cut-out (minimum {})",
+                        hole_name(h),
+                        h.label,
+                        mm(d.max(0.0)),
+                        mm(min as f64)
+                    ),
+                    vec![h.object_id.clone()],
+                    Some(h.center),
+                )
+                .key(&format!("hole:{}", h.pad))
+                .mm_min(d.max(0.0) / 1e6, to_mm(min))
+                .fix(format!(
+                    "Move {} so its hole is at least {} inside the board edge.",
+                    h.label,
+                    mm(min as f64)
+                )),
+            );
+        }
+    }
+    f
+}
+
+/// DRC-035: slots narrower than fabricators route (an error), or shorter than twice their width,
+/// where the tool wanders (a warning).
+pub fn slot_dimensions(hs: &[Hole]) -> Vec<Finding> {
+    let mut f = Vec::new();
+    for h in hs.iter().filter(|h| h.is_slot()) {
+        let min = if h.plated {
+            MIN_PLATED_SLOT
+        } else {
+            MIN_BARE_SLOT
+        };
+        if h.drill < min {
+            f.push(
+                finding(
+                    "DRC-035",
+                    Error,
+                    format!(
+                        "the {} of {} is {} wide (minimum {})",
+                        hole_name(h),
+                        h.label,
+                        mm(h.drill as f64),
+                        mm(min as f64)
+                    ),
+                    vec![h.object_id.clone()],
+                    Some(h.center),
+                )
+                .key(&format!("{}:width", h.label))
+                .mm_min(to_mm(h.drill), to_mm(min))
+                .fix(format!(
+                    "Slots come from the footprint: use one whose slot {} is at least {} wide, or confirm that the fabricator can route {}.",
+                    h.label,
+                    mm(min as f64),
+                    mm(h.drill as f64)
+                )),
+            );
+        }
+        if h.length() < 2 * h.drill {
+            f.push(
+                finding(
+                    "DRC-035",
+                    Warning,
+                    format!(
+                        "the {} of {} is {} long, less than twice its {} width",
+                        hole_name(h),
+                        h.label,
+                        mm(h.length() as f64),
+                        mm(h.drill as f64)
+                    ),
+                    vec![h.object_id.clone()],
+                    Some(h.center),
+                )
+                .key(&format!("{}:length", h.label))
+                .mm_min(to_mm(h.length()), to_mm(2 * h.drill))
+                .fix(format!(
+                    "Lengthen slot {} to at least twice its width, use a round hole, or confirm it with the fabricator.",
+                    h.label
+                )),
+            );
         }
     }
     f
