@@ -53,6 +53,8 @@ impl Board {
             rotation: Rotation::R0,
             refdes: Some(refdes.into()),
             value: Some(value.to_string()).filter(|v| !v.is_empty()),
+            mirror: false,
+            no_connects: vec![],
         });
         let id = id.expect("symbol id");
         for word in nets.split_whitespace() {
