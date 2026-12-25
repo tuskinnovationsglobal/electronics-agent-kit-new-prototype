@@ -1,6 +1,6 @@
 # EAK status
 
-The only status document. Checked against the code on `main` at `ae55d34a` on 2026-12-25 (after #231).
+The only status document. Checked against the code on `main` at `289118d0` on 2026-12-25 (after #241).
 Direction: [ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md).
 
 **EAK is a pre-release. No board made with it is on record as fabricated, no independent engineer has
@@ -11,8 +11,8 @@ reviewed its results, and no output of it may be called ready for manufacture.**
   Windows for every pull request, and also on macOS (arm64, x64) on `main`. Frontend tests run on Linux.
 - `ui-evidence` drives the debug app in a real window on Linux under Xvfb
   ([scenarios](docs/qa/UI_EVIDENCE.md)). It does not run on Windows or macOS. The last finished run
-  ([51848981482](https://github.com/tuskinnovationsglobal/electronics-agent-kit-new-prototype/actions/runs/51848981482),
-  the branch of #231) passed; the run on `main` had not finished when this was written.
+  ([51849359933](https://github.com/tuskinnovationsglobal/electronics-agent-kit-new-prototype/actions/runs/51849359933),
+  the branch of #236) passed; the run on `main` had not finished when this was written.
 - "Works" below means implemented and covered by automated tests. It does not mean proven on real
   hardware or accepted by a fabricator.
 
@@ -20,8 +20,9 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 
 | Area | State |
 |---|---|
-| Design model | One EAK-IR, **schema v12**, with migration from older files. 101 typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
-| Schematic editor | Multi-sheet: place, wire, labels, power ports, buses, off-page connectors, multi-select, drag, rotate, mirror, copy/paste, groups, find/replace, annotation |
+| Design model | One EAK-IR, **schema v12**, with migration from older files. 105 typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
+| Schematic editor | Multi-sheet: place, wire, labels, power ports, buses, off-page connectors, multi-select, rotate, mirror, copy/paste, groups, find/replace, annotation. Dragging keeps wires horizontal and vertical; pin labels sit on short stubs; field texts can be moved. Sheets have a size and title block, and placing a part off the page is refused |
+| Circuit blocks | `AddCircuitBlock` computes, places and wires one of eight common circuits as one undo step: USB-C sink, LDO, MCU minimum, I2C pull-ups, LED, crystal, reset button, divider. For agents and the CLI; the app has no button for it ([guide](docs/agents/CIRCUIT_BLOCKS.md)) |
 | Schematic layout | `LayoutSchematic` places and wires a sheet from its netlist. It and `TidySheet` work on a copy and are refused if the netlist would change |
 | PCB | 2–16 copper layers (even counts), arcs, cut-outs, keep-outs and regions, zones with thermal reliefs, stitching, declared blind/buried vias, slots and non-plated holes through to the drill files |
 | Layer stack | Nominal templates for 2–16 layers; changing the count keeps edits and refuses to drop copper unless forced. Impedance models include offset stripline and embedded microstrip |
@@ -35,7 +36,7 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 | Outputs | Gerber, Excellon, BOM, CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG. Bound to a revision and labelled DRAFT while any gate blocks |
 | Exchange | KiCad board and schematic export (`eak export-kicad`), which lists what it leaves out; Specctra `.dsn` export and `.ses` import |
 | Simulation | ngspice `.op` and `.tran`, if installed; generic models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
-| Agent tools | `eak` CLI and `eak-mcp`: 196 tools, 35 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
+| Agent tools | `eak` CLI and `eak-mcp`: 203 tools, 37 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
 | Agent workflow | Built-in [playbook](docs/agents/PLAYBOOK.md). Agents cannot update the PCB while ERC or readability has errors, nor export a non-draft package without clean ERC and DRC. Only a person can waive the PCB gate |
 | Desktop app | Simplified shell with 5 navigation entries; proposals to review; embedded terminal. The Agents panel picks a ready agent, and Claude Code and Codex answer in the chat; OpenCode, Gemini CLI and Kimi Code open in a terminal. It reads check results made by the CLI. 126 IPC commands |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
@@ -79,6 +80,10 @@ A lower score does not fail the benchmark job. Details: [ROUTING_BENCHMARK.md](d
 - **Autorouter:** a heuristic, so an open connection does not prove that no route exists. Tracks cannot
   narrow inside a fine-pitch field, and net groups are not length-matched.
 - **Schematic layout:** `LayoutSchematic` refuses sheets with buses and content that does not fit.
+- **Circuit blocks** are not verified designs: values rest on unverified library ratings, and an unknown
+  rating gives a warning, not a pass. Switching and adjustable regulators, USB Power Delivery and battery
+  circuits are not covered.
+- **Re-annotating** an existing design gives different numbers than before #236.
 - **Pads:** rectangle, circle and oval only. The part editor cannot create slots or non-plated holes.
 - **Old imports:** KiCad footprints imported by the desktop app before #246 are mirrored until they are
   imported again.
