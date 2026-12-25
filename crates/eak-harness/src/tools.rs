@@ -199,9 +199,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 &["dir", "name"],
             ),
         ),
-        spec("project_info", Read, "Project id, name, folder, current revision, undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
+        spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
         spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (ERC and readability before the PCB, ERC and DRC before a release export), what holds it, the tool to run next, and any waiver a person recorded.", empty()),
-        spec("list_symbols", Read, "Schematic symbols with refdes, value, component, position and every pin (number, name, electrical type, absolute position, net).", empty()),
+        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
             "validate_component_definition",
@@ -241,7 +241,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "run_gates",
         Validation,
         "Fail-closed engineering gates on the current revision: shorts, required pads connected, net connectivity, clearances, annular ring, outline, stackup, copper continuity, fabricator capability, electrical constraints, return path. Each gate is PASS, FAIL, UNKNOWN or NOT_RUN with evidence; only PASS passes and unknown is never a pass. Stored as evidence. Not a manufacturing-ready claim.",
-        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile; none leaves the capability gate UNKNOWN"}}), &["fab_profile"]),
+        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile. Omit it to use the one the project declares (SetManufacturing fabricator_profile); none, or a declared profile EAK has no data for, leaves the capability gate UNKNOWN"}}), &[]),
     ));
     v.extend(
         crate::eyes::tool_specs()
@@ -708,7 +708,7 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
-            json!({"hint": "destructive commands need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
+            json!({"hint": "destructive commands (deleting a symbol, sheet, footprint, zone, region, cut-out or requirement item, and ClearRouting) need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
         ),
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
@@ -1311,6 +1311,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),
             "blocked": engine.blocked_reason(),
+            "sheets": sheets(p),
             "counts": {
                 "sheets": p.schematic.sheets.len(),
                 "symbols": p.schematic.symbols.len(),
@@ -1452,6 +1453,14 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
     }
 }
 
+/// Sheet ids and names in sheet order: what a command's `sheet_id` takes.
+fn sheets(p: &Project) -> Value {
+    p.sheets_in_order()
+        .iter()
+        .map(|s| json!({"id": s.id, "name": s.name}))
+        .collect()
+}
+
 fn list_symbols(p: &Project) -> Value {
     let nl = netlist::build(p);
     let symbols: Vec<Value> = p
@@ -1485,7 +1494,7 @@ fn list_symbols(p: &Project) -> Value {
             })
         })
         .collect();
-    json!({"revision": p.revision, "symbols": symbols, "units": UNITS})
+    json!({"revision": p.revision, "sheets": sheets(p), "symbols": symbols, "units": UNITS})
 }
 
 fn list_footprints(p: &Project) -> Value {

@@ -26,7 +26,7 @@
 use crate::context::CallContext;
 use crate::tools::{command_error, run_checks, ErrorCode, Fail, CALL_LOG};
 use eak_core::Project;
-use eak_engineering::{calc, ipc, netlist};
+use eak_engineering::{calc, ipc, netlist, rating};
 use eak_intelligence::domain::{classify_text, Status};
 use eak_intelligence::mental;
 use eak_intelligence::tools::{command_tools, decode_command};
@@ -1013,20 +1013,28 @@ fn component_evidence(
         let i_applied = on_rails.iter().map(|r| r.i_max_a).fold(0.0, f64::max);
         let mut checks = vec![];
         for r in &def.ratings {
-            let (quantity, applied) = if mental::VOLTAGE_RATINGS.contains(&r.name.as_str()) {
+            // A supply limit is compared directly with the rail, never derated.
+            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str());
+            let (quantity, applied) = if hard {
+                ("supply voltage", v_applied)
+            } else if mental::VOLTAGE_RATINGS.contains(&r.name.as_str()) {
                 ("voltage", v_applied)
             } else if mental::CURRENT_RATINGS.contains(&r.name.as_str()) {
                 ("current", i_applied)
             } else {
                 continue;
             };
-            let Some(d) = mental::derating(&s.refdes, quantity) else {
+            let (max_fraction, basis) = if hard {
+                (1.0, "supply limit, compared directly")
+            } else if let Some(d) = mental::derating(&s.refdes, quantity) {
+                (d.max_fraction, d.source)
+            } else {
                 continue;
             };
             if applied <= 0.0 || r.value <= 0.0 {
                 continue;
             }
-            let limit = r.value * d.max_fraction;
+            let limit = r.value * max_fraction;
             let passed = applied <= limit;
             let label = if !passed {
                 Label::Unverified
@@ -1037,14 +1045,14 @@ fn component_evidence(
             };
             checks.push(json!({
                 "rating": r.name, "value": r.value, "unit": r.unit, "rating_source": r.source,
-                "rating_verified": r.verified, "applied": applied, "max_fraction": d.max_fraction,
-                "derated_limit": limit, "passed": passed, "label": label, "derating_source": d.source,
+                "rating_verified": r.verified, "applied": applied, "max_fraction": max_fraction,
+                "derated_limit": limit, "passed": passed, "label": label, "derating_source": basis,
             }));
             if !passed {
                 let mut f = finding(
                     format!("derating:{}:{}", s.refdes, r.name),
                     "error",
-                    format!("{} {} {} {} derated to {limit:.3} (x{}) < applied {applied} from the spec rails", s.refdes, r.name, r.value, r.unit, d.max_fraction),
+                    format!("{} {} {} {} derated to {limit:.3} (x{max_fraction}) < applied {applied} from the spec rails", s.refdes, r.name, r.value, r.unit),
                 );
                 f.source = "component-intelligence".into();
                 f.measured = Some(applied);

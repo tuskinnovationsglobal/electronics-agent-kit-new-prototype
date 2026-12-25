@@ -24,7 +24,7 @@ use crate::copper;
 use crate::ipc::{self, CalcError};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::units::{Dimension, PhysicalQuantity, Unit};
-use eak_core::{CopperLayer, Nm, Point, Project};
+use eak_core::{Constraints, CopperLayer, Nm, Point, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -324,6 +324,16 @@ pub struct PowerAnalysis {
 pub fn is_reference_net(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
     n.starts_with("GND") || n.ends_with("GND") || n == "VSS" || n == "0V"
+}
+
+/// The working voltage of `net`: the declared value, else 0 V for a reference net, which is what
+/// every other voltage is measured from. A declared value wins (an isolated or lifted ground);
+/// `None` for any other net without one.
+pub fn net_voltage(c: &Constraints, net: &str) -> Option<f64> {
+    c.net_voltages_v
+        .get(net)
+        .copied()
+        .or_else(|| is_reference_net(net).then_some(0.0))
 }
 
 /// Track-only drop per net with a declared current.

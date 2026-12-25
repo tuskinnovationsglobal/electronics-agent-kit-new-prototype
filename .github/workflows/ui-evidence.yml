@@ -36,7 +36,7 @@ jobs:
       github.event_name != 'pull_request' ||
       contains(github.head_ref, 'shell') || contains(github.head_ref, 'agents-onboarding') ||
       contains(github.head_ref, '3d-viewer') || contains(github.head_ref, 'schematic-editor') ||
-      contains(github.head_ref, 'stackup') || contains(github.head_ref, 'ui')
+      contains(github.head_ref, 'stackup')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
