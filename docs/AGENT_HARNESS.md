@@ -149,7 +149,8 @@ and text over wires passes ERC. After you finish or change a sheet:
    and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
    sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
    `neat`.
-3. Fix the findings with typed commands and repeat. Do not call a schematic done while `neat` is
+3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and
+   wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. Do not call a schematic done while `neat` is
    false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an
    almost empty sheet) yourself: they do not affect `neat`.
 

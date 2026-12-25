@@ -149,6 +149,14 @@ pub enum Command {
         #[serde(default)]
         sheet_id: Option<Id>,
     },
+    /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
+    /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
+    /// Refused, with nothing changed, when it does not fit the sheet, the sheet has buses or the
+    /// netlist would differ.
+    LayoutSchematic {
+        #[serde(default)]
+        sheet_id: Option<Id>,
+    },
     PlaceSymbol {
         sheet_id: Option<Id>,
         component_id: String,
@@ -760,6 +768,7 @@ impl Command {
             | AddSheet { .. }
             | ReorderSheets { .. }
             | TidySheet { .. }
+            | LayoutSchematic { .. }
             | PlaceSymbol { .. }
             | MoveSymbol { .. }
             | RotateSymbol { .. }
@@ -1840,6 +1849,12 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         TidySheet { sheet_id } => {
             let sheet = sheet_or_first(p, sheet_id)?;
             let done = crate::tidy::tidy_sheet(p, &sheet)?;
+            created.extend(done.created);
+            warnings.extend(done.warnings);
+        }
+        LayoutSchematic { sheet_id } => {
+            let sheet = sheet_or_first(p, sheet_id)?;
+            let done = crate::schematic_layout::layout_sheet(p, &sheet)?;
             created.extend(done.created);
             warnings.extend(done.warnings);
         }

@@ -239,6 +239,11 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
+        LayoutSchematic { .. } => (
+            D::Schematic,
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, labels and power ports on short stubs. Place parts roughly and connect them first, call this, then run schematic_readability. Positions chosen before are not kept. Refused when the parts do not fit the sheet or it has buses.",
+            obj(&[("sheet_id", nullable(sheet()))], &[]),
+        ),
         PlaceSymbol { .. } => (
             D::Schematic,
             "Place a component symbol on a sheet (imports a built-in component if needed).",
@@ -1024,6 +1029,7 @@ pub fn command_samples() -> Vec<Command> {
             sheet_ids: vec!["sht".into()],
         },
         TidySheet { sheet_id: None },
+        LayoutSchematic { sheet_id: None },
         PlaceSymbol {
             sheet_id: None,
             component_id: "c".into(),
