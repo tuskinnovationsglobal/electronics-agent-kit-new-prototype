@@ -8,7 +8,7 @@
 
 use crate::ipc::{self, ClearanceCondition};
 use crate::power::{is_reference_net, net_voltage};
-use eak_core::{Constraints, CopperLayer, InsulationStandard, Nm};
+use eak_core::{Constraints, CopperLayer, InsulationStandard, Nm, ObjectClass};
 
 /// DRC-019 minimum drill-edge to drill-edge spacing (EAK default, common fabricator practice,
 /// unverified), shared by the DRC and the autorouter.
@@ -102,6 +102,31 @@ pub fn required(c: &Constraints, a: &str, b: &str, layer: CopperLayer) -> f64 {
         .max(c.class_for(b).clearance)
         .max(c.net_pair_clearance(a, b).unwrap_or(0)) as f64;
     voltage_clearance(c, a, b, layer).map_or(k, |(v, _, _)| k.max(v))
+}
+
+/// The whole DRC-002 rule (nm) between two pieces of copper on `layer`, each given by its net and
+/// class: [`required`], raised by the clearance-matrix cell of the two classes (ADR-0046).
+pub fn between(
+    c: &Constraints,
+    (a, a_class): (&str, ObjectClass),
+    (b, b_class): (&str, ObjectClass),
+    layer: CopperLayer,
+) -> f64 {
+    let k = required(c, a, b, layer);
+    c.matrix_cell(a_class, b_class)
+        .map_or(k, |m| k.max(m as f64))
+}
+
+/// The distance (nm) DRC-018 and DRC-034 require between copper of `class` and a hole's edge.
+pub fn copper_to_hole(c: &Constraints, class: ObjectClass) -> f64 {
+    c.matrix_cell(ObjectClass::Hole, class)
+        .map_or(c.min_clearance, |m| m.max(c.min_clearance)) as f64
+}
+
+/// The drill-edge to drill-edge distance (nm) DRC-019 requires.
+pub fn hole_to_hole(c: &Constraints) -> f64 {
+    c.matrix_cell(ObjectClass::Hole, ObjectClass::Hole)
+        .map_or(HOLE_TO_HOLE_MIN, |m| m.max(HOLE_TO_HOLE_MIN)) as f64
 }
 
 #[cfg(test)]

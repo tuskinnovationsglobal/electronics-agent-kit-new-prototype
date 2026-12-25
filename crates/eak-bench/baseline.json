@@ -1,0 +1,1884 @@
+{
+  "version": 1,
+  "commit": "b6bc2c5360d3ece28cd43856c8e48ec7529300cf",
+  "cases": [
+    {
+      "board": "usbc_sensor_2l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 29,
+      "nets": 21,
+      "connections": 92,
+      "routed": 91,
+      "unrouted": 1,
+      "completion_pct": 98.913,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 539.576,
+      "reference_mm": 518.056,
+      "half_perimeter_mm": 476.025,
+      "length_ratio": 1.056,
+      "worst_detour": {
+        "net": "SWDIO",
+        "ratio": 1.17
+      },
+      "vias": 38,
+      "vias_by_kind": {
+        "through": 38
+      },
+      "layer_mm": {
+        "B.Cu": 145.54,
+        "F.Cu": 394.035
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.05,
+        "columns": 1001,
+        "rows": 701,
+        "layers": 2,
+        "cells": 1403402
+      },
+      "router": {
+        "routed": 91,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 93,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 8.14,
+      "fingerprint": "2ca4951517a82ce1",
+      "inconsistencies": [],
+      "failures": [
+        "NRST (18.50,27.00) to (22.50,21.25) mm: BlockedByRoutes: BLOCKED: routes of SWDIO, SWCLK, GND, OSC_OUT, OSC_IN, +3V3 close the path, first at (18.50, 26.70) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "usbc_sensor_2l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 29,
+      "nets": 21,
+      "connections": 92,
+      "routed": 89,
+      "unrouted": 3,
+      "completion_pct": 96.739,
+      "unplaced": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 3
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 322.545,
+      "reference_mm": 311.302,
+      "half_perimeter_mm": 255.435,
+      "length_ratio": 1.061,
+      "worst_detour": {
+        "net": "NRST",
+        "ratio": 2.014
+      },
+      "vias": 31,
+      "vias_by_kind": {
+        "through": 31
+      },
+      "layer_mm": {
+        "B.Cu": 110.292,
+        "F.Cu": 212.252
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.05,
+        "columns": 1001,
+        "rows": 701,
+        "layers": 2,
+        "cells": 1403402
+      },
+      "router": {
+        "routed": 89,
+        "failed": 3,
+        "passes": 12,
+        "rip_ups": 124,
+        "refused": null
+      },
+      "place_s": 0.07,
+      "route_s": 2.95,
+      "fingerprint": "66e6a331700d9419",
+      "inconsistencies": [],
+      "failures": [
+        "+3V3 (13.75,11.00) to (15.75,11.00) mm: BlockedByRoutes: BLOCKED: routes of OSC_OUT, NRST close the path, first at (13.75, 10.45) mm on F.Cu; neither could be moved without opening another connection",
+        "LED (16.25,11.00) to (19.40,11.00) mm: BlockedByRoutes: BLOCKED: routes of NRST close the path, first at (16.25, 10.45) mm on F.Cu; neither could be moved without opening another connection",
+        "OSC_IN (13.80,9.20) to (14.25,11.00) mm: BlockedByRoutes: BLOCKED: routes of OSC_OUT close the path, first at (14.25, 10.30) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "mixed_tht_2l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 1,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 36,
+      "nets": 26,
+      "connections": 79,
+      "routed": 79,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 905.078,
+      "reference_mm": 894.4,
+      "half_perimeter_mm": 845.805,
+      "length_ratio": 1.012,
+      "worst_detour": {
+        "net": "LED_A",
+        "ratio": 1.089
+      },
+      "vias": 42,
+      "vias_by_kind": {
+        "through": 42
+      },
+      "layer_mm": {
+        "B.Cu": 397.96,
+        "F.Cu": 507.119
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 941,
+        "rows": 601,
+        "layers": 2,
+        "cells": 1131082
+      },
+      "router": {
+        "routed": 79,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 54,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 2.708,
+      "fingerprint": "1fd7c5ada13385a5",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "mixed_tht_2l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 1,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 36,
+      "nets": 26,
+      "connections": 79,
+      "routed": 79,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 643.581,
+      "reference_mm": 631.887,
+      "half_perimeter_mm": 554.825,
+      "length_ratio": 1.019,
+      "worst_detour": {
+        "net": "SCK",
+        "ratio": 1.557
+      },
+      "vias": 24,
+      "vias_by_kind": {
+        "through": 24
+      },
+      "layer_mm": {
+        "B.Cu": 205.115,
+        "F.Cu": 438.466
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 941,
+        "rows": 601,
+        "layers": 2,
+        "cells": 1131082
+      },
+      "router": {
+        "routed": 79,
+        "failed": 0,
+        "passes": 8,
+        "rip_ups": 36,
+        "refused": null
+      },
+      "place_s": 0.162,
+      "route_s": 1.835,
+      "fingerprint": "a3adde3033c94dab",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "keepout_cutout_2l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 27,
+      "nets": 21,
+      "connections": 67,
+      "routed": 65,
+      "unrouted": 2,
+      "completion_pct": 97.015,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 713.129,
+      "reference_mm": 643.592,
+      "half_perimeter_mm": 607.705,
+      "length_ratio": 1.128,
+      "worst_detour": {
+        "net": "IO3",
+        "ratio": 1.385
+      },
+      "vias": 39,
+      "vias_by_kind": {
+        "through": 39
+      },
+      "layer_mm": {
+        "B.Cu": 274.327,
+        "F.Cu": 438.802
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 701,
+        "rows": 501,
+        "layers": 2,
+        "cells": 702402
+      },
+      "router": {
+        "routed": 65,
+        "failed": 2,
+        "passes": 6,
+        "rip_ups": 39,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 2.214,
+      "fingerprint": "f464b63afd23f3f5",
+      "inconsistencies": [],
+      "failures": [
+        "GND (32.25,27.50) to (34.00,25.00) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (32.10, 27.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (34.00, 25.50) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]",
+        "GND (34.00,25.00) to (35.75,22.50) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (35.60, 23.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (35.90, 22.60) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]"
+      ]
+    },
+    {
+      "board": "keepout_cutout_2l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 27,
+      "nets": 21,
+      "connections": 67,
+      "routed": 59,
+      "unrouted": 8,
+      "completion_pct": 88.06,
+      "unplaced": 0,
+      "drc_errors": 8,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 8
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 300.469,
+      "reference_mm": 336.455,
+      "half_perimeter_mm": 334.575,
+      "length_ratio": 1.059,
+      "worst_detour": {
+        "net": "SDA",
+        "ratio": 1.168
+      },
+      "vias": 24,
+      "vias_by_kind": {
+        "through": 24
+      },
+      "layer_mm": {
+        "B.Cu": 117.618,
+        "F.Cu": 182.851
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 701,
+        "rows": 501,
+        "layers": 2,
+        "cells": 702402
+      },
+      "router": {
+        "routed": 59,
+        "failed": 8,
+        "passes": 7,
+        "rip_ups": 58,
+        "refused": null
+      },
+      "place_s": 0.152,
+      "route_s": 1.053,
+      "fingerprint": "dd2a6ccf8463fb10",
+      "inconsistencies": [],
+      "failures": [
+        "IO0 (2.50,31.35) to (4.75,36.50) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (4.40, 33.60) mm on F.Cu: pad fp_0000000000000016.2 (LED_A): tracks keep 0.200 mm from it [DRC-002]",
+        "IO4 (2.50,21.19) to (8.50,37.75) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.50, 22.60) mm on B.Cu: pad fp_000000000000000b.5 (IO3): tracks keep 0.200 mm from it [DRC-002]",
+        "LED (3.50,38.25) to (4.80,35.10) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.00, 38.20) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
+        "NRST (7.25,36.50) to (9.90,37.70) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.40, 36.00) mm on F.Cu: pad fp_0000000000000004.8 (IO5): tracks keep 0.200 mm from it [DRC-002]",
+        "RX (7.73,46.50) to (8.50,38.75) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (9.10, 43.50) mm on F.Cu: pad fp_0000000000000008.2 (ANT): tracks keep 0.200 mm from it [DRC-002]",
+        "TX (5.19,46.50) to (8.50,38.25) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.80, 43.50) mm on F.Cu: pad fp_0000000000000008.1 (RF): tracks keep 0.200 mm from it [DRC-002]",
+        "XIN (6.25,36.50) to (7.00,33.20) mm: BlockedByRoutes: BLOCKED: routes of GND, IO1 close the path, first at (6.25, 35.95) mm on F.Cu; neither could be moved without opening another connection",
+        "XOUT (6.75,36.50) to (9.20,34.80) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (6.90, 35.90) mm on F.Cu: pad fp_0000000000000004.7 (NRST): tracks keep 0.200 mm from it [DRC-002]"
+      ]
+    },
+    {
+      "board": "bus_2l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 12,
+      "nets": 34,
+      "connections": 66,
+      "routed": 66,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2704.612,
+      "reference_mm": 2661.984,
+      "half_perimeter_mm": 2743.44,
+      "length_ratio": 1.016,
+      "worst_detour": {
+        "net": "+5V",
+        "ratio": 1.061
+      },
+      "vias": 35,
+      "vias_by_kind": {
+        "through": 35
+      },
+      "layer_mm": {
+        "B.Cu": 276.771,
+        "F.Cu": 2427.841
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 841,
+        "rows": 561,
+        "layers": 2,
+        "cells": 943602
+      },
+      "router": {
+        "routed": 66,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 49,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 4.19,
+      "fingerprint": "ee0627278d86be4a",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bus_2l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 12,
+      "nets": 34,
+      "connections": 66,
+      "routed": 66,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 1382.607,
+      "reference_mm": 1354.226,
+      "half_perimeter_mm": 1820.115,
+      "length_ratio": 1.021,
+      "worst_detour": {
+        "net": "BUS0",
+        "ratio": 1.193
+      },
+      "vias": 33,
+      "vias_by_kind": {
+        "through": 33
+      },
+      "layer_mm": {
+        "B.Cu": 703.141,
+        "F.Cu": 679.466
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 841,
+        "rows": 561,
+        "layers": 2,
+        "cells": 943602
+      },
+      "router": {
+        "routed": 66,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 59,
+        "refused": null
+      },
+      "place_s": 0.01,
+      "route_s": 1.79,
+      "fingerprint": "c6f7748e021fb92a",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "qfp_planes_4l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 23,
+      "nets": 43,
+      "connections": 88,
+      "routed": 87,
+      "unrouted": 1,
+      "completion_pct": 98.864,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 829.354,
+      "reference_mm": 1023.248,
+      "half_perimeter_mm": 1096.095,
+      "length_ratio": 1.109,
+      "worst_detour": {
+        "net": "PB3",
+        "ratio": 1.396
+      },
+      "vias": 84,
+      "vias_by_kind": {
+        "through": 84
+      },
+      "layer_mm": {
+        "B.Cu": 295.966,
+        "F.Cu": 533.388
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 661,
+        "rows": 461,
+        "layers": 2,
+        "cells": 609442
+      },
+      "router": {
+        "routed": 87,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 96,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 1.359,
+      "fingerprint": "0dc2cf081167436b",
+      "inconsistencies": [],
+      "failures": [
+        "CRS (32.85,22.25) to (47.50,25.25) mm: BlockedByRoutes: BLOCKED: routes of REFCLK, RXD1 close the path, first at (38.35, 22.25) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "qfp_planes_4l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 23,
+      "nets": 43,
+      "connections": 88,
+      "routed": 87,
+      "unrouted": 1,
+      "completion_pct": 98.864,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 432.79,
+      "reference_mm": 517.371,
+      "half_perimeter_mm": 521.21,
+      "length_ratio": 1.232,
+      "worst_detour": {
+        "net": "REFCLK",
+        "ratio": 3.522
+      },
+      "vias": 73,
+      "vias_by_kind": {
+        "through": 73
+      },
+      "layer_mm": {
+        "B.Cu": 248.386,
+        "F.Cu": 184.404
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 661,
+        "rows": 461,
+        "layers": 2,
+        "cells": 609442
+      },
+      "router": {
+        "routed": 87,
+        "failed": 1,
+        "passes": 13,
+        "rip_ups": 173,
+        "refused": null
+      },
+      "place_s": 0.088,
+      "route_s": 0.524,
+      "fingerprint": "905d8edc69341956",
+      "inconsistencies": [],
+      "failures": [
+        "RXD1 (46.00,21.25) to (49.15,21.25) mm: BlockedByRoutes: BLOCKED: routes of CRS, RXD0 close the path, first at (46.05, 21.25) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "usb_mem_pairs_4l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 16,
+      "nets": 36,
+      "connections": 80,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 1,
+      "drc_errors_by_rule": {
+        "DRC-024": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 602.073,
+      "reference_mm": 865.464,
+      "half_perimeter_mm": 872.27,
+      "length_ratio": 1.058,
+      "worst_detour": {
+        "net": "USB_P",
+        "ratio": 1.146
+      },
+      "vias": 48,
+      "vias_by_kind": {
+        "through": 48
+      },
+      "layer_mm": {
+        "B.Cu": 79.214,
+        "F.Cu": 522.86
+      },
+      "pairs": [
+        {
+          "positive": "LV0_P",
+          "negative": "LV0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.982,
+          "skew_mm": 0.033,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LV1_P",
+          "negative": "LV1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.982,
+          "skew_mm": 0.017,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LVC_P",
+          "negative": "LVC_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.981,
+          "skew_mm": 0.017,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "USB_P",
+          "negative": "USB_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.262,
+          "max_skew_mm": 0.15
+        }
+      ],
+      "groups": [
+        {
+          "name": "DATA",
+          "fully_routed": true,
+          "spread_mm": 1.325,
+          "max_spread_mm": 1.0
+        }
+      ],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 721,
+        "rows": 501,
+        "layers": 2,
+        "cells": 722442
+      },
+      "router": {
+        "routed": 80,
+        "failed": 0,
+        "passes": 4,
+        "rip_ups": 12,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 0.789,
+      "fingerprint": "e232672378dd7a33",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "usb_mem_pairs_4l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 16,
+      "nets": 36,
+      "connections": 80,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 222.925,
+      "reference_mm": 343.482,
+      "half_perimeter_mm": 328.63,
+      "length_ratio": 1.316,
+      "worst_detour": {
+        "net": "A1",
+        "ratio": 2.904
+      },
+      "vias": 73,
+      "vias_by_kind": {
+        "through": 73
+      },
+      "layer_mm": {
+        "B.Cu": 96.074,
+        "F.Cu": 126.851
+      },
+      "pairs": [
+        {
+          "positive": "LV0_P",
+          "negative": "LV0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.925,
+          "skew_mm": 0.04,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LV1_P",
+          "negative": "LV1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.935,
+          "skew_mm": 0.02,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LVC_P",
+          "negative": "LVC_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.929,
+          "skew_mm": 0.017,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "USB_P",
+          "negative": "USB_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.043,
+          "max_skew_mm": 0.15
+        }
+      ],
+      "groups": [
+        {
+          "name": "DATA",
+          "fully_routed": true,
+          "spread_mm": 4.873,
+          "max_spread_mm": 1.0
+        }
+      ],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 721,
+        "rows": 501,
+        "layers": 2,
+        "cells": 722442
+      },
+      "router": {
+        "routed": 80,
+        "failed": 0,
+        "passes": 9,
+        "rip_ups": 55,
+        "refused": null
+      },
+      "place_s": 0.055,
+      "route_s": 0.344,
+      "fingerprint": "5aa74172bd292fae",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bga256_6l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 6,
+      "parts": 25,
+      "nets": 100,
+      "connections": 196,
+      "routed": 196,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2386.43,
+      "reference_mm": 2692.052,
+      "half_perimeter_mm": 2713.71,
+      "length_ratio": 1.017,
+      "worst_detour": {
+        "net": "LED2",
+        "ratio": 1.087
+      },
+      "vias": 144,
+      "vias_by_kind": {
+        "through": 144
+      },
+      "layer_mm": {
+        "B.Cu": 156.58,
+        "F.Cu": 1686.867,
+        "In2.Cu": 284.417,
+        "In3.Cu": 258.565
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 761,
+        "rows": 641,
+        "layers": 4,
+        "cells": 1951204
+      },
+      "router": {
+        "routed": 196,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 130,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 3.561,
+      "fingerprint": "fbe22a1a0dceb213",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bga256_6l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 6,
+      "parts": 25,
+      "nets": 100,
+      "connections": 196,
+      "routed": 191,
+      "unrouted": 5,
+      "completion_pct": 97.449,
+      "unplaced": 0,
+      "drc_errors": 5,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 5
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 1422.318,
+      "reference_mm": 1404.885,
+      "half_perimeter_mm": 1568.62,
+      "length_ratio": 1.258,
+      "worst_detour": {
+        "net": "M3",
+        "ratio": 3.66
+      },
+      "vias": 205,
+      "vias_by_kind": {
+        "through": 205
+      },
+      "layer_mm": {
+        "B.Cu": 264.979,
+        "F.Cu": 496.329,
+        "In2.Cu": 354.31,
+        "In3.Cu": 306.701
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 761,
+        "rows": 641,
+        "layers": 4,
+        "cells": 1951204
+      },
+      "router": {
+        "routed": 191,
+        "failed": 5,
+        "passes": 30,
+        "rip_ups": 768,
+        "refused": null
+      },
+      "place_s": 0.16,
+      "route_s": 44.987,
+      "fingerprint": "397d88fa4544b501",
+      "inconsistencies": [],
+      "failures": [
+        "M4 (67.00,42.90) to (68.70,27.60) mm: BlockedByRoutes: BLOCKED: routes of M8, W4, W2, W7, M6 close the path, first at (67.30, 42.10) mm on F.Cu; neither could be moved without opening another connection",
+        "VCORE (63.90,25.20) to (64.70,26.00) mm: BlockedByRoutes: BLOCKED: routes of GND close the path, first at (64.35, 25.65) mm on F.Cu; neither could be moved without opening another connection",
+        "W1 (68.70,30.00) to (74.60,37.80) mm: BlockedByRoutes: BLOCKED: routes of M1, W8, GND, M5, W9, W3 close the path, first at (68.70, 30.10) mm on F.Cu; neither could be moved without opening another connection",
+        "W20 (61.50,29.20) to (71.40,28.20) mm: BlockedByRoutes: BLOCKED: routes of M1, W12, W2, W16, W9, M2 close the path, first at (70.30, 28.80) mm on F.Cu; neither could be moved without opening another connection",
+        "W5 (67.10,30.00) to (74.60,36.20) mm: BlockedByRoutes: BLOCKED: routes of W6, M1, GND, W7 close the path, first at (67.10, 30.00) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "dual_bga_16l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 5,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 16,
+      "parts": 17,
+      "nets": 181,
+      "connections": 320,
+      "routed": 320,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 3,
+      "drc_errors_by_rule": {
+        "DRC-024": 3
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 4877.859,
+      "reference_mm": 5368.064,
+      "half_perimeter_mm": 5374.74,
+      "length_ratio": 1.007,
+      "worst_detour": {
+        "net": "L39",
+        "ratio": 1.072
+      },
+      "vias": 319,
+      "vias_by_kind": {
+        "blind": 26,
+        "through": 293
+      },
+      "layer_mm": {
+        "B.Cu": 1.883,
+        "F.Cu": 2149.969,
+        "In10.Cu": 50.908,
+        "In13.Cu": 25.84,
+        "In2.Cu": 1596.565,
+        "In3.Cu": 714.824,
+        "In5.Cu": 178.98,
+        "In7.Cu": 158.891
+      },
+      "pairs": [
+        {
+          "positive": "SER0_P",
+          "negative": "SER0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.031,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER1_P",
+          "negative": "SER1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.8,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER2_P",
+          "negative": "SER2_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.463,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER3_P",
+          "negative": "SER3_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.8,
+          "max_skew_mm": 0.2
+        }
+      ],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 1101,
+        "rows": 901,
+        "layers": 10,
+        "cells": 9920010
+      },
+      "router": {
+        "routed": 320,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 167,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 25.399,
+      "fingerprint": "fd8d9abfec41ca7a",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "dual_bga_16l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 5,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 16,
+      "parts": 17,
+      "nets": 181,
+      "connections": 320,
+      "routed": 320,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 3,
+      "drc_errors_by_rule": {
+        "DRC-024": 3
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2530.116,
+      "reference_mm": 2749.506,
+      "half_perimeter_mm": 3205.71,
+      "length_ratio": 1.044,
+      "worst_detour": {
+        "net": "L38",
+        "ratio": 2.189
+      },
+      "vias": 348,
+      "vias_by_kind": {
+        "blind": 40,
+        "buried": 4,
+        "through": 304
+      },
+      "layer_mm": {
+        "B.Cu": 116.585,
+        "F.Cu": 834.903,
+        "In10.Cu": 18.358,
+        "In12.Cu": 118.929,
+        "In13.Cu": 46.397,
+        "In2.Cu": 681.479,
+        "In3.Cu": 256.628,
+        "In5.Cu": 233.114,
+        "In7.Cu": 91.489,
+        "In8.Cu": 132.233
+      },
+      "pairs": [
+        {
+          "positive": "SER0_P",
+          "negative": "SER0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.09,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER1_P",
+          "negative": "SER1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.231,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER2_P",
+          "negative": "SER2_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.731,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER3_P",
+          "negative": "SER3_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.294,
+          "max_skew_mm": 0.2
+        }
+      ],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 1101,
+        "rows": 901,
+        "layers": 10,
+        "cells": 9920010
+      },
+      "router": {
+        "routed": 320,
+        "failed": 0,
+        "passes": 10,
+        "rip_ups": 297,
+        "refused": null
+      },
+      "place_s": 0.106,
+      "route_s": 24.633,
+      "fingerprint": "a10f01bcea2b8bdf",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "usbc_charger_2l",
+      "set": "held-out",
+      "mode": "given",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 22,
+      "nets": 21,
+      "connections": 62,
+      "routed": 62,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 367.673,
+      "reference_mm": 350.456,
+      "half_perimeter_mm": 324.345,
+      "length_ratio": 1.049,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.342
+      },
+      "vias": 31,
+      "vias_by_kind": {
+        "through": 31
+      },
+      "layer_mm": {
+        "B.Cu": 106.932,
+        "F.Cu": 260.741
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.05,
+        "columns": 921,
+        "rows": 681,
+        "layers": 2,
+        "cells": 1254402
+      },
+      "router": {
+        "routed": 62,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 46,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 3.186,
+      "fingerprint": "558cb79b55d7cc90",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "usbc_charger_2l",
+      "set": "held-out",
+      "mode": "autoplace",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 22,
+      "nets": 21,
+      "connections": 62,
+      "routed": 61,
+      "unrouted": 1,
+      "completion_pct": 98.387,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 228.935,
+      "reference_mm": 223.281,
+      "half_perimeter_mm": 202.77,
+      "length_ratio": 1.057,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.598
+      },
+      "vias": 22,
+      "vias_by_kind": {
+        "through": 22
+      },
+      "layer_mm": {
+        "B.Cu": 93.754,
+        "F.Cu": 135.18
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.05,
+        "columns": 921,
+        "rows": 681,
+        "layers": 2,
+        "cells": 1254402
+      },
+      "router": {
+        "routed": 61,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 91,
+        "refused": null
+      },
+      "place_s": 0.046,
+      "route_s": 1.662,
+      "fingerprint": "4484eb0c21c212d0",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bus_slots_4l",
+      "set": "held-out",
+      "mode": "given",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 9,
+      "nets": 50,
+      "connections": 80,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 4426.21,
+      "reference_mm": 4358.775,
+      "half_perimeter_mm": 4376.025,
+      "length_ratio": 1.057,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.363
+      },
+      "vias": 193,
+      "vias_by_kind": {
+        "through": 193
+      },
+      "layer_mm": {
+        "B.Cu": 1514.585,
+        "F.Cu": 2911.625
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 961,
+        "rows": 561,
+        "layers": 2,
+        "cells": 1078242
+      },
+      "router": {
+        "routed": 80,
+        "failed": 0,
+        "passes": 14,
+        "rip_ups": 265,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 27.963,
+      "fingerprint": "357401a413a3835c",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bus_slots_4l",
+      "set": "held-out",
+      "mode": "autoplace",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 9,
+      "nets": 50,
+      "connections": 80,
+      "routed": 79,
+      "unrouted": 1,
+      "completion_pct": 98.75,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 1138.524,
+      "reference_mm": 980.688,
+      "half_perimeter_mm": 1239.705,
+      "length_ratio": 1.283,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 6.283
+      },
+      "vias": 123,
+      "vias_by_kind": {
+        "through": 123
+      },
+      "layer_mm": {
+        "B.Cu": 735.161,
+        "F.Cu": 403.363
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 961,
+        "rows": 561,
+        "layers": 2,
+        "cells": 1078242
+      },
+      "router": {
+        "routed": 79,
+        "failed": 1,
+        "passes": 27,
+        "rip_ups": 364,
+        "refused": null
+      },
+      "place_s": 0.044,
+      "route_s": 15.973,
+      "fingerprint": "55911ac46d6e1243",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "qfn_pairs_4l",
+      "set": "held-out",
+      "mode": "given",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 19,
+      "nets": 28,
+      "connections": 72,
+      "routed": 71,
+      "unrouted": 1,
+      "completion_pct": 98.611,
+      "unplaced": 0,
+      "drc_errors": 2,
+      "drc_errors_excluding_unrouted": 1,
+      "drc_errors_by_rule": {
+        "DRC-004": 1,
+        "DRC-024": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 331.245,
+      "reference_mm": 523.958,
+      "half_perimeter_mm": 506.74,
+      "length_ratio": 1.044,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.135
+      },
+      "vias": 40,
+      "vias_by_kind": {
+        "through": 40
+      },
+      "layer_mm": {
+        "B.Cu": 17.732,
+        "F.Cu": 313.513
+      },
+      "pairs": [
+        {
+          "positive": "RX_P",
+          "negative": "RX_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.984,
+          "skew_mm": 0.019,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "TX_P",
+          "negative": "TX_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.984,
+          "skew_mm": 0.033,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "USB_P",
+          "negative": "USB_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.83,
+          "skew_mm": 0.166,
+          "max_skew_mm": 0.15
+        }
+      ],
+      "groups": [
+        {
+          "name": "GMII",
+          "fully_routed": false,
+          "spread_mm": 10.497,
+          "max_spread_mm": 1.0
+        }
+      ],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 621,
+        "rows": 441,
+        "layers": 2,
+        "cells": 547722
+      },
+      "router": {
+        "routed": 71,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 42,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 1.133,
+      "fingerprint": "f028f618363d2edd",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "qfn_pairs_4l",
+      "set": "held-out",
+      "mode": "autoplace",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 19,
+      "nets": 28,
+      "connections": 72,
+      "routed": 72,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 1,
+      "drc_errors_by_rule": {
+        "DRC-024": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 235.408,
+      "reference_mm": 301.615,
+      "half_perimeter_mm": 311.19,
+      "length_ratio": 1.224,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.444
+      },
+      "vias": 46,
+      "vias_by_kind": {
+        "through": 46
+      },
+      "layer_mm": {
+        "B.Cu": 57.759,
+        "F.Cu": 177.65
+      },
+      "pairs": [
+        {
+          "positive": "RX_P",
+          "negative": "RX_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.922,
+          "skew_mm": 0.02,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "TX_P",
+          "negative": "TX_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.893,
+          "skew_mm": 0.141,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "USB_P",
+          "negative": "USB_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.51,
+          "max_skew_mm": 0.15
+        }
+      ],
+      "groups": [
+        {
+          "name": "GMII",
+          "fully_routed": true,
+          "spread_mm": 3.349,
+          "max_spread_mm": 1.0
+        }
+      ],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 621,
+        "rows": 441,
+        "layers": 2,
+        "cells": 547722
+      },
+      "router": {
+        "routed": 72,
+        "failed": 0,
+        "passes": 19,
+        "rip_ups": 89,
+        "refused": null
+      },
+      "place_s": 0.064,
+      "route_s": 0.743,
+      "fingerprint": "36d7624a4116035c",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bga196_8l",
+      "set": "held-out",
+      "mode": "given",
+      "level": 5,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 8,
+      "parts": 14,
+      "nets": 91,
+      "connections": 168,
+      "routed": 168,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2268.597,
+      "reference_mm": 2446.988,
+      "half_perimeter_mm": 2578.7,
+      "length_ratio": 1.042,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.167
+      },
+      "vias": 134,
+      "vias_by_kind": {
+        "through": 134
+      },
+      "layer_mm": {
+        "B.Cu": 2.007,
+        "F.Cu": 1140.217,
+        "In2.Cu": 319.255,
+        "In3.Cu": 470.1,
+        "In4.Cu": 41.199,
+        "In5.Cu": 295.82
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 801,
+        "rows": 601,
+        "layers": 6,
+        "cells": 2888406
+      },
+      "router": {
+        "routed": 168,
+        "failed": 0,
+        "passes": 8,
+        "rip_ups": 126,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 8.126,
+      "fingerprint": "22ad8a78e66ea0c0",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "bga196_8l",
+      "set": "held-out",
+      "mode": "autoplace",
+      "level": 5,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 8,
+      "parts": 14,
+      "nets": 91,
+      "connections": 168,
+      "routed": 165,
+      "unrouted": 3,
+      "completion_pct": 98.214,
+      "unplaced": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 3
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 1290.661,
+      "reference_mm": 1313.095,
+      "half_perimeter_mm": 1577.89,
+      "length_ratio": 1.145,
+      "worst_detour": {
+        "net": "withheld",
+        "ratio": 1.693
+      },
+      "vias": 185,
+      "vias_by_kind": {
+        "through": 185
+      },
+      "layer_mm": {
+        "B.Cu": 155.768,
+        "F.Cu": 338.503,
+        "In2.Cu": 315.959,
+        "In3.Cu": 169.606,
+        "In4.Cu": 166.353,
+        "In5.Cu": 144.471
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 801,
+        "rows": 601,
+        "layers": 6,
+        "cells": 2888406
+      },
+      "router": {
+        "routed": 165,
+        "failed": 3,
+        "passes": 30,
+        "rip_ups": 614,
+        "refused": null
+      },
+      "place_s": 0.06,
+      "route_s": 10.924,
+      "fingerprint": "2103b7b6ade17101",
+      "inconsistencies": [],
+      "failures": []
+    }
+  ]
+}

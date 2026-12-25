@@ -19,7 +19,10 @@ export interface StackupLayer {
   copper_oz: number;
   dielectric_after_um: number;
   er: number;
+  /** Core or prepreg below this layer (ADR-0082); absent = not recorded. */
+  dielectric_type?: DielectricType;
 }
+export type DielectricType = "core" | "prepreg";
 export interface Stackup {
   layers: StackupLayer[];
   board_thickness: Nm;
@@ -374,13 +377,16 @@ export type Command =
   | { type: "AddZone"; layer: CopperLayer; net: string; outline: Point[]; clearance: Nm | null }
   | { type: "DeleteZone"; zone_id: Id }
   | { type: "SetDesignRules"; min_track_width: Nm | null; min_clearance: Nm | null; min_drill: Nm | null; min_annular_ring: Nm | null; board_edge_clearance: Nm | null; default_track_width: Nm | null; default_clearance: Nm | null; temp_rise_c: number | null; max_component_height: Nm | null; /** ADR-0050: remove the height limit (a null height means "unchanged"). */ clear_max_component_height?: boolean }
-  | { type: "UpsertNetClass"; class: NetClass }
+  | { type: "UpsertNetClass"; class: NetClass; /** ADR-0082: remove the stored target impedance (an omitted target is kept). */ clear_target_z0?: boolean }
+  | { type: "SetDiffPair"; rule: DiffPairRule }
+  | { type: "DeleteDiffPair"; net: string }
+  | { type: "SetViaSpans"; spans: ViaSpanRule[] }
   | { type: "SetNetCurrent"; net: string; amps: number | null }
   | { type: "SetNetVoltage"; net: string; volts: number | null }
   | { type: "SetRuleConfig"; rule_id: string; config: RuleConfig | null }
   | { type: "SetClearanceCell"; a: ObjectClass; b: ObjectClass; clearance: Nm | null }
   | { type: "SetNetPairClearance"; net_a: string; net_b: string; clearance: Nm | null }
-  | { type: "SetLayerCount"; count: number; board_thickness?: Nm | null }
+  | { type: "SetLayerCount"; count: number; board_thickness?: Nm | null; /** Delete the copper on removed layers. */ force?: boolean; /** Drop every stack-up edit and take the template. */ reset?: boolean }
   | { type: "SetStackup"; stackup: Stackup }
   | { type: "SetManufacturing"; config: ManufacturingConfig }
   | { type: "SetRoutingOptions"; options: RoutingOptions }
@@ -1401,11 +1407,15 @@ export interface RouteSegment {
   a: Point;
   b: Point;
 }
+/** The rule that refuses a piece of copper (`eak_engineering::interactive::RouteRule`). */
+export type RouteRule = "clearance" | "board_edge" | "cutout" | "hole" | "hole_spacing" | "keep_out" | "track_width";
 export interface ClearanceFeedback {
   object: string;
-  /** Copper-to-copper gap in nm (negative = overlap). */
+  /** Gap in nm (negative = overlap). */
   measured: number;
   required: Nm;
+  /** Absent from older engines. */
+  rule?: RouteRule;
 }
 export interface RouteStepReport {
   revision: number;
@@ -1433,6 +1443,8 @@ export interface NetClass {
   via_drill: Nm;
   via_diameter: Nm;
   nets: string[];
+  /** Single-ended target impedance (ohm); absent = none declared. */
+  target_z0_ohm?: number;
 }
 /** Design rules and electrical declarations (EAK-IR `Constraints`). */
 export interface Constraints {
@@ -1455,6 +1467,41 @@ export interface Constraints {
   net_pair_rules?: NetPairRule[];
   /** Blind/buried via spans the board allows besides through vias (schema v8, ADR-0055). */
   via_spans?: ViaSpanRule[];
+  /** Declared differential pairs (schema v8, ADR-0055). */
+  diff_pairs?: DiffPairRule[];
+}
+
+/** A declared differential pair; an absent figure is undeclared, and checks that need it say UNKNOWN. */
+export interface DiffPairRule {
+  positive: string;
+  negative: string;
+  width?: Nm;
+  gap?: Nm;
+  target_zdiff_ohm?: number;
+  zdiff_tolerance_pct?: number;
+  max_skew?: Nm;
+}
+
+/** `eak_engineering::impedance` results (`stackup_impedance` IPC, ADR-0082). Never guessed: what cannot be computed names the missing input. */
+export type ImpedanceEstimate = { state: "known"; ohm: number; formula: string } | { state: "unknown"; missing: string };
+export type ImpedanceSizing = { state: "known"; value: Nm; achieved_ohm: number; formula: string } | { state: "unknown"; missing: string };
+export interface ImpedanceQuery {
+  width: Nm;
+  gap?: Nm | null;
+  target_z0_ohm?: number | null;
+  target_zdiff_ohm?: number | null;
+}
+export interface LayerEstimate {
+  layer: CopperLayer;
+  z0: ImpedanceEstimate;
+  width_for_target: ImpedanceSizing | null;
+  zdiff: ImpedanceEstimate | null;
+  gap_for_target: ImpedanceSizing | null;
+}
+export interface StackupImpedance {
+  revision: number;
+  /** One entry per signal layer, top to bottom. */
+  layers: LayerEstimate[];
 }
 
 export interface ViaSpanRule {

@@ -12,20 +12,17 @@
 //! EAK differences, all toward safety: a via is only placed where it lands in a fill island of
 //! the same net on another layer (a via into nothing would only keep dead copper alive), a
 //! stitching via must land in an island that already touches the net's copper, every via and
-//! track is checked against all other-net copper with exact geometry at the net-class clearance,
-//! vias never touch pads (no via-in-pad), and DESK's 10 mm bottom-layer link tracks are not
-//! drawn (the refilled pour joins the via). The result is a proposal applied as one typed
-//! command; connectivity is then judged by `eak-validation` (DRC-004/013), never here.
+//! track is checked with exact geometry against the rules the route tool keeps (`route_rules`:
+//! other-net copper, holes, board edge, cut-outs, keep-outs), vias never touch pads
+//! (no via-in-pad), and DESK's 10 mm bottom-layer link tracks are not drawn (the refilled pour
+//! joins the via). The result is a proposal applied as one typed command; connectivity is then judged by `eak-validation` (DRC-004/013), never here.
 
-use crate::board;
-use crate::clearance::HOLE_TO_HOLE_MIN;
 use crate::copper::{
-    core_center, distance, fill_zone_raw, poly_boundary_dist, CopperItem, Core, ItemKind, Shape,
-    ZoneFill,
+    core_center, distance, fill_zone_raw, CopperItem, Core, ItemKind, Shape, ZoneFill,
 };
+use crate::route_rules::{BoardRules, Obstacles};
 use crate::router::{RoutedTrack, RoutedVia};
 use crate::routing_intel::net_spec;
-use eak_core::geom::point_in_polygon;
 use eak_core::{CopperLayer, Point, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -54,65 +51,27 @@ pub struct StitchPlan {
 type Placed = (String, Option<CopperLayer>, Shape);
 
 struct Ctx<'a> {
-    p: &'a Project,
-    copper: &'a [CopperItem],
-    /// Bare holes: a via keeps the hole-to-hole spacing from them, measured from its pad.
-    bare_holes: Vec<Shape>,
+    /// The board with everything this plan has placed so far.
+    board: BoardRules<'a>,
     placed: Vec<Placed>,
 }
 
 impl Ctx<'_> {
-    fn inside_board(&self, pt: Point, keep: f64) -> bool {
-        let b = &self.p.pcb.board.outline;
-        b.len() >= 3
-            && point_in_polygon(pt, b)
-            && poly_boundary_dist(pt, b) >= self.p.constraints.board_edge_clearance as f64 + keep
-    }
-
-    /// A through via of `net` at `c`: clear of every pad, via and other-net copper on every
-    /// layer, and of the board edge. Same-net tracks may touch it.
-    fn via_ok(&self, net: &str, c: Point, r: f64, cl: f64) -> bool {
-        if !self.inside_board(c, r) {
-            return false;
-        }
+    /// A through via of `net` with radius `r` at `c`: `rules` (its obstacles) keep it clear, and
+    /// it stays `cl` away from the pads and vias of its own net. Same-net tracks may touch it.
+    fn via_ok(&self, rules: &Obstacles, net: &str, c: Point, r: f64, cl: f64) -> bool {
         let s = Shape {
             core: Core::Segment(c, c),
             radius: r,
         };
-        self.copper
-            .iter()
-            .filter(|it| !(it.net == net && it.kind == ItemKind::Track))
-            .all(|it| distance(&s, &it.shape) >= cl)
+        self.board.outline.len() >= 3
+            && rules.clear(c, c, 0.0)
             && self
-                .bare_holes
+                .board
+                .copper
                 .iter()
-                .all(|h| distance(&s, h) >= HOLE_TO_HOLE_MIN as f64)
-            && self
-                .placed
-                .iter()
-                .filter(|(n, l, _)| !(n == net && l.is_some()))
-                .all(|(_, _, o)| distance(&s, o) >= cl)
-    }
-
-    /// A track of `net` on `layer` from `a` to `b`: clear of other-net copper on that layer.
-    fn track_ok(&self, net: &str, layer: CopperLayer, a: Point, b: Point, w: f64, cl: f64) -> bool {
-        let mid = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
-        if !self.inside_board(b, w / 2.0) || !self.inside_board(mid, w / 2.0) {
-            return false;
-        }
-        let s = Shape {
-            core: Core::Segment(a, b),
-            radius: w / 2.0,
-        };
-        self.copper
-            .iter()
-            .filter(|it| it.layer == layer && it.net != net)
-            .all(|it| distance(&s, &it.shape) >= cl)
-            && self
-                .placed
-                .iter()
-                .filter(|(n, l, _)| n != net && l.is_none_or(|l| l == layer))
-                .all(|(_, _, o)| distance(&s, o) >= cl)
+                .filter(|it| it.net == net && it.kind != ItemKind::Track)
+                .all(|it| distance(&s, &it.shape) >= cl)
     }
 }
 
@@ -240,13 +199,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             .unwrap_or(1)
     };
     let mut ctx = Ctx {
-        p,
-        copper: &copper,
-        bare_holes: board::holes(p)
-            .iter()
-            .filter(|h| !h.plated)
-            .map(|h| h.shape())
-            .collect(),
+        board: BoardRules::new(p),
         placed: vec![],
     };
     for net in &nets {
@@ -280,6 +233,8 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             })
             .collect();
         let via_at = |ctx: &mut Ctx, out: &mut StitchPlan, c: Point| {
+            let board = &mut ctx.board;
+            board.add_via(net, c, spec.via_drill, spec.via_diameter);
             ctx.placed.push((
                 net.clone(),
                 None,
@@ -313,6 +268,8 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                 continue;
             }
             let c0 = core_center(&pad.shape.core);
+            let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
+            let track = ctx.board.track(net, pad.layer, spec.track_width);
             // Smallest ring with a legal position; on that ring, the largest landing island.
             let mut found: Option<(usize, Point)> = None;
             for ring in 0..=rings {
@@ -333,7 +290,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                     if land == 0 || found.is_some_and(|(best, _)| best >= land) {
                         continue;
                     }
-                    if ctx.via_ok(net, c, r, cl) && ctx.track_ok(net, pad.layer, c0, c, w, cl) {
+                    if ctx.via_ok(&via, net, c, r, cl) && track.clear(c0, c, 0.0) {
                         found = Some((land, c));
                     }
                 }
@@ -343,6 +300,8 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             }
             match found {
                 Some((_, c)) => {
+                    let board = &mut ctx.board;
+                    board.add_track(net, pad.layer, (c0, c), spec.track_width);
                     ctx.placed.push((
                         net.clone(),
                         Some(pad.layer),
@@ -404,6 +363,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                     .filter(|(j, g)| *j != fi && g.layer != f.layer)
                     .map(|(_, g)| (g, live_islands(g, &copper, &ctx.placed)))
                     .collect();
+                let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
                 let cells = &mut by_island[k as usize];
                 cells.sort_by_key(|&i| std::cmp::Reverse(d[i]));
                 let found = cells
@@ -414,7 +374,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                         live_other
                             .iter()
                             .any(|(g, live)| live.contains(&cell_value(g, c)))
-                            && ctx.via_ok(net, c, r, cl)
+                            && ctx.via_ok(&via, net, c, r, cl)
                     });
                 match found {
                     Some(c) => {
@@ -439,7 +399,8 @@ mod tests {
     //! Unrun: written while builds are frozen (code-reviewed only).
     use super::*;
     use crate::copper::analyse;
-    use eak_core::{FootprintInstance, Rotation, Side, Track, Via, Zone};
+    use eak_core::{ClearanceCell, Cutout, FootprintInstance, ObjectClass, Region, RegionObject};
+    use eak_core::{Rotation, Side, Track, Via, Zone};
 
     /// 30 x 20 mm two-layer board. GND is poured over the whole bottom layer and over
     /// x = 12..29 mm on top, where a top SIG track at x = 20 mm splits it into two islands.
@@ -542,6 +503,99 @@ mod tests {
             );
         }
         q
+    }
+
+    fn rect(a: Point, b: Point) -> Vec<Point> {
+        vec![a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)]
+    }
+
+    fn keep_out(p: &mut Project, id: &str, what: RegionObject, outline: Vec<Point>) {
+        let region = Region {
+            id: id.into(),
+            name: String::new(),
+            outline,
+            layers: vec![],
+            forbid: [what].into(),
+            min_track_width: None,
+            max_track_width: None,
+        };
+        p.pcb.regions.insert(id.into(), region);
+    }
+
+    #[test]
+    fn stitching_stays_out_of_keep_outs() {
+        let mut p = board();
+        let before = plan(&p, Some("GND"));
+        assert_eq!(before.vias.len(), 4, "{:?}", before.notes);
+        for (i, v) in before.vias.iter().enumerate() {
+            let (c, h) = (v.position, 500_000);
+            let square = rect(Point::new(c.x - h, c.y - h), Point::new(c.x + h, c.y + h));
+            keep_out(&mut p, &format!("v{i}"), RegionObject::Vias, square);
+        }
+        let above = rect(Point::mm(6.0, 10.6), Point::mm(10.0, 13.0));
+        keep_out(&mut p, "t", RegionObject::Tracks, above);
+        let after = plan(&p, Some("GND"));
+        assert_eq!(after.pads_stitched, 2, "{:?}", after.notes);
+        assert_eq!(after.islands_stitched, 2, "{:?}", after.notes);
+        for r in p.pcb.regions.values() {
+            let area = Shape {
+                core: Core::Polygon(r.outline.clone()),
+                radius: 0.0,
+            };
+            let gap = |a: Point, b: Point, width: i64| {
+                let s = Shape {
+                    core: Core::Segment(a, b),
+                    radius: width as f64 / 2.0,
+                };
+                distance(&s, &area)
+            };
+            if r.forbids(RegionObject::Tracks) {
+                assert!(after.tracks.iter().all(|t| gap(t.a, t.b, t.width) > 0.0));
+            } else {
+                let clear = |v: &RoutedVia| gap(v.position, v.position, v.diameter) > 0.0;
+                assert!(after.vias.iter().all(clear), "{}", r.id);
+            }
+        }
+    }
+
+    #[test]
+    fn stitching_keeps_the_hole_spacing_and_stays_out_of_cut_outs() {
+        let mut p = board();
+        let first = plan(&p, Some("GND"));
+        // A cut-out where an island got its via, and a 3 mm hole spacing rule.
+        let c = first.vias[3].position;
+        let cut = Cutout {
+            id: "c".into(),
+            outline: rect(
+                Point::new(c.x - 500_000, c.y - 500_000),
+                Point::new(c.x + 500_000, c.y + 500_000),
+            ),
+        };
+        p.pcb.cutouts.insert("c".into(), cut.clone());
+        p.constraints.clearance_matrix.push(ClearanceCell {
+            a: ObjectClass::Hole,
+            b: ObjectClass::Hole,
+            clearance: 3_000_000,
+        });
+        let plan = plan(&p, Some("GND"));
+        assert_eq!(plan.pads_stitched, 2, "{:?}", plan.notes);
+        assert_eq!(plan.islands_stitched, 2, "{:?}", plan.notes);
+        let area = Shape {
+            core: Core::Polygon(cut.outline),
+            radius: 0.0,
+        };
+        for (i, v) in plan.vias.iter().enumerate() {
+            let pad = Shape {
+                core: Core::Segment(v.position, v.position),
+                radius: v.diameter as f64 / 2.0,
+            };
+            let edge = p.constraints.board_edge_clearance as f64;
+            assert!(distance(&pad, &area) >= edge - 1.0, "{v:?}");
+            for o in &plan.vias[..i] {
+                let gap = v.position.dist(o.position) - v.drill as f64;
+                assert!(gap >= 3_000_000.0 - 1.0, "{gap}");
+            }
+        }
     }
 
     #[test]

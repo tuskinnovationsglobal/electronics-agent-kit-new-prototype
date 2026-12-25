@@ -35,5 +35,8 @@
   - A script that adds a blind or buried via must send `SetViaSpans` first.
   - Limitations: the priority cannot be set per zone. A zone also yields to the outline of a
     higher-priority zone that has no fill. DRC-033 does not compare drill sizes with the declared
-    span. The KiCad export writes zone outlines without a priority and every via as a through via.
+    span.
+  - Update (2026-12-25): the KiCad export writes the same order as zone priorities (KiCad's higher
+    number wins) and the layer pair of blind and buried vias. The harness tool `export_kicad` writes
+    those files; before it, no tool or user interface reached the exporter.
 - **Source requirement:** product-owner instruction of 2026-12-25 (board safety holes).

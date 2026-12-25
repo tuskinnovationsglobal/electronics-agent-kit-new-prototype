@@ -58,6 +58,8 @@ COMMANDS:
                                 import_kicad_part arguments (symbol_name, pin_map, ...)
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
+  export-kicad                  write a .kicad_pcb and a .kicad_sch copy under output/, and
+                                list what they leave out
   export-dsn [FILE]             export Specctra .dsn for external autorouters
   import-ses <REV> <FILE>       import Specctra .ses routes at revision REV
   design schema                 requirement spec schema, metrics, evidence labels
@@ -302,6 +304,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 None => json!({}),
             },
         ),
+        "export-kicad" => (crate::kicad_export::EXPORT.into(), json!({})),
         "export-dsn" => (
             "export_dsn".into(),
             match a(1) {

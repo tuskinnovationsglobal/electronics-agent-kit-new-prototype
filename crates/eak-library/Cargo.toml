@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 eak-core.workspace = true
+eak-engineering.workspace = true
 eak-manufacturing.workspace = true
 eak-validation.workspace = true
 serde.workspace = true
