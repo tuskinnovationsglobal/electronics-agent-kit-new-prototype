@@ -330,7 +330,7 @@ describe("Agents workspace", () => {
     expect(screen.getAllByText("r4").length).toBeGreaterThan(0);
     const graph = within(screen.getByRole("table", { name: "Tasks" }));
     expect(graph.getAllByRole("row")).toHaveLength(3);
-    expect(graph.getByText("t1")).toBeTruthy(); // t2 waits on t1
+    expect(graph.getByText("Input decoupling", { selector: "td" })).toBeTruthy(); // Route the rails waits on it
     const needs = within(screen.getByRole("region", { name: "Needs you now" }));
     expect(needs.getByText("Review: Input decoupling")).toBeTruthy();
     expect(await needs.findByText(/Claude Code session outcome unknown/)).toBeTruthy();
@@ -346,7 +346,7 @@ describe("Agents workspace", () => {
     fireEvent.click(await roster().findByRole("button", { name: "Task Route the rails" }));
     expect(screen.getByRole("heading", { name: "Route the rails", level: 2 })).toBeTruthy();
     expect(inspector().getByText("created at r2 · project now r4")).toBeTruthy();
-    expect(inspector().getAllByText("t1", { selector: "dd" })).toHaveLength(2); // depends on, waits on
+    expect(inspector().getAllByText("Input decoupling", { selector: "dd" })).toHaveLength(2); // depends on, waits on
     expect(within(inspector().getByRole("list", { name: "Not recorded" })).getByText(/Acceptance criteria/)).toBeTruthy();
     fireEvent.click(within(screen.getByRole("main", { name: "Work surface" })).getByRole("button", { name: "Task Input decoupling" }));
     expect(screen.getByRole("heading", { name: "Input decoupling", level: 2 })).toBeTruthy();
