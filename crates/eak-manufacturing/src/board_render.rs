@@ -47,6 +47,8 @@ const DARK: Rgb = [12, 14, 18];
 
 /// Opacity of a copper layer where several are drawn over each other.
 const STACKED: f64 = 0.65;
+/// Opacity of a zone fill where several layers are drawn over each other.
+const POUR: f64 = 0.35;
 /// Opacity of copper outside the highlighted nets.
 const FADED: f64 = 0.35;
 
@@ -372,9 +374,20 @@ impl Painter<'_> {
     fn paint(&self) -> BoardPicture {
         let stats = self.stats();
         let mut groups = vec![self.substrate()];
+        let mut over = vec![];
         for layer in &self.layers {
-            groups.extend(self.copper(*layer));
+            for g in self.copper(*layer) {
+                if self.layers.len() == 1 {
+                    over.push(g);
+                    continue;
+                }
+                // Pours go under the tracks of every layer, or they would hide them.
+                let (pours, rest) = g.elements.into_iter().partition(|e| e.class == "zone");
+                groups.push(group(format!("{} pours", g.name), POUR, pours));
+                over.push(group(g.name, g.opacity, rest));
+            }
         }
+        groups.extend(over);
         groups.extend(self.mask());
         groups.push(self.holes());
         groups.extend(self.legend());
@@ -928,6 +941,11 @@ mod tests {
         assert_eq!(counts(View::Drills), [0, 0, 0, 0, 5]);
         assert_eq!(counts(View::Outline), [0; 5]);
 
+        // Where layers are stacked, no pour hides a track.
+        let all = draw(&p, View::All, &o);
+        let place = |class| all.picture.elements().position(|e| e.class == class);
+        assert!(place("zone") < place("track"));
+
         let top = draw(&p, View::Top, &o);
         let n = |class| top.picture.count(class);
         assert_eq!((n("outline"), n("keep-out")), (1, 1));
@@ -1072,35 +1090,6 @@ mod tests {
             let b = render(p, &geo, &rats, view, &options()).expect("a picture");
             let png = picture::png(&b.picture, 300).expect("a PNG");
             assert!(inked(&png) > 0.05, "{} is blank", view.name());
-        }
-        // TEMPORARY: pictures for a look by eye; removed before the merge.
-        for view in [View::Top, View::Bottom, View::All] {
-            use std::io::Write;
-            let mut o = options();
-            if view == View::Top {
-                o.markers = vec![Marker {
-                    id: "DRC-001-x".into(),
-                    label: "1 DRC-001".into(),
-                    at: Point::mm(30.0, 5.0),
-                    error: true,
-                }];
-            }
-            let mut unrouted = p.clone();
-            if view == View::Bottom {
-                unrouted.pcb.tracks.clear();
-            }
-            let g = BoardGeometry::build(&unrouted);
-            let b = render(&unrouted, &g, &g.connectivity(), view, &o).unwrap();
-            let png = picture::png(&b.picture, 1400).unwrap();
-            let mut text = String::new();
-            for part in png.bytes.chunks(500) {
-                text.push_str(&format!("\nPIC {} ", view.name()));
-                for byte in part {
-                    text.push_str(&format!("{byte:02x}"));
-                }
-            }
-            text.push('\n');
-            std::io::stderr().write_all(text.as_bytes()).unwrap();
         }
         // The buried via (In1 to In2) has no copper on the top layer.
         let top = render(p, &geo, &rats, View::Top, &options()).unwrap();
