@@ -10,7 +10,7 @@ use crate::bom_config::{self, BomConfig};
 use crate::sourcing::SourcingRecord;
 use crate::{
     file_stem, netlist_export, not_verified, release_gates, schematic_doc, sha, statement_of,
-    status_of, FileEntry, Manifest, PackageStatus,
+    status_of, FileEntry, HardwareValidation, Manifest, PackageStatus,
 };
 use eak_core::Project;
 use eak_validation::{report::project_hash, Report};
@@ -179,6 +179,7 @@ pub fn export(
         generator: format!("eak-manufacturing {}", env!("CARGO_PKG_VERSION")),
         generated_ms: eak_runtime::store::now_ms(),
         status,
+        hardware_validation: HardwareValidation::NotValidated,
         gates,
         blocking_reasons: blocking,
         files: entries,
