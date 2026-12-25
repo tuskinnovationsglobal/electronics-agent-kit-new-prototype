@@ -149,6 +149,14 @@ pub enum Command {
         #[serde(default)]
         sheet_id: Option<Id>,
     },
+    /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
+    /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
+    /// Refused, with nothing changed, when it does not fit the sheet, the sheet has buses or the
+    /// netlist would differ.
+    LayoutSchematic {
+        #[serde(default)]
+        sheet_id: Option<Id>,
+    },
     PlaceSymbol {
         sheet_id: Option<Id>,
         component_id: String,
@@ -562,13 +570,26 @@ pub enum Command {
         #[serde(default)]
         sweep_deg: Option<f64>,
     },
+    /// Place the unlocked footprints by layout rules (ADR-0081): connectors, switches and antenna
+    /// modules on the board edge facing out, ICs by signal flow, supporting parts at the pin they
+    /// serve, then a bounded improvement. Locked footprints never move.
     AutoPlace {
+        /// Position grid of ICs and larger parts; default 0.5 mm.
         #[serde(default)]
         grid: Option<Nm>,
+        /// Keep every footprint that is already on the board and place only the others.
+        #[serde(default)]
+        only_unplaced: bool,
+        /// Allow surface-mount passives on the bottom side (default: one side).
+        #[serde(default)]
+        bottom_passives: bool,
     },
+    /// Route the open connections (of `nets` only, if given). Every option may be left out.
     AutoRoute {
         #[serde(default)]
         nets: Option<Vec<String>>,
+        #[serde(flatten)]
+        options: AutoRouteOptions,
     },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
@@ -705,6 +726,90 @@ pub enum Command {
 pub const MAX_BATCH: usize = 1000;
 
 /// Numbering order of `Annotate` within each sheet (sheets in their order).
+/// Optional settings of `AutoRoute` (ADR-0080); an unset field takes the router's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoRouteOptions {
+    /// Routing grid pitch; unset = chosen by board size (0.05 to 0.25 mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Nm>,
+    /// Most routing passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_passes: Option<usize>,
+    /// Search effort in millions of grid steps (a work limit, not seconds, so the result does
+    /// not depend on the machine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<u64>,
+    /// Signal layers to route on; unset = all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<CopperLayer>>,
+    /// Preferred directions; other layers alternate horizontal and vertical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directions: Option<Vec<router::LayerDirection>>,
+}
+
+/// Finest and coarsest routing grid `AutoRoute` accepts.
+const ROUTE_GRID: std::ops::RangeInclusive<Nm> = 25_000..=1_000_000;
+/// Most cells (all layers) a requested routing grid may have.
+const ROUTE_GRID_CELLS: Nm = 40_000_000;
+
+/// The router's options for an `AutoRoute` command, or why they are refused.
+fn route_options(
+    p: &Project,
+    nets: &Option<Vec<String>>,
+    o: &AutoRouteOptions,
+) -> Result<router::RouterOptions, CommandError> {
+    let stack = &p.pcb.board.stackup;
+    if let Some(g) = o.grid {
+        if !ROUTE_GRID.contains(&g) {
+            return Err(CommandError::Invalid(format!(
+                "grid must be {} to {} nm",
+                ROUTE_GRID.start(),
+                ROUTE_GRID.end()
+            )));
+        }
+        let outline = p.pcb.board.outline_path();
+        let cells = Rect::from_points(&outline).map_or(0, |b| {
+            (b.width() / g + 1) * (b.height() / g + 1) * stack.copper_layers() as Nm
+        });
+        if cells > ROUTE_GRID_CELLS {
+            return Err(CommandError::Invalid(format!(
+                "grid {g} nm needs {cells} cells on this board, more than {ROUTE_GRID_CELLS}: use a coarser one"
+            )));
+        }
+    }
+    if o.max_passes == Some(0) || o.effort == Some(0) {
+        return Err(CommandError::Invalid(
+            "max_passes and effort must be at least 1".into(),
+        ));
+    }
+    let named = o.layers.iter().flatten().copied();
+    let named = named.chain(o.directions.iter().flatten().map(|d| d.layer));
+    for l in named {
+        if stack.index_of(l).is_none() {
+            return Err(CommandError::Invalid(format!(
+                "the board has no layer {}",
+                l.name()
+            )));
+        }
+        if stack.kind_of(l) == Some(LayerKind::Plane) {
+            return Err(CommandError::Invalid(format!(
+                "{} is a plane layer: the router does not route on it",
+                l.name()
+            )));
+        }
+    }
+    let d = router::RouterOptions::default();
+    Ok(router::RouterOptions {
+        nets: nets.clone(),
+        grid: o.grid,
+        max_passes: o.max_passes.unwrap_or(d.max_passes),
+        effort: o.effort.unwrap_or(d.effort),
+        layers: o.layers.clone(),
+        directions: o.directions.clone().unwrap_or_default(),
+        ..d
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotateOrder {
@@ -775,6 +880,7 @@ impl Command {
             | AddSheet { .. }
             | ReorderSheets { .. }
             | TidySheet { .. }
+            | LayoutSchematic { .. }
             | PlaceSymbol { .. }
             | MoveSymbol { .. }
             | RotateSymbol { .. }
@@ -986,6 +1092,8 @@ pub fn sync_changes(before: &Project, after: &Project) -> Vec<SyncChange> {
 pub struct Applied {
     pub created: Vec<Id>,
     pub warnings: Vec<String>,
+    /// What `AutoRoute` did, per net (in a batch: the last `AutoRoute`).
+    pub route: Option<router::RouteReport>,
 }
 
 /// Why an agent may not submit `cmd` against project `p`, looking inside batches: only a person
@@ -1588,6 +1696,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     use Command::*;
     let mut created = vec![];
     let mut warnings = vec![];
+    let mut route = None;
     match cmd {
         SetProjectName { name } => {
             if name.trim().is_empty() {
@@ -1945,6 +2054,12 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         TidySheet { sheet_id } => {
             let sheet = sheet_or_first(p, sheet_id)?;
             let done = crate::tidy::tidy_sheet(p, &sheet)?;
+            created.extend(done.created);
+            warnings.extend(done.warnings);
+        }
+        LayoutSchematic { sheet_id } => {
+            let sheet = sheet_or_first(p, sheet_id)?;
+            let done = crate::schematic_layout::layout_sheet(p, &sheet)?;
             created.extend(done.created);
             warnings.extend(done.warnings);
         }
@@ -3525,21 +3640,44 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             p.pcb.board.outline_arcs = arcs;
         }
-        AutoPlace { grid } => {
+        AutoPlace {
+            grid,
+            only_unplaced,
+            bottom_passives,
+        } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before placement".into(),
                 ));
             }
-            let res = placer::place(p, grid.unwrap_or(500_000), 300_000);
-            for (id, pos, rot) in &res.moves {
+            if grid.is_some_and(|g| g <= 0) {
+                return Err(CommandError::Invalid(
+                    "the placement grid must be positive".into(),
+                ));
+            }
+            let mut opt = placer::Options {
+                only_unplaced: *only_unplaced,
+                bottom_passives: *bottom_passives,
+                ..Default::default()
+            };
+            if let Some(g) = grid {
+                opt.grid = *g;
+            }
+            let res = placer::place(p, &opt);
+            if *only_unplaced && res.moves.is_empty() && res.unplaced.is_empty() {
+                return Err(CommandError::NothingTo(
+                    "place: every footprint is already on the board".into(),
+                ));
+            }
+            for m in &res.moves {
                 let fp = p
                     .pcb
                     .footprints
-                    .get_mut(id)
+                    .get_mut(&m.footprint_id)
                     .expect("placer returns existing ids");
-                fp.position = *pos;
-                fp.rotation = *rot;
+                fp.position = m.position;
+                fp.rotation = m.rotation;
+                fp.side = m.side;
             }
             for (id, why) in res.unplaced {
                 warnings.push(format!(
@@ -3558,20 +3696,37 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for f in a.findings.iter().take(10) {
                 warnings.push(format!("{}: {}", f.rule, f.message));
             }
+            if a.findings.len() > 10 {
+                warnings.push(format!(
+                    "{} more finding(s): call analyze_placement",
+                    a.findings.len() - 10
+                ));
+            }
+            let why: Vec<&str> = a
+                .rationale
+                .iter()
+                .take(60)
+                .map(|r| r.text.as_str())
+                .collect();
+            let more = a.rationale.len() - why.len();
+            warnings.push(format!(
+                "why each part stands where it does: {}{}",
+                why.join("; "),
+                if more > 0 {
+                    format!("; and {more} more in analyze_placement")
+                } else {
+                    String::new()
+                }
+            ));
         }
-        AutoRoute { nets } => {
+        AutoRoute { nets, options } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before routing".into(),
                 ));
             }
-            let res = router::route(
-                p,
-                &router::RouterOptions {
-                    nets: nets.clone(),
-                    ..Default::default()
-                },
-            );
+            let res = router::route(p, &route_options(p, nets, options)?);
+            route = Some(res.report());
             if res.routed_connections == 0 && res.failed_connections.is_empty() {
                 // Say which nets are still open, so a filtered call is not read as "all done".
                 let open: std::collections::BTreeSet<String> = eak_engineering::copper::analyse(p)
@@ -3664,7 +3819,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             if res.passes.len() > 1 || res.ripups > 0 || res.stagnated {
                 warnings.push(format!(
-                    "router: {} pass(es), {} rip-up(s) of lower-priority routes{}",
+                    "router: {} pass(es), {} rip-up(s) of routes{}",
                     res.passes.len(),
                     res.ripups,
                     if res.stagnated {
@@ -4073,6 +4228,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     }
                 })?;
                 created.extend(step.created);
+                route = step.route.or(route);
                 warnings.extend(
                     step.warnings
                         .into_iter()
@@ -4090,7 +4246,11 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             dissolved.join(", ")
         ));
     }
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route,
+    })
 }
 
 /// A field that is present (even as `null`) decodes to `Some`, so `Option<Option<T>>` tells

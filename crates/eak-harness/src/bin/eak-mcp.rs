@@ -2,6 +2,11 @@
 //! dedicated command.
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first().map(String::as_str);
+    if let Some("-V" | "--version" | "version") = first {
+        println!("eak-mcp {}", eak_core::version::build_version());
+        return;
+    }
     args.push("mcp".into());
     std::process::exit(eak_harness::cli::main_with(args));
 }

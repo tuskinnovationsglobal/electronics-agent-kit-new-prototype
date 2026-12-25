@@ -22,6 +22,7 @@ OPTIONS (default from the EAK terminal session environment):
   --propose             design tools build a proposal the user applies in EAK; the
                         project does not change   [$EAK_HARNESS_APPLY_MODE=propose]
   --json                print one JSON object
+  -V, --version         print version, commit and build date (also: eak version)
 
 COMMANDS:
   tools                         list tools (category, schema)
@@ -40,6 +41,12 @@ COMMANDS:
   render [SHEET]                draw a sheet (id, name or number; default all) to SVG and
                                 PDF files; prints paths, sizes and bounding boxes
   readability [SHEET]           schematic readability report (SCH-001..015, neat, score)
+  parts [WORDS...]              search library parts (words, all must match)
+  part <ID>                     one part: pins, pads, ratings, verification status
+  import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]
+                                add a part from a .kicad_sym and a .kicad_mod file to the
+                                project library, unverified; ARGS_JSON holds the other
+                                import_kicad_part arguments (symbol_name, pin_map, ...)
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
   export-dsn [FILE]             export Specctra .dsn for external autorouters
@@ -75,6 +82,11 @@ fn read_arg(s: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("invalid JSON: {e}"))
 }
 
+/// A path as the running app must see it: its working directory is not the caller's.
+fn absolute(path: &str) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
 /// A JSON argument: inline JSON, `-` for stdin, or a path to a JSON file.
 fn read_json_or_file(s: &str) -> Result<Value, String> {
     let t = s.trim_start();
@@ -100,6 +112,10 @@ fn write_line(w: &mut impl std::io::Write, s: &str) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         r => r,
     }
+}
+
+fn print_version() {
+    out(&format!("eak {}", eak_core::version::build_version()));
 }
 
 fn exit_code(v: &Value) -> i32 {
@@ -159,6 +175,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 out(USAGE);
                 return 0;
             }
+            "-V" | "--version" => {
+                print_version();
+                return 0;
+            }
             _ => {
                 rest.push(a);
                 Ok(())
@@ -186,6 +206,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                     1
                 }
             };
+        }
+        "version" => {
+            print_version();
+            return 0;
         }
         "guide" if !json_out => {
             out(crate::GUIDE);
@@ -253,6 +277,35 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 None => json!({}),
             },
         ),
+        "parts" => {
+            let query = rest[1..].join(" ");
+            ("search_parts".into(), json!({"query": query}))
+        }
+        "part" => match a(1) {
+            Some(id) => ("describe_part".into(), json!({"component_id": id})),
+            None => return usage("part <ID>"),
+        },
+        "import-kicad" => {
+            let how = "import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]";
+            let rev = a(1).and_then(|s| s.parse::<u64>().ok());
+            let (Some(rev), Some(sym), Some(module), Some(licence), Some(source)) =
+                (rev, a(2), a(3), a(4), a(5))
+            else {
+                return usage(how);
+            };
+            let mut args = match a(6).map(|s| read_arg(&s)) {
+                Some(Ok(v)) if v.is_object() => v,
+                Some(Ok(_)) => return usage(how),
+                Some(Err(e)) => return usage(&e),
+                None => json!({}),
+            };
+            args["expected_revision"] = json!(rev);
+            args["symbol_path"] = json!(absolute(&sym));
+            args["footprint_path"] = json!(absolute(&module));
+            args["licence"] = json!(licence);
+            args["source"] = json!(source);
+            (crate::parts::IMPORT.into(), args)
+        }
         "import-ses" => {
             let (Some(rev), Some(path)) = (a(1).and_then(|s| s.parse::<u64>().ok()), a(2)) else {
                 return usage("import-ses <REV> <FILE>");

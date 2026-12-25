@@ -188,8 +188,15 @@ pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<St
     b.run(C::SyncSchematicToPcb)?;
     b.run(C::AutoPlace {
         grid: Some(1_000_000),
+        only_unplaced: false,
+        bottom_passives: false,
     })?;
-    let mut warnings = b.run(C::AutoRoute { nets: None })?.warnings;
+    let mut warnings = b
+        .run(C::AutoRoute {
+            nets: None,
+            options: Default::default(),
+        })?
+        .warnings;
     b.run(C::AddZone {
         layer: CopperLayer::Bottom,
         net: "GND".into(),

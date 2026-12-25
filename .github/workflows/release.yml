@@ -6,7 +6,8 @@ name: release
 #     apps/desktop/src-tauri/tauri.conf.json at that commit, and the release is named after the tag
 #     (a pre-release when the tag has a -suffix).
 #   - manual dispatch: gh workflow run release.yml -R NijoP/electronics-agent-kit-new-prototype [-f sha=<full commit sha>]
-#     publishes a pre-release tagged prebuilt-<date>-<sha7> (the tag the one-line installers pick).
+#     publishes a pre-release tagged prebuilt-<date>-<sha7>.
+# The one-line installers pick the newest release of either kind.
 # Every build is UNSIGNED (no signing secrets exist): Windows SmartScreen / macOS Gatekeeper apply.
 on:
   push:
@@ -37,6 +38,8 @@ jobs:
       tag: ${{ steps.pick.outputs.tag }}
       tag_exists: ${{ steps.pick.outputs.tag_exists }}
       prerelease: ${{ steps.pick.outputs.prerelease }}
+      version: ${{ steps.pick.outputs.version }}
+      build_date: ${{ steps.pick.outputs.build_date }}
     steps:
       - id: pick
         env:
@@ -46,6 +49,7 @@ jobs:
           set -euo pipefail
           sha="${INPUT_SHA:-$GITHUB_SHA}"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be a full 40-character commit id, got '$sha'" >&2; exit 1; }
+          have="$(gh api "repos/$GITHUB_REPOSITORY/contents/apps/desktop/src-tauri/tauri.conf.json?ref=$sha" --jq .content | base64 -d | jq -r .version)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag="$GITHUB_REF_NAME"
             [ "$sha" = "$GITHUB_SHA" ] || { echo "a tag release builds the tagged commit $GITHUB_SHA; do not pass sha=$sha" >&2; exit 1; }
@@ -53,11 +57,12 @@ jobs:
               || { echo "version tags must look like v1.2.3 or v1.2.3-rc.1, got '$tag'" >&2; exit 1; }
             want="${BASH_REMATCH[1]}"
             if [ -n "${BASH_REMATCH[2]}" ]; then prerelease=true; else prerelease=false; fi
-            have="$(gh api "repos/$GITHUB_REPOSITORY/contents/apps/desktop/src-tauri/tauri.conf.json?ref=$sha" --jq .content | base64 -d | jq -r .version)"
             [ "$have" = "$want" ] || { echo "tag $tag says version $want but the app at $sha is version $have: bump the version first" >&2; exit 1; }
             tag_exists=true
+            version="${tag#v}"
           else
             tag="prebuilt-$(date -u +%Y%m%d)-${sha:0:7}"
+            version="$have-prebuilt.$(date -u +%Y%m%d)"
             prerelease=true
             tag_exists=false
           fi
@@ -69,6 +74,8 @@ jobs:
             echo "tag=$tag"
             echo "tag_exists=$tag_exists"
             echo "prerelease=$prerelease"
+            echo "version=$version"
+            echo "build_date=$(date -u +%F)"
           } >> "$GITHUB_OUTPUT"
           echo "Releasing $sha as $tag (prerelease: $prerelease; green ci run: $run)" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -85,6 +92,11 @@ jobs:
           - { name: macos-x86_64, runner: macos-15-intel, os: macos, arch: x86_64, bundles: dmg }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
+    # Compiled into eak, eak-mcp and the desktop app (crates/eak-core/src/version.rs, src/version.ts).
+    env:
+      EAK_RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+      EAK_COMMIT: ${{ needs.verify.outputs.sha }}
+      EAK_BUILD_DATE: ${{ needs.verify.outputs.build_date }}
     defaults:
       run:
         shell: bash
@@ -106,6 +118,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev pkg-config file
+      - name: eak CLI and MCP server, staged as sidecars of the desktop bundles
+        run: |
+          cargo build --release --locked -p eak-harness --bins
+          bash scripts/stage-sidecars.sh release
       - name: Desktop bundles (unsigned)
         working-directory: apps/desktop
         env:
@@ -113,9 +129,7 @@ jobs:
           NO_STRIP: 'true'
         run: |
           npm ci --no-audit --no-fund
-          npm run tauri -- build --ci --bundles "${{ matrix.bundles }}"
-      - name: eak CLI and MCP server
-        run: cargo build --release --locked -p eak-harness --bins
+          npm run tauri -- build --ci --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.bundle.conf.json -- --locked
       - name: Collect assets, CLI archive and checksums
         run: |
           set -euo pipefail
@@ -139,6 +153,10 @@ jobs:
           files="$(ls | grep -v '^toolchain-')"
           if command -v sha256sum >/dev/null 2>&1; then sha256sum -- $files > "SHA256SUMS.${{ matrix.name }}"; else shasum -a 256 -- $files > "SHA256SUMS.${{ matrix.name }}"; fi
           cat "SHA256SUMS.${{ matrix.name }}"
+      - name: Every installer contains eak-desktop, eak and eak-mcp of this build
+        run: |
+          shopt -s nullglob
+          bash scripts/check-bundle-contents.sh dist-assets/*.deb dist-assets/*.AppImage dist-assets/*.dmg dist-assets/*-setup.exe
       - name: Installer smoke test with the verified local assets (Linux, macOS)
         if: matrix.os != 'windows'
         env:
@@ -148,7 +166,10 @@ jobs:
           set -euo pipefail
           cp "$EAK_ASSET_DIR/SHA256SUMS.${{ matrix.name }}" "$EAK_ASSET_DIR/SHA256SUMS"
           bash scripts/install.sh
+          "$HOME/.local/bin/eak" --version | grep -F "$EAK_RELEASE_VERSION"
+          "$HOME/.local/bin/eak-mcp" --version | grep -F "$EAK_RELEASE_VERSION"
           bash scripts/install.sh --uninstall
+          [ ! -e "$HOME/.local/bin/eak" ]
           rm -f "$EAK_ASSET_DIR/SHA256SUMS"
       - name: Installer smoke test with the verified local assets (Windows)
         if: matrix.os == 'windows'
@@ -161,6 +182,10 @@ jobs:
           Copy-Item "$env:EAK_ASSET_DIR\SHA256SUMS.${{ matrix.name }}" "$env:EAK_ASSET_DIR\SHA256SUMS"
           & ./scripts/install.ps1
           if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          foreach ($b in 'eak', 'eak-mcp') {
+            $v = & "$env:LOCALAPPDATA\EAK\$b.exe" --version
+            if ("$v" -notlike "$b $env:EAK_RELEASE_VERSION *") { throw "installed $b reports '$v'" }
+          }
           $env:EAK_UNINSTALL = '1'
           & ./scripts/install.ps1
           if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
@@ -188,6 +213,7 @@ jobs:
           SHA: ${{ needs.verify.outputs.sha }}
           CI_RUN: ${{ needs.verify.outputs.ci_run }}
           TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
           TAG_EXISTS: ${{ needs.verify.outputs.tag_exists }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
@@ -202,6 +228,7 @@ jobs:
             echo '{'
             echo "  \"commit\": \"$SHA\","
             echo "  \"tag\": \"$tag\","
+            echo "  \"version\": \"$VERSION\","
             echo "  \"ci_run\": \"$CI_RUN\","
             echo "  \"release_run\": \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\","
             echo "  \"built_at_utc\": \"$(date -u +%FT%TZ)\","
@@ -227,11 +254,12 @@ jobs:
           cat provenance.json
           # The tag points at exactly the CI-green commit (a pushed version tag already does; verify
           # checked it); the release is then made from that tag.
-          if [ "$TAG_EXISTS" != true ]; then
+          # A re-run of a failed publish finds the tag it made the first time.
+          if [ "$TAG_EXISTS" != true ] && ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" > /dev/null
           fi
           if [ "$PRERELEASE" = true ]; then pre=(--prerelease); kind='unsigned pre-release'; else pre=(); kind='unsigned'; fi
           case "$tag" in prebuilt-*) title="EAK prebuilt $tag ($kind)" ;; *) title="EAK $tag ($kind)" ;; esac
           gh release create "$tag" ./* --repo "$GITHUB_REPOSITORY" --verify-tag "${pre[@]}" \
             --title "$title" \
-            --notes "Unsigned prebuilt bundles and the eak CLI built from commit $SHA, which passed CI ($CI_RUN). Verify with SHA256SUMS; build details are in provenance.json. Windows SmartScreen and macOS Gatekeeper will warn because nothing is code-signed or notarized. Not a manufacturing-ready claim and not an installer-tested-on-hardware claim."
+            --notes "Unsigned prebuilt bundles (each contains the eak CLI and eak-mcp) and the standalone eak CLI built from commit $SHA, which passed CI ($CI_RUN). Verify with SHA256SUMS; build details are in provenance.json. Windows SmartScreen and macOS Gatekeeper will warn because nothing is code-signed or notarized. Not a manufacturing-ready claim and not an installer-tested-on-hardware claim."

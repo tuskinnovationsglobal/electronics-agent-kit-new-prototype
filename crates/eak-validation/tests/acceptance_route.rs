@@ -274,7 +274,13 @@ fn constrained_usb_device_is_auto_routed_complete_coupled_and_drc_clean() {
     assert_eq!(pair.impedance_within_tolerance, Some(true), "{pair:?}");
     assert!(pair.note.contains("IPC-2141A"), "{}", pair.note);
 
-    run(&mut e, C::AutoRoute { nets: None });
+    run(
+        &mut e,
+        C::AutoRoute {
+            nets: None,
+            options: Default::default(),
+        },
+    );
     let plane = vec![
         Point::mm(0.5, 0.5),
         Point::mm(59.5, 0.5),

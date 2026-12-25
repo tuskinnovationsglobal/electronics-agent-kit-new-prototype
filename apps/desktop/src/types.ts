@@ -404,8 +404,16 @@ export type Command =
   | { type: "AddBoardCutout"; outline: Point[] }
   | { type: "DeleteBoardCutout"; cutout_id: Id }
   | { type: "SetOutlineArc"; edge: number; sweep_deg: number | null }
-  | { type: "AutoPlace"; grid: Nm | null }
-  | { type: "AutoRoute"; nets: string[] | null }
+  | { type: "AutoPlace"; grid: Nm | null; only_unplaced?: boolean; bottom_passives?: boolean }
+  | {
+      type: "AutoRoute";
+      nets: string[] | null;
+      grid?: number;
+      max_passes?: number;
+      effort?: number;
+      layers?: CopperLayer[];
+      directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
+    }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }
   | { type: "AddSheet"; name: string }
@@ -413,6 +421,7 @@ export type Command =
   | { type: "DeleteSheet"; sheet_id: Id }
   | { type: "ReorderSheets"; sheet_ids: Id[] }
   | { type: "TidySheet"; sheet_id?: Id | null }
+  | { type: "LayoutSchematic"; sheet_id?: Id | null }
   | { type: "DeleteSheetGraphic"; graphic_id: Id }
   | { type: "DeleteBus"; bus_id: Id }
   | { type: "DeleteBusEntry"; entry_id: Id }

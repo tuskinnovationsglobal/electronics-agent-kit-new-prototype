@@ -18,6 +18,7 @@
 //! * `builtin`  – the built-in, provenance-tagged starter component library.
 //! * `units`    – typed physical quantities (from the earlier EAK prototype; not IR fields).
 //! * `datasheet` – datasheet-aware values, supplier refs, fact labels (not IR fields; ADR-0024).
+//! * `version`  – which build this is, for `--version` and About.
 
 pub mod builtin;
 pub mod datasheet;
@@ -34,6 +35,7 @@ pub mod pinmap;
 pub mod requirements;
 pub mod sexpr;
 pub mod units;
+pub mod version;
 
 pub use geom::{Nm, Point, Rect, Rotation};
 pub use graphic::{Graphic, LineStyle, Stroke};

@@ -256,8 +256,10 @@ Rules:\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
 - For clean, readable schematics (even on multi-sheet designs):\n\
   * Never create duplicate sheets; inspect existing sheet ids/names in get_design_summary first.\n\
-  * Place symbols on a 2.54 mm (2540000 nm) grid with at least 25 mm (25000000 nm) horizontal and 20 mm (20000000 nm) vertical spacing; never overlap symbol bodies (if PlaceSymbol warns of overlap, move that symbol to a free grid position).\n\
-  * Prefer ConnectPins (for pin-to-pin wires on the same sheet) and LabelPin (for power/net labels) instead of raw AddWire/AddNetLabel with guessed coordinates.\n\
+  * Place symbols roughly, on a 2.54 mm (2540000 nm) grid about 25 mm (25000000 nm) apart, inside the sheet and without overlap, so pins of different nets never touch.\n\
+  * Connect by net: ConnectPins for pins on the same sheet, LabelPin for supplies, grounds (kind power) and nets that leave the sheet; not raw AddWire/AddNetLabel with guessed coordinates.\n\
+  * Exact positions do not matter: place parts roughly, connect everything, then call LayoutSchematic once per sheet. It places and wires the sheet neatly without changing the netlist. If it does not fit, move a function to another sheet.\n\
+  * Then run the readability report (schematic_readability, where that tool is available) and fix what it finds, and run ERC again.\n\
 - Use the calc_* tools for engineering numbers; do not compute them yourself.\n\
 - A command being accepted is not validation. Never claim a design is verified, correct, or manufacturing-ready; report ERC/DRC findings and their not_implemented/limitations lists as given.\n\
 - If a command is rejected as stale, refresh with get_design_summary before retrying."

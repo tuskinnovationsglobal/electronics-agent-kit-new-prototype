@@ -9,7 +9,7 @@
 #   CARGO_BUILD_JOBS   parallel rustc jobs (lower it on small-RAM machines)
 #   EAK_BUNDLES        comma-separated Tauri bundle targets (default: deb,appimage on Linux)
 #
-# Steps: clean `npm ci` from package-lock.json, `tauri build` (frontend `npm run build` runs via
+# Steps: build and stage the bundled `eak` and `eak-mcp`, clean `npm ci` from package-lock.json, `tauri build` (frontend `npm run build` runs via
 # beforeBuildCommand, then cargo --release with Cargo.lock), copy bundles, write SHA256SUMS.
 # No Python is used. Requires the Linux prerequisites listed in README.md.
 set -euo pipefail
@@ -33,7 +33,9 @@ fi
 
 echo "== EAK $version release build (bundles: $bundles) at $(git -C "$repo" rev-parse HEAD)"
 (cd "$repo/apps/desktop" && npm ci --no-audit --no-fund)
-(cd "$repo/apps/desktop" && npx tauri build --ci --bundles "$bundles")
+(cd "$repo" && CARGO_TARGET_DIR="$target_dir" cargo build --release --locked -p eak-harness --bins)
+CARGO_TARGET_DIR="$target_dir" bash "$repo/scripts/stage-sidecars.sh" release
+(cd "$repo/apps/desktop" && npx tauri build --ci --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json)
 
 bundle_dir="$target_dir/release/bundle"
 mkdir -p "$out"

@@ -93,6 +93,20 @@ fn scan_lists_table_entries_and_folder_libraries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Regression: the folder import of the desktop app stored mirrored footprints.
+#[test]
+fn folder_import_keeps_the_handedness_of_a_footprint() {
+    let dir = fixture("asym");
+    let asym = include_str!("fixtures/EAK_Asym_Demo.kicad_mod");
+    std::fs::write(dir.join("DemoFP.pretty").join("Asym.kicad_mod"), asym).unwrap();
+    let imp = import_folder(&dir, &opts()).unwrap();
+    let f = imp.footprints.iter().find(|f| f.name == "Asym").unwrap();
+    let pads = &f.footprint.def.pads;
+    let y: Vec<i64> = pads.iter().map(|p| p.position.y).collect();
+    assert_eq!(y, [1_000_000, -1_000_000, -500_000], "Y up");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn import_pairs_reports_unpaired_and_carries_metadata() {
     let dir = fixture("import");

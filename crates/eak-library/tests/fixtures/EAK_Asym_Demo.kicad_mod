@@ -1,0 +1,8 @@
+(footprint "EAK_Asym_Demo" (version 20240108) (generator "eak-test-fixture") (layer "F.Cu")
+  (descr "Three pads that no turn or mirror maps onto each other, authored for EAK tests; pad 1 is top left in KiCad")
+  (attr smd)
+  (fp_rect (start -3 -2) (end 3 2) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" smd rect (at -2 -1) (size 1 0.6) (layers "F.Cu" "F.Paste" "F.Mask"))
+  (pad "2" smd rect (at -2 1) (size 1 0.6) (layers "F.Cu" "F.Paste" "F.Mask"))
+  (pad "3" smd rect (at 2 0.5) (size 1 0.6) (layers "F.Cu" "F.Paste" "F.Mask"))
+)
