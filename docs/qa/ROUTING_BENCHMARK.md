@@ -145,35 +145,35 @@ router (ADR-0080).
 
 | Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `usbc_sensor_2l` | 2 | 2 | given | 92 | 98.9 | 0 | 38 | 1.06 | 1.2 SWDIO | – | 6.5 | ok |
-| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 98.9 | 0 | 34 | 1.05 | 1.3 RX | – | 2.2 | ok |
-| `mixed_tht_2l` | 1 | 2 | given | 79 | 100.0 | 0 | 42 | 1.01 | 1.1 LED_A | – | 2.4 | ok |
-| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 100.0 | 0 | 24 | 1.02 | 1.6 SCK | – | 1.6 | ok |
-| `keepout_cutout_2l` | 2 | 2 | given | 67 | 97.0 | 0 | 39 | 1.13 | 1.4 IO3 | – | 1.7 | ok |
+| `usbc_sensor_2l` | 2 | 2 | given | 92 | 100.0 | 0 | 48 | 1.08 | 1.3 NRST | – | 0.8 | ok |
+| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 98.9 | 0 | 34 | 1.05 | 1.3 RX | – | 2.6 | ok |
+| `mixed_tht_2l` | 1 | 2 | given | 79 | 100.0 | 0 | 38 | 1.01 | 1.1 LED | – | 1.7 | ok |
+| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 100.0 | 0 | 25 | 1.02 | 1.4 SCK | – | 0.9 | ok |
+| `keepout_cutout_2l` | 2 | 2 | given | 67 | 97.0 | 0 | 41 | 1.13 | 1.4 IO3 | – | 1.5 | ok |
 | `keepout_cutout_2l` | 2 | 2 | autoplace | 67 | 97.0 | 0 | 33 | 1.13 | 1.7 TX | – | 0.5 | ok |
-| `bus_2l` | 2 | 2 | given | 66 | 100.0 | 0 | 35 | 1.02 | 1.1 +5V | – | 3.4 | ok |
+| `bus_2l` | 2 | 2 | given | 66 | 100.0 | 0 | 36 | 1.02 | 1.1 BUS13 | – | 3.4 | ok |
 | `bus_2l` | 2 | 2 | autoplace | 66 | 100.0 | 0 | 33 | 1.02 | 1.2 BUS0 | – | 1.4 | ok |
-| `qfp_planes_4l` | 3 | 4 | given | 88 | 98.9 | 0 | 84 | 1.11 | 1.4 PB3 | – | 1.0 | ok |
-| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 98.9 | 0 | 77 | 1.22 | 7.0 NRST | – | 0.6 | ok |
-| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 100.0 | 1 | 48 | 1.06 | 1.1 USB_P | 74 % | 0.6 | ok |
-| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 100.0 | 1 | 44 | 1.06 | 1.1 LVC_P | 74 % | 0.2 | ok |
-| `bga256_6l` | 4 | 6 | given | 196 | 100.0 | 0 | 144 | 1.02 | 1.1 LED2 | – | 2.7 | ok |
-| `bga256_6l` | 4 | 6 | autoplace | 196 | 100.0 | 0 | 246 | 1.14 | 3.3 M0 | – | 5.1 | ok |
-| `dual_bga_16l` | 5 | 16 | given | 320 | 100.0 | 3 | 319 | 1.01 | 1.1 L39 | 0 % | 21.5 | ok |
-| `dual_bga_16l` | 5 | 16 | autoplace | 320 | 100.0 | 4 | 331 | 1.04 | 1.2 S3 | 0 % | 20.8 | ok |
+| `qfp_planes_4l` | 3 | 4 | given | 88 | 98.9 | 0 | 84 | 1.11 | 1.4 PB3 | – | 1.1 | ok |
+| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 98.9 | 0 | 77 | 1.22 | 7.0 NRST | – | 0.7 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 100.0 | 0 | 48 | 1.07 | 1.3 USB_P | 88 % | 0.8 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 100.0 | 0 | 44 | 1.07 | 1.1 LVC_P | 74 % | 0.5 | ok |
+| `bga256_6l` | 4 | 6 | given | 196 | 100.0 | 0 | 144 | 1.02 | 1.1 LED2 | – | 2.9 | ok |
+| `bga256_6l` | 4 | 6 | autoplace | 196 | 100.0 | 0 | 246 | 1.14 | 3.3 M0 | – | 5.2 | ok |
+| `dual_bga_16l` | 5 | 16 | given | 320 | 100.0 | 1 | 328 | 1.01 | 1.3 SER3_P | 81 % | 40.5 | ok |
+| `dual_bga_16l` | 5 | 16 | autoplace | 320 | 100.0 | 0 | 334 | 1.05 | 1.3 SER1_P | 83 % | 20.1 | ok |
 
 ### Held-out boards
 
 | Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `usbc_charger_2l` | 2 | 2 | given | 62 | 100.0 | 0 | 31 | 1.05 | 1.3 withheld | – | 2.5 | ok |
-| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 98.4 | 0 | 22 | 1.06 | 1.6 withheld | – | 1.3 | ok |
-| `bus_slots_4l` | 3 | 4 | given | 80 | 100.0 | 0 | 193 | 1.06 | 1.4 withheld | – | 21.5 | ok |
-| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 98.8 | 0 | 123 | 1.28 | 6.3 withheld | – | 11.8 | ok |
-| `qfn_pairs_4l` | 4 | 4 | given | 72 | 98.6 | 1 | 40 | 1.04 | 1.1 withheld | 93 % | 0.8 | ok |
-| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 98.6 | 1 | 43 | 1.15 | 1.4 withheld | 64 % | 3.2 | ok |
-| `bga196_8l` | 5 | 8 | given | 168 | 100.0 | 0 | 134 | 1.04 | 1.2 withheld | – | 6.4 | ok |
-| `bga196_8l` | 5 | 8 | autoplace | 168 | 99.4 | 0 | 169 | 1.08 | 1.5 withheld | – | 6.6 | ok |
+| `usbc_charger_2l` | 2 | 2 | given | 62 | 100.0 | 0 | 31 | 1.06 | 1.4 withheld | – | 0.4 | ok |
+| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 98.4 | 0 | 22 | 1.06 | 1.6 withheld | – | 1.6 | ok |
+| `bus_slots_4l` | 3 | 4 | given | 80 | 100.0 | 0 | 182 | 1.07 | 1.7 withheld | – | 24.6 | ok |
+| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 100.0 | 0 | 126 | 1.28 | 6.3 withheld | – | 11.1 | ok |
+| `qfn_pairs_4l` | 4 | 4 | given | 72 | 98.6 | 0 | 40 | 1.04 | 1.1 withheld | 93 % | 0.9 | ok |
+| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 98.6 | 0 | 47 | 1.24 | 1.4 withheld | 88 % | 0.9 | ok |
+| `bga196_8l` | 5 | 8 | given | 168 | 100.0 | 0 | 134 | 1.04 | 1.2 withheld | – | 6.3 | ok |
+| `bga196_8l` | 5 | 8 | autoplace | 168 | 99.4 | 0 | 169 | 1.08 | 1.5 withheld | – | 6.8 | ok |
 
-All DRC errors in the table are DRC-024: declared pairs whose members were not routed together at
-the declared gap.
+The DRC error in the table is DRC-024: one declared pair whose members differ in length by more than
+its limit.
