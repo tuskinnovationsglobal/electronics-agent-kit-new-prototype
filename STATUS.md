@@ -1,6 +1,6 @@
 # EAK status
 
-The only status document. Checked against the code on `main` at `034a0d8c` on 2026-12-25 (after #248).
+The only status document. Checked against the code on `main` at `ae55d34a` on 2026-12-25 (after #231).
 Direction: [ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md).
 
 **EAK is a pre-release. No board made with it is on record as fabricated, no independent engineer has
@@ -11,8 +11,8 @@ reviewed its results, and no output of it may be called ready for manufacture.**
   Windows for every pull request, and also on macOS (arm64, x64) on `main`. Frontend tests run on Linux.
 - `ui-evidence` drives the debug app in a real window on Linux under Xvfb
   ([scenarios](docs/qa/UI_EVIDENCE.md)). It does not run on Windows or macOS. The last finished run
-  ([51848401396](https://github.com/tuskinnovationsglobal/electronics-agent-kit-new-prototype/actions/runs/51848401396),
-  the branch of #245) passed; the run on `main` had not finished when this was written.
+  ([51848981482](https://github.com/tuskinnovationsglobal/electronics-agent-kit-new-prototype/actions/runs/51848981482),
+  the branch of #231) passed; the run on `main` had not finished when this was written.
 - "Works" below means implemented and covered by automated tests. It does not mean proven on real
   hardware or accepted by a fabricator.
 
@@ -37,7 +37,7 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 | Simulation | ngspice `.op` and `.tran`, if installed; generic models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
 | Agent tools | `eak` CLI and `eak-mcp`: 196 tools, 35 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
 | Agent workflow | Built-in [playbook](docs/agents/PLAYBOOK.md). Agents cannot update the PCB while ERC or readability has errors, nor export a non-draft package without clean ERC and DRC. Only a person can waive the PCB gate |
-| Desktop app | Simplified shell with 5 navigation entries; Agents workspace, proposals to review, embedded terminal. It reads check results made by the CLI. 127 IPC commands |
+| Desktop app | Simplified shell with 5 navigation entries; proposals to review; embedded terminal. The Agents panel picks a ready agent, and Claude Code and Codex answer in the chat; OpenCode, Gemini CLI and Kimi Code open in a terminal. It reads check results made by the CLI. 126 IPC commands |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
 | Releases | v0.2.0-rc.7 has unsigned packages for Linux x64, Windows x64 and macOS (arm64, x64). The next release will also contain `eak` and `eak-mcp` in each package |
 
@@ -84,7 +84,7 @@ A lower score does not fail the benchmark job. Details: [ROUTING_BENCHMARK.md](d
   imported again.
 - **Agents:** one end-to-end run is on record, with Claude Code (2026-11-15,
   [DEVBOARD_E2E.md](docs/qa/DEVBOARD_E2E.md)); it left ERC and DRC errors. It predates the playbook and
-  the gates. CI uses fake agent programs.
+  the gates. CI uses fake agent programs, and the Codex chat was never tried with a running Codex.
 - **Packages** are unsigned and not notarized. The rc.7 desktop packages lack `eak` and `eak-mcp`;
   install the CLI archive as well.
 
