@@ -44,9 +44,6 @@
 .ag-msg-body { margin: var(--s-half) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-msg-meta { font-size: var(--fs-xs); margin-top: var(--s-half); overflow-wrap: anywhere; }
 .ag-brief { padding: var(--s-1); border-radius: var(--r-1); background: var(--bg-raised); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ag-launch { display: grid; gap: var(--s-1); max-width: 560px; }
-.ag-launch label { display: grid; gap: var(--s-half); }
-.ag-launch label.inline { display: inline-flex; align-items: center; gap: var(--s-half); }
 .ag-log { margin: 0; max-height: 320px; overflow: auto; padding: var(--s-1); border-radius: var(--r-1); background: var(--term-bg); font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .ag-inspector { min-height: 0; overflow: auto; padding: var(--s-2); border-left: var(--border) solid var(--line); background: var(--bg-panel); display: grid; gap: var(--s-1); align-content: start; }
@@ -136,6 +133,19 @@
 .ag-roster-more > summary, .ag-inspector-more > summary { cursor: pointer; user-select: none; margin-bottom: var(--s-half); }
 .ag-chat-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); flex-wrap: wrap; }
 
-.ag-cap-row { padding: var(--s-quarter) 0; border-bottom: var(--border) solid var(--hairline); display: grid; gap: 2px; }
-.ag-cap-head { display: flex; justify-content: space-between; gap: var(--s-1); font-size: var(--fs-sm); }
-.ag-cap-flags { font-size: var(--fs-xs); font-family: var(--mono); }
+/* One composer (ADR-0075): the agent chip, the fix-it line, first-send consent, and the start cards. */
+.ag-agent-chip { height: var(--h-md); max-width: 320px; padding: 0 var(--s-1); border: var(--border) solid var(--line-strong); border-radius: var(--r-pill); background: var(--bg-raised); color: var(--fg); font-size: var(--fs-sm); }
+.ag-agent-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.agents-ws .ag-fix { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; margin: 0; font-size: var(--fs-sm); }
+.ag-chat-composer > .ag-fix { padding: var(--s-half) var(--s-1); border-radius: var(--r-1); background: var(--bg-raised); }
+.ag-consent { padding: var(--s-1h); border: var(--border) solid var(--accent-line); border-radius: var(--r-2); background: var(--bg-raised); }
+.ag-consent p { margin: var(--s-half) 0 0; }
+.ag-chat-advanced { font-size: var(--fs-sm); }
+.ag-chat-advanced > summary { cursor: pointer; user-select: none; }
+.ag-chat-advanced > * + * { margin-top: var(--s-half); }
+.ag-setup { max-width: 860px; margin: var(--s-2) 0; }
+.ag-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-1h); }
+.ag-setup-card { display: flex; flex-direction: column; padding: var(--s-1h); border: var(--border) solid var(--line-strong); border-radius: var(--r-2); background: var(--bg-panel); }
+.agents-ws .ag-setup-card h3 { font-size: var(--fs-md); letter-spacing: normal; text-transform: none; color: var(--fg); }
+.ag-setup-card > p { flex: 1; }
+.ag-setup-more { display: flex; gap: var(--s-2); margin-top: var(--s-1h); }

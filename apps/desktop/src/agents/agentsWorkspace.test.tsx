@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 // Agents workspace (M2.1/M2.2, ADR-0058) against a mocked Tauri IPC: the roster, task graph,
 // needs-you and messages come from `weft_state` and the review queue only; a session restored from
-// an earlier run cannot be stopped and says why; a runtime that is not installed cannot launch and
-// says why; a verdict goes on the WEFT bus; nothing is read while the workspace is hidden. The
+// an earlier run cannot be stopped and says why; a verdict goes to the proposal's agent; nothing is
+// read while the workspace is hidden; the composer opens with the best ready agent, asks once before
+// it connects a CLI, and offers ways to start when nothing is ready (ADR-0075). The
 // backend is covered by src-tauri/tests/agents.rs and eak-agents; the real window by
 // e2e/scenarios/m2-agents.json.
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
-import type { AgentSession, ToolStatus } from "../settings/aiTools";
+import type { AgentSession } from "../settings/aiTools";
+import { forgetConsent, type Backend, type Readiness } from "./readiness";
 import type { Conversation, ConversationSummary } from "./chatTypes";
 import { AgentsWorkspace } from "./AgentsWorkspace";
 import type { WeftView } from "./weft";
@@ -57,24 +59,22 @@ const restored: AgentSession = {
   weft_id: "agent:claude-code@4",
   from_earlier_run: true,
 };
-const missing: ToolStatus = {
-  id: "claude",
-  label: "Claude Code",
-  install_url: "https://example.invalid/install",
-  binary: null,
-  version: null,
-  available: false,
-  reason: { kind: "missing_binary" },
-  signed_in: null,
-  auth_detail: null,
-  connected: null,
-  connection_detail: null,
-  connection_scope: null,
-  can_connect: true,
-  can_login: true,
-  surfaces: ["terminal", "headless"],
+const nim: Backend = {
+  id: "mock_nim",
+  kind: "api",
+  label: "NVIDIA NIM",
+  status: "connected",
+  ready: true,
+  failed: false,
+  model: "nvidia/nemotron-3-ultra-550b-a55b",
+  models: ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "discovered" as const })),
 };
+const claude: Backend = { id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: ["opus", "sonnet"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const })) };
+const ready = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [nim], suggested: "mock_nim", suggested_model: null, signed_out: [], local_detected: [], terminal_only: [], ...over });
 
+let readiness: Readiness;
+/** Set: `chat_send_message` is refused with this text and stores nothing. */
+let refusal: string | null;
 let indexError: string | null = null;
 let calls: { cmd: string; args: Record<string, unknown> }[];
 let conversationsMap: Record<string, Conversation>;
@@ -82,6 +82,9 @@ beforeEach(() => {
   calls = [];
   indexError = null;
   conversationsMap = {};
+  readiness = ready();
+  refusal = null;
+  forgetConsent();
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
@@ -97,8 +100,10 @@ beforeEach(() => {
         return [{ ts_ms: 1200, source: "weft", actor: PLAN, kind: "delegate", summary: "delegated t1", revision_before: null, revision_after: 2, op_id: null, proposal_id: null, task_id: "t1", objects: [], errors: null, warnings: null }];
       case "agent_sessions":
         return [restored];
-      case "agent_tools":
-        return [missing];
+      case "agent_readiness":
+        return readiness;
+      case "agent_tool_login":
+        return { id: 7 };
       case "agent_session_index_error":
         return indexError;
       case "agent_session_log":
@@ -126,8 +131,6 @@ beforeEach(() => {
             status: { state: "connected", detail: "Connected", checked_at: 1000, latency_ms: 120 },
           },
         ];
-      case "chat_runtime_capabilities":
-        return [];
       case "project_memory_get":
         return {
           project_id: String(args.project_id ?? "prj_1"),
@@ -201,6 +204,7 @@ beforeEach(() => {
         return c.summary;
       }
       case "chat_send_message": {
+        if (refusal) return Promise.reject(new Error(refusal));
         const cid = args.conversation_id as string;
         const c = conversationsMap[cid];
         const prompt = args.prompt as string;
@@ -316,7 +320,7 @@ const roster = () => within(screen.getByRole("navigation", { name: "Roster" }));
 const inspector = () => within(screen.getByRole("complementary", { name: "Inspector" }));
 
 describe("Agents workspace", () => {
-  it("shows the roster, task graph, needs-you and messages from the WEFT journal only", async () => {
+  it("shows the roster, task graph, needs-you and messages from the agent message log only", async () => {
     mount();
     fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     await within(screen.getByRole("region", { name: "Agents" })).findByRole("button", { name: "Agent planner (session s1)" });
@@ -337,7 +341,7 @@ describe("Agents workspace", () => {
     expect(await within(screen.getByRole("region", { name: "Activity" })).findByText("delegated t1")).toBeTruthy();
   });
 
-  it("a task shows its contract, revision binding and the fields WEFT does not record yet; Escape returns to the overview", async () => {
+  it("a task shows its contract, revision binding and the fields EAK does not record yet; Escape returns to the overview", async () => {
     mount();
     fireEvent.click(await roster().findByRole("button", { name: "Task Route the rails" }));
     expect(screen.getByRole("heading", { name: "Route the rails", level: 2 })).toBeTruthy();
@@ -365,18 +369,7 @@ describe("Agents workspace", () => {
     expect(calls.some((c) => c.cmd === "agent_tool_stop")).toBe(false);
   });
 
-  it("a runtime that is not installed cannot launch, sign in or connect, and says why", async () => {
-    mount();
-    fireEvent.click(await roster().findByRole("button", { name: "Runtime Claude Code" }));
-    for (const name of ["Launch session", "Sign in", "Connect"]) {
-      const b = screen.getByRole("button", { name }) as HTMLButtonElement;
-      expect(b.disabled, name).toBe(true);
-      expect(b.title, name).toBe("Claude Code is not installed");
-    }
-    expect(inspector().getByText("Not found")).toBeTruthy();
-  });
-
-  it("Request changes answers on the WEFT bus and discards the proposal (nothing is applied)", async () => {
+  it("Request changes answers the agent and discards the proposal (nothing is applied)", async () => {
     mount();
     fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     const needs = within(await screen.findByRole("region", { name: "Needs you now" }));
@@ -404,6 +397,7 @@ describe("Agents workspace", () => {
     mount();
     const box = await screen.findByRole("textbox", { name: "Engineering instruction" });
     fireEvent.change(box, { target: { value: "Rename project to Updated Board" } });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await screen.findByText(/Checked design summary and prepared SetProjectName proposal/);
@@ -427,6 +421,103 @@ describe("Agents workspace", () => {
     fireEvent.click(convSection.getByTitle("Delete conversation"));
     fireEvent.click(convSection.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(Object.keys(conversationsMap)).toHaveLength(0));
+  });
+});
+
+describe("Agents workspace: starting to work (ADR-0075)", () => {
+  const chip = () => screen.getByRole("combobox", { name: "Agent and model" }) as HTMLSelectElement;
+  const shown = () => chip().selectedOptions[0].textContent;
+  const type = (text: string) => fireEvent.change(screen.getByRole("textbox", { name: "Engineering instruction" }), { target: { value: text } });
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const sent = () => calls.filter((c) => c.cmd === "chat_send_message");
+
+  it("opens with the best ready agent chosen, one chip, and Propose and Lead under Advanced", async () => {
+    readiness = ready({ backends: [claude, nim], suggested: "cli:claude" });
+    mount();
+    await waitFor(() => expect(shown()).toBe("Claude Code · signed in"));
+    expect([...chip().options].map((o) => o.textContent)).toEqual([
+      "Claude Code · signed in",
+      "Claude Code · opus",
+      "Claude Code · sonnet",
+      "NVIDIA NIM · nvidia/nemotron-3-ultra-550b-a55b",
+      "NVIDIA NIM · nvidia/nemotron-3.5-lightning-30b-a3b",
+    ]);
+    expect(screen.queryByRole("group", { name: "Choose how to start" })).toBeNull();
+    expect((screen.getByLabelText("Lead agent") as HTMLSelectElement).value).toBe("lead");
+    const mode = screen.getByLabelText("Agent mode") as HTMLSelectElement;
+    expect(mode.value).toBe("manual");
+    expect(mode.disabled).toBe(true);
+    expect(mode.title).toContain("Claude Code always proposes");
+    // Opening the panel reads the saved check; it probes nothing again.
+    expect(calls.filter((c) => c.cmd === "agent_readiness").every((c) => c.args.refresh === false)).toBe(true);
+    expect(calls.some((c) => c.cmd === "agent_tools")).toBe(false);
+  });
+
+  it("the first message to a CLI agent explains what connecting does and is sent only after the person agrees; it asks once", async () => {
+    readiness = ready({ backends: [claude, nim], suggested: "cli:claude" });
+    mount();
+    await waitFor(() => expect(shown()).toBe("Claude Code · signed in"));
+    type("Check the rails");
+    fireEvent.click(button("Send"));
+    const ask = within(await screen.findByRole("region", { name: "Connect Claude Code to EAK" }));
+    expect(ask.getByText(/nothing changes until you\s+apply it/)).toBeTruthy();
+    fireEvent.click(ask.getByRole("button", { name: "Cancel" }));
+    expect(sent()).toHaveLength(0);
+    expect((screen.getByRole("textbox", { name: "Engineering instruction" }) as HTMLTextAreaElement).value).toBe("Check the rails");
+
+    fireEvent.click(button("Send"));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect and send" }));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].args).toMatchObject({ prompt: "Check the rails", provider_id: "cli:claude", model: null, mode: "manual", connect_tools: true });
+
+    await screen.findByText(/Checked design summary/);
+    type("And the ground plane");
+    fireEvent.click(button("Send"));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(screen.queryByRole("region", { name: "Connect Claude Code to EAK" })).toBeNull();
+  });
+
+  it("a refused message is not lost: the reason is shown and the text returns to the composer", async () => {
+    readiness = ready({ backends: [claude], suggested: "cli:claude" });
+    refusal = "Nothing was sent: EAK could not give Claude Code its tools (eak-mcp was not found beside the app or on PATH).";
+    mount();
+    await waitFor(() => expect(shown()).toBe("Claude Code · signed in"));
+    type("Check the rails");
+    fireEvent.click(button("Send"));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect and send" }));
+    expect(await screen.findByText(/could not give Claude Code its tools/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole("textbox", { name: "Engineering instruction" }) as HTMLTextAreaElement).value).toBe("Check the rails"));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("with nothing ready it offers three ways to start, and signing in opens the Terminal workspace", async () => {
+    const out = { ...claude, status: "signed out", ready: false };
+    readiness = ready({ backends: [out], suggested: null, signed_out: [{ tool: "claude", label: "Claude Code" }], local_detected: [{ provider: "ollama", label: "Ollama", models: 2 }], terminal_only: [{ tool: "opencode", label: "OpenCode" }] });
+    const showWorkspace = vi.fn();
+    mount({ showWorkspace });
+    const setup = within(await screen.findByRole("group", { name: "Choose how to start" }));
+    expect(setup.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Sign in to Claude Code", "Use a local model (Ollama detected)", "Paste an API key"]);
+    expect(button("Send").disabled).toBe(true);
+    expect(button("Send").title).toBe("Choose an agent first");
+    // An agent EAK cannot chat with is only offered in a terminal.
+    expect((screen.getByText("Open OpenCode in a terminal") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(setup.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(showWorkspace).toHaveBeenCalledWith("terminal"));
+    expect(calls.find((c) => c.cmd === "agent_tool_login")?.args).toEqual({ tool: "claude" });
+    expect((await setup.findByRole("button", { name: "Waiting for sign-in…" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a chosen agent that is signed out says so in the composer, with Sign in", async () => {
+    const out = { ...claude, status: "signed out", ready: false };
+    readiness = ready({ backends: [out, nim], signed_out: [{ tool: "claude", label: "Claude Code" }] });
+    mount();
+    await waitFor(() => expect(shown()).toContain("NVIDIA NIM"));
+    fireEvent.change(chip(), { target: { value: "cli:claude|" } });
+    expect(await screen.findByText("Claude Code is signed out.")).toBeTruthy();
+    expect(button("Sign in").disabled).toBe(false);
+    type("hello");
+    expect(button("Send").disabled).toBe(true);
+    expect(button("Send").title).toBe("Claude Code is signed out.");
   });
 });
 

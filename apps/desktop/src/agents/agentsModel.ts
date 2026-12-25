@@ -3,7 +3,7 @@
 // (ADR-0053), the AI tools' sessions (ADR-0054) and probes. Nothing here invents a state: a fact the
 // journal does not hold (a read receipt, an acceptance criterion) is said to be not recorded.
 import { actorName, type EngineerRequest, type WeftConflict } from "../shell/activity";
-import type { AgentSession, SessionState, ToolStatus } from "../settings/aiTools";
+import type { AgentSession, SessionState } from "../settings/aiTools";
 import type { WeftAgentView, WeftMessageView, WeftTaskStatus, WeftTaskView, WeftView } from "./weft";
 
 export type Selection =
@@ -11,8 +11,7 @@ export type Selection =
   | { kind: "overview" }
   | { kind: "agent"; id: string }
   | { kind: "task"; id: string }
-  | { kind: "session"; id: string }
-  | { kind: "runtime"; id: string };
+  | { kind: "session"; id: string };
 
 export const OVERVIEW: Selection = { kind: "overview" };
 export const CHAT: Selection = { kind: "conversation", id: null };
@@ -205,13 +204,6 @@ export function threadOf(sel: Selection, messages: WeftMessageView[]): WeftMessa
   if (sel.kind === "agent") return messages.filter((m) => m.message.from === sel.id || m.message.to === sel.id || m.message.to === "*");
   if (sel.kind === "task") return messages.filter((m) => m.message.task_id === sel.id);
   return messages;
-}
-
-/** Runtime line for the roster: version and sign-in state as the tool reported them. */
-export function runtimeText(t: ToolStatus): string {
-  if (!t.binary) return "Not found";
-  const signed = t.signed_in === null ? "sign-in unknown" : t.signed_in ? "signed in" : "not signed in";
-  return `${t.version ? `v${t.version}` : "version unknown"} · ${signed}`;
 }
 
 /** Clock time of a millisecond stamp ("—" for none). */
