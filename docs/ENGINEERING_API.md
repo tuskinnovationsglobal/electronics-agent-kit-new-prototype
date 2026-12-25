@@ -34,7 +34,7 @@ project's current id and revision when it was opened.
 `get_component`, `list_footprints` (pads with absolute position, size, drill, net), `get_board`
 (outline, stackup, tracks, vias, zones, constraints), `get_connectivity` (copper groups, shorts,
 ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence files),
-`get_design_summary`, `get_netlist`, `list_library_components`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
+`get_design_summary`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
 `render_schematic` (optional `sheet`, `formats`: SVG and PDF files under `output/schematic-rev-N/`,
 with sheet size, frame and object bounding boxes; ADR-0073), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
 `calc_voltage_divider`, `calc_linear_regulator`, `calc_rc_time_constant`.
