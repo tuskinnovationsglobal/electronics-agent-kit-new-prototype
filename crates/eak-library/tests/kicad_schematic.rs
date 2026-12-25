@@ -35,6 +35,7 @@ fn symbol(p: &mut Project, sheet: &str, refdes: &str, at: Point) {
         rotation: Rotation::R0,
         mirror: false,
         field_visibility: BTreeMap::new(),
+        field_placement: Default::default(),
     };
     p.schematic.symbols.insert(refdes.into(), symbol);
 }
@@ -49,6 +50,7 @@ fn label(p: &mut Project, sheet: &str, name: &str, y: f64, scope: NetScope) {
         kind: LabelKind::Net,
         scope,
         power_style: None,
+        orientation: None,
     };
     p.schematic.labels.insert(id, label);
 }
