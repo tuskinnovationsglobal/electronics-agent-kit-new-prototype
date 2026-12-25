@@ -1786,7 +1786,8 @@ fn mechanical() -> Vec<ComponentDef> {
                 category: "Mechanical",
                 prefix: "H",
                 value: &format!("MountingHole_{screw}_NPTH"),
-                basis: "ISO 273 medium clearance hole, non-plated; the courtyard keeps parts clear \
+                basis:
+                    "ISO 273 medium clearance hole, non-plated; the courtyard keeps parts clear \
                         of the screw head and washer; copper is kept off the hole only, so add a \
                         keep-out region if the head must not cover any",
             },
