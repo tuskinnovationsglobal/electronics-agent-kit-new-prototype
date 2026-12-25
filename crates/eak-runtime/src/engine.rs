@@ -94,6 +94,9 @@ pub struct CommandResponse {
     pub created: Vec<Id>,
     pub affected: Vec<String>,
     pub warnings: Vec<String>,
+    /// Outcome of `AutoRoute`: totals and, per net, routed or why not (ADR-0080).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<eak_engineering::router::RouteReport>,
     pub error: Option<CommandError>,
     pub approval: Option<Approval>,
     /// Journal reference for undo.
@@ -381,6 +384,7 @@ impl Engine {
             created: vec![],
             affected: vec![],
             warnings: vec![],
+            route: None,
             error: None,
             approval: req.approval.clone(),
             undo_ref: None,
@@ -435,6 +439,7 @@ impl Engine {
                 resp.revision_after = self.project.revision;
                 resp.created = applied.created;
                 resp.warnings = applied.warnings;
+                resp.route = applied.route;
                 resp.affected = delta::affected_ids(&changes);
                 resp.undo_ref = Some(op.clone());
                 self.undo.push((op.clone(), changes));
@@ -476,6 +481,7 @@ impl Engine {
             created: vec![],
             affected: vec![],
             warnings: vec![],
+            route: None,
             error: None,
             approval: None,
             undo_ref: None,
@@ -565,6 +571,11 @@ impl Engine {
 
     /// Save a named full snapshot.
     pub fn create_checkpoint(&mut self, name: &str) -> Result<String, String> {
+        self.create_checkpoint_as(name, &Actor::human())
+    }
+
+    /// [`Engine::create_checkpoint`] recorded under the actor who asked for it.
+    pub fn create_checkpoint_as(&mut self, name: &str, actor: &Actor) -> Result<String, String> {
         let dir = self
             .dir
             .clone()
@@ -590,7 +601,7 @@ impl Engine {
         self.emit(
             "checkpoint_created",
             "-",
-            &Actor::human().label(),
+            &actor.label(),
             format!("checkpoint {id}"),
         );
         Ok(id)
@@ -633,6 +644,7 @@ impl Engine {
             created: vec![],
             affected: vec![],
             warnings: vec![],
+            route: None,
             error: None,
             approval: None,
             undo_ref: None,

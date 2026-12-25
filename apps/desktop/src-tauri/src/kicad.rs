@@ -496,6 +496,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
+    /// Regression: imported footprints were stored as mirror images (the file is Y down, EAK Y up).
+    #[test]
+    fn a_committed_footprint_is_not_mirrored() {
+        let (tmp, st, _) = fixture("asym");
+        let file = tmp.join("asym.kicad_mod");
+        let src = r#"(footprint "ASYM" (version 20240108) (generator "x") (layer "F.Cu")
+          (pad "1" smd rect (at -2 -1) (size 1 0.6) (layers "F.Cu"))
+          (pad "2" smd rect (at -2 1) (size 1 0.6) (layers "F.Cu"))
+          (pad "3" smd rect (at 2 0.5) (size 1 0.6) (layers "F.Cu")))"#;
+        std::fs::write(&file, src).unwrap();
+        let path = file.display().to_string();
+        import_commit_into(&st, &path, Some("MIT"), Some("https://example.com/lib")).unwrap();
+        let (_, defs, _) = st.imported().into_iter().next().unwrap();
+        let pads = &defs[0].footprint.pads;
+        let y: Vec<i64> = pads.iter().map(|p| p.position.y).collect();
+        assert_eq!(y, [1_000_000, -1_000_000, -500_000]);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     /// Regression (F2): a commit without a real licence or source used to record
     /// "Unspecified (KiCad import)" and https://kicad.org. It is now refused and writes nothing.
     #[test]

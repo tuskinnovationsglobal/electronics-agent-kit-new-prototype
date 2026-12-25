@@ -17,8 +17,9 @@ commands, recomputes the numbers, labels the evidence and refuses to self-certif
 | 2 | read tools (`search_parts`, `describe_part`, `get_component`, `list_symbols`, ...) | | understand parts and state |
 | 3 | `eak design plan plan.json` | `design_plan` | decodes every step; nothing runs; returns `plan_id` + `base_revision` |
 | 4 | `eak design apply <PLAN_ID> <REV>` | `design_apply` | one `Engine::execute` (Batch): all or nothing, one undo step |
-| 5 | `eak design validate` | `design_validate` | ERC/DRC/MECH/DFM + spec evaluation; findings with `suggested_fix` |
+| 5 | `eak design validate` | `design_validate` | ERC/DRC/MECH/DFM + spec evaluation; findings with `suggested_fix` (ERC-026..032: "Design review checks" in `docs/AGENT_HARNESS.md`) |
 | 5a | `eak render`, `eak readability` | `render_schematic`, `schematic_readability` | after each sheet: look at it, fix the `SCH-` findings until `neat` is true (see "Look at every sheet" in `docs/AGENT_HARNESS.md`) |
+| 5b | `eak render-board` | `render_board` | after placement and again after routing: open the PNG files and look (see "Look at the board" in `docs/AGENT_HARNESS.md`) |
 | 6 | back to 3 with a plan whose `addresses` lists the finding ids it fixes | | iterate |
 | 7 | `eak design claim claim.json` | `design_claim` | state a claim + basis; EAK labels it |
 | 8 | `eak design report` | `design_report` | labelled evidence report + fingerprint |
@@ -120,7 +121,7 @@ Never guess pin numbers: read them from `get_component` (U1 pins: 1 PGND, 2 VIN,
 `eak design validate` → expect findings such as `rail-current-undeclared:VIN`,
 `rail-unrouted:+5V` and ERC errors for unconnected pins (EN, BOOT, VCC). Each has a
 `suggested_fix`; write the next plan with `"addresses": ["rail-current-undeclared:VIN", ...]`.
-Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint`, `AddTrack`
+Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint`, `render_board`, `AddTrack`
 (or `AutoRoute`), `AddZone`, re-validating after each apply until `errors` is 0.
 
 ### 5. Claims, report, approval

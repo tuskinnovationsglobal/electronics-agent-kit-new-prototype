@@ -100,7 +100,7 @@ describe("3D document properties", () => {
       throw new Error(`unexpected ${cmd}`);
     });
     render(<Viewer3D projectId="prj_1" revision={7} active />);
-    expect(await screen.findByText(/engine board geometry DRC checks/)).toBeTruthy();
+    expect(await screen.findByText(/same board geometry DRC checks/)).toBeTruthy();
   });
 
   it("board colour and finish are SetManufacturing commands on the IR settings", async () => {

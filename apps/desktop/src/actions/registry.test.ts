@@ -33,7 +33,7 @@ function deps(over: Partial<ActionDeps> = {}): ActionDeps {
     dialog: fn(), save: fn(), undo: fn(), redo: fn(), close: fn(), openRecent: fn(), execute: fn(), check: fn(), syncPcb: fn(),
     refillZones: fn(), rotateSel: fn(), deleteSel: fn(), tool: fn(), zoomBy: fn(), fit: fn(), select: fn(), toggleSplit: fn(),
     showSide: fn(), toggleSide: fn(), toggleBottom: fn(), toggleRight: fn(), showBottom: fn(), showRight: fn(), onTheme: fn(), resetLayout: fn(), onSettings: fn(), preferences: fn(),
-    palette: fn(), quickOpen: fn(), help: fn(), about: fn(), sideView: "project", notify: fn(), open: fn(), closeAll: fn(), showWorkspace: fn(), switchTo: fn(), placePart: fn(),
+    palette: fn(), quickOpen: fn(), help: fn(), about: fn(), home: fn(), sideView: "project", notify: fn(), open: fn(), closeAll: fn(), showWorkspace: fn(), switchTo: fn(), placePart: fn(),
     grid: { kind: "schematic", cfg: GRID_KINDS.schematic.defaults, set: fn() },
     toolbarLabels: false,
     toggleToolbarLabels: fn(),
@@ -93,7 +93,7 @@ describe("action registry", () => {
     button().run!();
     expect(run).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(2);
-    ok = "An engine command is running";
+    ok = "Wait for the running command to finish";
     button().run!();
     expect(run).toHaveBeenCalledTimes(1);
     confirm.mockRestore();
@@ -119,7 +119,7 @@ describe("action registry", () => {
     expect(pcb).toContain("Route");
     expect(pcb).toContain("Manufacturing");
     expect(pcb).not.toContain("Simulation");
-    expect(labels("schematic", "Place")).toEqual(["Place part", "Wire", "Bus", "Bus entry", "Power port GND", "Power port +3V3", "Power port +5V", "Power port AGND", "Power port CHASSIS", "Net / power label", "Net port (this sheet)", "Off-page connector", "No connect", "Label pin", "Line", "Rectangle", "Circle", "Text", "Fan out net labels", "Fan out no-connects", "Part: Resistor"]);
+    expect(labels("schematic", "Place")).toEqual(["Place part", "Wire", "Connect pins", "Bus", "Bus entry", "Power port GND", "Power port +3V3", "Power port +5V", "Power port AGND", "Power port CHASSIS", "Net / power label", "Net port (this sheet)", "Off-page connector", "No connect", "Label pin", "Line", "Rectangle", "Circle", "Text", "Fan out net labels", "Fan out no-connects", "Part: Resistor"]);
     expect(labels("pcb", "Place")).toEqual(["Via", "Board outline", "Copper zone", "Keep-out region", "Board cut-out", "PCB text", "Dimension"]);
     expect(labels("pcb", "Route")).toEqual(["Route track", "Auto-route all nets", "Clear all routing"]);
     expect(labels("schematic", "Design")).toEqual(["Update PCB from schematic", "Design rules and net classes…", "Run ERC", "Annotate schematic", "Annotate options…"]);
@@ -167,9 +167,9 @@ describe("action registry", () => {
   it("Place menu lists every schematic tool before the library parts, however many parts there are", () => {
     const library = Array.from({ length: 40 }, (_, i) => ({ id: `p${i}`, name: `Part ${i}`, category: "passive", refdes_prefix: "R", default_value: "", pins: [] }));
     const items = labels("schematic", "Place", deps({ library }))!;
-    expect(items.slice(0, 20)).toEqual(["Place part", "Wire", "Bus", "Bus entry", "Power port GND", "Power port +3V3", "Power port +5V", "Power port AGND", "Power port CHASSIS", "Net / power label", "Net port (this sheet)", "Off-page connector", "No connect", "Label pin", "Line", "Rectangle", "Circle", "Text", "Fan out net labels", "Fan out no-connects"]);
-    expect(items).toHaveLength(60);
-    expect(items.slice(20).every((l) => l.startsWith("Part: "))).toBe(true);
+    expect(items.slice(0, 21)).toEqual(["Place part", "Wire", "Connect pins", "Bus", "Bus entry", "Power port GND", "Power port +3V3", "Power port +5V", "Power port AGND", "Power port CHASSIS", "Net / power label", "Net port (this sheet)", "Off-page connector", "No connect", "Label pin", "Line", "Rectangle", "Circle", "Text", "Fan out net labels", "Fan out no-connects"]);
+    expect(items).toHaveLength(61);
+    expect(items.slice(21).every((l) => l.startsWith("Part: "))).toBe(true);
   });
 
   it("menu Place/Route entries arm the same editor tool as the toolbar", () => {
@@ -214,6 +214,12 @@ describe("action registry", () => {
 });
 
 describe("toolbar icons, families and grid actions (slice A2)", () => {
+  it("each editor's toolbar holds about a dozen buttons, a split family counting as one; the rest is in the menus", () => {
+    const buttons = (ctx: DocContext) => [...new Set(toolbarFor(workspaceActions(deps()), ctx).flat().map((b) => b.split ?? b.id))];
+    expect(buttons("schematic")).toEqual(["undo", "redo", "select", "rotate", "t-place", "t-wire", "sch-power", "sch-labels", "sch-marks", "fit", "sync", "erc"]);
+    expect(buttons("pcb")).toEqual(["undo", "redo", "select", "rotate", "t-via", "pcb-regions", "t-flip", "t-route", "fit", "sync", "pcb-checks", "export"]);
+  });
+
   it("every toolbar action in every context has an icon from the EAK set", () => {
     const known = new Set<string>(ICON_NAMES);
     for (const ctx of DOC_CONTEXTS)
@@ -227,9 +233,7 @@ describe("toolbar icons, families and grid actions (slice A2)", () => {
     const ids = (ctx: DocContext, split: string) => toolbarFor(workspaceActions(deps()), ctx).flat().filter((b) => b.split === split).map((b) => b.id);
     expect(ids("schematic", "sch-marks")).toEqual(["t-noconnect", "t-pinlabel"]);
     expect(ids("schematic", "sch-labels")).toEqual(["t-label", "t-netport", "t-offpage"]);
-    expect(ids("schematic", "sch-bus")).toEqual(["t-bus", "t-busentry"]);
     expect(ids("schematic", "sch-power")).toEqual(["t-power-0", "t-power-1", "t-power-2", "t-power-3", "t-power-4"]);
-    expect(ids("schematic", "sch-graphics")).toEqual(["t-line", "t-rect", "t-circle", "t-text"]);
     expect(ids("pcb", "pcb-regions")).toEqual(["t-outline", "t-zone", "t-region"]);
     expect(ids("pcb", "pcb-checks")).toEqual(["drc", "dfm"]);
     for (const ctx of DOC_CONTEXTS)
@@ -333,6 +337,12 @@ describe("dock actions (slice A3)", () => {
     expect(d.showRight).toHaveBeenLastCalledWith("layers");
     runAction(all.find((a) => a.id === "library")!);
     expect(d.showBottom).toHaveBeenLastCalledWith("library");
+    // every tab of the bottom panel has a View entry; Simulation has its own menu
+    const shows: [string, string][] = [["show-messages", "messages"], ["show-find", "find"], ["show-reports", "findings"], ["show-proplist", "proplist"], ["show-netlist", "netlist"], ["bom", "bom"], ["show-search", "search"], ["show-tasks", "tasks"], ["show-diagnostics", "diagnostics"], ["sim", "sim"]];
+    for (const [id, tab] of shows) {
+      runAction(all.find((a) => a.id === id)!);
+      expect(d.showBottom, id).toHaveBeenLastCalledWith(tab);
+    }
   });
 });
 

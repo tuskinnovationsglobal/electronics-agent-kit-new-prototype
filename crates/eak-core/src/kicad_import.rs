@@ -675,7 +675,8 @@ fn drill_of(pad: &Node) -> Option<f64> {
         .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |x| x.min(v))))
 }
 
-/// Parse one footprint file.
+/// Parse one footprint file. The file measures Y downwards and EAK upwards, so pad positions are
+/// converted here, once, for every caller; pads keep their size, and the courtyard is symmetric.
 pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport, ParseError> {
     let root = parse(src, limits)?;
     let mut report = ImportReport {
@@ -813,6 +814,9 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             footprint: None,
             report,
         });
+    }
+    for pad in &mut pads {
+        pad.position.y = -pad.position.y;
     }
     // Courtyard: extent of graphics on the courtyard layers.
     let (mut cx, mut cy, mut have_court) = (0.0f64, 0.0f64, false);

@@ -110,7 +110,7 @@ describe("E7 release check dialog", () => {
     const dlg = await screen.findByRole("dialog", { name: "Release check" });
     const btn = within(dlg).getByRole("button", { name: "Run release checks" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    expect(btn.title).toBe("An engine command is running");
+    expect(btn.title).toBe("Wait for the running command to finish");
     await within(dlg).findByText(/required gates do not pass for revision 4/);
     reply = () => notRun(5);
     rerender(<ReleaseCheckDialog revision={5} busy={false} onClose={() => {}} />);

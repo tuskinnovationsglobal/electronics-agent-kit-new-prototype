@@ -1,16 +1,16 @@
-// Problems list (report §10 S3): one list of what stands between the design on screen and a
+// Problems of the Messages tab (report §10 S3): one list of what stands between the design on screen and a
 // release, gathered from real reports only:
 //  * ERC, DRC and DFM findings of the session's reports (a stale report's rows are marked stale),
 //  * rules a report could not evaluate (UNKNOWN), each naming the missing input the engine gave,
 //  * the release gate's blocking reasons for this revision (release_check, read-only),
 //  * agent tasks the harness recorded as unfinished (ADR-0036 ledger).
-// Each row says where "Go to" leads; findings use the F7 navigation of the Findings tab.
+// Each row says where "Go to" leads; findings use the F7 navigation of Check reports.
 // Pure: the panel and its vitest share it.
 import { PHASE_LABEL, type AgentTask, type TaskPhase } from "../agentTasks";
 import { inSchematic, probeTarget } from "../EngineeringMonitor";
-import type { Check, CheckResult, Finding, ReleaseCheck, Snapshot } from "../types";
+import type { Check, CheckResult, EngineEvent, Finding, ReleaseCheck, Snapshot } from "../types";
 
-export type ProblemSource = "erc" | "drc" | "dfm" | "unknown" | "release" | "agent";
+export type ProblemSource = "erc" | "drc" | "dfm" | "unknown" | "release" | "agent" | "log";
 export type ProblemSeverity = "error" | "warning" | "info";
 
 export type ProblemGo =
@@ -45,8 +45,9 @@ export const SOURCE_LABEL: Record<ProblemSource, string> = {
   unknown: "Unknown rules",
   release: "Release blockers",
   agent: "Agent tasks",
+  log: "Log",
 };
-export const SOURCES: ProblemSource[] = ["erc", "drc", "dfm", "unknown", "release", "agent"];
+export const SOURCES: ProblemSource[] = ["erc", "drc", "dfm", "unknown", "release", "agent", "log"];
 export const SEVERITIES: ProblemSeverity[] = ["error", "warning", "info"];
 const CHECKS: Check[] = ["erc", "drc", "dfm"];
 
@@ -173,6 +174,13 @@ export function collectProblems({ snapshot, results, release, agentTasks }: Prob
     .sort((a, b) => rank[a.p.severity] - rank[b.p.severity] || a.i - b.i)
     .map(({ p }) => p);
 }
+
+/** The project's log as message rows, newest first: what was done, at which revision and by whom. */
+export const logMessages = (events: EngineEvent[]): Problem[] =>
+  events
+    .slice()
+    .reverse()
+    .map((e) => ({ key: `log|${e.seq}`, source: "log", severity: "info", code: `r${e.revision}`, message: `${e.summary} (${e.actor})`, detail: null, stale: false, go: null, noGo: null }));
 
 export interface ProblemFilter {
   hiddenSources: ProblemSource[];

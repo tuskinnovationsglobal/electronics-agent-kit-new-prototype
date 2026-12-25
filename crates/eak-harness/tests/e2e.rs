@@ -179,7 +179,7 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
         json!({"type": "SetBoardOutline", "points": [
         {"x": 0, "y": 0}, {"x": 40000000, "y": 0}, {"x": 40000000, "y": 30000000}, {"x": 0, "y": 30000000}]}),
     );
-    // Gate (ADR-0036): PCB synchronisation is refused until ERC has run on the schematic.
+    // Gate (ADR-0036, ADR-0083): PCB synchronisation is refused until ERC has run on the schematic.
     let (code, v) = eak(
         &dir,
         &[
@@ -198,6 +198,17 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     );
     let (_, task) = eak(&dir, &["call", "agent_task_status"]);
     assert_eq!(task["result"]["session_task"]["phase"], "blocked", "{task}");
+    // A waiver is a person's step: refused without an interactive terminal.
+    let waive = ["gate", "waive", "0123456789abcdef", "good enough"];
+    let refused = Command::new(env!("CARGO_BIN_EXE_eak"))
+        .args(["--project", dir.to_str().unwrap()])
+        .args(waive)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("interactive terminal"), "{said}");
     // ERC evidence is revision-bound; the outline change before it is not a schematic change.
     let (_, erc) = eak(&dir, &["check", "erc"]);
     assert_eq!(erc["category"], "validation", "{erc}");
@@ -346,6 +357,75 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// An agent draws the board and gets pictures it can open (ADR-0085); the design stays as it is.
+#[test]
+fn cli_renders_the_board_and_the_schematic_as_png() {
+    let root = temp_dir("board-eyes");
+    let dir = root.join("board.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Board"]);
+    assert_eq!(code, 0, "{v}");
+    // Nothing to draw yet.
+    let (_, v) = eak(&dir, &["render-board"]);
+    assert_eq!(v["error"]["code"], "precondition", "{v}");
+    let mut last = 0;
+    for x in [50800000, 76200000] {
+        let place = json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": x, "y": 101600000}});
+        let r = exec(&dir, last, place);
+        let id = r["result"]["created"][0].as_str().unwrap().to_string();
+        last = rev(&r);
+        for (pin, net) in [("1", "SIG"), ("2", "RET")] {
+            let label = json!({"type": "LabelPin", "symbol_id": id, "pin": pin, "name": net});
+            last = rev(&exec(&dir, last, label));
+        }
+    }
+    // Synchronisation is refused until ERC has run on this schematic.
+    let (_, erc) = eak(&dir, &["check", "erc"]);
+    assert_eq!(erc["category"], "validation", "{erc}");
+    let r = exec(&dir, last, json!({"type": "SyncSchematicToPcb"}));
+    let corners = [(0, 0), (30000000, 0), (30000000, 20000000), (0, 20000000)];
+    let points: Vec<Value> = corners.map(|(x, y)| json!({"x": x, "y": y})).into();
+    let outline = json!({"type": "SetBoardOutline", "points": points});
+    let r = exec(&dir, rev(&r), outline);
+
+    let args = r#"{"view": "top", "png_size": 400, "show_drc": true, "highlight_nets": ["SIG"]}"#;
+    let (code, v) = eak(&dir, &["call", "render_board", args]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(rev(&v), rev(&r));
+    let result = &v["result"];
+    assert_eq!(result["board_bbox"]["max"]["x"], 30000000);
+    assert!(result["drc"]["marked"].is_array(), "{v}");
+    let view = &result["views"][0];
+    assert_eq!(view["stats"]["unrouted"], 2, "{v}");
+    assert_eq!(view["stats"]["tracks"], 0);
+    let files = view["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for f in files {
+        let path = Path::new(f["path"].as_str().unwrap());
+        assert!(path.starts_with(dir.join("output")), "{f}");
+        let head = std::fs::read(path).unwrap();
+        let png = f["format"] == "png";
+        let magic: &[u8] = if png { b"\x89PNG" } else { b"<?xml" };
+        assert!(head.starts_with(magic), "{f}");
+    }
+    let (_, v) = eak(&dir, &["render-board", "layer:In5.Cu"]);
+    assert_eq!(v["error"]["code"], "not_found", "{v}");
+    let args = r#"{"highlight_nets": ["NOPE"]}"#;
+    let (_, v) = eak(&dir, &["call", "render_board", args]);
+    assert_eq!(v["error"]["code"], "not_found", "{v}");
+    let (_, v) = eak(&dir, &["call", "render_board", r#"{"png_size": 9}"#]);
+    assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
+
+    let args = r#"{"formats": ["png"], "png_size": 500}"#;
+    let (code, v) = eak(&dir, &["call", "render_schematic", args]);
+    assert_eq!(code, 0, "{v}");
+    let files = v["result"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{v}");
+    let bytes = std::fs::read(files[0]["path"].as_str().unwrap()).unwrap();
+    // Width and height in the PNG header: an A4 sheet, 500 pixels wide.
+    assert_eq!(bytes[16..24], [0, 0, 1, 244, 0, 0, 1, 98]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn mcp_stdio_round_trip() {
     let root = temp_dir("mcp");
@@ -371,6 +451,8 @@ fn mcp_stdio_round_trip() {
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
     );
     assert_eq!(init["result"]["serverInfo"]["name"], "eak-harness");
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("## Decision tree"));
     let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
     let tools = list["result"]["tools"].as_array().unwrap();
     let place = tools.iter().find(|t| t["name"] == "PlaceSymbol").unwrap();
@@ -402,6 +484,23 @@ fn mcp_stdio_round_trip() {
         erc["result"]["structuredContent"]["result"]["reports"][0]["check"],
         "ERC"
     );
+    // A tool outside the core set runs through call_tool under its own name.
+    let args =
+        json!({"tool": "AddRequirement", "arguments": {"expected_revision": 1, "text": "5 V in"}});
+    let wrapped = rpc(call("call_tool", args));
+    let env = &wrapped["result"]["structuredContent"];
+    assert_eq!(env["ok"], true, "{wrapped}");
+    assert_eq!(env["tool"], "AddRequirement");
+    assert_eq!(env["project"]["revision"], 2);
+    // Describing one adds it to the listing, which the server announces after the reply.
+    let described = rpc(call("describe_tool", json!({"tool": "SetDiffPair"})));
+    let shape = &described["result"]["structuredContent"]["result"]["input_schema"];
+    assert!(shape["properties"].is_object(), "{described}");
+    let next = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
+    assert_eq!(next["method"], "notifications/tools/list_changed");
+    let list = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "SetDiffPair"));
     drop(stdin);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(root);

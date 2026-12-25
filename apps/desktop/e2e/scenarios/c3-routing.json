@@ -49,11 +49,10 @@
     },
     {
       "id": "c3-route",
-      "do": "click",
-      "title": "C3: Route tool: the inspector shows the width preset",
-      "selector": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button",
-      "text": "Route",
-      "expect": "section[aria-label=\"Properties\"][data-mode=\"tool\"] select[aria-label=\"Width preset\"]"
+      "do": "key",
+      "keys": "4",
+      "expect": "section[aria-label=\"Properties\"][data-mode=\"tool\"] select[aria-label=\"Width preset\"]",
+      "title": "C3: Route tool (key 4): the inspector shows the width preset"
     },
     {
       "id": "c3-via-preset",

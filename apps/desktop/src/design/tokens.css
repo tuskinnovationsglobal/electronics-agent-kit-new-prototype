@@ -59,7 +59,6 @@
   --h-tab: 42px;
   /* Shell layout (vision §1 Space): the navigation rail, the top bar and the status bar. */
   --w-rail: 56px;
-  --h-topbar: 46px;
   --h-status: 26px;
 
   /* Motion: 140 ms for a change of state, 240 ms for panels; camera moves use the slower curve.

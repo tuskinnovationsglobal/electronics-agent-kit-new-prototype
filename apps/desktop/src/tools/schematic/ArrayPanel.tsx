@@ -23,7 +23,7 @@ export function ArrayPanel({ stepMm, busy, onCreate, onClose }: Props) {
   const r = int(rows);
   const copies = c * r - 1;
   const why = busy
-    ? "An engine command is running"
+    ? "Wait for the running command to finish"
     : !(c >= 1 && r >= 1)
       ? "Columns and rows must be whole numbers of 1 or more"
       : !Number.isFinite(num(sx)) || !Number.isFinite(num(sy))
@@ -62,7 +62,7 @@ export function ArrayPanel({ stepMm, busy, onCreate, onClose }: Props) {
         Y step (mm, up is positive)
         <input aria-label="Y step (mm)" size={6} value={sy} onChange={(e) => setSy(e.target.value)} />
       </label>
-      <button type="button" disabled={!!why} title={why ?? `Paste ${copies} copies as one Batch (one undo step)`} onClick={() => onCreate(c, r, num(sx), num(sy))}>
+      <button type="button" disabled={!!why} title={why ?? `Paste ${copies} copies as one undo step`} onClick={() => onCreate(c, r, num(sx), num(sy))}>
         Create {Number.isFinite(copies) && copies > 0 ? `${copies} cop${copies === 1 ? "y" : "ies"}` : "copies"}
       </button>
       <button type="button" onClick={onClose}>

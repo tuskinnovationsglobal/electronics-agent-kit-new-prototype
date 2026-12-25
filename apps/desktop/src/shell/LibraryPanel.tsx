@@ -390,7 +390,7 @@ export function LibraryPanel({ revision, busy, execute, onPlace, onEdit }: Props
                   <input aria-label={LABELS[k]} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
                 </label>
               ))}
-              <button type="button" disabled={busy || !dirty} title={busy ? BUSY : !dirty ? "Nothing to save: no property was changed" : "Save the part properties (SetComponentProperties)"} onClick={() => void saveProps()}>
+              <button type="button" disabled={busy || !dirty} title={busy ? BUSY : !dirty ? "Nothing to save: no property was changed" : "Save the part properties"} onClick={() => void saveProps()}>
                 Save properties
               </button>
               <h3>Footprint assignment</h3>

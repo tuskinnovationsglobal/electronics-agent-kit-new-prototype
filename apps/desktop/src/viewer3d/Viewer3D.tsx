@@ -564,7 +564,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     ...(scene?.layers ?? []).map((l) => ({ key: `cu:${l.key}`, label: `${l.name} copper`, colour: l.colour })),
   ];
   const mfg = snapshot?.project.manufacturing;
-  const mfgWhy = !execute ? "Unavailable: this view has no engine connection" : !mfg ? "Unavailable: the project has no manufacturing settings" : busy ? "An engine command is running" : null;
+  const mfgWhy = !execute ? "Unavailable: this view is read-only" : !mfg ? "Unavailable: the project has no manufacturing settings" : busy ? "Wait for the running command to finish" : null;
   const setMfg = (patch: { solder_mask_color?: string; surface_finish?: string }) => {
     if (mfg) void execute?.({ type: "SetManufacturing", config: { ...mfg, ...patch } });
   };
@@ -639,7 +639,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               <strong>Board</strong>
               <label>
                 Solder mask
-                <select aria-label="Solder mask colour" value={look.maskName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project (SetManufacturing); the fabricator gets it too"} onChange={(e) => setMfg({ solder_mask_color: e.target.value })}>
+                <select aria-label="Solder mask colour" value={look.maskName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project; the fabricator gets it too"} onChange={(e) => setMfg({ solder_mask_color: e.target.value })}>
                   {[...new Set([look.maskName, ...Object.keys(MASK_COLOURS)])].map((k) => (
                     <option key={k} value={k}>
                       {k}
@@ -649,7 +649,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               </label>
               <label>
                 Finish
-                <select aria-label="Surface finish" value={look.finishName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project (SetManufacturing); the fabricator gets it too"} onChange={(e) => setMfg({ surface_finish: e.target.value })}>
+                <select aria-label="Surface finish" value={look.finishName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project; the fabricator gets it too"} onChange={(e) => setMfg({ surface_finish: e.target.value })}>
                   {[...new Set([look.finishName, ...Object.keys(FINISHES)])].map((k) => (
                     <option key={k} value={k}>
                       {k}
@@ -705,7 +705,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
           {scene && (
             <div className="v3d-note">
               {scene.outline.length < 3 && <div>No board outline set: the board is not drawn.</div>}
-              <div>{scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the engine board geometry DRC checks." : "Engine board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
+              <div>{scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
               <div>Generated models show the package type, not the exact part.</div>
               {scene.missing.length > 0 && <div>Height approximate, none in the library: {scene.missing.join(", ")}.</div>}
             </div>
@@ -754,7 +754,7 @@ function ModelAssign({ refdes, def, execute, busy, onProbe }: { refdes: string; 
   const current = (def as unknown as { model3d?: { model_ref?: ModelRef | null } } | undefined)?.model3d?.model_ref ?? null;
   const [f, setF] = useState<ModelForm>(() => modelFormOf(current));
   const check = modelRefFromForm(f);
-  const why = !execute ? "Unavailable: this view has no engine connection" : !def ? "Unavailable: the part's definition is not in the project library" : busy ? "An engine command is running" : null;
+  const why = !execute ? "Unavailable: this view is read-only" : !def ? "Unavailable: the part's definition is not in the project library" : busy ? "Wait for the running command to finish" : null;
   const withModel = (ref: ModelRef | null): Command | null =>
     def ? { type: "UpsertComponentDefinition", definition: { ...def, model3d: { kind: "box", color: "#808080", external_ref: null, ...def.model3d, model_ref: ref } } } : null;
   const run = (c: Command | null) => {

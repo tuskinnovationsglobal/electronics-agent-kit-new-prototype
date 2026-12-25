@@ -84,12 +84,12 @@ describe("shell flows", () => {
     expect(pal.querySelector("kbd")).toBeTruthy();
   });
 
-  it("Ctrl+B and Ctrl+J collapse the side and bottom panels", async () => {
+  it("Ctrl+J opens the bottom panel and Ctrl+B collapses the side panel", async () => {
     await open();
-    expect(screen.getByRole("region", { name: "Bottom panel" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Bottom panel" })).toBeNull();
     await waitFor(() => {
       fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-      expect(screen.queryByRole("region", { name: "Bottom panel" })).toBeNull();
+      expect(screen.getByRole("region", { name: "Bottom panel" })).toBeTruthy();
     });
     await waitFor(() => {
       fireEvent.keyDown(window, { key: "b", ctrlKey: true });

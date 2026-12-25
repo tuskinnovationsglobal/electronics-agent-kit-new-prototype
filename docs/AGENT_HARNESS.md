@@ -13,7 +13,27 @@ your agent name and session, and lets EAK's deterministic validators (not you) j
 | MCP (stdio) | `eak mcp` or `eak-mcp` — e.g. `claude mcp add eak -- eak mcp` |
 | Any tool by name | `eak call <TOOL> '<ARGS_JSON>' --json` |
 
-List tools with `eak tools --json` (or MCP `tools/list`). Full reference: `docs/ENGINEERING_API.md`.
+List every tool with `eak tools --json`. MCP `tools/list` shows a core set (ADR-0083): find the rest
+with `find_tools`, read a schema with `describe_tool`, and run any tool with `call_tool`. Start the
+server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full reference:
+`docs/ENGINEERING_API.md`.
+
+How to engineer with these tools, and what to do about each kind of finding, is in the playbook:
+`eak playbook`, or `guide {"topic":"playbook"}`.
+
+## Stages and gates (ADR-0083)
+
+`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate and
+which tool to run next. Two gates are enforced for agents:
+
+| Gate | Holds | Clear when |
+|---|---|---|
+| `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
+| `release` | `export_manufacturing {"draft":false}` | ERC and DRC have no error |
+
+A refusal is `precondition` with `details.gate`, the failing `checks` with the tool to `run`, and the
+findings. Disabling a rule does not open a gate. Only a person can waive `pcb_sync`, in an
+interactive terminal: `eak gate waive <FINGERPRINT> <REASON>`. A new error needs a new decision.
 
 ## Project context
 
@@ -97,7 +117,7 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `import_ses`, `import_kicad_part`, `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
@@ -105,10 +125,10 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
 | `knowledge` | none for the design; `knowledge_import` writes only `knowledge/index.json` | `knowledge_search`, `knowledge_lookup`, `knowledge_cite`, `knowledge_import` (ADR-0024): advisory text with source/page/revision/hash, **never a validation result** |
-| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until ERC has run on the committed schematic |
+| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until the `pcb_sync` gate is clear. `save_checkpoint` saves a named snapshot |
 | `proposal` | `<project>/proposals/` only; never applies | `proposal_begin`, `proposal_status`, `proposal_list`, `proposal_submit`, `proposal_discard` (ADR-0051, see "Propose mode") |
 | `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_history` (ADR-0053, see "WEFT orchestration") |
-| `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `guide`, `design_spec_schema` |
+| `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `find_tools`, `describe_tool`, `call_tool`, `guide`, `design_spec_schema` |
 
 ## Requirements (schema v9, ADR-0057; conflicts and domain classification v11, ADR-0060)
 
@@ -157,10 +177,10 @@ unconfirmed values in your report.
 You cannot see the canvas, and ERC says nothing about neatness: a sheet with parts off the page
 and text over wires passes ERC. After you finish or change a sheet:
 
-1. `eak render [SHEET] --json` (tool `render_schematic {sheet?, formats?}`) draws it to SVG and PDF
-   in `output/schematic-rev-N/` and returns the paths, the sheet size, the border and title-block
+1. `eak render [SHEET] --json` (tool `render_schematic {sheet?, formats?, png_size?}`) draws it to SVG and PDF
+   (and PNG when `formats` has `"png"`) in `output/schematic-rev-N/` and returns the paths, the sheet size, the border and title-block
    rectangles, and the bounding box of every symbol, label and bus. `SHEET` is an id, a name or a
-   1-based number. Open the PDF or SVG if you can view files; otherwise use the boxes. Objects in
+   1-based number. Open the PNG, PDF or SVG if you can view files; otherwise use the boxes. Objects in
    `outside_page` are not visible in the files at all.
 2. `eak readability [SHEET] --json` (tool `schematic_readability {sheet?}`) measures the same drawing
    and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
@@ -172,9 +192,62 @@ and text over wires passes ERC. After you finish or change a sheet:
    almost empty sheet) yourself: they do not affect `neat`.
 
 `neat: true` means every rule ran and none reported a warning or an error. It is not an
-electrical check: run ERC as well. No tool blocks on it yet. In propose mode both tools show the
+electrical check: run ERC as well. Error-level findings hold the `pcb_sync` gate. In propose mode both tools show the
 copy with your proposal applied. The rule table is at the top of
-`crates/eak-validation/src/readability.rs`. There is no PNG output and no board render.
+`crates/eak-validation/src/readability.rs`.
+
+## Look at the board (ADR-0085)
+
+DRC tells you what breaks a rule, not whether the placement makes sense. Render the board and open
+the pictures **after placement** and again **after routing**:
+
+1. `eak render-board [VIEW] --json` (tool `render_board {view?, formats?, highlight_nets?,
+   show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
+   returns their paths, the board's bounding box and, per view, the `tracks`, `vias`, `zones` and
+   `holes` drawn and the number of `unrouted` connections on the whole board. A later render of the
+   same view and revision replaces the file.
+2. Views: `top`, `bottom`, `all` (every copper layer through the board; these three are the
+   default), `layers` (one picture per layer) or one layer such as `layer:In1.Cu`, `layer:F.Mask`,
+   `layer:drills`. The bottom view and single bottom layers are mirrored: they show the board from
+   below. The rulers give board coordinates in millimetres in every view, so you can read a
+   position off the picture and use it in a command.
+3. After placement look for parts off the board or on top of each other, connectors away from
+   their edge, decoupling capacitors far from their pins, and long or crossing dashed yellow lines
+   (unrouted connections). Move parts and render again before you route.
+4. After routing look for yellow lines that are left, detours, pours cut into strips and tracks
+   through keep-outs. `highlight_nets` draws named nets in magenta and fades the rest; `show_drc`
+   marks each finding that has a location with its number and rule, listed under `drc.marked`.
+
+A picture proves nothing: run `run_check drc` as well. A PNG leaves out pad numbers too small to
+read (`pad_numbers_too_small`); raise `png_size` or open the SVG for them.
+
+## Design review checks (ERC-026..032)
+
+`run_check erc` also looks for what a senior engineer looks for in a schematic review. Run it
+before you sync to the PCB and fix the findings; a schematic that only connects is not complete.
+
+| Rule | Expects | Severity |
+|---|---|---|
+| ERC-026 | per supply net, one local capacitor (below 22 µF) to ground per IC on it, plus one per regulator on it | warning |
+| ERC-027 | exactly one pull-up per SDA/SCL line, not below (V - 0.4 V) / 3 mA (1 kΩ if the rail voltage is not declared) | warning |
+| ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
+| ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
+| ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck) | warning |
+| ERC-032 | a series resistance for every LED | warning; error straight across a supply |
+
+- `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
+  why (an IC without a supply pin in its library definition, a crystal without a
+  `load_capacitance` rating, a bus that leaves through a connector). Fix the library data or check
+  it yourself and say so. Do not report it as passed.
+- The rules go by library `category`, reference prefix, pin names and pin types. Give parts you
+  create a real category (`Capacitor`, `Connector`, `Crystal`, `Power`, ...), datasheet pin names
+  and correct pin types, or the rules cannot see them.
+- They do not know your part's datasheet. Strapping pins named as GPIO (ESP32 IO0, IO2, IO8, IO9),
+  capacitor values, internal pull-ups and built-in crystal load capacitors are yours to check. If
+  a warning does not apply for such a reason, say why instead of adding parts.
+
+The heuristics are listed at the top of `crates/eak-validation/src/design_review.rs`.
 
 ## Board flow (DESK method; heuristics, not a certification)
 
@@ -182,7 +255,8 @@ copy with your proposal applied. The rule table is at the top of
    port (the PWR_FLAG equivalent) on the connector pin of every external rail and of GND:
    `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Otherwise
    ERC-003 reports "nothing drives it"; its fix text names the exact command.
-2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, then `AutoRoute` (signals and power).
+2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, `render_board` (look at the placement and fix it),
+   then `AutoRoute` (signals and power) and `render_board` again.
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted.
 3. Pour GND on **every** copper layer (`AddZone` per layer over the board), then

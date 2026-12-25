@@ -9,7 +9,7 @@ Maxima computed from `main` at `ba4e06b` on 2026-12-25.
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
 | DRC rule | DRC-033 | DRC-034, DRC-035: work in progress on 2026-12-25. From DRC-040: open stacks | **DRC-036** (to 039) |
-| ERC rule | ERC-025 | ERC-026 to ERC-032: work in progress on 2026-12-25. From ERC-040: open stacks | **ERC-033** (to 039) |
+| ERC rule | ERC-032 | From ERC-040: open stacks | **ERC-033** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-015 | none | **SCH-016** |
 | ADR | 0098 | 0071 to 0084: allocated on 2026-12-25. 0085: #235. 0086: #245. From 0099: open stacks | **0087** (to 0089) |

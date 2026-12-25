@@ -69,7 +69,7 @@ export function FindBar({ snapshot, sheetId, busy, onSelect, onReplace, onClose 
       <button
         type="button"
         disabled={busy || changed === 0}
-        title={busy ? "An engine command is running" : changed === 0 ? (hits.length ? "The replacement changes nothing" : noneWhy) : `Replace in ${changed} object(s) as one Batch (one undo step)`}
+        title={busy ? "Wait for the running command to finish" : changed === 0 ? (hits.length ? "The replacement changes nothing" : noneWhy) : `Replace in ${changed} object(s) as one undo step`}
         onClick={() => onReplace(replace, `Replace "${query}" with "${replacement}" in ${changed} object(s)`)}
       >
         Replace all

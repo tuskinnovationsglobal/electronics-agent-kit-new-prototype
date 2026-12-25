@@ -578,9 +578,12 @@ pub enum Command {
         #[serde(default)]
         bottom_passives: bool,
     },
+    /// Route the open connections (of `nets` only, if given). Every option may be left out.
     AutoRoute {
         #[serde(default)]
         nets: Option<Vec<String>>,
+        #[serde(flatten)]
+        options: AutoRouteOptions,
     },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
@@ -712,6 +715,90 @@ pub enum Command {
 pub const MAX_BATCH: usize = 1000;
 
 /// Numbering order of `Annotate` within each sheet (sheets in their order).
+/// Optional settings of `AutoRoute` (ADR-0080); an unset field takes the router's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoRouteOptions {
+    /// Routing grid pitch; unset = chosen by board size (0.05 to 0.25 mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Nm>,
+    /// Most routing passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_passes: Option<usize>,
+    /// Search effort in millions of grid steps (a work limit, not seconds, so the result does
+    /// not depend on the machine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<u64>,
+    /// Signal layers to route on; unset = all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<CopperLayer>>,
+    /// Preferred directions; other layers alternate horizontal and vertical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directions: Option<Vec<router::LayerDirection>>,
+}
+
+/// Finest and coarsest routing grid `AutoRoute` accepts.
+const ROUTE_GRID: std::ops::RangeInclusive<Nm> = 25_000..=1_000_000;
+/// Most cells (all layers) a requested routing grid may have.
+const ROUTE_GRID_CELLS: Nm = 40_000_000;
+
+/// The router's options for an `AutoRoute` command, or why they are refused.
+fn route_options(
+    p: &Project,
+    nets: &Option<Vec<String>>,
+    o: &AutoRouteOptions,
+) -> Result<router::RouterOptions, CommandError> {
+    let stack = &p.pcb.board.stackup;
+    if let Some(g) = o.grid {
+        if !ROUTE_GRID.contains(&g) {
+            return Err(CommandError::Invalid(format!(
+                "grid must be {} to {} nm",
+                ROUTE_GRID.start(),
+                ROUTE_GRID.end()
+            )));
+        }
+        let outline = p.pcb.board.outline_path();
+        let cells = Rect::from_points(&outline).map_or(0, |b| {
+            (b.width() / g + 1) * (b.height() / g + 1) * stack.copper_layers() as Nm
+        });
+        if cells > ROUTE_GRID_CELLS {
+            return Err(CommandError::Invalid(format!(
+                "grid {g} nm needs {cells} cells on this board, more than {ROUTE_GRID_CELLS}: use a coarser one"
+            )));
+        }
+    }
+    if o.max_passes == Some(0) || o.effort == Some(0) {
+        return Err(CommandError::Invalid(
+            "max_passes and effort must be at least 1".into(),
+        ));
+    }
+    let named = o.layers.iter().flatten().copied();
+    let named = named.chain(o.directions.iter().flatten().map(|d| d.layer));
+    for l in named {
+        if stack.index_of(l).is_none() {
+            return Err(CommandError::Invalid(format!(
+                "the board has no layer {}",
+                l.name()
+            )));
+        }
+        if stack.kind_of(l) == Some(LayerKind::Plane) {
+            return Err(CommandError::Invalid(format!(
+                "{} is a plane layer: the router does not route on it",
+                l.name()
+            )));
+        }
+    }
+    let d = router::RouterOptions::default();
+    Ok(router::RouterOptions {
+        nets: nets.clone(),
+        grid: o.grid,
+        max_passes: o.max_passes.unwrap_or(d.max_passes),
+        effort: o.effort.unwrap_or(d.effort),
+        layers: o.layers.clone(),
+        directions: o.directions.clone().unwrap_or_default(),
+        ..d
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotateOrder {
@@ -992,6 +1079,8 @@ pub fn sync_changes(before: &Project, after: &Project) -> Vec<SyncChange> {
 pub struct Applied {
     pub created: Vec<Id>,
     pub warnings: Vec<String>,
+    /// What `AutoRoute` did, per net (in a batch: the last `AutoRoute`).
+    pub route: Option<router::RouteReport>,
 }
 
 /// Why an agent may not submit `cmd` against project `p`, looking inside batches: only a person
@@ -1506,6 +1595,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     use Command::*;
     let mut created = vec![];
     let mut warnings = vec![];
+    let mut route = None;
     match cmd {
         SetProjectName { name } => {
             if name.trim().is_empty() {
@@ -3532,19 +3622,14 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             ));
         }
-        AutoRoute { nets } => {
+        AutoRoute { nets, options } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before routing".into(),
                 ));
             }
-            let res = router::route(
-                p,
-                &router::RouterOptions {
-                    nets: nets.clone(),
-                    ..Default::default()
-                },
-            );
+            let res = router::route(p, &route_options(p, nets, options)?);
+            route = Some(res.report());
             if res.routed_connections == 0 && res.failed_connections.is_empty() {
                 // Say which nets are still open, so a filtered call is not read as "all done".
                 let open: std::collections::BTreeSet<String> = eak_engineering::copper::analyse(p)
@@ -3637,7 +3722,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             if res.passes.len() > 1 || res.ripups > 0 || res.stagnated {
                 warnings.push(format!(
-                    "router: {} pass(es), {} rip-up(s) of lower-priority routes{}",
+                    "router: {} pass(es), {} rip-up(s) of routes{}",
                     res.passes.len(),
                     res.ripups,
                     if res.stagnated {
@@ -4034,6 +4119,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     }
                 })?;
                 created.extend(step.created);
+                route = step.route.or(route);
                 warnings.extend(
                     step.warnings
                         .into_iter()
@@ -4051,7 +4137,11 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             dissolved.join(", ")
         ));
     }
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route,
+    })
 }
 
 /// A field that is present (even as `null`) decodes to `Some`, so `Option<Option<T>>` tells

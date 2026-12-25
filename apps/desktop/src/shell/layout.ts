@@ -21,19 +21,26 @@ export type LayoutWorkspace = DocContext;
 
 export const LIMITS: Record<DockId, readonly [number, number]> = { left: [160, 560], right: [200, 560], bottom: [96, 640] };
 
-/** Defaults per workspace: the editors open the design manager and the right dock; other views keep it closed. */
+/**
+ * Defaults per workspace: the canvas gets the room. The left dock (design manager or Explorer) is
+ * open; the bottom dock is closed until a check, a search or the View menu opens it; the right dock
+ * is open only in the PCB, on Layers (the active layer is part of drawing), and closed in the
+ * schematic, where View › Right panel or its key shows Properties.
+ */
 export function defaultLayout(ws: LayoutWorkspace): Layout {
   const editor = ws === "schematic" || ws === "pcb";
   return {
     left: { open: true, size: 272, tab: editor ? "design" : "project" },
-    right: { open: editor, size: 280, tab: ws === "pcb" ? "layers" : "properties" },
-    bottom: { open: true, size: 240, tab: "log" },
+    right: { open: ws === "pcb", size: 280, tab: ws === "pcb" ? "layers" : "properties" },
+    bottom: { open: false, size: 240, tab: "messages" },
   };
 }
 /** The PCB editor's defaults (the sizes are the same in every workspace). */
 export const DEFAULT_LAYOUT: Layout = defaultLayout("pcb");
 
-export const layoutKey = (ws: LayoutWorkspace) => `eak.layout.v2.${ws}`;
+export const layoutKey = (ws: LayoutWorkspace) => `eak.layout.v3.${ws}`;
+/** Layouts saved while every dock was open by default. */
+const v2Key = (ws: LayoutWorkspace) => `eak.layout.v2.${ws}`;
 /** Single machine-wide layout saved before A3 (side and bottom panel only). */
 const V1_KEY = "eak.layout.v1";
 
@@ -71,6 +78,24 @@ export function migrateV1(ws: LayoutWorkspace, raw: unknown): Layout {
   });
 }
 
+/** Tabs merged into Messages. */
+const TO_MESSAGES = ["problems", "log"];
+
+/**
+ * A layout saved before the docks started closed: it keeps the sizes, the tabs and the left dock.
+ * Its right and bottom docks were open by default, so "open" there says nothing about what the user
+ * wants: they stay open only where the new default opens them, and stay closed where the user closed them.
+ */
+export function migrateV2(ws: LayoutWorkspace, raw: unknown): Layout {
+  const old = sanitizeLayout(ws, raw);
+  const d = defaultLayout(ws);
+  return {
+    left: old.left,
+    right: { ...old.right, open: old.right.open && d.right.open },
+    bottom: { ...old.bottom, open: old.bottom.open && d.bottom.open, tab: TO_MESSAGES.includes(old.bottom.tab) ? "messages" : old.bottom.tab },
+  };
+}
+
 const read = (key: string): unknown => {
   try {
     const s = localStorage.getItem(key);
@@ -81,10 +106,12 @@ const read = (key: string): unknown => {
 };
 
 export function loadLayout(ws: LayoutWorkspace): Layout {
-  const v2 = read(layoutKey(ws));
-  if (v2 !== undefined) return sanitizeLayout(ws, v2);
+  const own = read(layoutKey(ws));
+  if (own !== undefined) return sanitizeLayout(ws, own);
+  const v2 = read(v2Key(ws));
+  if (v2 !== undefined) return migrateV2(ws, v2);
   const v1 = read(V1_KEY);
-  return v1 !== undefined ? migrateV1(ws, v1) : defaultLayout(ws);
+  return v1 !== undefined ? migrateV2(ws, migrateV1(ws, v1)) : defaultLayout(ws);
 }
 
 export function saveLayout(ws: LayoutWorkspace, l: Layout): void {
