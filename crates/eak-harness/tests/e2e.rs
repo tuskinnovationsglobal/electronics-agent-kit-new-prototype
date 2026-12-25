@@ -572,3 +572,21 @@ fn cli_reads_the_thermal_analysis_with_its_limits() {
     assert!(t["junction_state"].is_string());
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0068 (M8.7) through the real CLI: the fabrication profile is readable with its hash, is
+/// unverified, and has no loader problems.
+#[test]
+fn cli_reads_the_fabrication_profile_with_its_hash() {
+    let root = temp_dir("fabprofile");
+    let dir = root.join("fab.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Fab"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "fab_profile"]);
+    assert_eq!(code, 0, "{r}");
+    let f = &r["result"];
+    assert_eq!(f["problems"], json!([]), "{r}");
+    assert_eq!(f["verified"], false);
+    assert_eq!(f["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(f["profile"]["id"], "fabricator-standard-2layer");
+    let _ = std::fs::remove_dir_all(root);
+}

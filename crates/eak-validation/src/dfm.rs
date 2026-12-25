@@ -5,6 +5,7 @@
 
 use crate::holes;
 use crate::report::{finding, rule, Finding, Report, Severity::*};
+use crate::state::CheckState;
 use eak_core::geom::to_mm;
 use eak_core::{Nm, PadKind, Project, Rect};
 use eak_engineering::silk;
@@ -36,6 +37,70 @@ pub struct FabProfile {
     pub max_thickness_mm: f64,
     pub min_silk_line_mm: f64,
     pub min_silk_text_height_mm: f64,
+}
+
+impl FabProfile {
+    /// Loader check (ADR-0068): empty when the profile can be checked against. Refuses a
+    /// profile without identity or source, a non-positive or non-finite limit, and a minimum
+    /// above its maximum.
+    pub fn problems(&self) -> Vec<String> {
+        let mut found = vec![];
+        for (name, v) in [
+            ("id", &self.id),
+            ("name", &self.name),
+            ("source_url", &self.source_url),
+            ("retrieved", &self.retrieved),
+        ] {
+            if v.trim().is_empty() {
+                found.push(format!("{name} is empty"));
+            }
+        }
+        let limits = [
+            ("min_track_width_mm", self.min_track_width_mm),
+            ("min_clearance_mm", self.min_clearance_mm),
+            ("min_drill_mm", self.min_drill_mm),
+            ("max_drill_mm", self.max_drill_mm),
+            ("min_via_annular_ring_mm", self.min_via_annular_ring_mm),
+            ("min_pth_annular_ring_mm", self.min_pth_annular_ring_mm),
+            ("min_hole_to_hole_mm", self.min_hole_to_hole_mm),
+            ("min_copper_to_edge_mm", self.min_copper_to_edge_mm),
+            ("min_board_mm", self.min_board_mm),
+            ("max_board_mm short side", self.max_board_mm.0),
+            ("max_board_mm long side", self.max_board_mm.1),
+            ("min_thickness_mm", self.min_thickness_mm),
+            ("max_thickness_mm", self.max_thickness_mm),
+            ("min_silk_line_mm", self.min_silk_line_mm),
+            ("min_silk_text_height_mm", self.min_silk_text_height_mm),
+        ];
+        for (name, v) in limits {
+            if !(v.is_finite() && v > 0.0) {
+                found.push(format!("{name} must be a positive number"));
+            }
+        }
+        let order = [
+            ("layers", self.min_layers as f64, self.max_layers as f64),
+            ("drill", self.min_drill_mm, self.max_drill_mm),
+            ("thickness", self.min_thickness_mm, self.max_thickness_mm),
+            ("board size", self.min_board_mm, self.max_board_mm.0),
+            ("board sides", self.max_board_mm.0, self.max_board_mm.1),
+        ];
+        for (name, lo, hi) in order {
+            if lo > hi {
+                found.push(format!("{name}: minimum {lo} is above maximum {hi}"));
+            }
+        }
+        if self.min_layers == 0 {
+            found.push("min_layers must be at least 1".into());
+        }
+        found
+    }
+
+    /// SHA-256 of the profile as serialized: names the exact limits a DFM report used.
+    pub fn sha256(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(self).unwrap_or_default();
+        format!("{:x}", Sha256::digest(&bytes))
+    }
 }
 
 /// Fabricator standard 1-2 layer capabilities (`data/fab-fabricator-standard.json`).
@@ -397,6 +462,21 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
     let limitations = vec![
         format!("Fabrication profile: {}. {}", src, fab.note),
         "A clean DFM report does not replace the fabricator's own DFM review of the generated files".into(),
+        format!("Fabrication profile {} sha256 {}", fab.id, fab.sha256()),
     ];
-    Report::new("DFM", p, rules, f, not_implemented, limitations)
+    let mut report = Report::new("DFM", p, rules, f, not_implemented, limitations);
+    // A malformed profile checks nothing: every rule is UNKNOWN, never a pass (ADR-0068).
+    let problems = fab.problems();
+    if !problems.is_empty() {
+        let why = format!(
+            "fabrication profile {} is not usable: {}",
+            fab.id,
+            problems.join("; ")
+        );
+        let ids: Vec<String> = report.rules.iter().map(|r| r.id.clone()).collect();
+        for id in ids {
+            report = report.degrade(&id, CheckState::Unknown, &why);
+        }
+    }
+    report
 }

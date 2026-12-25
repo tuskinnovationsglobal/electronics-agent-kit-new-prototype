@@ -270,6 +270,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         empty(),
     ));
     v.push(spec(
+        "fab_profile",
+        Read,
+        "The built-in fabrication profile the DFM check and the fabricator_capability gate use: every limit, its source URL and retrieval date, verified (false: transcribed, not checked against a quotation), the profile's SHA-256 (DFM reports name it) and the loader problems (a malformed profile leaves every DFM rule UNKNOWN).",
+        empty(),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -1357,6 +1363,12 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         }
         "thermal_analysis" => serde_json::to_value(eak_validation::thermal::analyse(p))
             .map_err(|e| fail(ErrorCode::Internal, e.to_string())),
+        "fab_profile" => {
+            let fab = eak_validation::dfm::fabricator_standard();
+            Ok(
+                json!({"sha256": fab.sha256(), "problems": fab.problems(), "verified": fab.verified, "profile": fab}),
+            )
+        }
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
         }
