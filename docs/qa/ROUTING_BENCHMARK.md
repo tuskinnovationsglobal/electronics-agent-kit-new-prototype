@@ -109,21 +109,17 @@ tunes against them.
 ## Independent referee
 
 The `kicad-cross-check` job runs KiCad's own DRC on every exported board and adds a table to the
-job summary. It never fails the pull request, because `export_kicad_pcb` still loses data that
-KiCad then reports as violations:
+job summary. It never fails the pull request, because the `.kicad_pcb` file does not carry
+everything EAK routed by, and KiCad reports the difference as violations:
 
-| KiCad reports | Cause in the export |
+| KiCad reports | Cause |
 |---|---|
-| `via_diameter`, `drill_out_of_range` | Board rules are not written, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
-| `copper_edge_clearance` at 0.3 mm or more | The same (default 0.5 mm) |
-| `clearance` at 0.15 mm or more on a 0.15 mm board | The default net class is not written (KiCad default 0.2 mm) |
-| `clearance` or `shorting_items` at the corner of a round SMD pad (BGA balls) | Every SMD pad is written as a rectangle |
+| `via_diameter`, `drill_out_of_range` | The board's rules are not in the file, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
+| `copper_edge_clearance`, `clearance`, `hole_clearance` at or above EAK's own rule | The same (defaults 0.5 mm to the edge, 0.2 mm between copper, 0.25 mm to a hole) |
 | More unconnected items than EAK counts | Zones are written unfilled |
 
-Blind and buried spans, cut-outs and keep-outs are not written either, so KiCad does not check
-them. The exporter also writes part rotation with the opposite sense to KiCad's and does not
-mirror bottom parts; the benchmark avoids that by exporting parts with their pads already in
-place.
+Treat anything else, `shorting_items` first of all, as a lead: look at the measured distance in the
+`benchmark-kicad-drc` artifact before blaming the router or the exporter.
 
 Each board in `benchmark-boards` also has Gerber, Excellon, IPC-D-356 and Specctra files. The
 Gerber, drill and IPC-D-356 files describe the routed board in full; the Specctra file has the
