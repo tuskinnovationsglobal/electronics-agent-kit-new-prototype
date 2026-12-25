@@ -37,7 +37,9 @@ name; pins with absolute position and net),
 ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence files),
 `get_design_summary`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
 `render_schematic` (optional `sheet`, `formats`: SVG and PDF files under `output/schematic-rev-N/`,
-with sheet size, frame and object bounding boxes; ADR-0073), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
+with sheet size, frame and object bounding boxes; ADR-0073), `export_kicad` (CLI `export-kicad`: a
+`.kicad_pcb` and a `.kicad_sch` under `output/kicad-rev-N/`, with the `losses` of each file; not yet
+checked in KiCad itself), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
 `calc_voltage_divider`, `calc_linear_regulator`, `calc_rc_time_constant`.
 
 **Design** (one revision per call; `expected_revision` required): one tool per

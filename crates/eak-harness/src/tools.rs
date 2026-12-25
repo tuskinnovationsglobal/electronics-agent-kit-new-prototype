@@ -246,6 +246,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.extend(
         crate::eyes::tool_specs()
             .into_iter()
+            .chain([crate::kicad_export::tool_spec()])
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -872,6 +873,9 @@ fn dispatch(
         Category::Read if spec.name == crate::eyes::RENDER => {
             crate::eyes::render(engine.project(), engine.dir(), None, args)
         }
+        Category::Read if spec.name == crate::kicad_export::EXPORT => {
+            crate::kicad_export::export(engine.project(), engine.dir(), None)
+        }
         Category::Read => read(engine, &spec.name, args),
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
@@ -924,6 +928,9 @@ fn propose_mode(
                 // The copy has no folder: the render goes to the project's output area.
                 Category::Read if spec.name == crate::eyes::RENDER => {
                     crate::eyes::render(view.project(), engine.dir(), Some(&id), args)
+                }
+                Category::Read if spec.name == crate::kicad_export::EXPORT => {
+                    crate::kicad_export::export(view.project(), engine.dir(), Some(&id))
                 }
                 Category::Read => read(&view, &spec.name, args),
                 Category::Validation if spec.name == "run_gates" => run_gates(&mut view, args),

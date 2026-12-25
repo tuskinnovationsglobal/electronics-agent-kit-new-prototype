@@ -38,6 +38,7 @@ pub mod endpoint;
 pub mod engineering;
 pub mod eyes;
 pub mod intel;
+pub mod kicad_export;
 pub mod knowledge;
 pub mod listing;
 pub mod mcp;
