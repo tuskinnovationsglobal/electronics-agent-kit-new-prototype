@@ -1381,7 +1381,7 @@ pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 25),
     ("DRC", 33),
     ("DFM", 10),
-    ("MECH", 4),
+    ("MECH", 5),
     ("SRC", 12),
 ];
 
