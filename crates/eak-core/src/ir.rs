@@ -1437,11 +1437,14 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 32),
-    ("DRC", 35),
+    ("DRC", 38),
     ("DFM", 10),
     ("MECH", 5),
     ("SRC", 12),
 ];
+
+/// Numbers inside a family that no check declares yet.
+pub const RESERVED_RULES: [&str; 2] = ["DRC-036", "DRC-037"];
 
 /// Whether some check declares `id` (see [`RULE_FAMILIES`]).
 pub fn known_rule_id(id: &str) -> bool {
@@ -1452,6 +1455,7 @@ pub fn known_rule_id(id: &str) -> bool {
         return false;
     };
     n.len() == 3
+        && !RESERVED_RULES.contains(&id)
         && n.bytes().all(|b| b.is_ascii_digit())
         && n.parse::<u32>().is_ok_and(|n| (1..=count).contains(&n))
 }

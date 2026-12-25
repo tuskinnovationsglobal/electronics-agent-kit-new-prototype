@@ -15,6 +15,7 @@ use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
 use eak_core::{CopperLayer, PadKind, Pcb, Project, Side, Via, ViaKind, Zone};
 use eak_engineering::copper::zone_outranks;
+use eak_engineering::silk;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -286,6 +287,11 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
 
     // Footprints. The file stores a pad's offset in the footprint's own unrotated frame, already
     // mirrored for the bottom side, and a pad's angle as the angle on the board.
+    let labels: BTreeMap<_, _> = [Side::Top, Side::Bottom]
+        .iter()
+        .flat_map(|side| silk::labels(project, *side).placed)
+        .map(|l| (l.footprint_id.clone(), l))
+        .collect();
     for fp in project.pcb.footprints.values() {
         let (side, mirror) = match fp.side {
             Side::Top => ("F", ""),
@@ -295,10 +301,21 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         writeln!(out, "  (footprint {}", quote(&fp.component_id)).unwrap();
         writeln!(out, "    (layer \"{side}.Cu\")").unwrap();
         writeln!(out, "    (at {} {rot})", xy_down(fp.position)).unwrap();
+        // The designator where the legend prints it, its middle in the footprint's frame like a
+        // pad; hidden where the legend has no room for it.
+        let label = labels.get(&fp.id);
+        let at = label.map_or(Point::default(), |l| {
+            let off = l.center().minus(fp.position);
+            fp.rotation.inverse().apply(off)
+        });
+        let size = mm_text(label.map_or(silk::TEXT_HEIGHT, |l| l.height));
         writeln!(
             out,
-            "    (property \"Reference\" {} (at 0 0 0) (layer \"{side}.SilkS\") (effects (font (size 1 1) (thickness 0.15)){mirror}))",
-            quote(&fp.refdes)
+            "    (property \"Reference\" {} (at {} {}) (layer \"{side}.SilkS\"){} (effects (font (size {size} {size}) (thickness 0.15)){mirror}))",
+            quote(&fp.refdes),
+            xy_down(at),
+            label.map_or(0, |l| l.rotation.degrees()),
+            if label.is_some() { "" } else { " (hide yes)" }
         )
         .unwrap();
         if let Some(def) = project.library.get(&fp.component_id) {

@@ -2,7 +2,9 @@
 //! constraints. A disabled rule is reported as `DISABLED`, never as passing; an override
 //! changes the findings' severity and is stated in the report, never the verdict of the gates.
 
-use eak_core::{known_rule_id, Point, Project, Rotation, RuleConfig, RuleSeverity, RULE_FAMILIES};
+use eak_core::{
+    known_rule_id, Point, Project, Rotation, RuleConfig, RuleSeverity, RESERVED_RULES, RULE_FAMILIES,
+};
 use eak_runtime::{fixtures, Actor, Command as C, CommandRequest, CommandResponse, Engine};
 use eak_validation::{dfm, drc, erc, gates, mech, sourcing, CheckState, GateState, Severity};
 use std::collections::BTreeSet;
@@ -204,6 +206,7 @@ fn known_rule_ids_are_the_rules_the_checks_declare() {
     let known: BTreeSet<String> = RULE_FAMILIES
         .iter()
         .flat_map(|(f, n)| (1..=*n).map(move |i| format!("{f}-{i:03}")))
+        .filter(|id| !RESERVED_RULES.contains(&id.as_str()))
         .collect();
     assert_eq!(declared, known);
     assert!(declared.iter().all(|id| known_rule_id(id)));

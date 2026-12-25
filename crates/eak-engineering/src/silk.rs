@@ -1,6 +1,9 @@
 //! Silkscreen (legend) geometry: component outlines, pin-1 markers and reference-designator
 //! text drawn with a built-in stroke font, clipped clear of soldermask openings.
 //!
+//! Reference designators have no stored position: `labels` finds each a free slot around its part
+//! from the board as it is, so moving a part or adding a via moves the text with it.
+//!
 //! The Gerber writer and the DRC both read this one model, so the checked legend is the
 //! fabricated legend.
 //!
@@ -9,15 +12,19 @@
 //! they are covered by the repository's own license. See docs/engineering/IPC_RULE_VALUES.md.
 
 use crate::copper::{pad_shape, Core, Shape};
-use eak_core::geom::point_segment_distance;
+use crate::placer::{rect_clear_of_polygon, rect_inside};
+use eak_core::geom::{point_in_polygon, point_segment_distance};
 use eak_core::{
-    CopperLayer, Id, Nm, PadKind, Point, Project, Rect, Rotation, Side, DEFAULT_DRAW_STROKE_NM,
+    CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project, Rect, Rotation, Side,
+    DEFAULT_DRAW_STROKE_NM,
 };
 
 /// Legend stroke width: 0.16 mm, above the 0.153 mm Fabricator minimum (DFM-010).
 pub const LINE_WIDTH: Nm = 160_000;
 /// Cap height of reference-designator text.
 pub const TEXT_HEIGHT: Nm = 1_000_000;
+/// Smallest cap height a designator shrinks to, and the legibility minimum of DRC-023.
+pub const MIN_TEXT_HEIGHT: Nm = 800_000;
 /// Gap between the courtyard outline and the text baseline.
 pub const TEXT_GAP: Nm = 250_000;
 /// Pin-1 marker dot diameter.
@@ -26,6 +33,11 @@ pub const PIN1_DOT: Nm = 300_000;
 // shortcut: fixed value because ManufacturingConfig has no silkscreen clearance field;
 // upgrade when an ADR adds fabricator-profile silkscreen rules to the IR.
 pub const MASK_CLEARANCE: Nm = 100_000;
+
+/// Minimum ink-to-board-edge distance kept by clipping and checked by DRC-020.
+pub const EDGE_CLEARANCE: Nm = 200_000;
+/// Step between the designator slots along one side of a part.
+const SLOT_STEP: Nm = 500_000;
 
 /// One legend stroke: a round-ended line of `width` (a == b draws a round dot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -84,18 +96,194 @@ pub fn mask_openings(p: &Project, layer: CopperLayer) -> Vec<Opening> {
     out
 }
 
-/// Unclipped legend of every footprint on `side`: courtyard outline, pin-1 dot, refdes text.
+/// The courtyard of `fp` as placed.
+fn courtyard(p: &Project, fp: &FootprintInstance) -> Option<Rect> {
+    let f = &p.library.get(&fp.component_id)?.footprint;
+    let (w, h) = fp
+        .rotation
+        .apply_size(f.courtyard_half_w * 2, f.courtyard_half_h * 2);
+    Some(Rect::centered(fp.position, w, h))
+}
+
+/// Pin-1 dot of a part with courtyard `r`.
+fn pin1_dot(r: &Rect) -> Stroke {
+    let at = Point::new(r.min.x - PIN1_DOT, r.max.y + PIN1_DOT);
+    Stroke {
+        a: at,
+        b: at,
+        width: PIN1_DOT,
+    }
+}
+
+/// A reference designator on the legend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    pub footprint_id: Id,
+    /// Centre of the baseline, about which the text turns.
+    pub at: Point,
+    pub height: Nm,
+    /// `R0` or `R90`.
+    pub rotation: Rotation,
+}
+
+impl Label {
+    /// Middle of the text.
+    pub fn center(&self) -> Point {
+        let up = Point::new(0, self.height / 2);
+        self.at.plus(self.rotation.apply(up))
+    }
+
+    /// The ink of `text` set as this label.
+    fn ink(&self, text: &str) -> Rect {
+        let (w, h) = self
+            .rotation
+            .apply_size(text_width(text, self.height), self.height);
+        Rect::centered(self.center(), w + LINE_WIDTH, h + LINE_WIDTH)
+    }
+}
+
+/// The reference designators of one side.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Labels {
+    pub placed: Vec<Label>,
+    /// Parts on the board whose designator has no free slot; it is not printed.
+    pub lost: Vec<Id>,
+}
+
+/// Slots for the designator `text` of a part with courtyard `r`, best first: above, below, left
+/// and right, sliding along the part, then a quarter turned, then the same further out.
+fn slots(id: &str, text: &str, r: &Rect, height: Nm) -> Vec<Label> {
+    let c = r.center();
+    let (hw, hh) = (r.width() / 2, r.height() / 2);
+    let long = text_width(text, height);
+    let mut out = vec![];
+    for gap in [TEXT_GAP, 3 * TEXT_GAP] {
+        for rotation in [Rotation::R0, Rotation::R90] {
+            let (w, h) = rotation.apply_size(long, height);
+            // The text keeps at least half of itself beside the part.
+            let steps = hw.max(hh) / SLOT_STEP + 1;
+            for k in 0..=2 * steps {
+                let far = (k + 1) / 2 * SLOT_STEP;
+                let slide = if k % 2 == 1 { -far } else { far };
+                for (dx, dy) in [(0, 1), (0, -1), (-1, 0), (1, 0)] {
+                    let reach = if dy != 0 { hw } else { hh };
+                    if slide.abs() > reach {
+                        continue;
+                    }
+                    let x = dx * (hw + gap + w / 2) + dy * dy * slide;
+                    let y = dy * (hh + gap + h / 2) + dx * dx * slide;
+                    let down = rotation.apply(Point::new(0, -height / 2));
+                    out.push(Label {
+                        footprint_id: id.into(),
+                        at: c.plus(Point::new(x, y)).plus(down),
+                        height,
+                        rotation,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Place the reference designators of `side`: each in the first slot around its part that is clear
+/// of mask openings, vias, other parts, other legend ink, cut-outs and the board edge. The text
+/// shrinks to `MIN_TEXT_HEIGHT` before it may cross a (tented) via, and is left out when nothing
+/// fits. Small parts choose first, because they have the fewest slots.
+pub fn labels(p: &Project, side: Side) -> Labels {
+    let mut parts: Vec<(&FootprintInstance, Rect)> = p
+        .pcb
+        .footprints
+        .values()
+        .filter(|f| f.side == side)
+        .filter_map(|f| Some((f, courtyard(p, f)?)))
+        .collect();
+    parts.sort_by_key(|(f, r)| (r.width() + r.height(), &f.refdes, &f.id));
+    let openings = mask_openings(p, side.copper());
+    let mut taken: Vec<Rect> = openings.iter().map(|o| o.shape.bbox()).collect();
+    let drawn = drawing_strokes(p, side);
+    let dots = parts.iter().map(|(_, r)| pin1_dot(r));
+    taken.extend(dots.chain(drawn).map(|s| s.shape().bbox()));
+    let vias: Vec<Rect> = p
+        .pcb
+        .vias
+        .values()
+        .map(|v| Rect::centered(v.position, v.diameter, v.diameter))
+        .collect();
+    let outline = p.pcb.board.outline_path();
+    let on_board = |r: &Rect| {
+        let cutouts = &p.pcb.cutouts;
+        (outline.len() < 3 || rect_inside(r, &outline, EDGE_CLEARANCE))
+            && cutouts
+                .values()
+                .all(|c| rect_clear_of_polygon(r, &c.outline, EDGE_CLEARANCE))
+    };
+    let mut out = Labels::default();
+    for (i, (fp, r)) in parts.iter().enumerate() {
+        if fp.refdes.is_empty() || (outline.len() >= 3 && !point_in_polygon(fp.position, &outline))
+        {
+            continue;
+        }
+        // Only what lies within reach of the slots matters.
+        let near = r.inflate(text_width(&fp.refdes, TEXT_HEIGHT) + 4 * TEXT_HEIGHT);
+        let bodies = parts.iter().enumerate().filter(|(j, _)| *j != i);
+        let bodies = bodies.map(|(_, (_, b))| b.inflate(LINE_WIDTH / 2));
+        let walls: Vec<Rect> = bodies
+            .chain(taken.iter().copied())
+            .filter(|b| b.intersects(&near))
+            .collect();
+        let drills: Vec<&Rect> = vias.iter().filter(|b| b.intersects(&near)).collect();
+        let sizes = [TEXT_HEIGHT, MIN_TEXT_HEIGHT];
+        let tries: Vec<Label> = sizes
+            .iter()
+            .flat_map(|h| slots(&fp.id, &fp.refdes, r, *h))
+            .filter(|l| {
+                let ink = l.ink(&fp.refdes);
+                let room = ink.inflate(MASK_CLEARANCE);
+                !walls.iter().any(|b| b.intersects(&room)) && on_board(&ink)
+            })
+            .collect();
+        let clear = |l: &&Label| {
+            let ink = l.ink(&fp.refdes);
+            !drills.iter().any(|b| b.intersects(&ink))
+        };
+        match tries.iter().find(clear).or(tries.first()) {
+            Some(l) => {
+                taken.push(l.ink(&fp.refdes));
+                out.placed.push(l.clone());
+            }
+            None => out.lost.push(fp.id.clone()),
+        }
+    }
+    out
+}
+
+/// Unclipped legend of `side`: courtyard outline and pin-1 dot of every footprint, the reference
+/// designators where `labels` puts them, and the PCB text and dimensions.
 pub fn raw_legend(p: &Project, side: Side) -> Vec<Stroke> {
+    let mut out = part_strokes(p, side);
+    for l in labels(p, side).placed {
+        let text = &p.pcb.footprints[&l.footprint_id].refdes;
+        let mirror = side == Side::Bottom;
+        for (a, b) in placed_text(text, l.at, l.height, l.rotation, mirror) {
+            out.push(Stroke {
+                a,
+                b,
+                width: LINE_WIDTH,
+            });
+        }
+    }
+    out.extend(drawing_strokes(p, side));
+    out
+}
+
+/// Courtyard outline and pin-1 dot of every footprint on `side`.
+pub fn part_strokes(p: &Project, side: Side) -> Vec<Stroke> {
     let mut out = Vec::new();
     for fp in p.pcb.footprints.values().filter(|f| f.side == side) {
-        let Some(def) = p.library.get(&fp.component_id) else {
+        let Some(r) = courtyard(p, fp) else {
             continue;
         };
-        let (cw, ch) = fp.rotation.apply_size(
-            def.footprint.courtyard_half_w * 2,
-            def.footprint.courtyard_half_h * 2,
-        );
-        let r = Rect::centered(fp.position, cw, ch);
         let c = [
             r.min,
             Point::new(r.max.x, r.min.y),
@@ -109,22 +297,8 @@ pub fn raw_legend(p: &Project, side: Side) -> Vec<Stroke> {
                 width: LINE_WIDTH,
             });
         }
-        let dot = Point::new(r.min.x - PIN1_DOT, r.max.y + PIN1_DOT);
-        out.push(Stroke {
-            a: dot,
-            b: dot,
-            width: PIN1_DOT,
-        });
-        let base = Point::new(fp.position.x, r.max.y + TEXT_GAP);
-        for (a, b) in text_strokes(&fp.refdes, base, TEXT_HEIGHT, side == Side::Bottom) {
-            out.push(Stroke {
-                a,
-                b,
-                width: LINE_WIDTH,
-            });
-        }
+        out.push(pin1_dot(&r));
     }
-    out.extend(drawing_strokes(p, side));
     out
 }
 
@@ -144,6 +318,19 @@ pub fn placed_text(
         .collect()
 }
 
+/// Unclipped strokes of one PCB text on the silk of `side`.
+pub fn text_ink(t: &PcbText, side: Side) -> Vec<Stroke> {
+    let mirror = side == Side::Bottom;
+    placed_text(&t.text, t.position, t.size, t.rotation, mirror)
+        .into_iter()
+        .map(|(a, b)| Stroke {
+            a,
+            b,
+            width: t.line_width(),
+        })
+        .collect()
+}
+
 /// Legend strokes of the PCB text and dimensions on the silk of `side` (schema v4, ADR-0042).
 /// Documentation-layer objects are not fabricated and have none.
 pub fn drawing_strokes(p: &Project, side: Side) -> Vec<Stroke> {
@@ -155,13 +342,7 @@ pub fn drawing_strokes(p: &Project, side: Side) -> Vec<Stroke> {
         .values()
         .filter(|t| t.layer.silk_side() == Some(side))
     {
-        for (a, b) in placed_text(&t.text, t.position, t.size, t.rotation, mirror) {
-            out.push(Stroke {
-                a,
-                b,
-                width: t.line_width(),
-            });
-        }
+        out.extend(text_ink(t, side));
     }
     for d in p
         .pcb
@@ -182,13 +363,62 @@ pub fn drawing_strokes(p: &Project, side: Side) -> Vec<Stroke> {
     out
 }
 
-/// Legend of `side` clipped so no ink comes within `MASK_CLEARANCE` of a mask opening.
+/// Legend of `side` clipped so no ink comes within `MASK_CLEARANCE` of a mask opening or within
+/// `EDGE_CLEARANCE` of the board edge and cut-outs, and none lies off the board.
 pub fn legend(p: &Project, side: Side) -> Vec<Stroke> {
     let openings = mask_openings(p, side.copper());
+    let edge = BoardEdge::new(p);
     raw_legend(p, side)
         .iter()
         .flat_map(|s| clip(s, &openings, MASK_CLEARANCE))
+        .flat_map(|s| edge.clip(&s))
         .collect()
+}
+
+/// The board outline and cut-outs, as the legend is clipped to them.
+pub struct BoardEdge {
+    outline: Vec<Point>,
+    cutouts: Vec<Vec<Point>>,
+    /// Every edge as something to keep clear of.
+    edges: Vec<Opening>,
+}
+
+impl BoardEdge {
+    pub fn new(p: &Project) -> BoardEdge {
+        let outline = p.pcb.board.outline_path();
+        let cutouts: Vec<Vec<Point>> = p.pcb.cutouts.values().map(|c| c.outline.clone()).collect();
+        let mut edges = vec![];
+        for poly in cutouts.iter().chain([&outline]).filter(|o| o.len() >= 3) {
+            for (i, a) in poly.iter().enumerate() {
+                edges.push(Opening {
+                    footprint_id: Id::new(),
+                    refdes: String::new(),
+                    pad: String::new(),
+                    shape: Shape {
+                        core: Core::Segment(*a, poly[(i + 1) % poly.len()]),
+                        radius: 0.0,
+                    },
+                });
+            }
+        }
+        BoardEdge {
+            outline,
+            cutouts,
+            edges,
+        }
+    }
+
+    /// The parts of `s` on the board and clear of its edges. Without an outline nothing is cut
+    /// but the cut-outs.
+    pub fn clip(&self, s: &Stroke) -> Vec<Stroke> {
+        let mut out = clip(s, &self.edges, EDGE_CLEARANCE);
+        // A piece no longer meets an edge, so one point tells on which side it lies.
+        out.retain(|s| {
+            let within = |o: &Vec<Point>| o.len() >= 3 && point_in_polygon(s.a, o);
+            (self.outline.len() < 3 || within(&self.outline)) && !self.cutouts.iter().any(within)
+        });
+        out
+    }
 }
 
 /// Distance from `pt` to a shape's core (0 inside a polygon core).
@@ -196,7 +426,7 @@ fn core_dist(pt: Point, core: &Core) -> f64 {
     match core {
         Core::Segment(a, b) => point_segment_distance(pt, *a, *b),
         Core::Polygon(poly) => {
-            if eak_core::geom::point_in_polygon(pt, poly) {
+            if point_in_polygon(pt, poly) {
                 0.0
             } else {
                 eak_core::geom::point_polygon_boundary_distance(pt, poly)
@@ -559,6 +789,91 @@ mod tests {
         let ys = top.iter().flat_map(|(a, b)| [a.y, b.y]);
         assert_eq!(ys.clone().min(), Some(base.y));
         assert_eq!(ys.max(), Some(base.y + TEXT_HEIGHT));
+    }
+
+    /// A 20 x 12 mm board with the given 0603 resistors.
+    fn resistors(at: &[(f64, f64)]) -> Project {
+        let mut p = Project::new("labels");
+        let c = Point::mm;
+        p.pcb.board.outline = vec![c(0.0, 0.0), c(20.0, 0.0), c(20.0, 12.0), c(0.0, 12.0)];
+        let def = eak_core::builtin::get("R_0603").unwrap();
+        for (i, (x, y)) in at.iter().enumerate() {
+            let id = format!("fp_{i}");
+            let fp = FootprintInstance {
+                id: id.clone(),
+                symbol_id: format!("sym_{i}"),
+                component_id: def.id.clone(),
+                refdes: format!("R{}", i + 1),
+                position: c(*x, *y),
+                rotation: Rotation::R0,
+                side: Side::Top,
+                locked: false,
+                pad_nets: Default::default(),
+            };
+            p.pcb.footprints.insert(id, fp);
+        }
+        p.library.insert(def.id.clone(), def);
+        p
+    }
+
+    #[test]
+    fn designators_take_the_first_free_slot_around_their_part() {
+        // Alone: above, where it always was.
+        let p = resistors(&[(10.0, 6.0)]);
+        let r = courtyard(&p, &p.pcb.footprints["fp_0"]).unwrap();
+        let alone = labels(&p, Side::Top).placed.remove(0);
+        assert_eq!(alone.at, Point::new(r.center().x, r.max.y + TEXT_GAP));
+        assert_eq!((alone.height, alone.rotation), (TEXT_HEIGHT, Rotation::R0));
+
+        // One against the top edge, and a stack with no room between its parts.
+        let p = resistors(&[(4.0, 11.0), (12.0, 7.7), (12.0, 6.0), (12.0, 4.3)]);
+        let l = labels(&p, Side::Top);
+        assert!(l.lost.is_empty(), "{l:?}");
+        let text = |l: &Label| p.pcb.footprints[&l.footprint_id].refdes.clone();
+        let ink: Vec<Rect> = l.placed.iter().map(|l| l.ink(&text(l))).collect();
+        let board = Rect::from_points(&p.pcb.board.outline).unwrap();
+        for (i, a) in ink.iter().enumerate() {
+            assert!(board.contains(a.min) && board.contains(a.max), "{l:?}");
+            assert!(ink[i + 1..].iter().all(|b| !a.intersects(b)), "{l:?}");
+            for fp in p.pcb.footprints.values() {
+                assert!(!a.intersects(&courtyard(&p, fp).unwrap()), "{l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_designator_without_room_is_left_out_and_named() {
+        let mut p = resistors(&[(2.0, 1.2)]);
+        let c = Point::mm;
+        p.pcb.board.outline = vec![c(0.0, 0.0), c(4.0, 0.0), c(4.0, 2.4), c(0.0, 2.4)];
+        let l = labels(&p, Side::Top);
+        assert_eq!((l.placed.len(), l.lost), (0, vec!["fp_0".to_string()]));
+    }
+
+    #[test]
+    fn the_legend_stops_at_the_board_edge_and_cut_outs() {
+        // Half over the left edge, as an overhanging connector stands.
+        let mut p = resistors(&[(0.5, 6.0), (10.0, 6.0)]);
+        let c = Point::mm;
+        let slot = vec![c(10.5, 2.0), c(12.5, 2.0), c(12.5, 10.0), c(10.5, 10.0)];
+        p.pcb.cutouts.insert(
+            "cut".into(),
+            eak_core::Cutout {
+                id: "cut".into(),
+                outline: slot,
+            },
+        );
+        let ink = legend(&p, Side::Top);
+        assert!(!ink.is_empty());
+        for s in &ink {
+            let b = s.shape().bbox();
+            assert!(b.min.x >= EDGE_CLEARANCE - 5, "{s:?}");
+            let hole = Rect {
+                min: c(10.5, 2.0),
+                max: c(12.5, 10.0),
+            };
+            assert!(!b.intersects(&hole.inflate(EDGE_CLEARANCE - 5)), "{s:?}");
+        }
     }
 
     #[test]

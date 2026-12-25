@@ -40,6 +40,10 @@ const MAX_FANOUT: Nm = 5 * MM;
 /// Gap wanted between such an IC and a small part: with the courtyard margins, a via fits between
 /// their pads.
 const VIA_GAP: Nm = 700_000;
+/// Gap a sensor keeps from a voltage regulator, and from a processor or radio module: their heat
+/// reads as ambient temperature.
+const HEAT_GAP: Nm = 10 * MM;
+const WARM_GAP: Nm = 5 * MM;
 /// Cost of standing where the router may not bring a track or via.
 const UNREACHABLE: Cost = 300 * MM;
 /// Free width wanted beside an IC where its supporting parts will stand.
@@ -122,6 +126,10 @@ struct Part<'a> {
     through_hole: bool,
     /// Room wanted around the part for its fan-out (0 unless it is a dense IC).
     fanout: Nm,
+    /// Measures its surroundings, so it stays away from warm parts.
+    sensor: bool,
+    /// Gap a sensor keeps from this part (0 for a cool one).
+    warm: Nm,
     /// Signal nets that leave the part.
     signals: usize,
     fixed: bool,
@@ -254,7 +262,7 @@ fn segment_hits(a: Point, b: Point, r: &Rect) -> bool {
     r.contains(a) || r.contains(b) || (0..4).any(crosses)
 }
 
-fn rect_clear_of_polygon(r: &Rect, poly: &[Point], clearance: Nm) -> bool {
+pub(crate) fn rect_clear_of_polygon(r: &Rect, poly: &[Point], clearance: Nm) -> bool {
     if poly.len() < 3 {
         return true;
     }
@@ -265,7 +273,7 @@ fn rect_clear_of_polygon(r: &Rect, poly: &[Point], clearance: Nm) -> bool {
         && (0..n).all(|i| !segment_hits(poly[i], poly[(i + 1) % n], &inf))
 }
 
-fn rect_inside(r: &Rect, outline: &[Point], clearance: Nm) -> bool {
+pub(crate) fn rect_inside(r: &Rect, outline: &[Point], clearance: Nm) -> bool {
     // A notch may reach into the part without touching a corner.
     let notched = outline
         .iter()
@@ -347,6 +355,15 @@ impl<'a> Model<'a> {
             };
             let role = plan.role(&fp.id);
             let me = parts.len();
+            let category = def.category.to_ascii_lowercase();
+            let sensor = role == Role::Ic && category.contains("sensor");
+            let warm = match role {
+                _ if sensor => 0,
+                Role::Ic if intel::is_regulator(def) => HEAT_GAP,
+                Role::Ic if category.contains("mcu") => WARM_GAP,
+                Role::AntennaModule => WARM_GAP,
+                _ => 0,
+            };
             index.insert(fp.id.as_str(), me);
             let mut pins = vec![];
             let mut mine = vec![];
@@ -392,6 +409,8 @@ impl<'a> Model<'a> {
                 pins,
                 nets: mine,
                 fanout: 0,
+                sensor,
+                warm,
                 signals: 0,
                 fixed: fp.locked || (opt.only_unplaced && on_board),
                 side: fp.side,
@@ -702,6 +721,13 @@ impl<'a> Model<'a> {
             let Some(o) = st.seats[j].filter(|_| j != i) else {
                 continue;
             };
+            let gap = rect_gap(&r, &other.rect(o));
+            let cool = match (part.sensor, other.sensor) {
+                (true, _) => other.warm,
+                (_, true) => part.warm,
+                _ => 0,
+            };
+            cost += (cool - gap).max(0) * 40;
             let dense = part.fanout.max(other.fanout);
             let (want, rate) = if !part.supports() && !other.supports() {
                 // More than the connections of the dense part can pull.
@@ -713,7 +739,7 @@ impl<'a> Model<'a> {
             } else {
                 continue;
             };
-            cost += (want - rect_gap(&r, &other.rect(o))).max(0) * rate;
+            cost += (want - gap).max(0) * rate;
         }
         let want = CHANNEL.max(part.fanout);
         let rate = if part.fanout > 0 {
@@ -1556,6 +1582,39 @@ mod tests {
         assert!(rect_gap(&ic, &header) >= mm(2.0), "{ic:?}");
         assert!(rect_gap(&ic, &cut) >= mm(2.0), "{ic:?}");
         assert!(rect_gap(&ic, &seat(&c1)) >= mm(0.6), "{ic:?}");
+    }
+
+    #[test]
+    fn a_sensor_stands_away_from_the_regulator_and_the_processor() {
+        let mut p = Project::new("sensor");
+        let at = Point::mm;
+        p.pcb.board.outline = vec![at(0.0, 0.0), at(50.0, 0.0), at(50.0, 35.0), at(0.0, 35.0)];
+        let ldo = part(&mut p, "AMS1117-3.3_SOT-223", "U1");
+        let mcu = part(&mut p, "ATTINY85_SOIC-8", "U2");
+        let sensor = part(&mut p, "SHT40_DFN-4", "U3");
+        for (id, pad, net) in [
+            (&ldo, "1", "GND"),
+            (&ldo, "2", "+3V3"),
+            (&mcu, "4", "GND"),
+            (&mcu, "8", "+3V3"),
+            (&mcu, "5", "SDA"),
+            (&mcu, "7", "SCL"),
+            (&sensor, "1", "SDA"),
+            (&sensor, "2", "SCL"),
+            (&sensor, "3", "+3V3"),
+            (&sensor, "4", "GND"),
+        ] {
+            let fp = p.pcb.footprints.get_mut(id).unwrap();
+            fp.pad_nets.insert(pad.into(), net.into());
+        }
+        let res = place(&p, &Options::default());
+        let seat = |id: &str| {
+            let m = res.moves.iter().find(|m| m.footprint_id == id).unwrap();
+            rect_of(&p, m)
+        };
+        let s = seat(&sensor);
+        assert!(rect_gap(&s, &seat(&ldo)) >= mm(9.0), "{:?}", res.moves);
+        assert!(rect_gap(&s, &seat(&mcu)) >= mm(4.0), "{:?}", res.moves);
     }
 
     #[test]

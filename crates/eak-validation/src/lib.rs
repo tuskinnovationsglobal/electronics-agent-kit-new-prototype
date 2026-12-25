@@ -18,6 +18,7 @@ mod power_tree;
 pub mod readability;
 pub mod report;
 pub mod requirements;
+mod silk_text;
 pub mod sourcing;
 pub mod state;
 pub mod stress;
