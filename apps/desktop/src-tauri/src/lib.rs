@@ -215,6 +215,11 @@ pub struct PadGeom {
     pub size_x: Nm,
     pub size_y: Nm,
     pub drill: Option<Nm>,
+    /// Board positions of the two rounded ends of a slot; absent for a round hole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<(Point, Point)>,
+    /// False for a bare hole (NPTH), drawn without copper.
+    pub plated: bool,
     pub net: Option<String>,
 }
 
@@ -348,6 +353,8 @@ pub fn geometry(p: &Project) -> Geometry {
                                 size_x,
                                 size_y,
                                 drill: pad.drill,
+                                slot: p.pad_hole(f, pad).filter(|(a, b)| a != b),
+                                plated: pad.plated,
                                 net: f.pad_nets.get(&pad.number).cloned(),
                             }
                         })

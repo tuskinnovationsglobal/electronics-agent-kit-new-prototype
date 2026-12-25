@@ -87,11 +87,12 @@ function origin() {
   return { x: Number(g.X), y: Number(g.Y) };
 }
 
+// Text is compared without the tick a checked menu item starts with, so a scenario names the item only.
 /** Viewport rect of the first visible element matching `selector` whose text starts with `text`. */
 const rectOf = (selector, text) =>
   browser.execute(
     (s, t) => {
-      const norm = (x) => x.replace(/\s+/g, " ").trim();
+      const norm = (x) => x.replace(/\s+/g, " ").trim().replace(/^✓\s*/, "");
       for (const el of document.querySelectorAll(s)) {
         const r = el.getBoundingClientRect();
         // A horizontal or vertical SVG line (a straight wire or track), and a group holding only
@@ -127,7 +128,7 @@ async function waitRect(selector, text, timeout = 15000) {
 const coveredBy = (selector, text, vx, vy) =>
   browser.execute(
     (s, t, x, y) => {
-      const norm = (v) => v.replace(/\s+/g, " ").trim();
+      const norm = (v) => v.replace(/\s+/g, " ").trim().replace(/^✓\s*/, "");
       const el = [...document.querySelectorAll(s)].find((e) => {
         const r = e.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && (!t || norm(e.textContent ?? "").startsWith(t));
@@ -149,7 +150,7 @@ const coveredBy = (selector, text, vx, vy) =>
 const reveal = (selector, text) =>
   browser.execute(
     (s, t) => {
-      const norm = (x) => x.replace(/\s+/g, " ").trim();
+      const norm = (x) => x.replace(/\s+/g, " ").trim().replace(/^✓\s*/, "");
       for (const el of document.querySelectorAll(s)) {
         const r = el.getBoundingClientRect();
         const line = el instanceof SVGGraphicsElement && !(el instanceof SVGSVGElement); // as in rectOf
@@ -170,7 +171,7 @@ const reveal = (selector, text) =>
 const visibleRectOf = (selector, text) =>
   browser.execute(
     (s, t) => {
-      const norm = (x) => x.replace(/\s+/g, " ").trim();
+      const norm = (x) => x.replace(/\s+/g, " ").trim().replace(/^✓\s*/, "");
       const el = [...document.querySelectorAll(s)].find((e) => {
         const r = e.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && (!t || norm(e.textContent ?? "").startsWith(t));
@@ -198,13 +199,26 @@ const visibleRectOf = (selector, text) =>
     text ?? null,
   );
 
+/** The rect once it stops moving: a dock that slides open carries its controls with it. */
+async function settledRect(selector, text) {
+  let r = await waitRect(selector, text);
+  for (let i = 0; i < 20; i++) {
+    await sleep(100);
+    const next = await waitRect(selector, text);
+    const still = ["x", "y", "w", "h"].every((k) => Math.abs(next[k] - r[k]) < 0.5);
+    r = next;
+    if (still) break;
+  }
+  return r;
+}
+
 /** Real X pointer click (XTest) at the centre of an element, optionally offset by dx/dy px;
  *  the element is first scrolled into view if needed, as a user would. */
 async function xclick(selector, text, dx = 0, dy = 0, button = 1, at = null) {
   await waitRect(selector, text);
   await reveal(selector, text);
   await sleep(150);
-  let r = await waitRect(selector, text);
+  let r = await settledRect(selector, text);
   // `at` [fx, fy]: fractions of the element's visible part, measured now (a canvas whose size
   // depends on the window and the docks), instead of px offsets from its centre.
   if (at) {
@@ -453,6 +467,11 @@ const handlers = {
       done.push(c.args?.kind ? `${c.tool}(${c.args.kind})` : c.tool);
     }
     return `SETUP (agent session "${context.agent}" through the app harness endpoint: ${done.join(", ")}; not a UI action)`;
+  },
+  // SETUP: one localStorage entry of the webview, for a QA switch the interface does not offer.
+  async "setup-storage"(s) {
+    await browser.execute((k, v) => localStorage.setItem(k, v), s.key, s.value);
+    return `SETUP (localStorage ${s.key}=${s.value}; not a UI action)`;
   },
   // SETUP: one typed engine command on the active project through the same IPC the UI's
   // api.execute uses (for example a fixture board outline). Run it before the project is opened

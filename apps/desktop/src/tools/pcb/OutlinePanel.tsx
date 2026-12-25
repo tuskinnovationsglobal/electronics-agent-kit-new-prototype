@@ -150,7 +150,7 @@ export function OutlinePanel({ edit, outline, arcs, corners, setCorners }: Props
           <span className="muted">{corners.length} vertices · click the board too · the last joins the first</span>
         </>
       )}
-      <button type="button" onClick={apply} disabled={issues.length > 0} title={issues.length ? `Not a valid closed outline: ${issues[0]}` : "Set this shape as the board outline (SetBoardOutline)"}>
+      <button type="button" onClick={apply} disabled={issues.length > 0} title={issues.length ? `Not a valid closed outline: ${issues[0]}` : "Set this shape as the board outline"}>
         Apply outline
       </button>
       <span className={issues.length ? "warn" : "muted"} role="status" aria-label="Outline closure">

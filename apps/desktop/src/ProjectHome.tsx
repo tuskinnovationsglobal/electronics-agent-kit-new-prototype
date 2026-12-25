@@ -1,9 +1,9 @@
 // Project Home: the start screen (slice S1, built to the product vision's Home).
 //
-//   ┌ header: brand · Open · New · Recent ·························· Help · Settings ┐
-//   │ [first-run tour, until finished or skipped; replayable from Help]              │
+//   ┌ header: brand ··························································· Help ┐
+//   │ [the introduction tour, while it was asked for from Help]                      │
 //   │ Start: describe the board → project + brief  │ Continue: the last project, with │
-//   │ (no AI)  · New / Open / sample / Import       │ facts read from its folder and   │
+//   │ (no AI)  · Open / New / sample / Import       │ facts read from its folder and   │
 //   │ Recent projects (search, sort)                │ Needs attention, each a jump     │
 //   └────────────────────────────────────────────────────────────────────────────────┘
 //
@@ -22,7 +22,7 @@ import { EmptyState, Pill, type Tone } from "./design/ui";
 import { attentionItems, briefFromPrompt, continueTarget, currentErrors, releaseLine, unknownRules, type Attention, type HomeFacts, type HomeTarget } from "./home/homeFacts";
 import { KicadImport } from "./KicadImport";
 import { Tour } from "./shell/onboarding/Tour";
-import type { TourStep } from "./shell/onboarding/tourState";
+import type { TourStep } from "./shell/onboarding/tourSteps";
 import { modalOpen } from "./shell/viewState";
 import type { LockState, ProjectStatus, RecentProject, Snapshot } from "./types";
 
@@ -31,14 +31,10 @@ interface Props {
   onOpened: (s: Snapshot, landing?: HomeTarget) => void;
   /** False while another top-level workspace is shown: Home's shortcuts stay quiet. */
   active?: boolean;
-  /** Theme and model settings live on Home's header (they used to float in a corner). */
-  theme?: "dark" | "light";
-  onTheme?: () => void;
-  onSettings?: () => void;
-  /** The first-run tour is shown in Home's page (first launch, or replayed from Help). */
+  /** The introduction tour is shown in Home's page (asked for from Help). */
   tourOpen?: boolean;
-  onTourClose?: (how: "done" | "skipped") => void;
-  onTourReplay?: () => void;
+  onTourClose?: () => void;
+  onTour?: () => void;
 }
 
 const SESSION_KEY = "eak.session.projects";
@@ -185,13 +181,6 @@ function LockNotice(p: { lock: { path: string; state: LockState }; busy: boolean
   );
 }
 
-/** Example descriptions: each only fills the box; nothing is created until Start. */
-const EXAMPLES: readonly { label: string; text: string }[] = [
-  { label: "3.3 V LDO supply", text: "5 V input from a 2-pin header, 3.3 V rail from an LDO, at most 300 mA. A green LED shows the 3.3 V rail is on." },
-  { label: "Sensor node", text: "Battery-powered temperature and humidity sensor on I2C. Runs from 2.0 to 3.6 V. Fits a 40 x 25 mm enclosure." },
-  { label: "Motor driver", text: "12 V brushed DC motor driver, 2 A continuous, with reverse-polarity protection and a 4-pin control header." },
-];
-
 const ATTENTION_TONE: Record<Attention["tone"], Tone> = { bad: "bad", warn: "warn", unknown: "info", neutral: "neutral" };
 
 /** One headline number on the Continue card; `null` shows a dash with the reason in `note`. */
@@ -293,13 +282,13 @@ function SmallContinue(p: { recent: RecentProject; facts: HomeFacts | null; busy
   );
 }
 
-export function ProjectHome({ onOpened, active = true, theme, onTheme, onSettings, tourOpen = false, onTourClose, onTourReplay }: Props) {
+export function ProjectHome({ onOpened, active = true, tourOpen = false, onTourClose, onTour }: Props) {
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [recentError, setRecentError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<RecentSort>("opened");
-  const [menu, setMenu] = useState<null | "settings" | "help" | "import">(null);
+  const [menu, setMenu] = useState<null | "help" | "import">(null);
   const [creating, setCreating] = useState(false);
   const [parent, setParentState] = useState<string | null>(loadParent);
   const [name, setName] = useState("");
@@ -548,60 +537,23 @@ export function ProjectHome({ onOpened, active = true, theme, onTheme, onSetting
           <strong className="home-wordmark">EAK</strong>
           <span className="muted home-descriptor">Electronics Agent Kit</span>
         </div>
-        <nav className="home-nav" aria-label="Project navigation">
-          <button type="button" className="ghost" disabled={isBusy} onClick={() => void openFolder()}>Open</button>
-          <button type="button" className="ghost" onClick={startNew}>New</button>
-          <a className="ghost-link" href="#home-recent">Recent</a>
-        </nav>
+        <span className="spacer" />
         <div className="home-settings">
           <button type="button" className="ghost" aria-haspopup="menu" aria-expanded={menu === "help"} onClick={() => setMenu((m) => (m === "help" ? null : "help"))}>
             Help
           </button>
           {menu === "help" && (
             <div className="home-menu" role="menu" aria-label="Help">
-              {onTourReplay && (
+              {onTour && (
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    onTourReplay();
+                    onTour();
                     closeMenus();
                   }}
                 >
-                  Replay first-run tour
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="home-settings">
-          <button type="button" className="ghost" aria-haspopup="menu" aria-expanded={menu === "settings"} onClick={() => setMenu((m) => (m === "settings" ? null : "settings"))}>
-            Settings
-          </button>
-          {menu === "settings" && (
-            <div className="home-menu" role="menu" aria-label="Settings">
-              {onTheme && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onTheme();
-                    closeMenus();
-                  }}
-                >
-                  Theme: {theme === "dark" ? "Dark (switch to light)" : "Light (switch to dark)"}
-                </button>
-              )}
-              {onSettings && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onSettings();
-                    closeMenus();
-                  }}
-                >
-                  Model and provider settings (optional)…
+                  Take the tour
                 </button>
               )}
             </div>
@@ -645,13 +597,6 @@ export function ProjectHome({ onOpened, active = true, theme, onTheme, onSetting
                 Start
               </button>
             </form>
-            <div className="home-chips" aria-label="Examples">
-              {EXAMPLES.map((x) => (
-                <button key={x.label} type="button" className="chip-btn" title={`Fill the box with: ${x.text}`} onClick={() => setPrompt(x.text)}>
-                  {x.label}
-                </button>
-              ))}
-            </div>
           </section>
 
           {busy && (

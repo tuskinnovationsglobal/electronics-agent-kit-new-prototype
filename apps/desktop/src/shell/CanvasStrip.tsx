@@ -1,8 +1,7 @@
-// Canvas strip (Phase 1 A3): the line under the active editor's canvas with the pointer position
-// X / Y, its offset dX / dY from the last primary press, the zoom, and the editor's grid, snap and
-// unit (the A2 grid store; the toolbar holds the controls, so this strip only reports them).
-// Positions are design coordinates (Y up), snapped to the grid when snap is on, as a click would be.
-import { formatLength, fromMm, unitLabel, type GridConfig, type Unit } from "../grid";
+// Canvas readout of the status bar (Phase 1 A3): the pointer position X / Y, its offset dX / dY
+// from the last primary press, and the zoom of the active editor. Positions are design coordinates
+// (Y up) in the grid's unit, snapped to the grid when snap is on, as a click would be.
+import { fromMm, unitLabel, type GridConfig, type Unit } from "../grid";
 import { useCanvasReadout, type CanvasReadout } from "./viewState";
 
 /** 100 % zoom is one millimetre per 96/25.4 CSS px (actual size on a 96 dpi screen). */
@@ -39,24 +38,17 @@ export function stripText(r: CanvasReadout, cfg: GridConfig): StripText {
 export function CanvasStrip({ docId, cfg }: { docId: string | null; cfg: GridConfig }) {
   const t = stripText(useCanvasReadout(docId), cfg);
   return (
-    <div className="canvas-strip" role="group" aria-label="Canvas strip">
+    <span className="canvas-strip" role="group" aria-label="Canvas strip" aria-live="off">
       <span title={`Pointer position, design coordinates (Y up)${cfg.snap ? ", snapped to the grid" : ""}`}>
         X <span className="strip-val" data-strip="Pointer X">{t.x}</span> Y <span className="strip-val" data-strip="Pointer Y">{t.y}</span>
       </span>
       <span title="Offset from the last point pressed on the canvas">
         dX <span className="strip-val" data-strip="Offset dX">{t.dx}</span> dY <span className="strip-val" data-strip="Offset dY">{t.dy}</span>
       </span>
-      <span className="strip-unit" title="Unit of the readout, grid and rulers (toolbar Unit combo)">{unitLabel(cfg.unit)}</span>
+      <span className="strip-unit" title="Unit of the readout, grid and rulers">{unitLabel(cfg.unit)}</span>
       <span title="Zoom: 100 % is actual size on a 96 dpi screen">
         Zoom <span className="strip-val" data-strip="Zoom level">{t.zoom}</span>
       </span>
-      <span title="Grid spacing (toolbar Grid combo)">
-        Grid {formatLength(cfg.spacingMm, cfg.unit)}
-        {cfg.visible ? "" : " (hidden)"}
-      </span>
-      <span className={cfg.snap ? "" : "muted"} title="Snap to grid (toolbar Snap check box)">
-        Snap {cfg.snap ? "on" : "off"}
-      </span>
-    </div>
+    </span>
   );
 }

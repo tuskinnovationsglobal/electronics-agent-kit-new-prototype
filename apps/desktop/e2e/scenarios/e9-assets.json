@@ -87,10 +87,11 @@
     },
     {
       "id": "e9-open",
-      "do": "click",
-      "title": "Assets: the activity bar's Assets button opens the Assets view",
-      "selector": "nav[aria-label=\"Activity bar\"] button[aria-label=\"Assets\"]",
-      "expect": "[role=\"region\"][aria-label=\"Assets\"]"
+      "do": "menu",
+      "menu": "View",
+      "item": "Show Assets",
+      "expect": "[role=\"region\"][aria-label=\"Assets\"]",
+      "title": "Assets: View › Show Assets opens the Assets view"
     },
     {
       "id": "e9-model-path",

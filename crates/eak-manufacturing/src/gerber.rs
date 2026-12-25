@@ -203,8 +203,10 @@ pub fn copper_layer(p: &Project, layer: CopperLayer) -> String {
             }
         }
     }
-    for_pads(p, layer, |at, shape, pw, ph, _| {
-        w.flash(pad_ap(shape, pw, ph), at)
+    for_pads(p, layer, |at, shape, pw, ph, pad| {
+        if pad.has_copper() {
+            w.flash(pad_ap(shape, pw, ph), at)
+        }
     });
     for t in p.pcb.tracks.values().filter(|t| t.layer == layer) {
         match t.arc_deg {

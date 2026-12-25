@@ -140,7 +140,7 @@ describe("Export BOM dialog", () => {
     const dlg = screen.getByRole("dialog", { name: "Export BOM" });
     const run = within(dlg).getByRole("button", { name: "Export CSV" }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
-    expect(run.title).toBe("An engine command is running");
+    expect(run.title).toBe("Wait for the running command to finish");
     await waitFor(() => expect(lastField(lastConfig("bom_table"), 1)).toBe("issues"));
     fireEvent.click(within(dlg).getByRole("button", { name: "Restore default" }));
     await waitFor(() => expect(lastConfig("bom_table")).toEqual(defaultBomConfig()));

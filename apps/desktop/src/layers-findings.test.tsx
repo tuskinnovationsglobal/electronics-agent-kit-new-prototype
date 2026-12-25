@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
 import type { EditCtx } from "./EditContext";
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, pressTool, shellCmd, showDoc } from "./shell.test-data";
 import { fixture } from "./fixture.test-data";
 import { useLayerView, sanitizePrefs } from "./layerView";
 import { focusBounds } from "./pcbFocus";
-import { PcbView, pcbBounds } from "./PcbView";
+import { PcbView, pcbBounds, TOOLS } from "./PcbView";
 import { LayerManager } from "./shell/LayerManager";
 import type { CheckResult, Command, CommandResponse, ConnectivityReport, Snapshot } from "./types";
 import { fit, mm, type ViewBox } from "./viewport";
@@ -104,7 +104,7 @@ beforeEach(() => {
 describe("zone tool", () => {
   it("draws a zone on the active layer and net with a clearance through AddZone", () => {
     const { container } = render(<PcbView snapshot={fixture()} selected={null} onSelect={() => {}} edit={edit()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Zone" }));
+    pressTool(TOOLS, "Zone");
     const svg = container.querySelector("svg.canvas")!;
     const vb: ViewBox = fit(pcbBounds(fixture()));
     clickAt(svg, vb, 2, -2);
@@ -123,7 +123,7 @@ describe("zone tool", () => {
   });
   it("the delete tool removes a zone through DeleteZone (on the zone's own layer: picking is active-layer-exclusive)", () => {
     const { container } = render(<PcbView snapshot={fixture()} selected={null} onSelect={() => {}} edit={edit()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    pressTool(TOOLS, "Delete");
     fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
     const zone = container.querySelector("[data-zone-id]")!;
     fireEvent.pointerDown(zone, { clientX: 500, clientY: 500, button: 0, buttons: 1 });
@@ -193,7 +193,8 @@ describe("finding navigation", () => {
     // close the PCB tab so navigation has to reopen it
     fireEvent.click(screen.getByRole("button", { name: "Close PCB" }));
     await waitFor(() => expect(screen.queryByRole("img", { name: "PCB canvas" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "PCB" })); // DRC lives in the PCB view
+    pickMenu("Project", "Open PCB"); // DRC lives in the PCB view
+    pickMenu("View", /Show check reports/);
     fireEvent.click(screen.getByRole("button", { name: "Run DRC" }));
     fireEvent.click(await screen.findByRole("button", { name: /DRC-001 clearance violation on N1/ }));
     await screen.findByRole("img", { name: "PCB canvas" });
@@ -208,7 +209,7 @@ describe("finding navigation", () => {
     render(<App />);
     fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
     await screen.findByRole("img", { name: "PCB canvas" });
-    fireEvent.click(screen.getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     fireEvent.click(within(await screen.findByRole("tablist", { name: "Right panel tabs" })).getByRole("tab", { name: "Layers" }));
     expect(await screen.findByRole("list", { name: "Layers" })).toBeTruthy();
   });

@@ -44,13 +44,11 @@
     },
     {
       "id": "f2-select-tool",
-      "do": "click",
-      "title": "F2: Select tool",
+      "do": "key",
+      "keys": "1",
+      "expect": "section[aria-label=\"PCB view\"][data-tool=\"select\"]",
       "shot": false,
-      "selector": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button",
-      "text": "Select",
-      "expect": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Select"
+      "title": "F2: Select tool"
     },
     {
       "id": "f2-pick-track",
@@ -67,7 +65,7 @@
       "menu": "Edit",
       "item": "Delete selection",
       "expect": "footer.status span.msg",
-      "expectText": "DeleteTrack → revision"
+      "expectText": "Delete track → revision"
     },
     {
       "id": "f2-track-gone",
@@ -77,13 +75,11 @@
     },
     {
       "id": "f2-via-tool",
-      "do": "click",
-      "title": "F2 (S15): Via tool",
+      "do": "key",
+      "keys": "5",
+      "expect": "section[aria-label=\"PCB view\"][data-tool=\"via\"]",
       "shot": false,
-      "selector": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button",
-      "text": "Via",
-      "expect": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Via"
+      "title": "F2 (S15): Via tool"
     },
     {
       "id": "f2-via-no-layer",

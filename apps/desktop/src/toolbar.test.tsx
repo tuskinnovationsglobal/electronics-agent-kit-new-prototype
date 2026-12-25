@@ -4,7 +4,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, shellCmd, showDoc } from "./shell.test-data";
 import { fixture } from "./fixture.test-data";
 import { bind } from "./settings/keymap";
 import type { Action } from "./actions/types";
@@ -104,7 +104,7 @@ describe("main toolbar", () => {
     expect(JSON.parse(localStorage.getItem("eak.grid.schematic")!)).toMatchObject({ unit: "mil", spacingMm: 1.27 });
     expect(screen.getByRole("status").textContent).toContain("Grid 50 mil");
     // the PCB keeps its own grid
-    fireEvent.click(screen.getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await waitFor(() => expect(within(tb().getByRole("group", { name: "View" })).getByRole("group", { name: "PCB grid" })).toBeTruthy());
     expect((within(tb().getByRole("group", { name: "View" })).getByLabelText("Unit") as HTMLSelectElement).value).toBe("mm");
     // every toolbar button carries an EAK icon
@@ -113,25 +113,26 @@ describe("main toolbar", () => {
 
   it("slice A2: View > Toolbar labels shows text beside the icons and is remembered", async () => {
     await open();
-    expect(tb().getByRole("button", { name: "Save" }).textContent).toBe("");
+    expect(tb().getByRole("button", { name: "Undo" }).textContent).toBe("");
     fireEvent.click(within(screen.getByRole("navigation", { name: "Application menu" })).getByRole("button", { name: "View" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Toolbar labels" }));
-    await waitFor(() => expect(tb().getByRole("button", { name: "Save" }).textContent).toBe("Save"));
+    await waitFor(() => expect(tb().getByRole("button", { name: "Undo" }).textContent).toBe("Undo"));
     expect(localStorage.getItem("eak.toolbar.labels")).toBe("1");
   });
 
-  it("every enabled toolbar button does something: engine command, IPC call or UI state", async () => {
+  it("actions that live in the menus only still act: engine command, IPC call or UI state", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "PCB" })); // Auto-route is a PCB-view button
-    fireEvent.click(tb().getByRole("button", { name: "Auto-route" }));
+    for (const name of ["Save", "Zoom in", "Design rules"]) expect(tb().queryByRole("button", { name }), name).toBeNull();
+    showDoc("PCB"); // Auto-route is in the PCB's Route menu
+    pickMenu("Route", "Auto-route all nets");
     await waitFor(() => expect(executed).toEqual([{ type: "AutoRoute", nets: null }]));
-    fireEvent.click(screen.getByRole("button", { name: "Schematic" }));
+    showDoc("Sheet 1");
     calls.length = 0;
-    fireEvent.click(tb().getByRole("button", { name: "Save" }));
+    pickMenu("File", /^Save \(/);
     await waitFor(() => expect(calls).toContain("current_project"));
     expect(screen.getByRole("status").textContent).toContain("already written");
     const before = viewBox();
-    fireEvent.click(tb().getByRole("button", { name: "Zoom in" }));
+    pickMenu("View", /^Zoom in/);
     await waitFor(() => expect(viewBox()).not.toBe(before));
     fireEvent.click(tb().getByRole("button", { name: "Fit to view" }));
     await waitFor(() => expect(viewBox()).toBe(before));
@@ -139,12 +140,11 @@ describe("main toolbar", () => {
 
   it("Move tool arms the active editor's move tool; Rotate and Delete act on the selection through typed commands", async () => {
     await open();
-    const sch = within(screen.getByRole("region", { name: "Schematic view" }));
-    // The editor registers its tool handler in an effect; clicking before that arms nothing.
-    // Clicking is idempotent, so retry it until the editor reports the tool as armed.
+    // The editor registers its tool handler in an effect; a key pressed before that arms nothing.
+    // The key is idempotent, so retry it until the editor reports the tool as armed.
     await waitFor(() => {
-      fireEvent.click(tb().getByRole("button", { name: "Move tool" }));
-      expect(sch.getByRole("button", { name: "Move" }).getAttribute("aria-pressed")).toBe("true");
+      fireEvent.keyDown(window, { key: "6" });
+      expect(screen.getByRole("region", { name: "Schematic view" }).getAttribute("data-tool")).toBe("move");
     });
     // The part list is the design manager's Components tab (Phase 1 A3).
     fireEvent.click(screen.getByRole("tab", { name: "Components" }));
@@ -152,10 +152,10 @@ describe("main toolbar", () => {
     fireEvent.click(tb().getByRole("button", { name: "Rotate selection" }));
     await waitFor(() => expect(executed).toEqual([{ type: "RotateSymbol", symbol_id: "sym_r1", rotation: "R90" }]));
     // Delete's state comes from the editor's published operations, one render after the engine is idle.
-    await waitFor(() => expect((tb().getByRole("button", { name: "Delete selection" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((tb().getByRole("button", { name: "Rotate selection" }) as HTMLButtonElement).disabled).toBe(false));
     // One delete policy (S22): no prompt; the delete is one undo step.
     const confirm = vi.spyOn(window, "confirm");
-    fireEvent.click(tb().getByRole("button", { name: "Delete selection" }));
+    pickMenu("Edit", /^Delete selection/);
     await waitFor(() => expect(executed[1]).toEqual({ type: "DeleteSymbol", symbol_id: "sym_r1" }));
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -165,7 +165,7 @@ describe("per-tab viewport", () => {
   it("a closed tab reopens at its last zoom, not at fit", async () => {
     await open();
     const fitted = viewBox();
-    fireEvent.click(tb().getByRole("button", { name: "Zoom in" }));
+    pickMenu("View", /^Zoom in/);
     await waitFor(() => expect(viewBox()).not.toBe(fitted));
     const zoomed = viewBox();
     fireEvent.click(screen.getByRole("button", { name: "Close Sheet 1" }));
@@ -180,34 +180,31 @@ describe("per-tab viewport", () => {
 describe("keyboard scope (evaluator C4)", () => {
   it("C4: in split view a keypress acts only in the active editor; clicking the other editor hands it the keyboard", async () => {
     await open();
-    const sch = within(screen.getByRole("region", { name: "Schematic view" }));
-    const pcb = within(screen.getByRole("region", { name: "PCB view" }));
-    const pressed = (v: typeof sch, name: string) => v.getByRole("button", { name }).getAttribute("aria-pressed");
+    const armed = (view: string) => screen.getByRole("region", { name: view }).getAttribute("data-tool");
     await waitFor(() => {
       fireEvent.keyDown(window, { key: "3" }); // schematic: Wire, PCB: Move
-      expect(pressed(sch, "Wire")).toBe("true");
+      expect(armed("Schematic view")).toBe("wire");
     });
-    expect(pressed(pcb, "Move")).toBe("false");
+    expect(armed("PCB view")).toBe("select");
     fireEvent.pointerDown(screen.getByRole("region", { name: "PCB view" }));
     await waitFor(() => {
       fireEvent.keyDown(window, { key: "6" }); // PCB: Delete, schematic: Move
-      expect(pressed(pcb, "Delete")).toBe("true");
+      expect(armed("PCB view")).toBe("delete");
     });
-    expect(pressed(sch, "Move")).toBe("false");
-    expect(pressed(sch, "Wire")).toBe("true"); // untouched
+    expect(armed("Schematic view")).toBe("wire"); // untouched
   });
 });
 
 describe("design rules entry point", () => {
-  it("the toolbar Design rules button opens the dialog", async () => {
+  it("Design > Design rules opens the dialog", async () => {
     await open();
-    fireEvent.click(tb().getByRole("button", { name: "Design rules" }));
+    pickMenu("Design", /^Design rules/);
     expect(await screen.findByRole("dialog", { name: "Design rules" })).toBeTruthy();
   });
 
   it("F8 (audit S9): Ctrl+Z with Design rules open does not undo behind the modal dialog; closed, it does", async () => {
     await open();
-    fireEvent.click(tb().getByRole("button", { name: "Design rules" }));
+    pickMenu("Design", /^Design rules/);
     const dialog = await screen.findByRole("dialog", { name: "Design rules" });
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     const bottomShown = () => screen.queryByRole("region", { name: "Bottom panel" }) !== null;
@@ -225,17 +222,19 @@ describe("design rules entry point", () => {
 });
 
 describe("tooltips follow the key map (F8, audit S24)", () => {
-  it("rebinding Bottom panel and Explorer changes the dock and activity-bar tooltips", async () => {
+  it("rebinding Bottom panel and Side panel changes the dock and rail tooltips", async () => {
     await open();
+    fireEvent.click(screen.getByRole("button", { name: "Messages" }));
+    const project = () => within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "Project" });
     const hide = () => screen.getByRole("button", { name: "Hide bottom panel" });
     expect(hide().title).toBe("Hide panel (Ctrl+J)");
-    expect(within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "Explorer" }).title).toContain("(Ctrl+Shift+E)");
+    expect(project().title).toContain("(Ctrl+B)");
     act(() => {
       expect(bind([], { id: "toggle-bottom", label: "Bottom panel" } as Action, "Mod+Alt+J")).toBeNull();
-      expect(bind([], { id: "show-project", label: "Explorer" } as Action, "Mod+Alt+E")).toBeNull();
+      expect(bind([], { id: "toggle-side", label: "Side panel" } as Action, "Mod+Alt+E")).toBeNull();
     });
     expect(hide().title).toBe("Hide panel (Ctrl+Alt+J)");
-    expect(within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "Explorer" }).title).toContain("(Ctrl+Alt+E)");
+    expect(project().title).toContain("(Ctrl+Alt+E)");
   });
 });
 
@@ -245,11 +244,9 @@ const css: string = readFileSync("src/styles.css", "utf8");
 describe("desktop layout fixes (E2E defects F1-F3)", () => {
   const rule = (sel: string) => css.split("\n").find((l: string) => l.startsWith(`${sel} {`)) ?? "";
 
-  it("Simulate opens the Simulation panel, same as the Simulation menu", async () => {
+  it("Simulation > Run simulation opens the Simulation panel", async () => {
     await open();
-    const b = tb().getByRole("button", { name: "Simulate" }) as HTMLButtonElement;
-    expect(b.disabled).toBe(false);
-    fireEvent.click(b);
+    pickMenu("Simulation", /^Run simulation/);
     expect((await screen.findByRole("tab", { name: "Simulation" })).getAttribute("aria-selected")).toBe("true");
     await screen.findByRole("button", { name: "Run simulation" });
   });
@@ -264,7 +261,7 @@ describe("desktop layout fixes (E2E defects F1-F3)", () => {
 
   it("Manufacturing panel content scrolls inside the side panel", async () => {
     await open();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "Manufacturing" }));
+    pickMenu("View", /^Show Manufacturing/);
     const mfg = await screen.findByRole("region", { name: "Manufacturing prep" });
     expect(mfg.closest(".side-scroll")).not.toBeNull();
     expect(rule(".side-scroll")).toMatch(/overflow: auto/);

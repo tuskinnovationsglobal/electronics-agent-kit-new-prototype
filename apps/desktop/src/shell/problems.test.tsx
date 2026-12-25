@@ -1,10 +1,10 @@
-// Problems tab (report §10 S3) and journey bar (S2) against a mocked engine IPC:
+// Messages tab (report §10 S3) and Project status dialog (S2) against a mocked engine IPC:
 //  * collectProblems: ERC/DRC findings, UNKNOWN rules naming the missing input (once, from the
 //    session report or the release gate), release blockers, unfinished agent tasks, stale rows;
 //  * the panel's source, severity and text filters;
-//  * in the whole app: a Problems row goes through the F7 navigation (the finding's sheet opens with
-//    the part selected) while the Problems tab stays shown, and the Findings tab is unchanged;
-//    journey stages are coloured from the reports and a click opens the stage's view.
+//  * in the whole app: a Messages row goes through the F7 navigation (the finding's sheet opens with
+//    the part selected) while the Messages tab stays shown, and Check reports lists the same report;
+//    status stages are coloured from the reports and a click opens the stage's view.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,10 +12,10 @@ import type { AgentTask } from "../agentTasks";
 import { IPC_COMMANDS } from "../api";
 import { App } from "../App";
 import { fixture } from "../fixture.test-data";
-import { shellCmd } from "../shell.test-data";
+import { pickMenu, shellCmd } from "../shell.test-data";
 import type { CheckResult, Finding, ReleaseCheck, RuleResult, Snapshot } from "../types";
 import { collectProblems, filterProblems, NO_FILTER, uncheckedChecks, type Problem } from "./problems";
-import { ProblemsPanel } from "./ProblemsPanel";
+import { MessagesPanel } from "./MessagesPanel";
 import { forgetViewports } from "./viewState";
 
 const pt = (x: number, y: number) => ({ x: x * 1_000_000, y: y * 1_000_000 });
@@ -109,7 +109,7 @@ describe("collectProblems", () => {
   });
 });
 
-describe("Problems panel filters", () => {
+describe("Messages panel filters", () => {
   const list = collectProblems({
     snapshot: fixture(7),
     results: { erc: report("ERC", 7, [{ ...ercD1, objects: ["fp_d1"] }, { rule_id: "ERC-009", severity: "warning", message: "net-level note", objects: ["fp_r1"], location: null }]) },
@@ -128,24 +128,32 @@ describe("Problems panel filters", () => {
 
   it("chips and the text field filter the rows, say how many are hidden, and a row calls go-to", () => {
     const onGo = vi.fn<(p: Problem) => void>();
-    render(<ProblemsPanel problems={list} revision={7} unchecked={["DRC", "DFM"]} onGo={onGo} onCheck={() => {}} onRelease={() => {}} busy={false} />);
-    const panel = within(screen.getByRole("region", { name: "Problems" }));
+    render(<MessagesPanel problems={list} events={[]} revision={7} unchecked={["DRC", "DFM"]} onGo={onGo} onCheck={() => {}} onRelease={() => {}} busy={false} />);
+    const panel = within(screen.getByRole("region", { name: "Messages" }));
     expect(rows()).toEqual(["erc", "erc", "unknown", "agent"]);
     expect(panel.getByText(/Not run for r7: DRC, DFM/)).toBeTruthy();
-    fireEvent.click(within(panel.getByRole("group", { name: "Problem sources" })).getByRole("button", { name: /^ERC/ }));
+    fireEvent.click(within(panel.getByRole("group", { name: "Message sources" })).getByRole("button", { name: /^ERC/ }));
     expect(rows()).toEqual(["unknown", "agent"]);
-    expect(panel.getByText("2 of 4 problem(s) hidden by the filter.")).toBeTruthy();
-    fireEvent.click(within(panel.getByRole("group", { name: "Problem sources" })).getByRole("button", { name: /^ERC/ }));
-    fireEvent.click(within(panel.getByRole("group", { name: "Problem severity" })).getByRole("button", { name: /^Info/ }));
+    expect(panel.getByText("2 of 4 message(s) hidden by the filter.")).toBeTruthy();
+    fireEvent.click(within(panel.getByRole("group", { name: "Message sources" })).getByRole("button", { name: /^ERC/ }));
+    fireEvent.click(within(panel.getByRole("group", { name: "Message severity" })).getByRole("button", { name: /^Info/ }));
     expect(rows()).toEqual(["erc", "erc", "unknown"]);
-    fireEvent.change(panel.getByRole("searchbox", { name: "Filter problems" }), { target: { value: "erc-009" } });
+    fireEvent.change(panel.getByRole("searchbox", { name: "Filter messages" }), { target: { value: "erc-009" } });
     expect(rows()).toEqual(["erc"]);
     fireEvent.click(panel.getByRole("button", { name: /net-level note/ }));
     expect(onGo).toHaveBeenCalledWith(expect.objectContaining({ code: "ERC-009" }));
   });
 
+  it("lists the project's log below the problems, newest first, as a source of its own", () => {
+    const event = (seq: number, summary: string) => ({ seq, op_id: "-", kind: "command", actor: "gui", summary, revision: seq, timestamp_ms: seq });
+    render(<MessagesPanel problems={list.slice(0, 1)} events={[event(1, "created the project"), event(2, "placed R1")]} revision={7} unchecked={[]} onGo={() => {}} onCheck={() => {}} onRelease={() => {}} busy={false} />);
+    expect([...document.querySelectorAll("li.problem")].map((li) => li.textContent)).toEqual([expect.stringContaining("ERC-001"), "Log r2 placed R1 (gui)", "Log r1 created the project (gui)"]);
+    fireEvent.click(within(screen.getByRole("group", { name: "Message sources" })).getByRole("button", { name: /^Log/ }));
+    expect(rows()).toEqual(["erc"]);
+  });
+
   it("Run ERC / Run DRC are disabled with the reason while an operation runs", () => {
-    render(<ProblemsPanel problems={[]} revision={7} unchecked={[]} onGo={() => {}} onCheck={() => {}} onRelease={() => {}} busy={true} />);
+    render(<MessagesPanel problems={[]} events={[]} revision={7} unchecked={[]} onGo={() => {}} onCheck={() => {}} onRelease={() => {}} busy={true} />);
     const run = screen.getByRole("button", { name: "Run ERC" }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
     expect(run.title).toBe("Wait for the running operation to finish");
@@ -164,7 +172,7 @@ function twoSheets(): Snapshot {
   return s;
 }
 
-describe("Problems and journey bar in the workspace", () => {
+describe("Messages and Project status in the workspace", () => {
   beforeEach(() => {
     localStorage.clear();
     forgetViewports();
@@ -203,8 +211,13 @@ describe("Problems and journey bar in the workspace", () => {
   });
 
   const sheetTab = (name: string) => within(screen.getByRole("tablist", { name: "Documents" })).queryByRole("tab", { name: new RegExp(name) })?.getAttribute("aria-selected") ?? null;
-  const journey = () => within(screen.getByRole("navigation", { name: "Design journey" }));
-  const stage = (id: string) => document.querySelector(`nav.journey button[data-stage="${id}"]`) as HTMLButtonElement;
+  const messagesTab = () => screen.getByRole("tab", { name: /^Messages/ });
+  /** Open Project > Project status and return a stage's button. */
+  const stage = (id: string) => {
+    if (!screen.queryByRole("dialog", { name: "Project status" })) pickMenu("Project", /^Project status/);
+    return screen.getByRole("dialog", { name: "Project status" }).querySelector<HTMLButtonElement>(`button[data-stage="${id}"]`)!;
+  };
+  const closeStatus = () => fireEvent.click(within(screen.getByRole("dialog", { name: "Project status" })).getByRole("button", { name: "Close" }));
   async function open() {
     render(<App />);
     fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
@@ -212,40 +225,45 @@ describe("Problems and journey bar in the workspace", () => {
     await waitFor(() => expect(sheetTab("Sheet 1")).toBe("true"));
   }
 
-  it("a Problems row goes to the finding's sheet with the part selected (F7) and the Problems tab stays", async () => {
+  it("a Messages row goes to the finding's sheet with the part selected (F7) and the Messages tab stays", async () => {
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: /^Problems/ }));
-    const panel = within(await screen.findByRole("region", { name: "Problems" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Messages/ }));
+    const panel = within(await screen.findByRole("region", { name: "Messages" }));
     // Before ERC: the release gate's UNKNOWN rule and blocker, and the agent task, are listed.
     expect(await panel.findByText("Missing input: no declared voltage for: SIG")).toBeTruthy();
     expect(panel.getByRole("button", { name: /MECH report not supplied/ })).toBeTruthy();
     expect(panel.getByRole("button", { name: /Route the 5 V rail/ })).toBeTruthy();
     expect(stage("erc").getAttribute("data-state")).toBe("open");
+    closeStatus();
     fireEvent.click(panel.getByRole("button", { name: "Run ERC" }));
     fireEvent.click(await panel.findByRole("button", { name: /D1 pin 1 is unconnected/ }));
     await waitFor(() => expect(sheetTab("Sheet 2")).toBe("true"));
     await waitFor(() => expect(document.querySelector('[data-symbol-id="sym_d1"].selected')).not.toBeNull());
-    expect(screen.getByRole("tab", { name: /^Problems/ }).getAttribute("aria-selected")).toBe("true");
-    // The journey bar reads the current ERC report: the stage now has errors.
+    expect(messagesTab().getAttribute("aria-selected")).toBe("true");
+    // Project status reads the current ERC report: the stage now has errors.
     await waitFor(() => expect(stage("erc").getAttribute("data-state")).toBe("fail"));
     expect(stage("erc").title).toBe("ERC: 1 error at r7");
-    // The Findings tab is unchanged: the same report, with its own panel.
-    fireEvent.click(screen.getByRole("tab", { name: "Findings" }));
+    closeStatus();
+    // Check reports: the same report, with its own panel.
+    pickMenu("View", /^Show check reports/);
     expect(await screen.findByRole("region", { name: "ERC report" })).toBeTruthy();
   });
 
-  it("an UNKNOWN rule opens Design rules, a release blocker the release check, and journey stages open their views", async () => {
+  it("an UNKNOWN rule opens Design rules, a release blocker the release check, and status stages open their views", async () => {
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: /^Problems/ }));
-    const panel = within(await screen.findByRole("region", { name: "Problems" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Messages/ }));
+    const panel = within(await screen.findByRole("region", { name: "Messages" }));
     fireEvent.click(await panel.findByRole("button", { name: /DRC-002 is UNKNOWN/ }));
     await screen.findByRole("dialog", { name: /Design rules/ });
     fireEvent.keyDown(screen.getByRole("dialog", { name: /Design rules/ }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /Design rules/ })).toBeNull());
-    fireEvent.click(journey().getByRole("button", { name: /^Layout:/ }));
+    fireEvent.click(stage("layout"));
+    expect(screen.queryByRole("dialog", { name: "Project status" })).toBeNull();
     await waitFor(() => expect(within(screen.getByRole("tablist", { name: "Documents" })).getByRole("tab", { name: /PCB/ }).getAttribute("aria-selected")).toBe("true"));
-    fireEvent.click(journey().getByRole("button", { name: /^Release:/ }));
-    expect(await screen.findByRole("dialog", { name: "Release check" })).toBeTruthy();
+    fireEvent.click(stage("release"));
+    const release = await screen.findByRole("dialog", { name: "Release check" });
+    fireEvent.keyDown(release, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Release check" })).toBeNull());
     // Without a registered 3D view (vitest), the 3D stage says why it cannot open.
     expect(stage("3d").disabled).toBe(true);
     expect(stage("3d").title).toMatch(/^Unavailable: /);

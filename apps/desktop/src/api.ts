@@ -560,6 +560,10 @@ export const api = {
     call<import("./agents/chatTypes").ProjectMemory>("project_memory_save", { memory }),
 };
 
+/** Plain words for a command's name in messages: "SetDesignRules" → "Set design rules". */
+export const commandLabel = (command: string): string =>
+  command === "Batch" ? "Change" : command.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
+
 export function describeError(e: CommandError): string {
   const m = e.message;
   if (typeof m === "string") return `${e.code}: ${m}`;

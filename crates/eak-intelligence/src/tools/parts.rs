@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(check["provenance_claims_engineer_review"], json!(false));
         assert_eq!(check["ratings_verified"], json!(0));
         assert_eq!(check["structural_problems"], json!([]));
-        assert_eq!(v["geometry_gaps"].as_array().unwrap().len(), 2);
+        assert_eq!(v["geometry_gaps"], json!([]));
         assert!(describe(&json!({"component_id": "NOPE"}), &p).is_err());
     }
 }

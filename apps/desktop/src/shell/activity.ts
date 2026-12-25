@@ -26,7 +26,7 @@ export function actorName(actor: string): string {
   const m = /^agent:([^@]+)@(.+)$/.exec(actor);
   if (m) return `${m[1]} (session ${m[2]})`;
   if (actor.startsWith("human")) return "You";
-  if (actor === "engineer") return "You (engineer, on the WEFT bus)";
+  if (actor === "engineer") return "You (engineer, in agent messages)";
   if (actor === "system") return "EAK checks";
   return actor || "unknown";
 }

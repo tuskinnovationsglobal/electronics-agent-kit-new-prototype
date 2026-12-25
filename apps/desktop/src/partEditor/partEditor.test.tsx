@@ -60,6 +60,25 @@ describe("part editor model", () => {
     expect(sameSlice("symbol", d, renamePin(d, "1", "9"))).toBe(false);
   });
 
+  it("keeps slots and non-plated holes, and draws a bare hole without copper", () => {
+    const d = part();
+    const [a, b] = d.footprint.pads;
+    const slot = { length: 1_700_000, axis: "y" as const };
+    const pads = [
+      { ...a, kind: "tht" as const, drill: 600_000, slot, size_x: 1_200_000, size_y: 2_300_000 },
+      b,
+      { ...b, number: "MPH1", kind: "tht" as const, drill: 650_000, plated: false, size_x: 650_000, size_y: 650_000 },
+    ];
+    const e = normDef({ ...d, footprint: { ...d.footprint, pads } });
+    expect(e.footprint.pads[0].slot).toEqual(slot);
+    expect(e.footprint.pads[2].plated).toBe(false);
+    expect("plated" in e.footprint.pads[1]).toBe(false);
+    expect(draftProblems(e).filter((m) => m.startsWith("Pad"))).toEqual([]);
+    const ops = (k: string) => footprintScene(e.footprint).objects.find((o) => o.key === k)!.ops;
+    expect(ops("pad:MPH1").filter((o) => o.t === "rect" || o.t === "circle")).toHaveLength(1);
+    expect(ops("pad:1").filter((o) => o.t === "rect" || o.t === "circle").length).toBeGreaterThan(1);
+  });
+
   it("scenes carry pickable pins, pads and graphics (A4 render objects)", () => {
     const d = part();
     const s = symbolScene(d.symbol);
