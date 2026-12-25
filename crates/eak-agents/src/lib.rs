@@ -118,6 +118,8 @@ pub struct Auth {
 /// Whether EAK's MCP server is registered with a tool for a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Registration {
+    /// The server program the tool starts, when it says so.
+    pub server: Option<String>,
     pub connected: Option<bool>,
     pub detail: Option<String>,
 }
@@ -176,6 +178,7 @@ pub trait AgentTool: Send + Sync {
     }
     fn registration(&self, _bin: &Path, _project: &Path) -> Registration {
         Registration {
+            server: None,
             connected: None,
             detail: Some(unsupported_connect()),
         }

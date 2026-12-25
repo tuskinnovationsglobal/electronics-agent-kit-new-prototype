@@ -72,10 +72,8 @@ pub struct CliRef {
 pub struct Readiness {
     pub checked_at_ms: u64,
     pub backends: Vec<Backend>,
-    /// The backend to preselect, if any is ready.
+    /// The best one that is ready. The panel prefers the agent the person used last.
     pub suggested: Option<String>,
-    /// The model last used with it.
-    pub suggested_model: Option<String>,
     /// Can chat inside EAK once signed in (or once the CLI can tell that it is).
     pub signed_out: Vec<CliRef>,
     /// Running local servers that are not set up in EAK yet.
@@ -261,27 +259,21 @@ fn provider_backend(p: &ProviderView, snapshot: &Snapshot) -> Backend {
     }
 }
 
-/// The backend to preselect: the one used last, else a signed-in CLI, else a model provider,
-/// else a local model. `backends` is in display order (the default provider first).
-pub fn choose_backend<'a>(last: Option<&str>, backends: &'a [Backend]) -> Option<&'a Backend> {
+/// The best ready backend: a signed-in CLI, else a model provider, else a local model.
+/// `backends` is in display order (the default provider first).
+pub fn choose_backend(backends: &[Backend]) -> Option<&Backend> {
     let usable = |b: &&Backend| b.ready && !b.failed;
     let of = |k: BackendKind| backends.iter().filter(usable).find(|b| b.kind == k);
-    backends
-        .iter()
-        .filter(usable)
-        .find(|b| Some(b.id.as_str()) == last)
-        .or_else(|| of(BackendKind::Cli))
+    of(BackendKind::Cli)
         .or_else(|| of(BackendKind::Api))
         .or_else(|| of(BackendKind::Local))
 }
 
-/// Put the probe, the configured providers and the last used backend (`provider_id`, model)
-/// together.
+/// Put the probe and the configured providers together.
 pub fn readiness(
     snapshot: &Snapshot,
     agents: &AgentsState,
     providers: &[ProviderView],
-    last: Option<(&str, Option<&str>)>,
 ) -> Readiness {
     let mut backends = Vec::new();
     let mut signed_out = Vec::new();
@@ -307,14 +299,10 @@ pub fn readiness(
     for p in ordered {
         backends.push(provider_backend(p, snapshot));
     }
-    let suggested = choose_backend(last.map(|l| l.0), &backends).map(|b| b.id.clone());
-    let suggested_model = last
-        .filter(|l| Some(l.0) == suggested.as_deref())
-        .and_then(|l| l.1.map(String::from));
+    let suggested = choose_backend(&backends).map(|b| b.id.clone());
     Readiness {
         checked_at_ms: snapshot.checked_at_ms,
         suggested,
-        suggested_model,
         signed_out,
         local_detected: snapshot
             .local
@@ -329,7 +317,6 @@ pub fn readiness(
 
 pub mod cmd {
     use super::*;
-    use crate::conversations::ChatState;
     use crate::models::ModelSettings;
     use tauri::State;
 
@@ -339,19 +326,10 @@ pub mod cmd {
         state: State<'_, ReadinessState>,
         agents: State<'_, AgentsState>,
         models: State<'_, ModelSettings>,
-        chat: State<'_, ChatState>,
         refresh: bool,
         tool: Option<String>,
     ) -> Result<Readiness, String> {
         let snapshot = state.snapshot(&agents, refresh, tool.as_deref());
-        let last = chat
-            .store
-            .list(None, None)?
-            .into_iter()
-            .find(|c| c.message_count > 0 && c.provider_id.is_some());
-        let last = last
-            .as_ref()
-            .and_then(|c| Some((c.provider_id.as_deref()?, c.model.as_deref())));
-        Ok(readiness(&snapshot, &agents, &models.list()?, last))
+        Ok(readiness(&snapshot, &agents, &models.list()?))
     }
 }

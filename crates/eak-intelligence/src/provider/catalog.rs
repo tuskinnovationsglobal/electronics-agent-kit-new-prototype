@@ -53,6 +53,9 @@ pub struct ModelInfo {
     pub tools: Option<bool>,
     #[serde(default)]
     pub vision: Option<bool>,
+    /// It writes text in a conversation, as the provider's listing says.
+    #[serde(default)]
+    pub chat: Option<bool>,
     pub source: ModelSource,
 }
 
@@ -65,6 +68,7 @@ impl ModelInfo {
             max_output_tokens: None,
             tools: None,
             vision: None,
+            chat: None,
             source,
         }
     }

@@ -68,6 +68,7 @@ impl AgentTool for Claude {
         ) {
             Ok(o) => parse_registration(&o, project),
             Err(e) => Registration {
+                server: None,
                 connected: None,
                 detail: Some(e),
             },
@@ -163,20 +164,16 @@ impl AgentTool for Claude {
     /// because nobody can answer a question in this mode.
     fn chat_args(&self, o: &ChatOptions) -> Option<Vec<String>> {
         let allowed = format!("mcp__{MCP_SERVER_NAME}");
-        let mut a = vec![
-            "--print",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--tools",
-            "Read,Glob,Grep,ToolSearch",
-            "--allowedTools",
-            &allowed,
-            "--permission-mode",
-            "dontAsk",
-            "--append-system-prompt",
-            BRIEF,
-        ];
+        let mut a = vec!["--print", "--output-format", "stream-json", "--verbose"];
+        if o.no_tools {
+            // No built-in tool and no MCP server: it can only answer from the message.
+            a.extend(["--tools", "", "--strict-mcp-config"]);
+        } else {
+            a.extend(["--tools", "Read,Glob,Grep,ToolSearch"]);
+            a.extend(["--allowedTools", &allowed]);
+            a.extend(["--append-system-prompt", BRIEF]);
+        }
+        a.extend(["--permission-mode", "dontAsk"]);
         if o.partial {
             a.push("--include-partial-messages");
         }
@@ -339,11 +336,13 @@ pub fn parse_registration(o: &Output, project: &Path) -> Registration {
         let text = format!("{}{}", o.stdout, o.stderr);
         return if text.contains("No MCP server named") {
             Registration {
+                server: None,
                 connected: Some(false),
                 detail: Some("EAK is not registered with Claude Code for this project".into()),
             }
         } else {
             Registration {
+                server: None,
                 connected: None,
                 detail: Some(format!(
                     "`claude mcp get` failed: {}",
@@ -356,11 +355,13 @@ pub fn parse_registration(o: &Output, project: &Path) -> Registration {
     let args = line_value(&o.stdout, "Args:").unwrap_or_default();
     if args.contains(&project.display().to_string()) {
         Registration {
+            server: line_value(&o.stdout, "Command:").map(String::from),
             connected: Some(true),
             detail: Some(format!("registered: {scope}")),
         }
     } else {
         Registration {
+            server: None,
             connected: Some(false),
             detail: Some(format!(
                 "an `{MCP_SERVER_NAME}` server is registered ({scope}) but not for this project folder; Connect adds one for this project"
@@ -527,10 +528,19 @@ mod tests {
                 model: Some("opus"),
                 resume: Some("s-1"),
                 partial: true,
+                no_tools: false,
             })
             .unwrap();
         assert!(has(&next, "--model", "opus") && has(&next, "--resume", "s-1"));
         assert!(next.iter().any(|a| a == "--include-partial-messages"));
+        let bare = Claude
+            .chat_args(&ChatOptions {
+                no_tools: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(has(&bare, "--tools", "") && bare.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!bare.iter().any(|a| a.contains("eak")), "{bare:?}");
     }
 
     #[test]

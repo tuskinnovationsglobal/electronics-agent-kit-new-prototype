@@ -9,7 +9,7 @@ import { AgentPicker } from "./AgentPicker";
 import { AgentSetup } from "./AgentSetup";
 import type { StreamingState } from "./chatStream";
 import type { AgentMode, ChatAttachment, Conversation, ConversationMessage, OrchestratedTaskStatus } from "./chatTypes";
-import { anyReady, backendOf, cliTool, fixFor, giveConsent, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
+import { anyReady, backendOf, canSendWithoutTools, cliTool, CONNECT_CHANGES, fixFor, giveConsent, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
 import type { ReadinessApi } from "./useReadiness";
 
 export const LEAD_AGENTS = [
@@ -243,7 +243,7 @@ interface ConversationPanelProps {
   onReviewProposal: (id: string) => void;
   onAttachFiles: (files: FileList | File[]) => Promise<ChatAttachment[]>;
   /** False when nothing was sent: the composer then keeps the text. */
-  onSend: (prompt: string, attachments: ChatAttachment[]) => Promise<boolean>;
+  onSend: (prompt: string, attachments: ChatAttachment[], withoutTools?: boolean) => Promise<boolean>;
   onStop: () => Promise<void>;
   onRetry: () => Promise<void>;
   onAcceptStep: (step: AiStep) => Promise<void>;
@@ -352,12 +352,12 @@ export function ConversationPanel({
     }
   };
 
-  const send = async () => {
+  const send = async (withoutTools = false) => {
     const text = draft.trim() || `Review attached ${attachments.length} file(s).`;
     const attached = attachments;
     setDraft("");
     setAttachments([]);
-    if (!(await onSend(text, attached))) {
+    if (!(await onSend(text, attached, withoutTools))) {
       setDraft((d) => d || text);
       setAttachments((a) => (a.length ? a : attached));
     }
@@ -376,6 +376,11 @@ export function ConversationPanel({
     giveConsent(to.tool);
     setAsking(null);
     if (!sendBlocker) await send();
+  };
+
+  const sendWithout = async () => {
+    setAsking(null);
+    if (!sendBlocker) await send(true);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -620,15 +625,26 @@ export function ConversationPanel({
         {consent && (
           <section className="ag-consent" aria-label={`Connect ${consent.label} to EAK`}>
             <strong>{consent.label} needs EAK's tools to work on this project</strong>
+            {CONNECT_CHANGES[consent.tool] && (
+              <p>
+                One file changes: <code>{CONNECT_CHANGES[consent.tool].file}</code> in your home folder. {consent.label}'s own command adds one entry there, named eak, that starts EAK's tool server (eak-mcp).{" "}
+                {CONNECT_CHANGES[consent.tool].scope}
+              </p>
+            )}
             <p>
-              EAK will add its tool server (eak-mcp) to {consent.label}'s own settings. {consent.label} can then read this design, and every change it wants to make comes back as a proposal: nothing changes until you
+              {consent.label} can then read this design, and every change it wants to make comes back as a proposal: nothing changes until you
               apply it. Your messages and what it reads go to {consent.label}'s provider, under your own account.
             </p>
-            <p className="muted">EAK asks this once. To undo it, choose Disconnect in Settings › AI tools.</p>
+            <p className="muted">EAK asks this once. You can undo it at any time: Disconnect in Settings › AI tools removes the entry.</p>
             <div className="ag-actions">
               <button type="button" className="primary" onClick={() => void agree(consent)}>
                 Connect and send
               </button>
+              {canSendWithoutTools(consent.tool) && (
+                <button type="button" title="Changes no settings. It cannot see or change the design and answers from this conversation only." onClick={() => void sendWithout()}>
+                  Send without EAK's tools
+                </button>
+              )}
               <button type="button" onClick={() => setAsking(null)}>
                 Cancel
               </button>

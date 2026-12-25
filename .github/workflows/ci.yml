@@ -139,6 +139,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/test-install.ps1
+      - name: Setup program hooks (scripts/test-nsis-hooks.ps1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-nsis-hooks.ps1
 
   # release.yml runs only for tags, so prove its bundle configuration here: an unoptimised .deb built the same
   # way must carry eak and eak-mcp beside the app, and they must report the version they were built with.

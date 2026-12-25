@@ -14,6 +14,7 @@ import { api } from "./api";
 import { ExternalUrl } from "./ExternalUrl";
 import { PerformancePanel } from "./PerformancePanel";
 import { confirmed } from "./confirm";
+import { isChatModel } from "./agents/readiness";
 import type { ConnectionReport, ErrorClass, ModelInfo, ProfileInput, ProviderSpec, ProviderView, StatusState } from "./types";
 
 interface Draft {
@@ -150,6 +151,7 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [allModels, setAllModels] = useState(false);
   const [exported, setExported] = useState<string | null>(null);
   const [importText, setImportText] = useState<string | null>(null);
 
@@ -345,6 +347,8 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
         ? "Enter the server address first."
         : null;
   const chosen = models.find((m) => m.id === draft?.model);
+  const listed = models.filter((m) => allModels || m === chosen || isChatModel(m));
+  const someLeftOut = models.some((m) => !isChatModel(m));
 
   return (
     <div className="modal-backdrop">
@@ -504,7 +508,7 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
                     <select value={draft.model} disabled={busy} onChange={(e) => pickModel(e.target.value)}>
                       <option value="">{spec.kind === "anthropic" ? "Provider's default" : "Choose a model…"}</option>
                       {draft.model && !chosen && <option value={draft.model}>{draft.model}</option>}
-                      {models.map((m) => (
+                      {listed.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.name ?? m.id}
                         </option>
@@ -515,6 +519,11 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
                   <label>
                     3. Model name
                     <input value={draft.model} placeholder="as the provider names it" onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
+                  </label>
+                )}
+                {someLeftOut && (
+                  <label className="row">
+                    <input type="checkbox" checked={allModels} onChange={(e) => setAllModels(e.target.checked)} /> Show all models, also those that may not chat
                   </label>
                 )}
                 {chosen && (

@@ -39,6 +39,7 @@ export function StackupEditor({ snapshot, busy, edit, full }: Props) {
   const entries = st.layers;
   return (
     <>
+      <div className="table-scroll">
       <table className="bom stackup" aria-label="Stackup">
         <thead>
           <tr>
@@ -125,6 +126,7 @@ export function StackupEditor({ snapshot, busy, edit, full }: Props) {
           })}
         </tbody>
       </table>
+      </div>
       <label className="row">
         <span className="muted">Board thickness (mm)</span>
         <NumField
@@ -141,8 +143,8 @@ export function StackupEditor({ snapshot, busy, edit, full }: Props) {
         <TextField label="Dielectric material" value={st.dielectric} disabled={busy} onCommit={(v) => void edit({ type: "SetStackup", stackup: { ...st, dielectric: v } })} />
       </label>
       <p className="muted hint" data-build-up-um={Math.round(buildUpUm(st))}>
-        Build-up {Math.round(buildUpUm(st))} µm against the declared {Math.round(st.board_thickness / 1000)} µm (the engine refuses more than ±10 % apart). Every edit is a SetStackup
-        command the engine validates. Solder mask, silkscreen and paste layers are not in the engine stackup yet, so they are not listed.
+        Build-up {Math.round(buildUpUm(st))} µm against the declared {Math.round(st.board_thickness / 1000)} µm (the engine refuses more than ±10 % apart). EAK checks every edit
+        before it applies. Solder mask, silkscreen and paste layers are not in the engine stackup yet, so they are not listed.
       </p>
     </>
   );

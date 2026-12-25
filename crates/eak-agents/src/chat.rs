@@ -7,7 +7,8 @@
 //! - the harness runs in propose mode, so nothing the agent does changes the design until a
 //!   person applies the proposal (ADR-0051);
 //! - the tool's own shell and file-writing tools are off (see each adapter's `chat_args`);
-//! - a tool that starts without EAK's MCP server is stopped, never left to answer without it;
+//! - a tool that starts without EAK's MCP server is stopped, unless the person chose to send
+//!   without EAK's tools (`no_tools`);
 //! - a flag the installed version does not know stops the turn with "update the tool". Only the
 //!   partial-message flag, which changes nothing but how smoothly text appears, is dropped.
 
@@ -71,6 +72,8 @@ pub struct ChatOptions<'a> {
     pub resume: Option<&'a str>,
     /// Ask for text while it is being written, where the tool has a flag for it.
     pub partial: bool,
+    /// Without EAK's tools or any of its own: the person did not agree to connect them.
+    pub no_tools: bool,
 }
 
 /// One turn to run.
@@ -83,6 +86,8 @@ pub struct ChatTurn<'a> {
     pub model: Option<&'a str>,
     pub resume: Option<&'a str>,
     pub message: &'a str,
+    /// See [`ChatOptions::no_tools`].
+    pub no_tools: bool,
 }
 
 /// How a turn ended.
@@ -224,6 +229,7 @@ fn run_once(
         model: turn.model,
         resume: turn.resume,
         partial,
+        no_tools: turn.no_tools,
     };
     let (Some(args), Some(parse)) = (tool.chat_args(&options), tool.chat_parser()) else {
         return Err(format!(
@@ -313,6 +319,7 @@ fn run_once(
             match ev {
                 ChatEvent::Session { id } => out.session_id = Some(id),
                 ChatEvent::Tools(ToolsState::Connected) => {}
+                ChatEvent::Tools(_) if turn.no_tools => {}
                 ChatEvent::Tools(ToolsState::Pending) => pending_tools = true,
                 ChatEvent::Tools(ToolsState::Missing(why)) => {
                     out.error = Some(format!(

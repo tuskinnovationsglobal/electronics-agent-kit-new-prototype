@@ -24,6 +24,9 @@ export interface Menu {
   items: MenuItem[];
 }
 
+/** A menu with more items than this is shown in two columns, so it fits the default window. */
+const LONG = 22;
+
 type Focus = "first" | "last" | null;
 
 /** `aside`: shown at the end of the menu row (the workspace shows the project's name, revision and save state there). */
@@ -136,7 +139,7 @@ export function MenuBar({ menus, confirm = nativeConfirm, aside }: { menus: Menu
             {m.label}
           </button>
           {open === i && (
-            <ul className="menu-list" role="menu" aria-label={m.label} onKeyDown={onListKey(i)}>
+            <ul className={m.items.length > LONG ? "menu-list long" : "menu-list"} role="menu" aria-label={m.label} onKeyDown={onListKey(i)}>
               {m.items.map((it) => (
                 <li key={it.label} role="none" className={it.sep ? "sep" : ""}>
                   <button

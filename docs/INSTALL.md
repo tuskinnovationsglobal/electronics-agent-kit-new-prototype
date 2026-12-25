@@ -112,7 +112,7 @@ app, which is where **Settings > AI tools > Connect** looks first:
 
 | Package | Programs | On `PATH` |
 |---|---|---|
-| Windows setup | `%LOCALAPPDATA%\EAK\{eak-desktop,eak,eak-mcp}.exe` | `install.ps1` adds that folder to your user `PATH`; the setup program alone does not |
+| Windows setup | `%LOCALAPPDATA%\EAK\{eak-desktop,eak,eak-mcp}.exe` | first on your user `PATH`, set by `install.ps1` and, from the release after v0.2.0-rc.8, by the setup program itself |
 | Linux `.deb` | `/usr/bin/{eak-desktop,eak,eak-mcp}` | yes |
 | Linux AppImage | unpacked by `install.sh` into `~/.local/share/eak/app` | `~/.local/bin/{eak-desktop,eak,eak-mcp}` (`eak` is the command line; it used to start the app) |
 | macOS `.dmg` | `EAK.app/Contents/MacOS/{eak-desktop,eak,eak-mcp}` | `install.sh` adds `~/.local/bin/{eak,eak-mcp}` |
@@ -123,7 +123,8 @@ when it closes. `eak --version`, `eak-mcp --version` and **Help > About EAK** sh
 **One install.** After a successful install the installer removes the EAK that a source install left elsewhere
 (`%LOCALAPPDATA%\Programs\EAK` and its `PATH` entry; `~/.local/share/eak/versions`; `~/Applications/EAK.app`). It
 recognises it by its `source-install.info` record, deletes only files that installer wrote, and names and leaves alone
-anything else. AI tools connected to the removed copy must be connected again in EAK.
+anything else. On Windows another older EAK folder on your user `PATH` is reported and taken off `PATH` when it holds
+only EAK's programs; its files stay. AI tools connected to the removed copy must be connected again in EAK.
 - Force the source build: Linux/macOS `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash -s -- --source`;
   Windows `$env:EAK_INSTALL_MODE='source'; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex`
 - Force prebuilt only (fails if none is published): `--prebuilt` / `$env:EAK_INSTALL_MODE='prebuilt'`.

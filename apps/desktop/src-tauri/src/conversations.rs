@@ -762,6 +762,7 @@ pub mod cmd {
         model: Option<String>,
         mode: Option<AgentMode>,
         connect_tools: Option<bool>,
+        without_tools: Option<bool>,
     ) -> R<ChatSendResult> {
         let conv = chat.store.get(&conversation_id)?;
         // A model belongs to its provider: the stored one applies only when neither is named.
@@ -776,6 +777,7 @@ pub mod cmd {
                 tool,
                 model: eff_model.as_deref(),
                 connect: connect_tools.unwrap_or(false),
+                no_tools: without_tools.unwrap_or(false),
             };
             return send_message_with_cli(&session, &agents, &chat, &msg, |payload| {
                 let _ = app.emit(CHAT_EVENT, &payload);

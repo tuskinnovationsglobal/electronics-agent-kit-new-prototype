@@ -153,6 +153,19 @@ fn model_entry(kind: ProviderKind, m: &Value) -> Option<ModelInfo> {
     } else if let Some(b) = m.pointer("/capabilities/vision").and_then(Value::as_bool) {
         info.vision = Some(b);
     }
+    if let Some(mods) = m
+        .pointer("/architecture/output_modalities")
+        .and_then(Value::as_array)
+    {
+        info.chat = Some(mods.iter().any(|x| x == "text"));
+    } else if let Some(b) = m
+        .pointer("/capabilities/completion_chat")
+        .and_then(Value::as_bool)
+    {
+        info.chat = Some(b);
+    } else if m["type"] == "chat" {
+        info.chat = Some(true);
+    }
     Some(info)
 }
 
@@ -468,6 +481,15 @@ mod tests {
         let mi = json!({"data": [{"id": "mi", "max_context_length": 128000,
             "capabilities": {"function_calling": true, "vision": false}}]});
         let m = parse_model_list(ProviderKind::OpenAiCompatible, &mi).unwrap();
+        assert_eq!(m[0].chat, None);
+        let kinds = json!({"data": [
+            {"id": "a", "capabilities": {"completion_chat": false}},
+            {"id": "b", "architecture": {"output_modalities": ["audio"]}},
+            {"id": "c", "type": "chat"}
+        ]});
+        let k = parse_model_list(ProviderKind::OpenAiCompatible, &kinds).unwrap();
+        let chat: Vec<_> = k.iter().map(|m| m.chat).collect();
+        assert_eq!(chat, [Some(false), Some(false), Some(true)]);
         assert_eq!((m[0].tools, m[0].vision), (Some(true), Some(false)));
         assert!(
             parse_model_list(ProviderKind::OpenAiCompatible, &json!({"object": "list"})).is_err()

@@ -61,6 +61,7 @@ impl AgentTool for Codex {
         ) {
             Ok(o) => parse_registration(&o, project),
             Err(e) => Registration {
+                server: None,
                 connected: None,
                 detail: Some(e),
             },
@@ -164,6 +165,9 @@ impl AgentTool for Codex {
     /// stop when EAK's server does not start; EAK's tools run without a question nobody could
     /// answer (the harness is in propose mode). `-` = read the message from stdin.
     fn chat_args(&self, o: &ChatOptions) -> Option<Vec<String>> {
+        if o.no_tools {
+            return None; // No documented way to leave the user's own MCP servers out of one run.
+        }
         let mut a = self.session_args();
         let eak = format!("mcp_servers.{MCP_SERVER_NAME}");
         a.extend(["-c".into(), format!("{eak}.required=true")]);
@@ -291,12 +295,14 @@ pub fn parse_auth(o: &Output) -> Auth {
 pub fn parse_registration(o: &Output, project: &Path) -> Registration {
     if !o.ok() {
         return Registration {
+            server: None,
             connected: Some(false),
             detail: Some("EAK is not registered with Codex".into()),
         };
     }
     let Ok(v) = serde_json::from_str::<Value>(o.stdout.trim()) else {
         return Registration {
+            server: None,
             connected: None,
             detail: Some("`codex mcp get --json` gave no JSON EAK can read".into()),
         };
@@ -309,6 +315,10 @@ pub fn parse_registration(o: &Output, project: &Path) -> Registration {
     let dir = project.display().to_string();
     if args.contains(&dir.as_str()) {
         return Registration {
+            server: v
+                .pointer("/transport/command")
+                .and_then(Value::as_str)
+                .map(String::from),
             connected: Some(true),
             detail: Some("registered in Codex's user config for this project".into()),
         };
@@ -326,6 +336,7 @@ pub fn parse_registration(o: &Output, project: &Path) -> Registration {
         ),
     };
     Registration {
+        server: None,
         connected: Some(false),
         detail: Some(detail),
     }
@@ -443,6 +454,7 @@ mod tests {
                 model: Some("gpt-5"),
                 resume: Some("t-1"),
                 partial: true,
+                no_tools: false,
             })
             .unwrap();
         let line = a.join(" ");
