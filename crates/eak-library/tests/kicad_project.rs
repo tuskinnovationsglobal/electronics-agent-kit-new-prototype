@@ -277,6 +277,7 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
         kind: LabelKind::Power,
         scope: NetScope::Global,
         power_style: None,
+        orientation: None,
     };
     p.schematic.labels.insert("l1".into(), label);
     for (id, mirror) in [("J1", false), ("J2", true)] {
@@ -290,6 +291,7 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
             rotation: Rotation::R90,
             mirror,
             field_visibility: BTreeMap::new(),
+            field_placement: Default::default(),
         };
         p.schematic.symbols.insert(id.into(), symbol);
     }
