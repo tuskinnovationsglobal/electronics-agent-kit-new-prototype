@@ -96,13 +96,13 @@ fn a_selection_renumbers_only_itself_and_never_reuses_an_outside_designator() {
         annotate(
             AnnotateOrder::Across,
             AnnotateScope::Selection,
-            &[&b, &c],
+            &[&a, &c],
             false,
         ),
     );
-    assert_eq!(refdes(&e, &a), "R1", "outside the scope: unchanged");
-    // B and C free R2 and R3 and take them in reading order: B (y 30, higher) before C (y 10).
-    assert_eq!((refdes(&e, &b), refdes(&e, &c)), ("R2".into(), "R3".into()));
+    assert_eq!(refdes(&e, &b), "R2", "outside the scope: unchanged");
+    // A and C free R1 and R3 and take them in reading order: C (x 30) before A (x 60).
+    assert_eq!((refdes(&e, &c), refdes(&e, &a)), ("R1".into(), "R3".into()));
 }
 
 #[test]
