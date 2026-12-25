@@ -11,12 +11,12 @@
 //! EAK in this repository (no third-party font data was used or consulted for coordinates);
 //! they are covered by the repository's own license. See docs/engineering/IPC_RULE_VALUES.md.
 
-use crate::copper::{pad_shape, Core, Shape};
+use crate::copper::{distance, pad_shape, Core, Shape};
 use crate::placer::{rect_clear_of_polygon, rect_inside};
 use eak_core::geom::{point_in_polygon, point_segment_distance};
 use eak_core::{
-    CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project, Rect, Rotation, Side,
-    DEFAULT_DRAW_STROKE_NM,
+    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project, Rect,
+    Rotation, Side, DEFAULT_DRAW_STROKE_NM,
 };
 
 /// Legend stroke width: 0.16 mm, above the 0.153 mm Fabricator minimum (DFM-010).
@@ -105,14 +105,74 @@ fn courtyard(p: &Project, fp: &FootprintInstance) -> Option<Rect> {
     Some(Rect::centered(fp.position, w, h))
 }
 
-/// Pin-1 dot of a part with courtyard `r`.
-fn pin1_dot(r: &Rect) -> Stroke {
-    let at = Point::new(r.min.x - PIN1_DOT, r.max.y + PIN1_DOT);
-    Stroke {
-        a: at,
-        b: at,
-        width: PIN1_DOT,
+/// The number of the one pad that is pin 1: `1`, else `A1` (ball grids, USB-C, whose first
+/// contact may be the merged `A1B12`). `None` when no pad or several carry it, or it is alone.
+fn pin1_pad(def: &ComponentDef) -> Option<&str> {
+    let pads = &def.footprint.pads;
+    let named = |want: fn(&str) -> bool| {
+        let numbers = pads.iter().map(|x| x.number.as_str());
+        let mut hits = numbers.filter(|n| want(n));
+        Some((hits.next()?, hits.next().is_none()))
+    };
+    let (number, single) = named(|n| n == "1")
+        .or_else(|| named(|n| n == "A1"))
+        .or_else(|| named(|n| n.starts_with("A1B")))?;
+    (single && pads.len() > 1).then_some(number)
+}
+
+/// Pin-1 dots of the parts on `side`, by footprint: just outside the courtyard, beside pad 1 where
+/// it stands on the board. A dot is nearer to pad 1 than to any other pad of its part, clear of mask
+/// openings and the board edge, and never on another part. A part without an identifiable pin 1, or
+/// without such a place, gets none: a missing mark is safer than a wrong one.
+pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
+    let parts: Vec<(&FootprintInstance, Rect)> = p
+        .pcb
+        .footprints
+        .values()
+        .filter(|f| f.side == side)
+        .filter_map(|f| Some((f, courtyard(p, f)?)))
+        .collect();
+    let openings = mask_openings(p, side.copper());
+    let edge = BoardEdge::new(p);
+    let mut out = vec![];
+    for (fp, r) in &parts {
+        let Some(number) = p.library.get(&fp.component_id).and_then(pin1_pad) else {
+            continue;
+        };
+        let own = openings.iter().filter(|o| o.footprint_id == fp.id);
+        let (first, others): (Vec<&Opening>, Vec<&Opening>) = own.partition(|o| o.pad == number);
+        let Some(pad) = first.first() else {
+            continue;
+        };
+        let c = pad.shape.bbox().center();
+        let mut places = [
+            (c.x - r.min.x, Point::new(r.min.x - PIN1_DOT, c.y)),
+            (r.max.y - c.y, Point::new(c.x, r.max.y + PIN1_DOT)),
+            (r.max.x - c.x, Point::new(r.max.x + PIN1_DOT, c.y)),
+            (c.y - r.min.y, Point::new(c.x, r.min.y - PIN1_DOT)),
+        ];
+        places.sort_by_key(|(depth, _)| *depth);
+        let mut dots = places.iter().map(|(_, at)| Stroke {
+            a: *at,
+            b: *at,
+            width: PIN1_DOT,
+        });
+        let good = |dot: &Stroke| {
+            let ink = dot.shape();
+            let bb = ink.bbox();
+            let to_pin1 = distance(&ink, &pad.shape);
+            others.iter().all(|o| distance(&ink, &o.shape) > to_pin1)
+                && !clip(dot, &openings, MASK_CLEARANCE).is_empty()
+                && !edge.clip(dot).is_empty()
+                && !parts
+                    .iter()
+                    .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+        };
+        if let Some(dot) = dots.find(good) {
+            out.push((fp.id.clone(), dot));
+        }
     }
+    out
 }
 
 /// A reference designator on the legend.
@@ -202,7 +262,7 @@ pub fn labels(p: &Project, side: Side) -> Labels {
     let openings = mask_openings(p, side.copper());
     let mut taken: Vec<Rect> = openings.iter().map(|o| o.shape.bbox()).collect();
     let drawn = drawing_strokes(p, side);
-    let dots = parts.iter().map(|(_, r)| pin1_dot(r));
+    let dots = pin1_dots(p, side).into_iter().map(|(_, dot)| dot);
     taken.extend(dots.chain(drawn).map(|s| s.shape().bbox()));
     let vias: Vec<Rect> = p
         .pcb
@@ -297,8 +357,8 @@ pub fn part_strokes(p: &Project, side: Side) -> Vec<Stroke> {
                 width: LINE_WIDTH,
             });
         }
-        out.push(pin1_dot(&r));
     }
+    out.extend(pin1_dots(p, side).into_iter().map(|(_, dot)| dot));
     out
 }
 
@@ -739,7 +799,6 @@ pub fn text_strokes(text: &str, base: Point, height: Nm, mirror: bool) -> Vec<(P
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::copper::distance;
 
     fn rect_opening(c: Point, w: Nm, h: Nm) -> Opening {
         Opening {
@@ -839,6 +898,50 @@ mod tests {
                 assert!(!a.intersects(&courtyard(&p, fp).unwrap()), "{l:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_pin_1_dot_follows_pad_1_through_every_turn_and_flip() {
+        let mut p = resistors(&[(10.0, 6.0)]);
+        let def = eak_core::builtin::get("ATTINY85_SOIC-8").unwrap();
+        let turns = [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270];
+        for side in [Side::Top, Side::Bottom] {
+            for rotation in turns {
+                let fp = p.pcb.footprints.get_mut("fp_0").unwrap();
+                fp.component_id = def.id.clone();
+                (fp.side, fp.rotation) = (side, rotation);
+                p.library.insert(def.id.clone(), def.clone());
+                let fp = &p.pcb.footprints["fp_0"];
+                // The fabricated legend carries exactly one dot of this size.
+                let ink = legend(&p, side);
+                let dots: Vec<&Stroke> = ink.iter().filter(|s| s.width == PIN1_DOT).collect();
+                assert_eq!(dots.len(), 1, "{side:?} {rotation:?}");
+                let dot = dots[0];
+                let mut pads: Vec<(f64, &str)> = def
+                    .footprint
+                    .pads
+                    .iter()
+                    .map(|pad| (dot.a.dist(p.pad_position(fp, pad)), pad.number.as_str()))
+                    .collect();
+                pads.sort_by(|a, b| a.0.total_cmp(&b.0));
+                assert_eq!(pads[0].1, "1", "{side:?} {rotation:?} {pads:?}");
+                assert!(pads[1].0 > pads[0].0 + 100_000.0, "{pads:?}");
+                let body = courtyard(&p, fp).unwrap();
+                assert!(!dot.shape().bbox().intersects(&body));
+                for o in mask_openings(&p, side.copper()) {
+                    assert!(distance(&dot.shape(), &o.shape) >= MASK_CLEARANCE as f64);
+                }
+            }
+        }
+
+        // No pad 1, or two of them: no dot rather than a guess.
+        let part = p.library.get_mut(&def.id).unwrap();
+        part.footprint.pads[0].number = "X".into();
+        assert!(pin1_dots(&p, Side::Bottom).is_empty());
+        let part = p.library.get_mut(&def.id).unwrap();
+        part.footprint.pads[0].number = "1".into();
+        part.footprint.pads[1].number = "1".into();
+        assert!(pin1_dots(&p, Side::Bottom).is_empty());
     }
 
     #[test]

@@ -37,6 +37,9 @@
     without a command. The Gerber legend, 2D and 3D views, renders and the KiCad export all use it.
     A designator without a slot is not printed, and DRC-038 names it. The legend is clipped to the
     board and off cut-outs.
+  - The pin-1 dot stands beside pad 1 (or A1) as placed, after rotation and side flip. It is left out
+    when the footprint has no single pin 1 or no place beside it is free of other parts, pads and
+    the board edge.
   - `AutoPlace` gains `only_unplaced` and `bottom_passives`, both false by default. No IR change.
   - Reasons and unmet rules are measured on the finished board by `placement_intel::analyze`, not
     reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,
