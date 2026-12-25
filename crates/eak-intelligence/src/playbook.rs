@@ -7,7 +7,7 @@
 pub const PLAYBOOK: &str = include_str!("../../../docs/agents/PLAYBOOK.md");
 
 /// How the playbook's tool names map to what the in-app agent is offered.
-pub const IN_APP_NOTE: &str = "In this session you call every tool you are offered directly. Run ERC with run_erc and DRC with run_drc instead of run_check, and read the project with get_design_summary instead of project_info. There is no design_stage, find_tools, render_schematic, design_plan or export tool here: when the playbook asks for one, say what the person should look at or run in the app. SyncSchematicToPcb with a failing gate goes to the person, who sees the failing findings and decides.";
+pub const IN_APP_NOTE: &str = "In this session you call every tool you are offered directly. Run ERC with run_erc and DRC with run_drc instead of run_check, and read the project with get_design_summary instead of project_info. There is no design_stage, find_tools, render_schematic, render_board, design_plan or export tool here: when the playbook asks for one, say what the person should look at or run in the app. SyncSchematicToPcb with a failing gate goes to the person, who sees the failing findings and decides.";
 
 #[cfg(test)]
 mod tests {

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
 import { fixture } from "./fixture.test-data";
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, shellCmd, showDoc } from "./shell.test-data";
 import { forgetViewports } from "./shell/viewState";
 
 const realRect = Element.prototype.getBoundingClientRect;
@@ -55,22 +55,21 @@ async function open() {
   fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
   await screen.findByRole("img", { name: "Schematic canvas" });
 }
-const bar = () => within(screen.getByRole("navigation", { name: "Activity bar" }));
-const menuItem = (menu: string, item: RegExp) => {
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Application menu" })).getByRole("button", { name: menu }));
-  fireEvent.click(screen.getByRole("menuitem", { name: item }));
-};
 const rightSep = () => screen.getByRole("separator", { name: "Resize right panel" });
-const saved = (ws: string) => JSON.parse(localStorage.getItem(`eak.layout.v2.${ws}`) ?? "null");
+const saved = (ws: string) => JSON.parse(localStorage.getItem(`eak.layout.v3.${ws}`) ?? "null");
 const viewBox = (name: string) => screen.getByRole("img", { name, hidden: true }).getAttribute("viewBox")!.split(" ").map(Number);
 const strip = (k: string) => document.querySelector(`[data-strip="${k}"]`)!.textContent;
 
 describe("three docks (spec UI-01)", () => {
   it("hide, resize and restore; the layout persists per workspace and across sessions", async () => {
     await open();
-    // schematic defaults: design manager on the left, Properties on the right
+    // schematic defaults: the design manager on the left, and nothing else beside the canvas
     expect(screen.getByRole("tablist", { name: "Design manager" })).toBeTruthy();
-    expect(within(screen.getByRole("tablist", { name: "Right panel tabs" })).getByRole("tab", { name: "Properties" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByLabelText("Right panel")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Bottom panel" })).toBeNull();
+    // the status bar's button shows the right dock, on Properties
+    fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Properties" }));
+    expect(within(await screen.findByRole("tablist", { name: "Right panel tabs" })).getByRole("tab", { name: "Properties" }).getAttribute("aria-selected")).toBe("true");
     // resize the right dock with the keyboard (towards the canvas grows it)
     const before = Number(rightSep().getAttribute("aria-valuenow"));
     fireEvent.keyDown(rightSep(), { key: "ArrowLeft" });
@@ -81,7 +80,7 @@ describe("three docks (spec UI-01)", () => {
     await waitFor(() => expect(screen.queryByLabelText("Right panel")).toBeNull());
     expect(saved("schematic").right.open).toBe(false);
     // the PCB keeps its own layout: right dock open, on Layers
-    fireEvent.click(bar().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     const tabs = await screen.findByRole("tablist", { name: "Right panel tabs" });
     expect(within(tabs).getByRole("tab", { name: "Layers" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("list", { name: "Layers" })).toBeTruthy();
@@ -90,25 +89,27 @@ describe("three docks (spec UI-01)", () => {
     expect(filter.disabled).toBe(true);
     expect(filter.title).toMatch(/Not available yet/);
     // back in the schematic the right dock is still hidden
-    fireEvent.click(bar().getByRole("button", { name: "Schematic" }));
+    showDoc("Sheet 1");
     await waitFor(() => expect(screen.queryByLabelText("Right panel")).toBeNull());
     // a new session restores it hidden; View > Right panel brings it back at its saved size
     cleanup();
     await open();
     expect(screen.queryByLabelText("Right panel")).toBeNull();
-    menuItem("View", /^Right panel/);
+    pickMenu("View", /^Right panel/);
     await waitFor(() => expect(Number(rightSep().getAttribute("aria-valuenow"))).toBe(before + 16));
   });
 
-  it("Ctrl+Shift+B toggles the right dock; the Library tab of the bottom dock holds the library", async () => {
+  it("Ctrl+Shift+B toggles the right dock; the rail's Library opens the library in the bottom dock", async () => {
     await open();
     await waitFor(() => {
       fireEvent.keyDown(window, { key: "B", ctrlKey: true, shiftKey: true });
-      expect(screen.queryByLabelText("Right panel")).toBeNull();
+      expect(screen.getByLabelText("Right panel")).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Library" }));
+    fireEvent.keyDown(window, { key: "B", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.queryByLabelText("Right panel")).toBeNull());
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "Library" }));
     expect(await screen.findByLabelText("Search library")).toBeTruthy();
-    expect(saved("schematic").bottom.tab).toBe("library");
+    expect(saved("schematic").bottom).toMatchObject({ open: true, tab: "library" });
   });
 });
 
@@ -127,12 +128,13 @@ describe("design manager", () => {
       expect(h).toBeCloseTo(18);
     });
     // the Properties tab of the right dock (the A5 inspector) shows the selection's fields
+    pickMenu("View", /^Right panel/);
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Properties" })).getByDisplayValue("Green")).toBeTruthy());
   });
 
   it("clicking a net in the PCB highlights its objects and zooms to them; search filters the list", async () => {
     await open();
-    fireEvent.click(bar().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await screen.findByRole("img", { name: "PCB canvas" });
     const before = viewBox("PCB canvas").join(" ");
     fireEvent.click(screen.getByRole("tab", { name: "Nets" }));
@@ -166,6 +168,5 @@ describe("canvas strip", () => {
     // right of and above the press: positive dX and dY (design Y is up)
     expect(Number(strip("Offset dX"))).toBeGreaterThan(0);
     expect(Number(strip("Offset dY"))).toBeGreaterThan(0);
-    expect(within(screen.getByRole("group", { name: "Canvas strip" })).getByText(/Snap on/)).toBeTruthy();
   });
 });

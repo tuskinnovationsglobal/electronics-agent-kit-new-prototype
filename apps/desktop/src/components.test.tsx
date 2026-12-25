@@ -62,7 +62,7 @@ describe("schematic and PCB views", () => {
   });
 });
 
-describe("Engineering Monitor", () => {
+describe("Check reports", () => {
   it("lists findings with not-implemented checks and cross-probes from a finding", () => {
     const { container } = render(<Views />);
     expect(screen.getByText(/ERC-001/)).toBeTruthy();

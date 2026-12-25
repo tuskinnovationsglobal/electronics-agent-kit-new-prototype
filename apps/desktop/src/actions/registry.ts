@@ -10,7 +10,7 @@ import { MENU_ORDER, type Action, type CanvasTarget, type DocContext } from "./t
 import { nativeConfirm, whenConfirmed, type Confirm } from "../confirm";
 
 /** Toolbar groups, left to right. */
-export const TOOLBAR_ORDER: readonly ToolbarGroupId[] = ["file", "edit", "view", "checks", "mfg", "app"];
+export const TOOLBAR_ORDER: readonly ToolbarGroupId[] = ["file", "edit", "view", "checks", "mfg"];
 
 /** Key specs of an action: the user's rebinding (Settings > Keyboard), else the chosen preset's (its own keys, else the default key map). */
 export const keysOf = (a: Action): readonly string[] => effectiveKeys(a);

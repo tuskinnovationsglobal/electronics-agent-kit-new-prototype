@@ -1,5 +1,5 @@
 // Phase 1 A5: the context properties inspector, per mode (jsdom).
-//  * document: sheet size and title block (unavailable until IR v3), the board and stack-up;
+//  * document: sheet size and title block (not available yet), the board and stack-up;
 //  * selection: per object kind, common fields for several, each edit ONE engine command (a
 //    Batch for several objects, so one revision and one undo step);
 //  * tool options: the active tool's option schema moves out of the editor's strip into the
@@ -8,8 +8,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "./EditContext";
 import { fixture } from "./fixture.test-data";
-import { PcbView } from "./PcbView";
-import { SchematicView } from "./SchematicView";
+import { PcbView, TOOLS as PCB_TOOLS } from "./PcbView";
+import { SchematicView, TOOLS as SCH_TOOLS } from "./SchematicView";
+import { pressTool } from "./shell.test-data";
 import { Inspector } from "./shell/Inspector";
 import { NO_SELECTION, documentModel, resetInspectorStore, selectionModel, type PropField } from "./shell/inspectorModel";
 import { DocIdContext } from "./shell/viewState";
@@ -59,21 +60,21 @@ function Both({ pcb = false, selected = null, snap = fixture() }: { pcb?: boolea
 }
 const inspector = () => screen.getByRole("region", { name: "Properties" });
 const mode = () => inspector().getAttribute("data-mode");
-const tool = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const tool = (name: string) => pressTool(screen.queryByRole("region", { name: "PCB view" }) ? PCB_TOOLS : SCH_TOOLS, name);
 
 describe("document mode", () => {
-  it("schematic: sheet size; title block and sheet-size editing unavailable until IR v3", () => {
+  it("schematic: sheet size; title block and sheet-size editing are not available yet", () => {
     const m = documentModel(fixture(), false, "sht_1");
     expect(m.title).toBe("Sheet Sheet 1");
     expect(field(m.fields, "size").value).toBe("297 × 210 mm");
-    expect(field(m.fields, "title-block").unavailable).toMatch(/^Unavailable: .*B1/);
+    expect(field(m.fields, "title-block").unavailable).toMatch(/^Not available yet/);
     render(<Both />);
     expect(mode()).toBe("document");
     expect(within(inspector()).getByText("297 × 210 mm")).toBeTruthy();
     // an unavailable field is text with its reason, never a control
     const tb = inspector().querySelector('[data-field="title-block"]')!;
     expect(tb.querySelector("input, select, button")).toBeNull();
-    expect(tb.textContent).toMatch(/Unavailable/);
+    expect(tb.textContent).toMatch(/Not available yet/);
   });
 
   it("PCB: stack-up summary, and the copper-layer count is one SetLayerCount", () => {
@@ -197,7 +198,7 @@ describe("selection mode", () => {
     expect(commit(field(t.fields, "width"), "0.4")).toEqual({ type: "EditTrack", track_id: "trk_1", width: 400_000 });
     expect(commit(field(t.fields, "width"), "-1")).toMatch(/not a positive width/);
     const w = selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"] })!;
-    expect(field(w.fields, "style").unavailable).toMatch(/^Unavailable/);
+    expect(field(w.fields, "style").unavailable).toMatch(/^Not available yet/);
     expect(selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"], labels: ["lab_1"] })!.title).toBe("2 objects");
     expect(selectionModel(s, NO_SELECTION)).toBeNull();
   });

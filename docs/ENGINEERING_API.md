@@ -7,7 +7,7 @@ schemas is `eak tools --json`; MCP `tools/list` shows the core set of ADR-0083.
 ## Transport
 
 * **CLI** `eak` — `--json` prints exactly one envelope; subcommands `tools`, `guide`, `new`,
-  `info`, `call`, `exec`, `check`, `render`, `readability`, `history`, `export`, `mcp`.
+  `info`, `call`, `exec`, `check`, `render`, `render-board`, `readability`, `history`, `export`, `mcp`.
 * **MCP** — `eak mcp` / `eak-mcp`: JSON-RPC 2.0 over stdio (`initialize`, `tools/list`,
   `tools/call`, `ping`). `tools/call` returns the envelope as text and `structuredContent`;
   `isError` mirrors `ok == false`.
@@ -36,8 +36,10 @@ name; pins with absolute position and net),
 (outline, stackup, tracks, vias, zones, constraints), `get_connectivity` (copper groups, shorts,
 ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence files),
 `get_design_summary`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks` and `describe_circuit_block` (ADR-0077), `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
-`render_schematic` (optional `sheet`, `formats`: SVG and PDF files under `output/schematic-rev-N/`,
-with sheet size, frame and object bounding boxes; ADR-0073), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
+`render_schematic` (optional `sheet`, `formats`, `png_size`: SVG, PDF and PNG files under `output/schematic-rev-N/`,
+with sheet size, frame and object bounding boxes; ADR-0073), `render_board` (optional `view`, `formats`,
+`highlight_nets`, `show_ratsnest`, `show_drc`, `png_size`: SVG and PNG files under `output/board-rev-N/`, with
+the board bounding box and track, via, zone, hole and unrouted counts per view; ADR-0085), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
 `calc_voltage_divider`, `calc_linear_regulator`, `calc_rc_time_constant`.
 
 **Design** (one revision per call; `expected_revision` required): one tool per

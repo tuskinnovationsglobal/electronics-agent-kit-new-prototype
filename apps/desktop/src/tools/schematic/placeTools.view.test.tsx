@@ -1,7 +1,7 @@
 // Slice B4 place tools in the schematic editor: each tool's click sends its typed command (bus
 // with Enter, 45° wire legs as one Batch, power port from the list, off-page connector, text),
 // the Delete tool removes sheet drawings, and buses, entries, graphics and label scopes are drawn.
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
@@ -64,7 +64,7 @@ describe("B4 place tools send their commands", () => {
 
   it("Wire in 45° mode (/): a diagonal leg then a straight leg, as one Batch", () => {
     const { svg } = view();
-    fireEvent.click(screen.getByRole("button", { name: "Wire" }));
+    arm("wire");
     fireEvent.keyDown(window, { key: "/" });
     clickOn(svg, [25.4, 50.8]);
     clickOn(svg, [35.56, 55.88]);
@@ -136,7 +136,7 @@ describe("B4 sheet drawings", () => {
 
   it("the Delete tool removes a sheet graphic, a bus entry and a bus with their own commands", () => {
     const { r } = view(drawn());
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    arm("delete");
     clickOn(r.container.querySelector('[data-graphic-id="gfx_1"] line.gfx')!, [25, 10]);
     clickOn(r.container.querySelector('[data-bus-entry-id="be_1"] line.hit')!, [52, 102.9]);
     clickOn(r.container.querySelector('[data-bus-id="bus_1"] polyline.hit')!, [30, 101.6]);
@@ -151,7 +151,7 @@ describe("B4 sheet drawings", () => {
     const { r, svg } = view();
     fireEvent.pointerMove(svg, { ...client(50, 50) });
     expect(r.container.querySelector('[data-guide="crosshair"]')).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Wire" }));
+    arm("wire");
     fireEvent.pointerMove(svg, { ...client(50, 50) });
     expect(r.container.querySelector('[data-guide="crosshair"]')).toBeTruthy();
   });

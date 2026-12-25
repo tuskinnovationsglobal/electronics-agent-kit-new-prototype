@@ -63,12 +63,12 @@ describe("visibleViewBox (grid fills the pane)", () => {
   });
 });
 
-// Regression (C1, found by the real-window ui-evidence run): the PCB view has four rows (header,
-// tool options, layer tab strip, canvas) but used the 3-row `.view` grid, so the layer strip took
-// the flexible row and the canvas SVG covered its tabs and buttons.
-describe("PCB view rows", () => {
-  it("the canvas takes the last flexible row, after the layer tab strip", () => {
-    expect(rule(".view.pcb-view")).toContain("grid-template-rows: auto auto auto minmax(0, 1fr)");
-    expect(rule(".view.pcb-view > .canvas, .view.pcb-view > .canvas-stack")).toContain("grid-row: 4");
+// Regression (C1, found by the real-window ui-evidence run): the canvas once took a row of its own
+// height while a strip above it took the flexible one, so the canvas covered the layer tabs. The
+// strips of both editors sit in the first two rows and the canvas is always placed in the third.
+describe("editor view rows", () => {
+  it("the canvas takes the last, flexible row, whichever strips are shown above it", () => {
+    expect(rule(".view")).toContain("grid-template-rows: auto auto minmax(0, 1fr)");
+    expect(rule(".view > .canvas, .view > .canvas-stack")).toContain("grid-row: 3");
   });
 });

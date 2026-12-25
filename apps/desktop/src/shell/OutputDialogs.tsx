@@ -72,7 +72,7 @@ export function BomExportDialog({ revision, busy, onExported, onClose }: Common)
       setRunning(false);
     }
   };
-  const blocked = busy ? "An engine command is running" : problem ? `Fix the configuration first: ${problem}` : undefined;
+  const blocked = busy ? "Wait for the running command to finish" : problem ? `Fix the configuration first: ${problem}` : undefined;
   const has = (f: string) => config.columns.some((c) => c.field === f);
   const last = config.columns.length - 1;
 
@@ -260,7 +260,7 @@ export function BomExportDialog({ revision, busy, onExported, onClose }: Common)
 }
 
 const DOCUMENTS: readonly { key: keyof OutputRequest; label: string; title: string }[] = [
-  { key: "schematic_pdf", label: "Schematic PDF", title: "One page per sheet, with a title block (project, sheet, revision, date, status, EAK-IR hash)" },
+  { key: "schematic_pdf", label: "Schematic PDF", title: "One page per sheet, with a title block (project, sheet, revision, date, status, design hash)" },
   { key: "schematic_svg", label: "Schematic SVG", title: "One SVG file per sheet, with the same title block" },
   { key: "ipc_d_356", label: "IPC-D-356 netlist", title: "Bare-board electrical test netlist for the fabricator: every PCB pad and via with its net" },
   { key: "netlist_json", label: "JSON netlist", title: "Components and schematic nets with their pins, plus the PCB pad nets" },
@@ -272,7 +272,7 @@ export function DocumentExportDialog({ revision, busy, onExported, onClose }: Co
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const none = !DOCUMENTS.some((d) => request[d.key]);
-  const blocked = busy ? "An engine command is running" : none ? "Choose at least one output" : undefined;
+  const blocked = busy ? "Wait for the running command to finish" : none ? "Choose at least one output" : undefined;
   const run = async () => {
     setRunning(true);
     setError(null);

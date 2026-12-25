@@ -4,7 +4,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
-import { shellCmd } from "./shell.test-data";
+import { shellCmd, showDoc } from "./shell.test-data";
 import { fixture } from "./fixture.test-data";
 import { availableDocs, closeDoc, defaultDocState, loadDocState, openDoc, saveDocState, visibleDocs } from "./shell/documents";
 import { clampSize, defaultLayout, LIMITS, sanitizeLayout } from "./shell/layout";
@@ -159,10 +159,10 @@ describe("workspace Part 4", () => {
     fireEvent.keyDown(sep, { key: "ArrowRight" });
     await waitFor(() => expect(Number(screen.getByRole("separator", { name: "Resize side panel" }).getAttribute("aria-valuenow"))).toBe(before + 16));
     // Phase 1 A3: saved per workspace (the schematic here).
-    const saved = () => JSON.parse(localStorage.getItem("eak.layout.v2.schematic")!);
+    const saved = () => JSON.parse(localStorage.getItem("eak.layout.v3.schematic")!);
     expect(saved().left.size).toBe(before + 16);
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-    expect(saved().bottom.open).toBe(false);
+    expect(saved().bottom.open).toBe(true);
     menu("View");
     fireEvent.click(screen.getByRole("menuitem", { name: "Reset panel layout" }));
     await waitFor(() => expect(saved()).toEqual(defaultLayout("schematic")));
@@ -175,21 +175,20 @@ describe("document-aware menus (slice A1)", () => {
     await open();
     expect(bar().queryByRole("button", { name: "Simulation" })).toBeTruthy();
     expect(bar().queryByRole("button", { name: "Route" })).toBeNull();
-    const sch = within(screen.getByRole("region", { name: "Schematic view" }));
+    const armed = (view: string) => screen.getByRole("region", { name: view }).getAttribute("data-tool");
     // The editor registers its tool handler in an effect: retry the idempotent pick until armed.
     await waitFor(() => {
       menu("Place");
       fireEvent.click(screen.getByRole("menuitem", { name: "Wire" }));
-      expect(sch.getByRole("button", { name: "Wire" }).getAttribute("aria-pressed")).toBe("true");
+      expect(armed("Schematic view")).toBe("wire");
     });
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Activity bar" })).getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await waitFor(() => expect(bar().queryByRole("button", { name: "Route" })).toBeTruthy());
     expect(bar().queryByRole("button", { name: "Simulation" })).toBeNull();
-    const pcb = within(screen.getByRole("region", { name: "PCB view" }));
     await waitFor(() => {
       menu("Route");
       fireEvent.click(screen.getByRole("menuitem", { name: "Route track" }));
-      expect(pcb.getByRole("button", { name: "Route" }).getAttribute("aria-pressed")).toBe("true");
+      expect(armed("PCB view")).toBe("route");
     });
     menu("Place");
     expect(screen.queryByRole("menuitem", { name: "Wire" })).toBeNull();

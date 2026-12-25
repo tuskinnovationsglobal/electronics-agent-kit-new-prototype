@@ -77,20 +77,21 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
         warnings.extend(done.warnings.into_iter().filter(imported));
     }
     let symbols = created.clone();
-    let mut steps = vec![];
+    // Every wire before the first label: a label avoids the wires already drawn.
+    let (mut wires, mut labels) = (vec![], vec![]);
     for net in &plan.nets {
         let (kind, power_style) = match net.kind {
             NetKind::Ground => (LabelKind::Power, Some(PowerStyle::Ground)),
             NetKind::Supply => (LabelKind::Power, Some(PowerStyle::Rail)),
             NetKind::Signal => (LabelKind::Net, None),
         };
-        steps.extend(net.wires.iter().map(|(a, b)| Command::ConnectPins {
+        wires.extend(net.wires.iter().map(|(a, b)| Command::ConnectPins {
             a_symbol: symbols[a.part].clone(),
             a_pin: a.pin.clone(),
             b_symbol: symbols[b.part].clone(),
             b_pin: b.pin.clone(),
         }));
-        steps.extend(net.labels.iter().map(|pin| Command::LabelPin {
+        labels.extend(net.labels.iter().map(|pin| Command::LabelPin {
             symbol_id: symbols[pin.part].clone(),
             pin: pin.pin.clone(),
             name: net.name.clone(),
@@ -99,7 +100,7 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
             power_style,
         }));
     }
-    for step in &steps {
+    for step in wires.iter().chain(&labels) {
         created.extend(apply(p, step)?.created);
     }
     let group = Command::Group {

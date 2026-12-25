@@ -301,7 +301,8 @@ async function bench() {
 const sent: Command[] = [];
 function mountPcb(name: string, renderer: string) {
   try {
-    localStorage.setItem(RENDERER_KEY, renderer === "svg" ? "svg" : "canvas");
+    if (renderer === "svg") localStorage.setItem(RENDERER_KEY, "svg");
+    else localStorage.removeItem(RENDERER_KEY);
   } catch {
     /* storage unavailable: the default renderer is used */
   }
