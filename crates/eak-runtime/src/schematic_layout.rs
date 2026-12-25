@@ -126,6 +126,7 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
                 s.position = put.at.plus(*shift);
                 s.rotation = put.pose.0;
                 s.mirror = put.pose.1;
+                s.field_placement.clear();
             }
         }
         wires.extend(
@@ -234,7 +235,9 @@ fn put_wiring(
     }
     let mut moved_labels = vec![];
     for l in labels {
-        let same = |o: &NetLabel| o.position == l.position && alike(o, &l);
+        let same = |o: &NetLabel| {
+            o.position == l.position && o.orientation == l.orientation && alike(o, &l)
+        };
         match old.labels.iter().position(same) {
             Some(i) => {
                 let o = old.labels.remove(i);
@@ -528,6 +531,7 @@ impl<'a> Ctx<'a> {
             kind: LabelKind::Net,
             scope: NetScope::Global,
             power_style: None,
+            orientation: None,
         })
     }
 
@@ -701,6 +705,8 @@ impl<'a> Ctx<'a> {
         s.position = Point::new(0, 0);
         s.rotation = rotation;
         s.mirror = mirror;
+        // Texts moved by hand go back to their automatic places, like the part itself.
+        s.field_placement.clear();
         let def = &self.p.library[&s.component_id].symbol;
         let body = draw::symbol_body(def, &s);
         let center = body.center();
@@ -1091,6 +1097,7 @@ fn distinct(labels: Vec<NetLabel>) -> Vec<NetLabel> {
         .map(|l| NetLabel {
             id: String::new(),
             position: Point::new(0, 0),
+            orientation: None,
             ..l
         })
         .collect();
@@ -1504,6 +1511,7 @@ impl Canvas {
         limit: Nm,
         crossing: bool,
     ) -> Option<Stub> {
+        use LabelOrientation::{Left, Right};
         let port = label.kind == LabelKind::Power;
         let up = draw::power_style(label) == PowerStyle::Rail;
         // (cost, order, start, direction, length, sideways)
@@ -1553,12 +1561,26 @@ impl Canvas {
             if !legs.iter().all(|s| self.leg_clear(s, crossing)) {
                 return None;
             }
-            let label = NetLabel {
-                position: end,
-                ..label.clone()
+            // A name grows away from its stub (ADR-0084); over a stub to the left only where
+            // that has no room.
+            let from = if m == 0 { at } else { corner };
+            let ways: &[Option<LabelOrientation>] = if port {
+                &[None]
+            } else if end.x < from.x {
+                &[Some(Left), Some(Right)]
+            } else {
+                &[Some(Right)]
             };
-            let ink = self.label_clear(&label, net, &legs, crossing)?;
-            Some(Stub { legs, label, ink })
+            ways.iter().find_map(|orientation| {
+                let label = NetLabel {
+                    position: end,
+                    orientation: *orientation,
+                    ..label.clone()
+                };
+                let ink = self.label_clear(&label, net, &legs, crossing)?;
+                let legs = legs.clone();
+                Some(Stub { legs, label, ink })
+            })
         })
     }
 

@@ -216,6 +216,8 @@ fn import_goes_through_the_command_engine_and_reaches_the_bom() {
         rotation: eak_core::Rotation::R0,
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     })
     .unwrap();
     let lines = bom::build(e.project(), &[rec]);

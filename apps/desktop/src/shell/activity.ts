@@ -4,6 +4,8 @@
 // messages and evidence/ gives saved check reports. Nothing here is invented: every row is one
 // recorded item. Pure helpers for grouping by agent and for the ERC/DRC change across a revision.
 
+import { commandLabel } from "../api";
+
 /** Must match `activity::Item` in crates/eak-harness/src/activity.rs. */
 export interface ActivityItem {
   ts_ms: number;
@@ -19,6 +21,25 @@ export interface ActivityItem {
   objects: string[];
   errors: number | null;
   warnings: number | null;
+}
+
+const KIND_LABEL: Record<string, string> = {
+  agent_registered: "Joined",
+  task_status: "Task status",
+  delegate: "Task handed over",
+  context_share: "Shared context",
+  review_request: "Review request",
+  review_verdict: "Review answer",
+  run_started: "Working",
+  tool_call: "Tool",
+};
+
+/** What a row is, in words: a command name, a check name, or a recorded event. */
+export function kindLabel(it: Pick<ActivityItem, "source" | "kind">): string {
+  if (it.source === "revision") return commandLabel(it.kind);
+  if (it.source === "check") return it.kind;
+  const text = KIND_LABEL[it.kind] ?? it.kind.replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** "agent:layout@s1" → "layout (session s1)"; a person's own edits are "You". */

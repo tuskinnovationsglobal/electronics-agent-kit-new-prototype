@@ -36,7 +36,7 @@ export interface ManufacturingConfig {
   mask_expansion: Nm;
 }
 
-// ---- Schema v3 schematic primitives (ADR-0040). Optional: the UI does not draw them yet.
+// ---- Schema v3 schematic primitives (ADR-0040). Optional: older projects have none.
 export type LineStyle = "solid" | "dashed" | "dotted" | "dash_dot";
 export interface Stroke {
   width: Nm;
@@ -81,6 +81,14 @@ export interface BusEntry {
 export type NetScope = "local" | "global" | "off_page";
 export type PowerStyle = "ground" | "rail" | "chassis";
 export type SymbolField = "refdes" | "value" | "name" | "footprint" | "manufacturer" | "mpn";
+/** Where a field text of a placed part is drawn (ADR-0084): the middle of its baseline from the part's origin, in sheet axes. */
+export interface FieldPlacement {
+  offset: Point;
+  /** Absent = level; `R90` = reads bottom to top. */
+  rotation?: Rotation;
+}
+/** The way a net label's text runs from its anchor (ADR-0084). */
+export type LabelOrientation = "right" | "left" | "up" | "down";
 
 export interface Sheet {
   id: Id;
@@ -104,6 +112,8 @@ export interface SymbolInstance {
   mirror?: boolean;
   /** Field visibility that differs from the default (refdes and value shown, others hidden). */
   field_visibility?: Partial<Record<SymbolField, boolean>>;
+  /** Field texts moved by hand; the others are placed automatically. */
+  field_placement?: Partial<Record<SymbolField, FieldPlacement>>;
 }
 /** Sheet axis of a symbol flip (ADR-0016). */
 export type FlipAxis = "horizontal" | "vertical";
@@ -122,6 +132,8 @@ export interface NetLabel {
   /** Absent = global. */
   scope?: NetScope;
   power_style?: PowerStyle;
+  /** Absent = to the right. */
+  orientation?: LabelOrientation;
 }
 export interface NoConnect {
   id: Id;
@@ -301,6 +313,32 @@ export interface SymbolGeom {
   half_h: Nm;
   pins: PinGeom[];
 }
+/** One text of a sheet as the engine places it, for the canvas and the exported document alike. */
+export interface SheetText {
+  /** Symbol or net label id; empty in a drawing frame. */
+  object: Id;
+  /** The symbol field shown; null for a net label or frame text. */
+  field: SymbolField | null;
+  text: string;
+  /** Baseline anchor in mm, Y up. */
+  x: number;
+  y: number;
+  /** Text height in mm. */
+  size: number;
+  anchor: "start" | "middle" | "end";
+  /** Reads bottom to top. */
+  upright: boolean;
+  bold: boolean;
+  italic: boolean;
+  /** Middle of the baseline (nm), the point `FieldPlacement.offset` places. */
+  middle: Point;
+}
+/** Border, zones and title block of a sheet: lines as x1, y1, x2, y2, width in mm (Y up). */
+export interface SheetFrame {
+  sheet_id: Id;
+  lines: [number, number, number, number, number][];
+  texts: SheetText[];
+}
 export interface PadGeom {
   number: string;
   kind: "smd" | "tht";
@@ -334,7 +372,8 @@ export interface Snapshot {
   can_redo: boolean;
   blocked: string | null;
   recovery: { reconciled: [string, string][]; torn_temp_file_removed: boolean };
-  geometry: { symbols: SymbolGeom[]; footprints: FootprintGeom[] };
+  /** `texts` and `frames` come with every engine snapshot; test fixtures may leave them out. */
+  geometry: { symbols: SymbolGeom[]; footprints: FootprintGeom[]; texts?: SheetText[]; frames?: SheetFrame[] };
 }
 
 /** Argument-free engine commands offered by the command palette (eak-runtime `Command`). */
@@ -345,7 +384,7 @@ export type Command =
   | { type: "AssignComponentFootprint"; component_id: string; footprint: FootprintDef; pin_map: Record<string, string[]> }
   | { type: "SetPadExpansion"; component_id: string; pad: string; mask_expansion: Nm | null; paste_expansion: Nm | null }
   | { type: "AddCircuitBlock"; sheet_id?: Id | null; block: { kind: string; [param: string]: unknown }; net_bindings?: Record<string, string>; position?: Point | null; passive_size?: string | null }
-  | { type: "PlaceSymbol"; sheet_id: Id | null; component_id: string; position: Point; rotation: Rotation; refdes: string | null; value: string | null }
+  | { type: "PlaceSymbol"; sheet_id: Id | null; component_id: string; position: Point; rotation: Rotation; refdes: string | null; value: string | null; mirror?: boolean; no_connects?: string[] }
   | { type: "MoveSymbol"; symbol_id: Id; position: Point }
   | { type: "RotateSymbol"; symbol_id: Id; rotation: Rotation }
   | { type: "FlipSymbol"; symbol_id: Id; axis: FlipAxis }
@@ -356,10 +395,17 @@ export type Command =
   | { type: "DeleteWire"; wire_id: Id }
   | { type: "MoveWire"; wire_id: Id; a: Point; b: Point }
   | { type: "ConnectPins"; a_symbol: Id; a_pin: string; b_symbol: Id; b_pin: string }
-  | { type: "AddNetLabel"; sheet_id: Id | null; name: string; position: Point; kind: "net" | "power"; scope?: NetScope; power_style?: PowerStyle | null }
-  | { type: "AddBus"; sheet_id: Id | null; name: string; points: Point[] }
+  | { type: "AddNetLabel"; sheet_id: Id | null; name: string; position: Point; kind: "net" | "power"; scope?: NetScope; power_style?: PowerStyle | null; orientation?: LabelOrientation }
+  | { type: "AddBus"; sheet_id: Id | null; name: string; points: Point[]; entries?: [Point, Point][] }
+  | { type: "MoveBus"; bus_id: Id; points: Point[] }
   | { type: "AddBusEntry"; bus_id: Id; bus_point: Point; wire_point: Point }
+  | { type: "MoveBusEntry"; entry_id: Id; bus_point: Point; wire_point: Point }
   | { type: "AddSheetGraphic"; sheet_id: Id | null; graphic: Graphic }
+  | { type: "MoveSheetGraphic"; graphic_id: Id; by: Point }
+  | { type: "SetSheetFormat"; sheet_id: Id; format: DrawingFormat | null }
+  | { type: "SetSheetSize"; sheet_id: Id; width: Nm; height: Nm }
+  | { type: "SetFieldPlacement"; symbol_id: Id; field: SymbolField; placement: FieldPlacement | null }
+  | { type: "SetNetLabelOrientation"; label_id: Id; orientation: LabelOrientation }
   | { type: "DeleteNetLabel"; label_id: Id }
   | { type: "LabelPin"; symbol_id: Id; pin: string; name: string; kind: "net" | "power"; scope?: NetScope; power_style?: PowerStyle | null }
   | { type: "SetNoConnect"; symbol_id: Id; pin: string }

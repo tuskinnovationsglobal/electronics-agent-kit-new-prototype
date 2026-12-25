@@ -346,10 +346,12 @@ fn place_cmd(id: &str) -> eak_runtime::Command {
         sheet_id: None,
         component_id: id.into(),
         // Distinct positions per id so two placements never overlap.
-        position: eak_core::Point::mm(10.0 + 20.0 * id.len() as f64, 10.0),
+        position: eak_core::Point::mm(20.0 * (id.len() % 13 + 1) as f64, 10.0),
         rotation: Default::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     }
 }
 

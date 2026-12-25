@@ -1,11 +1,13 @@
-// Model provider settings against a mocked Tauri IPC: catalog-driven provider types (fixed
-// endpoints are not typed), write-only keys, staged connection results with error classes,
-// model selector metadata, default provider, export/import without secrets.
+// Model provider settings against a mocked Tauri IPC: the three-step connect flow (choose a
+// provider from a short list, paste the key, Connect = save + staged test), picking the model
+// from the provider's own list, plain failure reasons, write-only keys, the Advanced fields,
+// default provider, and export/import without secrets.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
+import { ModelSettings } from "./ModelSettings";
 import type { ConnectionReport, ModelInfo, ProviderSpec, ProviderView } from "./types";
 
 type Call = { cmd: string; args: Record<string, any> };
@@ -15,6 +17,8 @@ let modelListFails: boolean;
 // When true, `performance_settings` fails (S21: the Performance section must say so, with Retry).
 let performanceFails: boolean;
 let nextReport: ConnectionReport;
+/** The model the backend's test picks when none is chosen (`ModelSettings::test_connection`). */
+let pickedModel: string | null;
 const SECRET = "sk-ui-secret-123";
 
 const model = (id: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({
@@ -51,10 +55,20 @@ const CATALOG: ProviderSpec[] = [
     base_url: "https://api.anthropic.com",
     models: [model("claude-opus-5-5", { name: "Claude Opus 5.5", tools: true, source: "catalog" })],
   }),
+  spec({ id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1" }),
   spec({ id: "ollama", name: "Ollama (local)", group: "local", kind: "ollama", base_url: "http://localhost:11434", base_url_editable: true, auth: "optional_api_key" }),
-  spec({ id: "openai-compatible", name: "Custom OpenAI-compatible endpoint", group: "custom", base_url_editable: true, auth: "optional_api_key" }),
+  spec({
+    id: "openai-compatible",
+    name: "Custom OpenAI-compatible endpoint",
+    group: "custom",
+    base_url_editable: true,
+    auth: "optional_api_key",
+    note: "Any server implementing the OpenAI /chat/completions API.",
+  }),
   spec({ id: "amazon-bedrock", name: "Amazon Bedrock", implemented: false, discovery: false, note: "Needs AWS SigV4 request signing." }),
 ];
+
+const BIG = model("gpt-big", { name: "GPT Big", context_window: 200000, max_output_tokens: 8192, tools: true, vision: false });
 
 const connected: ConnectionReport = {
   state: "connected",
@@ -69,6 +83,20 @@ const connected: ConnectionReport = {
     { stage: "invocation", ok: true, message: "streamed" },
   ],
   models: [],
+};
+
+const authenticated: ConnectionReport = {
+  state: "authenticated",
+  ok: false,
+  latency_ms: 30,
+  message: "Authenticated. Choose a model to finish the connection test.",
+  error_class: null,
+  stages: [
+    { stage: "configuration", ok: true, message: "endpoint https://api.openai.com/v1" },
+    { stage: "authentication", ok: true, message: "credentials accepted; 1 model(s) listed" },
+    { stage: "model", ok: null, message: "no model chosen" },
+  ],
+  models: [BIG],
 };
 
 function view(p: Record<string, any>, hasKey: boolean): ProviderView {
@@ -99,6 +127,7 @@ beforeEach(() => {
   modelListFails = false;
   performanceFails = false;
   nextReport = connected;
+  pickedModel = null;
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, any>;
     calls.push({ cmd, args });
@@ -121,10 +150,9 @@ beforeEach(() => {
       }
       case "model_list_models":
         if (modelListFails) throw "Invalid base URL: HTTP 404";
-        return [model("gpt-big", { name: "GPT Big", context_window: 200000, max_output_tokens: 8192, tools: true, vision: false })];
+        return [BIG];
       case "model_test_connection": {
-        const state = nextReport.state === "connected" ? "connected" : "failed";
-        providers = providers.map((x) => (x.id === args.id ? { ...x, status: { ...x.status, state, error_class: nextReport.error_class } } : x));
+        providers = providers.map((x) => (x.id === args.id ? { ...x, model: x.model ?? pickedModel, status: { ...x.status, state: nextReport.state, error_class: nextReport.error_class } } : x));
         return nextReport;
       }
       case "model_set_default":
@@ -154,21 +182,33 @@ afterEach(() => {
 async function openPanel() {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Model provider" }));
-  fireEvent.click(screen.getByRole("button", { name: "Open model settings…" }));
+  fireEvent.click(screen.getByRole("button", { name: "AI tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Model settings…" }));
   await screen.findByRole("dialog", { name: "Model settings" });
 }
 
-async function addProvider(type: string) {
-  fireEvent.click(await screen.findByRole("button", { name: "Add provider" }));
-  fireEvent.change(screen.getByLabelText("Provider type"), { target: { value: type } });
-}
+const choose = async (name: string) => fireEvent.click(await screen.findByRole("radio", { name }));
+const connectButton = () => screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+const saves = () => calls.filter((c) => c.cmd === "model_save_provider");
 
-describe("model provider settings", () => {
-  it("is labelled optional and says terminal agents keep their own sign-in", async () => {
+describe("model provider sign-in", () => {
+  it("opens on the connect form when nothing is connected, with a short provider list", async () => {
     await openPanel();
-    expect(screen.getByRole("heading", { name: "Model providers (optional)" })).toBeTruthy();
-    expect(screen.getByText(/use their own sign-in; EAK never reads their credentials/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "AI models (optional)" })).toBeTruthy();
+    expect(screen.getByText(/terminal agents work without it/)).toBeTruthy();
+    const form = await screen.findByRole("form", { name: "Connect a model" });
+    const radios = within(form).getAllByRole("radio") as HTMLInputElement[];
+    // The short list comes first in its own order, then "Other".
+    expect(radios.map((r) => r.closest("label")!.textContent)).toEqual([
+      "Anthropic (Claude)",
+      "OpenAI (GPT)",
+      "Ollama: a model on this computer",
+      "Other provider or server",
+    ]);
+    // Nothing is pre-selected, and Connect says why it is disabled.
+    expect(radios.some((r) => r.checked)).toBe(false);
+    expect(connectButton().disabled).toBe(true);
+    expect(connectButton().title).toBe("Choose a provider first.");
   });
 
   // Regression (unrun): Escape must close the dialog even when focus is outside it.
@@ -178,52 +218,94 @@ describe("model provider settings", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Model settings" })).toBeNull());
   });
 
-  it("known providers have a fixed endpoint: no base URL to type", async () => {
+  it("asks only for the key; where to get one is shown; endpoint and IDs are under Advanced", async () => {
     await openPanel();
-    await addProvider("anthropic");
-    expect(screen.queryByLabelText("Base URL")).toBeNull();
-    expect(screen.getByLabelText("Endpoint").textContent).toContain("https://api.anthropic.com (fixed)");
-    // OpenAI offers organization / project ids; Anthropic does not.
+    await choose("Anthropic (Claude)");
+    expect(connectButton().title).toBe("Paste your API key first.");
+    expect(screen.getByLabelText("Where to get a key").textContent).toContain("https://console.anthropic.com/settings/keys");
+    expect(screen.queryByLabelText("Server address")).toBeNull();
+    expect(screen.queryByLabelText(/^3\. Model/)).toBeNull();
+    fireEvent.click(screen.getByText("Advanced"));
+    expect(screen.getByLabelText("Endpoint").textContent).toContain("https://api.anthropic.com (set by EAK)");
+    // OpenAI offers organization / project ids (under Advanced); Anthropic does not.
     expect(screen.queryByLabelText("Organization ID (optional)")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Provider type"), { target: { value: "openai" } });
+    await choose("OpenAI (GPT)");
     expect(screen.getByLabelText("Organization ID (optional)")).toBeTruthy();
   });
 
-  it("save & test: key sent once, never rendered back, staged result shown", async () => {
+  it("Connect saves and tests in one step: key sent once, never rendered back, plain result", async () => {
     await openPanel();
-    await addProvider("anthropic");
-    fireEvent.change(screen.getByLabelText("API key"), { target: { value: SECRET } });
-    // The catalog suggestion is selectable in the model table.
-    const table = screen.getByRole("table", { name: "Models" });
-    expect(within(table).getByText("built-in suggestion (not verified)")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("Use claude-opus-5-5"));
-    fireEvent.click(screen.getByRole("button", { name: "Save & test" }));
+    await choose("Anthropic (Claude)");
+    fireEvent.change(screen.getByLabelText(/Paste your API key/), { target: { value: SECRET } });
+    expect(connectButton().disabled).toBe(false);
+    fireEvent.click(connectButton());
     const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("Connected");
+    expect(status.textContent).toContain("Connected. The model answered a test message.");
     expect(status.textContent).toContain("✓ invocation");
 
-    const save = calls.find((c) => c.cmd === "model_save_provider")!;
-    expect(save.args).toEqual({
-      profile: { id: null, label: "Anthropic", provider: "anthropic", kind: "anthropic", base_url: null, model: "claude-opus-5-5", org_id: null, project_id: null },
-      api_key: SECRET,
-    });
+    expect(saves().map((c) => c.args)).toEqual([
+      {
+        profile: { id: null, label: "Anthropic", provider: "anthropic", kind: "anthropic", base_url: null, model: null, org_id: null, project_id: null },
+        api_key: SECRET,
+      },
+    ]);
     expect(calls.find((c) => c.cmd === "model_test_connection")!.args).toEqual({ id: "prov-1" });
-    expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe("");
+    const key = screen.getByLabelText(/Paste your API key/) as HTMLInputElement;
+    expect(key.value).toBe("");
+    expect(key.placeholder).toContain("Saved on this computer");
     expect(document.body.innerHTML).not.toContain(SECRET);
     await waitFor(() => expect(screen.getByLabelText("Status of Anthropic").textContent).toBe("Connected"));
+    // The model step offers the catalog suggestion, labelled as not checked.
+    fireEvent.change(screen.getByLabelText("3. Model"), { target: { value: "claude-opus-5-5" } });
+    expect((await screen.findByLabelText("Model details")).textContent).toContain("suggested by EAK (not checked)");
   });
 
-  it("a saved but untested provider is never shown as connected", async () => {
+  it("key accepted without a model: the model is picked from the provider's list, which saves and tests again", async () => {
+    nextReport = authenticated;
     await openPanel();
-    await addProvider("anthropic");
-    fireEvent.change(screen.getByLabelText("API key"), { target: { value: SECRET } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved. Not tested yet/);
-    expect(screen.getByLabelText("Status of Anthropic").textContent).toBe("Not tested");
-    expect(calls.some((c) => c.cmd === "model_test_connection")).toBe(false);
+    await choose("OpenAI (GPT)");
+    fireEvent.change(screen.getByLabelText(/Paste your API key/), { target: { value: SECRET } });
+    fireEvent.click(connectButton());
+    expect((await screen.findByRole("status")).textContent).toContain("Key accepted. Now choose a model.");
+    await waitFor(() => expect(screen.getByLabelText("Status of OpenAI").textContent).toBe("Key accepted: choose a model"));
+
+    nextReport = { ...connected, models: [BIG] };
+    const select = screen.getByLabelText("3. Model") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a model…", "GPT Big"]);
+    fireEvent.change(select, { target: { value: "gpt-big" } });
+    await waitFor(() => expect(screen.getByLabelText("Status of OpenAI").textContent).toBe("Connected"));
+    expect(saves().length).toBe(2);
+    expect(saves()[1].args).toMatchObject({ profile: { id: "prov-1", model: "gpt-big" }, api_key: null });
+    expect(calls.filter((c) => c.cmd === "model_test_connection").length).toBe(2);
+    const details = screen.getByLabelText("Model details").textContent!;
+    expect(details).toContain("listed by the provider");
+    expect(details).toContain("200k");
+    expect(details).toContain("8k");
   });
 
-  it("shows the failure class of a failed test", async () => {
+  it("Connect is enough: the model the test picked is shown in the form and the list", async () => {
+    nextReport = { ...connected, models: [BIG] };
+    pickedModel = "gpt-big";
+    await openPanel();
+    await choose("OpenAI (GPT)");
+    fireEvent.change(screen.getByLabelText(/Paste your API key/), { target: { value: SECRET } });
+    fireEvent.click(connectButton());
+    await waitFor(() => expect((screen.getByLabelText("3. Model") as HTMLSelectElement).value).toBe("gpt-big"));
+    expect(screen.getByLabelText("Status of OpenAI").textContent).toBe("Connected");
+    expect(saves().length).toBe(1);
+  });
+
+  it("opens on a new form or on one saved provider when the Agents panel asks for it", async () => {
+    providers = [view({ id: "p1", label: "Claude", provider: "anthropic", kind: "anthropic", model: "m" }, false)];
+    const first = render(<ModelSettings start="other" onClose={() => {}} />);
+    expect(await screen.findByLabelText("Other provider")).toBeTruthy();
+    first.unmount();
+    render(<ModelSettings start={{ profile: "p1" }} onClose={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "Change Claude" })).toBeTruthy();
+    expect(connectButton().title).toBe("Paste your API key first.");
+  });
+
+  it("a failed test says why and what to do, and the provider row shows the failure", async () => {
     nextReport = {
       ...connected,
       state: "failed",
@@ -233,53 +315,96 @@ describe("model provider settings", () => {
       stages: [{ stage: "authentication", ok: false, message: "HTTP 401" }],
     };
     await openPanel();
-    await addProvider("anthropic");
-    fireEvent.click(screen.getByRole("button", { name: "Save & test" }));
+    await choose("Anthropic (Claude)");
+    fireEvent.change(screen.getByLabelText(/Paste your API key/), { target: { value: SECRET } });
+    fireEvent.click(connectButton());
     const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("Invalid API key");
+    expect(status.textContent).toContain("Could not connect: Invalid API key. The provider did not accept this key.");
     expect(status.textContent).toContain("✗ authentication");
     await waitFor(() => expect(screen.getByLabelText("Status of Anthropic").textContent).toBe("Failed: Invalid API key"));
   });
 
-  it("discovers models with capabilities and context limits, and falls back to typing an id", async () => {
+  it("a saved but untested provider is never shown as connected", async () => {
+    providers = [view({ id: "p1", label: "Claude", provider: "anthropic", kind: "anthropic", model: "m" }, true)];
     await openPanel();
-    await addProvider("openai");
-    fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
-    await screen.findByText(/1 model\(s\) discovered/);
-    const row = screen.getByText("GPT Big").closest("tr")!;
-    expect(row.textContent).toContain("gpt-big");
-    expect(row.textContent).toContain("200k");
-    expect(row.textContent).toContain("8k");
-    expect(row.textContent).toContain("listed by provider");
-
-    modelListFails = true;
-    fireEvent.click(screen.getByRole("button", { name: "Discover models" }));
-    await screen.findByText(/did not return a model list/);
-    expect(screen.queryByRole("table", { name: "Models" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Model identifier"), { target: { value: "typed-model" } });
-    expect((screen.getByLabelText("Model identifier") as HTMLInputElement).value).toBe("typed-model");
+    expect((await screen.findByLabelText("Status of Claude")).textContent).toBe("Not tested yet");
+    // With a provider saved, the form stays closed until asked for.
+    expect(screen.queryByRole("form", { name: "Connect a model" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect a model" })).toBeTruthy();
   });
 
-  it("custom endpoints take a base URL and an optional key", async () => {
+  it("refreshes the model list under Advanced, and falls back to typing a model name", async () => {
+    nextReport = { ...connected, models: [] };
     await openPanel();
-    await addProvider("openai-compatible");
-    expect(screen.getByLabelText("API key (optional)")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Provider name"), { target: { value: "My vLLM" } });
-    fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "http://10.0.0.5:8000/v1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved/);
-    expect(calls.find((c) => c.cmd === "model_save_provider")!.args).toMatchObject({
+    await choose("OpenAI (GPT)");
+    fireEvent.change(screen.getByLabelText(/Paste your API key/), { target: { value: SECRET } });
+    fireEvent.click(connectButton());
+    await screen.findByRole("status");
+    // No list from the test and no catalog suggestion: a model name field.
+    expect(screen.getByLabelText("3. Model name")).toBeTruthy();
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh model list" }));
+    await screen.findByText(/The provider listed 1 model/);
+    expect(screen.getByLabelText("3. Model")).toBeTruthy();
+
+    modelListFails = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh model list" }));
+    await screen.findByText(/did not list its models/);
+    fireEvent.change(screen.getByLabelText("3. Model name"), { target: { value: "typed-model" } });
+    expect((screen.getByLabelText("3. Model name") as HTMLInputElement).value).toBe("typed-model");
+  });
+
+  it("a local model needs no key; its address and an optional key are under Advanced", async () => {
+    await openPanel();
+    await choose("Ollama: a model on this computer");
+    expect(screen.queryByLabelText(/Paste your API key/)).toBeNull();
+    expect(screen.getByText(/Start Ollama on this computer first/)).toBeTruthy();
+    expect(connectButton().disabled).toBe(false);
+    fireEvent.click(screen.getByText("Advanced"));
+    expect((screen.getByLabelText("Server address") as HTMLInputElement).placeholder).toBe("http://localhost:11434");
+    expect(screen.getByLabelText("API key (only if your server needs one)")).toBeTruthy();
+    fireEvent.click(connectButton());
+    await screen.findByRole("status");
+    expect(saves()[0].args).toMatchObject({ profile: { provider: "ollama", kind: "ollama", base_url: null }, api_key: null });
+  });
+
+  it("other providers and custom servers are one choice away; a custom server asks for its address", async () => {
+    await openPanel();
+    await choose("Other provider or server");
+    const other = screen.getByLabelText("Other provider") as HTMLSelectElement;
+    expect([...other.options].map((o) => o.textContent)).toEqual(["Choose…", "Groq", "Custom OpenAI-compatible endpoint", "Amazon Bedrock (not available yet)"]);
+    const bedrock = screen.getByRole("option", { name: "Amazon Bedrock (not available yet)" }) as HTMLOptionElement;
+    expect(bedrock.disabled).toBe(true);
+    expect(bedrock.title).toContain("SigV4");
+
+    fireEvent.change(other, { target: { value: "openai-compatible" } });
+    expect(screen.getByText(/chat\/completions/)).toBeTruthy();
+    expect(connectButton().title).toBe("Enter the server address first.");
+    fireEvent.change(screen.getByLabelText("2. Server address"), { target: { value: "http://10.0.0.5:8000/v1" } });
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.change(screen.getByLabelText("Name in your list"), { target: { value: "My vLLM" } });
+    fireEvent.click(connectButton());
+    await screen.findByRole("status");
+    expect(saves()[0].args).toMatchObject({
       profile: { provider: "openai-compatible", kind: "open_ai_compatible", base_url: "http://10.0.0.5:8000/v1", label: "My vLLM" },
       api_key: null,
     });
   });
 
-  it("lists unimplemented providers as disabled with the reason", async () => {
+  it("changes a saved provider and forgets its key", async () => {
+    providers = [{ ...view({ id: "p1", label: "Groq", provider: "groq", kind: "open_ai_compatible", model: "m" }, true), models: [BIG] }];
     await openPanel();
-    fireEvent.click(await screen.findByRole("button", { name: "Add provider" }));
-    const opt = screen.getByRole("option", { name: "Amazon Bedrock (not implemented)" }) as HTMLOptionElement;
-    expect(opt.disabled).toBe(true);
-    expect(opt.title).toContain("SigV4");
+    fireEvent.click(await screen.findByRole("button", { name: "Change Groq" }));
+    expect(screen.getByRole("heading", { name: "Change Groq" })).toBeTruthy();
+    // A provider outside the short list opens on "Other" with its entry selected.
+    expect((screen.getByLabelText("Other provider") as HTMLSelectElement).value).toBe("groq");
+    expect((screen.getByLabelText(/Paste your API key/) as HTMLInputElement).placeholder).toContain("Saved on this computer");
+    expect(connectButton().disabled).toBe(false);
+    fireEvent.click(screen.getByText("Advanced"));
+    fireEvent.click(screen.getByRole("button", { name: "Forget saved key" }));
+    await screen.findByText(/Saved key deleted/);
+    expect(calls.find((c) => c.cmd === "model_clear_key")!.args).toEqual({ id: "p1" });
+    expect(connectButton().title).toBe("Paste your API key first.");
   });
 
   it("sets the default provider and removes a provider after confirmation", async () => {
@@ -289,9 +414,9 @@ describe("model provider settings", () => {
     ];
     window.confirm = () => true;
     await openPanel();
-    expect(screen.queryByRole("button", { name: "Set Groq as default" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Set Local as default" }));
-    await screen.findByRole("button", { name: "Set Groq as default" });
+    expect(screen.queryByRole("button", { name: "Make Groq the default" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Make Local the default" }));
+    await screen.findByRole("button", { name: "Make Groq the default" });
     expect(calls.some((c) => c.cmd === "model_set_default" && c.args.id === "p2")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Remove Groq" }));
     await waitFor(() => expect(calls.find((c) => c.cmd === "model_remove_provider")?.args).toEqual({ id: "p1" }));
@@ -300,25 +425,28 @@ describe("model provider settings", () => {
   it("exports without keys and imports through the backend", async () => {
     providers = [view({ id: "p1", label: "Claude", provider: "anthropic", kind: "anthropic", model: "m" }, true)];
     await openPanel();
+    fireEvent.click(screen.getByText("Copy settings to another computer"));
     fireEvent.click(await screen.findByRole("button", { name: "Export (no keys)" }));
     const out = (await screen.findByLabelText("Exported provider configuration")) as HTMLTextAreaElement;
     expect(out.value).toContain("eak-model-providers");
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
     fireEvent.change(screen.getByLabelText("Provider configuration to import"), { target: { value: '{"format":"eak-model-providers"}' } });
     fireEvent.click(screen.getByRole("button", { name: "Import providers" }));
-    await screen.findByText(/Enter the API keys again/);
+    await screen.findByText(/Paste the API keys again/);
     expect(calls.find((c) => c.cmd === "model_import_config")!.args.json).toContain("eak-model-providers");
   });
 
   it("shows backend errors from a failed save", async () => {
     await openPanel();
-    await addProvider("openai-compatible");
+    await choose("Other provider or server");
+    fireEvent.change(screen.getByLabelText("Other provider"), { target: { value: "openai-compatible" } });
+    fireEvent.change(screen.getByLabelText("2. Server address"), { target: { value: "not a url" } });
     mockIPC((cmd) => {
-      if (cmd === "model_save_provider") throw "Custom OpenAI-compatible endpoint needs a base URL";
+      if (cmd === "model_save_provider") throw "Custom OpenAI-compatible endpoint needs a valid base URL";
       return [];
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("needs a base URL");
+    fireEvent.click(connectButton());
+    expect((await screen.findByRole("alert")).textContent).toContain("needs a valid base URL");
   });
 });
 

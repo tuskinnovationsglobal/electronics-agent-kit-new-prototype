@@ -40,6 +40,8 @@ fn place(e: &mut Engine, sheet: &str, x: f64) -> String {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]
@@ -302,6 +304,14 @@ fn delete_with_contents_is_one_batch_and_one_undo_step() {
             }),
     );
     steps.extend(
+        sch.wires
+            .values()
+            .filter(|w| w.sheet_id == s2)
+            .map(|w| C::DeleteWire {
+                wire_id: w.id.clone(),
+            }),
+    );
+    steps.extend(
         sch.symbols
             .values()
             .filter(|s| s.sheet_id == s2)
@@ -390,6 +400,8 @@ fn tidy_sheet_separates_overlapping_symbols_and_preserves_nets() {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]
@@ -448,6 +460,8 @@ fn tidy_sheet_reorthogonalizes_l_wires_when_symbols_move() {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]

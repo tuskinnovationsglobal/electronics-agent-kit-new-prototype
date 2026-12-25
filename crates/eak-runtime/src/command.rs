@@ -2,13 +2,13 @@
 //! no other mutation path into EAK-IR.
 
 use eak_core::geom::{
-    point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect,
+    point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
 };
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
-use eak_engineering::{netlist, placer, router};
+use eak_engineering::{netlist, placer, router, schematic_draw};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -176,6 +176,7 @@ pub enum Command {
         #[serde(default)]
         sheet_id: Option<Id>,
     },
+    /// Place a symbol. Refused when `position` is off the sheet (ADR-0084).
     PlaceSymbol {
         sheet_id: Option<Id>,
         component_id: String,
@@ -186,6 +187,12 @@ pub enum Command {
         refdes: Option<String>,
         #[serde(default)]
         value: Option<String>,
+        /// Mirror the symbol about its local Y axis before it is rotated, as the IR stores it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        mirror: bool,
+        /// Pin numbers to mark as intentionally unconnected in the same step (a pasted copy).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        no_connects: Vec<String>,
     },
     MoveSymbol {
         symbol_id: Id,
@@ -246,8 +253,14 @@ pub enum Command {
         /// Drawing style of a power port (power labels only).
         #[serde(default)]
         power_style: Option<PowerStyle>,
+        /// Direction the name grows in; omit for automatic (ADR-0084).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        orientation: Option<LabelOrientation>,
     },
-    /// Place a label directly on a pin's connection point.
+    /// Connect a label to a pin (ADR-0084): a short wire stub leaves the pin away from the body
+    /// and the label sits on its end, its name growing outwards. The label goes on the pin itself
+    /// when the pin is already wired or a stub would touch something else. `created` lists the
+    /// label first, then the stub.
     LabelPin {
         symbol_id: Id,
         pin: String,
@@ -283,12 +296,28 @@ pub enum Command {
         field: SymbolField,
         visible: bool,
     },
+    /// Set the direction a net label's name grows in, or null for automatic (ADR-0084).
+    SetNetLabelOrientation {
+        label_id: Id,
+        #[serde(default)]
+        orientation: Option<LabelOrientation>,
+    },
+    /// Move one text field of a placed symbol, or null to place it automatically (ADR-0084).
+    SetFieldPlacement {
+        symbol_id: Id,
+        field: SymbolField,
+        #[serde(default)]
+        placement: Option<FieldPlacement>,
+    },
     /// Draw a named bus (`D[0..7]`, `{SDA,SCL}`) as a polyline. A bus is not a conductor:
     /// members connect through named wires on bus entries (ADR-0040).
     AddBus {
         sheet_id: Option<Id>,
         name: String,
         points: Vec<Point>,
+        /// Bus entries to add with the bus, each as its bus point and wire point (a pasted copy).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entries: Vec<(Point, Point)>,
     },
     /// Replace a bus's polyline (move or reshape it). Entries left off the new path are
     /// reported by ERC-019.
@@ -334,6 +363,13 @@ pub enum Command {
         #[serde(default)]
         format: Option<DrawingFormat>,
     },
+    /// Set the page size of a sheet (ADR-0084). Nothing on the sheet moves; symbols left off the
+    /// page are reported as a warning.
+    SetSheetSize {
+        sheet_id: Id,
+        width: Nm,
+        height: Nm,
+    },
     DeleteNetLabel {
         label_id: Id,
     },
@@ -371,8 +407,9 @@ pub enum Command {
     },
     /// Assign reference designators (options: Phase 1 B5, ADR-0046). `scope`: `unannotated`
     /// (the default: designators ending in '?' or empty), `all`, or `selection` (`symbols`).
-    /// Numbering follows the sheet order, then `order`: `across` (the default: by Y, then X) or
-    /// `down` (by X, then Y). `reset` returns the designators in scope to `<prefix>?` instead.
+    /// Numbering follows the sheet order, then `order` as the sheet is read: `across` (the
+    /// default: rows from the top, each left to right) or `down` (columns from the left, each top
+    /// to bottom). `reset` returns the designators in scope to `<prefix>?` instead.
     /// A designator outside the scope is never changed or reused. `{"type":"Annotate"}` keeps
     /// its old meaning.
     Annotate {
@@ -741,6 +778,13 @@ pub enum Command {
     },
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Shortest and longest side of a schematic sheet.
+pub const SHEET_SIDE: (Nm, Nm) = (50_000_000, 2_000_000_000);
+
 /// Most commands a single `Batch` may carry.
 pub const MAX_BATCH: usize = 1000;
 
@@ -832,10 +876,10 @@ fn route_options(
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotateOrder {
-    /// By Y, then X (rows).
+    /// Rows from the top of the sheet, each left to right.
     #[default]
     Across,
-    /// By X, then Y (columns).
+    /// Columns from the left of the sheet, each top to bottom.
     Down,
 }
 
@@ -913,6 +957,9 @@ impl Command {
             | SetProjectProperty { .. }
             | SetPowerPortStyle { .. }
             | SetFieldVisibility { .. }
+            | SetFieldPlacement { .. }
+            | SetNetLabelOrientation { .. }
+            | SetSheetSize { .. }
             | AddSheetGraphic { .. }
             | MoveSheetGraphic { .. }
             | DeleteSheetGraphic { .. }
@@ -1677,6 +1724,67 @@ pub(crate) fn symbol_bounds_nm(p: &Project, s: &SymbolInstance) -> (i64, i64, i6
     (min_x - PAD, min_y - PAD, max_x + PAD, max_y + PAD)
 }
 
+/// Whether a point is on a sheet's page, edges included.
+fn on_page(s: &Sheet, at: Point) -> bool {
+    (0..=s.width).contains(&at.x) && (0..=s.height).contains(&at.y)
+}
+
+/// Where a label stub from a pin ends, and its offset from the pin: two grid units away from the
+/// body, or one where two do not fit. `None` when the pin has no direction, already touches a wire
+/// or another pin, or a stub would touch anything it must not connect to.
+fn pin_stub(p: &Project, s: &SymbolInstance, pin: &str) -> Option<(Point, Point)> {
+    let def = p.library.get(&s.component_id)?;
+    let placed = schematic_draw::placed_pins(&def.symbol, s);
+    let from = placed.iter().find(|q| q.number == pin)?;
+    let at = from.at;
+    let (dx, dy) = from.direction();
+    let outward = match LabelOrientation::towards(Point::mm(-dx, -dy))? {
+        LabelOrientation::Right => Point::new(1, 0),
+        LabelOrientation::Left => Point::new(-1, 0),
+        LabelOrientation::Up => Point::new(0, 1),
+        LabelOrientation::Down => Point::new(0, -1),
+    };
+    let sch = &p.schematic;
+    let sheet = sch.sheets.get(&s.sheet_id)?;
+    let here = |id: &Id| *id == s.sheet_id;
+    // Points that would join the stub: every other pin, label and bus entry.
+    let mut points = connection_points(p, &s.sheet_id);
+    let own = points.iter().position(|q| *q == at)?;
+    points.swap_remove(own);
+    points.extend(
+        sch.labels
+            .values()
+            .filter(|l| here(&l.sheet_id))
+            .map(|l| l.position),
+    );
+    let entries = sch.bus_entries.values().filter(|e| here(&e.sheet_id));
+    points.extend(entries.map(|e| e.wire_point));
+    let wires: Vec<&Wire> = sch.wires.values().filter(|w| here(&w.sheet_id)).collect();
+    let bodies: Vec<schematic_draw::Bounds> = sch
+        .symbols
+        .values()
+        .filter(|o| here(&o.sheet_id) && o.id != s.id)
+        .filter_map(|o| {
+            let d = p.library.get(&o.component_id)?;
+            Some(schematic_draw::symbol_body(&d.symbol, o))
+        })
+        .collect();
+    [2_540_000, 1_270_000].into_iter().find_map(|length| {
+        let offset = Point::new(outward.x * length, outward.y * length);
+        let end = at.plus(offset);
+        let (from_mm, to) = (schematic_draw::pos(at), schematic_draw::pos(end));
+        let clear = on_page(sheet, end)
+            && passes_through(at, end, &points, &[]).is_empty()
+            && !wires.iter().any(|w| {
+                segments_intersect(at, end, w.a, w.b)
+                    || !passes_through(at, end, &[w.a, w.b], &[]).is_empty()
+                    || !passes_through(w.a, w.b, &[at, end], &[]).is_empty()
+            })
+            && bodies.iter().all(|b| b.length_inside(from_mm, to) < 1e-6);
+        clear.then_some((end, offset))
+    })
+}
+
 fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<Point> {
     pts.iter()
         .filter(|q| !allowed.contains(q) && point_segment_distance(**q, a, b) <= 1_000.0)
@@ -1980,9 +2088,9 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 Sheet {
                     id: id.clone(),
                     name: trimmed.to_string(),
-                    width: 297_000_000,
-                    height: 210_000_000,
-                    format: None,
+                    width: A4_LANDSCAPE.0,
+                    height: A4_LANDSCAPE.1,
+                    format: Some(DrawingFormat::standard()),
                     order,
                 },
             );
@@ -2095,10 +2203,30 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             rotation,
             refdes,
             value,
+            mirror,
+            no_connects,
         } => {
             let sheet = sheet_or_first(p, sheet_id)?;
+            if let Some(s) = p.schematic.sheets.get(&sheet) {
+                if !on_page(s, *position) {
+                    return Err(CommandError::Invalid(format!(
+                        "position ({:.2}, {:.2}) mm is outside sheet {} ({} x {} mm, origin at its lower-left corner); place the symbol on the sheet",
+                        to_mm(position.x),
+                        to_mm(position.y),
+                        s.name,
+                        to_mm(s.width),
+                        to_mm(s.height)
+                    )));
+                }
+            }
             ensure_component(p, component_id, &mut warnings)?;
             let def = &p.library[component_id];
+            if let Some(pin) = no_connects
+                .iter()
+                .find(|n| !def.symbol.pins.iter().any(|q| &q.number == *n))
+            {
+                return Err(CommandError::NotFound(format!("{component_id} pin {pin}")));
+            }
             let refdes = match refdes {
                 Some(r) if p.schematic.symbols.values().any(|s| &s.refdes == r) => {
                     return Err(CommandError::Precondition(format!(
@@ -2118,8 +2246,9 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 value,
                 position: *position,
                 rotation: *rotation,
-                mirror: false,
+                mirror: *mirror,
                 field_visibility: BTreeMap::new(),
+                field_placement: Default::default(),
             };
             let new_box = symbol_bounds_nm(p, &new_sym);
             for other in p.schematic.symbols.values().filter(|s| s.sheet_id == sheet) {
@@ -2133,7 +2262,20 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
             p.schematic.symbols.insert(id.clone(), new_sym);
-            created.push(id);
+            created.push(id.clone());
+            let marked: BTreeSet<&String> = no_connects.iter().collect();
+            for pin in marked {
+                let nc = new_id("nc");
+                p.schematic.no_connects.insert(
+                    nc.clone(),
+                    NoConnect {
+                        id: nc.clone(),
+                        symbol_id: id.clone(),
+                        pin: pin.clone(),
+                    },
+                );
+                created.push(nc);
+            }
         }
         MoveSymbol {
             symbol_id,
@@ -2165,17 +2307,27 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if left > 0 {
                 warnings.push(format!("{left} wire end(s) stay at the old pin positions and are no longer connected; drag them too or re-check connectivity (ERC)"));
             }
+            if let Some(s) = p.schematic.sheets.get(&old.sheet_id) {
+                if on_page(s, old.position) && !on_page(s, *position) {
+                    warnings.push(format!("{} is now outside sheet {}", old.refdes, s.name));
+                }
+            }
         }
         RotateSymbol {
             symbol_id,
             rotation,
         } => {
-            symbol(p, symbol_id)?;
-            p.schematic
+            let s = p
+                .schematic
                 .symbols
                 .get_mut(symbol_id)
-                .expect("checked")
-                .rotation = *rotation;
+                .ok_or_else(|| CommandError::NotFound(format!("symbol {symbol_id}")))?;
+            let turn = i64::from(rotation.degrees()) - i64::from(s.rotation.degrees());
+            let turn = Rotation::from_degrees(turn).unwrap_or_default();
+            for place in s.field_placement.values_mut() {
+                place.offset = turn.apply(place.offset);
+            }
+            s.rotation = *rotation;
         }
         FlipSymbol { symbol_id, axis } => {
             // Sheet transform T = R(rotation) . M^mirror. A horizontal flip H = M gives
@@ -2191,6 +2343,12 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 FlipAxis::Vertical => r.next().next(),
             };
             s.mirror = !s.mirror;
+            for place in s.field_placement.values_mut() {
+                match axis {
+                    FlipAxis::Horizontal => place.offset.x = -place.offset.x,
+                    FlipAxis::Vertical => place.offset.y = -place.offset.y,
+                }
+            }
         }
         SetSymbolValue { symbol_id, value } => {
             symbol(p, symbol_id)?;
@@ -2366,6 +2524,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             kind,
             scope,
             power_style,
+            orientation,
         } => {
             let sheet = sheet_or_first(p, sheet_id)?;
             if name.trim().is_empty() {
@@ -2383,6 +2542,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     kind: *kind,
                     scope: *scope,
                     power_style: *power_style,
+                    orientation: *orientation,
                 },
             );
             created.push(id);
@@ -2403,20 +2563,40 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if name.trim().is_empty() {
                 return Err(CommandError::Invalid("net name is empty".into()));
             }
+            let stub = pin_stub(p, &s, pin);
+            let end = stub.map_or(pos, |(end, _)| end);
+            let orientation = match kind {
+                LabelKind::Power => None,
+                _ => stub.and_then(|(_, outward)| LabelOrientation::towards(outward)),
+            };
             let id = new_id("lbl");
             p.schematic.labels.insert(
                 id.clone(),
                 NetLabel {
                     id: id.clone(),
-                    sheet_id: s.sheet_id,
+                    sheet_id: s.sheet_id.clone(),
                     name: name.trim().into(),
-                    position: pos,
+                    position: end,
                     kind: *kind,
                     scope: *scope,
                     power_style: *power_style,
+                    orientation,
                 },
             );
             created.push(id);
+            if stub.is_some() {
+                let id = new_id("wir");
+                p.schematic.wires.insert(
+                    id.clone(),
+                    Wire {
+                        id: id.clone(),
+                        sheet_id: s.sheet_id,
+                        a: pos,
+                        b: end,
+                    },
+                );
+                created.push(id);
+            }
         }
         DeleteNetLabel { label_id } => {
             p.schematic
@@ -2645,10 +2825,54 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 s.field_visibility.insert(*field, *visible);
             }
         }
+        SetFieldPlacement {
+            symbol_id,
+            field,
+            placement,
+        } => {
+            if placement.is_some_and(|f| !matches!(f.rotation, Rotation::R0 | Rotation::R90)) {
+                return Err(CommandError::Invalid(
+                    "field text reads left to right (R0) or bottom to top (R90)".into(),
+                ));
+            }
+            let s = p
+                .schematic
+                .symbols
+                .get_mut(symbol_id)
+                .ok_or_else(|| CommandError::NotFound(format!("symbol {symbol_id}")))?;
+            if s.field_placement.get(field) == placement.as_ref() {
+                return Err(CommandError::NothingTo(format!(
+                    "field placement: {} {field:?} is already there",
+                    s.refdes
+                )));
+            }
+            match placement {
+                Some(f) => s.field_placement.insert(*field, *f),
+                None => s.field_placement.remove(field),
+            };
+        }
+        SetNetLabelOrientation {
+            label_id,
+            orientation,
+        } => {
+            let l = p
+                .schematic
+                .labels
+                .get_mut(label_id)
+                .ok_or_else(|| CommandError::NotFound(format!("label {label_id}")))?;
+            if l.orientation == *orientation {
+                return Err(CommandError::NothingTo(format!(
+                    "label orientation: {} already has that orientation",
+                    l.name
+                )));
+            }
+            l.orientation = *orientation;
+        }
         AddBus {
             sheet_id,
             name,
             points,
+            entries,
         } => {
             let sheet = sheet_or_first(p, sheet_id)?;
             check_bus(name, points)?;
@@ -2659,16 +2883,29 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 ));
             }
             let id = new_id("bus");
-            p.schematic.buses.insert(
-                id.clone(),
-                Bus {
-                    id: id.clone(),
-                    sheet_id: sheet,
-                    name: name.trim().into(),
-                    points: points.clone(),
-                },
-            );
-            created.push(id);
+            let bus = Bus {
+                id: id.clone(),
+                sheet_id: sheet,
+                name: name.trim().into(),
+                points: points.clone(),
+            };
+            created.push(id.clone());
+            for (bus_point, wire_point) in entries {
+                check_bus_entry(&bus, *bus_point, *wire_point)?;
+                let entry = new_id("be");
+                p.schematic.bus_entries.insert(
+                    entry.clone(),
+                    BusEntry {
+                        id: entry.clone(),
+                        sheet_id: bus.sheet_id.clone(),
+                        bus_id: id.clone(),
+                        bus_point: *bus_point,
+                        wire_point: *wire_point,
+                    },
+                );
+                created.push(entry);
+            }
+            p.schematic.buses.insert(id, bus);
         }
         MoveBus { bus_id, points } => {
             let b = p
@@ -2823,6 +3060,48 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             s.format = format.clone();
         }
+        SetSheetSize {
+            sheet_id,
+            width,
+            height,
+        } => {
+            let sides = SHEET_SIDE.0..=SHEET_SIDE.1;
+            if !sides.contains(width) || !sides.contains(height) {
+                return Err(CommandError::Invalid(format!(
+                    "a sheet side must be {} to {} mm",
+                    to_mm(SHEET_SIDE.0),
+                    to_mm(SHEET_SIDE.1)
+                )));
+            }
+            let s = p
+                .schematic
+                .sheets
+                .get_mut(sheet_id)
+                .ok_or_else(|| CommandError::NotFound(format!("sheet {sheet_id}")))?;
+            if (s.width, s.height) == (*width, *height) {
+                return Err(CommandError::NothingTo(format!(
+                    "size: sheet {} already has that size",
+                    s.name
+                )));
+            }
+            (s.width, s.height) = (*width, *height);
+            let s = &p.schematic.sheets[sheet_id];
+            let off: Vec<&str> = p
+                .schematic
+                .symbols
+                .values()
+                .filter(|q| q.sheet_id == *sheet_id && !on_page(s, q.position))
+                .map(|q| q.refdes.as_str())
+                .collect();
+            if !off.is_empty() {
+                warnings.push(format!(
+                    "{} symbol(s) are now outside sheet {}: {}",
+                    off.len(),
+                    s.name,
+                    off.join(", ")
+                ));
+            }
+        }
         Annotate {
             order,
             scope,
@@ -2882,9 +3161,10 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         .sheets
                         .get(&s.sheet_id)
                         .map_or(u32::MAX, |sh| sh.order);
+                    // Y points up: the top of the sheet is the largest Y.
                     let (a, b) = match order {
-                        AnnotateOrder::Across => (s.position.y, s.position.x),
-                        AnnotateOrder::Down => (s.position.x, s.position.y),
+                        AnnotateOrder::Across => (-s.position.y, s.position.x),
+                        AnnotateOrder::Down => (s.position.x, -s.position.y),
                     };
                     (sheet, s.sheet_id.clone(), a, b, id.clone())
                 };

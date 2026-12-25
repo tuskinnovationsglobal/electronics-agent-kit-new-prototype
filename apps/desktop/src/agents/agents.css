@@ -44,9 +44,6 @@
 .ag-msg-body { margin: var(--s-half) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-msg-meta { font-size: var(--fs-xs); margin-top: var(--s-half); overflow-wrap: anywhere; }
 .ag-brief { padding: var(--s-1); border-radius: var(--r-1); background: var(--bg-raised); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ag-launch { display: grid; gap: var(--s-1); max-width: 560px; }
-.ag-launch label { display: grid; gap: var(--s-half); }
-.ag-launch label.inline { display: inline-flex; align-items: center; gap: var(--s-half); }
 .ag-log { margin: 0; max-height: 320px; overflow: auto; padding: var(--s-1); border-radius: var(--r-1); background: var(--term-bg); font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .ag-inspector { min-height: 0; overflow: auto; padding: var(--s-2); border-left: var(--border) solid var(--line); background: var(--bg-panel); display: grid; gap: var(--s-1); align-content: start; }
@@ -64,7 +61,7 @@
 /* Chat-first conversation surface & roster */
 .ag-conv-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); }
 .ag-conv-head h3 { margin: 0; }
-.ag-conv-list { max-height: 220px; overflow: auto; }
+.ag-conv-list { max-height: 220px; overflow: hidden auto; grid-template-columns: minmax(0, 1fr); }
 .ag-conv-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ag-conv-row > .ag-row { flex: 1; min-width: 0; }
 .ag-icon-btn { padding: 2px 6px; min-width: 24px; height: var(--h-sm); border: var(--border) solid transparent; background: transparent; color: var(--fg-dim); border-radius: var(--r-1); }
@@ -78,7 +75,7 @@
 .ag-chat-title h2 { margin: 0; font-size: var(--fs-lg); }
 .ag-chat-controls { display: flex; align-items: flex-end; gap: var(--s-1); flex-wrap: wrap; }
 .ag-chat-select-label { display: grid; gap: 2px; font-size: var(--fs-xs); color: var(--fg-dim); }
-.ag-chat-select-label select, .ag-chat-select-label input { height: var(--h-sm); font-size: var(--fs-sm); max-width: 170px; }
+.ag-chat-select-label select, .ag-chat-select-label input { height: var(--h-sm); font-size: var(--fs-sm); max-width: 100%; }
 
 .ag-chat-messages { flex: 1; min-height: 0; overflow: auto; padding: var(--s-2) 0; display: flex; flex-direction: column; gap: var(--s-1h); }
 .ag-chat-msg { padding: var(--s-1h); border: var(--border) solid var(--line); border-radius: var(--r-2); background: var(--bg-panel); }
@@ -136,6 +133,19 @@
 .ag-roster-more > summary, .ag-inspector-more > summary { cursor: pointer; user-select: none; margin-bottom: var(--s-half); }
 .ag-chat-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); flex-wrap: wrap; }
 
-.ag-cap-row { padding: var(--s-quarter) 0; border-bottom: var(--border) solid var(--hairline); display: grid; gap: 2px; }
-.ag-cap-head { display: flex; justify-content: space-between; gap: var(--s-1); font-size: var(--fs-sm); }
-.ag-cap-flags { font-size: var(--fs-xs); font-family: var(--mono); }
+/* One composer (ADR-0075): the agent chip, the fix-it line, first-send consent, and the start cards. */
+.ag-agent-chip { height: var(--h-md); max-width: 320px; padding: 0 var(--s-1); border: var(--border) solid var(--line-strong); border-radius: var(--r-pill); background: var(--bg-raised); color: var(--fg); font-size: var(--fs-sm); }
+.ag-agent-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.agents-ws .ag-fix { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; margin: 0; font-size: var(--fs-sm); }
+.ag-chat-composer > .ag-fix { padding: var(--s-half) var(--s-1); border-radius: var(--r-1); background: var(--bg-raised); }
+.ag-consent { padding: var(--s-1h); border: var(--border) solid var(--accent-line); border-radius: var(--r-2); background: var(--bg-raised); }
+.ag-consent p { margin: var(--s-half) 0 0; }
+.ag-chat-advanced { font-size: var(--fs-sm); }
+.ag-chat-advanced > summary { cursor: pointer; user-select: none; }
+.ag-chat-advanced > * + * { margin-top: var(--s-half); }
+.ag-setup { max-width: 860px; margin: var(--s-2) 0; }
+.ag-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-1h); }
+.ag-setup-card { display: flex; flex-direction: column; padding: var(--s-1h); border: var(--border) solid var(--line-strong); border-radius: var(--r-2); background: var(--bg-panel); }
+.agents-ws .ag-setup-card h3 { font-size: var(--fs-md); letter-spacing: normal; text-transform: none; color: var(--fg); }
+.ag-setup-card > p { flex: 1; }
+.ag-setup-more { display: flex; gap: var(--s-2); margin-top: var(--s-1h); }

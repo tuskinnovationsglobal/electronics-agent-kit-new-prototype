@@ -68,6 +68,8 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
                 rotation: part.rotation,
                 refdes: Some(part.refdes.clone()),
                 value: Some(part.value.clone()),
+                mirror: false,
+                no_connects: vec![],
             },
         )?;
         created.extend(done.created);

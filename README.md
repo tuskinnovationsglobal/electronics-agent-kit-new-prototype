@@ -112,8 +112,9 @@ eak --project ./my-board export-dsn board.dsn
 
 ## Agents and models
 
-- **Your own coding agent.** EAK detects Claude Code, Codex, OpenCode, Gemini CLI and Kimi Code. Any MCP
-  client can use the `eak-mcp` server, for example `claude mcp add eak -- eak-mcp`.
+- **Your own coding agent.** If Claude Code or Codex is installed and signed in, it is already chosen in the
+  **Agents** panel: type and send. EAK asks once before it adds its tools to that agent. OpenCode, Gemini CLI
+  and Kimi Code open in a terminal. Any MCP client can use `eak-mcp`.
 - **A model provider.** Add an API key in **Model settings** (it stays in the operating system's
   credential store), or use a local model through Ollama or LM Studio.
 - **You decide.** In Propose mode an agent works on a copy and its changes wait for your review. In
@@ -141,7 +142,7 @@ crates: [docs/DEVELOPER_OVERVIEW.md](docs/DEVELOPER_OVERVIEW.md#repository-map).
 
 ## Development
 
-Work on a branch and open a pull request. Builds and tests run on GitHub Actions, and 39 scenarios drive
+Work on a branch and open a pull request. Builds and tests run on GitHub Actions, and 40 scenarios drive
 the app in a real window there ([docs/qa/UI_EVIDENCE.md](docs/qa/UI_EVIDENCE.md)).
 Rules: [AGENTS.md](AGENTS.md). Setup: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 Direction: [ROADMAP.md](ROADMAP.md). Changes: [CHANGELOG.md](CHANGELOG.md).

@@ -1,5 +1,5 @@
 // Phase 1 A5: the context properties inspector, per mode (jsdom).
-//  * document: sheet size and title block (not available yet), the board and stack-up;
+//  * document: sheet size and title block, the board and stack-up;
 //  * selection: per object kind, common fields for several, each edit ONE engine command (a
 //    Batch for several objects, so one revision and one undo step);
 //  * tool options: the active tool's option schema moves out of the editor's strip into the
@@ -13,6 +13,7 @@ import { SchematicView, TOOLS as SCH_TOOLS } from "./SchematicView";
 import { pressTool } from "./shell.test-data";
 import { Inspector } from "./shell/Inspector";
 import { NO_SELECTION, documentModel, resetInspectorStore, selectionModel, type PropField } from "./shell/inspectorModel";
+import { STANDARD_FORMAT } from "./shell/sheetProperties";
 import { DocIdContext } from "./shell/viewState";
 import type { Command, LibraryEntry, Snapshot } from "./types";
 
@@ -63,18 +64,19 @@ const mode = () => inspector().getAttribute("data-mode");
 const tool = (name: string) => pressTool(screen.queryByRole("region", { name: "PCB view" }) ? PCB_TOOLS : SCH_TOOLS, name);
 
 describe("document mode", () => {
-  it("schematic: sheet size; title block and sheet-size editing are not available yet", () => {
+  it("schematic: sheet size and the title block's fields, edited in Sheet properties", () => {
+    const snap = fixture();
+    snap.project.schematic.sheets.sht_1.format = STANDARD_FORMAT;
+    expect(field(documentModel(snap, false, "sht_1").fields, "title-block").value).toBe("Title · Sheet · Sheet no. · Sheets · Revision");
     const m = documentModel(fixture(), false, "sht_1");
     expect(m.title).toBe("Sheet Sheet 1");
     expect(field(m.fields, "size").value).toBe("297 × 210 mm");
-    expect(field(m.fields, "title-block").unavailable).toMatch(/^Not available yet/);
+    expect(field(m.fields, "title-block").value).toMatch(/Sheet properties/);
     render(<Both />);
     expect(mode()).toBe("document");
     expect(within(inspector()).getByText("297 × 210 mm")).toBeTruthy();
-    // an unavailable field is text with its reason, never a control
     const tb = inspector().querySelector('[data-field="title-block"]')!;
     expect(tb.querySelector("input, select, button")).toBeNull();
-    expect(tb.textContent).toMatch(/Not available yet/);
   });
 
   it("PCB: stack-up summary, and the copper-layer count is one SetLayerCount", () => {

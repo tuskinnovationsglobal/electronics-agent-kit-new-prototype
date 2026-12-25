@@ -206,6 +206,9 @@ pub struct DrawingFormat {
     pub title_block: Vec<TitleBlockField>,
 }
 
+/// Width and height of a new sheet: A4, landscape.
+pub const A4_LANDSCAPE: (Nm, Nm) = (297_000_000, 210_000_000);
+
 /// Most reference-zone columns or rows a border may have.
 pub const MAX_ZONES: u8 = 26;
 
@@ -402,6 +405,24 @@ pub struct SymbolInstance {
     /// Omitted from the file when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_visibility: BTreeMap<SymbolField, bool>,
+    /// Fields a person moved off their automatic place (ADR-0084). Omitted from the file when
+    /// empty; a field without an entry is placed clear of the symbol's own pins and wires.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_placement: BTreeMap<SymbolField, FieldPlacement>,
+}
+
+/// Where a moved symbol field sits (ADR-0084): the middle of its baseline relative to the symbol
+/// origin, in sheet axes. The offset turns and mirrors with the symbol; the text does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldPlacement {
+    pub offset: Point,
+    /// `R0` reads left to right, `R90` bottom to top. Omitted from the file when `R0`.
+    #[serde(default, skip_serializing_if = "is_upright")]
+    pub rotation: Rotation,
+}
+
+fn is_upright(r: &Rotation) -> bool {
+    *r == Rotation::R0
 }
 
 /// A text field a placed symbol can show next to its body.
@@ -501,6 +522,37 @@ pub enum PowerStyle {
     Chassis,
 }
 
+/// Direction a net label's name grows in, away from its connection point (ADR-0084). `Up` and
+/// `Down` turn the text a quarter turn, so it reads bottom to top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelOrientation {
+    Right,
+    Left,
+    Up,
+    Down,
+}
+
+impl LabelOrientation {
+    /// The orientation nearest to a direction (Y up); `None` for the zero vector.
+    pub fn towards(d: Point) -> Option<LabelOrientation> {
+        if d == Point::default() {
+            return None;
+        }
+        Some(if d.x.abs() >= d.y.abs() {
+            if d.x > 0 {
+                LabelOrientation::Right
+            } else {
+                LabelOrientation::Left
+            }
+        } else if d.y > 0 {
+            LabelOrientation::Up
+        } else {
+            LabelOrientation::Down
+        })
+    }
+}
+
 /// A net label, which is also the net port of schema v3 (scope and power style; ADR-0040).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetLabel {
@@ -516,6 +568,10 @@ pub struct NetLabel {
     /// Drawing style of a power port; `None` lets the renderer choose. Omitted when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_style: Option<PowerStyle>,
+    /// Direction the name of a net label grows in (ADR-0084); `None` lets the renderer choose.
+    /// Omitted when unset. A power port is drawn by its glyph and ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<LabelOrientation>,
 }
 
 /// Net ports are net labels: one collection names nets (ADR-0040).
@@ -1670,9 +1726,9 @@ impl Project {
             Sheet {
                 id: sheet_id,
                 name: "Sheet 1".into(),
-                width: 297_000_000,
-                height: 210_000_000,
-                format: None,
+                width: A4_LANDSCAPE.0,
+                height: A4_LANDSCAPE.1,
+                format: Some(DrawingFormat::standard()),
                 order: 0,
             },
         );
@@ -2058,6 +2114,7 @@ mod schematic_v3_tests {
             rotation: Rotation::R0,
             mirror: false,
             field_visibility: BTreeMap::new(),
+            field_placement: Default::default(),
         };
         assert!(s.field_visible(SymbolField::Refdes) && s.field_visible(SymbolField::Value));
         assert!(!s.field_visible(SymbolField::Mpn));
@@ -2074,6 +2131,30 @@ mod schematic_v3_tests {
             serde_json::json!({"value": false, "mpn": true})
         );
         assert_eq!(serde_json::from_value::<SymbolInstance>(v).unwrap(), s);
+    }
+
+    /// ADR-0084: both new fields are absent from a file that does not use them, so older files load
+    /// unchanged and a project without them keeps its exact on-disk form.
+    #[test]
+    fn label_orientation_and_field_placement_are_optional_in_the_file() {
+        let text = r#"{"id":"l","sheet_id":"s","name":"SDA","position":{"x":0,"y":0}}"#;
+        let mut l: NetLabel = serde_json::from_str(text).unwrap();
+        assert_eq!(l.orientation, None);
+        let v = serde_json::to_value(&l).unwrap();
+        assert!(v.get("orientation").is_none());
+        l.orientation = LabelOrientation::towards(Point::mm(-2.54, 0.0));
+        let v = serde_json::to_value(&l).unwrap();
+        assert_eq!(v["orientation"], "left");
+        assert_eq!(serde_json::from_value::<NetLabel>(v).unwrap(), l);
+        assert_eq!(LabelOrientation::towards(Point::default()), None);
+
+        let place = FieldPlacement {
+            offset: Point::new(1, 2),
+            rotation: Rotation::R0,
+        };
+        let v = serde_json::to_value(place).unwrap();
+        assert_eq!(v, serde_json::json!({"offset": {"x": 1, "y": 2}}));
+        assert_eq!(serde_json::from_value::<FieldPlacement>(v).unwrap(), place);
     }
 
     #[test]

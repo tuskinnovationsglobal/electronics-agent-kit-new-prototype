@@ -470,6 +470,7 @@ mod tests {
                     rotation: Rotation::R0,
                     mirror: false,
                     field_visibility: Default::default(),
+                    field_placement: Default::default(),
                 },
             );
         }

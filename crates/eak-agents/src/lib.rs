@@ -18,6 +18,7 @@
 //! the harness and `Engine::execute`.
 
 pub mod adapters;
+pub mod chat;
 pub mod playbook;
 pub mod probe;
 pub mod sessions;
@@ -77,26 +78,6 @@ pub struct RuntimeCapabilities {
     pub can_discover_model: bool,
     pub can_access_mcp: bool,
     pub permissions: String,
-}
-
-impl RuntimeCapabilities {
-    pub fn native_provider(authenticated: bool, has_model: bool, mode: &str) -> Self {
-        let ready = authenticated && has_model;
-        Self {
-            kind: RuntimeKind::NativeProvider,
-            installed: true,
-            authenticated: Some(authenticated),
-            can_launch: ready,
-            can_send_message: ready,
-            can_stream: ready,
-            can_stop: true,
-            can_interrupt: true,
-            can_resume: true,
-            can_discover_model: authenticated,
-            can_access_mcp: false,
-            permissions: mode.to_string(),
-        }
-    }
 }
 
 /// One row of Settings › AI tools.
@@ -228,6 +209,20 @@ pub trait AgentTool: Send + Sync {
     fn progress_parser(&self) -> Option<Parser> {
         None
     }
+
+    /// Arguments (after the binary) of one chat turn whose message is read from stdin; `None`
+    /// for a tool whose streaming mode EAK has not verified ([`chat`]).
+    fn chat_args(&self, _options: &chat::ChatOptions) -> Option<Vec<String>> {
+        None
+    }
+    /// Parser for one line of a chat turn. `Some` = this tool can be a chat backend.
+    fn chat_parser(&self) -> Option<chat::ChatParser> {
+        None
+    }
+    /// Model names the tool documents as accepted by its model option (it has no listing).
+    fn chat_models(&self) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 fn unsupported_connect() -> String {
@@ -304,6 +299,10 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
     st.available = st.signed_in != Some(false);
     st.capabilities.authenticated = st.signed_in;
     st.capabilities.can_launch = st.available;
+    // Only a verified streaming mode of a tool that says it is signed in counts as a chat backend.
+    let can_chat = tool.chat_parser().is_some() && st.signed_in == Some(true);
+    st.capabilities.can_send_message = can_chat;
+    st.capabilities.can_resume = can_chat;
     match project {
         Some(p) => {
             let r = tool.registration(&bin, p);
@@ -326,6 +325,22 @@ pub fn find_tool<'a>(
         .find(|t| t.id() == id)
         .map(|t| t.as_ref())
         .ok_or_else(|| format!("no AI tool named {id}"))
+}
+
+/// The environment the harness reads in every session EAK starts.
+pub(crate) fn session_env(
+    tool: &dyn AgentTool,
+    project: &Path,
+    task_id: &str,
+) -> Vec<(String, String)> {
+    vec![
+        ("EAK_PROJECT_DIR".into(), project.display().to_string()),
+        ("EAK_AGENT_NAME".into(), tool.agent_name().into()),
+        ("EAK_AGENT_TOOL".into(), tool.agent_name().into()),
+        ("EAK_TASK_ID".into(), task_id.into()),
+        // Sessions started from EAK propose design changes for a person to apply (ADR-0051).
+        (APPLY_MODE_ENV.into(), "propose".into()),
+    ]
 }
 
 /// The plan for a session of `tool` in `project`, with the environment the harness reads.
@@ -354,14 +369,7 @@ pub fn launch_plan(
     let mut argv = vec![bin.display().to_string()];
     argv.extend(tool.session_args());
     argv.extend(tool.launch_args(surface, prompt)?);
-    let mut env: Vec<(String, String)> = vec![
-        ("EAK_PROJECT_DIR".into(), project.display().to_string()),
-        ("EAK_AGENT_NAME".into(), tool.agent_name().into()),
-        ("EAK_AGENT_TOOL".into(), tool.agent_name().into()),
-        ("EAK_TASK_ID".into(), task_id.into()),
-        // Sessions started from EAK propose design changes for a person to apply (ADR-0051).
-        (APPLY_MODE_ENV.into(), "propose".into()),
-    ];
+    let mut env = session_env(tool, project, task_id);
     // A terminal tab exports its own `EAK_SESSION_ID` (the terminal session id `eak-term` uses);
     // a headless session has none, so its task id is its session id.
     if surface == Surface::Headless {

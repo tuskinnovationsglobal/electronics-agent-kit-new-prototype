@@ -26,10 +26,12 @@ fn place(x: f64) -> C {
     C::PlaceSymbol {
         sheet_id: None,
         component_id: "R_0603".into(),
-        position: Point::mm(x, -50.0),
+        position: Point::mm(x, 50.0),
         rotation: Rotation::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     }
 }
 

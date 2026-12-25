@@ -65,6 +65,8 @@ fn run_fuzz_seed(seed: u64, steps: usize) {
                         rotation: rot,
                         refdes: None,
                         value: Some("10k".into()),
+                        mirror: false,
+                        no_connects: vec![],
                     },
                     approval: None,
                 })

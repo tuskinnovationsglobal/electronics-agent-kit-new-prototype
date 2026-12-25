@@ -7,9 +7,16 @@
 //!   `claude mcp remove <name> -s local`; local scope is keyed to the folder the command runs in
 //!   and kept in the user's Claude config, so nothing is written into the project folder;
 //! - `claude --append-system-prompt <prompt>` adds to the default system prompt, in both surfaces;
-//! - headless: `claude -p <prompt> --output-format stream-json --verbose`, one JSON event per line.
+//! - headless: `claude -p <prompt> --output-format stream-json --verbose`, one JSON event per line;
+//! - chat (ADR-0075, `claude --help` of 2.1.358 and code.claude.com/docs/en/headless): `claude -p`
+//!   with the message on stdin, `--include-partial-messages` for text as it is written,
+//!   `--resume <session id>` for the next turn, `--tools` and `--permission-mode dontAsk` to keep
+//!   the shell and file writes off. The init event lists the MCP servers and their status.
 
 use super::{check_prompt, line_value};
+use crate::chat::{
+    content_text, preview, tool_name, ChatEvent, ChatOptions, ChatParser, ToolsState,
+};
 use crate::playbook::BRIEF;
 use crate::probe::{self, Output, CHANGE_TIMEOUT, PROBE_TIMEOUT};
 use crate::{
@@ -149,6 +156,138 @@ impl AgentTool for Claude {
 
     fn progress_parser(&self) -> Option<Parser> {
         Some(parse_stream_json)
+    }
+
+    /// Built-in tools are limited to reading files, so the shell and file writes are off; EAK's
+    /// tools are allowed; anything else that would ask for permission is refused (`dontAsk`),
+    /// because nobody can answer a question in this mode.
+    fn chat_args(&self, o: &ChatOptions) -> Option<Vec<String>> {
+        let allowed = format!("mcp__{MCP_SERVER_NAME}");
+        let mut a = vec![
+            "--print",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--tools",
+            "Read,Glob,Grep,ToolSearch",
+            "--allowedTools",
+            &allowed,
+            "--permission-mode",
+            "dontAsk",
+            "--append-system-prompt",
+            BRIEF,
+        ];
+        if o.partial {
+            a.push("--include-partial-messages");
+        }
+        if let Some(m) = o.model {
+            a.extend(["--model", m]);
+        }
+        if let Some(r) = o.resume {
+            a.extend(["--resume", r]);
+        }
+        Some(a.into_iter().map(String::from).collect())
+    }
+    fn chat_parser(&self) -> Option<ChatParser> {
+        Some(parse_chat)
+    }
+    fn chat_models(&self) -> &'static [&'static str] {
+        &["fable", "opus", "sonnet", "haiku"]
+    }
+}
+
+/// One line of `claude -p --output-format stream-json --verbose --include-partial-messages`.
+pub fn parse_chat(line: &str) -> Vec<ChatEvent> {
+    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+        return vec![];
+    };
+    // A sub-agent's own messages belong to the tool call that started it.
+    if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+        return vec![];
+    }
+    let s = |p: &str| v.pointer(p).and_then(Value::as_str);
+    let blocks = || {
+        v.pointer("/message/content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    match s("/type") {
+        Some("system") if s("/subtype") == Some("init") => {
+            let mut out = Vec::new();
+            if let Some(id) = s("/session_id") {
+                out.push(ChatEvent::Session { id: id.into() });
+            }
+            out.push(ChatEvent::Tools(eak_server(&v)));
+            out
+        }
+        Some("stream_event") => {
+            let text = |p: &str| s(p).unwrap_or_default().to_string();
+            match s("/event/delta/type") {
+                Some("text_delta") => vec![ChatEvent::TextDelta(text("/event/delta/text"))],
+                Some("thinking_delta") => {
+                    vec![ChatEvent::ThinkingDelta(text("/event/delta/thinking"))]
+                }
+                _ => vec![],
+            }
+        }
+        Some("assistant") => blocks()
+            .iter()
+            .filter_map(|b| {
+                let f = |k: &str| b.get(k).and_then(Value::as_str);
+                match f("type")? {
+                    "text" => Some(ChatEvent::Text(f("text")?.into())),
+                    "tool_use" => Some(ChatEvent::ToolStarted {
+                        id: f("id")?.into(),
+                        name: tool_name(f("name")?),
+                        input: preview(b.get("input")),
+                    }),
+                    _ => None,
+                }
+            })
+            .collect(),
+        Some("user") => blocks()
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .filter_map(|b| {
+                Some(ChatEvent::ToolFinished {
+                    id: b.get("tool_use_id")?.as_str()?.into(),
+                    is_error: b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                    summary: content_text(b.get("content")),
+                })
+            })
+            .collect(),
+        Some("result") => {
+            let failed = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let subtype = s("/subtype").unwrap_or("");
+            let text = s("/result")
+                .or_else(|| s("/errors/0"))
+                .unwrap_or(subtype)
+                .to_string();
+            vec![ChatEvent::Finished {
+                ok: !failed && subtype == "success",
+                text,
+            }]
+        }
+        _ => vec![],
+    }
+}
+
+/// EAK's entry in the `mcp_servers` list of the init event.
+fn eak_server(init: &Value) -> ToolsState {
+    let status = init
+        .get("mcp_servers")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .find(|s| s.get("name").and_then(Value::as_str) == Some(MCP_SERVER_NAME))
+        })
+        .map(|s| s.get("status").and_then(Value::as_str).unwrap_or("unknown"));
+    match status {
+        Some("connected") => ToolsState::Connected,
+        Some("pending") => ToolsState::Pending,
+        Some(other) => ToolsState::Missing(format!("its connection is \"{other}\"")),
+        None => ToolsState::Missing("they are not registered for this folder".into()),
     }
 }
 
@@ -372,5 +511,101 @@ mod tests {
         assert!(Claude
             .launch_args(Surface::Terminal, Some("--dangerous"))
             .is_err());
+    }
+
+    #[test]
+    fn chat_turns_keep_the_shell_off_and_resume_by_id() {
+        let first = Claude.chat_args(&ChatOptions::default()).unwrap();
+        let has = |a: &[String], k: &str, v: &str| a.windows(2).any(|w| w[0] == k && w[1] == v);
+        assert!(has(&first, "--tools", "Read,Glob,Grep,ToolSearch"));
+        assert!(has(&first, "--append-system-prompt", BRIEF));
+        assert!(has(&first, "--allowedTools", "mcp__eak"));
+        assert!(has(&first, "--permission-mode", "dontAsk"));
+        assert!(!first.iter().any(|a| a == "--resume" || a == "--model"));
+        let next = Claude
+            .chat_args(&ChatOptions {
+                model: Some("opus"),
+                resume: Some("s-1"),
+                partial: true,
+            })
+            .unwrap();
+        assert!(has(&next, "--model", "opus") && has(&next, "--resume", "s-1"));
+        assert!(next.iter().any(|a| a == "--include-partial-messages"));
+    }
+
+    #[test]
+    fn the_init_event_must_list_eak_as_connected() {
+        let init = |servers: &str| {
+            parse_chat(&format!(
+                r#"{{"type":"system","subtype":"init","session_id":"s-1","mcp_servers":{servers}}}"#
+            ))
+        };
+        assert_eq!(
+            init(r#"[{"name":"eak","status":"connected"}]"#),
+            vec![
+                ChatEvent::Session { id: "s-1".into() },
+                ChatEvent::Tools(ToolsState::Connected)
+            ]
+        );
+        assert!(matches!(
+            &init(r#"[{"name":"eak","status":"failed"}]"#)[1],
+            ChatEvent::Tools(ToolsState::Missing(_))
+        ));
+        assert!(matches!(
+            &init(r#"[{"name":"other","status":"connected"}]"#)[1],
+            ChatEvent::Tools(ToolsState::Missing(_))
+        ));
+        assert_eq!(
+            init(r#"[{"name":"eak","status":"pending"}]"#)[1],
+            ChatEvent::Tools(ToolsState::Pending)
+        );
+    }
+
+    #[test]
+    fn chat_lines_become_text_tools_and_a_result() {
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#
+            ),
+            vec![ChatEvent::TextDelta("Hi".into())]
+        );
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"},{"type":"tool_use","id":"t1","name":"mcp__eak__run_erc","input":{"a":1}}]}}"#
+            ),
+            vec![
+                ChatEvent::Text("Hi".into()),
+                ChatEvent::ToolStarted {
+                    id: "t1".into(),
+                    name: "run_erc".into(),
+                    input: r#"{"a":1}"#.into()
+                }
+            ]
+        );
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"no sheet"}]}]}}"#
+            ),
+            vec![ChatEvent::ToolFinished {
+                id: "t1".into(),
+                is_error: true,
+                summary: "no sheet".into()
+            }]
+        );
+        // A sub-agent's text is not the reply.
+        assert!(parse_chat(
+            r#"{"type":"assistant","parent_tool_use_id":"t1","message":{"content":[{"type":"text","text":"x"}]}}"#
+        )
+        .is_empty());
+        assert_eq!(
+            parse_chat(
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}"#
+            ),
+            vec![ChatEvent::Finished {
+                ok: false,
+                text: "Not logged in".into()
+            }]
+        );
+        assert!(parse_chat("not json").is_empty());
     }
 }

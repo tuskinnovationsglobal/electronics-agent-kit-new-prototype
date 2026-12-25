@@ -18,8 +18,8 @@ export const DOC_CONTEXTS: readonly DocContext[] = ["home", "schematic", "pcb", 
 export const MENU_ORDER = ["File", "Edit", "View", "Place", "Route", "Design", "Simulation", "Manufacturing", "Project", "Tools", "Settings", "Help"] as const;
 export type MenuName = (typeof MENU_ORDER)[number];
 
-/** What a right-click on the canvas hit (slice B3): a schematic object kind, or the empty sheet. */
-export type CanvasTarget = "symbol" | "wire" | "label" | "sheet";
+/** What a right-click on the canvas hit (slice B3): a schematic object kind ("drawn" = a bus or drawing), or the empty sheet. */
+export type CanvasTarget = "symbol" | "wire" | "label" | "drawn" | "sheet";
 
 /** Toolbar split-button families. */
 export type SplitId = "sch-marks" | "sch-labels" | "sch-power" | "pcb-regions" | "pcb-checks";

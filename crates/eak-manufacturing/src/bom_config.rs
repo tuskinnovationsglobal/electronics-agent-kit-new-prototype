@@ -462,6 +462,9 @@ pub(crate) mod tests {
     /// R10, R2 (10k), R1 (1k) and C1 on the first sheet, no PCB.
     pub(crate) fn project() -> Project {
         let mut p = Project::new("BOM config");
+        for s in p.schematic.sheets.values_mut() {
+            s.format = None;
+        }
         let sheet = p.first_sheet_id().cloned().unwrap_or_default();
         for (i, (refdes, comp, value)) in [
             ("R10", "R_0603", "10k"),
@@ -485,6 +488,7 @@ pub(crate) mod tests {
                     rotation: Rotation::R0,
                     mirror: false,
                     field_visibility: Default::default(),
+                    field_placement: Default::default(),
                 },
             );
         }

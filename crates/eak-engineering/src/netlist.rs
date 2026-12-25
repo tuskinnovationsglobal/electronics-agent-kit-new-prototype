@@ -400,6 +400,7 @@ mod tests {
                 kind: LabelKind::Net,
                 scope,
                 power_style: None,
+                orientation: None,
             },
         );
     }
@@ -418,6 +419,7 @@ mod tests {
             rotation: Rotation::R0,
             mirror: false,
             field_visibility: Default::default(),
+            field_placement: Default::default(),
         };
         let at = p.pin_position(&s, "1").unwrap();
         p.schematic.symbols.insert(s.id.clone(), s);
@@ -605,6 +607,7 @@ mod tests {
                 kind: LabelKind::Net,
                 scope: NetScope::Local,
                 power_style: None,
+                orientation: None,
             },
         );
         p.schematic.labels.insert(
@@ -617,6 +620,7 @@ mod tests {
                 kind: LabelKind::Power,
                 scope: NetScope::Global,
                 power_style: None,
+                orientation: None,
             },
         );
         let nl = build(&p);
