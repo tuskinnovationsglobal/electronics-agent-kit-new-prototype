@@ -23,6 +23,9 @@ const BAN_NM: f64 = 700_000.0;
 /// A core shorter than this share of the pair is no coupled pair.
 const LEAST_COUPLED: f64 = 0.4;
 const WINDOW_NM: Nm = 8_000_000;
+/// Members may differ in length by this plus a tenth of the shorter one: more than that is a
+/// detour of one escape that no serpentine makes up for.
+const UNEVEN_NM: f64 = 5_000_000.0;
 /// An id no net has: the core keeps its distance from the pair's own pads as well.
 const NOBODY: u16 = CLOSED - 1;
 
@@ -270,7 +273,8 @@ impl Coupler<'_> {
         pts: &[Point],
         scratch: &mut Scratch,
     ) -> Result<Pair, Snag> {
-        let o = (self.rule.gap + self.rule.width) as f64 / 2.0;
+        // A little more than the gap: the offset points are rounded to whole nanometres.
+        let o = (self.rule.gap + self.rule.width) as f64 / 2.0 + 1.5;
         let slot = self.world.slots.iter().position(|&s| s == l).unwrap_or(0);
         let edges = both_sides(pts, o).or_else(|| both_sides(&self.pull(slot, pts), o));
         let Some([left, right]) = edges else {
@@ -384,7 +388,23 @@ impl Coupler<'_> {
             }
             others.push(pl.clone());
         }
+        let mut other = pair[1].segs.iter();
+        if !other.all(|&(l, a, b)| self.apart(0, &pair[..1], l, &[a, b])) {
+            let why = "PAIR_GAP: the members come closer than the pair gap".to_string();
+            return Err((None, (PairFail::NoEscape, why)));
+        }
         let length = |pl: &Placed| pl.segs.iter().map(|s| s.1.dist(s.2)).sum::<f64>();
+        let (long, short) = (
+            length(&pair[0]).max(length(&pair[1])),
+            length(&pair[0]).min(length(&pair[1])),
+        );
+        if long - short > UNEVEN_NM + short * 0.1 {
+            let why = format!(
+                "UNEVEN: one member would be {:.1} mm longer than the other",
+                (long - short) / 1e6
+            );
+            return Err((None, (PairFail::NoEscape, why)));
+        }
         let share = (length(&core[0]) + length(&core[1])) / (length(&pair[0]) + length(&pair[1]));
         if share < LEAST_COUPLED {
             let why = format!(
@@ -394,6 +414,22 @@ impl Coupler<'_> {
             return Err((None, (PairFail::NoCorridor, why)));
         }
         Ok((pair, share))
+    }
+
+    /// Whether a track of a pair member along `pts` on plane `l` keeps the pair gap from the
+    /// tracks of member `m` in `now`.
+    fn apart(&self, m: usize, now: &[Placed], l: usize, pts: &[Point]) -> bool {
+        let bar = |a: Point, b: Point| Shape {
+            core: Core::Segment(a, b),
+            radius: self.rule.width as f64 / 2.0,
+        };
+        let theirs = now.iter().filter(|p| p.net == self.members[m].net);
+        let mut theirs = theirs.flat_map(|p| &p.segs).filter(|s| s.0 == l);
+        theirs.all(|s| {
+            let near = bar(s.1, s.2);
+            let mut own = pts.windows(2);
+            own.all(|w| distance(&bar(w[0], w[1]), &near) >= self.rule.gap as f64 - 1.0)
+        })
     }
 
     /// Copper of member `m`.
@@ -465,12 +501,18 @@ impl Coupler<'_> {
                 shape: it.shape.clone(),
                 pad: true,
             };
-            ports.push(ports_of(
+            let mut found = ports_of(
                 (self.env, &fixed, w),
                 (slot, &piece),
                 (q.id, q.net, width),
                 &track[slot],
-            ));
+            );
+            found.retain(|port| {
+                let mut way = port.stub.clone();
+                way.push(w.field.center(port.state as usize % w.n));
+                self.apart(1 - m, now, plane, &way)
+            });
+            ports.push(found);
         }
         // The core's end is off the grid: open points just outside it, each with a clear stub.
         let slot = w.slots.iter().position(|&s| s == l)?;
@@ -490,6 +532,7 @@ impl Coupler<'_> {
         tails.retain(|t| {
             let g = w.field.center(t.state as usize % w.n);
             clear(self.env, &fixed, l, (tip, g), width, q.net)
+                && self.apart(1 - m, now, l, &[tip, g])
         });
         ports.push(tails);
         let refs = |set: &[Vec<Port>], first: usize| -> Vec<PortRef> {
