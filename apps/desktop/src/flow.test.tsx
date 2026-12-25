@@ -1,4 +1,4 @@
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, shellCmd, showDoc } from "./shell.test-data";
 // End-to-end flow through the real UI against a small stateful fake backend:
 // new project -> schematic -> Update PCB from schematic -> PCB -> ERC/DRC -> export dialog ->
 // save / close / reopen. One test per step; each asserts the typed backend call it makes.
@@ -200,8 +200,8 @@ async function createFromHome(name = "Flow") {
   await screen.findByRole("img", { name: "Schematic canvas" });
 }
 async function placeResistor() {
-  // Phase 1 A3: the library is a tab of the bottom panel.
-  fireEvent.click(screen.getByRole("tab", { name: "Library" }));
+  // The library is a tab of the bottom panel, opened from the View menu or the rail.
+  pickMenu("View", /Show library/);
   fireEvent.click(await screen.findByText("Resistor 0603"));
   fireEvent.click(await screen.findByRole("button", { name: "Place on schematic" }));
   const svg = screen.getByRole("img", { name: "Schematic canvas" });
@@ -209,12 +209,11 @@ async function placeResistor() {
   fireEvent.pointerUp(svg, { clientX: 500, clientY: 500, button: 0 });
   await waitFor(() => expect(executed()).toContain("PlaceSymbol"));
 }
-const activity = () => within(screen.getByRole("navigation", { name: "Activity bar" }));
 
 describe("end-to-end flow", () => {
   it("1. new project dialog opens the new project and lands in its schematic tab", async () => {
     await createFromHome("First");
-    fireEvent.click(toolbar().getByRole("button", { name: "New project" }));
+    pickMenu("File", /^New project/);
     const dlg = await screen.findByRole("dialog", { name: "New project" });
     // F6 (audit §2): the backend keeps the other open projects open, so the hint must not say
     // the current one is closed.
@@ -226,7 +225,7 @@ describe("end-to-end flow", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull());
     expect(ran("create_project").at(-1)!.args).toEqual({ path: "/p/second.eak", name: "Second" });
     await screen.findByRole("img", { name: "Schematic canvas" });
-    expect(toolbar().getByText("Second")).toBeTruthy();
+    expect(menubar().getByText("Second")).toBeTruthy();
   });
 
   it("2. a part is placed in the schematic through a typed command", async () => {
@@ -355,12 +354,13 @@ describe("end-to-end flow", () => {
     expect(Object.keys(proj!.project.pcb.footprints)).toHaveLength(0);
   });
 
-  it("4. ERC and DRC run from the toolbar and show in the Findings tab", async () => {
+  it("4. ERC and DRC run from the toolbar and show in Check reports", async () => {
     await createFromHome();
+    pickMenu("View", /Show check reports/);
     fireEvent.click(toolbar().getByRole("button", { name: "Run ERC" }));
     await waitFor(() => expect(ran("run_check")).toHaveLength(1));
     expect(toolbar().queryByRole("button", { name: "Run DRC" })).toBeNull(); // DRC belongs to the PCB view
-    fireEvent.click(activity().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await waitFor(() => expect((toolbar().getByRole("button", { name: "Run DRC" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toolbar().getByRole("button", { name: "Run DRC" }));
     await waitFor(() => expect(ran("run_check").map((c) => c.args.check)).toEqual(["erc", "drc"]));
@@ -370,7 +370,7 @@ describe("end-to-end flow", () => {
 
   it("5a. the export dialog refuses to run until the board has an outline, and says so", async () => {
     await createFromHome();
-    fireEvent.click(activity().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     fireEvent.click(toolbar().getByRole("button", { name: "Export manufacturing files" }));
     const dlg = await screen.findByRole("dialog", { name: "Export manufacturing files" });
     expect(within(dlg).getByRole("alert").textContent).toContain("no outline");
@@ -383,7 +383,7 @@ describe("end-to-end flow", () => {
     render(<App />);
     fireEvent.click((await screen.findAllByText("Outlined"))[0]);
     await screen.findByRole("img", { name: "Schematic canvas" });
-    fireEvent.click(activity().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     fireEvent.click(toolbar().getByRole("button", { name: "Export manufacturing files" }));
     const dlg = await screen.findByRole("dialog", { name: "Export manufacturing files" });
     fireEvent.click(within(dlg).getByRole("button", { name: "Export" }));
@@ -436,7 +436,7 @@ describe("end-to-end flow", () => {
   it("7. a failed replace that drops the old project returns to Project Home, not a stale workspace", async () => {
     await createFromHome("Doomed");
     failOpen = true;
-    fireEvent.click(toolbar().getByRole("button", { name: "Open project" }));
+    pickMenu("File", /^Open project/);
     const dlg = await screen.findByRole("dialog", { name: "Open project" });
     fireEvent.change(within(dlg).getByLabelText(/Project folder/), { target: { value: "/p/locked.eak" } });
     fireEvent.click(within(dlg).getByRole("button", { name: "Open" }));

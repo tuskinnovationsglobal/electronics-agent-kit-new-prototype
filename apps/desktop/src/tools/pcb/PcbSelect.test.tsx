@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
 import { GridControls } from "../../grid";
-import { PcbView, pcbBounds } from "../../PcbView";
+import { PcbView, pcbBounds, TOOLS } from "../../PcbView";
+import { pressTool } from "../../shell.test-data";
 import type { Command, Snapshot } from "../../types";
 import { fit, type ViewBox } from "../../viewport";
 import { alignCommands, distributeCommands, lockCommands, marquee, moveCommands, pick, rectOf } from "./selection";
@@ -88,7 +89,7 @@ describe("PCB footprints move independently", () => {
 
   it("Move tool: dragging a footprint moves only it", () => {
     const { court } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pressTool(TOOLS, "Move");
     dragOn(court("fp_d1"), [20, 10], [20, 13]);
     expect(moves().map((c) => c.type === "MoveFootprint" && c.footprint_id)).toEqual(["fp_d1"]);
   });
@@ -141,12 +142,10 @@ describe("PCB footprints move independently", () => {
     ]);
   });
 
-  it("draws a grid, rulers and the cursor coordinates; spacing feeds the snap", () => {
+  it("draws a grid and rulers; spacing feeds the snap", () => {
     const { container, svg, court } = setup();
     expect(container.querySelector("g.grid-pcb")).toBeTruthy();
     expect(container.querySelector("g.rulers")).toBeTruthy();
-    fireEvent.pointerMove(svg, client(12.5, 7.25));
-    expect(screen.getByLabelText("Cursor position").textContent).toMatch(/X 12\.5\d* +Y 7\.2\d* mm/);
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "1" } });
     dragOn(court("fp_r1"), [10, 10], [11.4, 10]);
     expect(sent).toEqual([{ type: "MoveFootprint", footprint_id: "fp_r1", position: pt(11, 10), rotation: null, side: null }]);
@@ -159,8 +158,6 @@ describe("PCB footprints move independently", () => {
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "mil" } });
     expect((screen.getByLabelText("Grid spacing") as HTMLSelectElement).value).toBe("1.27");
-    fireEvent.pointerMove(svg, client(12.7, 7.62));
-    expect(screen.getByLabelText("Cursor position").textContent).toMatch(/X 500\.0 +Y 300\.0 mil/);
     dragOn(court("fp_r1"), [10, 10], [11.4, 10]);
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "0.254" } });
     dragOn(court("fp_r1"), [10, 10], [11.4, 10]);
@@ -204,13 +201,13 @@ describe("PCB editor correctness (E2)", () => {
     render(<PcbView snapshot={snap} selected="sym_d1" onSelect={() => {}} edit={edit()} />);
     expect(screen.getByRole("group", { name: "Footprint selection" })).toBeTruthy();
     for (const t of ["Route", "Via", "Zone"]) {
-      fireEvent.click(screen.getByRole("button", { name: t }));
+      pressTool(TOOLS, t);
       fireEvent.keyDown(window, { key: "r" });
       fireEvent.keyDown(window, { key: "f" });
       expect(screen.queryByRole("group", { name: "Footprint selection" })).toBeNull();
     }
     expect(sent).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pressTool(TOOLS, "Move");
     fireEvent.keyDown(window, { key: "r" });
     expect(sent).toEqual([{ type: "MoveFootprint", footprint_id: "fp_d1", position: pt(20, 10), rotation: "R90", side: null }]);
   });
@@ -221,7 +218,7 @@ describe("PCB editor correctness (E2)", () => {
       const snap = fixture();
       vb = fit(pcbBounds(snap));
       const r = render(<PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit()} />);
-      fireEvent.click(screen.getByRole("button", { name: "Board outline" }));
+      pressTool(TOOLS, "Board outline");
       const h = r.container.querySelector('[data-outline-vertex="2"]')!;
       fireEvent.pointerDown(h, { ...client(30, 20), button: 0, buttons: 1 });
       fireEvent.pointerMove(h, { ...client(33, 23), buttons: 1 });

@@ -9,7 +9,7 @@ import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
 import { TOOLS as PCB_TOOLS } from "./PcbView";
 import { TOOLS as SCH_TOOLS } from "./SchematicView";
-import { shellCmd } from "./shell.test-data";
+import { shellCmd, showDoc } from "./shell.test-data";
 import { fixture } from "./fixture.test-data";
 import { MenuBar } from "./shell/MenuBar";
 import { SyncReportDialog } from "./shell/SyncReportDialog";
@@ -91,7 +91,7 @@ const markers = () => tabs().queryAllByRole("img", { name: /^not confirmed/ });
 describe("Saved badge and document marker (F5, A-SAVE)", () => {
   it("say Writing while a command is in flight, only on the document that issued it, then Saved", async () => {
     await open();
-    expect(badge().textContent).toBe("Saved · r7");
+    expect(badge().textContent).toBe("Saved");
     expect(markers()).toHaveLength(0);
     menu("Design", "Annotate schematic");
     await waitFor(() => expect(badge().getAttribute("data-state")).toBe("busy"));
@@ -101,7 +101,8 @@ describe("Saved badge and document marker (F5, A-SAVE)", () => {
     expect(within(tabs().getByRole("tab", { name: /Sheet 1/ })).getByRole("img", { name: /is running/ })).toBeTruthy();
     expect(within(tabs().getByRole("tab", { name: /^PCB/ })).queryByRole("img")).toBeNull();
     await act(async () => pending!(resp()));
-    await waitFor(() => expect(badge().textContent).toBe("Saved · r8"));
+    await waitFor(() => expect(badge().textContent).toBe("Saved"));
+    expect(screen.getByText("revision 8")).toBeTruthy();
     expect(markers()).toHaveLength(0);
   });
 
@@ -143,7 +144,7 @@ describe("Help and About", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
     // in the PCB editor the list follows the PCB's own tools
-    fireEvent.click(screen.getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await screen.findByRole("img", { name: "PCB canvas" });
     menu("Help", "Keyboard shortcuts");
     const pcb = within(screen.getByRole("list", { name: "Editor shortcuts" }));
@@ -167,10 +168,10 @@ describe("navigation and state display", () => {
     const side = () => screen.getByRole("complementary", { hidden: true, name: "Side panel" });
     menu("View", "Show Domain");
     await waitFor(() => expect(side().getAttribute("aria-hidden")).toBe("false"));
-    expect(side().querySelector(".panel-head .title")!.textContent).toBe("Domain");
+    expect(side().getAttribute("data-view")).toBe("domain");
     menu("View", /Show Domain/);
     expect(side().getAttribute("aria-hidden")).toBe("false");
-    expect(side().querySelector(".panel-head .title")!.textContent).toBe("Domain");
+    expect(side().getAttribute("data-view")).toBe("domain");
   });
 
   it("quick open > a sheet opens that sheet, not the first schematic", async () => {
@@ -187,15 +188,17 @@ describe("navigation and state display", () => {
     await open();
     const status = () => screen.getByRole("status").textContent ?? "";
     expect(status()).not.toContain("Layer");
-    fireEvent.click(screen.getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     await screen.findByRole("img", { name: "PCB canvas" });
     await waitFor(() => expect(status()).toContain("Layer Top"));
   });
 
-  it("the activity bar does not advertise Mod+B for views it cannot open", async () => {
+  it("the side panel's header picks another view", async () => {
     await open();
-    const ab = within(screen.getByRole("navigation", { name: "Activity bar" }));
-    for (const name of ["Design manager", "Domain", "Manufacturing", "Overview"]) expect(ab.getByRole("button", { name }).getAttribute("title")).not.toMatch(/\+B\)/);
+    const pick = screen.getByRole("combobox", { name: "Side panel view" }) as HTMLSelectElement;
+    expect(pick.value).toBe("design");
+    fireEvent.change(pick, { target: { value: "requirements" } });
+    await waitFor(() => expect(screen.getByRole("complementary", { name: "Side panel" }).getAttribute("data-view")).toBe("requirements"));
   });
 });
 

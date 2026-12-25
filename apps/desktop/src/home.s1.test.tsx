@@ -1,4 +1,4 @@
-// Project Home (slice S1) against a mocked Tauri IPC: the first-run tour (skip, replay from Help
+// Project Home (slice S1) against a mocked Tauri IPC: the introduction tour (only from Help,
 // on Home and in the workspace), the Continue card's facts and Needs attention jumps, the brief
 // created from the prompt box without AI, and the sample board. Every start is checked by the
 // IPC command and arguments it sends.
@@ -12,8 +12,7 @@ import { App } from "./App";
 import { domainReport } from "./domain.test-data";
 import { ercResult, fixture } from "./fixture.test-data";
 import type { HomeFacts } from "./home/homeFacts";
-import { TOUR_KEY } from "./shell/onboarding/tourState";
-import { shellCmd } from "./shell.test-data";
+import { pickMenu, shellCmd } from "./shell.test-data";
 
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
@@ -87,7 +86,7 @@ afterEach(() => {
 });
 
 const ran = (cmd: string) => calls.filter((c) => c.cmd === cmd);
-const tour = () => screen.queryByRole("region", { name: "First-run tour" });
+const tour = () => screen.queryByRole("region", { name: "Tour" });
 // The Continue card once the recent list has loaded (before that it is the empty card, replaced).
 const continueCard = async () =>
   within(
@@ -98,49 +97,40 @@ const continueCard = async () =>
     }),
   );
 
-describe("first-run tour", () => {
-  it("shows on first launch, steps, can be skipped, and is replayed from Home's Help menu", async () => {
-    render(<App />);
-    const t = await screen.findByRole("region", { name: "First-run tour" });
-    expect(within(t).getByText("Step 1 of 4")).toBeTruthy();
-    fireEvent.click(within(t).getByRole("button", { name: "Next" }));
-    expect(within(t).getByText("Step 2 of 4")).toBeTruthy();
-    fireEvent.click(within(t).getByRole("button", { name: "Back" }));
-    expect(within(t).getByText("Step 1 of 4")).toBeTruthy();
-    fireEvent.click(within(t).getByRole("button", { name: "Skip tour" }));
-    expect(tour()).toBeNull();
-    expect(localStorage.getItem(TOUR_KEY)).toBe("skipped");
-
-    fireEvent.click(screen.getByRole("button", { name: "Help" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Replay first-run tour" }));
-    const again = await screen.findByRole("region", { name: "First-run tour" });
-    for (let i = 0; i < 3; i++) fireEvent.click(within(again).getByRole("button", { name: "Next" }));
-    expect(within(again).getByText("Step 4 of 4")).toBeTruthy();
-    fireEvent.click(within(again).getByRole("button", { name: "Done" }));
-    expect(tour()).toBeNull();
-    expect(localStorage.getItem(TOUR_KEY)).toBe("done");
-  });
-
-  it("stays closed once finished, and Help in the workspace replays it as a corner panel", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
+describe("introduction tour", () => {
+  it("does not show by itself; Home's Help menu starts it, it steps, and closes", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Recent projects" });
     expect(tour()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Take the tour" }));
+    const t = within(await screen.findByRole("region", { name: "Tour" }));
+    expect(t.getByText("Step 1 of 4")).toBeTruthy();
+    fireEvent.click(t.getByRole("button", { name: "Next" }));
+    expect(t.getByText("Step 2 of 4")).toBeTruthy();
+    fireEvent.click(t.getByRole("button", { name: "Back" }));
+    expect(t.getByText("Step 1 of 4")).toBeTruthy();
+    for (let i = 0; i < 3; i++) fireEvent.click(t.getByRole("button", { name: "Next" }));
+    expect(t.getByText("Step 4 of 4")).toBeTruthy();
+    fireEvent.click(t.getByRole("button", { name: "Done" }));
+    expect(tour()).toBeNull();
+  });
+
+  it("Help in the workspace shows it as a corner panel", async () => {
+    render(<App />);
     fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
     await screen.findAllByRole("img", { name: "Schematic canvas" });
-    const bar = within(screen.getByRole("navigation", { name: "Application menu" }));
-    fireEvent.click(bar.getByRole("button", { name: "Help" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Replay first-run tour" }));
-    const t = await screen.findByRole("region", { name: "First-run tour" });
+    expect(tour()).toBeNull();
+    pickMenu("Help", "Take the tour");
+    const t = await screen.findByRole("region", { name: "Tour" });
     expect(t.className).toContain("floating");
-    fireEvent.click(within(t).getByRole("button", { name: "Skip tour" }));
+    fireEvent.click(within(t).getByRole("button", { name: "Close tour" }));
     expect(tour()).toBeNull();
   });
 });
 
 describe("Continue and Needs attention", () => {
   it("shows facts read from the folder and opens the project where an item points", async () => {
-    localStorage.setItem(TOUR_KEY, "done");
     render(<App />);
     const card = await continueCard();
     await card.findByText("1 of 6 release gates pass · Draft · current reports: ERC");

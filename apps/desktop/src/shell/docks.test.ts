@@ -72,7 +72,7 @@ describe("right dock tabs", () => {
   it("Layers exists only in the PCB; Filter is disabled with its reason; a stored tab that does not apply falls back", () => {
     expect(rightTabs(false).map((t) => t.id)).toEqual(["properties", "filter"]);
     expect(rightTabs(true).map((t) => t.id)).toEqual(["properties", "filter", "layers"]);
-    expect(rightTabs(true).find((t) => t.id === "filter")!.disabled).toMatch(/B3/);
+    expect(rightTabs(true).find((t) => t.id === "filter")!.disabled).toMatch(/^Not available yet/);
     expect(shownRightTab("layers", false)).toBe("properties");
     expect(shownRightTab("filter", true)).toBe("properties");
     expect(shownRightTab("layers", true)).toBe("layers");

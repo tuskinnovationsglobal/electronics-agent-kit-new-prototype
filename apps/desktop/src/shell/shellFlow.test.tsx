@@ -1,5 +1,5 @@
 // IDE shell against a mocked Tauri IPC: one editor at a time, no assistant, registered workspaces
-// (navigation rail + "+", kept mounted), the file explorer, and the multi-project tab strip.
+// (navigation rail, kept mounted), the file explorer, and the multi-project tab strip.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useEffect } from "react";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
 import { App } from "../App";
 import { fixture } from "../fixture.test-data";
+import { pickMenu, showDoc } from "../shell.test-data";
 import { remapFileDocs } from "./documents";
 import { registerWorkspace, type WorkspaceContext } from "./registry";
 
@@ -63,10 +64,9 @@ describe("workspace separation", () => {
     await open();
     expect(slot("Schematic canvas").className).not.toContain("off");
     expect(slot("PCB canvas").className).toContain("off");
-    fireEvent.click(bar().getByRole("button", { name: "PCB" }));
+    showDoc("PCB");
     expect(slot("PCB canvas").className).not.toContain("off");
     expect(slot("Schematic canvas").className).toContain("off");
-    expect(bar().getByRole("button", { name: "PCB" }).getAttribute("aria-pressed")).toBe("true");
   });
   it("Ctrl+1 / Ctrl+2 switch editors and split view is opt-in", async () => {
     await open();
@@ -83,12 +83,11 @@ describe("workspace separation", () => {
     expect(screen.queryByRole("complementary", { name: /assistant/i })).toBeNull();
     expect(screen.queryByText(/Ask AI/)).toBeNull();
     expect(bar().queryByRole("button", { name: /3D|Terminal/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "New Terminal space" })).toBeNull();
   });
 });
 
 describe("registered workspaces", () => {
-  it("an app workspace gets a rail button and the + action; switching keeps both mounted and gates EDA keys", async () => {
+  it("an app workspace gets a rail button and the new-space key; switching keeps both mounted and gates EDA keys", async () => {
     let mounts = 0;
     let created = 0;
     const Body = ({ cwd }: { cwd: string | null }) => {
@@ -97,10 +96,10 @@ describe("registered workspaces", () => {
       }, []);
       return <div>terminal body {cwd}</div>;
     };
-    const off = registerWorkspace({ id: "terminal", label: "Terminal Workspace", newLabel: "New terminal space", onNew: () => (created += 1), render: (c) => <Body cwd={c.projectDir} /> });
+    const off = registerWorkspace({ id: "terminal", label: "Terminal Workspace", onNew: () => (created += 1), render: (c) => <Body cwd={c.projectDir} /> });
     try {
       await open();
-      fireEvent.click(screen.getByRole("button", { name: "New terminal space" }));
+      fireEvent.keyDown(window, { key: "T", ctrlKey: true, shiftKey: true });
       expect(created).toBe(1);
       await screen.findByText(/terminal body/);
       // The shell draws the rail beside the terminal; its Terminal entry is the current area.
@@ -108,8 +107,8 @@ describe("registered workspaces", () => {
       // EDA is hidden, not unmounted, and its global shortcuts do nothing while the terminal is shown
       expect(screen.getByRole("img", { name: "Schematic canvas", hidden: true }).closest(".ws-host")!.hasAttribute("hidden")).toBe(true);
       fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-      expect(screen.getByRole("region", { name: "Bottom panel", hidden: true })).toBeTruthy();
-      fireEvent.click(bar().getByRole("button", { name: "Schematic" }));
+      expect(screen.queryByRole("region", { name: "Bottom panel", hidden: true })).toBeNull();
+      fireEvent.click(bar().getByRole("button", { name: "Project" }));
       expect(screen.getByRole("img", { name: "Schematic canvas" }).closest(".ws-host")!.hasAttribute("hidden")).toBe(false);
       fireEvent.click(bar().getByRole("button", { name: "Terminal Workspace" }));
       expect(mounts).toBe(1); // never remounted
@@ -134,7 +133,7 @@ describe("registered workspaces", () => {
     });
     try {
       await open();
-      fireEvent.click(bar().getByRole("button", { name: "3D" }));
+      pickMenu("View", /^Go to 3D/);
       await screen.findByText("board viewer");
       const tabs = within(screen.getByRole("tablist", { name: "Documents" }));
       expect(tabs.getByRole("tab", { name: "3D" }).getAttribute("aria-selected")).toBe("true");
@@ -152,7 +151,7 @@ describe("registered workspaces", () => {
       expect(typeof ctx.select).toBe("function");
       expect(typeof ctx.probeTo).toBe("function");
       expect(typeof ctx.execute).toBe("function");
-      fireEvent.click(bar().getByRole("button", { name: "Schematic" }));
+      showDoc("Sheet 1");
       await waitFor(() => expect(slot("Schematic canvas").classList.contains("off")).toBe(false));
       expect(tabs.getByRole("tab", { name: "3D" }).getAttribute("aria-selected")).toBe("false");
       // closing the tab unmounts the view (its GL context is released)
@@ -167,8 +166,8 @@ describe("registered workspaces", () => {
 describe("explorer", () => {
   it("lists real files with git status, expands folders, opens a file in a viewer tab", async () => {
     await open();
-    // Phase 1 A3: the editors open the design manager in the left dock; Explorer is one click away.
-    fireEvent.click(bar().getByRole("button", { name: "Explorer" }));
+    // The editors open the design manager in the left dock; the Explorer is another of its views.
+    pickMenu("View", /^Show Explorer/);
     const tree = await screen.findByRole("tree", { name: "Project files" });
     await within(tree).findByText("notes.md");
     expect(within(tree).getByText("U")).toBeTruthy(); // untracked
@@ -183,8 +182,8 @@ describe("explorer", () => {
   });
   it("engine-owned files are view-only: rename and delete are disabled", async () => {
     await open();
-    // Phase 1 A3: the editors open the design manager in the left dock; Explorer is one click away.
-    fireEvent.click(bar().getByRole("button", { name: "Explorer" }));
+    // The editors open the design manager in the left dock; the Explorer is another of its views.
+    pickMenu("View", /^Show Explorer/);
     const tree = await screen.findByRole("tree", { name: "Project files" });
     fireEvent.click(await within(tree).findByText("project.eak.json", undefined, { timeout: 4000 }).catch(() => within(tree).findByText("project.eak.json")));
     expect((exp().getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
@@ -192,8 +191,8 @@ describe("explorer", () => {
   });
   it("creating a file validates the name, then calls the sandboxed IPC with the project id", async () => {
     await open();
-    // Phase 1 A3: the editors open the design manager in the left dock; Explorer is one click away.
-    fireEvent.click(bar().getByRole("button", { name: "Explorer" }));
+    // The editors open the design manager in the left dock; the Explorer is another of its views.
+    pickMenu("View", /^Show Explorer/);
     await screen.findByRole("tree", { name: "Project files" });
     fireEvent.click(exp().getByRole("button", { name: "New file" }));
     const box = screen.getByRole("textbox", { name: "Name" });
@@ -207,8 +206,8 @@ describe("explorer", () => {
   });
   it("deleting asks first and does nothing when declined", async () => {
     await open();
-    // Phase 1 A3: the editors open the design manager in the left dock; Explorer is one click away.
-    fireEvent.click(bar().getByRole("button", { name: "Explorer" }));
+    // The editors open the design manager in the left dock; the Explorer is another of its views.
+    pickMenu("View", /^Show Explorer/);
     const tree = await screen.findByRole("tree", { name: "Project files" });
     fireEvent.click(await within(tree).findByText("notes.md"));
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -244,74 +243,82 @@ describe("document state helpers", () => {
   });
 });
 
-// v2 shell (product vision §1): the top bar shows the wordmark alone with the full name, and the
-// rail's areas run the existing views, docks and dialogs.
-describe("v2 shell chrome", () => {
-  it("top bar: the EAK wordmark alone, Electronics Agent Kit, then the project", async () => {
+// The navigation rail: the same five places in the workspace, on Home and beside Agents.
+describe("navigation rail", () => {
+  const names = () => bar().getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+  const pressed = (name: string) => bar().getByRole("button", { name }).getAttribute("aria-pressed");
+
+  it("shows only the places, and one row names the project and its revision", async () => {
     await open();
-    const top = document.querySelector("header.topbar")!;
-    expect(top.querySelector(".brand")!.textContent).toBe("EAK");
-    expect(top.querySelector(".brand-name")!.textContent).toBe("Electronics Agent Kit");
-    expect(top.querySelector(".home-mark, img, svg")).toBeNull();
-    expect(top.querySelector(".appbar-project")!.textContent).toBe("Fixture board");
+    expect(names()).toEqual(["Project", "Library", "Agents", "Settings"]); // Terminal is not registered in vitest
+    expect(screen.getAllByText("revision 7")).toHaveLength(1);
+    expect(document.querySelector(".tb-title strong")!.textContent).toBe("Fixture board");
   });
 
-  it("rail lists the areas in the vision's order, then the project panels", async () => {
+  it("Project shows and hides the left dock", async () => {
     await open();
-    const areas = within(bar().getByRole("group", { name: "Areas" }));
-    expect(areas.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Home", "Schematic", "PCB", "Library", "Agents", "Checks", "Manufacturing", "Files"]);
-    const panels = within(bar().getByRole("group", { name: "Project panels" }));
-    expect(panels.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Explorer", "Overview", "Requirements", "Design manager", "Domain", "Assets"]);
-    expect(bar().getByRole("button", { name: "Schematic" }).getAttribute("aria-pressed")).toBe("true");
+    const side = () => screen.getByRole("complementary", { name: "Side panel", hidden: true });
+    expect(pressed("Project")).toBe("true");
+    fireEvent.click(bar().getByRole("button", { name: "Project" }));
+    expect(side().getAttribute("aria-hidden")).toBe("true");
+    expect(pressed("Project")).toBe("false");
+    fireEvent.click(bar().getByRole("button", { name: "Project" }));
+    expect(side().getAttribute("aria-hidden")).toBe("false");
   });
 
-  it("Library and Checks show the bottom dock's Library and Findings tabs and toggle it", async () => {
+  it("Library opens the library in the bottom dock and hides it again", async () => {
     await open();
-    const dock = () => within(screen.getByRole("region", { name: "Bottom panel" }));
     fireEvent.click(bar().getByRole("button", { name: "Library" }));
-    expect(dock().getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
-    expect(bar().getByRole("button", { name: "Library" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(bar().getByRole("button", { name: "Checks" }));
-    expect(dock().getByRole("tab", { name: "Findings" }).getAttribute("aria-selected")).toBe("true");
-    expect(bar().getByRole("button", { name: "Library" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(bar().getByRole("button", { name: "Checks" }));
+    const dock = within(screen.getByRole("region", { name: "Bottom panel" }));
+    expect(dock.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Find Results", "Library"]);
+    expect(dock.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+    expect(pressed("Library")).toBe("true");
+    fireEvent.click(bar().getByRole("button", { name: "Library" }));
     expect(screen.queryByRole("region", { name: "Bottom panel" })).toBeNull();
-    expect(bar().getByRole("button", { name: "Checks" }).getAttribute("aria-pressed")).toBe("false");
+    expect(pressed("Library")).toBe("false");
   });
 
-  it("Manufacturing opens its side view; Agents opens the Agents workspace, with Model settings one click away", async () => {
+  it("the views that left the rail are in the View menu", async () => {
     await open();
-    fireEvent.click(bar().getByRole("button", { name: "Manufacturing" }));
+    pickMenu("View", /^Show Manufacturing/);
     await screen.findByRole("region", { name: "Manufacturing prep" });
-    expect(bar().getByRole("button", { name: "Manufacturing" }).getAttribute("aria-pressed")).toBe("true");
+    for (const name of ["Overview", "Requirements", "Domain", "Assets"]) {
+      pickMenu("View", new RegExp(`^Show ${name}`));
+      await waitFor(() => expect((screen.getByRole("combobox", { name: "Side panel view" }) as HTMLSelectElement).selectedOptions[0].text).toBe(name));
+    }
+  });
+
+  it("Agents opens the Agents workspace, with Model settings one click away; Project returns to the editors", async () => {
+    await open();
     fireEvent.click(bar().getByRole("button", { name: "Agents" }));
     const ws = await screen.findByRole("region", { name: "Agents workspace" });
     expect(ws.closest(".ws-host")!.hasAttribute("hidden")).toBe(false);
     expect(screen.queryByRole("dialog", { name: "Model settings" })).toBeNull();
-    expect(bar().getByRole("button", { name: "Agents" }).getAttribute("aria-pressed")).toBe("true");
+    expect(pressed("Agents")).toBe("true");
     fireEvent.click(within(ws).getByRole("button", { name: "Model settings" }));
-    await screen.findByRole("dialog", { name: "Model settings" });
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Model settings" })).getByRole("button", { name: "Close" }));
+    fireEvent.click(bar().getByRole("button", { name: "Project" }));
+    expect(screen.getByRole("img", { name: "Schematic canvas" }).closest(".ws-host")!.hasAttribute("hidden")).toBe(false);
   });
 
-  it("Home shows Project Home beside the shell's rail; an EDA area there returns to the workspace", async () => {
+  it("File > Project Home shows Home beside the rail; Project returns to the open project", async () => {
     await open();
-    fireEvent.click(bar().getByRole("button", { name: "Home" }));
+    pickMenu("File", "Project Home");
     await screen.findByRole("heading", { name: "Recent projects" });
     expect(screen.getByRole("img", { name: "Schematic canvas", hidden: true }).closest(".ws-host")!.hasAttribute("hidden")).toBe(true);
-    expect(bar().getByRole("button", { name: "Home" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(bar().getByRole("button", { name: "PCB" }));
-    await waitFor(() => expect(slot("PCB canvas").className).not.toContain("off"));
-    expect(screen.getByRole("img", { name: "PCB canvas" }).closest(".ws-host")!.hasAttribute("hidden")).toBe(false);
-    expect(bar().getByRole("button", { name: "PCB" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(bar().getByRole("button", { name: "Project" }));
+    expect(screen.getByRole("img", { name: "Schematic canvas" }).closest(".ws-host")!.hasAttribute("hidden")).toBe(false);
   });
 
-  it("with no project open, the rail's EDA areas are disabled and say why", async () => {
+  it("with no project open, Library is disabled and says why; the other places work", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Recent projects" });
-    const pcb = bar().getByRole("button", { name: "PCB" }) as HTMLButtonElement;
-    expect(pcb.disabled).toBe(true);
-    expect(pcb.title).toContain("Open or create a project first");
-    expect((bar().getByRole("button", { name: "Agents" }) as HTMLButtonElement).disabled).toBe(false);
-    expect(bar().getByRole("button", { name: "Home" }).getAttribute("aria-pressed")).toBe("true");
+    expect(names()).toEqual(["Project", "Library", "Agents", "Settings"]);
+    const library = bar().getByRole("button", { name: "Library" }) as HTMLButtonElement;
+    expect(library.disabled).toBe(true);
+    expect(library.title).toContain("Open or create a project first");
+    expect(pressed("Project")).toBe("true");
+    fireEvent.click(bar().getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeTruthy();
   });
 });

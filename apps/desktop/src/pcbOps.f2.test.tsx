@@ -11,7 +11,8 @@ import { workspaceActions, type ActionDeps } from "./actions/sets";
 import type { EditCtx } from "./EditContext";
 import { fixture } from "./fixture.test-data";
 import { GRID_KINDS } from "./grid";
-import { PcbView } from "./PcbView";
+import { PcbView, TOOLS } from "./PcbView";
+import { pressTool } from "./shell.test-data";
 import { SIDE_VIEWS } from "./shell/ActivityBar";
 import { NO_SELECTION, editorContext, resetInspectorStore, selectionModel, type PropField } from "./shell/inspectorModel";
 import { DocIdContext } from "./shell/viewState";
@@ -75,7 +76,7 @@ function actions(deleteSel: () => void) {
     dialog: fn(), save: fn(), undo: fn(), redo: fn(), close: fn(), openRecent: fn(), execute: fn(), check: fn(), syncPcb: fn(),
     refillZones: fn(), rotateSel: fn(), deleteSel, tool: fn(), zoomBy: fn(), fit: fn(), select: fn(), toggleSplit: fn(),
     showSide: fn(), toggleSide: fn(), toggleBottom: fn(), toggleRight: fn(), showBottom: fn(), showRight: fn(), onTheme: fn(), resetLayout: fn(), onSettings: fn(), preferences: fn(),
-    palette: fn(), quickOpen: fn(), help: fn(), about: fn(), sideView: "project", notify: fn(), open: fn(), closeAll: fn(), showWorkspace: fn(), switchTo: fn(), placePart: fn(),
+    palette: fn(), quickOpen: fn(), help: fn(), about: fn(), home: fn(), sideView: "project", notify: fn(), open: fn(), closeAll: fn(), showWorkspace: fn(), switchTo: fn(), placePart: fn(),
     grid: { kind: "pcb", cfg: GRID_KINDS.pcb.defaults, set: fn() },
     toolbarLabels: false,
     toggleToolbarLabels: fn(),
@@ -205,7 +206,7 @@ describe("F2: vias and zones in Select and the inspector (M2)", () => {
 describe("F2 (S15): the Via tool has no dead Layer field", () => {
   it("shows Net, From, To and Kind, and no Layer select", () => {
     render(<Pcb />);
-    fireEvent.click(screen.getByRole("button", { name: "Via" }));
+    pressTool(TOOLS, "Via");
     expect(editorContext(DOC)!.options.map((o) => o.name)).toEqual(["Net", "Via from", "Via to", "Via kind"]);
   });
 });
