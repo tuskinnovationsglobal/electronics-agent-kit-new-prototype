@@ -2,6 +2,7 @@
 //! and read-only tools (inspection, reports, calculators).
 
 pub mod commands;
+mod parts;
 pub mod readonly;
 pub mod schema;
 

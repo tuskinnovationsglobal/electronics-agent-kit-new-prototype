@@ -1,13 +1,16 @@
 //! Part stress (ERC-022..024): each part's ratings against the conditions the declared net
 //! voltages and currents put on it, with the derating facts of `eak_engineering::rating`.
 //! A part without the rating, or a pin net without the declared value, leaves the rule UNKNOWN
-//! naming it; nothing is assumed. ERC-011 (capacitor voltage) gets the same fail-closed states.
+//! naming it; nothing is assumed (a reference net is 0 V by definition). ERC-011 (capacitor
+//! voltage) gets the same fail-closed states.
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
-use eak_core::{ComponentDef, Project, SymbolInstance};
+use eak_core::{ComponentDef, PinType, Project, SymbolInstance};
 use eak_engineering::calc::parse_value;
 use eak_engineering::netlist::Netlist;
+use eak_engineering::power::{is_reference_net, net_voltage};
 use eak_engineering::rating::{derating, CURRENT_RATINGS, POWER_RATINGS, VOLTAGE_RATINGS};
+use eak_engineering::rating::{RECOMMENDED_SUPPLY_RATINGS, SUPPLY_VOLTAGE_RATINGS};
 use eak_engineering::rating::{THETA_JA_RATINGS, TJ_MAX_RATINGS};
 use eak_engineering::verify::{self, part_rating, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +24,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "ERC-022",
             "Part voltage rating",
-            "highest minus lowest declared voltage across the part's pin nets vs its lowest voltage rating: across two nets this is the voltage on the part: above the rating is an error, above the derated limit a warning; across more nets it is an upper bound, and exceeding it is UNKNOWN (capacitors: ERC-011)",
+            "highest minus lowest declared voltage across the part's pin nets vs its lowest voltage rating: across two nets this is the voltage on the part: above the rating is an error, above the derated limit a warning; across more nets it is an upper bound, and exceeding it is UNKNOWN (capacitors: ERC-011). A supply limit (supply_voltage_max) is compared without derating with the voltage between the part's supply and ground pins only, not with its signal pins; above a recommended operating maximum is a warning",
             src,
         ),
         rule(
@@ -66,6 +69,8 @@ fn lowest(def: &ComponentDef, names: &[&str], unit: &str) -> Result<Option<f64>,
 
 struct Stress {
     rule: &'static str,
+    /// Tells apart two findings of one rule on one part (finding id).
+    key: &'static str,
     quantity: &'static str,
     unit: &'static str,
     names: &'static [&'static str],
@@ -73,18 +78,29 @@ struct Stress {
 
 const VOLTAGE: Stress = Stress {
     rule: "ERC-022",
+    key: "",
     quantity: "voltage",
     unit: "V",
     names: VOLTAGE_RATINGS,
 };
+/// No derating fact exists for this quantity, so the limit is the rating itself.
+const SUPPLY: Stress = Stress {
+    rule: "ERC-022",
+    key: "supply",
+    quantity: "supply voltage",
+    unit: "V",
+    names: SUPPLY_VOLTAGE_RATINGS,
+};
 const CURRENT: Stress = Stress {
     rule: "ERC-023",
+    key: "",
     quantity: "current",
     unit: "A",
     names: CURRENT_RATINGS,
 };
 const POWER: Stress = Stress {
     rule: "ERC-024",
+    key: "",
     quantity: "power",
     unit: "W",
     names: POWER_RATINGS,
@@ -155,6 +171,7 @@ fn evaluate(
                     vec![s.id.clone()],
                     Some(s.position),
                 )
+                .key(k.key)
                 .measured(a, u)
                 .required(Bound::Max, limit, u)
                 .fix(format!(
@@ -168,13 +185,118 @@ fn evaluate(
     }
 }
 
+fn has(def: &ComponentDef, names: &[&str]) -> bool {
+    def.ratings.iter().any(|r| names.contains(&r.name.as_str()))
+}
+
+/// The voltage between a part's supply pins and its ground, and whether it is exact: with
+/// several supply rails the rating may cover only one of them, so the span is an upper bound.
+fn supply_span(
+    p: &Project,
+    nl: &Netlist,
+    s: &SymbolInstance,
+    def: &ComponentDef,
+    nc: &BTreeSet<(&str, &str)>,
+) -> (Result<f64, String>, bool) {
+    let mut nets = BTreeSet::new();
+    for pin in &def.symbol.pins {
+        if nc.contains(&(s.id.as_str(), pin.number.as_str())) {
+            continue;
+        }
+        if let Some(net) = nl.pin_net.get(&(s.id.clone(), pin.number.clone())) {
+            if pin.electrical_type == PinType::PowerIn || is_reference_net(net) {
+                nets.insert(net.as_str());
+            }
+        }
+    }
+    if nets.len() < 2 {
+        let why = "no connected supply and ground pin pair".to_string();
+        return (Err(why), false);
+    }
+    let (mut lo, mut hi, mut undeclared) = (f64::MAX, f64::MIN, vec![]);
+    for net in &nets {
+        match net_voltage(&p.constraints, net) {
+            Some(v) => (lo, hi) = (lo.min(v), hi.max(v)),
+            None => undeclared.push(*net),
+        }
+    }
+    let span = if undeclared.is_empty() {
+        Ok(hi - lo)
+    } else {
+        Err(format!("no declared voltage on {}", undeclared.join(", ")))
+    };
+    (span, nets.len() == 2)
+}
+
+/// ERC-022 for the supply of a part: the hard limit, then the recommended operating maximum.
+fn check_supply(
+    s: &SymbolInstance,
+    def: &ComponentDef,
+    span: Result<f64, String>,
+    exact: bool,
+    f: &mut Vec<Finding>,
+) -> Vec<String> {
+    let mut why = vec![];
+    if has(def, SUPPLY_VOLTAGE_RATINGS) {
+        why.extend(evaluate(s, def, &SUPPLY, span.clone(), exact, f));
+    }
+    let recommended = match lowest(def, RECOMMENDED_SUPPLY_RATINGS, "V") {
+        Ok(Some(r)) => r,
+        Ok(None) => return why,
+        Err(e) => {
+            why.push(format!("{}: BLOCKED: {e}", s.refdes));
+            return why;
+        }
+    };
+    let volts = match span {
+        Ok(v) => v,
+        // Already said for the hard limit.
+        Err(_) if !why.is_empty() => return why,
+        Err(e) => {
+            why.push(format!("{}: {e}", s.refdes));
+            return why;
+        }
+    };
+    let hard = lowest(def, SUPPLY_VOLTAGE_RATINGS, "V").ok().flatten();
+    if volts <= recommended || hard.is_some_and(|h| volts > h) {
+        return why;
+    }
+    if !exact {
+        why.push(format!(
+            "{}: the upper bound {volts:.3} V exceeds the recommended operating maximum {recommended} V; which rail it covers is not known",
+            s.refdes
+        ));
+        return why;
+    }
+    f.push(
+        finding(
+            "ERC-022",
+            Warning,
+            format!(
+                "{} is supplied with {volts:.3} V, above its recommended operating maximum {recommended} V",
+                s.refdes
+            ),
+            vec![s.id.clone()],
+            Some(s.position),
+        )
+        .key("supply-recommended")
+        .measured(volts, "V")
+        .required(Bound::Max, recommended, "V")
+        .fix(format!(
+            "Lower the supply of {} to {recommended} V or less, or choose a part specified for it.",
+            s.refdes
+        )),
+    );
+    why
+}
+
 /// Findings for ERC-022..024, and per rule (ERC-011 included) the reasons it is UNKNOWN.
 pub(crate) fn check(
     p: &Project,
     nl: &Netlist,
     f: &mut Vec<Finding>,
 ) -> Vec<(&'static str, String)> {
-    let volts = &p.constraints.net_voltages_v;
+    let volts = |net: &&str| net_voltage(&p.constraints, net);
     let amps = &p.constraints.net_currents_a;
     let mut unknown: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     // A pin marked no-connect is driven by nothing outside the part, so it stresses nothing.
@@ -204,9 +326,9 @@ pub(crate) fn check(
         let undeclared: Vec<&str> = nets
             .iter()
             .copied()
-            .filter(|n| !volts.contains_key(*n))
+            .filter(|n| volts(n).is_none())
             .collect();
-        let vs = nets.iter().filter_map(|n| volts.get(*n).copied());
+        let vs = nets.iter().filter_map(volts);
         let lo = vs.clone().fold(f64::MAX, f64::min);
         let hi = vs.fold(f64::MIN, f64::max);
         let across = if undeclared.is_empty() {
@@ -228,8 +350,16 @@ pub(crate) fn check(
             };
             why.push(("ERC-011", reason));
         } else {
-            let v = evaluate(s, def, &VOLTAGE, across.clone(), exact, f);
-            why.push(("ERC-022", v));
+            let supply = has(def, SUPPLY_VOLTAGE_RATINGS) || has(def, RECOMMENDED_SUPPLY_RATINGS);
+            if supply {
+                let (span, one_rail) = supply_span(p, nl, s, def, &nc);
+                let v = check_supply(s, def, span, one_rail, f);
+                why.extend(v.into_iter().map(|w| ("ERC-022", Some(w))));
+            }
+            if !supply || has(def, VOLTAGE_RATINGS) {
+                let v = evaluate(s, def, &VOLTAGE, across.clone(), exact, f);
+                why.push(("ERC-022", v));
+            }
         }
         let prefix: String = s
             .refdes

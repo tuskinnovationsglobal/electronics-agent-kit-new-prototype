@@ -420,7 +420,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         .collect();
     let no_voltage: Vec<&str> = pn
         .iter()
-        .filter(|n| !c.net_voltages_v.contains_key(*n))
+        .filter(|n| power::net_voltage(c, n).is_none())
         .map(String::as_str)
         .collect();
     if !no_current.is_empty() {
