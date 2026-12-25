@@ -63,7 +63,7 @@ function probes(): ActionDeps[] {
   });
   // The 3D document with a drawing viewer (C6): a measurement on screen and a part with a model.
   const fn = () => vi.fn();
-  const view3d = { projection: "perspective" as const, measuring: true, measured: true, labels: true, modelCount: 1, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleLabels: fn(), reloadModels: fn() };
+  const view3d = { projection: "perspective" as const, measuring: true, measured: true, components: true, bare: false, modelCount: 1, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleComponents: fn(), toggleBare: fn(), saveImage: fn(), flip: fn(), reloadModels: fn() };
   const in3d = deps({ selected: "sym_r1", selectedSymbol: snap.project.schematic.symbols.sym_r1, fpOfSelected: snap.project.pcb.footprints.fp_r1, view3d, probeTo: fn() });
   return [deps(), rich, deps({ busy: true }), deps({ grid: null }), in3d];
 }

@@ -5,7 +5,8 @@
 //     render method of the EasyEDA viewer's QA, re-implemented without dependencies);
 //   - `__qa.bench()`: the 2,000-footprint / 20,000-segment benchmark (pan and zoom frame rates);
 //   - `?view=pcb&board=…&renderer=canvas|svg`: the real PCB editor component on a reference board,
-//     for screenshots and real-input picking checks (`__qa.clientOf`, `__qa.selectionText`).
+//     for screenshots and real-input picking checks (`__qa.clientOf`, `__qa.selectionText`);
+//   - `?view=3d&mask=…&finish=…&fast=1&theme=light`: the real 3D view on a populated demo board.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../../design/tokens.css";
@@ -21,6 +22,7 @@ import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS } fr
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
+import { Board3dPage } from "./board3d";
 
 const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
@@ -324,6 +326,23 @@ function mountPcb(name: string, renderer: string) {
   );
 }
 
+// ---- 3D view (screenshots, picking and time to the first picture) ----
+let shown3d: Promise<number> | null = null;
+function mount3d(p: URLSearchParams) {
+  if (p.get("theme") === "light") document.documentElement.dataset.theme = "light";
+  const host = document.getElementById("root")!;
+  host.style.cssText = "width:1600px;height:1000px;display:grid";
+  const t0 = performance.now();
+  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} />);
+  shown3d = (async () => {
+    while (!document.querySelector('[data-geometry="engine"]')) await frame();
+    // Two frames on: the first one with the board has been drawn.
+    await frame();
+    await frame();
+    return performance.now() - t0;
+  })();
+}
+
 /** Client pixel of a board point (mm, Y up) on the PCB canvas, for real-input clicks. */
 function clientOf(x: number, y: number): [number, number] | null {
   const svg = document.querySelector("svg.canvas");
@@ -344,11 +363,13 @@ const qa = {
   diff,
   bench,
   clientOf,
+  shown3d: () => shown3d,
   sent: () => sent.map((c) => c.type),
   selectionText: () => document.querySelector('[aria-label="Footprint selection"]')?.textContent ?? null,
   renderer: () => (document.querySelector('canvas[data-renderer="canvas2d"]') ? "canvas" : document.querySelector("[data-footprint-id]") ? "svg" : "none"),
 };
 (window as unknown as { __qa: typeof qa }).__qa = qa;
+if (params.get("view") === "3d") mount3d(params);
 if (params.get("view") === "pcb") mountPcb(params.get("board") ?? "ref-four-layer", params.get("renderer") ?? "canvas");
 void frame()
   .then(frame)

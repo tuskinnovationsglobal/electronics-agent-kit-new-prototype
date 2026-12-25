@@ -380,7 +380,7 @@ export function boardActions(d: ActionDeps): Action[] {
 
 /**
  * The 3D document (slices C6, E6): camera presets, projection, zoom and reset, the measure tool,
- * placeholder labels, model reload and cross-probing into the editors. Every action drives the
+ * component and bare-board views, PNG export, model reload and cross-probing into the editors. Every action drives the
  * mounted viewer's published controls (`viewer3d/controls.ts`), the same functions as its toolbar.
  */
 export function view3dActions(d: ActionDeps): Action[] {
@@ -390,15 +390,18 @@ export function view3dActions(d: ActionDeps): Action[] {
     !v ? has() : !d.selectedSymbol ? "Select a part first (click it in the 3D view)" : kind === "pcb" && !d.fpOfSelected ? "The selected part has no PCB footprint (run Update PCB first)" : d.probeTo ? true : "Cross-probing is not available here";
   return [
     ...PRESETS.map<Action>((p, i) => ({ id: `v3d-${p.id}`, label: p.id === "iso" ? "Isometric view (fit)" : `${p.label} view`, title: p.title, docs: V3D, menu: "View", sep: i === 0, enabled: has, run: () => v?.preset(p.id) })),
+    { id: "v3d-flip", label: "Flip board", title: "Look at the other side of the board", docs: V3D, menu: "View", enabled: has, run: () => v?.flip() },
     { id: "v3d-reset", label: "Reset view", title: "Isometric, perspective and fit to the board; clears any measurement", docs: V3D, menu: "View", toolbar: "view", icon: "fit", enabled: has, run: () => v?.reset() },
     { id: "v3d-zout", label: "Zoom out", docs: V3D, menu: "View", toolbar: "view", icon: "zoom-out", enabled: has, run: () => v?.zoomBy(1.25) },
     { id: "v3d-zin", label: "Zoom in", docs: V3D, menu: "View", toolbar: "view", icon: "zoom-in", enabled: has, run: () => v?.zoomBy(1 / 1.25) },
     { id: "v3d-ortho", label: "Orthographic projection", title: "Switch between perspective and orthographic projection", docs: V3D, menu: "View", sep: true, checked: v?.projection === "orthographic", enabled: has, run: () => { if (v) v.setProjection(v.projection === "orthographic" ? "perspective" : "orthographic"); } },
-    { id: "v3d-labels", label: "Placeholder labels", title: "Label every part that is drawn without a loaded 3D model", docs: V3D, menu: "View", checked: v?.labels, enabled: has, run: () => v?.toggleLabels() },
+    { id: "v3d-parts", label: "Components", title: "Show or hide the component models", docs: V3D, menu: "View", checked: v?.components, enabled: has, run: () => v?.toggleComponents() },
+    { id: "v3d-bare", label: "Bare board", title: "Only laminate and copper: hides components, solder mask and silkscreen", docs: V3D, menu: "View", checked: v?.bare, enabled: has, run: () => v?.toggleBare() },
     { id: "v3d-probe-pcb", label: "Show selection in PCB", docs: V3D, menu: "View", sep: true, enabled: probe("pcb"), run: () => d.probeTo?.("pcb") },
     { id: "v3d-probe-sch", label: "Show selection in schematic", docs: V3D, menu: "View", enabled: probe("schematic"), run: () => d.probeTo?.("schematic") },
     { id: "v3d-measure", label: "Measure distance", title: "Click two points on the board or a part; the distance is shown in mm", docs: V3D, menu: "Tools", sep: true, toolbar: "edit", icon: "dimension", checked: v?.measuring, enabled: has, run: () => v?.toggleMeasure() },
     { id: "v3d-measure-clear", label: "Clear measurement", docs: V3D, menu: "Tools", enabled: () => (!v ? has() : v.measured ? true : "No measurement on screen"), run: () => v?.clearMeasure() },
+    { id: "v3d-image", label: "Save 3D image", title: "Save this view as a PNG in the project's renders folder", docs: V3D, menu: "Tools", enabled: has, run: () => v?.saveImage() },
     { id: "v3d-reload", label: "Reload 3D models", title: "Re-read every attached model file (after you replaced one on disk)", docs: V3D, menu: "Tools", enabled: () => (!v ? has() : v.modelCount > 0 ? true : "No part references a 3D model file"), run: () => v?.reloadModels() },
   ];
 }
