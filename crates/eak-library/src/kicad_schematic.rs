@@ -248,7 +248,7 @@ fn renumbers_pads(def: &ComponentDef) -> bool {
 }
 
 /// `a`-`b` cut at every point of `cuts` that lies on it. KiCad joins wires only where they end, so
-/// a junction in the middle of an unbroken wire connects nothing.
+/// a junction in the middle of an unbroken wire connects nothing. A label may sit anywhere on it.
 fn pieces(a: Point, b: Point, cuts: &[Point]) -> Vec<(Point, Point)> {
     let on_wire = |p: &Point| point_segment_distance(*p, a, b) <= ON_SEGMENT_TOL_NM;
     let mut stops: Vec<Point> = cuts.iter().copied().filter(on_wire).collect();
@@ -352,14 +352,8 @@ fn sheet_file(
     let wires = sch.wires.values().filter(|w| w.sheet_id == sheet);
     let lines: Vec<(Point, Point)> = wires.clone().map(|w| (w.a, w.b)).collect();
     let dots = junctions(&lines, &pins);
-    let mut cuts = dots.clone();
-    for l in sch.labels.values().filter(|l| l.sheet_id == sheet) {
-        if !labels.bus_ports.contains(&l.id) {
-            cuts.push(l.position);
-        }
-    }
     for w in wires {
-        for (i, (a, b)) in pieces(w.a, w.b, &cuts).into_iter().enumerate() {
+        for (i, (a, b)) in pieces(w.a, w.b, &dots).into_iter().enumerate() {
             let id = match i {
                 0 => uuid("wire", &w.id),
                 _ => uuid("wire", &format!("{} {i}", w.id)),
