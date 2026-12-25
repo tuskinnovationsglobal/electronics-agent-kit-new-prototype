@@ -30,21 +30,50 @@ describe("buildScene", () => {
     expect(sc.bodies[0]).toMatchObject({ refdes: "R1", height: 1 });
     expect(sc.bounds).toEqual([0, 0, 10, 5]);
   });
+  it("ADR-0086: gives every part its pads in the footprint's own frame, and mask openings from the board expansion", () => {
+    const s = snap();
+    const turned = snap();
+    turned.project.pcb.footprints.f1.rotation = "R90";
+    const at = (x: number, y: number) => ({ x: x * MM, y: y * MM });
+    // Pad 1 at local (-0.5, 0): a quarter turn counter-clockwise puts it at (0, -0.5) from the origin.
+    turned.geometry.footprints[0].pads[0] = { ...turned.geometry.footprints[0].pads[0], position: at(5, 1.5), size_x: 400_000, size_y: 600_000 };
+    expect(buildScene(s).parts[0].pkg.pads[0]).toMatchObject({ x: -0.5, y: 0, sx: 0.6, sy: 0.6, drill: null });
+    const p = buildScene(turned).parts[0].pkg.pads[0];
+    expect([p.x, p.y, p.sx, p.sy].map((v) => Number(v.toFixed(6)) + 0)).toEqual([-0.5, 0, 0.6, 0.4]);
+    // On the bottom side the engine mirrors x.
+    const under = snap();
+    under.geometry.footprints[0].side = "bottom";
+    under.geometry.footprints[0].pads[0].position = at(5.5, 2);
+    expect(buildScene(under).parts[0].pkg.pads[0].x).toBeCloseTo(-0.5, 6);
+    expect(buildScene(s).openings).toHaveLength(1);
+    expect(buildScene(s).openings[0]).toMatchObject({ side: "top", shape: "rect" });
+    expect(buildScene(s).openings[0].sx).toBeCloseTo(0.7, 6);
+  });
+  it("ADR-0086: reads round, slotted and unplated holes from the footprints", () => {
+    const s = snap();
+    const base = { ...s.geometry.footprints[0].pads[0], kind: "tht" as const, size_x: 1_600_000, size_y: 2_600_000, drill: 800_000 };
+    const P = (y: number) => ({ x: 4.5 * MM, y: y * MM });
+    s.geometry.footprints[0].pads = [base, { ...base, slot: [P(1.5), P(2.5)] }, { ...base, plated: false }, { ...base, size_x: 800_000 }];
+    const { holes } = buildScene(s);
+    expect(holes.map((h) => h.plated)).toEqual([true, true, false, false]);
+    expect(holes[0]).toEqual({ x: 4.5, y: 2, d: 0.8, plated: true, via: false });
+    expect(holes[1].slot?.map((v) => Number(v.toFixed(6)))).toEqual([0.8, 1.8]);
+  });
   it("lists a part without a body height instead of inventing one", () => {
     const sc = buildScene(snap({}, null));
     expect(sc.bodies).toHaveLength(0);
     expect(sc.missing).toEqual(["R1"]);
   });
-  it("reports every part with its model reference and a MISSING status when none loaded", () => {
+  it("reports every part with its model reference and a GENERATED status when none loaded", () => {
     const ref = { source: { kind: "file" as const, path: "/m/r.step" }, format: "step" as const, transform: { offset_mm: [0, 0, 0] as [number, number, number], rotation_deg: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number] }, licence: null, provenance: "p" };
     const s = snap();
     (s.project.library as Record<string, unknown>).c1 = { footprint: { body_height: 1_000_000 }, model3d: { kind: "box", color: "#000", external_ref: null, model_ref: ref } };
     const sc = buildScene(s);
     expect(sc.parts[0]).toMatchObject({ footprintId: "f1", componentId: "c1", rotationDeg: 0, model: ref });
-    expect(modelStatus(sc.parts[0].model, false)).toBe("MISSING");
+    expect(modelStatus(sc.parts[0].model, false)).toBe("GENERATED");
     expect(modelStatus(ref, true)).toBe("UNCLASSIFIED");
     expect(modelStatus({ ...ref, quality: "VENDOR_EXACT" }, true)).toBe("VENDOR_EXACT");
-    expect(modelStatus(null, true)).toBe("MISSING");
+    expect(modelStatus(null, true)).toBe("GENERATED");
   });
   it("E1: draws copper, fills, holes, silk, cut-outs and bodies from the engine board geometry of the same revision", () => {
     const s = snap();
@@ -69,6 +98,7 @@ describe("buildScene", () => {
       fill_views: [{ zone_id: "z1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 2, pitch: 100_000, rects: [[0, 0, 2 * MM, MM]] }],
       holes: [{ object_id: "v1", pad: "", label: "via v1", center: P(8, 3), drill: 300_000, net: "N" }],
       silk: { top: [{ a: P(1, 4), b: P(3, 4), width: 160_000 }], bottom: [] },
+      mask: { top: [{ core: { polygon: [P(3.95, 1.45), P(5.05, 1.45), P(5.05, 2.55), P(3.95, 2.55)] }, radius: 0 }], bottom: [{ core: { segment: [P(6, 2), P(6, 2)] }, radius: 450_000 }] },
       outline_mm: [],
       thickness_mm: 1,
       bodies: [{ footprint_id: "f1", symbol_id: "s1", refdes: "R1", side: "top", x: 5, y: 2, z: 0.5, sx: 1.7, sy: 0.85, sz: 1, kind: "box", color: "#000" }],
@@ -84,11 +114,13 @@ describe("buildScene", () => {
       { layer: "top", shape: "rect", x: 4.5, y: 2, sx: 1, sy: 1 },
       { layer: "bottom", shape: "circle", x: 6, y: 2, sx: 0.8, sy: 0.8 },
     ]);
+    expect(sc.openings.map((o) => [o.side, o.shape, Number(o.sx.toFixed(3))])).toEqual([["top", "rect", 1.1], ["bottom", "circle", 0.9]]);
+    expect(sc.holes).toEqual([{ x: 8, y: 3, d: 0.3, plated: true, via: true }]);
     expect(sc.vias).toHaveLength(1);
     expect(sc.vias[0]).toMatchObject({ x: 8, y: 3, diameter: 0.6, drill: 0.3 });
     expect(sc.vias[0].yTop).toBeGreaterThan(0.5);
     expect(sc.vias[0].yBottom).toBeLessThan(-0.5);
-    expect(sc.fills).toEqual([{ layer: "bottom", zoneId: "z1", rects: [[0, 0, 2, 1]] }]);
+    expect(sc.fills).toEqual([{ layer: "bottom", zoneId: "z1", pitch: 0.1, rects: [[0, 0, 2, 1]] }]);
     expect(sc.silk).toEqual([{ side: "top", ax: 1, ay: 4, bx: 3, by: 4, width: 0.16 }]);
     expect(sc.bodies).toEqual([{ footprintId: "f1", refdes: "R1", side: "top", x: 5, y: 2, sx: 1.7, sy: 0.85, height: 1 }]);
     // A geometry of another revision is never mixed with this snapshot.

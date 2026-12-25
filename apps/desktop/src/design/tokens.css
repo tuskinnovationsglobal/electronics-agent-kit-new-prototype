@@ -143,6 +143,9 @@
   --mat-enig: #d4b36a;
   --mat-mask: #111614;
   --mat-silk: #e9e6de;
+  /* Studio background of the 3D board view. */
+  --stage-centre: #3a3e45;
+  --stage-edge: #16181c;
 
   /* Engineering visualisation: schematic. */
   --c-sheet: #12151a;
@@ -218,6 +221,8 @@
   --mat-enig: #b8963f;
   --mat-mask: #1c2420;
   --mat-silk: #6b675d;
+  --stage-centre: #ffffff;
+  --stage-edge: #cdd2d9;
 
   --c-sheet: #ffffff;
   --c-sheet-line: #bcc2cb;

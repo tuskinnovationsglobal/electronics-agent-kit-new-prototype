@@ -60,7 +60,7 @@ describe("action registry", () => {
   it("every action enabled in the rich state calls a dependency when it runs; a no-op is caught", () => {
     const snap = fixture(7);
     const fn = () => vi.fn();
-    const view3d = { projection: "perspective" as const, measuring: true, measured: true, labels: true, modelCount: 1, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleLabels: fn(), reloadModels: fn() };
+    const view3d = { projection: "perspective" as const, measuring: true, measured: true, components: true, bare: false, modelCount: 1, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleComponents: fn(), toggleBare: fn(), saveImage: fn(), flip: fn(), reloadModels: fn() };
     const rich = deps({
       snapshot: { ...snap, can_undo: true, can_redo: true },
       selected: "sym_r1",
@@ -133,13 +133,13 @@ describe("action registry", () => {
 
   it("the 3D document has its own menu set (C6/E6), driving the viewer's published controls", () => {
     const fn = () => vi.fn();
-    const v3d = { projection: "perspective" as const, measuring: false, measured: false, labels: true, modelCount: 0, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleLabels: fn(), reloadModels: fn() };
+    const v3d = { projection: "perspective" as const, measuring: false, measured: false, components: true, bare: false, modelCount: 0, preset: fn(), reset: fn(), zoomBy: fn(), setProjection: fn(), toggleMeasure: fn(), clearMeasure: fn(), toggleComponents: fn(), toggleBare: fn(), saveImage: fn(), flip: fn(), reloadModels: fn() };
     const snap = fixture(7);
     const probeTo = vi.fn();
     const d = deps({ view3d: v3d, probeTo, selected: "sym_r1", selectedSymbol: snap.project.schematic.symbols.sym_r1, fpOfSelected: snap.project.pcb.footprints.fp_r1 });
     const view = labels("3d", "View", d)!;
-    for (const l of ["Top view", "Bottom view", "Front view", "Back view", "Left view", "Right view", "Isometric view (fit)", "Reset view", "Orthographic projection", "Placeholder labels", "Show selection in PCB", "Show selection in schematic"]) expect(view, l).toContain(l);
-    expect(labels("3d", "Tools", d)).toEqual(expect.arrayContaining(["Measure distance", "Clear measurement", "Reload 3D models"]));
+    for (const l of ["Top view", "Bottom view", "Front view", "Back view", "Left view", "Right view", "Isometric view (fit)", "Reset view", "Flip board", "Orthographic projection", "Components", "Bare board", "Show selection in PCB", "Show selection in schematic"]) expect(view, l).toContain(l);
+    expect(labels("3d", "Tools", d)).toEqual(expect.arrayContaining(["Measure distance", "Clear measurement", "Save 3D image", "Reload 3D models"]));
     // none of it leaks into the editors
     expect(labels("pcb", "View", d)).not.toContain("Top view");
     expect(labels("schematic", "Tools", d)).not.toContain("Measure distance");

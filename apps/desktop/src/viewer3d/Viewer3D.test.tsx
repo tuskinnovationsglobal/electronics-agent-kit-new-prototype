@@ -1,7 +1,7 @@
 // Slice C6 / E6: the 3D document's properties panel against a mocked engine. jsdom has no
 // WebGL, so the canvas says so, but every property is still real: the stack-up table is the IR
 // stack-up, board colour and finish are `SetManufacturing` commands, a part without a model is
-// labelled as a placeholder, clicking a part selects it in the editors, and the selected part's
+// listed as generated from its footprint, clicking a part selects it in the editors, and the selected part's
 // model is assigned with one `UpsertComponentDefinition`.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -39,7 +39,7 @@ afterEach(() => {
 const panel = () => within(screen.getByRole("complementary", { name: "3D properties" }));
 
 describe("3D document properties", () => {
-  it("shows the IR stack-up, says WebGL is missing, and labels parts without a model", async () => {
+  it("shows the IR stack-up, says WebGL is missing, and lists parts without a model as generated", async () => {
     render(<Viewer3D projectId="prj_1" revision={7} active />);
     const table = await screen.findByRole("table", { name: "Stack-up layers" });
     const rows = within(table)
@@ -58,7 +58,9 @@ describe("3D document properties", () => {
     expect(top.disabled).toBe(true);
     expect(top.title).toMatch(/^Unavailable: WebGL/);
     const models = within(screen.getByRole("region", { name: "3D model quality" }));
-    expect(models.getAllByText(/no 3D model attached/)).toHaveLength(2);
+    expect(models.getAllByText("Generated").map((x) => x.title)).toEqual(["drawn from the footprint", "drawn from the footprint, height approximate (not in the library)"]);
+    // nothing is written over the board
+    expect(document.querySelector(".v3d-labels, .v3d-ph")).toBeNull();
     // nothing references a model file, so Reload is off and says why
     const reload = models.getByRole("button", { name: "Reload models" }) as HTMLButtonElement;
     expect(reload.disabled).toBe(true);
@@ -79,6 +81,16 @@ describe("3D document properties", () => {
     expect(silk.checked).toBe(false);
     expect(toggle).toHaveBeenCalledTimes(1);
     expect(layers.getByRole("slider", { name: "Explode stack-up" })).toBeTruthy();
+  });
+
+  it("ADR-0086: Bare board hides components, mask and silkscreen together (its button needs WebGL)", async () => {
+    render(<Viewer3D projectId="prj_1" revision={7} active />);
+    const layers = within(await screen.findByRole("region", { name: "3D layers" }));
+    const bare = within(screen.getByRole("toolbar", { name: "3D view" })).getByRole("button", { name: "Bare board" }) as HTMLButtonElement;
+    expect(bare.disabled).toBe(true);
+    expect(bare.getAttribute("aria-pressed")).toBe("false");
+    for (const name of ["Components", "Solder mask", "Top silkscreen", "Bottom silkscreen"]) fireEvent.click(layers.getByRole("checkbox", { name }));
+    expect(bare.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("E1: says when the engine board geometry is drawn", async () => {

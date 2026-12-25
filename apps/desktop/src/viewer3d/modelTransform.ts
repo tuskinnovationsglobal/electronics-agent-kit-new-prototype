@@ -4,15 +4,17 @@
 //
 // Frames (all lengths in millimetres)
 //   model     STEP/KiCad convention: x right, y "up the page", z up from the mounting surface.
-//   footprint EAK / PCB editor: x right, y DOWN the page, z up from the mounting surface.
-//             model -> footprint is (x, -y, z).
-//   world     viewer: PCB (x, y) -> world (X, Z), world Y is up. The mounting surface of the top side
-//             is the outer top copper face, of the bottom side the outer bottom copper face
+//   footprint EAK-IR: x right, y up the page (counter-clockwise rotations), z up from the mounting
+//             surface: the same axes as the model frame. Only `offset_mm` is stored with y DOWN
+//             (ADR-0025), so its y is negated here.
+//   world     viewer: PCB (x, y) -> world (X, -Z), world Y is up, so a board seen from above reads
+//             like the 2D editor (ADR-0086; it used to be mirrored). The mounting surface of the top
+//             side is the outer top copper face, of the bottom side the outer bottom copper face
 //             (`surfaceY`, which already accounts for board thickness and copper).
 //
 // Pipeline for a model point v, with the component's `ModelTransform` t:
 //   1. model origin / orientation / scale (model frame): A = Rz(rz) * Ry(ry) * Rx(rx) * S(scale)
-//   2. model -> footprint frame, then add t.offset_mm (footprint coordinates, z = height offset)
+//   2. add t.offset_mm (x right, y down, z = height offset)
 //   3. bottom side: mirror x and flip z (the part sits under the board, upside down). The x mirror
 //      is the same one the engine applies to pad positions (`Project::pad_position`).
 //   4. footprint rotation about the vertical axis, counter-clockwise in PCB (x, y) exactly like
@@ -21,7 +23,7 @@
 import type { ModelTransform } from "../types";
 
 export interface Placement {
-  /** Footprint origin on the board, mm (PCB x, y). */
+  /** Footprint origin on the board, mm (PCB x, y; y up). */
   x: number;
   y: number;
   /** Footprint rotation in degrees (0/90/180/270). */
@@ -61,19 +63,19 @@ export function modelToWorld(t: ModelTransform, p: Placement): number[] {
   const [sx, sy, sz] = t.scale;
   const [ax, ay, az] = t.rotation_deg;
   const user = mul(mul(mul(rz(az), ry(ay)), rx(ax)), [sx, 0, 0, 0, sy, 0, 0, 0, sz]);
-  const toFootprint: M3 = [1, 0, 0, 0, -1, 0, 0, 0, 1];
   const bottom = p.side === "bottom";
   const flip: M3 = [bottom ? -1 : 1, 0, 0, 0, 1, 0, 0, 0, bottom ? -1 : 1];
   const board = rz(p.rotationDeg);
-  // footprint (x, y, z) -> world (X, Y, Z) = (x, z, y)
-  const toWorld: M3 = [1, 0, 0, 0, 0, 1, 0, 1, 0];
-  const linear = mul(toWorld, mul(board, mul(flip, mul(toFootprint, user))));
-  const off = apply(toWorld, apply(board, apply(flip, t.offset_mm)));
+  // PCB (x, y, z) -> world (X, Y, Z) = (x, z, -y)
+  const toWorld: M3 = [1, 0, 0, 0, 0, 1, 0, -1, 0];
+  const linear = mul(toWorld, mul(board, mul(flip, user)));
+  const [ox, oy, oz] = t.offset_mm;
+  const off = apply(toWorld, apply(board, apply(flip, [ox, -oy, oz])));
   return [
     linear[0], linear[3], linear[6], 0,
     linear[1], linear[4], linear[7], 0,
     linear[2], linear[5], linear[8], 0,
-    off[0] + p.x, off[1] + p.surfaceY, off[2] + p.y, 1,
+    off[0] + p.x, off[1] + p.surfaceY, off[2] - p.y, 1,
   ];
 }
 

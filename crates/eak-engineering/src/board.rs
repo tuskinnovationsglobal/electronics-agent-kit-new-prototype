@@ -85,6 +85,14 @@ pub struct Legend {
     pub bottom: Vec<Stroke>,
 }
 
+/// The solder-mask openings of both sides, as fabricated (`silk::mask_openings`). Vias have none:
+/// they are tented.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MaskOpenings {
+    pub top: Vec<Shape>,
+    pub bottom: Vec<Shape>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BoardGeometry {
     /// Project revision this geometry was derived from.
@@ -102,11 +110,18 @@ pub struct BoardGeometry {
     pub fill_views: Vec<FillView>,
     pub holes: Vec<Hole>,
     pub silk: Legend,
+    pub mask: MaskOpenings,
 }
 
 impl BoardGeometry {
     pub fn build(p: &Project) -> BoardGeometry {
         let copper = copper::items(p);
+        let openings = |side: Side| -> Vec<Shape> {
+            silk::mask_openings(p, side.copper())
+                .into_iter()
+                .map(|o| o.shape)
+                .collect()
+        };
         let fills: Vec<ZoneFill> = p
             .pcb
             .zones
@@ -124,6 +139,10 @@ impl BoardGeometry {
             silk: Legend {
                 top: silk::legend(p, Side::Top),
                 bottom: silk::legend(p, Side::Bottom),
+            },
+            mask: MaskOpenings {
+                top: openings(Side::Top),
+                bottom: openings(Side::Bottom),
             },
             copper,
         }
@@ -230,6 +249,9 @@ mod tests {
         assert_eq!(g.holes.len(), 3, "via + two THT pads");
         assert_eq!(g.silk.top, silk::legend(&p, Side::Top));
         assert_eq!(g.legend(Side::Bottom), silk::legend(&p, Side::Bottom));
+        // Both through-hole pads open the mask on both sides; the tented via opens neither.
+        assert_eq!(g.mask.top.len(), 2);
+        assert_eq!(g.mask.top, g.mask.bottom);
         // The drawn fills are the checked fills, and equal an independent recomputation.
         assert_eq!(g.fills.len(), 1);
         assert_eq!(g.fill_views, fill_view::fill_views(&p));

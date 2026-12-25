@@ -8,8 +8,8 @@ export type View3dPreset = "top" | "bottom" | "front" | "back" | "left" | "right
 export const PRESETS: readonly { id: View3dPreset; label: string; title: string }[] = [
   { id: "top", label: "Top", title: "Look straight down at the top side" },
   { id: "bottom", label: "Bottom", title: "Look up at the bottom side" },
-  { id: "front", label: "Front", title: "Look at the board edge on the PCB's +Y side" },
-  { id: "back", label: "Back", title: "Look at the board edge on the PCB's -Y side" },
+  { id: "front", label: "Front", title: "Look at the board's lower edge (-Y)" },
+  { id: "back", label: "Back", title: "Look at the board's upper edge (+Y)" },
   { id: "left", label: "Left", title: "Look at the board's left edge (-X)" },
   { id: "right", label: "Right", title: "Look at the board's right edge (+X)" },
   { id: "iso", label: "Iso / fit", title: "Isometric view, fit to board" },
@@ -26,14 +26,14 @@ export interface Pose {
 
 /**
  * Camera pose that frames `bounds` (PCB mm: [minX, minY, maxX, maxY]) from a preset. World axes:
- * PCB x -> X, PCB y -> Z, up -> Y. A tiny offset keeps the up vector defined straight down/up.
+ * PCB x -> X, PCB y -> -Z, up -> Y. A tiny offset keeps the up vector defined straight down/up.
  */
 const ISO = Math.hypot(0.55, 0.7, 0.7);
 
 export function presetPose(p: View3dPreset, bounds: readonly [number, number, number, number], fovDeg: number): Pose {
   const [x0, y0, x1, y1] = bounds;
   const cx = (x0 + x1) / 2;
-  const cz = (y0 + y1) / 2;
+  const cz = -(y0 + y1) / 2;
   const r = Math.max(Math.hypot(x1 - x0, y1 - y0) / 2, 5);
   const d = (r / Math.tan((fovDeg * Math.PI) / 360)) * 1.15;
   const e = d * 0.001;
@@ -100,9 +100,9 @@ export interface Measure {
   dz: number;
 }
 export function measure(a: V3, b: V3): Measure {
-  // World X = PCB x, world Z = PCB y, world Y = height.
+  // World X = PCB x, world -Z = PCB y, world Y = height.
   const dx = b[0] - a[0];
-  const dy = b[2] - a[2];
+  const dy = a[2] - b[2];
   const dz = b[1] - a[1];
   return { distance: Math.hypot(dx, dy, dz), dx, dy, dz };
 }
@@ -117,7 +117,37 @@ export const MASK_COLOURS: Record<string, number> = {
   White: 0xdcdcd6,
   Yellow: 0xb89a1c,
   Purple: 0x4b2a6e,
+  "Matte green": 0x2a5a3e,
+  "Matte black": 0x222326,
 };
+
+/** How a cured solder mask looks: over bare laminate, over copper (lighter: it reflects), and its gloss. */
+export interface MaskLook {
+  laminate: string;
+  copper: string;
+  roughness: number;
+  clearcoat: number;
+}
+const MASK_LOOKS: Record<string, [laminate: string, copper: string]> = {
+  Green: ["#0b4527", "#176b3b"],
+  Black: ["#0f1113", "#1f2226"],
+  Blue: ["#0c2c62", "#1b4c98"],
+  Red: ["#7a1212", "#a92a22"],
+  White: ["#d6d6d0", "#e9e8e2"],
+  Yellow: ["#a5860f", "#cba92b"],
+  Purple: ["#351a55", "#54307f"],
+  "Matte green": ["#1c4a30", "#2c6846"],
+  "Matte black": ["#18191b", "#2a2c2f"],
+};
+/** Look of a known mask name (`appearance` has already mapped unknown ones to the default). */
+export function maskLook(name: string): MaskLook {
+  const [laminate, copper] = MASK_LOOKS[name] ?? MASK_LOOKS.Green;
+  const matte = name.startsWith("Matte");
+  return { laminate, copper, roughness: matte ? 0.8 : 0.42, clearcoat: matte ? 0 : 0.6 };
+}
+/** Legend ink: white, or black where white would not show. */
+export const silkColour = (mask: string) => (mask === "White" ? "#1b1c1e" : "#f2f2ec");
+
 export const FINISHES: Record<string, number> = {
   HASL: 0xc8c8c8,
   "Lead-free HASL": 0xc8c8c8,
@@ -128,8 +158,12 @@ export const FINISHES: Record<string, number> = {
 };
 
 export interface Appearance {
+  /** The IR's own names (shown in the pickers). */
   maskName: string;
   finishName: string;
+  /** The known name drawn (the default when the IR's is unknown). */
+  maskKey: string;
+  finishKey: string;
   mask: number;
   pad: number;
   /** IR values that have no colour here (drawn with the default, and said so). */
@@ -144,12 +178,15 @@ export function appearance(s: Snapshot): Appearance {
   const mk = keyOf(MASK_COLOURS, maskName);
   const fk = keyOf(FINISHES, finishName);
   const unknown = [...(mk ? [] : [`mask colour "${maskName}"`]), ...(fk ? [] : [`finish "${finishName}"`])];
-  return { maskName, finishName, mask: MASK_COLOURS[mk ?? "Green"], pad: FINISHES[fk ?? "HASL"], unknown };
+  return { maskName, finishName, maskKey: mk ?? "Green", finishKey: fk ?? "HASL", mask: MASK_COLOURS[mk ?? "Green"], pad: FINISHES[fk ?? "HASL"], unknown };
 }
 
-/** Why a part has no real model on screen, or null when its model loaded. Shown on its placeholder. */
-export function placeholderReason(hasModel: boolean, load: { ok: boolean; error?: string } | undefined, hasBody: boolean): string | null {
+/**
+ * What the side panel says about how a part is drawn, or null when its own model loaded. A part
+ * without a usable model file is generated from its footprint (ADR-0086); nothing is written on the board.
+ */
+export function modelNote(hasModel: boolean, load: { ok: boolean; error?: string } | undefined, heightKnown: boolean): string | null {
   if (hasModel && load?.ok) return null;
-  const why = !hasModel ? "no 3D model attached" : !load ? "model loading…" : `model failed: ${load.error ?? "unknown error"}`;
-  return hasBody ? `${why} · box is approximate` : `${why} · no body height, outline only`;
+  const why = !hasModel ? "drawn from the footprint" : !load ? "model loading…" : `model failed: ${load.error ?? "unknown error"}; drawn from the footprint`;
+  return heightKnown ? why : `${why}, height approximate (not in the library)`;
 }

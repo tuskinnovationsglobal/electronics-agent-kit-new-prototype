@@ -1,13 +1,19 @@
 // 3D board scene. Pure data, no three.js: the viewer renders it and it is never electrical truth.
 // Copper, zone fills, holes, outline, cut-outs, silkscreen and bodies come from the engine's board
 // geometry (`board_geometry`, ADR-0052: the geometry DRC checks); until the geometry of the
-// snapshot's revision arrives they are derived from the snapshot as before. Nothing is invented: a part without a body height in
-// its library definition is listed in `missing`, not drawn with a guessed height.
+// snapshot's revision arrives they are derived from the snapshot as before. A part without a body
+// height in its library definition is listed in `missing`: the viewer draws it at a nominal height
+// and says so (ADR-0086); that height never leaves the viewer.
+// Scene coordinates are PCB millimetres, Y up, exactly like the IR; the viewer's world is (x, height, -y).
 import { layerColour, layerKey, layerName, stackLayers } from "../layers";
-import type { BoardGeometry, ComponentDef, CopperItem, CopperLayer, ModelQuality, ModelRef, Point, Snapshot } from "../types";
+import type { BoardGeometry, ComponentDef, CopperLayer, CopperShape, FootprintGeom, ModelQuality, ModelRef, Point, Snapshot } from "../types";
+import type { LocalPad, PackageInput } from "./classify";
 
 const MM = 1e6;
 const toMm = (nm: number) => nm / MM;
+/** Solder-mask expansion per side when the project states none (the engine default), mm. */
+const MASK_EXPANSION_MM = 0.05;
+
 /** Copper thickness per ounce, in mm. */
 const OZ_MM = 0.035;
 
@@ -26,17 +32,21 @@ export interface ScenePad { layer: string; shape: "rect" | "circle" | "oval"; x:
 export interface SceneVia { x: number; y: number; diameter: number; drill: number; yTop: number; yBottom: number }
 export interface SceneZone { layer: string; outline: [number, number][] }
 /** One zone's engine fill on a layer: [x0, y0, x1, y1] rectangles in mm (the DRC raster). */
-export interface SceneFill { layer: string; zoneId: string; rects: [number, number, number, number][] }
+export interface SceneFill { layer: string; zoneId: string; pitch: number; rects: [number, number, number, number][] }
+/** One solder-mask opening, mm. */
+export interface SceneOpening { side: "top" | "bottom"; shape: ScenePad["shape"]; x: number; y: number; sx: number; sy: number }
+/** One drilled hole through the board, mm. `via` holes are tented (no mask opening); `slot` is the full size of an oblong hole. */
+export interface SceneHole { x: number; y: number; d: number; plated: boolean; via: boolean; slot?: [number, number] }
 /** One silkscreen legend stroke (the fabricated, mask-clipped legend), mm. */
 export interface SceneSilk { side: "top" | "bottom"; ax: number; ay: number; bx: number; by: number; width: number }
 export interface SceneBody { footprintId: string; refdes: string; side: "top" | "bottom"; x: number; y: number; sx: number; sy: number; height: number }
 /** Every placed part and its library model reference (null = no model attached). */
-export interface ScenePart { footprintId: string; refdes: string; componentId: string; side: "top" | "bottom"; x: number; y: number; rotationDeg: number; model: ModelRef | null }
+export interface ScenePart { footprintId: string; refdes: string; componentId: string; side: "top" | "bottom"; x: number; y: number; rotationDeg: number; model: ModelRef | null; pkg: PackageInput }
 
-/** Shown per part: a declared quality, UNCLASSIFIED (model attached, trust not declared) or MISSING (no usable model; any box is an approximation). */
-export type ModelStatus = ModelQuality | "UNCLASSIFIED" | "MISSING";
+/** Shown per part: a declared quality, UNCLASSIFIED (model attached, trust not declared) or GENERATED (drawn from the footprint; never presented as a real model). */
+export type ModelStatus = ModelQuality | "UNCLASSIFIED" | "GENERATED";
 export function modelStatus(model: ModelRef | null, loaded: boolean): ModelStatus {
-  if (!model || !loaded) return "MISSING";
+  if (!model || !loaded) return "GENERATED";
   return model.quality ?? "UNCLASSIFIED";
 }
 
@@ -54,6 +64,10 @@ export interface BoardScene {
   fills: SceneFill[];
   /** Engine silkscreen legend (empty until the board geometry arrives). */
   silk: SceneSilk[];
+  /** Solder-mask openings of both sides. */
+  openings: SceneOpening[];
+  /** Every drilled hole. */
+  holes: SceneHole[];
   /** Board cut-outs (holes through the slab), mm. */
   cutouts: [number, number][][];
   /** "engine": drawn from the board geometry DRC checks; "snapshot": geometry not loaded yet. */
@@ -61,7 +75,7 @@ export interface BoardScene {
   bodies: SceneBody[];
   parts: ScenePart[];
   courtyards: SceneCourtyard[];
-  /** Reference designators whose library definition has no body height (not drawn). */
+  /** Reference designators whose library definition has no body height (drawn at a nominal one). */
   missing: string[];
   /** Bounding box of everything (mm): [minX, minY, maxX, maxY]. */
   bounds: [number, number, number, number];
@@ -94,6 +108,12 @@ export function layerHeights(layers: CopperLayer[], thickness: number, copper: n
   });
 }
 
+/** Height of a side's outer copper face, where parts sit and the mask is drawn. */
+export function surfaceOf(sc: Pick<BoardScene, "layers">, side: "top" | "bottom"): number {
+  const l = side === "top" ? sc.layers[0] : sc.layers[sc.layers.length - 1];
+  return side === "top" ? l.y + l.thickness / 2 : l.y - l.thickness / 2;
+}
+
 /** Gap (mm) between neighbouring copper layers at full explode. */
 export const EXPLODE_GAP_MM = 4;
 
@@ -121,19 +141,30 @@ export function explodeScene(sc: BoardScene, factor: number): BoardScene {
   };
 }
 
-/** A pad's copper item as a scene pad: polygon = rectangle, disc = circle, stadium = oval. */
-function padOf(i: CopperItem, layer: string): ScenePad {
+/** An engine pad or opening shape: polygon = rectangle, disc = circle, stadium = oval. */
+function shapeOf(i: { shape: CopperShape }): Omit<ScenePad, "layer"> {
   const r = toMm(i.shape.radius);
   if ("polygon" in i.shape.core) {
     const xs = i.shape.core.polygon.map((q) => toMm(q.x));
     const ys = i.shape.core.polygon.map((q) => toMm(q.y));
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    return { layer, shape: "rect", x: (x0 + x1) / 2, y: (y0 + y1) / 2, sx: x1 - x0 + 2 * r, sy: y1 - y0 + 2 * r };
+    return { shape: "rect", x: (x0 + x1) / 2, y: (y0 + y1) / 2, sx: x1 - x0 + 2 * r, sy: y1 - y0 + 2 * r };
   }
   const [a, b] = i.shape.core.segment;
   const [ax, ay, bx, by] = [toMm(a.x), toMm(a.y), toMm(b.x), toMm(b.y)];
   const round = ax === bx && ay === by;
-  return { layer, shape: round ? "circle" : "oval", x: (ax + bx) / 2, y: (ay + by) / 2, sx: Math.abs(bx - ax) + 2 * r, sy: Math.abs(by - ay) + 2 * r };
+  return { shape: round ? "circle" : "oval", x: (ax + bx) / 2, y: (ay + by) / 2, sx: Math.abs(bx - ax) + 2 * r, sy: Math.abs(by - ay) + 2 * r };
+}
+
+/** The footprint's pads back in its own frame: unrotated and seen from its own side. */
+function localPads(fp: FootprintGeom, rotationDeg: number): LocalPad[] {
+  const turned = rotationDeg % 180 !== 0;
+  return fp.pads.map((pad) => {
+    const [dx, dy] = [toMm(pad.position.x - fp.position.x), toMm(pad.position.y - fp.position.y)];
+    const [x, y] = rotationDeg === 90 ? [dy, -dx] : rotationDeg === 180 ? [-dx, -dy] : rotationDeg === 270 ? [-dy, dx] : [dx, dy];
+    const [sx, sy] = [toMm(pad.size_x), toMm(pad.size_y)];
+    return { number: pad.number, x: fp.side === "bottom" ? -x : x, y, sx: turned ? sy : sx, sy: turned ? sx : sy, round: pad.shape === "circle", drill: pad.kind === "tht" ? toMm(pad.drill ?? 0) || null : null };
+  });
 }
 
 /**
@@ -173,7 +204,7 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
           return { layer: layerKey(t.layer), ax, ay, bx, by, width: toMm(t.width) };
         });
 
-  const pads: ScenePad[] = geo ? items.filter((i) => i.kind === "pad").map((i) => padOf(i, layerKey(i.layer))) : [];
+  const pads: ScenePad[] = geo ? items.filter((i) => i.kind === "pad").map((i) => ({ layer: layerKey(i.layer), ...shapeOf(i) })) : [];
   const bodies: SceneBody[] = [];
   const courtyards: SceneCourtyard[] = [];
   const missing: string[] = geo ? [...geo.missing_models] : [];
@@ -194,7 +225,31 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
     const inst = p.pcb.footprints[fp.id];
     const def = inst ? (p.library?.[inst.component_id] as unknown as ComponentDef | undefined) : undefined;
     const model = (def as unknown as { model3d?: { model_ref?: ModelRef | null } } | undefined)?.model3d?.model_ref ?? null;
-    parts.push({ footprintId: fp.id, refdes: fp.refdes, componentId: inst?.component_id ?? "", side: fp.side, x: cx, y: cy, rotationDeg: rotDeg(inst?.rotation), model });
+    const rotationDeg = rotDeg(inst?.rotation);
+    const turned = rotationDeg % 180 !== 0;
+    const height = def?.footprint?.body_height;
+    parts.push({
+      footprintId: fp.id,
+      refdes: fp.refdes,
+      componentId: inst?.component_id ?? "",
+      side: fp.side,
+      x: cx,
+      y: cy,
+      rotationDeg,
+      model,
+      pkg: {
+        footprint: def?.footprint?.name ?? inst?.component_id ?? "",
+        component: `${inst?.component_id ?? ""} ${def?.name ?? ""}`,
+        category: def?.category ?? "",
+        refdes: fp.refdes,
+        value: p.schematic?.symbols?.[fp.symbol_id]?.value ?? "",
+        mpn: def?.mpn ?? null,
+        height: height != null && height > 0 ? toMm(height) : null,
+        halfW: toMm(turned ? fp.half_h : fp.half_w),
+        halfH: toMm(turned ? fp.half_w : fp.half_h),
+        pads: localPads(fp, rotationDeg),
+      },
+    });
     if (geo) continue;
     const h = def?.footprint?.body_height;
     if (h == null || h <= 0) {
@@ -238,7 +293,7 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
     .map((z) => ({ layer: layerKey(z.layer), outline: z.outline.map(pt) }));
   const fills: SceneFill[] = (geo?.fill_views ?? [])
     .filter((f) => byKey.has(layerKey(f.layer)))
-    .map((f) => ({ layer: layerKey(f.layer), zoneId: f.zone_id, rects: f.rects.map(([x0, y0, x1, y1]) => [toMm(x0), toMm(y0), toMm(x1), toMm(y1)] as [number, number, number, number]) }));
+    .map((f) => ({ layer: layerKey(f.layer), zoneId: f.zone_id, pitch: toMm(f.pitch), rects: f.rects.map(([x0, y0, x1, y1]) => [toMm(x0), toMm(y0), toMm(x1), toMm(y1)] as [number, number, number, number]) }));
   const silk: SceneSilk[] = geo
     ? (["top", "bottom"] as const).flatMap((side) =>
         geo.silk[side].map((st) => {
@@ -248,6 +303,28 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
         }),
       )
     : [];
+
+  // Mask openings as fabricated; without them (older host, or geometry still loading) each pad plus
+  // the board expansion.
+  const expansion = p.manufacturing ? toMm(p.manufacturing.mask_expansion) : MASK_EXPANSION_MM;
+  const openings: SceneOpening[] = geo?.mask
+    ? [...geo.mask.top.map((shape) => ({ side: "top" as const, ...shapeOf({ shape }) })), ...geo.mask.bottom.map((shape) => ({ side: "bottom" as const, ...shapeOf({ shape }) }))]
+    : pads.flatMap(({ layer, ...q }) => {
+        const side = layer === top.key ? ("top" as const) : layer === bottom.key ? ("bottom" as const) : null;
+        return side ? [{ side, ...q, sx: q.sx + 2 * expansion, sy: q.sy + 2 * expansion }] : [];
+      });
+
+  const holes: SceneHole[] = vias.filter((v) => v.drill > 0).map((v) => ({ x: v.x, y: v.y, d: v.drill, plated: true, via: true }));
+  for (const fp of s.geometry.footprints)
+    for (const pad of fp.pads) {
+      if (pad.kind !== "tht" || !pad.drill) continue;
+      const [x, y] = pt(pad.position);
+      const d = toMm(pad.drill);
+      // A hole at least as wide as its pad has no copper left around it: unplated.
+      const plated = pad.plated !== false && Math.min(pad.size_x, pad.size_y) > pad.drill;
+      const slot = pad.slot ? { slot: [toMm(Math.abs(pad.slot[1].x - pad.slot[0].x)) + d, toMm(Math.abs(pad.slot[1].y - pad.slot[0].y)) + d] as [number, number] } : {};
+      holes.push({ x, y, d, plated, via: false, ...slot });
+    }
 
   const outline = (geo ? geo.outline : p.pcb.board.outline).map(pt);
   const cutouts = (geo?.cutouts ?? []).map((c) => c.map(pt));
@@ -270,5 +347,5 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
     });
   }
   const bounds: [number, number, number, number] = xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [0, 0, 10, 10];
-  return { outline, thickness, layers, tracks, pads, vias, zones, fills, silk, cutouts, source: geo ? "engine" : "snapshot", bodies, parts, courtyards, missing, bounds };
+  return { outline, thickness, layers, tracks, pads, vias, zones, fills, silk, openings, holes, cutouts, source: geo ? "engine" : "snapshot", bodies, parts, courtyards, missing, bounds };
 }

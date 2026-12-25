@@ -303,7 +303,12 @@ export interface PadGeom {
   position: Point;
   size_x: Nm;
   size_y: Nm;
+  /** Hole diameter, or the width of a slot. */
   drill: Nm | null;
+  /** Centres of the two rounded ends of a slot; absent for a round hole. */
+  slot?: [Point, Point] | null;
+  /** False for a bare hole (NPTH): no copper. Absent = plated. */
+  plated?: boolean;
   net: string | null;
 }
 export interface FootprintGeom {
@@ -1135,6 +1140,8 @@ export interface BoardGeometry {
   fill_views: FillView[];
   holes: BoardHole[];
   silk: { top: SilkStroke[]; bottom: SilkStroke[] };
+  /** Solder-mask openings as fabricated (vias are tented); absent from older hosts. */
+  mask?: { top: CopperShape[]; bottom: CopperShape[] };
   outline_mm: [number, number][];
   thickness_mm: number;
   bodies: SceneBody3d[];
