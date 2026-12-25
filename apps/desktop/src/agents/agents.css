@@ -61,7 +61,7 @@
 /* Chat-first conversation surface & roster */
 .ag-conv-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); }
 .ag-conv-head h3 { margin: 0; }
-.ag-conv-list { max-height: 220px; overflow: auto; }
+.ag-conv-list { max-height: 220px; overflow: hidden auto; grid-template-columns: minmax(0, 1fr); }
 .ag-conv-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ag-conv-row > .ag-row { flex: 1; min-width: 0; }
 .ag-icon-btn { padding: 2px 6px; min-width: 24px; height: var(--h-sm); border: var(--border) solid transparent; background: transparent; color: var(--fg-dim); border-radius: var(--r-1); }
