@@ -1,3 +1,5 @@
+> **Archived 2026-12-25. Historical record, not current status:** see `STATUS.md` and `ROADMAP.md` at the repository root. Relative links are as written at the old location.
+
 # EAK execution roadmap
 
 The live record of the EAK product transformation: what each goal needs, its current state, and the

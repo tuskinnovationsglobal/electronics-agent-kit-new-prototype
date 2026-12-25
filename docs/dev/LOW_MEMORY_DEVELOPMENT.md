@@ -42,7 +42,7 @@ target dir (`CARGO_TARGET_DIR`) when the machine is shared.
 
 ## Measured on this host
 
-Full run on v0.1.3 (`2153054`), 4 cores / 7.8 GB RAM / 12 GB swap shared with other jobs: 12 of 12 batches passed. The per-batch table (duration, peak process-tree RSS, min MemAvailable, peak swap) is in `TEST_RESULTS.md` ("Full local batch run on v0.1.3"). Highest peaks: clippy 1437 MB, eak-desktop tests 1269 MB (1258 s, the longest batch), eak-manufacturing tests 760 MB. Packaging (`--package`) was not run. Swap and MemAvailable are whole-host values.
+Full run on v0.1.3 (`2153054`), 4 cores / 7.8 GB RAM / 12 GB swap shared with other jobs: 12 of 12 batches passed. The per-batch table (duration, peak process-tree RSS, min MemAvailable, peak swap) is in `docs/archive/TEST_RESULTS.md` ("Full local batch run on v0.1.3"). Highest peaks: clippy 1437 MB, eak-desktop tests 1269 MB (1258 s, the longest batch), eak-manufacturing tests 760 MB. Packaging (`--package`) was not run. Swap and MemAvailable are whole-host values.
 
 ## Decisions and what was not measured
 
