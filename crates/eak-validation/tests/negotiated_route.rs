@@ -473,9 +473,9 @@ fn the_finest_grid_is_used_only_where_the_quick_one_fails() {
     let res = router::route(&p, &RouterOptions::default());
     assert_complete(&p, &res);
     assert_eq!(res.grid_pitch, 100_000);
-    // Pads from edge to edge on both layers: no grid gets past them.
+    // Pads from edge to edge on both layers (x is mirrored on the bottom): no grid gets past.
     pads(&mut p, "W1", Side::Top, (1.0, 9.9), &[(10.0, 5.0, "W1")]);
-    pads(&mut p, "W2", Side::Bottom, (1.0, 9.9), &[(10.0, 5.0, "W2")]);
+    pads(&mut p, "W2", Side::Bottom, (1.0, 9.9), &[(-10.0, 5.0, "W2")]);
     let res = router::route(&p, &RouterOptions::default());
     assert_eq!(res.failed_connections.len(), 1);
     assert_eq!(res.grid_pitch, 50_000);
