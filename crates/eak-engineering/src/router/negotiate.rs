@@ -430,6 +430,8 @@ struct World {
     /// Index of the first history tile of each grid row; a column adds `tile_col`.
     tile_row: Vec<u32>,
     tile_col: Vec<u32>,
+    /// Most boxes the distance estimate puts around the goals of a search.
+    boxes: usize,
     history: Vec<Vec<u16>>,
     /// Cells too near a via of the net being routed for another drill (`== serial`).
     own_drill: Vec<u32>,
@@ -485,6 +487,7 @@ impl World {
                 .map(|r| (r / tile * tile_cols) as u32)
                 .collect(),
             tile_col: (0..field.cols).map(|c| (c / tile) as u32).collect(),
+            boxes: MAX_BOXES,
             history: vec![vec![0; tiles]; slots.len()],
             own_drill: vec![0; n],
             serial: 0,
@@ -588,7 +591,11 @@ const MAX_BOXES: usize = 8;
 
 /// A few boxes around the goal cells. One box around a net's scattered pads would say nothing
 /// about the distance left inside it, and the search would flood the whole box.
-fn goal_boxes(cells: impl Iterator<Item = usize> + Clone, cols: usize) -> Vec<GoalBox> {
+fn goal_boxes(
+    cells: impl Iterator<Item = usize> + Clone,
+    cols: usize,
+    most: usize,
+) -> Vec<GoalBox> {
     let mut size = 32;
     loop {
         let mut boxes: BTreeMap<(usize, usize), GoalBox> = BTreeMap::new();
@@ -605,7 +612,7 @@ fn goal_boxes(cells: impl Iterator<Item = usize> + Clone, cols: usize) -> Vec<Go
             b.r0 = b.r0.min(r);
             b.r1 = b.r1.max(r);
         }
-        if boxes.len() <= MAX_BOXES {
+        if boxes.len() <= most {
             return boxes.into_values().collect();
         }
         size *= 2;
@@ -628,7 +635,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     }
     let guided = q.pours.is_empty() && !q.to.is_empty();
     let boxes = if guided {
-        goal_boxes(q.to.iter().map(|p| p.state as usize % n), cols)
+        goal_boxes(q.to.iter().map(|p| p.state as usize % n), cols, w.boxes)
     } else {
         vec![]
     };
@@ -895,27 +902,35 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
         max: Point::default(),
     });
     if let Some(pitch) = env.opts.grid {
-        return start_at(env, nets, fixed, pitch);
+        return start_at(env, nets, fixed, pitch, MAX_BOXES);
     }
     let pitch = auto_pitch(&board, env.routable.len());
     if pitch < QUICK_PITCH {
         // Most small boards do not need the finest grid, which has four times the points.
-        let quick = start_at(env, nets, fixed, QUICK_PITCH);
+        let quick = start_at(env, nets, fixed, QUICK_PITCH, MAX_BOXES);
         if quick.open() == 0 {
             return quick;
         }
-        let fine = start_at(env, nets, fixed, pitch);
+        // A second opinion: one box is slower, but takes other routes among equally long ones.
+        let fine = start_at(env, nets, fixed, pitch, 1);
         return if quick.open() < fine.open() {
             quick
         } else {
             fine
         };
     }
-    start_at(env, nets, fixed, pitch)
+    start_at(env, nets, fixed, pitch, MAX_BOXES)
 }
 
-fn start_at<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed], pitch: Nm) -> Pending<'a> {
+fn start_at<'a>(
+    env: &'a Env<'a>,
+    nets: &[String],
+    fixed: &'a [Placed],
+    pitch: Nm,
+    boxes: usize,
+) -> Pending<'a> {
     let mut router = Router::new(env, nets, fixed, pitch);
+    router.world.boxes = boxes;
     let (passes, stagnated) = router.negotiate();
     router.settle();
     router.recover();
