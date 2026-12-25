@@ -44,6 +44,19 @@ has packages for Windows 10/11 x64, Linux x64 (Debian/Ubuntu, AppImage) and macO
 Intel). They are **unsigned**, so Windows and macOS show a warning; check the SHA-256 before you run one.
 These commands take the newest release, release candidates included.
 
+**One command** downloads it, checks its SHA-256, installs it for your user and replaces an older EAK that an
+EAK installer put there:
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex
+```
+```bash
+# Linux and macOS
+curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash
+```
+
+Or step by step:
+
 **Windows (PowerShell)**
 ```powershell
 cd $env:TEMP
@@ -75,8 +88,9 @@ echo "$(grep " eak-macos-$ARCH.dmg$" SHA256SUMS | cut -d' ' -f1)  eak.dmg" | sha
 ```
 Then drag EAK to Applications.
 
-**`eak` and `eak-mcp`** are in the `eak-cli-<os>-<arch>` archive of the same release. Put both files in a
-folder on your `PATH`.
+**`eak` and `eak-mcp`** come with the desktop packages from v0.2.0-rc.8 on. Without the desktop app, take the
+`eak-cli-<os>-<arch>` archive of the same release and put both files in a folder on your `PATH`.
+`eak --version` and **Help > About EAK** show the version, commit and build date.
 
 Installer scripts, source builds, uninstalling and install problems: [docs/INSTALL.md](docs/INSTALL.md).
 

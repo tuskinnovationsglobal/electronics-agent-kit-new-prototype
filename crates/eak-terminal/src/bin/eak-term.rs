@@ -9,7 +9,12 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+// The terminal engine has no design access, so the one std-only file is compiled in directly.
+#[path = "../../../eak-core/src/version.rs"]
+mod version;
+
 const USAGE: &str = "usage: eak-term [--api-file PATH] <command> [args]
+       eak-term --version
 
 commands:
   methods                                   list API methods
@@ -27,7 +32,13 @@ commands:
   release ID --source S";
 
 fn main() -> ExitCode {
-    match run(std::env::args().skip(1).collect()) {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let first = argv.first().map(String::as_str);
+    if let Some("-V" | "--version" | "version") = first {
+        println!("eak-term {}", version::build_version());
+        return ExitCode::SUCCESS;
+    }
+    match run(argv) {
         Ok((v, code)) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             ExitCode::from(code)
