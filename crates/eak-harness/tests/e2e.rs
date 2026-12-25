@@ -127,6 +127,14 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
         .collect();
     assert!(nets.contains(&"VIN") && nets.contains(&"GND"), "{syms}");
 
+    // Regression: the reads an agent starts with name the sheets by id.
+    let (_, info) = eak(&dir, &["info"]);
+    for v in [&syms, &info] {
+        let sheet = &v["result"]["sheets"][0];
+        assert!(sheet["id"].is_string() && sheet["name"].is_string(), "{v}");
+        assert_eq!(sheet["id"], syms["result"]["symbols"][0]["sheet_id"]);
+    }
+
     // Stale revision is rejected with a structured error and exit code 4; nothing changes.
     let stale = rev(&r) - 1;
     let (code, v) = eak(
@@ -150,6 +158,16 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
             "exec",
             &rev(&r).to_string(),
             &json!({"type": "DeleteSymbol", "symbol_id": c1}).to_string(),
+        ],
+    );
+    assert_eq!(v["error"]["code"], "approval_required", "{v}");
+    // A copper pour weighs as much (the class is checked before the id is looked up).
+    let (_, v) = eak(
+        &dir,
+        &[
+            "exec",
+            &rev(&r).to_string(),
+            r#"{"type":"DeleteZone","zone_id":"zon_none"}"#,
         ],
     );
     assert_eq!(v["error"]["code"], "approval_required", "{v}");
@@ -223,6 +241,11 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
             assert!(f["rule_id"].is_string() && f["severity"].is_string());
         }
     }
+
+    // Regression: the guide's bare `run_gates` was refused for want of `fab_profile`.
+    let (_, v) = eak(&dir, &["call", "run_gates"]);
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(v["result"]["gates"].is_array(), "{v}");
 
     // Provenance: journal actor carries agent + session; calls are logged.
     let (_, h) = eak(&dir, &["history"]);

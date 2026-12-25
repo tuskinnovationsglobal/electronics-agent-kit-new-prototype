@@ -7,10 +7,11 @@ import { emit } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
-import { fixture } from "./fixture.test-data";
+import { ercResult, fixture } from "./fixture.test-data";
 import { domainReport } from "./domain.test-data";
-import { acceptsSnapshot, exactChange, isStale, needsRefetch, REVISION_EVENT, type RevisionChange } from "./revisionSync";
+import { acceptsSnapshot, exactChange, isStale, needsRefetch, REVISION_EVENT, withSavedChecks, type RevisionChange } from "./revisionSync";
 import { shellCmd } from "./shell.test-data";
+import type { CheckResult, EngineEvent } from "./types";
 
 const ev = (over: Partial<RevisionChange>): RevisionChange => ({
   project_id: "prj_1",
@@ -53,14 +54,30 @@ describe("revision event decisions", () => {
   });
 });
 
+describe("saved check reports", () => {
+  it("adds a report another process saved, and replaces only an older one", () => {
+    const saved = ercResult(7);
+    expect(withSavedChecks({}, [saved]).erc).toBe(saved);
+    const shown = { erc: ercResult(7) };
+    // The same run is already shown: nothing changes, so nothing re-renders.
+    expect(withSavedChecks(shown, [saved])).toBe(shown);
+    expect(withSavedChecks(shown, [ercResult(8)]).erc!.report.revision).toBe(8);
+    expect(withSavedChecks({ erc: ercResult(9) }, [ercResult(8)]).erc!.report.revision).toBe(9);
+    expect(withSavedChecks(shown, [])).toBe(shown);
+  });
+});
+
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
 let revision: number;
+/** What an external `eak check erc` leaves: an event at the same revision, and the saved report. */
+let evidence: { events: EngineEvent[]; saved: CheckResult[] };
 const count = (cmd: string) => calls.filter((c) => c.cmd === cmd).length;
 
 beforeEach(() => {
   calls = [];
   revision = 7;
+  evidence = { events: [], saved: [] };
   mockIPC(
     (cmd, payload) => {
       const args = (payload ?? {}) as Record<string, unknown>;
@@ -73,7 +90,9 @@ beforeEach(() => {
         case "current_project":
           return fixture(revision);
         case "events_since":
-          return [];
+          return evidence.events.filter((e) => e.seq > (args.seq as number));
+        case "saved_checks":
+          return evidence.saved;
         case "connectivity":
           return { revision, net_groups: {}, shorts: [], ratsnest: [] };
         case "domain_classification":
@@ -129,6 +148,19 @@ describe("workspace live synchronisation", () => {
     await announce(ev({ areas: ["manufacturing"] }));
     await screen.findByText("revision 8");
     expect(count("connectivity")).toBe(airwires);
+  });
+
+  it("shows a check another process ran at the revision on screen", async () => {
+    await openFromRecent();
+    const reads = count("saved_checks");
+    evidence = {
+      events: [{ seq: 1, op_id: "", kind: "evidence_recorded", actor: "engine", summary: "ERC evidence for revision 7", revision: 7, timestamp_ms: 1 }],
+      saved: [ercResult(7)],
+    };
+    // The event poll (1.5 s) finds it; the project itself did not move, so it is not refetched.
+    const snapshots = count("current_project");
+    await waitFor(() => expect(count("saved_checks")).toBeGreaterThan(reads), { timeout: 4000 });
+    expect(count("current_project")).toBe(snapshots);
   });
 
   it("ignores stale events and events for another project", async () => {

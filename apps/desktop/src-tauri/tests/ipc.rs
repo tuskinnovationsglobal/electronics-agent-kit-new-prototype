@@ -456,7 +456,11 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
     });
     run(outline());
     run(C::SyncSchematicToPcb);
-    run(C::AutoPlace { grid: None });
+    run(C::AutoPlace {
+        grid: None,
+        only_unplaced: false,
+        bottom_passives: false,
+    });
     run(C::AutoRoute { nets: None });
     let snap = current_project(&s).unwrap();
     assert_eq!(snap.geometry.footprints.len(), 2);
@@ -748,7 +752,11 @@ fn connectivity_reports_the_ratsnest_for_the_current_revision() {
     });
     run(outline());
     run(C::SyncSchematicToPcb);
-    run(C::AutoPlace { grid: None });
+    run(C::AutoPlace {
+        grid: None,
+        only_unplaced: false,
+        bottom_passives: false,
+    });
     let before = connectivity(&s).unwrap();
     assert_eq!(
         before.revision,
@@ -896,7 +904,11 @@ fn route_step_result_commits_as_one_batch_and_undoes_in_one_step() {
     });
     run(outline());
     run(C::SyncSchematicToPcb);
-    run(C::AutoPlace { grid: None });
+    run(C::AutoPlace {
+        grid: None,
+        only_unplaced: false,
+        bottom_passives: false,
+    });
     let before = connectivity(&s).unwrap();
     let (net, from, to) = before.connectivity.ratsnest[0].clone();
 

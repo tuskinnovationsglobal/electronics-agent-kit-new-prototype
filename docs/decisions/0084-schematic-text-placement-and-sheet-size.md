@@ -23,6 +23,8 @@
     not fit, and puts the label on its end. It falls back to the pin itself when the pin is wired or
     the stub would touch another connection. The readability report still counts such a pin as
     connected by a label alone (SCH-011).
+  - `LayoutSchematic` (ADR-0076) sets `orientation` on the labels of its stubs by the same rule
+    (names on vertical stubs stay horizontal) and clears `field_placement` of the parts it places.
   - New commands `SetFieldPlacement`, `SetNetLabelOrientation` and `SetSheetSize`. `PlaceSymbol`
     takes optional `mirror` and `no_connects`, `AddNetLabel` an `orientation` and `AddBus` its
     `entries`, so a pasted copy is complete in one undo step.

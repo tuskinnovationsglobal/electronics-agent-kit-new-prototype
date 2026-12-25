@@ -982,10 +982,14 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             <button
               type="button"
               disabled={edit.busy}
-              title="Arrange symbols on a non-overlapping 2.54 mm grid while keeping attached wires and labels connected"
-              onClick={() => submit([{ type: "TidySheet", sheet_id: sheet.id }], "Tidy schematic sheet")}
+              title="Place and wire this sheet again from its netlist: parts grouped by function, short wires, labels and power ports on stubs. Connections never change."
+              onClick={() => {
+                // LayoutSchematic refuses sheets with buses (ADR-0076); those still get the older tidy.
+                const buses = Object.values(schematic.buses ?? {}).some((b) => b.sheet_id === sheet.id);
+                submit([{ type: buses ? "TidySheet" : "LayoutSchematic", sheet_id: sheet.id }], "Auto-arrange sheet");
+              }}
             >
-              Tidy
+              Auto-arrange sheet
             </button>
           </div>
         )}

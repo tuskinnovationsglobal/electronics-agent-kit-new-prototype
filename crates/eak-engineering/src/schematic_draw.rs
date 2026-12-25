@@ -683,6 +683,20 @@ fn sheet_graphic(id: &Id, g: &Graphic, sink: &mut Sink) {
     }
 }
 
+/// What one placed symbol draws while nothing is wired to it, texts included.
+pub fn draw_symbol(p: &Project, s: &SymbolInstance) -> Vec<Drawn> {
+    let mut sink = Sink { out: vec![] };
+    symbol(p, s, &[], &mut sink);
+    sink.out
+}
+
+/// What a label or port draws when it does not sit on a pin.
+pub fn draw_label(l: &NetLabel) -> Vec<Drawn> {
+    let mut sink = Sink { out: vec![] };
+    label(l, (0.0, 0.0), &mut sink);
+    sink.out
+}
+
 /// Points that need a junction dot: three or more connections meet and at least one is a wire.
 /// A wire passing through counts as two.
 fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
@@ -929,16 +943,17 @@ fn place_fields(
         around(body, cx + 1.0, Anchor::Start),
         around(all, cx, Anchor::Middle),
     ];
-    let clear_of = |v: &[(Role, Shape)], ink: &[Bounds]| {
+    let clear_of = |v: &[(Role, Shape)], ink: &[Bounds], graze: f64| {
         v.iter().all(|(_, shape)| {
-            let b = shape.bounds();
+            let b = shape.bounds().inflate(-graze);
             ink.iter().all(|o| !o.overlaps(&b))
         })
     };
+    // A wire may touch the edge of a text, as `LayoutSchematic` lets it.
     let best = candidates
         .iter()
-        .position(|v| clear_of(v, own) && clear_of(v, wires))
-        .or_else(|| candidates.iter().position(|v| clear_of(v, own)))
+        .position(|v| clear_of(v, own, 0.0) && clear_of(v, wires, 0.05))
+        .or_else(|| candidates.iter().position(|v| clear_of(v, own, 0.0)))
         .unwrap_or(candidates.len() - 1);
     candidates.swap_remove(best)
 }
