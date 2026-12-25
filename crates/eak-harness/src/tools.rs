@@ -258,6 +258,24 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
     ));
     v.push(spec(
+        "spacing_tables",
+        Read,
+        "The standard tables the spacing rules read (IPC-2221B Table 6-1 clearance, IEC 60664-1 Table F.4 creepage) as datasets with per-cell provenance: standard, clause, table, each cell's key, value, unit and status (all PROVISIONAL: not compared with the standard text), a content hash and the loader problems. A result from a provisional cell is never a compliance claim.",
+        empty(),
+    ));
+    v.push(spec(
+        "thermal_analysis",
+        Read,
+        "Thermal analysis of the current revision: the estimated copper temperature rise of every track carrying a declared net current (IPC-2221 conductor formula solved for the rise, each track on its own layer's copper weight, against the allowed rise), the conductor temperature when an ambient is declared, the hottest track, the nets not evaluated for lack of a declared current, and the ERC-025 junction-temperature state. Lists its assumptions and what it does not model.",
+        empty(),
+    ));
+    v.push(spec(
+        "fab_profile",
+        Read,
+        "The built-in fabrication profile the DFM check and the fabricator_capability gate use: every limit, its source URL and retrieval date, verified (false: transcribed, not checked against a quotation), the profile's SHA-256 (DFM reports name it) and the loader problems (a malformed profile leaves every DFM rule UNKNOWN).",
+        empty(),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -813,7 +831,7 @@ fn dispatch(
             run_checks(engine, check)
         }
         Category::Manufacturing => export(engine, args),
-        Category::Simulation => simulation(engine.project(), &spec.name, args),
+        Category::Simulation => simulation(engine, &spec.name, args),
         Category::Read if spec.name == crate::eyes::RENDER => {
             crate::eyes::render(engine.project(), engine.dir(), None, args)
         }
@@ -878,7 +896,7 @@ fn propose_mode(
                     let check = args.get("check").and_then(Value::as_str).unwrap_or("");
                     run_checks(&mut view, check)
                 }
-                _ => simulation(view.project(), &spec.name, args),
+                _ => simulation(&mut view, &spec.name, args),
             };
             if let Ok(Value::Object(m)) = &mut r {
                 m.insert(
@@ -1191,20 +1209,25 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
     let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
+    let consistency = eak_manufacturing::readback::consistency(&out)
+        .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     Ok(json!({
         "revision": engine.project().revision,
         "out_dir": out,
         "manifest": manifest,
+        "consistency": consistency,
         "checks": reports.iter().map(|r| json!({"check": r.check, "errors": r.errors, "warnings": r.warnings})).collect::<Vec<_>>(),
     }))
 }
 
-fn simulation(p: &Project, name: &str, args: &Value) -> Result<Value, Fail> {
+fn simulation(engine: &mut Engine, name: &str, args: &Value) -> Result<Value, Fail> {
+    let p = engine.project();
     if name == "simulation_status" {
         return Ok(json!({
             "revision": p.revision,
             "ngspice": eak_simulation::probe(),
             "circuit": eak_simulation::describe(p),
+            "scope": eak_simulation::scope(),
         }));
     }
     let req: eak_simulation::SimRequest =
@@ -1227,7 +1250,19 @@ fn simulation(p: &Project, name: &str, args: &Value) -> Result<Value, Fail> {
     }
     let r = eak_simulation::run(p, &req)
         .map_err(|e| fail(ErrorCode::SimulationFailed, e.to_string()))?;
-    Ok(json!({"revision": p.revision, "simulation": r}))
+    // ADR-0094: bound to the revision and input, labelled an engineering aid, kept as evidence.
+    let mut out = json!({
+        "revision": p.revision,
+        "input_sha256": eak_validation::report::project_hash(p),
+        "label": "engineering_aid",
+        "evidence_status": eak_simulation::scope().evidence_status,
+        "simulation": r,
+    });
+    let saved = serde_json::to_string_pretty(&out)
+        .ok()
+        .and_then(|j| engine.save_evidence("SIMULATION", &j));
+    out["evidence_path"] = json!(saved);
+    Ok(out)
 }
 
 pub(crate) const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
@@ -1335,6 +1370,22 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         }
         "calc_copper_voltage_drop" => {
             crate::engineering::voltage_drop(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
+        }
+        "spacing_tables" => {
+            let sets = eak_validation::tables::datasets();
+            let problems: Vec<String> = sets
+                .iter()
+                .flat_map(eak_validation::tables::validate)
+                .collect();
+            Ok(json!({"datasets": sets, "loader_problems": problems, "compliance_claim": false}))
+        }
+        "thermal_analysis" => serde_json::to_value(eak_validation::thermal::analyse(p))
+            .map_err(|e| fail(ErrorCode::Internal, e.to_string())),
+        "fab_profile" => {
+            let fab = eak_validation::dfm::fabricator_standard();
+            Ok(
+                json!({"sha256": fab.sha256(), "problems": fab.problems(), "verified": fab.verified, "profile": fab}),
+            )
         }
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
