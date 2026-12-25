@@ -24,6 +24,7 @@ pub mod outputs;
 pub mod provider;
 pub mod readback;
 pub mod schematic_doc;
+pub mod seal;
 pub mod sourcing;
 pub mod stackup;
 pub mod step;
@@ -149,8 +150,20 @@ pub fn cpl_csv(p: &Project) -> String {
     out
 }
 
+/// A sealed package is never rewritten (ADR-0074).
+fn refuse_sealed(out_dir: &Path) -> Result<(), String> {
+    if seal::is_sealed(out_dir) {
+        return Err(format!(
+            "{} holds a sealed package; it is never rewritten: export into a new folder",
+            out_dir.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Generate and validate a manufacturing package in `out_dir`.
 pub fn compile(p: &Project, reports: &[&Report], out_dir: &Path) -> Result<Manifest, String> {
+    refuse_sealed(out_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let input = project_hash(p);
     if p.pcb.board.outline.len() < 3 {
@@ -167,6 +180,7 @@ pub fn compile_with_footprints(
     footprints: &FootprintInputs,
     out_dir: &Path,
 ) -> Result<Manifest, String> {
+    refuse_sealed(out_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let input = project_hash(p);
     if p.pcb.board.outline.len() < 3 {

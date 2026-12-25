@@ -4,7 +4,7 @@
 
 use eak_core::{CopperLayer, Point, Project, Side};
 use eak_engineering::{copper, silk};
-use eak_manufacturing::{compile, verify_package, PackageStatus};
+use eak_manufacturing::{compile, seal, verify_package, PackageStatus};
 use eak_runtime::{fixtures, Engine};
 use eak_validation::drc::silk_over_openings;
 use eak_validation::{dfm, drc, erc, mech, Severity};
@@ -159,10 +159,30 @@ fn reference_design_end_to_end() {
     assert_eq!(count("D01*"), legend.iter().filter(|s| s.a != s.b).count());
     assert_eq!(count("D03*"), legend.iter().filter(|s| s.a == s.b).count());
 
+    // ADR-0074: seal the package with the reports its gates used; the seal is write-once.
+    let reports = [&erc_r, &drc_r, &mech_r, &dfm_r];
+    let mut stale = erc_r.clone();
+    stale.revision += 1;
+    let refused = seal::seal(&dir, e.project(), &[&stale]).unwrap_err();
+    assert!(refused.contains("refusing to seal"), "{refused}");
+    let s = seal::seal(&dir, e.project(), &reports).expect("seal");
+    assert_eq!(s.revision, e.project().revision);
+    assert_eq!(s.files.len(), m.files.len() + reports.len());
+    assert!(s.statement.contains("no person has approved it"));
+    assert_eq!(seal::verify_sealed(&dir).unwrap(), Vec::<String>::new());
+    assert_eq!(seal::seal(&dir, e.project(), &reports).unwrap(), s);
+    let again = compile(e.project(), &reports, &dir).unwrap_err();
+    assert!(again.contains("sealed package"), "{again}");
+
     // Tampering is detected.
     let gtl = m.files.iter().find(|f| f.name.ends_with(".gtl")).unwrap();
     std::fs::write(dir.join(&gtl.name), "G04 tampered*\nM02*\n").unwrap();
     assert!(!verify_package(&dir).unwrap().is_empty());
+    let tampered = seal::verify_sealed(&dir).unwrap();
+    assert!(
+        tampered.iter().any(|t| t.contains("changed after sealing")),
+        "{tampered:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
