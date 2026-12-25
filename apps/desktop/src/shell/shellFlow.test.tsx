@@ -257,7 +257,7 @@ describe("navigation rail", () => {
 
   it("Project shows and hides the left dock", async () => {
     await open();
-    const side = () => screen.getByRole("complementary", { name: "Side panel", hidden: true });
+    const side = () => document.querySelector("aside.side")!; // a hidden panel has no accessible name
     expect(pressed("Project")).toBe("true");
     fireEvent.click(bar().getByRole("button", { name: "Project" }));
     expect(side().getAttribute("aria-hidden")).toBe("true");
@@ -270,8 +270,9 @@ describe("navigation rail", () => {
     await open();
     fireEvent.click(bar().getByRole("button", { name: "Library" }));
     const dock = within(screen.getByRole("region", { name: "Bottom panel" }));
-    expect(dock.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Find Results", "Library"]);
-    expect(dock.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
+    const tabs = within(dock.getByRole("tablist", { name: "Bottom panel tabs" }));
+    expect(tabs.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Messages", "Find Results", "Library"]);
+    expect(tabs.getByRole("tab", { name: "Library" }).getAttribute("aria-selected")).toBe("true");
     expect(pressed("Library")).toBe("true");
     fireEvent.click(bar().getByRole("button", { name: "Library" }));
     expect(screen.queryByRole("region", { name: "Bottom panel" })).toBeNull();

@@ -86,7 +86,7 @@ describe("two resistors: dragging one never moves the other", () => {
   for (const tool of ["Select", "Place", "Move"]) {
     it(`${tool} tool: dragging R1 moves only R1 and does not pan the view`, () => {
       const { svg, body } = setup();
-      if (tool !== "Select") fireEvent.click(screen.getByRole("button", { name: tool }));
+      pressTool(TOOLS, tool);
       const before = svg.getAttribute("viewBox");
       dragOn(body("sym_r1"), [50, 50], [50, 60.16]);
       expect(svg.getAttribute("viewBox")).toBe(before);

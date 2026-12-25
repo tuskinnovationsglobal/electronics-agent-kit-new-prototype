@@ -74,7 +74,7 @@ describe("document mode", () => {
     // an unavailable field is text with its reason, never a control
     const tb = inspector().querySelector('[data-field="title-block"]')!;
     expect(tb.querySelector("input, select, button")).toBeNull();
-    expect(tb.textContent).toMatch(/Unavailable/);
+    expect(tb.textContent).toMatch(/Not available yet/);
   });
 
   it("PCB: stack-up summary, and the copper-layer count is one SetLayerCount", () => {
@@ -198,7 +198,7 @@ describe("selection mode", () => {
     expect(commit(field(t.fields, "width"), "0.4")).toEqual({ type: "EditTrack", track_id: "trk_1", width: 400_000 });
     expect(commit(field(t.fields, "width"), "-1")).toMatch(/not a positive width/);
     const w = selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"] })!;
-    expect(field(w.fields, "style").unavailable).toMatch(/^Unavailable/);
+    expect(field(w.fields, "style").unavailable).toMatch(/^Not available yet/);
     expect(selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"], labels: ["lab_1"] })!.title).toBe("2 objects");
     expect(selectionModel(s, NO_SELECTION)).toBeNull();
   });

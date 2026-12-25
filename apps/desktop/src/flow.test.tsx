@@ -361,6 +361,7 @@ describe("end-to-end flow", () => {
     await waitFor(() => expect(ran("run_check")).toHaveLength(1));
     expect(toolbar().queryByRole("button", { name: "Run DRC" })).toBeNull(); // DRC belongs to the PCB view
     showDoc("PCB");
+    pickMenu("View", /Show check reports/); // the PCB has its own dock layout
     await waitFor(() => expect((toolbar().getByRole("button", { name: "Run DRC" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toolbar().getByRole("button", { name: "Run DRC" }));
     await waitFor(() => expect(ran("run_check").map((c) => c.args.check)).toEqual(["erc", "drc"]));

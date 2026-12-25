@@ -189,7 +189,7 @@ export function BottomPanel({ tab, onTab, snapshot, results, onProbe, onClose, h
   const running = tasks.filter((t) => t.status === "running").length;
   return (
     <section className="bottom" aria-label="Bottom panel" style={height ? { height } : undefined}>
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" aria-label="Bottom panel tabs">
         {TABS.filter(([id]) => PERMANENT.includes(id) || id === tab || opened.includes(id)).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "tab on" : "tab"} onClick={() => onTab(id)}>
             {label}

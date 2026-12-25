@@ -96,12 +96,12 @@ describe("F7 navigation opens the sheet the object is on", () => {
     expect(document.querySelector("footer.status")!.textContent).toContain("D1: selected and zoomed in the schematic");
   });
 
-  it("S11: Quick open › Net goes to the net with the engine netlist instead of only printing a message", async () => {
+  it("S11: Quick open › Net goes to the net with the netlist instead of only printing a message", async () => {
     await open();
     await quickOpen(/^GND/);
     // GND's pin D1.1 is on sheet 2 (the netlist's pins come before the labels)
     await waitFor(() => expect(sheetTab("Sheet 2")).toBe("true"));
-    expect(document.querySelector("footer.status")!.textContent).toContain("Net GND: 1 pin(s) in the engine netlist; zoomed in the schematic");
+    expect(document.querySelector("footer.status")!.textContent).toContain("Net GND: 1 pin(s) in the netlist; zoomed in the schematic");
   });
 
   it("S13: Design manager › Objects › a wire opens its sheet and selects the wire", async () => {
