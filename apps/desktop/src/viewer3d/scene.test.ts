@@ -91,6 +91,13 @@ describe("buildScene", () => {
     expect(sc.fills).toEqual([{ layer: "bottom", zoneId: "z1", rects: [[0, 0, 2, 1]] }]);
     expect(sc.silk).toEqual([{ side: "top", ax: 1, ay: 4, bx: 3, by: 4, width: 0.16 }]);
     expect(sc.bodies).toEqual([{ footprintId: "f1", refdes: "R1", side: "top", x: 5, y: 2, sx: 1.7, sy: 0.85, height: 1 }]);
+    // A bare slot goes through the slab; the plated via hole does not become a cut-out.
+    const slot = { object_id: "f2", pad: "MPH1", label: "J1.MPH1", center: P(5, 3), drill: MM, net: "", ends: [P(4, 3), P(6, 3)] as [ReturnType<typeof P>, ReturnType<typeof P>], plated: false };
+    const cut = buildScene(s, undefined, { ...g, holes: [...g.holes, slot] }).cutouts;
+    expect(cut).toHaveLength(2);
+    expect(Math.min(...cut[1].map((q) => q[0]))).toBeCloseTo(3.5);
+    expect(Math.max(...cut[1].map((q) => q[0]))).toBeCloseTo(6.5);
+    expect(Math.max(...cut[1].map((q) => q[1]))).toBeCloseTo(3.5);
     // A geometry of another revision is never mixed with this snapshot.
     const stale = buildScene(s, undefined, { ...g, revision: 3 });
     expect(stale.source).toBe("snapshot");

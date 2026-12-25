@@ -1552,6 +1552,7 @@ fn list_footprints(p: &Project) -> Value {
                                 "number": pad.number, "kind": pad.kind, "shape": pad.shape,
                                 "position": p.pad_position(f, pad),
                                 "size_x": pad.size_x, "size_y": pad.size_y, "drill": pad.drill,
+                                "slot": pad.slot, "plated": pad.plated,
                                 "net": f.pad_nets.get(&pad.number),
                             })
                         })

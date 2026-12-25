@@ -17,9 +17,11 @@
 //! drawn (the refilled pour joins the via). The result is a proposal applied as one typed
 //! command; connectivity is then judged by `eak-validation` (DRC-004/013), never here.
 
+use crate::board;
+use crate::clearance::HOLE_TO_HOLE_MIN;
 use crate::copper::{
-    core_center, distance, fill_zone_raw, items, poly_boundary_dist, CopperItem, Core, ItemKind,
-    Shape, ZoneFill,
+    core_center, distance, fill_zone_raw, poly_boundary_dist, CopperItem, Core, ItemKind, Shape,
+    ZoneFill,
 };
 use crate::router::{RoutedTrack, RoutedVia};
 use crate::routing_intel::net_spec;
@@ -54,6 +56,8 @@ type Placed = (String, Option<CopperLayer>, Shape);
 struct Ctx<'a> {
     p: &'a Project,
     copper: &'a [CopperItem],
+    /// Bare holes: a via keeps the hole-to-hole spacing from them, measured from its pad.
+    bare_holes: Vec<Shape>,
     placed: Vec<Placed>,
 }
 
@@ -79,6 +83,10 @@ impl Ctx<'_> {
             .iter()
             .filter(|it| !(it.net == net && it.kind == ItemKind::Track))
             .all(|it| distance(&s, &it.shape) >= cl)
+            && self
+                .bare_holes
+                .iter()
+                .all(|h| distance(&s, h) >= HOLE_TO_HOLE_MIN as f64)
             && self
                 .placed
                 .iter()
@@ -209,7 +217,7 @@ fn escaped(copper: &[CopperItem], pad: &CopperItem) -> bool {
 
 /// Plan escape and stitching vias for the zones of `net` (every zoned net when `None`).
 pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
-    let copper = items(p);
+    let copper = crate::copper::obstacles(p);
     let mut out = StitchPlan::default();
     let nets: BTreeSet<String> = p
         .pcb
@@ -234,6 +242,11 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
     let mut ctx = Ctx {
         p,
         copper: &copper,
+        bare_holes: board::holes(p)
+            .iter()
+            .filter(|h| !h.plated)
+            .map(|h| h.shape())
+            .collect(),
         placed: vec![],
     };
     for net in &nets {
