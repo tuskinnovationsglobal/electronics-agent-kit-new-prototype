@@ -1,6 +1,7 @@
 //! Harness tools for unit-aware copper/power engineering (`eak_engineering::power`) and the
 //! fail-closed engineering gates (`eak_validation::gates`). Every conclusion-changing input
-//! is a required argument with its unit in the name; nothing is defaulted.
+//! is a required argument with its unit in the name; nothing is defaulted. `run_gates` takes the
+//! fabrication profile from the argument, else from the project's own declaration.
 
 use eak_core::units::{PhysicalQuantity, Unit};
 use eak_core::Project;
@@ -63,12 +64,72 @@ pub fn power_analysis(p: &Project) -> Result<Value, String> {
     Ok(v)
 }
 
-/// `run_gates`: evaluate the fail-closed gates for the current revision.
+/// `run_gates`: evaluate the fail-closed gates for the current revision. Without `fab_profile`
+/// the profile the project declares (`SetManufacturing`, `fabricator_profile`) is used when EAK
+/// has it; otherwise none is, and the capability gate is UNKNOWN naming the declared one.
 pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
-    let fab = match args.get("fab_profile").and_then(Value::as_str) {
-        Some("none") => None,
-        Some("fabricator_standard") => Some(dfm::fabricator_standard()),
-        _ => return Err("fab_profile is required: \"none\" or \"fabricator_standard\"".into()),
+    let known = |id: &str| {
+        let fab = dfm::fabricator_standard();
+        (id == "fabricator_standard" || id == fab.id).then_some(fab)
     };
-    Ok(gates::evaluate(p, fab.as_ref()))
+    let declared = p.manufacturing.fabricator_profile.as_str();
+    let mut missing = None;
+    let fab = match args.get("fab_profile") {
+        None | Some(Value::Null) => {
+            let fab = known(declared);
+            if fab.is_none() {
+                missing = Some(format!(
+                    "the project declares fabricator profile \"{declared}\", which EAK has no capability data for; pass fab_profile \"fabricator_standard\" or declare it with SetManufacturing"
+                ));
+            }
+            fab
+        }
+        Some(Value::String(s)) if s == "none" => None,
+        Some(v) => Some(v.as_str().and_then(known).ok_or_else(|| {
+            format!(
+                "unknown fab_profile {v}: use \"fabricator_standard\" or \"none\", or omit it to use the profile the project declares"
+            )
+        })?),
+    };
+    let mut r = gates::evaluate(p, fab.as_ref());
+    if let Some(why) = missing {
+        let gate = r.gates.iter_mut().find(|g| g.id == "fabricator_capability");
+        if let Some(g) = gate {
+            g.reasons.push(why);
+        }
+    }
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eak_validation::GateState;
+
+    /// Regression: the guide shows `run_gates` without arguments, and the tool refused that.
+    #[test]
+    fn run_gates_without_a_profile_uses_the_one_the_project_declares() {
+        let mut p = Project::new("gates");
+        // The default declaration is no profile EAK has: UNKNOWN naming it, never a pass.
+        let r = run_gates(&p, &json!({})).unwrap();
+        assert_eq!(r.fab_profile, None);
+        let gate = |r: &GateReport| {
+            let g = r.gates.iter().find(|g| g.id == "fabricator_capability");
+            g.unwrap().clone()
+        };
+        assert_eq!(gate(&r).state, GateState::Unknown);
+        let why = gate(&r).reasons.join("; ");
+        assert!(why.contains(&p.manufacturing.fabricator_profile), "{why}");
+
+        let id = dfm::fabricator_standard().id;
+        for declared in ["fabricator_standard", id.as_str()] {
+            p.manufacturing.fabricator_profile = declared.into();
+            let r = run_gates(&p, &json!({})).unwrap();
+            assert_eq!(r.fab_profile.as_deref(), Some(id.as_str()));
+        }
+        // An explicit argument wins, and an unknown one is refused.
+        let none = run_gates(&p, &json!({"fab_profile": "none"})).unwrap();
+        assert_eq!(none.fab_profile, None);
+        assert!(run_gates(&p, &json!({"fab_profile": "acme"})).is_err());
+    }
 }

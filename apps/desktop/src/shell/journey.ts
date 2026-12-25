@@ -4,7 +4,7 @@
 // "open" (never done), and "fail" needs a current report with errors. No agent claim is read.
 // Pure: the bar (JourneyBar.tsx) and its vitest use the same mapping.
 import type { Check, CheckResult, ConnectivityReport, ReleaseCheck, Snapshot } from "../types";
-import { designFacts } from "./ProjectOverview";
+import { designFacts, recordedRequirements } from "./ProjectOverview";
 
 export type StageId = "requirements" | "parts" | "schematic" | "erc" | "layout" | "routing" | "drc" | "3d" | "outputs" | "release";
 export type StageState = "fail" | "open" | "done";
@@ -46,7 +46,7 @@ export const STATE_TEXT: Record<StageState, string> = { fail: "has errors", open
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** ERC / DRC from the session's report: done only from a current report with no error, no
+/** ERC / DRC from the report of this session or the saved one of the revision: done only from a current report with no error, no
  *  warning and an overall PASS (ADR-0026: no overall state is UNKNOWN). */
 export function checkStage(r: CheckResult | undefined, revision: number, name: string): Pick<Stage, "state" | "reason"> {
   if (!r) return { state: "open", reason: `${name} not run for r${revision}` };
@@ -80,12 +80,14 @@ export function journeyStages(f: JourneyFacts): Stage[] {
   const d = designFacts(s);
   const live = f.conn && f.conn.revision === rev ? f.conn : null;
   const release = currentRelease(f);
-  const reqs = s.project.requirements?.length ?? 0;
+  const reqs = recordedRequirements(s.project);
 
   const stage = (id: StageId): Pick<Stage, "state" | "reason"> => {
     switch (id) {
       case "requirements":
-        return reqs > 0 ? { state: "done", reason: `${plural(reqs, "requirement")} recorded` } : { state: "open", reason: "No requirements recorded for this project" };
+        if (reqs.recorded === 0) return { state: "open", reason: "No requirements recorded for this project" };
+        if (reqs.toConfirm > 0) return { state: "open", reason: `${plural(reqs.recorded, "requirement")} recorded, ${reqs.toConfirm} to confirm` };
+        return { state: "done", reason: `${plural(reqs.recorded, "requirement")} recorded` };
       case "parts":
         if (d.parts === 0) return { state: "open", reason: "No parts placed" };
         if (d.withDistributor < d.parts) return { state: "open", reason: `${d.parts - d.withDistributor} of ${d.parts} parts have no Distributor part` };
