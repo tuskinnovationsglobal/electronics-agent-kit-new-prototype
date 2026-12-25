@@ -372,9 +372,11 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
         let place = json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": {"x": x, "y": 101600000}});
         let r = exec(&dir, last, place);
         let id = r["result"]["created"][0].as_str().unwrap().to_string();
-        let label =
-            json!({"type": "LabelPin", "symbol_id": id, "pin": "1", "name": "SIG", "kind": "net"});
-        last = rev(&exec(&dir, rev(&r), label));
+        last = rev(&r);
+        for (pin, net) in [("1", "SIG"), ("2", "RET")] {
+            let label = json!({"type": "LabelPin", "symbol_id": id, "pin": pin, "name": net});
+            last = rev(&exec(&dir, last, label));
+        }
     }
     // Synchronisation is refused until ERC has run on this schematic.
     let (_, erc) = eak(&dir, &["check", "erc"]);
@@ -393,7 +395,7 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
     assert_eq!(result["board_bbox"]["max"]["x"], 30000000);
     assert!(result["drc"]["marked"].is_array(), "{v}");
     let view = &result["views"][0];
-    assert_eq!(view["stats"]["unrouted"], 1, "{v}");
+    assert_eq!(view["stats"]["unrouted"], 2, "{v}");
     assert_eq!(view["stats"]["tracks"], 0);
     let files = view["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
