@@ -30,6 +30,13 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   linux-xvfb:
+    # This job takes about 40 minutes and the runner pool is shared. On pull requests it runs
+    # only for branches whose purpose is the desktop UI; every push to main still runs it.
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.head_ref, 'shell') || contains(github.head_ref, 'agents-onboarding') ||
+      contains(github.head_ref, '3d-viewer') || contains(github.head_ref, 'schematic-editor') ||
+      contains(github.head_ref, 'stackup')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
