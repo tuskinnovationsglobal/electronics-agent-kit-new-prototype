@@ -89,7 +89,12 @@ pub fn qfp_planes_4l() -> Vec<Value> {
 /// 4 layers with declared pairs (USB 2.0 and three LVDS-like pairs) and a nine-net group that
 /// must match in length between an LQFP-100 and a TSOP-54 memory.
 pub fn usb_mem_pairs_4l() -> Vec<Value> {
-    let mut s = Script::new("Benchmark: USB, LVDS pairs and a matched bus", 72.0, 50.0, 4);
+    let mut s = Script::new(
+        "Benchmark: USB, LVDS pairs and a matched bus",
+        72.0,
+        50.0,
+        4,
+    );
     s.parts(
         "U1 BENCH_LQFP100 SOC 24 26 0
          U2 BENCH_TSOP54 SDRAM 50 26 0
@@ -331,7 +336,12 @@ pub fn bus_2l() -> Vec<Value> {
     bus(&mut s, "BUS", ("J1", &left), ("J2", &right));
     for i in 0..8 {
         let refdes = format!("R{}", i + 1);
-        s.part(&refdes, "R_0603", (42.0, 8.0 + 5.0 * i as f64), Rotation::R0);
+        s.part(
+            &refdes,
+            "R_0603",
+            (42.0, 8.0 + 5.0 * i as f64),
+            Rotation::R0,
+        );
         s.pin(&format!("BUS{}", 31 - 4 * i), &refdes, "1");
         s.pin("+5V", &refdes, "2");
     }

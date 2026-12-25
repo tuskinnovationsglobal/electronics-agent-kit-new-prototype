@@ -19,8 +19,7 @@ pub struct Results {
 
 impl Results {
     pub fn read(path: &Path) -> Result<Results, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let r: Results =
             serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         if r.version != RESULTS_VERSION {

@@ -254,7 +254,13 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
     match command.as_str() {
         "list" => {
             for b in boards::all() {
-                println!("{:<20} {:<9} {} {}", b.name, b.set.label(), b.level, b.summary);
+                println!(
+                    "{:<20} {:<9} {} {}",
+                    b.name,
+                    b.set.label(),
+                    b.level,
+                    b.summary
+                );
             }
             Ok(true)
         }

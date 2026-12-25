@@ -282,7 +282,11 @@ fn case(
     r.status = Status::Ok;
     r.detail.clear();
     measure(&engine, board.groups, &reference, &mut r);
-    if let Some(d) = r.worst_detour.as_mut().filter(|_| board.set == Set::HeldOut) {
+    if let Some(d) = r
+        .worst_detour
+        .as_mut()
+        .filter(|_| board.set == Set::HeldOut)
+    {
         d.net = "withheld".into();
     }
     (r, Some(engine.project().clone()))
