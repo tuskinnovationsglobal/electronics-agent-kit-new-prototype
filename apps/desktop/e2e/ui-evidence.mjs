@@ -199,13 +199,26 @@ const visibleRectOf = (selector, text) =>
     text ?? null,
   );
 
+/** The rect once it stops moving: a dock that slides open carries its controls with it. */
+async function settledRect(selector, text) {
+  let r = await waitRect(selector, text);
+  for (let i = 0; i < 20; i++) {
+    await sleep(100);
+    const next = await waitRect(selector, text);
+    const still = ["x", "y", "w", "h"].every((k) => Math.abs(next[k] - r[k]) < 0.5);
+    r = next;
+    if (still) break;
+  }
+  return r;
+}
+
 /** Real X pointer click (XTest) at the centre of an element, optionally offset by dx/dy px;
  *  the element is first scrolled into view if needed, as a user would. */
 async function xclick(selector, text, dx = 0, dy = 0, button = 1, at = null) {
   await waitRect(selector, text);
   await reveal(selector, text);
   await sleep(150);
-  let r = await waitRect(selector, text);
+  let r = await settledRect(selector, text);
   // `at` [fx, fy]: fractions of the element's visible part, measured now (a canvas whose size
   // depends on the window and the docks), instead of px offsets from its centre.
   if (at) {
