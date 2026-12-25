@@ -153,6 +153,7 @@ impl Drawing {
             kind: LabelKind::Net,
             scope,
             power_style: None,
+            orientation: None,
         };
         self.p.schematic.labels.insert(id, label);
     }
