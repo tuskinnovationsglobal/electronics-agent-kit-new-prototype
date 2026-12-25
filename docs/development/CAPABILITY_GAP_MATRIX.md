@@ -1,6 +1,6 @@
 # Capability gap matrix (2026-11-15)
 
-Source: repository evidence (`STATUS.md`, `FEATURE_MATRIX.md`, crate/module layout, ADRs 0020-0029,
+Source: repository evidence (`STATUS.md`, `docs/archive/FEATURE_MATRIX.md`, crate/module layout, ADRs 0020-0029,
 `docs/development/NEXT_ACTION.md`), read at the Project Home redesign. No build, test or app run happened
 for this document or the changes it describes.
 
