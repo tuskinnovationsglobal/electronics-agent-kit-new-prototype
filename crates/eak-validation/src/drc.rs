@@ -1012,13 +1012,13 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(rule(
         "DRC-030",
         "Thermal power density",
-        "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget",
+        crate::requirements::DRC_030_PARAMETERS,
         "EAK thermal heuristic",
     ));
     rules.push(rule(
         "DRC-031",
         "Executable requirements traceability",
-        "Confirmed rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB",
+        crate::requirements::DRC_031_PARAMETERS,
         "EAK RequirementSet",
     ));
     let not_implemented = vec![
