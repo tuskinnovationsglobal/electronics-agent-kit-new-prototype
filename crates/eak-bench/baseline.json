@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "a55c7b5f9e841d84398e9fbb01417f87d251b7f0",
+  "commit": "b6bc2c5360d3ece28cd43856c8e48ec7529300cf",
   "cases": [
     {
       "board": "usbc_sensor_2l",
@@ -13,14 +13,14 @@
       "parts": 29,
       "nets": 21,
       "connections": 92,
-      "routed": 46,
-      "unrouted": 46,
-      "completion_pct": 50,
+      "routed": 91,
+      "unrouted": 1,
+      "completion_pct": 98.913,
       "unplaced": 0,
-      "drc_errors": 20,
+      "drc_errors": 1,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 20
+        "DRC-004": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -32,62 +32,44 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 272.275,
+      "track_mm": 539.576,
       "reference_mm": 518.056,
       "half_perimeter_mm": 476.025,
-      "length_ratio": 1.346,
+      "length_ratio": 1.056,
       "worst_detour": {
-        "net": "LED_A",
-        "ratio": 1.346
+        "net": "SWDIO",
+        "ratio": 1.17
       },
-      "vias": 22,
+      "vias": 38,
       "vias_by_kind": {
-        "through": 22
+        "through": 38
       },
       "layer_mm": {
-        "B.Cu": 69.943,
-        "F.Cu": 202.332
+        "B.Cu": 145.54,
+        "F.Cu": 394.035
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 201,
-        "rows": 141,
+        "pitch_mm": 0.05,
+        "columns": 1001,
+        "rows": 701,
         "layers": 2,
-        "cells": 56682
+        "cells": 1403402
       },
       "router": {
-        "routed": 46,
-        "failed": 46,
-        "rip_ups": 0,
+        "routed": 91,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 93,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 1.231,
-      "fingerprint": "66a37495d92fb5dc",
+      "place_s": 0.0,
+      "route_s": 8.14,
+      "fingerprint": "2ca4951517a82ce1",
       "inconsistencies": [],
       "failures": [
-        "unrouted +3V3 (34.50,20.65)→(36.10,21.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (34.50, 20.75) mm on F.Cu: pad fp_0000000000000013.6 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (22.50,22.75)→(22.50,20.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.50, 22.75) mm on F.Cu: pad fp_0000000000000007.2 (OSC_IN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (36.10,21.25)→(35.50,23.35) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (36.00, 21.25) mm on F.Cu: pad fp_0000000000000013.9 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (26.75,23.50)→(28.00,26.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (26.75, 23.50) mm on F.Cu: pad fp_0000000000000007.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (27.50,19.25)→(30.00,18.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (27.50, 19.25) mm on F.Cu: pad fp_0000000000000007.18 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (36.10,21.25)→(39.00,22.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (36.00, 21.25) mm on F.Cu: pad fp_0000000000000013.9 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (24.50,26.00)→(26.75,23.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (26.00, 24.25) mm on F.Cu: pad fp_0000000000000007.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (19.00,23.50)→(22.50,22.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (19.25, 23.50) mm on F.Cu: pad fp_0000000000000008.2 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (22.50,22.75)→(24.50,26.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.50, 22.75) mm on F.Cu: pad fp_0000000000000007.2 (OSC_IN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (35.50,23.35)→(37.50,27.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.50, 23.25) mm on F.Cu: pad fp_0000000000000013.13 (SCL): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (26.75,23.50)→(27.50,19.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (26.75, 23.50) mm on F.Cu: pad fp_0000000000000007.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (30.00,18.00)→(34.50,20.65) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (30.25, 18.00) mm on F.Cu: pad fp_0000000000000009.2 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (33.90,21.75)→(33.90,22.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (34.00, 21.75) mm on F.Cu: pad fp_0000000000000013.4 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (35.00,20.65)→(35.50,20.65) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.00, 20.75) mm on F.Cu: pad fp_0000000000000013.5 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (33.90,21.75)→(35.00,20.65) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (34.00, 21.75) mm on F.Cu: pad fp_0000000000000013.4 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (23.25,23.50)→(25.00,21.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 23.50) mm on F.Cu: pad fp_0000000000000007.31 (SWCLK): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (25.00,21.00)→(26.75,18.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (26.00, 19.25) mm on F.Cu: pad fp_0000000000000007.14 (TX): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (20.00,23.50)→(23.25,23.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 23.50) mm on F.Cu: pad fp_0000000000000007.31 (SWCLK): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (23.25,23.50)→(25.50,26.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 23.50) mm on F.Cu: pad fp_0000000000000007.31 (SWCLK): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted VBUS (27.40,7.90)→(26.30,12.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (27.50, 8.00) mm on F.Cu: pad fp_0000000000000000.B1 (GND): tracks keep 0.200 mm from it [DRC-002]"
+        "NRST (18.50,27.00) to (22.50,21.25) mm: BlockedByRoutes: BLOCKED: routes of SWDIO, SWCLK, GND, OSC_OUT, OSC_IN, +3V3 close the path, first at (18.50, 26.70) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -101,14 +83,14 @@
       "parts": 29,
       "nets": 21,
       "connections": 92,
-      "routed": 47,
-      "unrouted": 45,
-      "completion_pct": 51.087,
+      "routed": 89,
+      "unrouted": 3,
+      "completion_pct": 96.739,
       "unplaced": 0,
-      "drc_errors": 20,
+      "drc_errors": 3,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 20
+        "DRC-004": 3
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -120,59 +102,46 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 195.04,
+      "track_mm": 322.545,
       "reference_mm": 311.302,
       "half_perimeter_mm": 255.435,
-      "length_ratio": 1.166,
-      "worst_detour": null,
-      "vias": 18,
+      "length_ratio": 1.061,
+      "worst_detour": {
+        "net": "NRST",
+        "ratio": 2.014
+      },
+      "vias": 31,
       "vias_by_kind": {
-        "through": 18
+        "through": 31
       },
       "layer_mm": {
-        "B.Cu": 42.869,
-        "F.Cu": 152.171
+        "B.Cu": 110.292,
+        "F.Cu": 212.252
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 201,
-        "rows": 141,
+        "pitch_mm": 0.05,
+        "columns": 1001,
+        "rows": 701,
         "layers": 2,
-        "cells": 56682
+        "cells": 1403402
       },
       "router": {
-        "routed": 47,
-        "failed": 45,
-        "rip_ups": 0,
+        "routed": 89,
+        "failed": 3,
+        "passes": 12,
+        "rip_ups": 124,
         "refused": null
       },
-      "place_s": 0.037,
-      "route_s": 1.231,
-      "fingerprint": "66d5b419bfdf7376",
+      "place_s": 0.07,
+      "route_s": 2.95,
+      "fingerprint": "66e6a331700d9419",
       "inconsistencies": [],
       "failures": [
-        "unrouted +3V3 (15.20,17.40)→(15.50,18.65) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (15.50, 18.75) mm on F.Cu: pad fp_0000000000000013.13 (SCL): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (14.90,20.75)→(16.50,21.35) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (15.00, 20.75) mm on F.Cu: pad fp_0000000000000013.9 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (13.75,11.00)→(15.75,11.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.75, 11.00) mm on F.Cu: pad fp_0000000000000007.2 (OSC_IN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (13.00,15.25)→(13.00,17.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.00, 15.25) mm on F.Cu: pad fp_0000000000000007.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (15.50,18.65)→(14.90,20.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (15.50, 18.75) mm on F.Cu: pad fp_0000000000000013.13 (SCL): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (15.20,17.40)→(17.25,16.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (15.50, 17.50) mm on F.Cu: pad fp_0000000000000011.2 (SCL): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (10.60,11.00)→(13.75,11.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (11.00, 11.00) mm on F.Cu: pad fp_000000000000001a.2 (NRST): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (17.25,16.00)→(20.70,16.10) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (17.25, 16.00) mm on F.Cu: pad fp_0000000000000007.18 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (13.75,11.00)→(13.00,15.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.75, 11.00) mm on F.Cu: pad fp_0000000000000007.2 (OSC_IN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (17.10,19.75)→(17.10,20.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (17.00, 20.25) mm on F.Cu: pad fp_0000000000000013.4 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (16.00,21.35)→(15.50,21.35) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (16.00, 21.25) mm on F.Cu: pad fp_0000000000000013.5 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (17.10,20.25)→(16.00,21.35) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (17.00, 20.25) mm on F.Cu: pad fp_0000000000000013.4 (INT1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (20.50,14.65)→(18.00,15.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (18.75, 14.75) mm on F.Cu: pad fp_0000000000000007.15 (RX): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (18.00,15.25)→(15.50,13.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (18.00, 15.25) mm on F.Cu: pad fp_0000000000000007.15 (RX): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (15.50,13.50)→(13.00,11.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.75, 12.50) mm on F.Cu: pad fp_0000000000000007.30 (SWDIO): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (13.00,11.75)→(11.60,15.30) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.00, 11.75) mm on F.Cu: pad fp_0000000000000007.31 (SWCLK): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted VBUS (26.60,9.80)→(27.40,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (26.50, 9.50) mm on F.Cu: pad fp_0000000000000001.4 (USB_DM): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted VBUS (27.40,5.90)→(22.60,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (27.50, 6.00) mm on F.Cu: pad fp_0000000000000000.B1 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted USB_DM (24.25,5.90)→(25.25,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.25, 6.00) mm on F.Cu: pad fp_0000000000000000.A5 (CC1): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted USB_DP (24.75,5.90)→(25.75,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.75, 6.00) mm on F.Cu: pad fp_0000000000000000.B7 (USB_DM): tracks keep 0.200 mm from it [DRC-002]"
+        "+3V3 (13.75,11.00) to (15.75,11.00) mm: BlockedByRoutes: BLOCKED: routes of OSC_OUT, NRST close the path, first at (13.75, 10.45) mm on F.Cu; neither could be moved without opening another connection",
+        "LED (16.25,11.00) to (19.40,11.00) mm: BlockedByRoutes: BLOCKED: routes of NRST close the path, first at (16.25, 10.45) mm on F.Cu; neither could be moved without opening another connection",
+        "OSC_IN (13.80,9.20) to (14.25,11.00) mm: BlockedByRoutes: BLOCKED: routes of OSC_OUT close the path, first at (14.25, 10.30) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -186,15 +155,13 @@
       "parts": 36,
       "nets": 26,
       "connections": 79,
-      "routed": 77,
-      "unrouted": 2,
-      "completion_pct": 97.468,
+      "routed": 79,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 2,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 2
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -204,45 +171,43 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1073.43,
+      "track_mm": 905.078,
       "reference_mm": 894.4,
       "half_perimeter_mm": 845.805,
-      "length_ratio": 1.277,
+      "length_ratio": 1.012,
       "worst_detour": {
-        "net": "SCL",
-        "ratio": 3.83
+        "net": "LED_A",
+        "ratio": 1.089
       },
-      "vias": 55,
+      "vias": 42,
       "vias_by_kind": {
-        "through": 55
+        "through": 42
       },
       "layer_mm": {
-        "B.Cu": 467.06,
-        "F.Cu": 606.37
+        "B.Cu": 397.96,
+        "F.Cu": 507.119
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 377,
-        "rows": 241,
+        "pitch_mm": 0.1,
+        "columns": 941,
+        "rows": 601,
         "layers": 2,
-        "cells": 181714
+        "cells": 1131082
       },
       "router": {
-        "routed": 77,
-        "failed": 2,
-        "rip_ups": 0,
+        "routed": 79,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 54,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 0.498,
-      "fingerprint": "e179ff22f9d335ce",
+      "place_s": 0.0,
+      "route_s": 2.708,
+      "fingerprint": "1fd7c5ada13385a5",
       "inconsistencies": [],
-      "failures": [
-        "unrouted SCK (41.81,23.65)→(56.70,28.09) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (50.50, 23.75) mm on F.Cu: a route of LATCH placed earlier (higher priority) [DRC-002]",
-        "unrouted MISO (31.65,55.50)→(41.81,21.11) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (31.75, 53.25) mm on F.Cu: a route of SCL placed earlier (higher priority) [DRC-002]; at (34.25, 48.50) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (35.50, 31.75) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]"
-      ]
+      "failures": []
     },
     {
       "board": "mixed_tht_2l",
@@ -255,15 +220,13 @@
       "parts": 36,
       "nets": 26,
       "connections": 79,
-      "routed": 76,
-      "unrouted": 3,
-      "completion_pct": 96.203,
+      "routed": 79,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 2,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 2
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -273,408 +236,63 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 723.74,
+      "track_mm": 643.581,
       "reference_mm": 631.887,
       "half_perimeter_mm": 554.825,
-      "length_ratio": 1.23,
+      "length_ratio": 1.019,
       "worst_detour": {
-        "net": "DRV3",
-        "ratio": 2.065
-      },
-      "vias": 50,
-      "vias_by_kind": {
-        "through": 50
-      },
-      "layer_mm": {
-        "B.Cu": 307.379,
-        "F.Cu": 416.361
-      },
-      "pairs": [],
-      "groups": [],
-      "grid": {
-        "pitch_mm": 0.25,
-        "columns": 377,
-        "rows": 241,
-        "layers": 2,
-        "cells": 181714
-      },
-      "router": {
-        "routed": 76,
-        "failed": 3,
-        "rip_ups": 0,
-        "refused": null
-      },
-      "place_s": 0.09,
-      "route_s": 0.67,
-      "fingerprint": "07cbd2589cce8f90",
-      "inconsistencies": [],
-      "failures": [
-        "unrouted MOSI (77.81,22.07)→(82.30,27.59) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (79.00, 23.50) mm on F.Cu: a route of MISO placed earlier (higher priority) [DRC-002]; at (80.50, 25.75) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]",
-        "unrouted MOSI (82.30,27.59)→(92.00,32.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (83.50, 27.50) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; no via fits at (85.75, 27.50) mm on B.Cu: a route of DRV3 placed earlier (higher priority) [DRC-002]; at (90.50, 30.75) mm on B.Cu: a route of SCK placed earlier (higher priority) [DRC-002]",
-        "unrouted DRV1 (56.90,26.23)→(82.30,26.32) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (68.25, 16.75) mm on B.Cu: a route of DRV4 placed earlier (higher priority) [DRC-002]; at (77.50, 15.50) mm on B.Cu: a route of DRV2 placed earlier (higher priority) [DRC-002]; at (79.25, 20.50) mm on B.Cu: a route of LATCH placed earlier (higher priority) [DRC-002]"
-      ]
-    },
-    {
-      "board": "keepout_cutout_2l",
-      "set": "tuning",
-      "mode": "given",
-      "level": 2,
-      "status": "OK",
-      "detail": "",
-      "copper_layers": 2,
-      "parts": 27,
-      "nets": 21,
-      "connections": 67,
-      "routed": 41,
-      "unrouted": 26,
-      "completion_pct": 61.194,
-      "unplaced": 0,
-      "drc_errors": 18,
-      "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 18
-      },
-      "drc_errors_before_routing": {},
-      "drc_unknown_rules": [
-        "DRC-002",
-        "DRC-008",
-        "DRC-014",
-        "DRC-027",
-        "DRC-028",
-        "DRC-029",
-        "DRC-030"
-      ],
-      "track_mm": 362.815,
-      "reference_mm": 643.592,
-      "half_perimeter_mm": 607.705,
-      "length_ratio": 1.112,
-      "worst_detour": {
-        "net": "LED_A",
-        "ratio": 1.272
-      },
-      "vias": 20,
-      "vias_by_kind": {
-        "through": 20
-      },
-      "layer_mm": {
-        "B.Cu": 82.901,
-        "F.Cu": 279.914
-      },
-      "pairs": [],
-      "groups": [],
-      "grid": {
-        "pitch_mm": 0.25,
-        "columns": 281,
-        "rows": 201,
-        "layers": 2,
-        "cells": 112962
-      },
-      "router": {
-        "routed": 41,
-        "failed": 26,
-        "rip_ups": 0,
-        "refused": null
-      },
-      "place_s": 0,
-      "route_s": 1.634,
-      "fingerprint": "8e7a90205f2ed315",
-      "inconsistencies": [],
-      "failures": [
-        "unrouted +3V3 (33.50,30.00)→(35.75,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.00, 28.25) mm on F.Cu: pad fp_0000000000000004.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (31.50,26.75)→(33.50,30.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (31.50, 26.75) mm on F.Cu: pad fp_0000000000000004.2 (IO0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (36.50,23.25)→(39.00,20.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (36.50, 23.25) mm on F.Cu: pad fp_0000000000000004.18 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (28.00,29.00)→(31.50,26.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (28.25, 29.00) mm on F.Cu: pad fp_0000000000000005.2 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (35.75,27.50)→(36.50,23.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.75, 27.50) mm on F.Cu: pad fp_0000000000000004.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (32.25,27.50)→(34.00,25.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.25, 27.50) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (34.00,25.00)→(35.75,22.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.00, 23.25) mm on F.Cu: pad fp_0000000000000004.14 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (32.25,27.50)→(34.50,30.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.25, 27.50) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (29.00,29.00)→(32.25,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.25, 27.50) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (35.75,22.50)→(40.00,20.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.75, 22.50) mm on F.Cu: pad fp_0000000000000004.15 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted NRST (24.50,20.00)→(31.50,23.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (30.75, 23.00) mm on F.Cu: pad fp_0000000000000004.8 (IO5): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted RF (36.50,25.25)→(44.50,26.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (36.50, 25.25) mm on F.Cu: pad fp_0000000000000004.20 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted XOUT (23.10,26.80)→(31.50,24.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (25.00, 26.75) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted XIN (21.50,23.00)→(31.50,24.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (21.75, 23.00) mm on F.Cu: pad fp_000000000000001a.2 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SDA (32.70,39.09)→(34.25,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.75, 30.25) mm on F.Cu: pad fp_0000000000000007.1 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SCL (32.70,40.37)→(34.75,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.75, 39.75) mm on F.Cu: pad fp_000000000000000c.5 (SDA): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted LED (21.50,41.00)→(33.25,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (21.50, 40.25) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]",
-        "unrouted SWD (27.27,4.50)→(34.25,22.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (27.25, 7.75) mm on F.Cu: a route of NRST placed earlier (higher priority) [DRC-002]",
-        "unrouted RX (24.73,4.50)→(33.75,22.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.75, 10.25) mm on F.Cu: a route of NRST placed earlier (higher priority) [DRC-002]",
-        "unrouted TX (22.19,4.50)→(33.25,22.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.25, 7.50) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]"
-      ]
-    },
-    {
-      "board": "keepout_cutout_2l",
-      "set": "tuning",
-      "mode": "autoplace",
-      "level": 2,
-      "status": "OK",
-      "detail": "",
-      "copper_layers": 2,
-      "parts": 27,
-      "nets": 21,
-      "connections": 67,
-      "routed": 39,
-      "unrouted": 28,
-      "completion_pct": 58.209,
-      "unplaced": 0,
-      "drc_errors": 18,
-      "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 18
-      },
-      "drc_errors_before_routing": {},
-      "drc_unknown_rules": [
-        "DRC-002",
-        "DRC-008",
-        "DRC-014",
-        "DRC-027",
-        "DRC-028",
-        "DRC-029",
-        "DRC-030"
-      ],
-      "track_mm": 266.471,
-      "reference_mm": 336.455,
-      "half_perimeter_mm": 334.575,
-      "length_ratio": 1.506,
-      "worst_detour": {
-        "net": "ANT",
-        "ratio": 1.604
-      },
-      "vias": 16,
-      "vias_by_kind": {
-        "through": 16
-      },
-      "layer_mm": {
-        "B.Cu": 91.693,
-        "F.Cu": 174.778
-      },
-      "pairs": [],
-      "groups": [],
-      "grid": {
-        "pitch_mm": 0.25,
-        "columns": 281,
-        "rows": 201,
-        "layers": 2,
-        "cells": 112962
-      },
-      "router": {
-        "routed": 39,
-        "failed": 28,
-        "rip_ups": 0,
-        "refused": null
-      },
-      "place_s": 0.08,
-      "route_s": 1.731,
-      "fingerprint": "1bd7840ee2b5bd29",
-      "inconsistencies": [],
-      "failures": [
-        "unrouted +3V3 (3.50,40.75)→(2.10,41.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.50, 40.75) mm on F.Cu: pad fp_0000000000000004.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (2.10,38.20)→(4.25,36.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.75, 38.00) mm on F.Cu: pad fp_0000000000000004.30 (LED): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (2.10,38.20)→(3.50,40.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.00, 38.50) mm on F.Cu: pad fp_0000000000000013.2 (SDA): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (4.25,36.50)→(2.50,33.89) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (4.25, 36.50) mm on F.Cu: pad fp_0000000000000004.2 (IO0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (7.75,41.50)→(9.90,38.70) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.75, 41.50) mm on F.Cu: pad fp_0000000000000004.18 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (3.50,40.75)→(7.75,41.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.50, 40.75) mm on F.Cu: pad fp_0000000000000004.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (8.50,40.75)→(6.80,42.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (8.50, 40.75) mm on F.Cu: pad fp_0000000000000004.15 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (3.50,37.25)→(6.00,39.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.50, 37.25) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (6.00,39.00)→(8.50,40.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.75, 40.00) mm on F.Cu: pad fp_0000000000000004.14 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (7.00,34.80)→(3.50,37.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (5.50, 35.25) mm on F.Cu: pad fp_0000000000000016.1 (LED): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted RF (5.75,41.50)→(5.80,42.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (5.75, 41.50) mm on F.Cu: pad fp_0000000000000004.20 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SDA (2.10,39.20)→(3.50,39.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.00, 39.25) mm on F.Cu: pad fp_0000000000000004.27 (SCL): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SCL (2.10,40.40)→(3.50,39.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.75, 40.50) mm on F.Cu: pad fp_0000000000000004.25 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted NRST (7.25,36.50)→(9.90,37.70) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.25, 36.50) mm on F.Cu: pad fp_0000000000000004.6 (XOUT): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted XOUT (6.75,36.50)→(9.20,34.80) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (6.75, 36.50) mm on F.Cu: pad fp_0000000000000004.5 (XIN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted XIN (6.25,36.50)→(7.00,33.20) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (6.25, 36.50) mm on F.Cu: pad fp_0000000000000004.4 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted LED (3.50,38.25)→(4.80,35.10) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.50, 38.25) mm on F.Cu: pad fp_0000000000000004.29 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted IO0 (2.50,31.35)→(4.75,36.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.50, 32.75) mm on F.Cu: pad fp_000000000000000b.1 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SWD (8.50,39.25)→(10.27,46.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (8.50, 39.25) mm on F.Cu: pad fp_0000000000000004.12 (RX): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted RX (7.73,46.50)→(8.50,38.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.75, 45.25) mm on F.Cu: a route of ANT placed earlier (higher priority) [DRC-002]"
-      ]
-    },
-    {
-      "board": "bus_2l",
-      "set": "tuning",
-      "mode": "given",
-      "level": 2,
-      "status": "OK",
-      "detail": "",
-      "copper_layers": 2,
-      "parts": 12,
-      "nets": 34,
-      "connections": 66,
-      "routed": 54,
-      "unrouted": 12,
-      "completion_pct": 81.818,
-      "unplaced": 0,
-      "drc_errors": 12,
-      "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 12
-      },
-      "drc_errors_before_routing": {},
-      "drc_unknown_rules": [
-        "DRC-002",
-        "DRC-008",
-        "DRC-014",
-        "DRC-027",
-        "DRC-029",
-        "DRC-030"
-      ],
-      "track_mm": 2280.226,
-      "reference_mm": 2661.984,
-      "half_perimeter_mm": 2743.44,
-      "length_ratio": 1.296,
-      "worst_detour": {
-        "net": "BUS12",
-        "ratio": 1.768
-      },
-      "vias": 46,
-      "vias_by_kind": {
-        "through": 46
-      },
-      "layer_mm": {
-        "B.Cu": 965.154,
-        "F.Cu": 1315.072
-      },
-      "pairs": [],
-      "groups": [],
-      "grid": {
-        "pitch_mm": 0.25,
-        "columns": 337,
-        "rows": 225,
-        "layers": 2,
-        "cells": 151650
-      },
-      "router": {
-        "routed": 54,
-        "failed": 12,
-        "rip_ups": 0,
-        "refused": null
-      },
-      "place_s": 0,
-      "route_s": 1.033,
-      "fingerprint": "3dfc31901c4eebc2",
-      "inconsistencies": [],
-      "failures": [
-        "unrouted BUS24 (3.73,14.03)→(77.73,14.03) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 12.00) mm on F.Cu: a route of BUS16 placed earlier (higher priority) [DRC-002]; at (2.25, 10.75) mm on F.Cu: a route of BUS26 placed earlier (higher priority) [DRC-002]; at (70.25, 6.50) mm on F.Cu: a route of BUS31 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS14 (3.73,29.27)→(77.73,26.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 35.00) mm on F.Cu: a route of BUS10 placed earlier (higher priority) [DRC-002]; at (60.00, 44.50) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]; at (61.00, 43.50) mm on F.Cu: a route of BUS13 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS2 (3.73,47.05)→(77.73,44.51) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 49.00) mm on F.Cu: a route of BUS10 placed earlier (higher priority) [DRC-002]; at (67.50, 53.25) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (68.25, 52.50) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS6 (3.73,41.97)→(77.73,39.43) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 44.00) mm on F.Cu: a route of BUS10 placed earlier (higher priority) [DRC-002]; at (65.25, 52.00) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (66.25, 51.00) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS29 (6.27,8.95)→(80.27,14.03) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (42.25, 9.00) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]; at (55.75, 9.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (64.00, 9.00) mm on F.Cu: a route of BUS11 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS4 (3.73,44.51)→(77.73,49.59) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 46.50) mm on F.Cu: a route of BUS10 placed earlier (higher priority) [DRC-002]; at (68.50, 53.50) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (75.00, 52.25) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS25 (6.27,14.03)→(80.27,21.65) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (42.25, 14.00) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]; at (54.75, 14.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (55.50, 14.00) mm on F.Cu: a route of BUS11 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS0 (3.73,49.59)→(80.27,47.05) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 51.50) mm on F.Cu: a route of BUS10 placed earlier (higher priority) [DRC-002]; at (68.50, 53.50) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (76.25, 53.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS28 (3.73,8.95)→(80.27,6.41) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 7.00) mm on F.Cu: a route of BUS26 placed earlier (higher priority) [DRC-002]; at (72.25, 2.50) mm on F.Cu: a route of BUS16 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS20 (3.73,21.65)→(80.27,16.57) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 19.75) mm on F.Cu: a route of BUS16 placed earlier (higher priority) [DRC-002]; at (2.25, 10.75) mm on F.Cu: a route of BUS26 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS30 (3.73,6.41)→(80.27,11.49) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 4.50) mm on F.Cu: a route of BUS26 placed earlier (higher priority) [DRC-002]; at (72.25, 2.50) mm on F.Cu: a route of BUS16 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS22 (3.73,16.57)→(80.27,26.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (2.25, 14.50) mm on F.Cu: a route of BUS16 placed earlier (higher priority) [DRC-002]; at (2.25, 10.75) mm on F.Cu: a route of BUS26 placed earlier (higher priority) [DRC-002]"
-      ]
-    },
-    {
-      "board": "bus_2l",
-      "set": "tuning",
-      "mode": "autoplace",
-      "level": 2,
-      "status": "OK",
-      "detail": "",
-      "copper_layers": 2,
-      "parts": 12,
-      "nets": 34,
-      "connections": 66,
-      "routed": 40,
-      "unrouted": 26,
-      "completion_pct": 60.606,
-      "unplaced": 0,
-      "drc_errors": 22,
-      "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 22
-      },
-      "drc_errors_before_routing": {},
-      "drc_unknown_rules": [
-        "DRC-002",
-        "DRC-008",
-        "DRC-014",
-        "DRC-027",
-        "DRC-029",
-        "DRC-030"
-      ],
-      "track_mm": 851.089,
-      "reference_mm": 1354.226,
-      "half_perimeter_mm": 1820.115,
-      "length_ratio": 1.9,
-      "worst_detour": {
-        "net": "BUS1",
-        "ratio": 16.575
+        "net": "SCK",
+        "ratio": 1.557
       },
       "vias": 24,
       "vias_by_kind": {
         "through": 24
       },
       "layer_mm": {
-        "B.Cu": 470.943,
-        "F.Cu": 380.146
+        "B.Cu": 205.115,
+        "F.Cu": 438.466
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 337,
-        "rows": 225,
+        "pitch_mm": 0.1,
+        "columns": 941,
+        "rows": 601,
         "layers": 2,
-        "cells": 151650
+        "cells": 1131082
       },
       "router": {
-        "routed": 40,
-        "failed": 26,
-        "rip_ups": 0,
+        "routed": 79,
+        "failed": 0,
+        "passes": 8,
+        "rip_ups": 36,
         "refused": null
       },
-      "place_s": 0.005,
-      "route_s": 1.182,
-      "fingerprint": "2b171d7cdf0c9f56",
+      "place_s": 0.162,
+      "route_s": 1.835,
+      "fingerprint": "a3adde3033c94dab",
       "inconsistencies": [],
-      "failures": [
-        "unrouted +5V (8.43,16.60)→(8.43,11.50) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.50, 13.50) mm on F.Cu: a route of BUS27 placed earlier (higher priority) [DRC-002]",
-        "unrouted +5V (8.43,24.20)→(8.43,16.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.50, 22.25) mm on F.Cu: a route of BUS21 placed earlier (higher priority) [DRC-002]; at (8.50, 18.75) mm on F.Cu: a route of BUS23 placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (7.10,46.75)→(10.95,48.40) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.50, 46.75) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (2.23,3.87)→(2.23,19.11) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 5.25) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (2.23,19.11)→(2.23,36.89) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 20.50) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (22.61,50.73)→(40.39,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (23.75, 50.00) mm on F.Cu: a route of BUS9 placed earlier (higher priority) [DRC-002]; at (28.00, 49.25) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (33.00, 49.25) mm on F.Cu: a route of BUS19 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS4 (2.23,44.51)→(9.91,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (0.75, 41.00) mm on B.Cu: a route of BUS6 placed earlier (higher priority) [DRC-002]; at (6.25, 37.75) mm on B.Cu: a route of GND placed earlier (higher priority) [DRC-002]; at (8.00, 48.75) mm on B.Cu: a route of BUS1 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS0 (2.23,49.59)→(12.45,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 51.00) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS3 (6.78,45.00)→(17.53,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (7.50, 44.25) mm on F.Cu: a route of BUS5 placed earlier (higher priority) [DRC-002]; at (14.50, 47.75) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS2 (2.23,47.05)→(14.99,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 45.75) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]; at (0.75, 30.75) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (9.50, 39.50) mm on F.Cu: a route of BUS9 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS13 (4.77,31.81)→(14.99,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (5.75, 30.50) mm on B.Cu: a route of BUS6 placed earlier (higher priority) [DRC-002]; at (10.75, 54.75) mm on B.Cu: a route of BUS1 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS11 (6.78,34.40)→(25.15,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (14.50, 35.75) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (49.50, 42.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS10 (2.23,34.35)→(27.69,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (0.75, 40.50) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]; at (20.75, 54.75) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS15 (6.78,29.30)→(30.23,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.00, 30.75) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]; at (17.00, 38.25) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (49.50, 42.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS18 (2.23,24.19)→(27.69,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 23.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (19.50, 42.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS14 (2.23,29.27)→(32.77,50.73) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 28.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (24.50, 42.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]; at (26.25, 44.25) mm on F.Cu: a route of BUS17 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS16 (2.23,26.73)→(35.31,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 28.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (0.75, 40.50) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]; at (20.75, 54.75) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS22 (2.23,16.57)→(32.77,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 18.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (0.75, 40.50) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]; at (20.75, 54.75) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS25 (4.77,14.03)→(37.85,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (6.00, 15.25) mm on F.Cu: a route of BUS23 placed earlier (higher priority) [DRC-002]; at (9.00, 15.50) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (49.50, 42.50) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]",
-        "unrouted BUS20 (2.23,21.65)→(42.93,53.27) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (1.25, 23.00) mm on F.Cu: a route of BUS12 placed earlier (higher priority) [DRC-002]; at (0.75, 40.50) mm on F.Cu: a route of BUS8 placed earlier (higher priority) [DRC-002]; at (20.75, 54.75) mm on F.Cu: a route of BUS7 placed earlier (higher priority) [DRC-002]"
-      ]
+      "failures": []
     },
     {
-      "board": "qfp_planes_4l",
+      "board": "keepout_cutout_2l",
       "set": "tuning",
       "mode": "given",
-      "level": 3,
+      "level": 2,
       "status": "OK",
       "detail": "",
-      "copper_layers": 4,
-      "parts": 23,
-      "nets": 43,
-      "connections": 88,
-      "routed": 31,
-      "unrouted": 57,
-      "completion_pct": 35.227,
+      "copper_layers": 2,
+      "parts": 27,
+      "nets": 21,
+      "connections": 67,
+      "routed": 65,
+      "unrouted": 2,
+      "completion_pct": 97.015,
       "unplaced": 0,
-      "drc_errors": 41,
+      "drc_errors": 1,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 41
+        "DRC-004": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -686,83 +304,66 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 253.041,
-      "reference_mm": 1023.248,
-      "half_perimeter_mm": 1096.095,
-      "length_ratio": 1.087,
+      "track_mm": 713.129,
+      "reference_mm": 643.592,
+      "half_perimeter_mm": 607.705,
+      "length_ratio": 1.128,
       "worst_detour": {
-        "net": "LED_A",
-        "ratio": 1.281
+        "net": "IO3",
+        "ratio": 1.385
       },
-      "vias": 15,
+      "vias": 39,
       "vias_by_kind": {
-        "through": 15
+        "through": 39
       },
       "layer_mm": {
-        "B.Cu": 37.405,
-        "F.Cu": 215.636
+        "B.Cu": 274.327,
+        "F.Cu": 438.802
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 265,
-        "rows": 185,
-        "layers": 4,
-        "cells": 196100
+        "pitch_mm": 0.1,
+        "columns": 701,
+        "rows": 501,
+        "layers": 2,
+        "cells": 702402
       },
       "router": {
-        "routed": 29,
-        "failed": 59,
-        "rip_ups": 0,
+        "routed": 65,
+        "failed": 2,
+        "passes": 6,
+        "rip_ups": 39,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 2.813,
-      "fingerprint": "2c9ecdf38f76ec89",
+      "place_s": 0.0,
+      "route_s": 2.214,
+      "fingerprint": "f464b63afd23f3f5",
       "inconsistencies": [],
       "failures": [
-        "unrouted +3V3 (49.50,31.50)→(51.75,28.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (49.50, 30.75) mm on F.Cu: a route of GND placed earlier (higher priority) [DRC-002]",
-        "unrouted +3V3 (31.75,28.85)→(35.50,31.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (31.75, 28.75) mm on F.Cu: pad fp_0000000000000000.50 (CS): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (32.85,20.25)→(35.50,16.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.75, 20.25) mm on F.Cu: pad fp_0000000000000000.34 (MDIO): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (19.50,31.50)→(23.15,27.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (19.75, 31.25) mm on F.Cu: pad fp_0000000000000009.2 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (24.25,19.15)→(19.50,16.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.25, 19.25) mm on F.Cu: pad fp_0000000000000000.18 (PB0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (48.25,23.50)→(44.50,27.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (48.25, 23.50) mm on F.Cu: pad fp_0000000000000001.10 (MDIO): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (51.75,28.50)→(48.25,23.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (51.75, 28.50) mm on F.Cu: pad fp_0000000000000001.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (31.75,28.85)→(28.64,36.30) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (31.75, 28.75) mm on F.Cu: pad fp_0000000000000000.50 (CS): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (23.15,27.75)→(24.25,19.15) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 27.75) mm on F.Cu: pad fp_0000000000000000.2 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (23.15,27.75)→(31.75,28.85) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 27.75) mm on F.Cu: pad fp_0000000000000000.2 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (24.25,19.15)→(32.85,20.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.25, 19.25) mm on F.Cu: pad fp_0000000000000000.18 (PB0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (50.00,26.00)→(51.75,23.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (51.00, 24.25) mm on F.Cu: pad fp_0000000000000001.14 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (20.50,16.50)→(23.15,20.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.00, 19.00) mm on F.Cu: a route of +5V placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (24.25,28.85)→(20.50,31.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.25, 28.75) mm on F.Cu: pad fp_0000000000000000.63 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (32.85,27.75)→(36.50,31.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (32.75, 27.75) mm on F.Cu: pad fp_0000000000000000.47 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (31.75,19.15)→(36.50,16.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (31.75, 19.25) mm on F.Cu: pad fp_0000000000000000.31 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (23.15,20.25)→(24.25,28.85) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 20.25) mm on F.Cu: pad fp_0000000000000000.15 (PA7): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (23.15,20.25)→(31.75,19.15) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (23.25, 20.25) mm on F.Cu: pad fp_0000000000000000.15 (PA7): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (24.25,28.85)→(32.85,27.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (24.25, 28.75) mm on F.Cu: pad fp_0000000000000000.63 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted OSC_OUT (13.50,18.00)→(23.15,25.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.75, 18.00) mm on F.Cu: pad fp_0000000000000011.2 (GND): tracks keep 0.200 mm from it [DRC-002]"
+        "GND (32.25,27.50) to (34.00,25.00) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (32.10, 27.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (34.00, 25.50) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]",
+        "GND (34.00,25.00) to (35.75,22.50) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (35.60, 23.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (35.90, 22.60) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]"
       ]
     },
     {
-      "board": "qfp_planes_4l",
+      "board": "keepout_cutout_2l",
       "set": "tuning",
       "mode": "autoplace",
-      "level": 3,
+      "level": 2,
       "status": "OK",
       "detail": "",
-      "copper_layers": 4,
-      "parts": 23,
-      "nets": 43,
-      "connections": 88,
-      "routed": 34,
-      "unrouted": 54,
-      "completion_pct": 38.636,
+      "copper_layers": 2,
+      "parts": 27,
+      "nets": 21,
+      "connections": 67,
+      "routed": 59,
+      "unrouted": 8,
+      "completion_pct": 88.06,
       "unplaced": 0,
-      "drc_errors": 41,
+      "drc_errors": 8,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 41
+        "DRC-004": 8
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -774,235 +375,476 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 172.304,
-      "reference_mm": 517.371,
-      "half_perimeter_mm": 521.21,
-      "length_ratio": 1.295,
+      "track_mm": 300.469,
+      "reference_mm": 336.455,
+      "half_perimeter_mm": 334.575,
+      "length_ratio": 1.059,
+      "worst_detour": {
+        "net": "SDA",
+        "ratio": 1.168
+      },
+      "vias": 24,
+      "vias_by_kind": {
+        "through": 24
+      },
+      "layer_mm": {
+        "B.Cu": 117.618,
+        "F.Cu": 182.851
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 701,
+        "rows": 501,
+        "layers": 2,
+        "cells": 702402
+      },
+      "router": {
+        "routed": 59,
+        "failed": 8,
+        "passes": 7,
+        "rip_ups": 58,
+        "refused": null
+      },
+      "place_s": 0.152,
+      "route_s": 1.053,
+      "fingerprint": "dd2a6ccf8463fb10",
+      "inconsistencies": [],
+      "failures": [
+        "IO0 (2.50,31.35) to (4.75,36.50) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (4.40, 33.60) mm on F.Cu: pad fp_0000000000000016.2 (LED_A): tracks keep 0.200 mm from it [DRC-002]",
+        "IO4 (2.50,21.19) to (8.50,37.75) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (2.50, 22.60) mm on B.Cu: pad fp_000000000000000b.5 (IO3): tracks keep 0.200 mm from it [DRC-002]",
+        "LED (3.50,38.25) to (4.80,35.10) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (3.00, 38.20) mm on F.Cu: pad fp_0000000000000004.31 (IO2): tracks keep 0.200 mm from it [DRC-002]",
+        "NRST (7.25,36.50) to (9.90,37.70) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.40, 36.00) mm on F.Cu: pad fp_0000000000000004.8 (IO5): tracks keep 0.200 mm from it [DRC-002]",
+        "RX (7.73,46.50) to (8.50,38.75) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (9.10, 43.50) mm on F.Cu: pad fp_0000000000000008.2 (ANT): tracks keep 0.200 mm from it [DRC-002]",
+        "TX (5.19,46.50) to (8.50,38.25) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.80, 43.50) mm on F.Cu: pad fp_0000000000000008.1 (RF): tracks keep 0.200 mm from it [DRC-002]",
+        "XIN (6.25,36.50) to (7.00,33.20) mm: BlockedByRoutes: BLOCKED: routes of GND, IO1 close the path, first at (6.25, 35.95) mm on F.Cu; neither could be moved without opening another connection",
+        "XOUT (6.75,36.50) to (9.20,34.80) mm: PadNotEscapable: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (6.90, 35.90) mm on F.Cu: pad fp_0000000000000004.7 (NRST): tracks keep 0.200 mm from it [DRC-002]"
+      ]
+    },
+    {
+      "board": "bus_2l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 2,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 2,
+      "parts": 12,
+      "nets": 34,
+      "connections": 66,
+      "routed": 66,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2704.612,
+      "reference_mm": 2661.984,
+      "half_perimeter_mm": 2743.44,
+      "length_ratio": 1.016,
       "worst_detour": {
         "net": "+5V",
-        "ratio": 1.303
+        "ratio": 1.061
       },
-      "vias": 14,
+      "vias": 35,
       "vias_by_kind": {
-        "through": 14
+        "through": 35
       },
       "layer_mm": {
-        "B.Cu": 62.866,
-        "F.Cu": 109.437
+        "B.Cu": 276.771,
+        "F.Cu": 2427.841
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 265,
-        "rows": 185,
-        "layers": 4,
-        "cells": 196100
+        "pitch_mm": 0.1,
+        "columns": 841,
+        "rows": 561,
+        "layers": 2,
+        "cells": 943602
       },
       "router": {
-        "routed": 33,
-        "failed": 55,
-        "rip_ups": 0,
+        "routed": 66,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 49,
         "refused": null
       },
-      "place_s": 0.05,
-      "route_s": 2.636,
-      "fingerprint": "e2490274a257e091",
+      "place_s": 0.0,
+      "route_s": 4.19,
+      "fingerprint": "ee0627278d86be4a",
       "inconsistencies": [],
-      "failures": [
-        "unrouted +3V3 (57.75,24.85)→(57.80,26.60) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (57.75, 24.75) mm on F.Cu: pad fp_0000000000000000.18 (PB0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (47.40,22.30)→(49.15,23.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (48.00, 22.50) mm on F.Cu: pad fp_0000000000000000.35 (MDC): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (50.25,15.15)→(51.70,13.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (50.25, 15.25) mm on F.Cu: pad fp_0000000000000000.50 (CS): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (45.25,23.50)→(47.40,22.30) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (45.25, 23.50) mm on F.Cu: pad fp_0000000000000001.10 (MDIO): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (41.75,18.50)→(45.25,23.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (41.75, 18.50) mm on F.Cu: pad fp_0000000000000001.26 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (58.85,16.25)→(64.27,11.57) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (58.75, 16.25) mm on F.Cu: pad fp_0000000000000000.2 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (47.40,22.30)→(50.25,15.15) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (48.00, 17.50) mm on F.Cu: pad fp_0000000000000000.45 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (51.70,13.40)→(58.85,16.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (52.00, 13.50) mm on F.Cu: pad fp_0000000000000013.2 (SDA): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted +3V3 (49.15,23.75)→(57.75,24.85) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (49.25, 23.75) mm on F.Cu: pad fp_0000000000000000.34 (MDIO): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (59.50,13.00)→(57.75,15.15) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (57.75, 15.25) mm on F.Cu: pad fp_0000000000000000.63 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (41.75,23.50)→(43.50,21.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (41.75, 23.50) mm on F.Cu: pad fp_0000000000000001.15 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (59.55,31.00)→(58.85,23.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (59.50, 27.00) mm on F.Cu: pad fp_0000000000000012.2 (NRST): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (43.50,21.00)→(49.15,16.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (45.25, 20.25) mm on F.Cu: pad fp_0000000000000001.3 (TXEN): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (43.50,21.00)→(50.25,24.85) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (45.25, 21.00) mm on F.Cu: pad fp_0000000000000001.4 (RXD0): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted GND (50.25,24.85)→(49.60,32.70) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (50.25, 24.75) mm on F.Cu: pad fp_0000000000000000.31 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted OSC_OUT (57.90,13.00)→(58.85,18.75) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (58.00, 14.00) mm on F.Cu: pad fp_0000000000000000.64 (GND): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SCK (51.25,15.15)→(52.20,9.37) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (51.25, 15.25) mm on F.Cu: pad fp_0000000000000000.50 (CS): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted OSC_IN (58.85,18.25)→(59.50,10.80) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (58.75, 18.25) mm on F.Cu: pad fp_0000000000000000.4 (no net): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted MDIO (47.40,23.30)→(49.15,23.25) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (48.25, 23.25) mm on F.Cu: pad fp_0000000000000000.33 (+3V3): tracks keep 0.200 mm from it [DRC-002]",
-        "unrouted SDA (52.70,13.40)→(52.75,15.15) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (52.75, 14.25) mm on F.Cu: pad fp_0000000000000000.53 (MOSI): tracks keep 0.200 mm from it [DRC-002]"
-      ]
+      "failures": []
     },
     {
-      "board": "usb_mem_pairs_4l",
-      "set": "tuning",
-      "mode": "given",
-      "level": 4,
-      "status": "OK",
-      "detail": "",
-      "copper_layers": 4,
-      "parts": 16,
-      "nets": 36,
-      "connections": 80,
-      "routed": 69,
-      "unrouted": 11,
-      "completion_pct": 86.25,
-      "unplaced": 0,
-      "drc_errors": 11,
-      "drc_errors_excluding_unrouted": 3,
-      "drc_errors_by_rule": {
-        "DRC-004": 8,
-        "DRC-024": 3
-      },
-      "drc_errors_before_routing": {},
-      "drc_unknown_rules": [
-        "DRC-002",
-        "DRC-008",
-        "DRC-014",
-        "DRC-025",
-        "DRC-026",
-        "DRC-027",
-        "DRC-028",
-        "DRC-029",
-        "DRC-030"
-      ],
-      "track_mm": 872.139,
-      "reference_mm": 865.464,
-      "half_perimeter_mm": 872.27,
-      "length_ratio": 1.145,
-      "worst_detour": {
-        "net": "LV1_N",
-        "ratio": 1.652
-      },
-      "vias": 30,
-      "vias_by_kind": {
-        "through": 30
-      },
-      "layer_mm": {
-        "B.Cu": 213.485,
-        "F.Cu": 658.654
-      },
-      "pairs": [
-        {
-          "positive": "LV0_P",
-          "negative": "LV0_N",
-          "fully_routed": true,
-          "coupled_fraction": 0,
-          "skew_mm": 1.908,
-          "max_skew_mm": 0.15
-        },
-        {
-          "positive": "LV1_P",
-          "negative": "LV1_N",
-          "fully_routed": true,
-          "coupled_fraction": 0,
-          "skew_mm": 2.574,
-          "max_skew_mm": 0.15
-        },
-        {
-          "positive": "LVC_P",
-          "negative": "LVC_N",
-          "fully_routed": true,
-          "coupled_fraction": 0,
-          "skew_mm": 0.488,
-          "max_skew_mm": 0.15
-        },
-        {
-          "positive": "USB_P",
-          "negative": "USB_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
-          "max_skew_mm": 0.15
-        }
-      ],
-      "groups": [
-        {
-          "name": "DATA",
-          "fully_routed": false,
-          "spread_mm": 15.962,
-          "max_spread_mm": 1
-        }
-      ],
-      "grid": {
-        "pitch_mm": 0.25,
-        "columns": 289,
-        "rows": 201,
-        "layers": 4,
-        "cells": 232356
-      },
-      "router": {
-        "routed": 68,
-        "failed": 12,
-        "rip_ups": 0,
-        "refused": null
-      },
-      "place_s": 0,
-      "route_s": 1.315,
-      "fingerprint": "cde775b4a9cc1c18",
-      "inconsistencies": [],
-      "failures": [
-        "unrouted GND (12.50,15.00)→(16.90,20.00) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (12.50, 15.50) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (18.00,33.10)→(12.50,38.00) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (17.75, 33.00) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (16.90,20.00)→(18.00,33.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (16.00, 20.00) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted USB_N (13.25,7.90)→(14.25,7.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.25, 8.00) mm on F.Cu: pad fp_0000000000000003.A5 (CC1): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted USB_P (13.75,7.90)→(14.75,7.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (13.75, 8.00) mm on F.Cu: pad fp_0000000000000003.B7 (USB_N): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted USB_P (14.75,7.90)→(19.00,18.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (14.75, 8.00) mm on F.Cu: pad fp_0000000000000003.A7 (USB_N): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted USB_N (14.25,7.90)→(19.50,18.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (14.25, 8.00) mm on F.Cu: pad fp_0000000000000003.A6 (USB_P): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted CC2 (15.75,7.90)→(20.50,11.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (15.75, 8.00) mm on F.Cu: pad fp_0000000000000003.A8 (no net): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted CC1 (6.50,11.00)→(12.75,7.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (7.00, 11.00) mm on F.Cu: pad fp_0000000000000006.2 (GND): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted A3 (31.10,25.50)→(44.60,22.80) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (40.75, 25.50) mm on F.Cu: a route of A2 placed earlier (higher priority) [DRC-002]",
-        "unrouted D3 (31.10,30.00)→(44.60,33.20) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (40.50, 30.00) mm on F.Cu: a route of D4 placed earlier (higher priority) [DRC-002]",
-        "unrouted WE (31.10,23.00)→(44.60,18.80) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (39.25, 23.00) mm on F.Cu: a route of A7 placed earlier (higher priority) [DRC-002]"
-      ]
-    },
-    {
-      "board": "usb_mem_pairs_4l",
+      "board": "bus_2l",
       "set": "tuning",
       "mode": "autoplace",
-      "level": 4,
+      "level": 2,
       "status": "OK",
       "detail": "",
-      "copper_layers": 4,
-      "parts": 16,
-      "nets": 36,
-      "connections": 80,
-      "routed": 62,
-      "unrouted": 18,
-      "completion_pct": 77.5,
+      "copper_layers": 2,
+      "parts": 12,
+      "nets": 34,
+      "connections": 66,
+      "routed": 66,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 15,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 15
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
         "DRC-008",
         "DRC-014",
-        "DRC-024",
-        "DRC-025",
-        "DRC-026",
         "DRC-027",
-        "DRC-028",
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 390.433,
-      "reference_mm": 343.482,
-      "half_perimeter_mm": 328.63,
-      "length_ratio": 1.892,
+      "track_mm": 1382.607,
+      "reference_mm": 1354.226,
+      "half_perimeter_mm": 1820.115,
+      "length_ratio": 1.021,
       "worst_detour": {
-        "net": "D4",
-        "ratio": 4.096
+        "net": "BUS0",
+        "ratio": 1.193
       },
       "vias": 33,
       "vias_by_kind": {
         "through": 33
       },
       "layer_mm": {
-        "B.Cu": 108.711,
-        "F.Cu": 281.722
+        "B.Cu": 703.141,
+        "F.Cu": 679.466
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 841,
+        "rows": 561,
+        "layers": 2,
+        "cells": 943602
+      },
+      "router": {
+        "routed": 66,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 59,
+        "refused": null
+      },
+      "place_s": 0.01,
+      "route_s": 1.79,
+      "fingerprint": "c6f7748e021fb92a",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "qfp_planes_4l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 23,
+      "nets": 43,
+      "connections": 88,
+      "routed": 87,
+      "unrouted": 1,
+      "completion_pct": 98.864,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 829.354,
+      "reference_mm": 1023.248,
+      "half_perimeter_mm": 1096.095,
+      "length_ratio": 1.109,
+      "worst_detour": {
+        "net": "PB3",
+        "ratio": 1.396
+      },
+      "vias": 84,
+      "vias_by_kind": {
+        "through": 84
+      },
+      "layer_mm": {
+        "B.Cu": 295.966,
+        "F.Cu": 533.388
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 661,
+        "rows": 461,
+        "layers": 2,
+        "cells": 609442
+      },
+      "router": {
+        "routed": 87,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 96,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 1.359,
+      "fingerprint": "0dc2cf081167436b",
+      "inconsistencies": [],
+      "failures": [
+        "CRS (32.85,22.25) to (47.50,25.25) mm: BlockedByRoutes: BLOCKED: routes of REFCLK, RXD1 close the path, first at (38.35, 22.25) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "qfp_planes_4l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 3,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 23,
+      "nets": 43,
+      "connections": 88,
+      "routed": 87,
+      "unrouted": 1,
+      "completion_pct": 98.864,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {
+        "DRC-004": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 432.79,
+      "reference_mm": 517.371,
+      "half_perimeter_mm": 521.21,
+      "length_ratio": 1.232,
+      "worst_detour": {
+        "net": "REFCLK",
+        "ratio": 3.522
+      },
+      "vias": 73,
+      "vias_by_kind": {
+        "through": 73
+      },
+      "layer_mm": {
+        "B.Cu": 248.386,
+        "F.Cu": 184.404
+      },
+      "pairs": [],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 661,
+        "rows": 461,
+        "layers": 2,
+        "cells": 609442
+      },
+      "router": {
+        "routed": 87,
+        "failed": 1,
+        "passes": 13,
+        "rip_ups": 173,
+        "refused": null
+      },
+      "place_s": 0.088,
+      "route_s": 0.524,
+      "fingerprint": "905d8edc69341956",
+      "inconsistencies": [],
+      "failures": [
+        "RXD1 (46.00,21.25) to (49.15,21.25) mm: BlockedByRoutes: BLOCKED: routes of CRS, RXD0 close the path, first at (46.05, 21.25) mm on F.Cu; neither could be moved without opening another connection"
+      ]
+    },
+    {
+      "board": "usb_mem_pairs_4l",
+      "set": "tuning",
+      "mode": "given",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 16,
+      "nets": 36,
+      "connections": 80,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 1,
+      "drc_errors_by_rule": {
+        "DRC-024": 1
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 602.073,
+      "reference_mm": 865.464,
+      "half_perimeter_mm": 872.27,
+      "length_ratio": 1.058,
+      "worst_detour": {
+        "net": "USB_P",
+        "ratio": 1.146
+      },
+      "vias": 48,
+      "vias_by_kind": {
+        "through": 48
+      },
+      "layer_mm": {
+        "B.Cu": 79.214,
+        "F.Cu": 522.86
+      },
+      "pairs": [
+        {
+          "positive": "LV0_P",
+          "negative": "LV0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.982,
+          "skew_mm": 0.033,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LV1_P",
+          "negative": "LV1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.982,
+          "skew_mm": 0.017,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "LVC_P",
+          "negative": "LVC_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.981,
+          "skew_mm": 0.017,
+          "max_skew_mm": 0.15
+        },
+        {
+          "positive": "USB_P",
+          "negative": "USB_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.262,
+          "max_skew_mm": 0.15
+        }
+      ],
+      "groups": [
+        {
+          "name": "DATA",
+          "fully_routed": true,
+          "spread_mm": 1.325,
+          "max_spread_mm": 1.0
+        }
+      ],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 721,
+        "rows": 501,
+        "layers": 2,
+        "cells": 722442
+      },
+      "router": {
+        "routed": 80,
+        "failed": 0,
+        "passes": 4,
+        "rip_ups": 12,
+        "refused": null
+      },
+      "place_s": 0.0,
+      "route_s": 0.789,
+      "fingerprint": "e232672378dd7a33",
+      "inconsistencies": [],
+      "failures": []
+    },
+    {
+      "board": "usb_mem_pairs_4l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 4,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 4,
+      "parts": 16,
+      "nets": 36,
+      "connections": 80,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 0,
+      "drc_errors_excluding_unrouted": 0,
+      "drc_errors_by_rule": {},
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-028",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 222.925,
+      "reference_mm": 343.482,
+      "half_perimeter_mm": 328.63,
+      "length_ratio": 1.316,
+      "worst_detour": {
+        "net": "A1",
+        "ratio": 2.904
+      },
+      "vias": 73,
+      "vias_by_kind": {
+        "through": 73
+      },
+      "layer_mm": {
+        "B.Cu": 96.074,
+        "F.Cu": 126.851
       },
       "pairs": [
         {
@@ -1032,58 +874,39 @@
         {
           "positive": "USB_P",
           "negative": "USB_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.043,
           "max_skew_mm": 0.15
         }
       ],
       "groups": [
         {
           "name": "DATA",
-          "fully_routed": false,
-          "spread_mm": 12.863,
-          "max_spread_mm": 1
+          "fully_routed": true,
+          "spread_mm": 4.873,
+          "max_spread_mm": 1.0
         }
       ],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 289,
-        "rows": 201,
-        "layers": 4,
-        "cells": 232356
+        "pitch_mm": 0.1,
+        "columns": 721,
+        "rows": 501,
+        "layers": 2,
+        "cells": 722442
       },
       "router": {
-        "routed": 61,
-        "failed": 19,
-        "rip_ups": 0,
+        "routed": 80,
+        "failed": 0,
+        "passes": 9,
+        "rip_ups": 55,
         "refused": null
       },
-      "place_s": 0.031,
-      "route_s": 1.268,
-      "fingerprint": "4381017ee6981b8b",
+      "place_s": 0.055,
+      "route_s": 0.344,
+      "fingerprint": "5aa74172bd292fae",
       "inconsistencies": [],
-      "failures": [
-        "unrouted +3V3 (5.10,23.60)→(7.40,20.00) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (6.50, 21.00) mm on F.Cu: a route of SDA placed earlier (higher priority) [DRC-002]",
-        "unrouted +3V3 (7.40,20.00)→(15.50,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.00, 22.00) mm on F.Cu: a route of D1 placed earlier (higher priority) [DRC-002]; at (11.50, 22.25) mm on F.Cu: a route of D7 placed earlier (higher priority) [DRC-002]; at (12.75, 22.25) mm on F.Cu: a route of CLK placed earlier (higher priority) [DRC-002]",
-        "unrouted +3V3 (7.40,20.00)→(8.50,6.90) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (6.50, 20.00) mm on F.Cu: a route of SDA placed earlier (higher priority) [DRC-002]; at (6.25, 17.75) mm on F.Cu: a route of LVC_N placed earlier (higher priority) [DRC-002]; at (6.25, 16.75) mm on F.Cu: a route of LVC_P placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (5.10,19.20)→(8.50,21.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (6.00, 19.25) mm on F.Cu: a route of SDA placed earlier (higher priority) [DRC-002]",
-        "unrouted USB_N (29.25,5.90)→(30.25,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (29.25, 6.00) mm on F.Cu: pad fp_0000000000000003.A5 (CC1): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted USB_P (29.75,5.90)→(30.75,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (29.75, 6.00) mm on F.Cu: pad fp_0000000000000003.B7 (USB_N): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted USB_N (21.60,9.50)→(29.25,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.50, 9.50) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted USB_P (21.60,9.00)→(29.75,5.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (22.50, 9.00) mm on F.Cu: a route of +3V3 placed earlier (higher priority) [DRC-002]",
-        "unrouted CC1 (28.75,5.90)→(28.80,7.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (28.75, 6.00) mm on F.Cu: pad fp_0000000000000003.B8 (no net): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted CC2 (31.75,5.90)→(31.80,7.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (31.75, 6.00) mm on F.Cu: pad fp_0000000000000003.A8 (no net): tracks keep 0.150 mm from it [DRC-002]",
-        "unrouted D5 (9.90,23.60)→(11.50,21.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (11.50, 22.25) mm on F.Cu: a route of D7 placed earlier (higher priority) [DRC-002]",
-        "unrouted D3 (8.30,23.60)→(10.50,21.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (8.50, 22.50) mm on F.Cu: a route of D1 placed earlier (higher priority) [DRC-002]",
-        "unrouted D2 (7.50,23.60)→(10.00,21.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (7.50, 22.75) mm on F.Cu: a route of D1 placed earlier (higher priority) [DRC-002]",
-        "unrouted D0 (5.90,23.60)→(9.00,21.10) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (6.50, 22.50) mm on F.Cu: a route of D1 placed earlier (higher priority) [DRC-002]",
-        "unrouted A4 (15.50,21.10)→(19.50,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (15.50, 22.00) mm on F.Cu: a route of A1 placed earlier (higher priority) [DRC-002]",
-        "unrouted A6 (16.50,21.10)→(21.10,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (16.50, 22.25) mm on F.Cu: a route of A1 placed earlier (higher priority) [DRC-002]; at (20.25, 22.50) mm on F.Cu: a route of A5 placed earlier (higher priority) [DRC-002]",
-        "unrouted A7 (17.00,21.10)→(21.90,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (17.00, 22.25) mm on F.Cu: a route of A1 placed earlier (higher priority) [DRC-002]; at (20.25, 22.25) mm on F.Cu: a route of A5 placed earlier (higher priority) [DRC-002]",
-        "unrouted CAS (18.00,21.10)→(23.50,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (20.25, 22.25) mm on F.Cu: a route of A5 placed earlier (higher priority) [DRC-002]; at (22.25, 22.25) mm on F.Cu: a route of WE placed earlier (higher priority) [DRC-002]",
-        "unrouted RAS (18.50,21.10)→(24.30,23.60) mm: NO_LEGAL_PATH: routes placed earlier (higher priority, not ripped up) close the path; at (20.25, 22.25) mm on F.Cu: a route of A5 placed earlier (higher priority) [DRC-002]; at (22.25, 22.25) mm on F.Cu: a route of WE placed earlier (higher priority) [DRC-002]"
-      ]
+      "failures": []
     },
     {
       "board": "bga256_6l",
@@ -1096,15 +919,13 @@
       "parts": 25,
       "nets": 100,
       "connections": 196,
-      "routed": 101,
-      "unrouted": 95,
-      "completion_pct": 51.531,
+      "routed": 196,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 51,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 51
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -1115,64 +936,45 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1618.942,
+      "track_mm": 2386.43,
       "reference_mm": 2692.052,
       "half_perimeter_mm": 2713.71,
-      "length_ratio": 1.092,
+      "length_ratio": 1.017,
       "worst_detour": {
-        "net": "M0",
-        "ratio": 1.392
+        "net": "LED2",
+        "ratio": 1.087
       },
-      "vias": 63,
+      "vias": 144,
       "vias_by_kind": {
-        "through": 63
+        "through": 144
       },
       "layer_mm": {
-        "B.Cu": 40.252,
-        "F.Cu": 1264.426,
-        "In2.Cu": 314.265
+        "B.Cu": 156.58,
+        "F.Cu": 1686.867,
+        "In2.Cu": 284.417,
+        "In3.Cu": 258.565
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 305,
-        "rows": 257,
-        "layers": 6,
-        "cells": 470310
+        "pitch_mm": 0.1,
+        "columns": 761,
+        "rows": 641,
+        "layers": 4,
+        "cells": 1951204
       },
       "router": {
-        "routed": 100,
-        "failed": 96,
-        "rip_ups": 0,
+        "routed": 196,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 130,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 20.791,
-      "fingerprint": "bded14e123c96ec3",
+      "place_s": 0.0,
+      "route_s": 3.561,
+      "fingerprint": "fbe22a1a0dceb213",
       "inconsistencies": [],
-      "failures": [
-        "unrouted +3V3 (40.00,34.00)→(40.50,33.60) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (40.50, 33.50) mm on F.Cu: pad fp_0000000000000000.G12 (no net): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (40.00,30.80)→(40.50,30.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (40.50, 30.50) mm on F.Cu: pad fp_0000000000000000.K12 (no net): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (40.00,34.00)→(39.20,33.20) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (39.20,33.20)→(38.40,32.40) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (38.40,32.40)→(39.20,31.60) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (39.20,31.60)→(38.40,30.80) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (39.00, 31.25) mm on F.Cu: pad fp_0000000000000000.K10 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (38.40,30.80)→(39.20,30.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (39.20,30.00)→(40.00,30.80) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (39.20,31.60)→(40.00,32.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (39.50, 32.00) mm on F.Cu: pad fp_0000000000000000.H10 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (39.20,33.20)→(38.40,34.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (40.00,48.60)→(40.00,34.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (40.00, 41.25) mm on F.Cu: a route of M21 placed earlier (higher priority) [DRC-002]",
-        "unrouted +3V3 (39.20,30.00)→(26.70,11.90) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (39.25, 29.50) mm on F.Cu: pad fp_0000000000000000.M10 (no net): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (39.20,30.80)→(39.50,30.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path no via fits at (39.50, 30.50) mm on B.Cu: pad fp_0000000000000000.L10 (+3V3): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (39.20,34.00)→(39.50,33.60) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (39.50, 33.50) mm on F.Cu: pad fp_0000000000000000.G10 (+3V3): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (35.50,33.60)→(36.00,34.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (36.00, 34.00) mm on B.Cu: pad fp_0000000000000014.1 (VCORE): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (36.00,30.80)→(35.50,30.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (35.50, 30.50) mm on F.Cu: pad fp_0000000000000000.K5 (no net): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (39.50,30.40)→(40.00,30.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (40.00, 30.00) mm on B.Cu: pad fp_0000000000000015.1 (+3V3): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (39.50,33.60)→(40.00,33.20) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (40.00, 33.25) mm on B.Cu: pad fp_0000000000000016.1 (+3V3): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (36.00,34.00)→(36.80,33.20) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (36.80,33.20)→(36.00,32.40) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found"
-      ]
+      "failures": []
     },
     {
       "board": "bga256_6l",
@@ -1185,14 +987,14 @@
       "parts": 25,
       "nets": 100,
       "connections": 196,
-      "routed": 77,
-      "unrouted": 119,
-      "completion_pct": 39.286,
+      "routed": 191,
+      "unrouted": 5,
+      "completion_pct": 97.449,
       "unplaced": 0,
-      "drc_errors": 78,
+      "drc_errors": 5,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 78
+        "DRC-004": 5
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -1204,66 +1006,50 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 603.952,
+      "track_mm": 1422.318,
       "reference_mm": 1404.885,
       "half_perimeter_mm": 1568.62,
-      "length_ratio": 1.433,
+      "length_ratio": 1.258,
       "worst_detour": {
-        "net": "W3",
-        "ratio": 4.742
+        "net": "M3",
+        "ratio": 3.66
       },
-      "vias": 47,
+      "vias": 205,
       "vias_by_kind": {
-        "through": 47
+        "through": 205
       },
       "layer_mm": {
-        "B.Cu": 88.189,
-        "F.Cu": 323.537,
-        "In2.Cu": 171.18,
-        "In3.Cu": 21.046
+        "B.Cu": 264.979,
+        "F.Cu": 496.329,
+        "In2.Cu": 354.31,
+        "In3.Cu": 306.701
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 305,
-        "rows": 257,
-        "layers": 6,
-        "cells": 470310
+        "pitch_mm": 0.1,
+        "columns": 761,
+        "rows": 641,
+        "layers": 4,
+        "cells": 1951204
       },
       "router": {
-        "routed": 81,
-        "failed": 115,
-        "rip_ups": 0,
+        "routed": 191,
+        "failed": 5,
+        "passes": 30,
+        "rip_ups": 768,
         "refused": null
       },
-      "place_s": 0.089,
-      "route_s": 21.173,
-      "fingerprint": "dfc69b7ed5537010",
-      "inconsistencies": [
-        "CLAIM: the router reports 115 open connection(s), the copper has 119"
-      ],
+      "place_s": 0.16,
+      "route_s": 44.987,
+      "fingerprint": "397d88fa4544b501",
+      "inconsistencies": [],
       "failures": [
-        "unrouted +3V3 (61.50,22.80)→(62.30,22.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (61.50,22.80)→(62.30,23.60) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (62.30,22.00)→(63.10,22.80) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (63.10,22.80)→(63.90,22.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (63.50, 22.50) mm on F.Cu: pad fp_0000000000000000.H10 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (63.10,22.80)→(63.90,23.60) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (63.50, 23.00) mm on F.Cu: pad fp_0000000000000000.H10 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +3V3 (63.90,22.00)→(64.70,22.80) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (64.70,22.80)→(65.50,22.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (64.70,22.80)→(65.50,23.60) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +3V3 (55.70,27.64)→(61.50,22.80) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (56.75, 27.50) mm on F.Cu: a route of MISO placed earlier (higher priority) [DRC-002]",
-        "unrouted GND (61.50,22.00)→(62.30,22.80) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (62.30,22.80)→(61.50,23.60) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (61.50,23.60)→(62.30,24.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (61.75, 24.00) mm on F.Cu: pad fp_0000000000000000.L8 (VCORE): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (62.30,22.80)→(63.10,22.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (62.30,22.80)→(63.10,23.60) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (62.30,24.40)→(61.50,25.20) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (61.50,25.20)→(62.30,26.00) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (62.30,24.40)→(63.10,25.20) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (62.50, 24.75) mm on F.Cu: pad fp_0000000000000000.K7 (VCORE): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (63.10,22.00)→(63.90,22.80) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (63.50, 22.25) mm on F.Cu: pad fp_0000000000000000.H11 (+3V3): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted GND (63.10,23.60)→(63.90,24.40) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted GND (63.10,25.20)→(63.90,26.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (63.50, 25.50) mm on F.Cu: pad fp_0000000000000000.H7 (VCORE): tracks keep 0.125 mm from it [DRC-002]"
+        "M4 (67.00,42.90) to (68.70,27.60) mm: BlockedByRoutes: BLOCKED: routes of M8, W4, W2, W7, M6 close the path, first at (67.30, 42.10) mm on F.Cu; neither could be moved without opening another connection",
+        "VCORE (63.90,25.20) to (64.70,26.00) mm: BlockedByRoutes: BLOCKED: routes of GND close the path, first at (64.35, 25.65) mm on F.Cu; neither could be moved without opening another connection",
+        "W1 (68.70,30.00) to (74.60,37.80) mm: BlockedByRoutes: BLOCKED: routes of M1, W8, GND, M5, W9, W3 close the path, first at (68.70, 30.10) mm on F.Cu; neither could be moved without opening another connection",
+        "W20 (61.50,29.20) to (71.40,28.20) mm: BlockedByRoutes: BLOCKED: routes of M1, W12, W2, W16, W9, M2 close the path, first at (70.30, 28.80) mm on F.Cu; neither could be moved without opening another connection",
+        "W5 (67.10,30.00) to (74.60,36.20) mm: BlockedByRoutes: BLOCKED: routes of W6, M1, GND, W7 close the path, first at (67.10, 30.00) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -1277,119 +1063,213 @@
       "parts": 17,
       "nets": 181,
       "connections": 320,
-      "routed": 97,
-      "unrouted": 223,
-      "completion_pct": 30.313,
+      "routed": 320,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 130,
-      "drc_errors_excluding_unrouted": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 3,
       "drc_errors_by_rule": {
-        "DRC-004": 130
+        "DRC-024": 3
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
         "DRC-008",
         "DRC-014",
-        "DRC-024",
-        "DRC-025",
         "DRC-026",
         "DRC-027",
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1698.172,
+      "track_mm": 4877.859,
       "reference_mm": 5368.064,
       "half_perimeter_mm": 5374.74,
-      "length_ratio": 1.046,
+      "length_ratio": 1.007,
       "worst_detour": {
-        "net": "E28",
-        "ratio": 1.261
+        "net": "L39",
+        "ratio": 1.072
       },
-      "vias": 66,
+      "vias": 319,
       "vias_by_kind": {
-        "through": 66
+        "blind": 26,
+        "through": 293
       },
       "layer_mm": {
-        "B.Cu": 4.25,
-        "F.Cu": 1094.1,
-        "In2.Cu": 542.94,
-        "In3.Cu": 56.882
+        "B.Cu": 1.883,
+        "F.Cu": 2149.969,
+        "In10.Cu": 50.908,
+        "In13.Cu": 25.84,
+        "In2.Cu": 1596.565,
+        "In3.Cu": 714.824,
+        "In5.Cu": 178.98,
+        "In7.Cu": 158.891
       },
       "pairs": [
         {
           "positive": "SER0_P",
           "negative": "SER0_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.031,
           "max_skew_mm": 0.2
         },
         {
           "positive": "SER1_P",
           "negative": "SER1_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.8,
           "max_skew_mm": 0.2
         },
         {
           "positive": "SER2_P",
           "negative": "SER2_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.463,
           "max_skew_mm": 0.2
         },
         {
           "positive": "SER3_P",
           "negative": "SER3_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.8,
           "max_skew_mm": 0.2
         }
       ],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 441,
-        "rows": 361,
-        "layers": 16,
-        "cells": 2547216
+        "pitch_mm": 0.1,
+        "columns": 1101,
+        "rows": 901,
+        "layers": 10,
+        "cells": 9920010
       },
       "router": {
-        "routed": 95,
-        "failed": 225,
-        "rip_ups": 0,
+        "routed": 320,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 167,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 882.35,
-      "fingerprint": "c7ae78d8f1d79dc4",
+      "place_s": 0.0,
+      "route_s": 25.399,
+      "fingerprint": "fd8d9abfec41ca7a",
       "inconsistencies": [],
-      "failures": [
-        "unrouted +1V8 (47.50,43.00)→(47.50,43.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path no via fits at (47.50, 43.50) mm on F.Cu: an obstacle on another layer of the via span",
-        "unrouted +1V8 (47.50,47.00)→(47.50,47.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path no via fits at (47.50, 47.50) mm on F.Cu: an obstacle on another layer of the via span",
-        "unrouted +1V8 (46.50,42.50)→(47.50,43.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (47.00, 42.50) mm on F.Cu: pad fp_0000000000000000.N13 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +1V8 (47.50,43.00)→(48.50,42.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path no via fits at (48.50, 42.50) mm on F.Cu: an obstacle on another layer of the via span",
-        "unrouted +1V8 (46.50,46.50)→(47.50,47.00) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (47.00, 46.50) mm on F.Cu: pad fp_0000000000000000.J13 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +1V8 (47.50,47.00)→(48.50,46.50) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path no via fits at (48.50, 46.50) mm on F.Cu: an obstacle on another layer of the via span",
-        "unrouted +1V8 (82.40,43.80)→(83.20,44.60) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (82.75, 44.00) mm on F.Cu: pad fp_0000000000000001.J9 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +1V8 (83.20,44.60)→(82.40,45.40) mm: NO_LEGAL_PATH: fixed copper and drills close every path; first obstacle on the shortest path at (83.00, 45.00) mm on F.Cu: pad fp_0000000000000001.G9 (GND): tracks keep 0.125 mm from it [DRC-002]",
-        "unrouted +1V8 (82.40,45.40)→(83.20,46.20) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (45.50,41.50)→(46.50,42.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (46.50,42.50)→(45.50,43.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (45.50,43.50)→(46.50,44.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (46.50,42.50)→(47.50,41.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (46.50,44.50)→(45.50,45.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (45.50,45.50)→(46.50,46.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (46.50,44.50)→(47.50,45.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (46.50,46.50)→(45.50,47.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (45.50,47.50)→(46.50,48.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (47.50,43.50)→(48.50,44.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found",
-        "unrouted +1V8 (47.50,47.50)→(48.50,48.50) mm: NO_LEGAL_PATH: search budget exhausted (2000000 expansions) before a path was found"
-      ]
+      "failures": []
+    },
+    {
+      "board": "dual_bga_16l",
+      "set": "tuning",
+      "mode": "autoplace",
+      "level": 5,
+      "status": "OK",
+      "detail": "",
+      "copper_layers": 16,
+      "parts": 17,
+      "nets": 181,
+      "connections": 320,
+      "routed": 320,
+      "unrouted": 0,
+      "completion_pct": 100.0,
+      "unplaced": 0,
+      "drc_errors": 3,
+      "drc_errors_excluding_unrouted": 3,
+      "drc_errors_by_rule": {
+        "DRC-024": 3
+      },
+      "drc_errors_before_routing": {},
+      "drc_unknown_rules": [
+        "DRC-002",
+        "DRC-008",
+        "DRC-014",
+        "DRC-026",
+        "DRC-027",
+        "DRC-029",
+        "DRC-030"
+      ],
+      "track_mm": 2530.116,
+      "reference_mm": 2749.506,
+      "half_perimeter_mm": 3205.71,
+      "length_ratio": 1.044,
+      "worst_detour": {
+        "net": "L38",
+        "ratio": 2.189
+      },
+      "vias": 348,
+      "vias_by_kind": {
+        "blind": 40,
+        "buried": 4,
+        "through": 304
+      },
+      "layer_mm": {
+        "B.Cu": 116.585,
+        "F.Cu": 834.903,
+        "In10.Cu": 18.358,
+        "In12.Cu": 118.929,
+        "In13.Cu": 46.397,
+        "In2.Cu": 681.479,
+        "In3.Cu": 256.628,
+        "In5.Cu": 233.114,
+        "In7.Cu": 91.489,
+        "In8.Cu": 132.233
+      },
+      "pairs": [
+        {
+          "positive": "SER0_P",
+          "negative": "SER0_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.09,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER1_P",
+          "negative": "SER1_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 1.231,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER2_P",
+          "negative": "SER2_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.731,
+          "max_skew_mm": 0.2
+        },
+        {
+          "positive": "SER3_P",
+          "negative": "SER3_N",
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 0.294,
+          "max_skew_mm": 0.2
+        }
+      ],
+      "groups": [],
+      "grid": {
+        "pitch_mm": 0.1,
+        "columns": 1101,
+        "rows": 901,
+        "layers": 10,
+        "cells": 9920010
+      },
+      "router": {
+        "routed": 320,
+        "failed": 0,
+        "passes": 10,
+        "rip_ups": 297,
+        "refused": null
+      },
+      "place_s": 0.106,
+      "route_s": 24.633,
+      "fingerprint": "a10f01bcea2b8bdf",
+      "inconsistencies": [],
+      "failures": []
     },
     {
       "board": "usbc_charger_2l",
@@ -1402,15 +1282,13 @@
       "parts": 22,
       "nets": 21,
       "connections": 62,
-      "routed": 28,
-      "unrouted": 34,
-      "completion_pct": 45.161,
+      "routed": 62,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 20,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 20
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -1421,40 +1299,41 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 186.227,
+      "track_mm": 367.673,
       "reference_mm": 350.456,
       "half_perimeter_mm": 324.345,
-      "length_ratio": 1.041,
+      "length_ratio": 1.049,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.041
+        "ratio": 1.342
       },
-      "vias": 6,
+      "vias": 31,
       "vias_by_kind": {
-        "through": 6
+        "through": 31
       },
       "layer_mm": {
-        "B.Cu": 40.752,
-        "F.Cu": 145.475
+        "B.Cu": 106.932,
+        "F.Cu": 260.741
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 185,
-        "rows": 137,
+        "pitch_mm": 0.05,
+        "columns": 921,
+        "rows": 681,
         "layers": 2,
-        "cells": 50690
+        "cells": 1254402
       },
       "router": {
-        "routed": 28,
-        "failed": 34,
-        "rip_ups": 0,
+        "routed": 62,
+        "failed": 0,
+        "passes": 5,
+        "rip_ups": 46,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 1.063,
-      "fingerprint": "6b10efd715344758",
+      "place_s": 0.0,
+      "route_s": 3.186,
+      "fingerprint": "558cb79b55d7cc90",
       "inconsistencies": [],
       "failures": []
     },
@@ -1469,14 +1348,14 @@
       "parts": 22,
       "nets": 21,
       "connections": 62,
-      "routed": 29,
-      "unrouted": 33,
-      "completion_pct": 46.774,
+      "routed": 61,
+      "unrouted": 1,
+      "completion_pct": 98.387,
       "unplaced": 0,
-      "drc_errors": 20,
+      "drc_errors": 1,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 20
+        "DRC-004": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -1488,40 +1367,41 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 122.496,
+      "track_mm": 228.935,
       "reference_mm": 223.281,
       "half_perimeter_mm": 202.77,
-      "length_ratio": 1.364,
+      "length_ratio": 1.057,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.364
+        "ratio": 1.598
       },
-      "vias": 14,
+      "vias": 22,
       "vias_by_kind": {
-        "through": 14
+        "through": 22
       },
       "layer_mm": {
-        "B.Cu": 41.844,
-        "F.Cu": 80.652
+        "B.Cu": 93.754,
+        "F.Cu": 135.18
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 185,
-        "rows": 137,
+        "pitch_mm": 0.05,
+        "columns": 921,
+        "rows": 681,
         "layers": 2,
-        "cells": 50690
+        "cells": 1254402
       },
       "router": {
-        "routed": 29,
-        "failed": 33,
-        "rip_ups": 0,
+        "routed": 61,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 91,
         "refused": null
       },
-      "place_s": 0.026,
-      "route_s": 1.035,
-      "fingerprint": "02b769d0ebc0f5d6",
+      "place_s": 0.046,
+      "route_s": 1.662,
+      "fingerprint": "4484eb0c21c212d0",
       "inconsistencies": [],
       "failures": []
     },
@@ -1536,15 +1416,13 @@
       "parts": 9,
       "nets": 50,
       "connections": 80,
-      "routed": 60,
-      "unrouted": 20,
-      "completion_pct": 75,
+      "routed": 80,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 20,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 20
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -1554,40 +1432,41 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 3051.544,
+      "track_mm": 4426.21,
       "reference_mm": 4358.775,
       "half_perimeter_mm": 4376.025,
-      "length_ratio": 1.165,
+      "length_ratio": 1.057,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.689
+        "ratio": 1.363
       },
-      "vias": 74,
+      "vias": 193,
       "vias_by_kind": {
-        "through": 74
+        "through": 193
       },
       "layer_mm": {
-        "B.Cu": 1550.598,
-        "F.Cu": 1500.946
+        "B.Cu": 1514.585,
+        "F.Cu": 2911.625
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 385,
-        "rows": 225,
-        "layers": 4,
-        "cells": 346500
+        "pitch_mm": 0.1,
+        "columns": 961,
+        "rows": 561,
+        "layers": 2,
+        "cells": 1078242
       },
       "router": {
-        "routed": 60,
-        "failed": 20,
-        "rip_ups": 0,
+        "routed": 80,
+        "failed": 0,
+        "passes": 14,
+        "rip_ups": 265,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 2.285,
-      "fingerprint": "9ff1688f9da6fb2d",
+      "place_s": 0.0,
+      "route_s": 27.963,
+      "fingerprint": "357401a413a3835c",
       "inconsistencies": [],
       "failures": []
     },
@@ -1602,14 +1481,14 @@
       "parts": 9,
       "nets": 50,
       "connections": 80,
-      "routed": 44,
-      "unrouted": 36,
-      "completion_pct": 55,
+      "routed": 79,
+      "unrouted": 1,
+      "completion_pct": 98.75,
       "unplaced": 0,
-      "drc_errors": 36,
+      "drc_errors": 1,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 36
+        "DRC-004": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -1620,40 +1499,41 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 442.858,
+      "track_mm": 1138.524,
       "reference_mm": 980.688,
       "half_perimeter_mm": 1239.705,
-      "length_ratio": 1.311,
+      "length_ratio": 1.283,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 2.506
+        "ratio": 6.283
       },
-      "vias": 32,
+      "vias": 123,
       "vias_by_kind": {
-        "through": 32
+        "through": 123
       },
       "layer_mm": {
-        "B.Cu": 237.819,
-        "F.Cu": 205.039
+        "B.Cu": 735.161,
+        "F.Cu": 403.363
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 385,
-        "rows": 225,
-        "layers": 4,
-        "cells": 346500
+        "pitch_mm": 0.1,
+        "columns": 961,
+        "rows": 561,
+        "layers": 2,
+        "cells": 1078242
       },
       "router": {
-        "routed": 44,
-        "failed": 36,
-        "rip_ups": 0,
+        "routed": 79,
+        "failed": 1,
+        "passes": 27,
+        "rip_ups": 364,
         "refused": null
       },
-      "place_s": 0.025,
-      "route_s": 5.197,
-      "fingerprint": "c1164dcd7d0b2ece",
+      "place_s": 0.044,
+      "route_s": 15.973,
+      "fingerprint": "55911ac46d6e1243",
       "inconsistencies": [],
       "failures": []
     },
@@ -1668,14 +1548,15 @@
       "parts": 19,
       "nets": 28,
       "connections": 72,
-      "routed": 66,
-      "unrouted": 6,
-      "completion_pct": 91.667,
+      "routed": 71,
+      "unrouted": 1,
+      "completion_pct": 98.611,
       "unplaced": 0,
-      "drc_errors": 6,
-      "drc_errors_excluding_unrouted": 0,
+      "drc_errors": 2,
+      "drc_errors_excluding_unrouted": 1,
       "drc_errors_by_rule": {
-        "DRC-004": 6
+        "DRC-004": 1,
+        "DRC-024": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -1688,21 +1569,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 555.833,
+      "track_mm": 331.245,
       "reference_mm": 523.958,
       "half_perimeter_mm": 506.74,
-      "length_ratio": 1.146,
+      "length_ratio": 1.044,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.286
+        "ratio": 1.135
       },
-      "vias": 25,
+      "vias": 40,
       "vias_by_kind": {
-        "through": 25
+        "through": 40
       },
       "layer_mm": {
-        "B.Cu": 84.194,
-        "F.Cu": 471.64
+        "B.Cu": 17.732,
+        "F.Cu": 313.513
       },
       "pairs": [
         {
@@ -1724,9 +1605,9 @@
         {
           "positive": "USB_P",
           "negative": "USB_N",
-          "fully_routed": false,
-          "coupled_fraction": 1,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.83,
+          "skew_mm": 0.166,
           "max_skew_mm": 0.15
         }
       ],
@@ -1734,26 +1615,27 @@
         {
           "name": "GMII",
           "fully_routed": false,
-          "spread_mm": 10.828,
-          "max_spread_mm": 1
+          "spread_mm": 10.497,
+          "max_spread_mm": 1.0
         }
       ],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 249,
-        "rows": 177,
-        "layers": 4,
-        "cells": 176292
+        "pitch_mm": 0.1,
+        "columns": 621,
+        "rows": 441,
+        "layers": 2,
+        "cells": 547722
       },
       "router": {
-        "routed": 66,
-        "failed": 6,
-        "rip_ups": 0,
+        "routed": 71,
+        "failed": 1,
+        "passes": 10,
+        "rip_ups": 42,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 0.477,
-      "fingerprint": "d8d8adda6b779516",
+      "place_s": 0.0,
+      "route_s": 1.133,
+      "fingerprint": "f028f618363d2edd",
       "inconsistencies": [],
       "failures": []
     },
@@ -1768,43 +1650,41 @@
       "parts": 19,
       "nets": 28,
       "connections": 72,
-      "routed": 58,
-      "unrouted": 14,
-      "completion_pct": 80.556,
+      "routed": 72,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 12,
-      "drc_errors_excluding_unrouted": 0,
+      "drc_errors": 1,
+      "drc_errors_excluding_unrouted": 1,
       "drc_errors_by_rule": {
-        "DRC-004": 12
+        "DRC-024": 1
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
         "DRC-008",
         "DRC-014",
-        "DRC-024",
-        "DRC-025",
         "DRC-026",
         "DRC-027",
         "DRC-028",
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 331.9,
+      "track_mm": 235.408,
       "reference_mm": 301.615,
       "half_perimeter_mm": 311.19,
-      "length_ratio": 1.536,
+      "length_ratio": 1.224,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 2.214
+        "ratio": 1.444
       },
-      "vias": 25,
+      "vias": 46,
       "vias_by_kind": {
-        "through": 25
+        "through": 46
       },
       "layer_mm": {
-        "B.Cu": 109.685,
-        "F.Cu": 222.215
+        "B.Cu": 57.759,
+        "F.Cu": 177.65
       },
       "pairs": [
         {
@@ -1826,36 +1706,37 @@
         {
           "positive": "USB_P",
           "negative": "USB_N",
-          "fully_routed": false,
-          "coupled_fraction": 0,
-          "skew_mm": 0,
+          "fully_routed": true,
+          "coupled_fraction": 0.0,
+          "skew_mm": 2.51,
           "max_skew_mm": 0.15
         }
       ],
       "groups": [
         {
           "name": "GMII",
-          "fully_routed": false,
-          "spread_mm": 9.828,
-          "max_spread_mm": 1
+          "fully_routed": true,
+          "spread_mm": 3.349,
+          "max_spread_mm": 1.0
         }
       ],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 249,
-        "rows": 177,
-        "layers": 4,
-        "cells": 176292
+        "pitch_mm": 0.1,
+        "columns": 621,
+        "rows": 441,
+        "layers": 2,
+        "cells": 547722
       },
       "router": {
-        "routed": 57,
-        "failed": 15,
-        "rip_ups": 0,
+        "routed": 72,
+        "failed": 0,
+        "passes": 19,
+        "rip_ups": 89,
         "refused": null
       },
-      "place_s": 0.034,
-      "route_s": 1.006,
-      "fingerprint": "5c607174cd64ac0f",
+      "place_s": 0.064,
+      "route_s": 0.743,
+      "fingerprint": "36d7624a4116035c",
       "inconsistencies": [],
       "failures": []
     },
@@ -1870,15 +1751,13 @@
       "parts": 14,
       "nets": 91,
       "connections": 168,
-      "routed": 69,
-      "unrouted": 99,
-      "completion_pct": 41.071,
+      "routed": 168,
+      "unrouted": 0,
+      "completion_pct": 100.0,
       "unplaced": 0,
-      "drc_errors": 59,
+      "drc_errors": 0,
       "drc_errors_excluding_unrouted": 0,
-      "drc_errors_by_rule": {
-        "DRC-004": 59
-      },
+      "drc_errors_by_rule": {},
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
         "DRC-002",
@@ -1888,45 +1767,46 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1025.505,
+      "track_mm": 2268.597,
       "reference_mm": 2446.988,
       "half_perimeter_mm": 2578.7,
-      "length_ratio": 1.068,
+      "length_ratio": 1.042,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.234
+        "ratio": 1.167
       },
-      "vias": 32,
+      "vias": 134,
       "vias_by_kind": {
-        "through": 32
+        "through": 134
       },
       "layer_mm": {
-        "B.Cu": 19.414,
-        "F.Cu": 725.186,
-        "In2.Cu": 238.152,
-        "In3.Cu": 42.752
+        "B.Cu": 2.007,
+        "F.Cu": 1140.217,
+        "In2.Cu": 319.255,
+        "In3.Cu": 470.1,
+        "In4.Cu": 41.199,
+        "In5.Cu": 295.82
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 321,
-        "rows": 241,
-        "layers": 8,
-        "cells": 618888
+        "pitch_mm": 0.1,
+        "columns": 801,
+        "rows": 601,
+        "layers": 6,
+        "cells": 2888406
       },
       "router": {
-        "routed": 70,
-        "failed": 98,
-        "rip_ups": 0,
+        "routed": 168,
+        "failed": 0,
+        "passes": 8,
+        "rip_ups": 126,
         "refused": null
       },
-      "place_s": 0,
-      "route_s": 42.346,
-      "fingerprint": "e3350448de43078d",
-      "inconsistencies": [
-        "CLAIM: the router reports 98 open connection(s), the copper has 99"
-      ],
+      "place_s": 0.0,
+      "route_s": 8.126,
+      "fingerprint": "22ad8a78e66ea0c0",
+      "inconsistencies": [],
       "failures": []
     },
     {
@@ -1940,14 +1820,14 @@
       "parts": 14,
       "nets": 91,
       "connections": 168,
-      "routed": 56,
-      "unrouted": 112,
-      "completion_pct": 33.333,
+      "routed": 165,
+      "unrouted": 3,
+      "completion_pct": 98.214,
       "unplaced": 0,
-      "drc_errors": 70,
+      "drc_errors": 3,
       "drc_errors_excluding_unrouted": 0,
       "drc_errors_by_rule": {
-        "DRC-004": 70
+        "DRC-004": 3
       },
       "drc_errors_before_routing": {},
       "drc_unknown_rules": [
@@ -1958,44 +1838,45 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 576.873,
+      "track_mm": 1290.661,
       "reference_mm": 1313.095,
       "half_perimeter_mm": 1577.89,
-      "length_ratio": 1.25,
+      "length_ratio": 1.145,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 3.795
+        "ratio": 1.693
       },
-      "vias": 32,
+      "vias": 185,
       "vias_by_kind": {
-        "through": 32
+        "through": 185
       },
       "layer_mm": {
-        "B.Cu": 27.704,
-        "F.Cu": 274.986,
-        "In2.Cu": 115.96,
-        "In3.Cu": 39.476,
-        "In4.Cu": 84.797,
-        "In5.Cu": 33.949
+        "B.Cu": 155.768,
+        "F.Cu": 338.503,
+        "In2.Cu": 315.959,
+        "In3.Cu": 169.606,
+        "In4.Cu": 166.353,
+        "In5.Cu": 144.471
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.25,
-        "columns": 321,
-        "rows": 241,
-        "layers": 8,
-        "cells": 618888
+        "pitch_mm": 0.1,
+        "columns": 801,
+        "rows": 601,
+        "layers": 6,
+        "cells": 2888406
       },
       "router": {
-        "routed": 55,
-        "failed": 113,
-        "rip_ups": 0,
+        "routed": 165,
+        "failed": 3,
+        "passes": 30,
+        "rip_ups": 614,
         "refused": null
       },
-      "place_s": 0.032,
-      "route_s": 21.488,
-      "fingerprint": "66ad4f3fd8978b4a",
+      "place_s": 0.06,
+      "route_s": 10.924,
+      "fingerprint": "2103b7b6ade17101",
       "inconsistencies": [],
       "failures": []
     }

@@ -142,51 +142,42 @@ Update the table below from `results.md` in the same commit.
 
 ## Baseline
 
-Measured in CI on 25 December 2026, with the rule-based `AutoPlace` (ADR-0081). `dual_bga_16l`
-has only its `given` case, from a run earlier that day: `autoplace` has not been measured with
-this placer yet.
+Measured in CI on 25 December 2026, with the rule-based `AutoPlace` (ADR-0081) and the negotiated
+router (ADR-0080).
 
 ### Tuning boards
 
 | Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `usbc_sensor_2l` | 2 | 2 | given | 92 | 50.0 | 0 | 22 | 1.35 | 1.3 LED_A | – | 1.2 | ok |
-| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 51.1 | 0 | 18 | 1.17 | – | – | 1.2 | ok |
-| `mixed_tht_2l` | 1 | 2 | given | 79 | 97.5 | 0 | 55 | 1.28 | 3.8 SCL | – | 0.5 | ok |
-| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 96.2 | 0 | 50 | 1.23 | 2.1 DRV3 | – | 0.7 | ok |
-| `keepout_cutout_2l` | 2 | 2 | given | 67 | 61.2 | 0 | 20 | 1.11 | 1.3 LED_A | – | 1.6 | ok |
-| `keepout_cutout_2l` | 2 | 2 | autoplace | 67 | 58.2 | 0 | 16 | 1.51 | 1.6 ANT | – | 1.7 | ok |
-| `bus_2l` | 2 | 2 | given | 66 | 81.8 | 0 | 46 | 1.30 | 1.8 BUS12 | – | 1.0 | ok |
-| `bus_2l` | 2 | 2 | autoplace | 66 | 60.6 | 0 | 24 | 1.90 | 16.6 BUS1 | – | 1.2 | ok |
-| `qfp_planes_4l` | 3 | 4 | given | 88 | 35.2 | 0 | 15 | 1.09 | 1.3 LED_A | – | 2.8 | ok |
-| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 38.6 | 0 | 14 | 1.29 | 1.3 +5V | – | 2.6 | ok |
-| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 86.2 | 3 | 30 | 1.15 | 1.7 LV1_N | 0 % | 1.3 | ok |
-| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 77.5 | 0 | 33 | 1.89 | 4.1 D4 | 70 % | 1.3 | ok |
-| `bga256_6l` | 4 | 6 | given | 196 | 51.5 | 0 | 63 | 1.09 | 1.4 M0 | – | 20.8 | ok |
-| `bga256_6l` | 4 | 6 | autoplace | 196 | 39.3 | 0 | 47 | 1.43 | 4.7 W3 | – | 21.2 | INCONSISTENT |
-| `dual_bga_16l` | 5 | 16 | given | 320 | 30.3 | 0 | 66 | 1.05 | 1.3 E28 | 0 % | 882.4 | ok |
+| `usbc_sensor_2l` | 2 | 2 | given | 92 | 98.9 | 0 | 38 | 1.06 | 1.2 SWDIO | – | 8.1 | ok |
+| `usbc_sensor_2l` | 2 | 2 | autoplace | 92 | 96.7 | 0 | 31 | 1.06 | 2.0 NRST | – | 3.0 | ok |
+| `mixed_tht_2l` | 1 | 2 | given | 79 | 100.0 | 0 | 42 | 1.01 | 1.1 LED_A | – | 2.7 | ok |
+| `mixed_tht_2l` | 1 | 2 | autoplace | 79 | 100.0 | 0 | 24 | 1.02 | 1.6 SCK | – | 1.8 | ok |
+| `keepout_cutout_2l` | 2 | 2 | given | 67 | 97.0 | 0 | 39 | 1.13 | 1.4 IO3 | – | 2.2 | ok |
+| `keepout_cutout_2l` | 2 | 2 | autoplace | 67 | 88.1 | 0 | 24 | 1.06 | 1.2 SDA | – | 1.1 | ok |
+| `bus_2l` | 2 | 2 | given | 66 | 100.0 | 0 | 35 | 1.02 | 1.1 +5V | – | 4.2 | ok |
+| `bus_2l` | 2 | 2 | autoplace | 66 | 100.0 | 0 | 33 | 1.02 | 1.2 BUS0 | – | 1.8 | ok |
+| `qfp_planes_4l` | 3 | 4 | given | 88 | 98.9 | 0 | 84 | 1.11 | 1.4 PB3 | – | 1.4 | ok |
+| `qfp_planes_4l` | 3 | 4 | autoplace | 88 | 98.9 | 0 | 73 | 1.23 | 3.5 REFCLK | – | 0.5 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | given | 80 | 100.0 | 1 | 48 | 1.06 | 1.1 USB_P | 74 % | 0.8 | ok |
+| `usb_mem_pairs_4l` | 4 | 4 | autoplace | 80 | 100.0 | 0 | 73 | 1.32 | 2.9 A1 | 70 % | 0.3 | ok |
+| `bga256_6l` | 4 | 6 | given | 196 | 100.0 | 0 | 144 | 1.02 | 1.1 LED2 | – | 3.6 | ok |
+| `bga256_6l` | 4 | 6 | autoplace | 196 | 97.4 | 0 | 205 | 1.26 | 3.7 M3 | – | 45.0 | ok |
+| `dual_bga_16l` | 5 | 16 | given | 320 | 100.0 | 3 | 319 | 1.01 | 1.1 L39 | 0 % | 25.4 | ok |
+| `dual_bga_16l` | 5 | 16 | autoplace | 320 | 100.0 | 3 | 348 | 1.04 | 2.2 L38 | 0 % | 24.6 | ok |
 
 ### Held-out boards
 
 | Board | Level | Layers | Placement | Connections | Routed % | DRC errors | Vias | Length ratio | Worst detour | Pairs coupled | Route s | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `usbc_charger_2l` | 2 | 2 | given | 62 | 45.2 | 0 | 6 | 1.04 | 1.0 withheld | – | 1.1 | ok |
-| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 46.8 | 0 | 14 | 1.36 | 1.4 withheld | – | 1.0 | ok |
-| `bus_slots_4l` | 3 | 4 | given | 80 | 75.0 | 0 | 74 | 1.17 | 1.7 withheld | – | 2.3 | ok |
-| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 55.0 | 0 | 32 | 1.31 | 2.5 withheld | – | 5.2 | ok |
-| `qfn_pairs_4l` | 4 | 4 | given | 72 | 91.7 | 0 | 25 | 1.15 | 1.3 withheld | 99 % | 0.5 | ok |
-| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 80.6 | 0 | 25 | 1.54 | 2.2 withheld | 60 % | 1.0 | ok |
-| `bga196_8l` | 5 | 8 | given | 168 | 41.1 | 0 | 32 | 1.07 | 1.2 withheld | – | 42.3 | INCONSISTENT |
-| `bga196_8l` | 5 | 8 | autoplace | 168 | 33.3 | 0 | 32 | 1.25 | 3.8 withheld | – | 21.5 | ok |
+| `usbc_charger_2l` | 2 | 2 | given | 62 | 100.0 | 0 | 31 | 1.05 | 1.3 withheld | – | 3.2 | ok |
+| `usbc_charger_2l` | 2 | 2 | autoplace | 62 | 98.4 | 0 | 22 | 1.06 | 1.6 withheld | – | 1.7 | ok |
+| `bus_slots_4l` | 3 | 4 | given | 80 | 100.0 | 0 | 193 | 1.06 | 1.4 withheld | – | 28.0 | ok |
+| `bus_slots_4l` | 3 | 4 | autoplace | 80 | 98.8 | 0 | 123 | 1.28 | 6.3 withheld | – | 16.0 | ok |
+| `qfn_pairs_4l` | 4 | 4 | given | 72 | 98.6 | 1 | 40 | 1.04 | 1.1 withheld | 93 % | 1.1 | ok |
+| `qfn_pairs_4l` | 4 | 4 | autoplace | 72 | 100.0 | 1 | 46 | 1.22 | 1.4 withheld | 60 % | 0.7 | ok |
+| `bga196_8l` | 5 | 8 | given | 168 | 100.0 | 0 | 134 | 1.04 | 1.2 withheld | – | 8.1 | ok |
+| `bga196_8l` | 5 | 8 | autoplace | 168 | 98.2 | 0 | 185 | 1.15 | 1.7 withheld | – | 10.9 | ok |
 
-Known problems recorded in this baseline:
-
-- Missing via: where two SMD pads on opposite sides of the board overlap, the router can draw a
-  track on each side, place no via between them and count the connection as routed. This is the
-  `CLAIM` inconsistency of `bga196_8l` (given; 98 open reported, 99 in the copper) and at least
-  part of that of `bga256_6l` (autoplace; 115 reported, 119 in the copper). In the second,
-  `VCORE` at U5 pad 5 and `+3V3` at U4 pad 2 show it. The job accepts both cases until the
-  baseline changes.
-- `usb_mem_pairs_4l` (given): its three DRC errors are DRC-024. The router gave up on routing the
-  pairs together and routed their members apart.
-- The router made no rip-ups on any board.
+All DRC errors in the table are DRC-024: declared pairs whose members were not routed together at
+the declared gap.
