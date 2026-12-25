@@ -740,7 +740,11 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
                 s.parent[ns] = state;
                 s.last_via[ns] = s.last_via[st];
                 s.dir[ns] = d as u8;
-                heap.push(Reverse((ng.saturating_add(h(nc, nr)), NONE - ng, ns as u32)));
+                heap.push(Reverse((
+                    ng.saturating_add(h(nc, nr)),
+                    NONE - ng,
+                    ns as u32,
+                )));
             }
         }
         // Layer change, or a via onto a pour.
