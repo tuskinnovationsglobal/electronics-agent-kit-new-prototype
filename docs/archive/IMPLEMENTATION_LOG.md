@@ -1,3 +1,5 @@
+> **Archived 2026-12-25. Historical record, not current status:** see `STATUS.md` and `ROADMAP.md` at the repository root. Relative links are as written at the old location.
+
 # Implementation log
 
 Chronological log of work on the owner's 2026-11-14 EDA desktop directive, newest first. Each entry
