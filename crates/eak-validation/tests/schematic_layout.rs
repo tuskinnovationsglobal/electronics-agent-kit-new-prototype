@@ -306,6 +306,7 @@ fn an_ldo_with_its_capacitors() {
     // The power entry is left of the regulator.
     let x = |id: &str| p.schematic.symbols[id].position.x;
     assert!(x("sym_J1") < x("sym_U1"));
+    assert!(x("sym_U1") < x("sym_J2"), "the output is on the right");
 }
 
 #[test]

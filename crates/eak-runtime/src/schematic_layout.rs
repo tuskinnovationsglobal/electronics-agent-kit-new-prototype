@@ -628,11 +628,13 @@ impl<'a> Ctx<'a> {
                     let shared = mine.intersection(&nets[b]);
                     shared.map(|&n| 1_000_000 / self.nets[n].pins).sum()
                 };
+                // Of equals, an IC takes a part before a connector does.
+                let is_ic = |b: usize| !self.parts[blocks[b].anchor].connector;
                 let best = (0..blocks.len())
-                    .map(|b| (score(b), Reverse(b)))
-                    .filter(|(s, _)| *s > 0)
+                    .map(|b| (score(b), is_ic(b), Reverse(b)))
+                    .filter(|(s, ..)| *s > 0)
                     .max();
-                if let Some((_, Reverse(b))) = best {
+                if let Some((_, _, Reverse(b))) = best {
                     *slot = Some(b);
                     blocks[b].members.push(i);
                     found = true;
@@ -666,7 +668,9 @@ impl<'a> Ctx<'a> {
             let q = &self.parts[b.anchor];
             let feeds = |n: &usize| self.nets[*n].supply && !driven.contains(n);
             b.rank = if q.connector {
-                if main.is_none() || q.nets.iter().flatten().any(feeds) {
+                // A connector on a rail a regulator drives is an output, unless it feeds another.
+                let fed = q.nets.iter().flatten().any(|n| driven.contains(n));
+                if q.nets.iter().flatten().any(feeds) || (main.is_none() && !fed) {
                     0
                 } else {
                     4
