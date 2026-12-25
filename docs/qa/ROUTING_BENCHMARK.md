@@ -106,6 +106,29 @@ tunes against them.
 - If a held-out board had to be opened to fix a crash, move it to the tuning set and write a new
   held-out board in the same pull request.
 
+## Independent referee
+
+The `kicad-cross-check` job runs KiCad's own DRC on every exported board and adds a table to the
+job summary. It never fails the pull request, because `export_kicad_pcb` still loses data that
+KiCad then reports as violations:
+
+| KiCad reports | Cause in the export |
+|---|---|
+| `via_diameter`, `drill_out_of_range` | Board rules are not written, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
+| `copper_edge_clearance` at 0.3 mm or more | The same (default 0.5 mm) |
+| `clearance` at 0.15 mm or more on a 0.15 mm board | The default net class is not written (KiCad default 0.2 mm) |
+| `clearance` or `shorting_items` at the corner of a round or oval pad | Every pad is written as an SMD rectangle, without its drill |
+| More unconnected items than EAK counts | Zones are written unfilled and through-hole pads reach one layer only |
+
+Blind and buried spans, cut-outs and keep-outs are not written either, so KiCad does not check
+them. The exporter also writes part rotation with the opposite sense to KiCad's and does not
+mirror bottom parts; the benchmark avoids that by exporting parts with their pads already in
+place.
+
+Each board in `benchmark-boards` also has Gerber, Excellon, IPC-D-356 and Specctra files. The
+Gerber, drill and IPC-D-356 files describe the routed board in full; the Specctra file has the
+placement and netlist only. `losses.txt` holds what the exporters themselves report.
+
 ## Updating the baseline
 
 Change the baseline only in a pull request that changes scores on purpose, and only from CI:
