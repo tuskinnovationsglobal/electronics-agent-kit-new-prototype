@@ -4,7 +4,8 @@
 
 use eak_core::{CopperLayer, Point, Project, Side};
 use eak_engineering::{copper, silk};
-use eak_manufacturing::{compile, seal, verify_package, PackageStatus};
+use eak_manufacturing::seal;
+use eak_manufacturing::{compile, verify_package, HardwareValidation, Manifest, PackageStatus};
 use eak_runtime::{fixtures, Engine};
 use eak_validation::drc::silk_over_openings;
 use eak_validation::{dfm, drc, erc, mech, Severity};
@@ -152,6 +153,7 @@ fn reference_design_end_to_end() {
         .to_lowercase()
         .contains("manufacturing-ready claim: yes"));
     assert!(verify_package(&dir).unwrap().is_empty());
+    hardware_validation_stays_separate_and_cannot_be_forged(&dir, &m);
     // The written legend is exactly the clipped model: one draw per line, one flash per dot.
     let gto = m.files.iter().find(|f| f.name.ends_with(".gto")).unwrap();
     let gto = std::fs::read_to_string(dir.join(&gto.name)).unwrap();
@@ -184,6 +186,28 @@ fn reference_design_end_to_end() {
         "{tampered:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M9.9 (ADR-0075): the manifest records hardware validation apart from the software status,
+/// a manifest from before M9.9 reads as NOT_VALIDATED, and a hand-edited hardware claim makes
+/// the package unreadable. Restores the manifest it edits.
+fn hardware_validation_stays_separate_and_cannot_be_forged(dir: &std::path::Path, m: &Manifest) {
+    assert_eq!(m.hardware_validation, HardwareValidation::NotValidated);
+    let path = dir.join("manifest.json");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert_eq!(json["hardware_validation"], "NOT_VALIDATED");
+
+    json.as_object_mut().unwrap().remove("hardware_validation");
+    std::fs::write(&path, json.to_string()).unwrap();
+    assert!(verify_package(dir).unwrap().is_empty(), "pre-M9.9 manifest");
+
+    json["hardware_validation"] = "BENCH_TESTED".into();
+    std::fs::write(&path, json.to_string()).unwrap();
+    let err = verify_package(dir).expect_err("a forged hardware claim must be refused");
+    assert!(err.contains("BENCH_TESTED"), "{err}");
+
+    std::fs::write(&path, original).unwrap();
 }
 
 #[test]

@@ -48,6 +48,18 @@ pub enum PackageStatus {
     InternallyVerifiedReleaseCandidate,
 }
 
+/// Physical validation of a board made from a package, kept apart from [`PackageStatus`]
+/// (software checks EAK ran on the design) so a passing check run is never read as a tested
+/// board (M9.9, ADR-0075). EAK records no fabrication or bench result, so the only state is
+/// `NOT_VALIDATED`; any other value in a manifest fails to parse and the package is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum HardwareValidation {
+    /// No board made from these files has been fabricated, inspected or measured.
+    #[default]
+    NotValidated,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     pub name: String,
@@ -75,6 +87,9 @@ pub struct Manifest {
     pub generator: String,
     pub generated_ms: u128,
     pub status: PackageStatus,
+    /// Separate from `status`; a manifest written before M9.9 reads as `NOT_VALIDATED`.
+    #[serde(default)]
+    pub hardware_validation: HardwareValidation,
     pub gates: Vec<GateResult>,
     pub blocking_reasons: Vec<String>,
     pub files: Vec<FileEntry>,
@@ -568,6 +583,7 @@ fn files_and_manifest(
         generator: format!("eak-manufacturing {}", env!("CARGO_PKG_VERSION")),
         generated_ms: eak_runtime::store::now_ms(),
         status,
+        hardware_validation: HardwareValidation::NotValidated,
         gates,
         blocking_reasons: blocking,
         files: entries,
