@@ -1,18 +1,21 @@
 # Installing EAK
 
-**Status: code-reviewed only.** The installers below were written and statically checked (`bash -n`); they have
-never been run on real hardware, and no build has been performed under them. Treat the first run as a test and
-report what breaks. Per-platform state: [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md).
+**Status.** The prebuilt installers are tested in CI: their behaviour on every pull request, and the real packages
+(install, `--version`, uninstall) when a release is built. The source installers are code-reviewed only: treat a first
+run as a test and report what breaks. Per-platform state: [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md).
 
 ## What the default command does
 
-The default install **builds the current source on your own computer**. It never installs an old prebuilt
-package in place of `main`.
+The default command installs the **latest release** (release candidates included) after checking its SHA-256: see
+[Prebuilt release](#prebuilt-release-the-default). If no release is published, or you ask for it
+(`--source` / `$env:EAK_INSTALL_MODE='source'`), it builds the source on your own computer instead.
 
 | OS | One command |
 |---|---|
 | Linux (Debian/Ubuntu first) and macOS | `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh \| bash` |
 | Windows 10/11 x64 (PowerShell) | `irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 \| iex` |
+
+## Building from source
 
 You need network access (source, crates, npm packages, toolchains) and patience: the **first build compiles the
 whole Rust dependency tree and takes a long time**, much longer than installing a package. Updates reuse caches.
@@ -81,7 +84,7 @@ PowerShell: `$env:EAK_REF='v0.2.0'` first). Linux/macOS also accept `bash -s -- 
 - Cargo's shared registry/git caches in `~/.cargo` are reused. EAK's own data folder (`dev.eak.desktop`) is never touched.
 
 ## Update
-Run the same command. It resolves the newest requested commit; if it equals the installed commit and the install is
+Run the same command. The prebuilt installer replaces the installed release with the latest one. A source install resolves the newest requested commit; if it equals the installed commit and the install is
 intact, nothing is rebuilt (`EAK_FORCE=1` forces it); otherwise it rebuilds and swaps in the new version safely.
 Your projects, settings and credentials are never touched.
 
@@ -93,19 +96,38 @@ projects, datasheets, credentials, settings, `~/.cargo`, `~/.rustup` or any Node
 - Add `--clean-cache` / `$env:EAK_CLEAN_CACHE=1` to also delete the build cache (alone, it deletes only the cache).
 - A prebuilt install is removed separately (below).
 
-## Prebuilt release (the default fast path when one exists)
-Plain `install.sh` / `install.ps1` use a verified prebuilt when the repository has a `prebuilt-*` pre-release,
-and otherwise say so and build the source. Those releases are made only by the `release` workflow, from a commit
-whose `ci` run is green: unsigned Tauri bundles (Linux `.deb`/AppImage, Windows NSIS setup, macOS arm64 and x64
-`.dmg`), the `eak` CLI + `eak-mcp` archives, `SHA256SUMS`, and `provenance.json` (commit SHA, the green CI run,
-toolchain versions, checksums). The installer verifies SHA-256 against `SHA256SUMS` before installing. Older
-releases such as v0.1.4 are never picked. Version-tag releases (v0.1.5-rc.1 and later, published when a
-`vX.Y.Z[-suffix]` tag matching the app version is pushed) are not picked automatically either: install one with
-`EAK_VERSION=<tag>` or with the per-OS commands in the [README](../README.md#install).
+## Prebuilt release (the default)
+`install.sh` / `install.ps1` install the newest published release, whichever kind it is: a version tag
+(`vX.Y.Z` or `vX.Y.Z-rc.N`) or a `prebuilt-<date>-<sha>` snapshot. `--stable` (or `EAK_STABLE=1`) takes final
+releases only, and `EAK_VERSION=<tag>` a particular one. `EAK_RESOLVE_ONLY=1` on `scripts/install.sh` or
+`scripts/install.ps1` prints the choice without installing.
+
+Releases are made only by the `release` workflow, from a commit whose `ci` run is green: unsigned Tauri bundles
+(Linux `.deb`/AppImage, Windows NSIS setup, macOS arm64 and x64 `.dmg`), standalone `eak` + `eak-mcp` archives,
+`SHA256SUMS`, and `provenance.json` (version, commit SHA, the green CI run, toolchain versions, checksums). The
+installer verifies SHA-256 against `SHA256SUMS` before installing.
+
+Every desktop package from v0.2.0-rc.8 on also contains the `eak` command line and the `eak-mcp` server, beside the
+app, which is where **Settings > AI tools > Connect** looks first:
+
+| Package | Programs | On `PATH` |
+|---|---|---|
+| Windows setup | `%LOCALAPPDATA%\EAK\{eak-desktop,eak,eak-mcp}.exe` | `install.ps1` adds that folder to your user `PATH`; the setup program alone does not |
+| Linux `.deb` | `/usr/bin/{eak-desktop,eak,eak-mcp}` | yes |
+| Linux AppImage | unpacked by `install.sh` into `~/.local/share/eak/app` | `~/.local/bin/{eak-desktop,eak,eak-mcp}` (`eak` is the command line; it used to start the app) |
+| macOS `.dmg` | `EAK.app/Contents/MacOS/{eak-desktop,eak,eak-mcp}` | `install.sh` adds `~/.local/bin/{eak,eak-mcp}` |
+
+An AppImage you start directly keeps a copy of `eak-mcp` in `~/.local/share/eak/bin`, because its own files disappear
+when it closes. `eak --version`, `eak-mcp --version` and **Help > About EAK** show version, commit and build date.
+
+**One install.** After a successful install the installer removes the EAK that a source install left elsewhere
+(`%LOCALAPPDATA%\Programs\EAK` and its `PATH` entry; `~/.local/share/eak/versions`; `~/Applications/EAK.app`). It
+recognises it by its `source-install.info` record, deletes only files that installer wrote, and names and leaves alone
+anything else. AI tools connected to the removed copy must be connected again in EAK.
 - Force the source build: Linux/macOS `curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash -s -- --source`;
   Windows `$env:EAK_INSTALL_MODE='source'; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex`
 - Force prebuilt only (fails if none is published): `--prebuilt` / `$env:EAK_INSTALL_MODE='prebuilt'`.
-- Prebuilt options and uninstall: `EAK_VERSION=prebuilt-<date>-<sha>`, `EAK_FORMAT=deb`, `EAK_NO_LAUNCH`, `EAK_UNINSTALL=1`.
+- Prebuilt options and uninstall: `EAK_VERSION=<tag>`, `EAK_STABLE=1`, `EAK_FORMAT=deb`, `EAK_NO_LAUNCH`, `EAK_UNINSTALL=1`.
   Packages are unsigned (Windows SmartScreen / macOS Gatekeeper warnings apply).
 
 ## Developers

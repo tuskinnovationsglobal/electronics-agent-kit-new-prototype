@@ -25,6 +25,7 @@ OPTIONS (default from the EAK terminal session environment):
   --json                print one JSON object
   --all-tools           with mcp: list every tool, not only the core set
                                                  [$EAK_MCP_TOOLS=full]
+  -V, --version         print version, commit and build date (also: eak version)
 
 COMMANDS:
   tools                         list tools (category, schema)
@@ -120,6 +121,10 @@ fn write_line(w: &mut impl std::io::Write, s: &str) -> std::io::Result<()> {
     }
 }
 
+fn print_version() {
+    out(&format!("eak {}", eak_core::version::build_version()));
+}
+
 fn exit_code(v: &Value) -> i32 {
     if v["ok"] != json!(true) {
         return if v.pointer("/error/code") == Some(&json!("stale_revision")) {
@@ -182,6 +187,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 out(USAGE);
                 return 0;
             }
+            "-V" | "--version" => {
+                print_version();
+                return 0;
+            }
             _ => {
                 rest.push(a);
                 Ok(())
@@ -209,6 +218,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                     1
                 }
             };
+        }
+        "version" => {
+            print_version();
+            return 0;
         }
         "guide" if !json_out => {
             out(crate::GUIDE);

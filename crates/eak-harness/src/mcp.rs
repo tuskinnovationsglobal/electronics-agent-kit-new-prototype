@@ -24,7 +24,7 @@ pub fn handle_message(ctx: &CallContext, listing: &mut Listing, msg: &Value) -> 
             Ok(json!({
                 "protocolVersion": v,
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": "eak-harness", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "eak-harness", "version": eak_core::version::SEMVER},
                 "instructions": PLAYBOOK,
             }))
         }

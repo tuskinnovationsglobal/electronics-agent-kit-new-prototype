@@ -183,7 +183,8 @@ pub fn parse_version(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// EAK's MCP stdio server (`eak-mcp`): beside the running app first, then the search folders.
+/// EAK's MCP stdio server (`eak-mcp`): beside the running app first (every installer puts it there),
+/// then the search folders.
 pub fn find_mcp_server(loc: &Locator) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "eak-mcp.exe"
@@ -194,7 +195,48 @@ pub fn find_mcp_server(loc: &Locator) -> Option<PathBuf> {
         .ok()
         .and_then(|e| e.parent().map(|d| d.join(name)))
         .filter(|p| p.is_file())
+        .map(outlive_the_app)
         .or_else(|| loc.find("eak-mcp"))
+}
+
+/// An AppImage started directly runs from a mount that disappears when EAK quits, while a tool
+/// keeps the path it was given: hand out a copy in EAK's per-user data folder instead. If the
+/// copy cannot be made, the mounted server still works for as long as EAK runs.
+#[cfg(target_os = "linux")]
+fn outlive_the_app(server: PathBuf) -> PathBuf {
+    if std::env::var_os("APPIMAGE").is_none() {
+        return server;
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local/share")));
+    let Some(copy) = data.map(|d| d.join("eak/bin/eak-mcp")) else {
+        return server;
+    };
+    match refresh_copy(&server, &copy) {
+        Ok(()) => copy,
+        Err(_) => server,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn outlive_the_app(server: PathBuf) -> PathBuf {
+    server
+}
+
+/// Make `to` a copy of `from` (mode included), by rename so a running old copy is not disturbed.
+#[cfg(target_os = "linux")]
+fn refresh_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let bytes = std::fs::read(from)?;
+    if std::fs::read(to).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = to.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::copy(from, &tmp)?;
+    std::fs::rename(&tmp, to)
 }
 
 #[cfg(test)]
@@ -224,5 +266,23 @@ mod tests {
     fn a_missing_program_is_not_found() {
         let loc = Locator::only(vec![std::env::temp_dir().join("eak-agents-no-such-dir")]);
         assert!(loc.find("claude").is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_appimage_server_copy_follows_the_bundled_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eak-agents-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("bundled"), dir.join("bin/eak-mcp"));
+        for content in ["one", "two"] {
+            std::fs::write(&from, content).unwrap();
+            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o755)).unwrap();
+            refresh_copy(&from, &to).unwrap();
+            assert_eq!(std::fs::read_to_string(&to).unwrap(), content);
+            let mode = std::fs::metadata(&to).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -196,6 +196,34 @@ electrical check: run ERC as well. Error-level findings hold the `pcb_sync` gate
 copy with your proposal applied. The rule table is at the top of
 `crates/eak-validation/src/readability.rs`. There is no PNG output and no board render.
 
+## Design review checks (ERC-026..032)
+
+`run_check erc` also looks for what a senior engineer looks for in a schematic review. Run it
+before you sync to the PCB and fix the findings; a schematic that only connects is not complete.
+
+| Rule | Expects | Severity |
+|---|---|---|
+| ERC-026 | per supply net, one local capacitor (below 22 µF) to ground per IC on it, plus one per regulator on it | warning |
+| ERC-027 | exactly one pull-up per SDA/SCL line, not below (V - 0.4 V) / 3 mA (1 kΩ if the rail voltage is not declared) | warning |
+| ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
+| ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
+| ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck) | warning |
+| ERC-032 | a series resistance for every LED | warning; error straight across a supply |
+
+- `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
+  why (an IC without a supply pin in its library definition, a crystal without a
+  `load_capacitance` rating, a bus that leaves through a connector). Fix the library data or check
+  it yourself and say so. Do not report it as passed.
+- The rules go by library `category`, reference prefix, pin names and pin types. Give parts you
+  create a real category (`Capacitor`, `Connector`, `Crystal`, `Power`, ...), datasheet pin names
+  and correct pin types, or the rules cannot see them.
+- They do not know your part's datasheet. Strapping pins named as GPIO (ESP32 IO0, IO2, IO8, IO9),
+  capacitor values, internal pull-ups and built-in crystal load capacitors are yours to check. If
+  a warning does not apply for such a reason, say why instead of adding parts.
+
+The heuristics are listed at the top of `crates/eak-validation/src/design_review.rs`.
+
 ## Board flow (DESK method; heuristics, not a certification)
 
 1. Mark where each supply enters the board: library connector pins are passive, so put a power
