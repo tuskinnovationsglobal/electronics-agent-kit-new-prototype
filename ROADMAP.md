@@ -25,6 +25,6 @@ Current direction, most important first. No dates and no promises. What works to
 
 ## Rules for this work
 - Prefer removing something to adding a panel, document or process step.
-- Connect existing code (STEP export, KiCad project files) to the app or CLI, or remove it, before
+- Connect existing code (STEP export, KiCad board and schematic import) to the app or CLI, or remove it, before
   writing more code of that kind.
 - Nothing counts as done until CI is green on `main`.

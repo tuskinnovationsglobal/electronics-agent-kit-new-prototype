@@ -67,7 +67,8 @@
   - Width and gap for a target are solved from the same formulas, and only inside their range.
 - **Consequences:**
   - `StackupLayer.dielectric_type` (`core` / `prepreg`) is a new optional field. It is descriptive,
-    no check reads it, and older files load unchanged, so the schema version stays at 11.
+    no check reads it, and older files load unchanged, so this decision needs no schema bump. (`main` is
+    at schema v12 because of ADR-0079, not because of this field.)
   - `SetLayerCount` gains `force` and `reset`, `UpsertNetClass` gains `clear_target_z0`, and the
     desktop gains the read-only `stackup_impedance` IPC command.
   - `Stackup::multilayer` stays as a plain evenly spaced builder.

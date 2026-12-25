@@ -1,8 +1,7 @@
 # EAK status
 
-The only status document. Checked against the code on `main` on 2026-12-25 (after #232). Direction:
-[ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md). The previous long
-per-feature table is in git history (`git show ab9acb4:STATUS.md`).
+The only status document. Checked against the code on `main` at `289118d0` on 2026-12-25 (after #241).
+Direction: [ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md).
 
 **EAK is a pre-release. No board made with it is on record as fabricated, no independent engineer has
 reviewed its results, and no output of it may be called ready for manufacture.**
@@ -11,77 +10,116 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 - Builds and tests run only on GitHub Actions. `ci` runs clippy and the workspace tests on Linux and
   Windows for every pull request, and also on macOS (arm64, x64) on `main`. Frontend tests run on Linux.
 - `ui-evidence` drives the debug app in a real window on Linux under Xvfb
-  ([scenarios](docs/qa/UI_EVIDENCE.md)). It does not run on Windows or macOS.
-- "Works" below means implemented and covered by those automated tests. It does not mean proven on
-  real hardware or accepted by a fabricator.
+  ([scenarios](docs/qa/UI_EVIDENCE.md)). It does not run on Windows or macOS. The last finished run
+  ([51849359933](https://github.com/tuskinnovationsglobal/electronics-agent-kit-new-prototype/actions/runs/51849359933),
+  the branch of #236) passed; the run on `main` had not finished when this was written.
+- "Works" below means implemented and covered by automated tests. It does not mean proven on real
+  hardware or accepted by a fabricator.
 
 ## What works
 
 | Area | State |
 |---|---|
-| Design model | One EAK-IR (schema v11) with migration from older files; typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
-| Schematic | Multi-sheet editor: place, wire, labels, power ports, buses, off-page connectors, multi-select, drag, rotate, mirror (`FlipSymbol`), copy/paste, groups, find/replace, annotation. Agents can render sheets to SVG/PDF and get a readability report |
-| PCB | 2–16 copper layers (even counts), outline with arcs, cut-outs, keep-outs and regions, footprint lock, copper zones with thermal-relief spokes, zone stitching, declared blind/buried via spans, update from schematic with a change preview |
-| Routing and placement | Interactive walkaround and push-and-shove; multilayer autorouter with coupled differential pairs; constructive auto-placer. Quality is not measured yet |
-| Checks | ERC, DRC, MECH, DFM, sourcing, footprint, pin-to-pad and schematic readability rules (see below); per-project enable and severity; clearance matrix; findings link to objects and export |
-| Requirements | Structured record with status, source and conflicts; requirements panel; domain classifier; DRC-031 compares confirmed values with the design |
-| Library | Built-in generic parts, project library, **personal (user) library**, imported libraries with licence; symbol and footprint editors; KiCad symbol/footprint import; SQLite library database |
-| 3D | Board viewer with cut-outs, camera presets, measuring and cross-probing |
-| Outputs | Gerber, Excellon, BOM (CSV/XLSX), CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG, manifest. Netlists are part of the package, and its files are compared with each other. Bound to a revision and labelled DRAFT while any gate blocks |
-| Router exchange | Specctra `.dsn` export and `.ses` import (`eak export-dsn`, `eak import-ses`) |
-| Simulation | ngspice netlist, `.op` and `.tran`, if ngspice is installed; generic device models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
-| Agents | `eak` CLI, `eak-mcp` server and app endpoint; proposals a person reviews; agent-to-agent messages (WEFT); Agents workspace with conversations; embedded terminal |
+| Design model | One EAK-IR, **schema v12**, with migration from older files. 105 typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
+| Schematic editor | Multi-sheet: place, wire, labels, power ports, buses, off-page connectors, multi-select, rotate, mirror, copy/paste, groups, find/replace, annotation. Dragging keeps wires horizontal and vertical; pin labels sit on short stubs; field texts can be moved. Sheets have a size and title block, and placing a part off the page is refused |
+| Circuit blocks | `AddCircuitBlock` computes, places and wires one of eight common circuits as one undo step: USB-C sink, LDO, MCU minimum, I2C pull-ups, LED, crystal, reset button, divider. For agents and the CLI; the app has no button for it ([guide](docs/agents/CIRCUIT_BLOCKS.md)) |
+| Schematic layout | `LayoutSchematic` places and wires a sheet from its netlist. It and `TidySheet` work on a copy and are refused if the netlist would change |
+| PCB | 2–16 copper layers (even counts), arcs, cut-outs, keep-outs and regions, zones with thermal reliefs, stitching, declared blind/buried vias, slots and non-plated holes through to the drill files |
+| Layer stack | Nominal templates for 2–16 layers; changing the count keeps edits and refuses to drop copper unless forced. Impedance models include offset stripline and embedded microstrip |
+| Autorouter | Negotiated congestion on exact grids, coupled differential pairs, and a stated reason for each open connection |
+| Manual routing | Walkaround and push-and-shove. The route tool and stitching share one set of obstacle rules (`route_rules`): clearances, edges, holes and keep-outs |
+| Placement | `AutoPlace` by function: connectors and antennas at the edge, ICs by signal flow, supporting parts at their pins, room around dense ICs |
+| Checks | ERC, DRC, MECH, DFM, sourcing, footprint, pin-to-pad and readability rules (below). New: design review (ERC-026 to 032), zone shorts (DRC-032), via spans (DRC-033), slots and non-plated holes (DRC-034, 035) |
+| Requirements | Structured record with status, source and conflicts; DRC-031 compares the values with the design and warns about unconfirmed ones |
+| Library | 121 built-in parts, **all unverified**; project, personal and imported libraries; part search; symbol and footprint editors; KiCad symbol and footprint import |
+| 3D | Board drawn from the engine's layer data, with generated bodies for parts without a model. The bodies show a package class and must not be used to judge fit |
+| Outputs | Gerber, Excellon, BOM, CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG. Bound to a revision and labelled DRAFT while any gate blocks |
+| Exchange | KiCad board and schematic export (`eak export-kicad`), which lists what it leaves out; Specctra `.dsn` export and `.ses` import |
+| Simulation | ngspice `.op` and `.tran`, if installed; generic models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
+| Agent tools | `eak` CLI and `eak-mcp`: 203 tools, 37 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
+| Agent workflow | Built-in [playbook](docs/agents/PLAYBOOK.md). Agents cannot update the PCB while ERC or readability has errors, nor export a non-draft package without clean ERC and DRC. Only a person can waive the PCB gate |
+| Desktop app | Simplified shell with 5 navigation entries; proposals to review; embedded terminal. The Agents panel picks a ready agent, and Claude Code and Codex answer in the chat; OpenCode, Gemini CLI and Kimi Code open in a terminal. It reads check results made by the CLI. 126 IPC commands |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
-| Releases | v0.2.0-rc.7 has unsigned packages for Linux x64, Windows x64 and macOS (arm64, x64), and `eak`/`eak-mcp` archives |
+| Releases | v0.2.0-rc.7 has unsigned packages for Linux x64, Windows x64 and macOS (arm64, x64). The next release will also contain `eak` and `eak-mcp` in each package |
+
+Where the counts come from: commands, a test in `crates/eak-intelligence/src/tools/commands.rs`; IPC,
+`IPC_COMMANDS` in `apps/desktop/src-tauri/src/lib.rs`; tools, the CI log of the listing test in
+`crates/eak-harness/src/listing.rs`; parts, 48 in ADR-0078 plus 73 in #242.
 
 ## Rules
-The authoritative list is in the code: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (a test keeps it
-equal to the ERC, DRC, DFM, MECH and SRC rule tables). Every report also lists its own rules,
-`not_implemented` and `limitations`: run `eak check all --json`. On 2026-12-25:
+The authoritative list is `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (a test keeps it equal to the
+ERC, DRC, DFM, MECH and SRC rule tables). Every report lists its own rules, `not_implemented` and
+`limitations`: run `eak check all --json`.
 
 | ERC | DRC | DFM | MECH | SRC (sourcing) | FP (footprint) | PP (pin-to-pad) | SCH (readability) |
 |---|---|---|---|---|---|---|---|
-| 25 | 33 | 10 | 5 | 12 | 9 | 5 | 15 |
+| 32 | 35 | 10 | 5 | 12 | 9 | 5 | 15 |
 
 Free IDs: [docs/decisions/REGISTRY.md](docs/decisions/REGISTRY.md).
 
-## Known limitations
-- **Missing inputs give UNKNOWN, not PASS.** Undeclared currents, voltages, heights or temperatures
-  leave the affected rules open and the package DRAFT.
-- **Standards tables are transcriptions** of IPC-2221 and IEC 60664-1, not checked against the
-  purchased texts ([ELECTRICAL_RULES.md](docs/engineering/ELECTRICAL_RULES.md)).
-- **Zones:** fill connectivity uses a 0.1 mm raster; relief settings and zone priority cannot be set per
-  zone; voltage drop is UNKNOWN on a net with a pour.
-- **Autorouter:** uses through vias, and declared blind/buried spans only where a through via does not
-  fit. It ignores the clearance matrix and net-pair rules; DRC checks them afterwards.
-- **Pads:** rectangle, circle and oval only.
-- **Agents:** one recorded end-to-end run with Claude Code through the shipped CLI (2026-11-15,
-  [DEVBOARD_E2E.md](docs/qa/DEVBOARD_E2E.md)); it ended with ERC and DRC errors left on the board. CI
-  tests external agents only with fake programs.
-- **Packages:** unsigned and not notarized. The rc.7 desktop packages do not contain `eak` and
-  `eak-mcp`; install the CLI archive as well.
+## Routing benchmark
+Twelve authored boards (2 to 16 layers, four held out), scored by EAK's own DRC and copper connectivity.
+From the committed baseline, `crates/eak-bench/baseline.json`:
+
+| Placement | Connections routed | Boards fully routed | DRC errors besides open nets |
+|---|---|---|---|
+| As given | 97.0–100 % | 9 of 12 | 1 (DRC-024, pair length) |
+| After `AutoPlace` | 97.0–100 % | 6 of 12 | 0 |
+
+A lower score does not fail the benchmark job. Details: [ROUTING_BENCHMARK.md](docs/qa/ROUTING_BENCHMARK.md).
+
+## Known limits
+- **Missing inputs give UNKNOWN, not PASS**, and UNKNOWN keeps the package DRAFT. The design review
+  rules can add new blockers to existing projects, for example a crystal without a load capacitance.
+- **Standards values are not checked against the standards.** IPC-2221 and IEC 60664-1 tables are
+  transcriptions, two impedance formulas come from a published calculator page, and the I2C, USB-C and
+  crystal limits are general knowledge ([ELECTRICAL_RULES.md](docs/engineering/ELECTRICAL_RULES.md)).
+  Layer stacks are nominal FR-4, not a fabricator's stack.
+- **Zones:** the fill is still a 0.1 mm raster, not polygons. Relief settings and priority cannot be set
+  per zone; voltage drop is UNKNOWN on a net with a pour.
+- **Autorouter:** a heuristic, so an open connection does not prove that no route exists. Tracks cannot
+  narrow inside a fine-pitch field, and net groups are not length-matched.
+- **Schematic layout:** `LayoutSchematic` refuses sheets with buses and content that does not fit.
+- **Circuit blocks** are not verified designs: values rest on unverified library ratings, and an unknown
+  rating gives a warning, not a pass. Switching and adjustable regulators, USB Power Delivery and battery
+  circuits are not covered.
+- **Re-annotating** an existing design gives different numbers than before #236.
+- **Pads:** rectangle, circle and oval only. The part editor cannot create slots or non-plated holes.
+- **Old imports:** KiCad footprints imported by the desktop app before #246 are mirrored until they are
+  imported again.
+- **Agents:** one end-to-end run is on record, with Claude Code (2026-11-15,
+  [DEVBOARD_E2E.md](docs/qa/DEVBOARD_E2E.md)); it left ERC and DRC errors. It predates the playbook and
+  the gates. CI uses fake agent programs, and the Codex chat was never tried with a running Codex.
+- **Packages** are unsigned and not notarized. The rc.7 desktop packages lack `eak` and `eak-mcp`;
+  install the CLI archive as well.
 
 ## Code exists, but no user can reach it
-These have unit tests in their crate, but no command, app function or agent tool calls them:
-- STEP assembly export (`eak-manufacturing/src/step.rs`);
+No command, app function or agent tool calls these; only tests do:
+- STEP assembly export (`eak-manufacturing/src/step.rs`), which also does not cut holes;
 - the write-once evidence seal for a package (`eak-manufacturing/src/seal.rs`);
-- KiCad `.kicad_pcb` and `.kicad_sch` import and export (`eak-library/src/kicad_project.rs`);
-- live distributor and datasheet adapter (`eak-library/src/sources/live.rs`). The LCSC source reports
-  "not connected".
+- KiCad board and schematic **import** (`eak-library/src/kicad_project.rs`);
+- the live distributor and datasheet adapter (`eak-library/src/sources/live.rs`). The LCSC source
+  reports "not connected".
 
 ## Not implemented
 - Hierarchical sheets; bus aliases.
-- Single-ended impedance checks and signal integrity beyond declared pairs.
-- Thermal analysis beyond the power-density budget, track heating (each track alone, reported by the
-  `thermal_analysis` agent tool) and declared junction temperatures; current density
-  in zones; creepage along the surface.
+- Single-ended impedance as a DRC rule; signal integrity beyond declared pairs.
+- Heat spreading and current density in zones; creepage along the surface.
 - STEP-model collision; acid-trap, copper-sliver, solder-mask web and paste checks.
 - Panelisation; IPC-2581, ODB++ and GenCAD output.
 - Vertex AI, Amazon Bedrock and Azure OpenAI providers; an LCSC connection.
 - Signed installers; Windows and Linux ARM64 packages.
 
-## Unverified
-- The app on real Windows and macOS desktops: CI builds, tests and installs it there, but starts no window.
-- The distributor catalogue against a live account, and model providers against live services.
-- Gerber and drill files in an external viewer or at a fabricator. CI parses them back with its own
+## Not verified
+- **KiCad export:** no exported file has been opened in the KiCad editor, and no schematic file in any
+  KiCad program. CI runs KiCad's command-line DRC on the benchmark boards, for information only.
+- **3D view:** full boards were drawn only on a test page with software rendering. The real-window test
+  uses one resistor and no board outline. Not checked on a real GPU.
+- **The app on real Windows and macOS desktops:** CI builds, tests and installs it there, but opens no
+  window.
+- **The next release's packages:** AppImage, Windows and macOS contents are checked only when a release
+  is built.
+- **Built-in parts:** no land pattern, pin map or rating is checked against a manufacturer's datasheet.
+- **Live services:** the distributor catalogue and the model providers.
+- **Gerber and drill files** in an external viewer or at a fabricator. CI reads them back with its own
   independent test parser only.
