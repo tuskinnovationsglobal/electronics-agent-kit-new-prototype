@@ -224,10 +224,10 @@ All existing scripts are preserved in the repository. Inspect their status and c
 
 | Script | Platform | Purpose | Prerequisites | Current Status & Known Behavior |
 |---|---|---|---|---|
-| `install.ps1` | Windows 10/11 x64 | Root entry point (`auto` / `prebuilt` / `source`) | PowerShell 5.1+ | **Known behavior:** `auto` mode checks GitHub Releases for a `prebuilt-*` tag; if only `v*` RC tags exist, it falls back to `scripts/install-source.ps1` (full local source build). Set `$env:EAK_INSTALL_MODE='prebuilt'` or use `scripts/install.ps1` for prebuilt `v*` releases. |
-| `install.sh` | Linux x86_64, macOS | Root entry point (`auto` / `prebuilt` / `source`) | `bash`, `curl` | **Known behavior:** Same `auto` check for `prebuilt-*` tags; falls back to `scripts/install-source.sh` if no `prebuilt-*` release exists. Pass `--prebuilt` or use `scripts/install.sh` for prebuilt releases. |
-| `scripts/install.ps1` | Windows 10/11 x64 | Downloads latest GitHub release NSIS installer, checks SHA-256, installs to `%LOCALAPPDATA%\EAK` | PowerShell 5.1+, internet access | **Verified in CI** (asset smoke-tested in `release.yml`). Unsigned build triggers SmartScreen prompt on first run. |
-| `scripts/install.sh` | Linux x86_64, macOS | Downloads `prebuilt-*` release AppImage/deb/dmg, checks SHA-256 | `bash`, `curl`, `sha256sum`/`shasum` | **Known issue:** Filters strictly for `prebuilt-*` release tags unless `EAK_ASSET_DIR` is set; fails if only `v*` tags exist. |
+| `install.ps1` | Windows 10/11 x64 | Root entry point (`auto` / `prebuilt` / `source`) | PowerShell 5.1+ | `auto` installs the newest GitHub release (release candidates included) through `scripts/install.ps1`; it builds from source only when no release is published. `$env:EAK_STABLE='1'` takes final releases only; `$env:EAK_INSTALL_MODE='source'` forces a source build. |
+| `install.sh` | Linux x86_64, macOS | Root entry point (`auto` / `prebuilt` / `source`) | `bash`, `curl` | Same behaviour through `scripts/install.sh`; `--stable` takes final releases only, `--source` forces a source build. |
+| `scripts/install.ps1` | Windows 10/11 x64 | Downloads the newest release's NSIS installer, checks SHA-256, installs to `%LOCALAPPDATA%\EAK`, puts `eak` and `eak-mcp` on `PATH`, removes the older copy a source install left in `%LOCALAPPDATA%\Programs\EAK` | PowerShell 5.1+, internet access | **Verified in CI** (behaviour in `ci.yml`, real assets smoke-tested in `release.yml`). Unsigned build triggers SmartScreen prompt on first run. |
+| `scripts/install.sh` | Linux x86_64, macOS | Downloads the newest release's AppImage/deb/dmg, checks SHA-256, puts `eak` and `eak-mcp` in `~/.local/bin`, removes an older source install | `bash`, `curl`, `sha256sum`/`shasum` | **Verified in CI** (behaviour in `ci.yml`, real assets smoke-tested in `release.yml`). |
 | `scripts/install.cmd` | Windows CMD | Wrapper invoking `scripts/install.ps1` | Windows CMD + PowerShell | **Partially verified** (delegates to `scripts/install.ps1`). |
 | `scripts/install-source.ps1` | Windows 10/11 x64 | Clones/fetches source and runs `scripts/build.ps1` | ≥12 GB free disk, ≥3 GB RAM+pagefile, VS Build Tools + WebView2 (prompts UAC if missing) | **Known issues:** First Rust compile takes 10–25+ min; fails on <3 GB RAM+pagefile unless `EAK_ALLOW_LOW_MEMORY=1`; requires UAC approval if installing Build Tools/WebView2. |
 | `scripts/install-source.sh` | Linux, macOS | Clones/fetches source and runs `scripts/build.sh` | ≥10 GB free disk, `sudo` for apt packages on Linux (unless `EAK_SKIP_SYSTEM_DEPS=1`) | **Known issues:** Fails on non-Debian/non-Homebrew setups if `EAK_SKIP_SYSTEM_DEPS=1` is not set and Tauri libs are missing. |
@@ -240,7 +240,18 @@ All existing scripts are preserved in the repository. Inspect their status and c
 
 ### Prebuilt Release Artifacts (Recommended for Users)
 
-Current reference release: [`v0.2.0-rc.3`](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/tag/v0.2.0-rc.3) (see [all releases](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases)). All packaged binaries are **unsigned**: always verify `SHA256SUMS` before running.
+**Quickest:** one command installs the latest release, release candidates included, after checking its SHA-256:
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex
+```
+```bash
+# Linux and macOS
+curl -fsSL https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.sh | bash
+```
+
+Every desktop package contains the app, the `eak` command line and the `eak-mcp` server; the CLI archive is for machines without the desktop app. `eak --version` and **Help > About EAK** show the release, commit and build date. All packaged binaries are **unsigned**: always verify `SHA256SUMS` before running. The manual steps below look up the latest release first ([all releases](https://github.com/NijoP/electronics-agent-kit-new-prototype/releases)).
 
 | Platform | Desktop Package | CLI & MCP Archive |
 |---|---|---|
@@ -256,8 +267,9 @@ Current reference release: [`v0.2.0-rc.3`](https://github.com/NijoP/electronics-
 2. **Download, verify SHA-256, and install:**
    ```powershell
    cd $env:TEMP
-   Invoke-WebRequest https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/eak-windows-x86_64-setup.exe -OutFile eak-windows-x86_64-setup.exe
-   Invoke-WebRequest https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/SHA256SUMS -OutFile SHA256SUMS
+   $tag = (Invoke-RestMethod 'https://api.github.com/repos/NijoP/electronics-agent-kit-new-prototype/releases?per_page=1')[0].tag_name
+   Invoke-WebRequest "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$tag/eak-windows-x86_64-setup.exe" -OutFile eak-windows-x86_64-setup.exe
+   Invoke-WebRequest "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$tag/SHA256SUMS" -OutFile SHA256SUMS
    $want = ((Select-String -Path SHA256SUMS -Pattern '[ *]eak-windows-x86_64-setup\.exe$').Line -split '\s+')[0]
    if ((Get-FileHash .\eak-windows-x86_64-setup.exe -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch: do not run this file' }
    .\eak-windows-x86_64-setup.exe
@@ -283,17 +295,19 @@ Current reference release: [`v0.2.0-rc.3`](https://github.com/NijoP/electronics-
 2. **Install prebuilt `.deb`:**
    ```bash
    cd "$(mktemp -d)"
-   curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/eak-linux-x86_64.deb
-   curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/SHA256SUMS
+   TAG=$(curl -fsSL 'https://api.github.com/repos/NijoP/electronics-agent-kit-new-prototype/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
+   curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/eak-linux-x86_64.deb"
+   curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/SHA256SUMS"
    grep ' eak-linux-x86_64.deb$' SHA256SUMS | sha256sum -c -
-   sudo apt install ./eak-linux-x86_64.deb
+   sudo apt install --reinstall ./eak-linux-x86_64.deb
    eak-desktop
    ```
    Or **AppImage**:
    ```bash
    mkdir -p ~/Applications && cd ~/Applications
-   curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/eak-linux-x86_64.AppImage
-   curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/SHA256SUMS
+   TAG=$(curl -fsSL 'https://api.github.com/repos/NijoP/electronics-agent-kit-new-prototype/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
+   curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/eak-linux-x86_64.AppImage"
+   curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/SHA256SUMS"
    grep ' eak-linux-x86_64.AppImage$' SHA256SUMS | sha256sum -c -
    chmod +x eak-linux-x86_64.AppImage
    ./eak-linux-x86_64.AppImage
@@ -313,9 +327,10 @@ Current reference release: [`v0.2.0-rc.3`](https://github.com/NijoP/electronics-
 2. **Install prebuilt `.dmg`:**
    ```bash
    cd "$(mktemp -d)"
+   TAG=$(curl -fsSL 'https://api.github.com/repos/NijoP/electronics-agent-kit-new-prototype/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
    ARCH=$(uname -m | sed 's/arm64/aarch64/')
-   curl -fLo eak.dmg "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/eak-macos-$ARCH.dmg"
-   curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/SHA256SUMS
+   curl -fLo eak.dmg "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/eak-macos-$ARCH.dmg"
+   curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/SHA256SUMS"
    echo "$(grep " eak-macos-$ARCH.dmg$" SHA256SUMS | cut -d' ' -f1)  eak.dmg" | shasum -a 256 -c -
    mkdir mnt && hdiutil attach eak.dmg -nobrowse -readonly -mountpoint ./mnt
    ditto ./mnt/EAK.app /Applications/EAK.app
@@ -335,11 +350,12 @@ Current reference release: [`v0.2.0-rc.3`](https://github.com/NijoP/electronics-
 
 ```bash
 mkdir -p ~/.local/bin && cd "$(mktemp -d)"
-curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/eak-cli-linux-x86_64.tar.gz
-curl -fLO https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/v0.2.0-rc.3/SHA256SUMS
+TAG=$(curl -fsSL 'https://api.github.com/repos/NijoP/electronics-agent-kit-new-prototype/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | cut -d'"' -f4)
+curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/eak-cli-linux-x86_64.tar.gz"
+curl -fLO "https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/$TAG/SHA256SUMS"
 grep ' eak-cli-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
 tar -xzf eak-cli-linux-x86_64.tar.gz -C ~/.local/bin eak eak-mcp
-eak --help
+eak --version
 ```
 
 ---
@@ -416,7 +432,7 @@ eak --project /path/to/project import-ses 12 board.ses
 - **Node.js version errors (`scripts/build.ps1` / `npm ci`):** Vite 8 requires Node.js `20.19+`, `22.12+`, or `24.x`. Node `21.x` is not supported.
 - **Windows source build failures:** Ensure Visual Studio Build Tools with **Desktop development with C++** and a **Windows 10/11 SDK** are installed, and at least **12 GB** of free disk space is available. Low-memory machines (<3 GB RAM+pagefile) need `EAK_BUILD_JOBS=1` and `EAK_ALLOW_LOW_MEMORY=1`.
 - **Linux WebKitGTK build errors:** Run `sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config` before building.
-- **Root `install.sh` / `install.ps1` falling back to source build:** `auto` mode looks for `prebuilt-*` release tags. To install a `v*` pre-release on Windows without compiling locally, use `scripts/install.ps1` or download `eak-windows-x86_64-setup.exe` directly from Releases.
+- **Which version do I have?** Run `eak --version` or open **Help > About EAK**. An old `eak` on `PATH` usually means an EAK that no installer recorded: the installer names it and leaves it for you to remove.
 - **Missing `ngspice`:** Simulation tools report `SimulatorUnavailable` cleanly without affecting schematic, PCB, or ERC/DRC workflows.
 
 ---
@@ -425,7 +441,7 @@ eak --project /path/to/project import-ses 12 board.ses
 
 | Horizon | Focus |
 |---|---|
-| **Short-term** | Expand differential verification corpus, complete `prebuilt-*` release tag publishing for `auto` installers, refine multilayer split-plane autorouting |
+| **Short-term** | Expand differential verification corpus, refine multilayer split-plane autorouting |
 | **Medium-term** | Signed/notarized installers, Linux/Windows ARM64 packages, live distributor credentials UI, Vertex AI / Bedrock / Azure OpenAI adapters |
 | **Long-term** | Physical hardware bring-up validation against EAK manufacturing packages |
 

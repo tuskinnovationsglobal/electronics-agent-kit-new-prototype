@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Keeps README.md's install commands honest against the release workflow.
 #  1. The app version agrees in Cargo.toml, tauri.conf.json and package.json (a version tag must match it).
-#  2. Every release download URL in README.md names an asset that .github/workflows/release.yml and
+#  2. Every release download URL in README.md uses the tag the reader looked up ($TAG or $tag), never a fixed
+#     release that would go stale, and names an asset that .github/workflows/release.yml and
 #     scripts/collect-release-assets.sh actually produce.
-#  3. With GH_TOKEN set (CI), every release tag README.md links to exists and holds each asset named for it.
+#  3. With GH_TOKEN set (CI), the newest published release holds each of those assets.
 # Usage: bash scripts/check-release-docs.sh
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,25 +33,22 @@ done < <(sed -n 's/.*{ name: [^,]*, runner: [^,]*, os: \([a-z]*\), arch: \([a-z0
 
 base='https://github.com/NijoP/electronics-agent-kit-new-prototype/releases/download/'
 urls="$(grep -o "${base}[^ )\"'\`]*" "$readme" | sed -e 's/\$ARCH/aarch64/' -e 'p' -e 's/aarch64/x86_64/' | sort -u || true)"
+if grep -nE 'releases/(download|tag)/(v[0-9]|prebuilt-)' "$readme" >&2; then err "README.md names a fixed release (above); use the latest release"; fi
 [ -n "$urls" ] || err "README.md has no release download URL"
 for u in $urls; do
   rest="${u#"$base"}"
   tag="${rest%%/*}"
   asset="${rest#*/}"
-  [[ "$tag" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?|prebuilt-[0-9]{8}-[0-9a-f]{7})$ ]] \
-    || err "README.md links to an unexpected release tag '$tag' ($u)"
+  case "$tag" in '$TAG'|'$tag') ;; *) err "README.md download links must use \$TAG (or \$tag), not '$tag' ($u)" ;; esac
   case " $expected " in *" $asset "*) ;; *) err "README.md links to '$asset', which the release workflow does not produce ($u)" ;; esac
 done
 
 if [ -n "${GH_TOKEN:-}" ] && [ -n "$urls" ]; then
-  for tag in $(for u in $urls; do r="${u#"$base"}"; echo "${r%%/*}"; done | sort -u); do
-    assets="$(gh release view "$tag" -R NijoP/electronics-agent-kit-new-prototype --json assets --jq '.assets[].name')" \
-      || { err "README.md links to release '$tag', which does not exist"; continue; }
-    for u in $urls; do
-      r="${u#"$base"}"
-      [ "${r%%/*}" = "$tag" ] || continue
-      grep -qx -- "${r#*/}" <<<"$assets" || err "release '$tag' has no asset '${r#*/}' ($u)"
-    done
+  repo_name=NijoP/electronics-agent-kit-new-prototype
+  newest="$(gh api "repos/$repo_name/releases?per_page=30" --jq '[.[] | select(.draft | not)] | max_by(.published_at) | .tag_name')"
+  assets="$(gh release view "$newest" -R "$repo_name" --json assets --jq '.assets[].name')" || err "could not read release '$newest'"
+  for u in $urls; do
+    grep -qx -- "${u##*/}" <<<"$assets" || err "the newest release '$newest' has no asset '${u##*/}' ($u)"
   done
 else
   echo "check-release-docs: GH_TOKEN not set; skipped the live release check" >&2
