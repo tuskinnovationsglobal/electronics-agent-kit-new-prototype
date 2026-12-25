@@ -246,7 +246,10 @@ fn put_wiring(
                 id
             }
         };
-        let label = NetLabel { id: id.clone(), ..l };
+        let label = NetLabel {
+            id: id.clone(),
+            ..l
+        };
         next.schematic.labels.insert(id, label);
     }
     created
@@ -444,14 +447,17 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             let base = n.name.rsplit('/').next().unwrap_or_default();
-            let styled = labels
-                .iter()
-                .any(|l| matches!(l.power_style, Some(PowerStyle::Ground | PowerStyle::Chassis)));
+            let styled = labels.iter().any(|l| {
+                matches!(
+                    l.power_style,
+                    Some(PowerStyle::Ground | PowerStyle::Chassis)
+                )
+            });
             let ground = styled || draw::looks_like_ground(base);
             let named = !ground && (n.has_power_port || named_like_a_supply(base));
-            let fed = pins.iter().any(|q| {
-                matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut)
-            });
+            let fed = pins
+                .iter()
+                .any(|q| matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut));
             index.insert(&n.name, nets.len());
             nets.push(Net {
                 name: n.name.clone(),
@@ -791,10 +797,14 @@ impl<'a> Ctx<'a> {
 
         // The anchor's own stubs, as long as there is room: first nets no other part here has.
         let own: BTreeMap<usize, usize> =
-            anchor.nets.iter().flatten().fold(BTreeMap::new(), |mut m, n| {
-                *m.entry(*n).or_default() += 1;
-                m
-            });
+            anchor
+                .nets
+                .iter()
+                .flatten()
+                .fold(BTreeMap::new(), |mut m, n| {
+                    *m.entry(*n).or_default() += 1;
+                    m
+                });
         for n in self.in_drawing_order(&outline, &anchor.nets) {
             if !self.nets[n].common && own[&n] == inner[&n] {
                 self.finish(&mut c, n, leaves(n), false)?;
@@ -829,7 +839,9 @@ impl<'a> Ctx<'a> {
             // The part with the most pins to connect goes next.
             let ready = |i: usize| {
                 let nets = self.signals(i);
-                nets.iter().filter(|n| !c.goals(**n, None).is_empty()).count()
+                nets.iter()
+                    .filter(|n| !c.goals(**n, None).is_empty())
+                    .count()
             };
             let next = (0..rest.len()).max_by_key(|&j| (ready(rest[j]), Reverse(j)));
             let i = rest.remove(next.unwrap_or_default());
@@ -916,9 +928,7 @@ impl<'a> Ctx<'a> {
         for net in nets {
             targets.push(match (net, serves) {
                 (Some(n), Some(pin)) if !self.nets[*n].ground => c.around(*n, pin),
-                (Some(n), None) if !self.nets[*n].common => {
-                    c.goals(*n, None).into_keys().collect()
-                }
+                (Some(n), None) if !self.nets[*n].common => c.goals(*n, None).into_keys().collect(),
                 _ => vec![],
             });
         }
@@ -1449,14 +1459,7 @@ impl Canvas {
     }
 
     /// Draw the shortest free stub with `label` at its end. False when there is none.
-    fn stub(
-        &mut self,
-        c: &Comp,
-        net: usize,
-        label: &NetLabel,
-        limit: Nm,
-        crossing: bool,
-    ) -> bool {
+    fn stub(&mut self, c: &Comp, net: usize, label: &NetLabel, limit: Nm, crossing: bool) -> bool {
         let Some(s) = self.find_stub(c, net, label, limit, crossing) else {
             return false;
         };

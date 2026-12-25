@@ -207,7 +207,10 @@ fn laid_out(d: Draw) -> Project {
         }
     }
     for w in after.schematic.wires.values() {
-        assert!((w.a.x == w.b.x) != (w.a.y == w.b.y), "not orthogonal: {w:?}");
+        assert!(
+            (w.a.x == w.b.x) != (w.a.y == w.b.y),
+            "not orthogonal: {w:?}"
+        );
         for (a, x) in &bodies {
             let inside = x.length_inside(draw::pos(w.a), draw::pos(w.b));
             assert!(inside < 0.1, "a wire runs through {a}: {w:?}");
