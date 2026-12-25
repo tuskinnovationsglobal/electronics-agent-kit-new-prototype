@@ -46,7 +46,7 @@ fn tool<'a>(state: &'a AgentsState, id: &str) -> Result<&'a dyn AgentTool, Strin
     eak_agents::find_tool(&state.tools, id)
 }
 
-fn binary(state: &AgentsState, tool: &dyn AgentTool) -> Result<PathBuf, String> {
+pub(crate) fn binary(state: &AgentsState, tool: &dyn AgentTool) -> Result<PathBuf, String> {
     state.locator.find(tool.program()).ok_or_else(|| {
         format!(
             "{} is not installed (looked on PATH and in the usual install folders); install it from {}",
@@ -392,7 +392,7 @@ pub fn weft_view(dir: &Path, revision: u64) -> WeftView {
 }
 
 const NO_SAVED_PROJECT: &str =
-    "open a saved project first: the WEFT bus is the project folder's weft/journal.jsonl";
+    "open a saved project first: agent messages are kept in the project folder";
 
 pub mod cmd {
     use super::*;
@@ -521,7 +521,7 @@ pub mod cmd {
 }
 
 /// IPC command names this module registers (kept in sync with `AGENT_IPC` in `api.ts`).
-pub const AGENT_COMMANDS: [&str; 11] = [
+pub const AGENT_COMMANDS: [&str; 12] = [
     "agent_tools",
     "agent_tool_connect",
     "agent_tool_disconnect",
@@ -533,4 +533,5 @@ pub const AGENT_COMMANDS: [&str; 11] = [
     "agent_session_restart",
     "weft_state",
     "agent_session_index_error",
+    "agent_readiness",
 ];

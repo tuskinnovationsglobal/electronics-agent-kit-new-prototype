@@ -1,15 +1,16 @@
+// One conversation: its messages, the answer being streamed, and the composer with its one agent
+// chip (ADR-0075). When no agent can answer yet the composer's place to start is `AgentSetup`.
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { commandLabel } from "../api";
 import { EmptyState, Pill } from "../design/ui";
-import type { AiProposal, AiStep, ProviderView } from "../types";
-import type {
-  AgentMode,
-  ChatAttachment,
-  Conversation,
-  ConversationMessage,
-  OrchestratedTask,
-  OrchestratedTaskStatus,
-  TimelineEntry,
-} from "./chatTypes";
+import type { ConnectStart } from "../ModelSettings";
+import type { AiProposal, AiStep } from "../types";
+import { AgentPicker } from "./AgentPicker";
+import { AgentSetup } from "./AgentSetup";
+import type { StreamingState } from "./chatStream";
+import type { AgentMode, ChatAttachment, Conversation, ConversationMessage, OrchestratedTaskStatus } from "./chatTypes";
+import { anyReady, backendOf, cliTool, fixFor, giveConsent, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
+import type { ReadinessApi } from "./useReadiness";
 
 export const LEAD_AGENTS = [
   { id: "lead", label: "Lead / Planning" },
@@ -72,7 +73,7 @@ function renderFormattedText(text: string) {
 interface ProposalCardProps {
   proposal: AiProposal;
   projectRevision: number | null;
-  stepStates: Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>;
+  stepStates: StepStates;
   onAcceptStep: (step: AiStep) => Promise<void>;
   onRejectStep: (step: AiStep) => Promise<void>;
   onRollbackStep: (stepId: number, opId: string) => Promise<void>;
@@ -92,7 +93,7 @@ function ProposalCard({
   return (
     <div className="ag-proposal-card" role="region" aria-label={`Proposal ${proposal.id}`}>
       <header className="ag-proposal-head">
-        <strong>Proposed design changes (#{proposal.id})</strong>
+        <strong>Proposed design changes</strong>
         <span className="muted">base r{proposal.revision}</span>
         {stale && <Pill tone="warn">Revision moved (r{projectRevision})</Pill>}
       </header>
@@ -104,7 +105,7 @@ function ProposalCard({
           return (
             <li key={step.id} className="ag-proposal-step" data-step-id={step.id}>
               <div className="ag-proposal-step-head">
-                <code>{cmdType}</code>
+                <strong>{commandLabel(cmdType)}</strong>
                 <Pill tone={step.class === "destructive" ? "warn" : "info"}>{step.class}</Pill>
                 {st.status === "applied" && <Pill tone="ok">Applied</Pill>}
                 {st.status === "rejected" && <Pill tone="neutral">Rejected</Pill>}
@@ -215,38 +216,34 @@ function ToolStepRow({
   );
 }
 
-export interface StreamingState {
-  active: boolean;
-  text: string;
-  thinking: string;
-  activeTools: { id: string; name: string; status: "running" | "done" | "error" }[];
-  timeline: TimelineEntry[];
-  tasks: OrchestratedTask[];
-  domain: string | null;
-}
+export type StepStates = Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>;
 
 interface ConversationPanelProps {
   conversation: Conversation | null;
   projectId: string | null;
   projectName: string | null;
+  projectDir: string | null;
   projectRevision: number | null;
-  providers: ProviderView[];
-  selectedProviderId: string;
-  selectedModel: string;
+  agents: ReadinessApi;
+  pick: AgentPick | null;
   selectedLeadAgent: string;
   selectedMode: AgentMode;
   streaming: StreamingState;
-  error: string | null;
+  /** `retry`: the message is in the conversation and can be sent again. */
+  error: { text: string; retry: boolean } | null;
   proposalsById: Record<number, AiProposal>;
-  stepStates: Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>;
+  stepStates: StepStates;
   busyStepId: number | null;
-  onSelectProvider: (providerId: string) => void;
-  onSelectModel: (model: string) => void;
+  onPick: (pick: AgentPick) => void;
   onSelectLeadAgent: (role: string) => void;
   onSelectMode: (mode: AgentMode) => void;
-  onOpenModelSettings?: () => void;
-  onAttachFiles?: (files: FileList | File[]) => Promise<ChatAttachment[]>;
-  onSend: (prompt: string, attachments?: ChatAttachment[]) => Promise<void>;
+  onSignIn: (cli: CliRef) => void;
+  onConnect: (start: ConnectStart) => void;
+  onOpenInTerminal: (cli: CliRef) => void;
+  onReviewProposal: (id: string) => void;
+  onAttachFiles: (files: FileList | File[]) => Promise<ChatAttachment[]>;
+  /** False when nothing was sent: the composer then keeps the text. */
+  onSend: (prompt: string, attachments: ChatAttachment[]) => Promise<boolean>;
   onStop: () => Promise<void>;
   onRetry: () => Promise<void>;
   onAcceptStep: (step: AiStep) => Promise<void>;
@@ -259,10 +256,10 @@ export function ConversationPanel({
   conversation,
   projectId,
   projectName,
+  projectDir,
   projectRevision,
-  providers,
-  selectedProviderId,
-  selectedModel,
+  agents,
+  pick,
   selectedLeadAgent,
   selectedMode,
   streaming,
@@ -270,11 +267,13 @@ export function ConversationPanel({
   proposalsById,
   stepStates,
   busyStepId,
-  onSelectProvider,
-  onSelectModel,
+  onPick,
   onSelectLeadAgent,
   onSelectMode,
-  onOpenModelSettings,
+  onSignIn,
+  onConnect,
+  onOpenInTerminal,
+  onReviewProposal,
   onAttachFiles,
   onSend,
   onStop,
@@ -287,36 +286,45 @@ export function ConversationPanel({
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
+  /** The CLI whose first message waits for the person's agreement. */
+  const [asking, setAsking] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const attachFileRef = useRef<HTMLInputElement>(null);
   const attachFolderRef = useRef<HTMLInputElement>(null);
 
-  const activeProvider = providers.find((p) => p.id === selectedProviderId) ?? null;
-  const activeProvModel = (activeProvider?.model ?? "").trim();
-  const providerReady =
-    activeProvider !== null &&
-    (activeProvider.has_key || !activeProvider.needs_key) &&
-    (selectedModel.trim().length > 0 || activeProvModel.length > 0);
+  const { readiness, signingIn } = agents;
+  const backend = backendOf(readiness, pick?.backend);
+  const model = modelOf(backend, pick);
+  const tool = cliTool(backend?.id);
+  const cli: CliRef | null = backend && tool ? { tool, label: backend.label } : null;
+  const fix = backend ? fixFor(backend) : null;
+  const setup = readiness !== null && !anyReady(readiness);
+  const consent = cli !== null && asking === cli.tool ? cli : null;
+  const terminalOnly = readiness?.terminal_only ?? [];
   const sendBlocker = streaming.active
     ? "Generation is in progress"
-    : !activeProvider
-      ? "No model provider selected. Open Model settings to connect one."
-      : activeProvider.needs_key && !activeProvider.has_key
-        ? `${activeProvider.label} requires an API key in Model settings`
-        : !selectedModel.trim() && !activeProvModel
-          ? `Select or enter a model for ${activeProvider.label}`
-          : draft.trim().length === 0 && attachments.length === 0
-            ? "Type an engineering instruction or attach a file"
-            : null;
+    : !readiness
+      ? agents.error
+        ? "EAK could not check which agents are ready"
+        : "Checking which agents are ready…"
+      : !backend
+        ? "Choose an agent first"
+        : fix
+          ? fix.text
+          : cli && !projectDir
+            ? `Open a saved project first: ${cli.label} works in the project's folder`
+            : draft.trim().length === 0 && attachments.length === 0
+              ? "Type an engineering instruction or attach a file"
+              : null;
 
   useEffect(() => {
     if (typeof endRef.current?.scrollIntoView === "function") {
       endRef.current.scrollIntoView({ block: "end" });
     }
-  }, [conversation?.messages.length, streaming.text, streaming.activeTools.length, streaming.timeline.length]);
+  }, [conversation?.messages.length, streaming.text, streaming.timeline.length]);
 
   const addFiles = async (files: FileList | File[] | null) => {
-    if (!files || (Array.isArray(files) ? files.length === 0 : files.length === 0) || !onAttachFiles) return;
+    if (!files || (Array.isArray(files) ? files.length === 0 : files.length === 0)) return;
     setAttaching(true);
     try {
       const added = await onAttachFiles(files);
@@ -330,7 +338,7 @@ export function ConversationPanel({
 
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = e.clipboardData?.files;
-    if (files && files.length > 0 && onAttachFiles) {
+    if (files && files.length > 0) {
       e.preventDefault();
       void addFiles(files);
     }
@@ -338,19 +346,36 @@ export function ConversationPanel({
 
   const onDrop = (e: DragEvent<HTMLElement>) => {
     const files = e.dataTransfer?.files;
-    if (files && files.length > 0 && onAttachFiles) {
+    if (files && files.length > 0) {
       e.preventDefault();
       void addFiles(files);
     }
   };
 
-  const submit = async () => {
-    if (sendBlocker) return;
+  const send = async () => {
     const text = draft.trim() || `Review attached ${attachments.length} file(s).`;
     const attached = attachments;
     setDraft("");
     setAttachments([]);
-    await onSend(text, attached);
+    if (!(await onSend(text, attached))) {
+      setDraft((d) => d || text);
+      setAttachments((a) => (a.length ? a : attached));
+    }
+  };
+
+  const submit = async () => {
+    if (sendBlocker) return;
+    if (cli && !hasConsent(cli.tool)) {
+      setAsking(cli.tool);
+      return;
+    }
+    await send();
+  };
+
+  const agree = async (to: CliRef) => {
+    giveConsent(to.tool);
+    setAsking(null);
+    if (!sendBlocker) await send();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -364,7 +389,6 @@ export function ConversationPanel({
   };
 
   const messages: ConversationMessage[] = conversation?.messages ?? [];
-  const lastUserMessage = [...messages].reverse().find((m) => m.role === "user");
 
   return (
     <div className="ag-chat">
@@ -376,92 +400,7 @@ export function ConversationPanel({
           </span>
         </div>
         <div className="ag-chat-controls">
-          <label className="ag-chat-select-label">
-            <span>Provider</span>
-            <select
-              aria-label="Conversation provider"
-              value={selectedProviderId}
-              onChange={(e) => onSelectProvider(e.target.value)}
-              disabled={streaming.active}
-            >
-              {providers.length === 0 && <option value="">No providers configured</option>}
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} ({p.status.state})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="ag-chat-select-label">
-            <span>Model</span>
-            {activeProvider?.models && activeProvider.models.length > 0 ? (
-              <select
-                aria-label="Conversation model"
-                value={selectedModel || activeProvModel}
-                onChange={(e) => onSelectModel(e.target.value)}
-                disabled={streaming.active || !activeProvider}
-              >
-                {selectedModel && !activeProvider.models.some((m) => m.id === selectedModel) && (
-                  <option value={selectedModel}>{selectedModel}</option>
-                )}
-                {activeProvModel &&
-                  activeProvModel !== selectedModel &&
-                  !activeProvider.models.some((m) => m.id === activeProvModel) && (
-                    <option value={activeProvModel}>{activeProvModel}</option>
-                  )}
-                {activeProvider.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name ? `${m.name} (${m.id})` : m.id}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                aria-label="Conversation model"
-                type="text"
-                value={selectedModel}
-                placeholder={activeProvider?.model || "model id"}
-                onChange={(e) => onSelectModel(e.target.value)}
-                disabled={streaming.active || !activeProvider}
-              />
-            )}
-          </label>
-          <label className="ag-chat-select-label">
-            <span>Agent</span>
-            <select
-              aria-label="Lead agent"
-              value={selectedLeadAgent}
-              onChange={(e) => onSelectLeadAgent(e.target.value)}
-              disabled={streaming.active}
-            >
-              {LEAD_AGENTS.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="ag-chat-select-label">
-            <span>Mode</span>
-            <select
-              aria-label="Agent mode"
-              value={selectedMode}
-              onChange={(e) => onSelectMode(e.target.value as AgentMode)}
-              disabled={streaming.active}
-            >
-              {AGENT_MODES.map((m) => (
-                <option key={m.id} value={m.id} title={m.detail}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {onOpenModelSettings && (
-            <button type="button" onClick={onOpenModelSettings} title="Configure model providers and API keys">
-              Providers…
-            </button>
-          )}
-          <button type="button" onClick={() => void onNewConversation()} disabled={streaming.active} title="Start a new conversation">
+          <button type="button" onClick={() => void onNewConversation()} disabled={streaming.active} title={streaming.active ? "Wait for the answer, or stop it" : "Start a new conversation"}>
             New chat
           </button>
         </div>
@@ -469,20 +408,13 @@ export function ConversationPanel({
 
       <div className="ag-chat-messages" role="log" aria-label="Conversation messages">
         {messages.length === 0 && !streaming.active ? (
-          <EmptyState
-            title={providerReady ? "Ready for engineering instructions" : "Connect a model provider to start"}
-            action={
-              !providerReady && onOpenModelSettings ? (
-                <button type="button" className="primary" onClick={onOpenModelSettings}>
-                  Open Model settings
-                </button>
-              ) : undefined
-            }
-          >
-            {providerReady
-              ? "Ask about the schematic, inspect nets, run ERC/DRC checks, compare components, or request a PCB placement/routing proposal."
-              : "Configure a native model provider (NVIDIA NIM, Anthropic, OpenAI, Gemini, Ollama, etc.) in Model settings."}
-          </EmptyState>
+          setup && readiness ? null : (
+            <EmptyState title={readiness ? "Ready for engineering instructions" : agents.error ? "EAK could not check your agents" : "Checking your agents…"}>
+              {readiness
+                ? "Ask about the schematic, inspect nets, run ERC/DRC checks, compare components, or request a PCB placement/routing proposal."
+                : (agents.error ? "Use Check again below." : "Looking for coding agents and local models on this computer. This happens once, when EAK starts.")}
+            </EmptyState>
+          )
         ) : (
           messages.map((m) => (
             <article
@@ -492,6 +424,7 @@ export function ConversationPanel({
             >
               <header className="ag-msg-head">
                 <strong>{m.role === "user" ? "Engineer" : `EAK (${m.agent_role || "lead"})`}</strong>
+                {m.role === "assistant" && cliTool(m.provider_id) && <span className="muted">{backendOf(readiness, m.provider_id)?.label ?? cliTool(m.provider_id)}</span>}
                 {m.model && <span className="muted">{m.model}</span>}
                 {m.revision_before != null && m.revision_after != null && (
                   <span className="muted">
@@ -544,9 +477,28 @@ export function ConversationPanel({
                   />
                 );
               })}
-              {m.error && <p className="ag-notice bad">{m.error}</p>}
+              {(m.agent_proposals ?? []).length > 0 && (
+                <ul className="ag-needs" aria-label="Proposals to review">
+                  {(m.agent_proposals ?? []).map((id) => (
+                    <li key={id} className="ag-need">
+                      <span className="ag-need-text">
+                        <strong>Proposed design change</strong>
+                        <span className="muted">Nothing changes until you apply it</span>
+                      </span>
+                      <button type="button" disabled={!projectId} title={projectId ? "Open EAK's review of this proposal (Apply is there)" : "Open the project first"} onClick={() => onReviewProposal(id)}>
+                        Review proposal
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {m.error && m.error !== m.text && <p className="ag-notice bad">{m.error}</p>}
             </article>
           ))
+        )}
+
+        {setup && readiness && (
+          <AgentSetup readiness={readiness} checking={agents.checking} signingIn={signingIn} onSignIn={onSignIn} onConnect={onConnect} onRecheck={() => agents.recheck()} />
         )}
 
         {streaming.active && (
@@ -595,12 +547,6 @@ export function ConversationPanel({
                     />
                   ),
                 )
-              ) : streaming.activeTools.length > 0 ? (
-                streaming.activeTools.map((t) => (
-                  <ToolStepRow key={t.id} name={t.name} status={t.status} />
-                ))
-              ) : streaming.text ? (
-                renderFormattedText(streaming.text)
               ) : (
                 <p className="muted">Thinking…</p>
               )}
@@ -610,8 +556,8 @@ export function ConversationPanel({
 
         {error && (
           <div className="ag-chat-error" role="alert">
-            <span>{error}</span>
-            {lastUserMessage && !streaming.active && (
+            <span>{error.text}</span>
+            {error.retry && !streaming.active && (
               <button type="button" onClick={() => void onRetry()}>
                 Retry
               </button>
@@ -643,6 +589,52 @@ export function ConversationPanel({
             ))}
           </div>
         )}
+        {!readiness && agents.error && (
+          <p className="ag-fix" role="alert">
+            <span>EAK could not check your agents: {agents.error}</span>
+            <button type="button" disabled={agents.checking} title={agents.checking ? "Checking…" : undefined} onClick={() => void agents.recheck()}>
+              Check again
+            </button>
+          </p>
+        )}
+        {fix && !setup && backend && (
+          <p className="ag-fix" role="status">
+            <span>{signingIn && signingIn.tool === tool ? `Waiting for ${backend.label}: finish the sign-in in the Terminal workspace.` : fix.text}</span>
+            {fix.action === "sign-in" && cli && (
+              <button type="button" disabled={signingIn?.tool === tool} title={signingIn?.tool === tool ? "Its sign-in is open in the Terminal workspace" : `Run ${cli.label}'s own sign-in in the Terminal workspace`} onClick={() => onSignIn(cli)}>
+                Sign in
+              </button>
+            )}
+            {fix.action === "settings" && (
+              <button type="button" onClick={() => onConnect({ profile: backend.id })}>
+                Open its settings…
+              </button>
+            )}
+            {fix.action === "check" && (
+              <button type="button" disabled={agents.checking} title={agents.checking ? "Checking…" : undefined} onClick={() => void agents.recheck()}>
+                Check again
+              </button>
+            )}
+          </p>
+        )}
+        {consent && (
+          <section className="ag-consent" aria-label={`Connect ${consent.label} to EAK`}>
+            <strong>{consent.label} needs EAK's tools to work on this project</strong>
+            <p>
+              EAK will add its tool server (eak-mcp) to {consent.label}'s own settings. {consent.label} can then read this design, and every change it wants to make comes back as a proposal: nothing changes until you
+              apply it. Your messages and what it reads go to {consent.label}'s provider, under your own account.
+            </p>
+            <p className="muted">EAK asks this once. To undo it, choose Disconnect in Settings › AI tools.</p>
+            <div className="ag-actions">
+              <button type="button" className="primary" onClick={() => void agree(consent)}>
+                Connect and send
+              </button>
+              <button type="button" onClick={() => setAsking(null)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
         <textarea
           aria-label="Engineering instruction"
           rows={3}
@@ -658,72 +650,101 @@ export function ConversationPanel({
           disabled={streaming.active}
         />
         <div className="ag-chat-composer-bar">
-          <span className="muted">
-            {activeProvider ? `${activeProvider.label} · ${selectedModel || activeProvider.model || "no model"}` : "No provider selected"}
-            {" · "}
-            {selectedMode === "manual" ? "Propose mode (safe)" : selectedMode}
-          </span>
+          <AgentPicker readiness={readiness} pick={pick} model={model} disabled={streaming.active} onPick={onPick} />
           <div className="ag-actions">
-            {onAttachFiles && (
-              <>
-                <button
-                  type="button"
-                  disabled={streaming.active || attaching || !projectId}
-                  title={projectId ? "Attach PDFs, screenshots, datasheets, or code files" : "Open a project to attach files"}
-                  onClick={() => attachFileRef.current?.click()}
-                >
-                  {attaching ? "Attaching…" : "+ Attach"}
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming.active || attaching || !projectId}
-                  title={projectId ? "Attach a folder into the project" : "Open a project to attach folders"}
-                  onClick={() => attachFolderRef.current?.click()}
-                >
-                  + Folder
-                </button>
-                <input
-                  ref={attachFileRef}
-                  type="file"
-                  multiple
-                  hidden
-                  aria-hidden="true"
-                  onChange={(e) => {
-                    void addFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-                <input
-                  ref={attachFolderRef}
-                  type="file"
-                  multiple
-                  hidden
-                  aria-hidden="true"
-                  {...({ webkitdirectory: "" } as Record<string, string>)}
-                  onChange={(e) => {
-                    void addFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </>
-            )}
+            <button
+              type="button"
+              disabled={streaming.active || attaching || !projectId}
+              title={projectId ? "Attach PDFs, screenshots, datasheets, or code files" : "Open a project to attach files"}
+              onClick={() => attachFileRef.current?.click()}
+            >
+              {attaching ? "Attaching…" : "+ Attach"}
+            </button>
+            <button
+              type="button"
+              disabled={streaming.active || attaching || !projectId}
+              title={projectId ? "Attach a folder into the project" : "Open a project to attach folders"}
+              onClick={() => attachFolderRef.current?.click()}
+            >
+              + Folder
+            </button>
+            <input
+              ref={attachFileRef}
+              type="file"
+              multiple
+              hidden
+              aria-hidden="true"
+              onChange={(e) => {
+                void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={attachFolderRef}
+              type="file"
+              multiple
+              hidden
+              aria-hidden="true"
+              {...({ webkitdirectory: "" } as Record<string, string>)}
+              onChange={(e) => {
+                void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
             {streaming.active ? (
               <button type="button" className="danger" onClick={() => void onStop()}>
                 Stop generation
               </button>
             ) : (
-              <button
-                type="button"
-                className="primary"
-                disabled={Boolean(sendBlocker)}
-                title={sendBlocker ?? "Send instruction to EAK"}
-                onClick={() => void submit()}
-              >
-                Send
-              </button>
+              !consent && (
+                <button type="button" className="primary" disabled={Boolean(sendBlocker)} title={sendBlocker ?? "Send instruction to EAK"} onClick={() => void submit()}>
+                  Send
+                </button>
+              )
             )}
           </div>
         </div>
+        <details className="ag-chat-advanced">
+          <summary className="muted">Advanced</summary>
+          <div className="ag-chat-controls">
+            <label className="ag-chat-select-label">
+              <span>Role</span>
+              <select aria-label="Lead agent" value={selectedLeadAgent} onChange={(e) => onSelectLeadAgent(e.target.value)} disabled={streaming.active}>
+                {LEAD_AGENTS.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ag-chat-select-label">
+              <span>Changes</span>
+              <select
+                aria-label="Agent mode"
+                title={cli ? `${cli.label} always proposes: you apply every change yourself` : AGENT_MODES.find((m) => m.id === selectedMode)?.detail}
+                value={cli ? "manual" : selectedMode}
+                onChange={(e) => onSelectMode(e.target.value as AgentMode)}
+                disabled={streaming.active || cli !== null}
+              >
+                {AGENT_MODES.map((m) => (
+                  <option key={m.id} value={m.id} title={m.detail}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {terminalOnly.length > 0 && (
+            <p className="ag-fix">
+              <span className="muted">Also installed. EAK cannot chat with these here, only open them in a terminal:</span>
+              {terminalOnly.map((t) => (
+                <button key={t.tool} type="button" disabled={!projectDir} title={projectDir ? `Start ${t.label} on this project in the Terminal workspace` : "Open a saved project first"} onClick={() => onOpenInTerminal(t)}>
+                  Open {t.label} in a terminal
+                </button>
+              ))}
+            </p>
+          )}
+        </details>
       </footer>
     </div>
   );

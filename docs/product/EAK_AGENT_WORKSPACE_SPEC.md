@@ -53,8 +53,8 @@ Each concept has its own noun; none stands in for another.
 │      │ Agents     3 │ Agent: owned tasks, message thread        │ runtime facts; "Not in  │
 │      │ Tasks      4 │ Task: dependencies, thread, proposals     │ the task contract yet"  │
 │      │ Sessions   1 │ Session: first message, state, events,    │ for the §10.4 fields    │
-│      │ Runtimes   4 │   live log, Stop / Restart                │ WEFT does not carry     │
-│      │              │ Runtime: facts, Launch session            │                         │
+│      │              │   live log, Stop / Restart                │ WEFT does not carry     │
+│      │              │ Conversation: messages, one composer      │                         │
 │      │              ├───────────────────────────────────────────┴─────────────────────────┤
 │      │              │ ACTIVITY (collapsible): timeline from the project journals,          │
 │      │              │ filtered to the selection                                            │
@@ -78,18 +78,18 @@ Evaluation of the brief's §9.2 composition, and what changed:
 
 ## 4. Interaction rules
 
-1. **Selection.** One selection at a time: overview, agent, task, session or runtime. `Escape`
+1. **Selection.** One selection at a time: conversation, overview, agent, task or session. `Escape`
    returns to the overview, `/` focuses the filter, `↑`/`↓` move between roster rows.
 2. **Filter.** One text filter over every roster group (name, id, tool, title, status). Sessions
    have a *This project only* toggle (on by default).
 3. **Live state without model polling.** The workspace reads files and process facts only, never a
    model: the WEFT state, review queue, conflicts, activity timeline and sessions every 2 s (a
-   running session's log too), and only while the workspace is shown. Runtimes are probed when
-   it opens and on *Check again*.
+   running session's log too), and only while the workspace is shown. Which agents
+   are ready is probed once when EAK starts and on *Check again* (ADR-0075).
 4. **Truthful availability (§9.4).** Every control acts, or is disabled with its reason as the
    tooltip and in the text beside it. Examples: *Stop* on a finished session ("The session is not
    running"); *Stop* on an unsupervised session ("Started before EAK last closed; EAK no longer
-   supervises its process"); *Launch session* with nothing installed ("Codex is not installed").
+   supervises its process"); *Send* with a signed-out agent ("Claude Code is signed out.").
 5. **Message delivery states.** WEFT records sends but not reads. Each message shows `recorded` (it
    is in the journal) and, where the journal proves it, `answered`: a review request with a verdict
    from its recipient, or a delegation whose owner has set a status. `read` is shown as *not

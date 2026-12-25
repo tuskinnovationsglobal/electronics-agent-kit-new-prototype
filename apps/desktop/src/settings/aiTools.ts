@@ -105,15 +105,6 @@ export function loginBlocker(t: ToolStatus): string | null {
   return null;
 }
 
-export function launchBlocker(t: ToolStatus, surface: Surface, prompt: string, projectOpen: boolean): string | null {
-  if (!t.binary) return `${t.label} is not installed`;
-  if (!projectOpen) return "Open a project first";
-  if (!t.surfaces.includes(surface)) return `EAK has no confirmed ${surface} mode for ${t.label}`;
-  if (surface === "headless" && !prompt.trim()) return "A headless session needs a first message (the task)";
-  if (prompt.trim().startsWith("-")) return "The first message cannot start with '-'";
-  return null;
-}
-
 export function eventText(e: AgentEvent): string {
   switch (e.kind) {
     case "started":

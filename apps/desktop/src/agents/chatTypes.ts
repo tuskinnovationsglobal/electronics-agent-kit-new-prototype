@@ -28,16 +28,6 @@ export interface RuntimeCapabilities {
   permissions: string;
 }
 
-export interface RuntimeCapabilityEntry {
-  id: string;
-  label: string;
-  kind: "native_provider" | "external_cli";
-  provider_id: string | null;
-  model: string | null;
-  status_text: string;
-  capabilities: RuntimeCapabilities;
-}
-
 export interface ToolCallRecord {
   id: string;
   name: string;
@@ -67,6 +57,8 @@ export interface ConversationMessage {
   agent_role?: string | null;
   tool_calls: ToolCallRecord[];
   proposal_ids: number[];
+  /** Proposals a CLI agent submitted through EAK's tools, reviewed in the proposal review. */
+  agent_proposals?: string[];
   outcome?: string | null;
   error?: string | null;
   revision_before?: number | null;
