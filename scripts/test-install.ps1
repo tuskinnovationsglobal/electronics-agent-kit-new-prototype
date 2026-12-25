@@ -45,12 +45,24 @@ $sum = (Get-FileHash -Algorithm SHA256 (Join-Path $work 'eak-windows-x86_64-setu
 Set-Content -Path (Join-Path $work 'SHA256SUMS') -Value "$sum  eak-windows-x86_64-setup.exe" -Encoding ASCII
 $env:EAK_ASSET_DIR = $work
 
-# ---- an EAK folder without the source installer's record is not touched
+# ---- the files of an EAK folder without the source installer's record are not touched; its PATH entry goes
 New-Item -ItemType Directory -Force -Path $old | Out-Null
 foreach ($f in 'eak-desktop.exe', 'eak.exe', 'eak-mcp.exe', 'notes.txt') { Set-Content (Join-Path $old $f) 'old' }
-Invoke-Installer
+$shared = Join-Path $work 'shared'   # as a cargo bin folder: an eak.exe among other programs
+New-Item -ItemType Directory -Path $shared | Out-Null
+foreach ($f in 'eak.exe', 'eak-mcp.exe', 'other.exe') { Set-Content (Join-Path $shared $f) 'x' }
+$kept = '%USERPROFILE%\eak-test-kept'
+[Environment]::SetEnvironmentVariable('Path', "$old;$shared;$kept;$([Environment]::GetEnvironmentVariable('Path', 'User'))", 'User')
+$said = Invoke-Installer
+$said
 Assert ($LASTEXITCODE -eq 0) 'install succeeds'
-Assert (Test-Path (Join-Path $old 'eak-desktop.exe')) 'an unrecorded EAK folder is left alone'
+Assert (Test-Path (Join-Path $old 'eak-desktop.exe')) 'the files of an unrecorded EAK folder are left alone'
+Assert ((Get-PathCount $old) -eq 0) 'its PATH entry is removed'
+Assert (@($said -match 'found an older EAK in ').Count -eq 1) 'the installer says so'
+Assert ((Get-PathCount $shared) -eq 1) 'a folder shared with other programs stays on PATH'
+$raw = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';'
+Assert ($raw[0] -eq $new) 'the new folder is first on PATH'
+Assert ($raw -contains $kept) 'variables in other entries are kept'
 
 # ---- the recorded source install is replaced; a file it did not write stays
 Set-Content (Join-Path $old 'source-install.info') 'commit=abc'
@@ -60,6 +72,7 @@ Assert ($LASTEXITCODE -eq 0) 'upgrade succeeds'
 Assert (((Get-ChildItem $old).Name -join ' ') -eq 'notes.txt') 'only the files the source installer wrote are removed'
 Assert ((Get-PathCount $old) -eq 0) 'the old PATH entry is removed'
 Assert ((Get-PathCount $new) -eq 1) 'the new folder is on PATH exactly once'
+Assert ((([Environment]::GetEnvironmentVariable('Path', 'User')) -split ';')[0] -eq $new) 'the new folder is still first'
 Assert ((& (Join-Path $new 'eak.exe') --version) -eq 'eak 9.9.9 (test)') 'eak on PATH is the new one'
 
 # ---- uninstall

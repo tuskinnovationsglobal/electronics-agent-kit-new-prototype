@@ -11,9 +11,10 @@
     CLIs and their sign-in, the providers set up in EAK, and Ollama and LM Studio on their default
     local ports. The slow part runs once in a background thread at start-up and is cached. Opening
     the panel reads the cache; *Check again* and a sign-in in progress probe anew.
-  - **Preselection.** The agent used last, else a signed-in CLI, else a model provider, else a local
-    model. A provider whose last test failed is never preselected, and "unknown" sign-in is never
-    treated as signed in.
+  - **Preselection.** The agent chosen or used last on this computer (kept in the app's local
+    storage, never guessed from old conversations), else a signed-in CLI, else a model provider,
+    else a local model. A provider whose last test failed is never preselected, and "unknown"
+    sign-in is never treated as signed in.
   - **One composer.** One chip chooses the agent and its model together. The role (Lead) and how
     changes are made (Propose) are under *Advanced*. With nothing ready there are at most three
     cards: sign in to the detected CLI, use the detected local model, paste an API key; *Other
@@ -22,9 +23,14 @@
     per message, resuming the CLI's own session (`eak_agents::chat`, `src-tauri/src/cli_chat.rs`).
     `can_send_message` is true only for an adapter with a stream parser and a confirmed sign-in.
     Other installed agents are offered only as *Open in a terminal*.
-  - **EAK's tools are required.** Before the first message to a CLI a person reads what connecting
+  - **Model lists.** Only models that chat are offered: by what the provider's listing says, else by
+    plain names (embedding, speech, image and so on). *Show all models* brings the rest back.
+  - **EAK's tools need agreement.** Before the first message to a CLI a person reads what connecting
     does and agrees, once per CLI. EAK then registers `eak-mcp` through the CLI's own command. If
     registration cannot be confirmed, the message is not sent or stored and the reason is shown.
+    The question names the file that changes and how to undo it. Without agreement a message can go
+    to Claude Code with no tools at all (`--tools ""`, `--strict-mcp-config`); Codex has no
+    documented equivalent. A registration that starts another install's `eak-mcp` is replaced.
   - **The CLI only proposes.** Its session is in propose mode (ADR-0051), it gets read-only file
     tools of its own, and its changes are proposals reviewed in EAK's proposal review.
   - **A model without choosing one.** A connection test with no model tries one the provider lists
@@ -46,7 +52,8 @@
   - Amends ADR-0058: the roster's Runtimes and the runtime launch form are removed. A running
     terminal session still cannot be sent a message; a conversation is how to talk to an agent.
   - `chat_runtime_capabilities` is replaced by `agent_readiness`; `chat_send_message` gains
-    `connect_tools`; conversations store the CLI session id and the ids of its proposals.
+    `connect_tools` and `without_tools`; conversations store the CLI session id and the ids of its
+    proposals.
   - A CLI needs a saved project, because it works in the project's folder.
   - The Claude Code flags were checked against `claude --help` (2.1.358) and its documentation. The
     Codex flags were checked against its documentation and source only. CI runs both against fake

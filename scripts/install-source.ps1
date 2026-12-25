@@ -425,9 +425,10 @@ function Install-EakSource {
         Copy-Item $srcBin (Join-Path $installDir $b) -Force -ErrorAction Stop
       }
       $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-      if (-not (($userPath -split ';') -contains $installDir)) {
-        [Environment]::SetEnvironmentVariable('Path', ((@($userPath, $installDir) | Where-Object { $_ }) -join ';'), 'User')
-        Info "added $installDir to your user PATH (new terminals see eak and eak-mcp)"
+      $entries = @(([string]$userPath) -split ';' | Where-Object { $_ })
+      if ($entries.Count -eq 0 -or $entries[0] -ne $installDir) {
+        [Environment]::SetEnvironmentVariable('Path', ((@($installDir) + @($entries | Where-Object { $_ -ne $installDir })) -join ';'), 'User')
+        Info "put $installDir first on your user PATH (new terminals see eak and eak-mcp)"
       }
       Info "CLI: $installDir\eak.exe, $installDir\eak-mcp.exe"
       $script:rb = @{ Active = $true }

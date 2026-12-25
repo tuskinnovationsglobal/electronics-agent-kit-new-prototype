@@ -40,6 +40,8 @@ pub struct CliMessage<'a> {
     /// The person has read what connecting does and agreed to it: EAK may register its MCP
     /// server with the CLI when it is not registered for this project yet.
     pub connect: bool,
+    /// Send without EAK's tools: nothing is registered, and the CLI sees only the conversation.
+    pub no_tools: bool,
 }
 
 /// The CLI a backend id (`cli:claude`) names, if it names one.
@@ -54,6 +56,7 @@ fn prepare(
     bin: &Path,
     dir: &Path,
     connect: bool,
+    no_tools: bool,
 ) -> Result<(), String> {
     let label = tool.label();
     if tool.auth(bin).signed_in == Some(false) {
@@ -61,7 +64,16 @@ fn prepare(
             "{label} is signed out. Sign in, then send your message again."
         ));
     }
-    if tool.registration(bin, dir).connected == Some(true) {
+    if no_tools {
+        return Ok(());
+    }
+    let now = tool.registration(bin, dir);
+    // A registration left by another EAK install starts that one's server, or none once it is gone.
+    let elsewhere = match (&now.server, &agents.server) {
+        (Some(registered), Some(ours)) => Path::new(registered) != ours.as_path(),
+        _ => false,
+    };
+    if now.connected == Some(true) && !(elsewhere && connect) {
         return Ok(());
     }
     if !connect {
@@ -124,9 +136,16 @@ fn compose(
     unseen: &[ConversationMessage],
     prompt: &str,
     first: bool,
+    no_tools: bool,
 ) -> String {
     let mut out = Vec::new();
-    if first {
+    if no_tools {
+        out.push(format!(
+            "You are the {role} agent of EAK, an electronics design application. The engineer did \
+             not connect EAK's tools, so you cannot see or change the design: answer from this \
+             conversation only, and say so when the answer needs the design."
+        ));
+    } else if first {
         out.push(format!(
             "You are working inside EAK, an electronics design application, as its {role} agent. \
              The open project is the current folder. Read and change the design only with the \
@@ -135,9 +154,9 @@ fn compose(
              applies: say what you proposed, never that it is applied. Report a check as passed \
              only when a tool said so, and say plainly what is unknown."
         ));
-        if !memory.is_empty() {
-            out.push(memory.to_string());
-        }
+    }
+    if (first || no_tools) && !memory.is_empty() {
+        out.push(memory.to_string());
     }
     if !unseen.is_empty() {
         let earlier = history(unseen);
@@ -183,7 +202,7 @@ pub fn send_message_with_cli(
     if bound.is_some_and(|b| b != project_id) {
         return Err("This conversation belongs to another project. Start a new one here.".into());
     }
-    prepare(agents, tool, &bin, &dir, msg.connect)?;
+    prepare(agents, tool, &bin, &dir, msg.connect, msg.no_tools)?;
 
     let backend = Some(format!("{CLI_PREFIX}{}", tool.id()));
     let model = msg.model.map(String::from);
@@ -200,7 +219,9 @@ pub fn send_message_with_cli(
     let session = before
         .agent_session
         .clone()
-        .filter(|a| a.tool == tool.id() && a.messages <= before.messages.len());
+        .filter(|a| a.tool == tool.id() && a.messages <= before.messages.len())
+        // A session belongs to one way of working: the ones with tools are kept for later.
+        .filter(|_| !msg.no_tools);
     let role = before.summary.lead_agent.clone();
     let message = |role_in: MessageRole, text: String| ConversationMessage {
         id: next_id("msg"),
@@ -267,6 +288,7 @@ pub fn send_message_with_cli(
             &before.messages[known..],
             prompt,
             resume.is_none(),
+            msg.no_tools,
         );
         let turn = ChatTurn {
             bin: &bin,
@@ -275,6 +297,7 @@ pub fn send_message_with_cli(
             model: msg.model,
             resume: resume.map(|r| r.session_id.as_str()),
             message: &text,
+            no_tools: msg.no_tools,
         };
         run_turn(tool, &turn, &|| cancel.is_cancelled(), &mut |ev| {
             for kind in to_events(ev, &mut calls) {
@@ -340,7 +363,7 @@ pub fn send_message_with_cli(
     let stored = chat
         .store
         .append_message(id, answer.clone(), Some(transcript), Some(revision))?;
-    if let Some(session_id) = out.session_id {
+    if let Some(session_id) = out.session_id.filter(|_| !msg.no_tools) {
         let next = AgentSession {
             tool: tool.id().into(),
             session_id,

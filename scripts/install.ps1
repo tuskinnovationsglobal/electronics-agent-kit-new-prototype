@@ -1,7 +1,8 @@
 # EAK installer for Windows x64 (PowerShell 5.1+ or 7): downloads the prebuilt NSIS installer from the
 # newest GitHub release (release candidates included), verifies SHA-256, installs per-user, registers the app,
-# puts eak and eak-mcp on your PATH, and checks that the app starts. No Rust/Node/build tools needed.
-# Replaces the older copy a source install left in %LOCALAPPDATA%\Programs\EAK (and its PATH entry).
+# puts eak and eak-mcp first on your PATH, and checks that the app starts. No Rust/Node/build tools needed.
+# Replaces the older copy a source install left in %LOCALAPPDATA%\Programs\EAK (and its PATH entry), and takes
+# any other older EAK folder off your user PATH without deleting its files.
 #
 #   irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.ps1 | iex
 #   $env:EAK_UNINSTALL=1; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/scripts/install.ps1 | iex
@@ -9,6 +10,8 @@
 # Environment (all optional): EAK_VERSION=<tag>, EAK_STABLE=1 (only final releases, no release candidates or
 #   prebuilts), EAK_UNINSTALL=1, EAK_NO_LAUNCH=1, EAK_REPO=owner/name,
 #   EAK_RESOLVE_ONLY=1 (print the release that would be installed, change nothing),
+#   EAK_PATH_ONLY=<dir> (only put that folder first on the user PATH, or with EAK_UNINSTALL=1 take it off; the
+#   setup program runs this script that way),
 #   EAK_ASSET_DIR=<dir> (install from local assets + SHA256SUMS; used by CI),
 #   EAK_RELEASES_FILE=<json> (a saved GitHub releases listing instead of the live one; used by CI).
 # The installer is UNSIGNED: Windows SmartScreen may warn; the SHA-256 check is the integrity guarantee.
@@ -35,18 +38,52 @@ function Install-Eak {
     }
     return $null
   }
-  function Remove-UserPath($dir) {
-    $cur = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if ($cur) {
-      $new = (($cur -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ne $dir.TrimEnd('\')) }) -join ';'
-      if ($new -ne $cur) { [Environment]::SetEnvironmentVariable('Path', $new, 'User') }
-    }
+  # The user PATH as written: %VARIABLES% in it are kept, not replaced by their value of today.
+  function Get-UserPath {
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    if (-not $k) { return }
+    try { ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';' | Where-Object { $_ } } finally { $k.Close() }
   }
-  function Add-UserPath($dir) {
-    $parts = @(([string][Environment]::GetEnvironmentVariable('Path', 'User')) -split ';' | Where-Object { $_ })
-    if (@($parts | Where-Object { $_.TrimEnd('\') -eq $dir.TrimEnd('\') }).Count -eq 0) {
-      [Environment]::SetEnvironmentVariable('Path', (($parts + $dir) -join ';'), 'User')
-      Info "added $dir to your user PATH (new terminals find eak and eak-mcp)"
+  function Set-UserPath($parts) {
+    $value = $parts -join ';'
+    $kind = if ($value.Contains('%')) { 'ExpandString' } else { 'String' }
+    $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try { $k.SetValue('Path', $value, $kind) } finally { $k.Close() }
+    # Deleting a variable that does not exist changes nothing, and tells running programs to read PATH again.
+    [Environment]::SetEnvironmentVariable('EAK_PATH_REFRESH', $null, 'User')
+  }
+  function Expand-Entry($entry) { [Environment]::ExpandEnvironmentVariables($entry).Trim().Trim('"').TrimEnd('\') }
+  function Remove-UserPath($dir) {
+    $cur = @(Get-UserPath)
+    $new = @($cur | Where-Object { (Expand-Entry $_) -ne $dir.TrimEnd('\') })
+    if ($new.Count -ne $cur.Count) { Set-UserPath $new }
+  }
+  # First, not last: another eak.exe earlier on PATH would otherwise be the one that runs.
+  function Set-FirstOnUserPath($dir) {
+    $cur = @(Get-UserPath)
+    if ($cur.Count -gt 0 -and (Expand-Entry $cur[0]) -eq $dir.TrimEnd('\')) { return }
+    Set-UserPath (@($dir) + @($cur | Where-Object { (Expand-Entry $_) -ne $dir.TrimEnd('\') }))
+    Info "put $dir first on your user PATH (new terminals find eak and eak-mcp there)"
+  }
+  # Another folder on PATH with an eak.exe. Its files are never touched. Its user PATH entry is removed only when
+  # EAK's programs are the only ones in it, so a folder shared with other tools keeps working.
+  function Remove-StaleUserPath($dir) {
+    $ours = @('eak.exe', 'eak-mcp.exe', 'eak-desktop.exe', 'uninstall.exe')
+    foreach ($entry in @(Get-UserPath)) {
+      $at = Expand-Entry $entry
+      if (-not $at -or $at -eq $dir.TrimEnd('\') -or -not (Test-Path -LiteralPath "$at\eak.exe")) { continue }
+      $programs = @(Get-ChildItem -LiteralPath $at -File -ErrorAction SilentlyContinue | Where-Object { '.exe', '.cmd', '.bat', '.ps1', '.com' -contains $_.Extension })
+      $others = @($programs | Where-Object { $ours -notcontains $_.Name })
+      if ($others.Count -eq 0 -and @($programs | Where-Object { 'eak-mcp.exe', 'eak-desktop.exe' -contains $_.Name }).Count -gt 0) {
+        Remove-UserPath $at
+        Info "found an older EAK in $at and removed that folder from your user PATH. Its files are still there; delete the folder if you do not need it."
+      } else { Info "another eak.exe is in $at, which also holds other programs; left alone. The new EAK comes first on your user PATH." }
+    }
+    foreach ($entry in @(([string][Environment]::GetEnvironmentVariable('Path', 'Machine')) -split ';' | Where-Object { $_ })) {
+      $at = Expand-Entry $entry
+      if ($at -and $at -ne $dir.TrimEnd('\') -and (Test-Path -LiteralPath "$at\eak.exe")) {
+        Info "WARNING: $at is on the PATH of all users and holds another eak.exe, which runs instead of this one. Removing that entry needs an administrator."
+      }
     }
   }
   # Windows cannot replace or delete a running executable; an AI tool may be holding eak-mcp open.
@@ -66,7 +103,7 @@ function Install-Eak {
     if ($old -eq $keep.TrimEnd('\')) { return }
     $record = Join-Path $old 'source-install.info'
     if (-not (Test-Path $record)) {
-      if (Test-Path (Join-Path $old 'eak-desktop.exe')) { Info "left alone: $old holds another EAK that no EAK installer recorded" }
+      if (Test-Path (Join-Path $old 'eak-desktop.exe')) { Info "files left alone: $old holds another EAK that no EAK installer recorded" }
       return
     }
     Step "Removing the older EAK in $old"
@@ -85,6 +122,11 @@ function Install-Eak {
 
   try {
     Log "=== EAK install $(Get-Date -Format s) ==="
+    if ($env:EAK_PATH_ONLY) {
+      if ($env:EAK_UNINSTALL -eq '1') { Remove-UserPath $env:EAK_PATH_ONLY }
+      elseif ($env:EAK_PATH_BY_SCRIPT -ne '1') { Set-FirstOnUserPath $env:EAK_PATH_ONLY; Remove-StaleUserPath $env:EAK_PATH_ONLY }
+      $global:LASTEXITCODE = 0; return
+    }
     Step 'Detecting platform'
     if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { throw 'This script is for Windows. On Linux/macOS use scripts/install.sh.' }
     if (-not [Environment]::Is64BitOperatingSystem) { throw '32-bit Windows is not supported (x64 only).' }
@@ -163,7 +205,9 @@ function Install-Eak {
     if ($old) { Info "currently installed: EAK $($old.DisplayVersion) (upgrading in place)" }
     Get-Process -Name 'eak-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Stop-EakIn $(if ($old -and $old.InstallLocation) { $old.InstallLocation.Trim('"') } else { Join-Path $env:LOCALAPPDATA 'EAK' })
-    $p = Start-Process -FilePath (Join-Path $tmp $asset) -ArgumentList '/S' -Wait -PassThru
+    $env:EAK_PATH_BY_SCRIPT = '1'   # this script does the PATH below, where its messages are seen
+    try { $p = Start-Process -FilePath (Join-Path $tmp $asset) -ArgumentList '/S' -Wait -PassThru }
+    finally { Remove-Item Env:EAK_PATH_BY_SCRIPT -ErrorAction SilentlyContinue }
     if ($p.ExitCode -ne 0) { throw "the installer exited with code $($p.ExitCode)" }
     $app = Find-Install
     $dir = if ($app -and $app.InstallLocation) { $app.InstallLocation.Trim('"') } else { Join-Path $env:LOCALAPPDATA 'EAK' }
@@ -217,7 +261,8 @@ public static class EakShellNotify {
     Remove-SourceInstall $dir
     $cli = Join-Path $dir 'eak.exe'
     if (Test-Path $cli) {   # releases before v0.2.0-rc.8 do not bundle eak and eak-mcp
-      Add-UserPath $dir
+      Set-FirstOnUserPath $dir
+      Remove-StaleUserPath $dir
       Info "version: $(& $cli --version)"
     }
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

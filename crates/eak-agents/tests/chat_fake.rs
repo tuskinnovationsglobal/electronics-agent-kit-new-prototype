@@ -80,6 +80,7 @@ fn chat_turns_stream_resume_and_fail_honestly() {
             model: None,
             resume,
             message: "--check the board\nplease",
+            no_tools: false,
         };
         let out = run_turn(claude, &t, &|| false, &mut |e| events.push(e.clone())).unwrap();
         (out, events)
@@ -148,6 +149,7 @@ fn chat_turns_stream_resume_and_fail_honestly() {
         model: None,
         resume: None,
         message: "go",
+        no_tools: false,
     };
     let seen = std::cell::Cell::new(false);
     let out = run_turn(claude, &t, &|| seen.get(), &mut |_| seen.set(true)).unwrap();
