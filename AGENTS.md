@@ -16,11 +16,16 @@ instructions override all of them.
   verification runs in `eak-validation`.
 - Windows, Linux and macOS are equal targets: no platform-specific assumptions outside `cfg` blocks.
 
-## Working loop (Ponytail-style method, development-only)
-Read the affected code first, make the smallest complete change, reuse existing modules, add a
-test (a regression test for every bug fix), and run:
-`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --release`.
-Update STATUS.md, the traceability table and ADRs when behaviour or decisions change.
+## Working loop
+1. Read the affected code first. Make the smallest complete change and reuse existing modules.
+2. Work on a branch and open a pull request. Never push to `main`.
+3. Add a test; every bug fix needs a regression test. Builds, lint and tests run on **GitHub Actions**,
+   not on your machine: push, read the CI result, and fix until every check is green.
+4. Do not edit `STATUS.md` or `ROADMAP.md` in a feature pull request; maintainers update them. Put
+   what changed and what is unverified in the pull request description.
+5. Take rule IDs, ADR numbers and schema versions from `docs/decisions/REGISTRY.md`, and update that
+   file in the same pull request.
+6. Write an ADR only for a decision that changes a shared contract (below).
 
 ## Module ownership
 | Area | Crate / path |
@@ -35,5 +40,5 @@ Shared-contract changes (IR types, `Command`, `CommandResponse`, report types, h
 envelope) need an ADR. Third-party source goes only under `third_party/licenses/` with its notices.
 
 ## Safety
-Never push to anything other than `origin` (NijoP/electronics-agent-kit-new-prototype), never
+Never push to anything other than `origin` (tuskinnovationsglobal/electronics-agent-kit-new-prototype), never
 force-push, never commit secrets, datasheets under copyright, or API keys.
