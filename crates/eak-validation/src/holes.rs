@@ -266,19 +266,12 @@ pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
     let pads = smd_pads(p, &g.copper);
     let mut f = Vec::new();
     for v in p.pcb.vias.values() {
-        let at = |radius: f64| Shape {
-            core: Core::Segment(v.position, v.position),
-            radius,
-        };
-        let (copper, drill) = (at(v.diameter as f64 / 2.0), at(v.drill as f64 / 2.0));
-        let (from, to) = (stack.index_of(v.from), stack.index_of(v.to));
+        let span = (v.from, v.to);
         for pad in pads.iter().filter(|x| x.usage != PadUse::Thermal) {
-            let l = stack.index_of(pad.item.layer);
-            // 2 nm of slack for rounding: copper that only meets the pad's edge is a joint.
-            if l < from || l > to || distance(&copper, pad.shape()) >= -2.0 {
+            if !pad.under(stack, (v.position, v.diameter), span) {
                 continue;
             }
-            let drilled = distance(&drill, pad.shape()) < -2.0;
+            let drilled = pad.under(stack, (v.position, v.drill), span);
             let what = if drilled { "drills into" } else { "overlaps" };
             let label = pad.item.label();
             f.push(

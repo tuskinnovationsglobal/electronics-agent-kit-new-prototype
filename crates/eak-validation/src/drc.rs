@@ -317,10 +317,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             if !boxes[i].inflate(max_req).intersects(&boxes[j]) {
                 continue;
             }
-            let mut req = c
-                .min_clearance
-                .max(c.class_for(&a.net).clearance)
-                .max(c.class_for(&b.net).clearance) as f64;
+            let class = eak_engineering::clearance::class_clearance(c, &a.net, &b.net);
+            let mut req = c.min_clearance.max(class) as f64;
             let mut basis = "net class".to_string();
             // The same rule the interactive router keeps (ADR-0044).
             if let Some((v_req, cond, dv)) =

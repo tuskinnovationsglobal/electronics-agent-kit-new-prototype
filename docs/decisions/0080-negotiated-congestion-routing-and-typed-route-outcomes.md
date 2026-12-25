@@ -52,7 +52,9 @@
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
 - **Addition of 2026-12-25, after the engineer test of release candidate 8:**
-  - **No via on an SMD pad**, of its own net either. Two kinds of pad are left out: balls of a ball
+  - **No via on an SMD pad**, of its own net either. Only connections still open at the end of the
+    run get one more try with such vias allowed, kept if it closes some of them: the strict rule
+    alone lost connections on two benchmark boards. Two kinds of pad are left out: balls of a ball
     grid, where a via on the ball stays possible at a high price, and exposed pads and tabs, which
     need thermal vias. **DRC-036** (warning) reports every other via on an SMD pad, balls included,
     whoever placed it. There is no setting per net class or fabricator yet; the rule can be

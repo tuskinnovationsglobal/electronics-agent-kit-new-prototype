@@ -584,7 +584,7 @@ const POUR_REPAIRS: usize = 2;
 /// is left. The board with the result on it is then analysed, so `failed_connections` and
 /// `outcomes` say what the copper connects, not what the router believes.
 pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
-    let mut run = route_once(p, opts, true);
+    let mut run = route_once(p, opts, true, false);
     if run.nets.is_empty() {
         return run.result;
     }
@@ -603,7 +603,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
             nets: Some(split.into_iter().collect()),
             ..opts.clone()
         };
-        let more = route_once(&after, &again, false).result;
+        let more = route_once(&after, &again, false, false).result;
         if more.tracks.is_empty() && more.vias.is_empty() {
             break;
         }
@@ -612,6 +612,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         after = with_routes(p, &run.result);
         open = open_connections(&after, &mut run);
     }
+    last_resort(p, opts, &after, &mut run, &mut open);
 
     let mut res = run.result;
     let total: usize = run.nets.values().sum();
@@ -646,6 +647,48 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .map(|(net, f)| (net, f.from, f.to, f.detail))
         .collect();
     res
+}
+
+/// Try the connections still open once more with vias allowed on SMD pads, and keep the result if
+/// it closes some. DRC-036 reports each such via.
+fn last_resort(
+    p: &Project,
+    opts: &RouterOptions,
+    after: &Project,
+    run: &mut Run,
+    open: &mut Vec<(String, RouteFailure)>,
+) {
+    if open.is_empty() {
+        return;
+    }
+    let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
+    let again = RouterOptions {
+        nets: Some(nets.into_iter().collect()),
+        ..opts.clone()
+    };
+    let more = route_once(after, &again, false, true).result;
+    let (tracks, vias) = (run.result.tracks.len(), run.result.vias.len());
+    run.result.tracks.extend(more.tracks);
+    run.result.vias.extend(more.vias);
+    let left = open_connections(&with_routes(p, &run.result), run);
+    if left.len() >= open.len() {
+        run.result.tracks.truncate(tracks);
+        run.result.vias.truncate(vias);
+        return;
+    }
+    *open = left;
+    let geo = BoardGeometry::build(p);
+    let pads = smd_pads(p, &geo.copper);
+    let stack = &p.pcb.board.stackup;
+    for v in &run.result.vias[vias..] {
+        let mut ordinary = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
+        if ordinary.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to))) {
+            run.result.notes.push(format!(
+                "{}: a via is on an SMD pad, no other way was found [DRC-036]",
+                v.net
+            ));
+        }
+    }
 }
 
 /// `p` with a route result on it, for analysis only.
@@ -739,7 +782,9 @@ struct Run {
     open: Vec<negotiate::Open>,
 }
 
-fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
+/// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
+/// `via_in_pad`: vias may touch SMD pads, at a price.
+fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, via_in_pad: bool) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -943,7 +988,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     // no other way out, and a thermal pad needs its vias.
     let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
         .iter()
-        .filter(|pad| pad.usage == PadUse::Ordinary)
+        .filter(|pad| pad.usage == PadUse::Ordinary && !via_in_pad)
         .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
     for (_, s) in &no_via_pads {

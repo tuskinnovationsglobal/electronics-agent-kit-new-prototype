@@ -1,9 +1,9 @@
 //! Vias on surface-mount pads (DRC-036): solder runs down an unfilled via while the part is
-//! soldered. Shared by the autorouter, which places none on ordinary pads, and the DRC.
+//! soldered. Shared by the autorouter, which keeps off ordinary pads, and the DRC.
 
-use crate::copper::{CopperItem, ItemKind, Shape};
+use crate::copper::{distance, CopperItem, Core, ItemKind, Shape};
 use eak_core::library::{FootprintDef, PadDef, PadShape};
-use eak_core::{Id, Nm, PadKind, Project};
+use eak_core::{CopperLayer, Id, Nm, PadKind, Point, Project, Stackup};
 
 /// Round pads a footprint needs to count as a ball grid.
 const BALLS: usize = 9;
@@ -33,6 +33,21 @@ impl SmdPad<'_> {
     }
     pub fn shape(&self) -> &Shape {
         &self.item.shape
+    }
+    /// Whether a round of `diameter` at `at`, on the layers `from` to `to`, overlaps the pad. 2 nm
+    /// of slack for rounding: copper that only meets the pad's edge is a joint.
+    pub fn under(
+        &self,
+        stack: &Stackup,
+        (at, diameter): (Point, Nm),
+        (from, to): (CopperLayer, CopperLayer),
+    ) -> bool {
+        let span = stack.index_of(from)..=stack.index_of(to);
+        let round = Shape {
+            core: Core::Segment(at, at),
+            radius: diameter as f64 / 2.0,
+        };
+        span.contains(&stack.index_of(self.item.layer)) && distance(&round, self.shape()) < -2.0
     }
 }
 
