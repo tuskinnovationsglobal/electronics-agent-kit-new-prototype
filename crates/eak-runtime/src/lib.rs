@@ -6,6 +6,7 @@
 //! * `store`   – project folder persistence, journal, checkpoints, crash reconciliation.
 //! * `process` – project-scoped process supervisor.
 //! * `tasks`   – small durable engineering task model.
+//! * `tidy`    – connectivity-preserving `TidySheet`.
 //! * `index`   – SQLite metadata index (recent projects, event log); rebuildable cache.
 
 pub mod command;
@@ -17,6 +18,7 @@ pub mod process;
 pub mod status;
 pub mod store;
 pub mod tasks;
+mod tidy;
 
 pub use command::{
     sync_changes, AnnotateOrder, AnnotateScope, Command, CommandError, OperationClass, SyncChange,

@@ -1,0 +1,1214 @@
+//! The one derived drawing of a schematic sheet (ADR-0073): every object of a sheet as vector
+//! shapes, each tagged with the EAK-IR object it belongs to and its role. The document exporter
+//! (`eak-manufacturing::schematic_doc`) writes these shapes as SVG and PDF; the readability
+//! report (`eak-validation::readability`) measures the same shapes, so what is measured is
+//! what an agent sees in the export.
+//!
+//! Coordinates are millimetres, Y up, origin at the sheet's lower-left corner (the schematic's
+//! own coordinates).
+//!
+//! Symbol bodies, pins, pin names and numbers come from the library symbol exactly as the IR
+//! stores them (`SymbolDef::graphics`, ADR-0040). What the IR does not store is synthesised
+//! here, and only here, by the rules of the desktop canvas (`render/symbolDraw.ts`,
+//! `SchematicView.tsx`):
+//! * a symbol without graphics is a rectangle of its body half-extents with pin stubs;
+//! * a power port is a ground, chassis or rail glyph, by its style or else by its name;
+//! * an off-page label is a pentagon around its name;
+//! * junction dots are derived from the wires and pins that meet at a point.
+//!
+//! Three things differ from the canvas on purpose, for a printed page: text is moved off its own
+//! symbol (reference and value go beside a symbol whose pins leave through its top or bottom, a
+//! label on a pin reads away from the body), hidden symbol fields stay hidden, and the canvas's
+//! connection dots on every pin end are not drawn because they would read as junctions.
+
+use eak_core::geom::{point_segment_distance, to_mm};
+use eak_core::{
+    DrawingFormat, FieldSource, Graphic, Id, LabelKind, LineStyle, NetLabel, NetScope, Nm,
+    PinOrientation, Point, PowerStyle, Project, Rect, Rotation, Sheet, Stroke, SymbolDef,
+    SymbolField, SymbolInstance, ON_SEGMENT_TOL_NM,
+};
+use std::collections::BTreeMap;
+
+/// A position in millimetres.
+pub type Pos = (f64, f64);
+
+/// Text anchor (alignment along the reading direction).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+/// Line width (mm) and style.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pen {
+    pub width: f64,
+    pub style: LineStyle,
+}
+
+impl Pen {
+    pub const fn solid(width: f64) -> Pen {
+        Pen {
+            width,
+            style: LineStyle::Solid,
+        }
+    }
+
+    fn of(s: &Stroke, default: f64) -> Pen {
+        Pen {
+            width: if s.width > 0 { to_mm(s.width) } else { default },
+            style: s.style,
+        }
+    }
+
+    /// Dash pattern in millimetres; empty for a solid line.
+    pub fn dash(&self) -> Vec<f64> {
+        let w = self.width;
+        match self.style {
+            LineStyle::Solid => vec![],
+            LineStyle::Dashed => vec![w * 4.0, w * 2.0],
+            LineStyle::Dotted => vec![w, w * 2.0],
+            LineStyle::DashDot => vec![w * 4.0, w * 2.0, w, w * 2.0],
+        }
+    }
+}
+
+/// One drawing primitive.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Line {
+        a: Pos,
+        b: Pos,
+        pen: Pen,
+    },
+    /// Open or closed path of straight segments.
+    Path {
+        points: Vec<Pos>,
+        closed: bool,
+        filled: bool,
+        pen: Pen,
+    },
+    /// Rectangle with its lower-left corner at `at`.
+    Rect {
+        at: Pos,
+        w: f64,
+        h: f64,
+        filled: bool,
+        pen: Pen,
+    },
+    /// Circle; a filled circle with a pen width of 0 is a dot.
+    Circle {
+        at: Pos,
+        r: f64,
+        filled: bool,
+        pen: Pen,
+    },
+    /// Text on its baseline, turned counter-clockwise by `rotation` about `at`.
+    Text {
+        at: Pos,
+        size: f64,
+        text: String,
+        anchor: Anchor,
+        bold: bool,
+        italic: bool,
+        rotation: Rotation,
+    },
+}
+
+impl Shape {
+    pub fn line(a: Pos, b: Pos, width: f64) -> Shape {
+        let pen = Pen::solid(width);
+        Shape::Line { a, b, pen }
+    }
+
+    pub fn dot(at: Pos, r: f64) -> Shape {
+        Shape::Circle {
+            at,
+            r,
+            filled: true,
+            pen: Pen::solid(0.0),
+        }
+    }
+
+    /// Outline rectangle.
+    pub fn frame(b: Bounds, width: f64) -> Shape {
+        Shape::Rect {
+            at: (b.x0, b.y0),
+            w: b.x1 - b.x0,
+            h: b.y1 - b.y0,
+            filled: false,
+            pen: Pen::solid(width),
+        }
+    }
+
+    /// Horizontal text.
+    pub fn text(at: Pos, size: f64, text: impl Into<String>, anchor: Anchor, bold: bool) -> Shape {
+        Shape::Text {
+            at,
+            size,
+            text: text.into(),
+            anchor,
+            bold,
+            italic: false,
+            rotation: Rotation::R0,
+        }
+    }
+
+    /// Bounding box of the ink (line widths ignored; text by its Helvetica metrics).
+    pub fn bounds(&self) -> Bounds {
+        match self {
+            Shape::Line { a, b, .. } => Bounds::of(&[*a, *b]),
+            Shape::Path { points, .. } => Bounds::of(points),
+            Shape::Rect { at, w, h, .. } => Bounds::of(&[*at, (at.0 + w, at.1 + h)]),
+            Shape::Circle { at, r, .. } => Bounds::of(&[*at]).inflate(*r),
+            Shape::Text {
+                at,
+                size,
+                text,
+                anchor,
+                bold,
+                rotation,
+                ..
+            } => {
+                let w = text_width(text, *size, *bold);
+                let x = match anchor {
+                    Anchor::Start => 0.0,
+                    Anchor::Middle => -w / 2.0,
+                    Anchor::End => -w,
+                };
+                let corner = |dx: f64, dy: f64| {
+                    let (dx, dy) = turn(*rotation, (dx, dy));
+                    (at.0 + dx, at.1 + dy)
+                };
+                let (low, high) = (-DESCENT * size, ASCENT * size);
+                Bounds::of(&[corner(x, low), corner(x + w, high)])
+            }
+        }
+    }
+}
+
+/// What a shape is, in the terms of the schematic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    Body,
+    Pin,
+    PinName,
+    PinNumber,
+    /// Text that is part of the library symbol's drawing.
+    SymbolText,
+    Refdes,
+    Value,
+    /// Another visible symbol field (name, footprint, manufacturer, MPN).
+    Field,
+    /// Placeholder of a symbol whose library definition is missing.
+    MissingPart,
+    Wire,
+    Junction,
+    /// Anchor dot of a net label.
+    LabelAnchor,
+    LabelText,
+    /// Off-page connector outline.
+    PortShape,
+    /// Ground, chassis or rail glyph.
+    PowerPort,
+    NoConnect,
+    Bus,
+    BusEntry,
+    BusName,
+    /// Free sheet drawing.
+    Drawing,
+    /// Free sheet text.
+    DrawingText,
+    /// Border, zones and title block.
+    Frame,
+}
+
+impl Role {
+    /// Stable name, used as the SVG `class`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Body => "body",
+            Role::Pin => "pin",
+            Role::PinName => "pin-name",
+            Role::PinNumber => "pin-number",
+            Role::SymbolText => "symbol-text",
+            Role::Refdes => "refdes",
+            Role::Value => "value",
+            Role::Field => "field",
+            Role::MissingPart => "missing-part",
+            Role::Wire => "wire",
+            Role::Junction => "junction",
+            Role::LabelAnchor => "label-anchor",
+            Role::LabelText => "label",
+            Role::PortShape => "port-shape",
+            Role::PowerPort => "power-port",
+            Role::NoConnect => "no-connect",
+            Role::Bus => "bus",
+            Role::BusEntry => "bus-entry",
+            Role::BusName => "bus-name",
+            Role::Drawing => "drawing",
+            Role::DrawingText => "drawing-text",
+            Role::Frame => "frame",
+        }
+    }
+}
+
+/// One shape of a sheet with the object it draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    /// EAK-IR id of the object; `None` for derived ink (junctions, the frame).
+    pub object: Option<Id>,
+    pub role: Role,
+    pub shape: Shape,
+}
+
+/// Axis-aligned bounding box in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+}
+
+impl Bounds {
+    /// Box around `points` (a zero box at the origin when there are none).
+    pub fn of(points: &[Pos]) -> Bounds {
+        let Some(&(x, y)) = points.first() else {
+            return Bounds::new(0.0, 0.0, 0.0, 0.0);
+        };
+        let mut b = Bounds::new(x, y, x, y);
+        for &(x, y) in points {
+            b = b.union(Bounds::new(x, y, x, y));
+        }
+        b
+    }
+
+    pub const fn new(x0: f64, y0: f64, x1: f64, y1: f64) -> Bounds {
+        Bounds { x0, y0, x1, y1 }
+    }
+
+    pub fn union(self, o: Bounds) -> Bounds {
+        Bounds {
+            x0: self.x0.min(o.x0),
+            y0: self.y0.min(o.y0),
+            x1: self.x1.max(o.x1),
+            y1: self.y1.max(o.y1),
+        }
+    }
+
+    /// Grown by `d` on every side (shrunk when negative; may become empty).
+    pub fn inflate(self, d: f64) -> Bounds {
+        Bounds::new(self.x0 - d, self.y0 - d, self.x1 + d, self.y1 + d)
+    }
+
+    /// Whether the interiors overlap. A line-thin box overlaps what it runs through.
+    pub fn overlaps(&self, o: &Bounds) -> bool {
+        self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
+    }
+
+    pub fn inside(&self, outer: &Bounds) -> bool {
+        self.x0 >= outer.x0 && self.y0 >= outer.y0 && self.x1 <= outer.x1 && self.y1 <= outer.y1
+    }
+
+    pub fn area(&self) -> f64 {
+        (self.x1 - self.x0).max(0.0) * (self.y1 - self.y0).max(0.0)
+    }
+
+    pub fn center(&self) -> Pos {
+        ((self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0)
+    }
+
+    /// The box in canonical nanometres.
+    pub fn to_rect(self) -> Rect {
+        Rect {
+            min: Point::mm(self.x0, self.y0),
+            max: Point::mm(self.x1, self.y1),
+        }
+    }
+
+    /// Length of the part of segment `a`-`b` that lies in the box.
+    pub fn length_inside(&self, a: Pos, b: Pos) -> f64 {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+        for (p, q) in [
+            (-dx, a.0 - self.x0),
+            (dx, self.x1 - a.0),
+            (-dy, a.1 - self.y0),
+            (dy, self.y1 - a.1),
+        ] {
+            if p < 0.0 {
+                t0 = t0.max(q / p);
+            } else if p > 0.0 {
+                t1 = t1.min(q / p);
+            } else if q < 0.0 {
+                return 0.0;
+            }
+        }
+        (t1 - t0).max(0.0) * (dx * dx + dy * dy).sqrt()
+    }
+}
+
+/// Part of the text height above and below the baseline (Helvetica).
+const ASCENT: f64 = 0.72;
+const DESCENT: f64 = 0.21;
+
+/// Helvetica advance widths (1/1000 em) of the printable ASCII characters 32..=126.
+const HELVETICA: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/// Width of `text` at `size` mm; bold is taken as 6 % wider.
+pub fn text_width(text: &str, size: f64, bold: bool) -> f64 {
+    let em: f64 = text
+        .chars()
+        .map(|c| f64::from(HELVETICA[(c as usize).saturating_sub(32).min(94)]))
+        .sum();
+    em * size / 1000.0 * if bold { 1.06 } else { 1.0 }
+}
+
+fn turn(r: Rotation, (x, y): Pos) -> Pos {
+    match r {
+        Rotation::R0 => (x, y),
+        Rotation::R90 => (-y, x),
+        Rotation::R180 => (-x, -y),
+        Rotation::R270 => (y, -x),
+    }
+}
+
+/// A canonical point in millimetres.
+pub fn pos(p: Point) -> Pos {
+    (to_mm(p.x), to_mm(p.y))
+}
+
+const WIRE: f64 = 0.25;
+const BUS: f64 = 0.7;
+const BODY: f64 = 0.25;
+const PIN: f64 = 0.2;
+const DRAWING: f64 = 0.2;
+const PIN_TEXT: f64 = 1.0;
+const NAME_GAP: f64 = 0.5;
+const NUMBER_LIFT: f64 = 0.35;
+const REFDES_TEXT: f64 = 1.8;
+const TEXT: f64 = 1.6;
+/// Distance between the lines of a symbol's stacked fields.
+const LINE_STEP: f64 = 2.2;
+
+/// Points along a counter-clockwise arc, at most 5 degrees apart.
+fn arc_points(center: Point, radius: Nm, start_deg: f64, end_deg: f64) -> Vec<Point> {
+    let mut sweep = (end_deg - start_deg).rem_euclid(360.0);
+    if sweep <= 0.0 {
+        sweep = 360.0;
+    }
+    let n = (sweep / 5.0).ceil().max(2.0) as usize;
+    let r = radius as f64;
+    (0..=n)
+        .map(|i| {
+            let a = (start_deg + sweep * i as f64 / n as f64).to_radians();
+            let (dx, dy) = ((r * a.cos()).round(), (r * a.sin()).round());
+            center.plus(Point::new(dx as Nm, dy as Nm))
+        })
+        .collect()
+}
+
+/// Shape of a graphic with every point mapped by `at`; `None` for a text.
+fn graphic_shape(g: &Graphic, at: &dyn Fn(Point) -> Pos, width: f64) -> Option<Shape> {
+    let path = |points: Vec<Pos>, closed: bool, filled: bool, s: &Stroke| Shape::Path {
+        points,
+        closed,
+        filled,
+        pen: Pen::of(s, width),
+    };
+    let all = |points: &[Point]| points.iter().map(|p| at(*p)).collect::<Vec<Pos>>();
+    Some(match g {
+        Graphic::Line { a, b, stroke } => Shape::Line {
+            a: at(*a),
+            b: at(*b),
+            pen: Pen::of(stroke, width),
+        },
+        Graphic::Polyline { points, stroke } => path(all(points), false, false, stroke),
+        Graphic::Polygon {
+            points,
+            fill,
+            stroke,
+        } => path(all(points), true, *fill, stroke),
+        Graphic::Arc {
+            center,
+            radius,
+            start_deg,
+            end_deg,
+            stroke,
+        } => {
+            let points = arc_points(*center, *radius, *start_deg, *end_deg);
+            path(all(&points), false, false, stroke)
+        }
+        Graphic::Circle {
+            center,
+            radius,
+            fill,
+            stroke,
+        } => Shape::Circle {
+            at: at(*center),
+            r: to_mm(*radius),
+            filled: *fill,
+            pen: Pen::of(stroke, width),
+        },
+        Graphic::Rectangle {
+            min,
+            max,
+            fill,
+            stroke,
+        } => {
+            let b = Bounds::of(&[at(*min), at(*max)]);
+            Shape::Rect {
+                at: (b.x0, b.y0),
+                w: b.x1 - b.x0,
+                h: b.y1 - b.y0,
+                filled: *fill,
+                pen: Pen::of(stroke, width),
+            }
+        }
+        Graphic::Text { .. } => return None,
+    })
+}
+
+/// Placed body of a symbol: the extent of its graphics (texts excluded), or its body box when it
+/// has none. Pins are not part of the body.
+pub fn symbol_body(def: &SymbolDef, s: &SymbolInstance) -> Bounds {
+    let at = |p: Point| pos(s.place(p));
+    def.graphics
+        .iter()
+        .filter_map(|g| graphic_shape(g, &at, BODY))
+        .map(|shape| shape.bounds())
+        .reduce(Bounds::union)
+        .unwrap_or_else(|| body_box(def, s))
+}
+
+fn body_box(def: &SymbolDef, s: &SymbolInstance) -> Bounds {
+    let (w, h) = (def.body_half_w, def.body_half_h);
+    Bounds::of(&[
+        pos(s.place(Point::new(-w, -h))),
+        pos(s.place(Point::new(w, h))),
+    ])
+}
+
+/// A placed pin line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedPin {
+    pub number: String,
+    /// Connection point.
+    pub at: Point,
+    /// Body end of the pin line (mm); equals `at` for a pin without length.
+    pub inner: Pos,
+}
+
+impl PlacedPin {
+    /// Unit direction from the connection point to the body, (0, 0) for a pin without length.
+    pub fn direction(&self) -> Pos {
+        let (ax, ay) = pos(self.at);
+        let (dx, dy) = (self.inner.0 - ax, self.inner.1 - ay);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            (0.0, 0.0)
+        } else {
+            (dx / len, dy / len)
+        }
+    }
+}
+
+/// The pins of a placed symbol, in library order.
+pub fn placed_pins(def: &SymbolDef, s: &SymbolInstance) -> Vec<PlacedPin> {
+    let body = body_box(def, s);
+    def.pins
+        .iter()
+        .map(|pin| {
+            let at = s.place(pin.position);
+            let (x, y) = pos(at);
+            let inner = if pin.length > 0 {
+                let d = match pin.orientation {
+                    PinOrientation::Right => Point::new(pin.length, 0),
+                    PinOrientation::Left => Point::new(-pin.length, 0),
+                    PinOrientation::Up => Point::new(0, pin.length),
+                    PinOrientation::Down => Point::new(0, -pin.length),
+                };
+                pos(s.place(pin.position.plus(d)))
+            } else if def.graphics.is_empty() {
+                (x.clamp(body.x0, body.x1), y.clamp(body.y0, body.y1))
+            } else {
+                (x, y)
+            };
+            PlacedPin {
+                number: pin.number.clone(),
+                at,
+                inner,
+            }
+        })
+        .collect()
+}
+
+/// Whether a net name reads as a ground (the canvas's rule for an unstyled power port).
+pub fn looks_like_ground(name: &str) -> bool {
+    let n = name.trim().to_ascii_uppercase();
+    let base = n.strip_prefix(['A', 'D', 'P', 'S']).unwrap_or(&n);
+    base.starts_with("GND")
+        || n.starts_with("GND")
+        || n.starts_with("VSS")
+        || n.starts_with("EARTH")
+        || n == "0V"
+}
+
+/// Glyph a power port draws: its own style, else ground for ground-like names, else a rail.
+pub fn power_style(l: &NetLabel) -> PowerStyle {
+    l.power_style.unwrap_or(if looks_like_ground(&l.name) {
+        PowerStyle::Ground
+    } else {
+        PowerStyle::Rail
+    })
+}
+
+/// Collects shapes with their object and role.
+struct Sink {
+    out: Vec<Drawn>,
+}
+
+impl Sink {
+    fn push(&mut self, object: Option<&Id>, role: Role, shape: Shape) {
+        self.out.push(Drawn {
+            object: object.cloned(),
+            role,
+            shape,
+        });
+    }
+}
+
+/// Every object of one sheet, in drawing order. `None` draws all objects (a project whose
+/// schematic has no sheet record).
+pub fn draw_sheet(p: &Project, sheet: Option<&str>) -> Vec<Drawn> {
+    let sch = &p.schematic;
+    let on = |id: &str| sheet.is_none_or(|s| s == id);
+    let mut sink = Sink { out: vec![] };
+    for g in sch.graphics.values().filter(|g| on(&g.sheet_id)) {
+        sheet_graphic(&g.id, &g.graphic, &mut sink);
+    }
+    for b in sch.buses.values().filter(|b| on(&b.sheet_id)) {
+        let points: Vec<Pos> = b.points.iter().map(|q| pos(*q)).collect();
+        let Some(&(x, y)) = points.first() else {
+            continue;
+        };
+        let path = Shape::Path {
+            points,
+            closed: false,
+            filled: false,
+            pen: Pen::solid(BUS),
+        };
+        sink.push(Some(&b.id), Role::Bus, path);
+        let name = Shape::text((x + 0.6, y + 1.0), TEXT, &b.name, Anchor::Start, true);
+        sink.push(Some(&b.id), Role::BusName, name);
+    }
+    for e in sch.bus_entries.values().filter(|e| on(&e.sheet_id)) {
+        let line = Shape::line(pos(e.bus_point), pos(e.wire_point), WIRE);
+        sink.push(Some(&e.id), Role::BusEntry, line);
+    }
+    let wires: Vec<_> = sch.wires.values().filter(|w| on(&w.sheet_id)).collect();
+    for w in &wires {
+        let line = Shape::line(pos(w.a), pos(w.b), WIRE);
+        sink.push(Some(&w.id), Role::Wire, line);
+    }
+    let mut pins: Vec<PlacedPin> = vec![];
+    let symbols: Vec<_> = sch.symbols.values().filter(|s| on(&s.sheet_id)).collect();
+    for s in &symbols {
+        if let Some(def) = p.library.get(&s.component_id) {
+            pins.extend(placed_pins(&def.symbol, s));
+        }
+    }
+    let segments: Vec<(Point, Point)> = wires.iter().map(|w| (w.a, w.b)).collect();
+    let ends: Vec<Point> = pins.iter().map(|q| q.at).collect();
+    for at in junctions(&segments, &ends) {
+        sink.push(None, Role::Junction, Shape::dot(pos(at), 0.45));
+    }
+    for s in &symbols {
+        symbol(p, s, &mut sink);
+    }
+    for l in sch.labels.values().filter(|l| on(&l.sheet_id)) {
+        let body = pins
+            .iter()
+            .find(|q| q.at == l.position)
+            .map_or((0.0, 0.0), PlacedPin::direction);
+        label(l, body, &mut sink);
+    }
+    for nc in sch.no_connects.values() {
+        let Some(s) = sch.symbols.get(&nc.symbol_id) else {
+            continue;
+        };
+        if !on(&s.sheet_id) {
+            continue;
+        }
+        if let Some(at) = p.pin_position(s, &nc.pin) {
+            let (x, y) = pos(at);
+            for dy in [1.0, -1.0] {
+                let line = Shape::line((x - 1.0, y - dy), (x + 1.0, y + dy), WIRE);
+                sink.push(Some(&nc.id), Role::NoConnect, line);
+            }
+        }
+    }
+    sink.out
+}
+
+fn sheet_graphic(id: &Id, g: &Graphic, sink: &mut Sink) {
+    if let Some(shape) = graphic_shape(g, &pos, DRAWING) {
+        sink.push(Some(id), Role::Drawing, shape);
+    } else if let Graphic::Text {
+        position,
+        text,
+        size,
+        rotation,
+    } = g
+    {
+        let shape = Shape::Text {
+            at: pos(*position),
+            size: to_mm(*size),
+            text: text.clone(),
+            anchor: Anchor::Start,
+            bold: false,
+            italic: false,
+            rotation: *rotation,
+        };
+        sink.push(Some(id), Role::DrawingText, shape);
+    }
+}
+
+/// Points that need a junction dot: three or more connections meet and at least one is a wire.
+/// A wire passing through counts as two.
+fn junctions(wires: &[(Point, Point)], pins: &[Point]) -> Vec<Point> {
+    let mut nodes: BTreeMap<Point, (usize, usize)> = BTreeMap::new();
+    for &(a, b) in wires {
+        for e in [a, b] {
+            let n = nodes.entry(e).or_default();
+            n.0 += 1;
+            n.1 += 1;
+        }
+    }
+    for &at in pins {
+        nodes.entry(at).or_default().0 += 1;
+    }
+    nodes
+        .into_iter()
+        .filter(|&(at, (n, wire_ends))| {
+            let passes = wires.iter().any(|&(a, b)| {
+                a != at && b != at && point_segment_distance(at, a, b) < ON_SEGMENT_TOL_NM
+            });
+            let through = if passes { 2 } else { 0 };
+            wire_ends + through > 0 && n + through >= 3
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+fn symbol(p: &Project, s: &SymbolInstance, sink: &mut Sink) {
+    let id = Some(&s.id);
+    let (cx, cy) = pos(s.position);
+    let Some(def) = p.library.get(&s.component_id) else {
+        let b = Bounds::new(cx - 2.0, cy - 1.5, cx + 2.0, cy + 1.5);
+        sink.push(id, Role::MissingPart, Shape::frame(b, BODY));
+        let text = format!("{} (missing part {})", s.refdes, s.component_id);
+        let shape = Shape::text((cx, cy + 2.5), REFDES_TEXT, text, Anchor::Middle, false);
+        sink.push(id, Role::Refdes, shape);
+        return;
+    };
+    let sym = &def.symbol;
+    let start = sink.out.len();
+    let pins = placed_pins(sym, s);
+    for pin in &pins {
+        if pin.direction() != (0.0, 0.0) {
+            let line = Shape::line(pos(pin.at), pin.inner, PIN);
+            sink.push(id, Role::Pin, line);
+        }
+    }
+    let at = |q: Point| pos(s.place(q));
+    for g in &sym.graphics {
+        if let Some(shape) = graphic_shape(g, &at, BODY) {
+            sink.push(id, Role::Body, shape);
+        } else if let Graphic::Text {
+            position,
+            text,
+            size,
+            rotation,
+        } = g
+        {
+            // Turns with the symbol but is never mirrored or drawn upside down.
+            let upright = (rotation.degrees() + s.rotation.degrees()) % 180 == 0;
+            let shape = Shape::Text {
+                at: at(*position),
+                size: to_mm(*size),
+                text: text.clone(),
+                anchor: Anchor::Middle,
+                bold: false,
+                italic: false,
+                rotation: if upright { Rotation::R0 } else { Rotation::R90 },
+            };
+            sink.push(id, Role::SymbolText, shape);
+        }
+    }
+    if sym.graphics.is_empty() && sym.body_half_w > 0 && sym.body_half_h > 0 {
+        sink.push(id, Role::Body, Shape::frame(body_box(sym, s), BODY));
+    }
+    for (pin, d) in pins.iter().zip(&sym.pins) {
+        let name = d.name_visible.then_some(&d.name);
+        pin_texts(pin, name, d.number_visible, id, sink);
+    }
+    let own: Vec<Bounds> = sink.out[start..].iter().map(|d| d.shape.bounds()).collect();
+    let shown = |f: SymbolField, text: &str| {
+        (s.field_visible(f) && !text.trim().is_empty()).then(|| text.to_string())
+    };
+    let mut below = vec![];
+    if let Some(v) = shown(SymbolField::Value, &s.value) {
+        below.push((Role::Value, v));
+    }
+    let extra = [
+        (SymbolField::Name, Some(&def.name)),
+        (SymbolField::Footprint, Some(&def.footprint.name)),
+        (SymbolField::Manufacturer, def.manufacturer.as_ref()),
+        (SymbolField::Mpn, def.mpn.as_ref()),
+    ];
+    for (field, text) in extra {
+        if let Some(t) = text.and_then(|t| shown(field, t)) {
+            below.push((Role::Field, t));
+        }
+    }
+    let refdes = shown(SymbolField::Refdes, &s.refdes);
+    for (role, shape) in place_fields(symbol_body(sym, s), &own, refdes, &below) {
+        sink.push(id, role, shape);
+    }
+}
+
+fn pin_texts(pin: &PlacedPin, name: Option<&String>, number: bool, id: Option<&Id>, k: &mut Sink) {
+    let (ux, uy) = pin.direction();
+    if (ux, uy) == (0.0, 0.0) {
+        return;
+    }
+    let (ax, ay) = pos(pin.at);
+    let (ix, iy) = pin.inner;
+    let horizontal = ux.abs() >= uy.abs();
+    let rotation = if horizontal {
+        Rotation::R0
+    } else {
+        Rotation::R90
+    };
+    let text = |at: Pos, text: &str, anchor: Anchor| Shape::Text {
+        at,
+        size: PIN_TEXT,
+        text: text.into(),
+        anchor,
+        bold: false,
+        italic: false,
+        rotation,
+    };
+    // "~" and an empty name mean unnamed.
+    if let Some(name) = name.filter(|n| !n.trim().is_empty() && *n != "~") {
+        // Inside the body, reading away from the pin, centred on the pin line.
+        let (x, y) = (ix + ux * NAME_GAP, iy + uy * NAME_GAP);
+        let shift = PIN_TEXT * 0.35;
+        let (at, forward) = if horizontal {
+            ((x, y - shift), ux > 0.0)
+        } else {
+            ((x + shift, y), uy > 0.0)
+        };
+        let anchor = if forward { Anchor::Start } else { Anchor::End };
+        k.push(id, Role::PinName, text(at, name, anchor));
+    }
+    if number {
+        // Above (or left of) the middle of the pin line.
+        let (mx, my) = ((ax + ix) / 2.0, (ay + iy) / 2.0);
+        let at = if horizontal {
+            (mx, my + NUMBER_LIFT)
+        } else {
+            (mx - NUMBER_LIFT, my)
+        };
+        k.push(id, Role::PinNumber, text(at, &pin.number, Anchor::Middle));
+    }
+}
+
+/// Reference above and the other fields below the body, as on the canvas. When a pin or pin text
+/// is in the way: all fields to the right, all to the left, above and below but right of the
+/// centre line, else outside the whole symbol.
+fn place_fields(
+    body: Bounds,
+    own: &[Bounds],
+    refdes: Option<String>,
+    below: &[(Role, String)],
+) -> Vec<(Role, Shape)> {
+    let (cx, cy) = body.center();
+    let around = |b: Bounds, x: f64, anchor: Anchor| {
+        let mut v = vec![];
+        if let Some(r) = &refdes {
+            let shape = Shape::text((x, b.y1 + 1.0), REFDES_TEXT, r, anchor, true);
+            v.push((Role::Refdes, shape));
+        }
+        for (i, (role, t)) in below.iter().enumerate() {
+            let at = (x, b.y0 - 2.5 - LINE_STEP * i as f64);
+            v.push((*role, Shape::text(at, TEXT, t, anchor, false)));
+        }
+        v
+    };
+    let beside = |x: f64, anchor: Anchor| {
+        let lines = below.len() + usize::from(refdes.is_some());
+        let mut y = cy + LINE_STEP * lines as f64 / 2.0 - 1.6;
+        let mut v = vec![];
+        if let Some(r) = &refdes {
+            let shape = Shape::text((x, y), REFDES_TEXT, r, anchor, true);
+            v.push((Role::Refdes, shape));
+            y -= LINE_STEP;
+        }
+        for (role, t) in below {
+            v.push((*role, Shape::text((x, y), TEXT, t, anchor, false)));
+            y -= LINE_STEP;
+        }
+        v
+    };
+    let candidates = [
+        around(body, cx, Anchor::Middle),
+        beside(body.x1 + 1.0, Anchor::Start),
+        beside(body.x0 - 1.0, Anchor::End),
+        around(body, cx + 1.0, Anchor::Start),
+    ];
+    let clear = |v: &Vec<(Role, Shape)>| {
+        v.iter().all(|(_, shape)| {
+            let b = shape.bounds();
+            own.iter().all(|o| !o.overlaps(&b))
+        })
+    };
+    candidates.into_iter().find(clear).unwrap_or_else(|| {
+        let all = own.iter().copied().fold(body, Bounds::union);
+        around(all, cx, Anchor::Middle)
+    })
+}
+
+/// A net label or port. `body` is the direction from the label to the body of the symbol whose
+/// pin it sits on ((0, 0) when it is not on a pin): the name reads away from that body.
+fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
+    let id = Some(&l.id);
+    let (x, y) = pos(l.position);
+    if l.kind == LabelKind::Power {
+        let style = power_style(l);
+        for ((x0, y0), (x1, y1)) in power_glyph(style) {
+            let line = Shape::line((x + x0, y + y0), (x + x1, y + y1), WIRE);
+            sink.push(id, Role::PowerPort, line);
+        }
+        let dy = if style == PowerStyle::Rail { 1.9 } else { -3.8 };
+        let text = Shape::text((x, y + dy), TEXT, &l.name, Anchor::Middle, true);
+        sink.push(id, Role::LabelText, text);
+        return;
+    }
+    let (side, anchor) = if body.0 > 0.5 {
+        (-1.0, Anchor::End)
+    } else {
+        (1.0, Anchor::Start)
+    };
+    if l.scope == NetScope::OffPage {
+        let w = (text_width(&l.name, TEXT, false) + 1.2).max(2.0);
+        let points = [
+            (0.0, 0.0),
+            (1.0, 1.2),
+            (1.0 + w, 1.2),
+            (2.0 + w, 0.0),
+            (1.0 + w, -1.2),
+            (1.0, -1.2),
+        ];
+        let outline = Shape::Path {
+            points: points
+                .iter()
+                .map(|(dx, dy)| (x + side * dx, y + dy))
+                .collect(),
+            closed: true,
+            filled: false,
+            pen: Pen::solid(DRAWING),
+        };
+        sink.push(id, Role::PortShape, outline);
+        let at = (x + side * 1.6, y - 0.55);
+        let text = Shape::text(at, TEXT, &l.name, anchor, false);
+        sink.push(id, Role::LabelText, text);
+        return;
+    }
+    sink.push(id, Role::LabelAnchor, Shape::dot((x, y), 0.3));
+    // Below the point when the body is above it, else above.
+    let dy = if body.1 > 0.5 { -2.0 } else { 0.8 };
+    let text = Shape::Text {
+        at: (x + side, y + dy),
+        size: TEXT,
+        text: l.name.clone(),
+        anchor,
+        bold: false,
+        italic: l.scope == NetScope::Local,
+        rotation: Rotation::R0,
+    };
+    sink.push(id, Role::LabelText, text);
+}
+
+/// Strokes of a power port relative to its connection point.
+fn power_glyph(style: PowerStyle) -> Vec<(Pos, Pos)> {
+    match style {
+        PowerStyle::Ground => vec![
+            ((0.0, 0.0), (0.0, -1.27)),
+            ((-1.27, -1.27), (1.27, -1.27)),
+            ((-0.8, -1.75), (0.8, -1.75)),
+            ((-0.3, -2.23), (0.3, -2.23)),
+        ],
+        PowerStyle::Chassis => vec![
+            ((0.0, 0.0), (0.0, -1.27)),
+            ((-1.27, -1.27), (1.27, -1.27)),
+            ((-1.27, -1.27), (-1.9, -2.2)),
+            ((0.0, -1.27), (-0.63, -2.2)),
+            ((1.27, -1.27), (0.63, -2.2)),
+        ],
+        PowerStyle::Rail => vec![((0.0, 0.0), (0.0, 1.27)), ((-1.27, 1.27), (1.27, 1.27))],
+    }
+}
+
+/// Distance of the border from the sheet edge, mm.
+pub const BORDER_MARGIN: f64 = 4.0;
+
+/// Page size of a sheet in mm (a sheet is never drawn smaller than 100 x 60 mm).
+pub fn page_size(s: &Sheet) -> Pos {
+    (to_mm(s.width).max(100.0), to_mm(s.height).max(60.0))
+}
+
+/// The border rectangle of a page.
+pub fn border((w, h): Pos) -> Bounds {
+    Bounds::new(0.0, 0.0, w, h).inflate(-BORDER_MARGIN)
+}
+
+/// One row of the title block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleRow {
+    /// Field `n` of the sheet's own drawing format.
+    Field(usize),
+    Project,
+    Sheet,
+    /// Revision and date.
+    Revision,
+    Date,
+    Status,
+    Hash,
+    Tool,
+}
+
+/// Rows of the title block: the format's own fields, then what every exported page must carry
+/// and the format does not already show.
+pub fn title_rows(format: Option<&DrawingFormat>) -> Vec<TitleRow> {
+    let fields = format.map(|f| f.title_block.as_slice()).unwrap_or_default();
+    let has = |s: FieldSource| fields.iter().any(|f| f.value == s);
+    let mut rows: Vec<TitleRow> = (0..fields.len()).map(TitleRow::Field).collect();
+    if !has(FieldSource::ProjectName) {
+        rows.push(TitleRow::Project);
+    }
+    let sheet = [
+        FieldSource::SheetName,
+        FieldSource::SheetNumber,
+        FieldSource::SheetCount,
+    ];
+    if !sheet.into_iter().all(has) {
+        rows.push(TitleRow::Sheet);
+    }
+    rows.push(if has(FieldSource::ProjectRevision) {
+        TitleRow::Date
+    } else {
+        TitleRow::Revision
+    });
+    rows.extend([TitleRow::Status, TitleRow::Hash, TitleRow::Tool]);
+    rows
+}
+
+/// The title block (lower-right corner) for `rows` rows, and its row pitch.
+pub fn title_block((w, h): Pos, rows: usize) -> (Bounds, f64) {
+    let b = border((w, h));
+    let rows = rows.max(1) as f64;
+    let pitch = ((b.y1 - b.y0 - 2.4) / rows).min(4.6);
+    let width = 96.0_f64.min(b.x1 - b.x0);
+    let block = Bounds::new(b.x1 - width, b.y0, b.x1, b.y0 + pitch * rows + 2.4);
+    (block, pitch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eak_core::{builtin, NoConnect, Wire};
+
+    fn place(p: &mut Project, id: &str, comp: &str, x: f64, y: f64, rotation: Rotation) {
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        let def = builtin::get(comp).expect("built-in part");
+        p.library.insert(comp.into(), def);
+        p.schematic.symbols.insert(
+            id.into(),
+            SymbolInstance {
+                id: id.into(),
+                sheet_id,
+                component_id: comp.into(),
+                refdes: id.to_uppercase(),
+                value: "100n".into(),
+                position: Point::mm(x, y),
+                rotation,
+                mirror: false,
+                field_visibility: Default::default(),
+            },
+        );
+    }
+
+    fn add_label(p: &mut Project, id: &str, name: &str, (x, y): Pos, kind: LabelKind) {
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        p.schematic.labels.insert(
+            id.into(),
+            NetLabel {
+                id: id.into(),
+                sheet_id,
+                name: name.into(),
+                position: Point::mm(x, y),
+                kind,
+                scope: NetScope::Global,
+                power_style: None,
+            },
+        );
+    }
+
+    fn draw(p: &Project) -> Vec<Drawn> {
+        draw_sheet(p, p.first_sheet_id().map(String::as_str))
+    }
+
+    fn of(d: &[Drawn], id: &str, role: Role) -> Vec<Shape> {
+        d.iter()
+            .filter(|x| x.object.as_deref() == Some(id) && x.role == role)
+            .map(|x| x.shape.clone())
+            .collect()
+    }
+
+    /// Reference, value and label text never overlap the ink of the symbol they belong to, for
+    /// every built-in part in every orientation.
+    #[test]
+    fn fields_stay_clear_of_their_own_symbol() {
+        for def in builtin::components() {
+            for turn in 0..4 {
+                let rotation = Rotation::from_degrees(90 * turn).expect("quarter turn");
+                let mut p = Project::new("t");
+                place(&mut p, "u1", &def.id, 100.0, 100.0, rotation);
+                let d = draw(&p);
+                let is_field = |r: Role| matches!(r, Role::Refdes | Role::Value);
+                for t in d.iter().filter(|x| is_field(x.role)) {
+                    for o in d.iter().filter(|x| !is_field(x.role)) {
+                        assert!(
+                            !t.shape.bounds().overlaps(&o.shape.bounds()),
+                            "{} {rotation:?}: {t:?} over {o:?}",
+                            def.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_capacitor_is_two_plates_and_a_box_part_is_a_rectangle() {
+        let mut p = Project::new("t");
+        place(&mut p, "c1", "C_0603", 50.0, 50.0, Rotation::R0);
+        let d = draw(&p);
+        let body = of(&d, "c1", Role::Body);
+        assert_eq!(body.len(), 2);
+        assert!(body.iter().all(|s| !matches!(s, Shape::Rect { .. })));
+        assert_eq!(of(&d, "c1", Role::Pin).len(), 2);
+        // Passives hide their pin numbers in the library.
+        assert!(of(&d, "c1", Role::PinNumber).is_empty());
+
+        // Without graphics the body box is drawn, with stubs to its edge.
+        let def = p.library.get_mut("C_0603").expect("in library");
+        def.symbol.graphics.clear();
+        for pin in &mut def.symbol.pins {
+            pin.length = 0;
+        }
+        let d = draw(&p);
+        let body = of(&d, "c1", Role::Body);
+        assert!(matches!(body[..], [Shape::Rect { .. }]), "{body:?}");
+        assert_eq!(of(&d, "c1", Role::Pin).len(), 2);
+    }
+
+    #[test]
+    fn labels_read_away_from_the_body_and_ground_points_down() {
+        let mut p = Project::new("t");
+        place(&mut p, "r1", "R_0603", 50.0, 50.0, Rotation::R0);
+        add_label(&mut p, "l1", "IN", (44.92, 50.0), LabelKind::Net);
+        add_label(&mut p, "l2", "GND", (55.08, 50.0), LabelKind::Power);
+        let d = draw(&p);
+        let text = of(&d, "l1", Role::LabelText)[0].bounds();
+        assert!(text.x1 < 44.92, "{text:?}");
+        let glyph = of(&d, "l2", Role::PowerPort);
+        assert_eq!(glyph.len(), 4);
+        assert!(glyph.iter().all(|s| s.bounds().y1 <= 50.0));
+        assert_eq!(power_style(&p.schematic.labels["l2"]), PowerStyle::Ground);
+        assert!(["AGND", "0V", "GND_PWR"].into_iter().all(looks_like_ground));
+        assert!(!["+3V3", "SDA"].into_iter().any(looks_like_ground));
+    }
+
+    #[test]
+    fn junctions_need_three_connections_and_a_wire() {
+        let q = Point::mm;
+        let through = [(q(0.0, 0.0), q(20.0, 0.0)), (q(10.0, 0.0), q(10.0, 5.0))];
+        assert_eq!(junctions(&through, &[]), vec![q(10.0, 0.0)]);
+        let corner = [(q(0.0, 0.0), q(10.0, 0.0)), (q(10.0, 0.0), q(10.0, 5.0))];
+        assert!(junctions(&corner, &[]).is_empty());
+        assert_eq!(junctions(&corner, &[q(10.0, 0.0)]), vec![q(10.0, 0.0)]);
+        // Crossing wires are not joined, and neither are pins that only touch each other.
+        let cross = [(q(0.0, 0.0), q(20.0, 0.0)), (q(10.0, -5.0), q(10.0, 5.0))];
+        assert!(junctions(&cross, &[]).is_empty());
+        assert!(junctions(&[], &[q(1.0, 1.0); 3]).is_empty());
+    }
+
+    #[test]
+    fn wires_and_no_connects_carry_their_ids() {
+        let mut p = Project::new("t");
+        place(&mut p, "r1", "R_0603", 50.0, 50.0, Rotation::R0);
+        let sheet_id = p.first_sheet_id().cloned().expect("a sheet");
+        p.schematic.wires.insert(
+            "w1".into(),
+            Wire {
+                id: "w1".into(),
+                sheet_id,
+                a: Point::mm(30.0, 50.0),
+                b: Point::mm(44.92, 50.0),
+            },
+        );
+        p.schematic.no_connects.insert(
+            "n1".into(),
+            NoConnect {
+                id: "n1".into(),
+                symbol_id: "r1".into(),
+                pin: "2".into(),
+            },
+        );
+        let d = draw(&p);
+        assert_eq!(of(&d, "w1", Role::Wire).len(), 1);
+        assert_eq!(of(&d, "n1", Role::NoConnect).len(), 2);
+        assert!(draw_sheet(&p, Some("another sheet")).is_empty());
+    }
+
+    #[test]
+    fn segment_length_inside_a_box() {
+        let b = Bounds::new(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(b.length_inside((-5.0, 5.0), (5.0, 5.0)), 5.0);
+        assert_eq!(b.length_inside((-5.0, 5.0), (-1.0, 5.0)), 0.0);
+        assert_eq!(b.length_inside((-5.0, 11.0), (15.0, 11.0)), 0.0);
+        assert_eq!(b.length_inside((2.0, 2.0), (2.0, 4.0)), 2.0);
+    }
+
+    #[test]
+    fn title_rows_add_only_what_the_format_does_not_show() {
+        assert_eq!(title_rows(None).len(), 6);
+        let rows = title_rows(Some(&DrawingFormat::standard()));
+        assert!(rows.contains(&TitleRow::Date) && !rows.contains(&TitleRow::Project));
+        assert!(!rows.contains(&TitleRow::Sheet) && !rows.contains(&TitleRow::Revision));
+        let (block, pitch) = title_block((297.0, 210.0), 6);
+        assert_eq!(pitch, 4.6);
+        assert!(block.inside(&border((297.0, 210.0))));
+    }
+}
