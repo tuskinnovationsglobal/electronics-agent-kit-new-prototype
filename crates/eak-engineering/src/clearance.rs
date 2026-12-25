@@ -142,7 +142,10 @@ mod tests {
         c.net_voltages_v.insert("HV".into(), 300.0);
         let dv = |c: &Constraints, a: &str| voltage_clearance(c, a, "HV", CopperLayer::Top);
         assert_eq!(dv(&c, "GND").unwrap().2, 300.0);
-        assert!(dv(&c, "A").is_none(), "a signal net has no implicit voltage");
+        assert!(
+            dv(&c, "A").is_none(),
+            "a signal net has no implicit voltage"
+        );
         assert!(spacing_unknown(&c).unwrap().contains("300 V"));
         c.net_voltages_v.insert("GND".into(), 100.0);
         assert_eq!(dv(&c, "GND").unwrap().2, 200.0);

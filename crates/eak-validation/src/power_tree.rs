@@ -41,7 +41,6 @@ struct Tree {
     rails: BTreeMap<String, (f64, f64)>,
     /// The feed of each regulated rail.
     feeds: BTreeMap<String, Feed>,
-    linear_w: Vec<(String, f64)>,
 }
 
 /// A rail name without its `+` or `/` prefix, so requirement rail `3V3` is net `+3V3`.
@@ -142,7 +141,6 @@ impl Tree {
         let mut tree = Tree {
             rails,
             feeds: BTreeMap::new(),
-            linear_w: vec![],
         };
         tree.schematic_feeds(p);
         // The requirement tree names the parent of rails the schematic does not decide.
