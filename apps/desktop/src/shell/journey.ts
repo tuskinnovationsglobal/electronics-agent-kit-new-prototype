@@ -1,8 +1,8 @@
-// Journey bar state (report §10 S2): the stages of the design journey in the product vision, each
+// Project status (report §10 S2): the stages of the design journey in the product vision, each
 // coloured only from facts of the revision on screen. A stage is "done" only when a current
 // report or a current fact says so; a stale report, a check not run or an UNKNOWN rule leave it
 // "open" (never done), and "fail" needs a current report with errors. No agent claim is read.
-// Pure: the bar (JourneyBar.tsx) and its vitest use the same mapping.
+// Pure: the dialog (ProjectStatusDialog.tsx) and its vitest use the same mapping.
 import type { Check, CheckResult, ConnectivityReport, ReleaseCheck, Snapshot } from "../types";
 import { designFacts } from "./ProjectOverview";
 
@@ -138,5 +138,5 @@ export function journeyStages(f: JourneyFacts): Stage[] {
   return STAGE_LABELS.map(([id, label]) => ({ id, label, ...stage(id) }));
 }
 
-/** The first stage that is not done: the bar's "Next". Null when every stage is done. */
+/** The first stage that is not done: the dialog's "Next". Null when every stage is done. */
 export const nextStage = (stages: Stage[]): Stage | null => stages.find((x) => x.state !== "done") ?? null;

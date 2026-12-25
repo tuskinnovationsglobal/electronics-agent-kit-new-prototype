@@ -947,23 +947,14 @@ button.danger { color: var(--err); border-color: var(--err); }
 .asset-folder { display: grid; gap: var(--s-quarter); }
 .asset-problems { margin: 0; padding-left: var(--s-2); color: var(--warn); font-size: var(--fs-sm); }
 
-/* Journey bar (report §10 S2): stages coloured from current facts only (shell/journey.ts). */
-.journey { flex: none; display: flex; align-items: center; gap: var(--s-1); min-width: 0; height: var(--h-md); padding: 0 var(--s-2); border-bottom: 1px solid var(--line); background: var(--bg-panel); overflow: hidden; }
-.journey ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; flex: 0 1 auto; min-width: 0; overflow: hidden; }
-.journey li { display: flex; align-items: center; }
-.journey-link { display: block; width: var(--s-1); height: 1px; background: var(--line-strong); }
-.journey-stage { display: inline-flex; align-items: center; gap: var(--s-half); height: var(--h-row); padding: 0 var(--s-half); border-color: transparent; background: transparent; color: var(--fg-dim); font-size: var(--fs-sm); white-space: nowrap; }
-.journey-stage:hover:not(:disabled) { color: var(--fg); }
-.journey-mark { width: var(--s-1); height: var(--s-1); border-radius: var(--s-quarter); box-shadow: inset 0 0 0 var(--border) var(--fg-faint); flex: none; }
+/* Project status dialog (report §10 S2): stages coloured from current facts only (shell/journey.ts). */
+.journey { display: grid; gap: var(--s-quarter); margin: 0; padding: 0; list-style: none; }
+.journey-stage { display: grid; grid-template-columns: var(--s-1) 9em minmax(0, 1fr); align-items: center; gap: var(--s-1); width: 100%; min-height: var(--h-md); height: auto; padding: var(--s-half) var(--s-1); text-align: left; border-color: transparent; background: transparent; }
+.journey-stage:hover:not(:disabled) { background: var(--bg-hover); }
+.journey-stage[aria-current] { background: var(--accent-soft); }
+.journey-mark { width: var(--s-1); height: var(--s-1); border-radius: var(--s-quarter); box-shadow: inset 0 0 0 var(--border) var(--warn); }
 .journey-stage[data-state="done"] .journey-mark { background: var(--ok); box-shadow: none; }
 .journey-stage[data-state="fail"] .journey-mark { background: var(--err); box-shadow: none; }
-.journey-stage[data-state="open"] .journey-mark { box-shadow: inset 0 0 0 var(--border) var(--warn); }
-.journey-stage.next { color: var(--fg); }
-.journey-stage.next .journey-mark { outline: var(--border) solid var(--accent); outline-offset: var(--s-quarter); }
-/* In the menu row (MenuBar aside): no own row, so the editors keep their height. */
-.menubar { min-width: 0; }
-.menubar .journey { flex: 0 1 auto; margin-left: auto; height: 100%; padding: 0 var(--s-1); border-bottom: 0; background: transparent; }
-.journey-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); font-size: var(--fs-sm); }
 
 /* Problems tab (report §10 S3): one list over findings, UNKNOWN rules, release blockers, agent tasks. */
 .problems-bar { justify-content: flex-start; }

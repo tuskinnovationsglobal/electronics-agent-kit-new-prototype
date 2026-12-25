@@ -32,7 +32,7 @@ import { BomExportDialog, DocumentExportDialog } from "./shell/OutputDialogs";
 import { ReleaseCheckDialog } from "./shell/ReleaseCheckDialog";
 import { ProposalReviewDialog } from "./shell/ProposalReviewDialog";
 import { ActivityDialog } from "./shell/ActivityDialog";
-import { JourneyBar } from "./shell/JourneyBar";
+import { ProjectStatusDialog } from "./shell/ProjectStatusDialog";
 import { journeyStages, type StageId } from "./shell/journey";
 import { ProblemsPanel } from "./shell/ProblemsPanel";
 import { collectProblems, uncheckedChecks, type Problem } from "./shell/problems";
@@ -135,7 +135,7 @@ const writeFlag = (key: string, on: boolean) => {
 };
 
 export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, home, apps, navRequest }: Props) {
-  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity">(null);
+  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity" | "status">(null);
   // Proposal the activity view asked the review dialog to show first.
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentProject[]>([]);
@@ -195,7 +195,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     setRealtimeDrcState(on);
   };
   const agentTasks = useAgentTasks(snapshot.project.id, revision);
-  // Facts the journey bar and the Problems tab read (S2, S3): the read-only release check of this
+  // Facts the Project status dialog and the Messages tab read (S2, S3): the read-only release check of this
   // revision (re-read when a check result arrives, since checks save their evidence) and whether
   // an output folder exists for this revision (re-read after each export).
   const [release, setRelease] = useState<{ check: ReleaseCheck | null; error: string | null }>({ check: null, error: null });
@@ -809,7 +809,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     }
     setBottomTab("findings", "schematic");
   };
-  // Journey bar (S2): a stage opens the view that acts on it.
+  // Project status dialog (S2): a stage opens the view that acts on it.
   const has3d = edaViews.some((w) => w.id === "viewer3d");
   const goStage = (id: StageId) => {
     switch (id) {
@@ -1073,7 +1073,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         onTheme={onTheme}
       />
       <div className="workspace-body">
-      <MenuBar menus={menus} aside={<JourneyBar stages={stages} onStage={goStage} blocked={(id) => (id === "3d" && !has3d ? "Unavailable: no 3D view is registered in this window" : null)} />} />
+      <MenuBar menus={menus} />
       <Toolbar
         groups={shownToolbar}
         labels={tbLabels}
@@ -1330,6 +1330,15 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       {dialog === "bom" && <BomExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}
       {dialog === "outputs" && <DocumentExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}
       {dialog === "release" && <ReleaseCheckDialog revision={revision} busy={busy} onCheck={(c) => setRelease({ check: c, error: null })} onClose={() => setDialog(null)} />}
+      {dialog === "status" && (
+        <ProjectStatusDialog
+          revision={revision}
+          stages={stages}
+          onStage={goStage}
+          blocked={(id) => (id === "3d" && !has3d ? "Unavailable: no 3D view is registered in this window" : null)}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === "activity" && (
         <ActivityDialog
           revision={revision}

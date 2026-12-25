@@ -34,7 +34,7 @@ export interface ActionDeps {
   projects: OpenProject[];
   sideViews: { id: SideView; label: string }[];
   edaViews: { id: string; label: string; shortcut?: string }[];
-  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity") => void;
+  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity" | "status") => void;
   save: () => void;
   undo: () => void;
   redo: () => void;
@@ -162,8 +162,9 @@ export function commonActions(d: ActionDeps): Action[] {
     ...d.edaViews.map<Action>((w) => ({ id: `ws-${w.id}`, label: `Go to ${w.label}`, keys: w.shortcut ? [w.shortcut] : [], whileTyping: true, menu: "View", enabled: () => true, run: () => d.showWorkspace(w.id) })),
     { id: "reset-layout", label: "Reset panel layout", menu: "View", sep: true, enabled: () => true, run: d.resetLayout },
 
+    { id: "project-status", label: "Project status…", title: "What is done, open or failing at this revision, from requirements to release, and what to do next", menu: "Project", enabled: () => true, run: () => d.dialog("status") },
     // A registered view (3D) is opened by its own "Go to" action, not listed again here.
-    ...d.docs.filter((doc) => doc.kind !== "view").map<Action>((doc) => ({ id: `open-${doc.id}`, label: `Open ${doc.kind === "pcb" ? "PCB" : doc.kind === "file" ? `file ${doc.title}` : doc.kind === "symbol" || doc.kind === "footprint" ? `${doc.kind} editor ${doc.title.replace(/^\w+: /, "")}` : `sheet ${doc.title}`}`, menu: "Project", paletteGroup: "Documents", enabled: () => true, run: () => d.open(doc.id) })),
+    ...d.docs.filter((doc) => doc.kind !== "view").map<Action>((doc, i) => ({ id: `open-${doc.id}`, sep: i === 0, label: `Open ${doc.kind === "pcb" ? "PCB" : doc.kind === "file" ? `file ${doc.title}` : doc.kind === "symbol" || doc.kind === "footprint" ? `${doc.kind} editor ${doc.title.replace(/^\w+: /, "")}` : `sheet ${doc.title}`}`, menu: "Project", paletteGroup: "Documents", enabled: () => true, run: () => d.open(doc.id) })),
     { id: "close-all", label: "Close all documents", menu: "Project", paletteGroup: "Documents", enabled: () => (d.openIds.length === 0 ? "No documents are open" : true), run: d.closeAll },
     ...d.projects.filter((p) => !p.active).map<Action>((p, i) => ({ id: `proj-${p.id}`, label: `Switch to project ${p.name}`, menu: "Project", sep: i === 0, enabled: idle, run: () => d.switchTo(p.id) })),
 
