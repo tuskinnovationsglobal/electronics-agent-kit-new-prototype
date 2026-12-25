@@ -134,7 +134,7 @@ const BOTTOM_VIEWS: readonly [id: string, tab: BottomTab, label: string][] = [
 
 /** File, Edit, View, Project, Tools, Settings and Help: the chrome every document shares. */
 export function commonActions(d: ActionDeps): Action[] {
-  const idle = () => (d.busy ? "An engine command is running" : true);
+  const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   const needSel = () => (d.selectedSymbol ? idle() : "Select a part first");
   const recent = d.recent.filter((r) => r.project_id !== d.snapshot.project.id).slice(0, 5);
   return [
@@ -144,7 +144,7 @@ export function commonActions(d: ActionDeps): Action[] {
     ...recent.map<Action>((r, i) => ({ id: `recent-${r.project_id}`, label: `Recent: ${r.name}`, menu: "File", sep: i === 0, palette: false, enabled: idle, run: () => d.openRecent(r.path) })),
     // A-SAVE: the engine writes every accepted command before it returns, so there is nothing
     // unsaved; Save asks the engine to confirm that (and reports blocked writes). No Save as.
-    { id: "save", label: "Save (confirm written)", short: "Save", title: "Save: every accepted command is already written; this asks the engine to confirm no write is blocked", menu: "File", sep: true, toolbar: "file", icon: "save", whileTyping: true, enabled: idle, run: d.save },
+    { id: "save", label: "Save (confirm written)", short: "Save", title: "Save: every change is already written to disk; this confirms that no write is blocked", menu: "File", sep: true, toolbar: "file", icon: "save", whileTyping: true, enabled: idle, run: d.save },
     // D3 outputs: each runs ERC/DRC/MECH/DFM first and writes a DRAFT-unless-released manifest.
     { id: "export-bom", label: "Export BOM…", short: "Export BOM", title: "Configurable BOM (columns, sort, grouping, filter rules) as CSV or XLSX; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", sep: true, enabled: idle, run: () => d.dialog("bom") },
     { id: "export-docs", label: "Export schematic and netlist…", short: "Export schematic and netlist", title: "Schematic PDF/SVG with title block, IPC-D-356 and JSON netlists; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", enabled: idle, run: () => d.dialog("outputs") },
@@ -188,7 +188,7 @@ export function commonActions(d: ActionDeps): Action[] {
     { id: "quick-open", label: "Go to part, net or sheet…", whileTyping: true, menu: "Tools", enabled: () => true, run: d.quickOpen },
     // S9 (ADR-0051): what an agent session in propose mode wants to change, reviewed by EAK on a copy.
     { id: "proposals", label: "Review agent proposals…", title: "Edits an agent proposed (propose mode): EAK checks them on a copy; nothing changes until you apply", docs: DESIGN, menu: "Tools", sep: true, enabled: () => true, run: () => d.dialog("proposals") },
-    { id: "activity", label: "Agent activity…", title: "What agents and you did on this project: revisions, proposals, WEFT messages and checks, from the project journals", docs: DESIGN, menu: "Tools", enabled: () => true, run: () => d.dialog("activity") },
+    { id: "activity", label: "Agent activity…", title: "What agents and you did on this project: revisions, proposals, messages and checks", docs: DESIGN, menu: "Tools", enabled: () => true, run: () => d.dialog("activity") },
 
     { id: "preferences", label: "Settings…", title: "Hotkeys, canvas colours, grid defaults and theme", whileTyping: true, menu: "Settings", enabled: () => true, run: d.preferences },
     { id: "settings", label: "Model settings", menu: "Settings", enabled: () => true, run: d.onSettings },
@@ -235,7 +235,7 @@ function gridActions(d: ActionDeps): Action[] {
 
 /** Checks and rules shared by the schematic, the PCB and the project home. */
 export function designActions(d: ActionDeps): Action[] {
-  const idle = () => (d.busy ? "An engine command is running" : true);
+  const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   return [
     { id: "sync", label: "Update PCB from schematic", short: "Update PCB", docs: DESIGN, menu: "Design", toolbar: "checks", icon: "sync", enabled: idle, run: d.syncPcb },
     { id: "rules", label: "Design rules and net classes…", short: "Design rules", title: "Design rules and net classes", docs: DESIGN, menu: "Design", sep: true, toolbar: "checks", icon: "rules", enabled: () => true, run: () => d.dialog("rules") },
@@ -244,7 +244,7 @@ export function designActions(d: ActionDeps): Action[] {
 
 /** Schematic editor: Place, Design (ERC, annotate) and Simulation. */
 export function schematicActions(d: ActionDeps): Action[] {
-  const idle = () => (d.busy ? "An engine command is running" : true);
+  const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   const tool = (id: string, label: string, title: string, icon: IconName, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: SCH, menu: "Place", toolbar: "edit", icon, checked: d.activeTool === id, ...more, enabled: () => true, run: () => d.tool(id) });
   // Power-port split button: one entry per item of the user's list (Settings › Power ports).
   const ports = d.powerPorts ?? powerPorts();
@@ -254,7 +254,7 @@ export function schematicActions(d: ActionDeps): Action[] {
         return {
           id: `t-power-${i}`,
           label: `Power port ${p.name.trim() || "(unnamed)"}`,
-          title: `Place power port ${p.name.trim()} (${p.style}; AddNetLabel kind power). Edit the list in Settings › Power ports`,
+          title: `Place power port ${p.name.trim()} (${p.style}). Edit the list in Settings › Power ports`,
           docs: SCH,
           menu: "Place",
           sep: i === 0,
@@ -275,29 +275,29 @@ export function schematicActions(d: ActionDeps): Action[] {
   const needPart = () => (d.selectedSymbol ? idle() : "Select a part first");
   return [
     tool("place", "Place part", "Place a part from the library (editor Place tool)", "part"),
-    tool("wire", "Wire", "Draw a wire; ends snap to pins (AddWire). / changes the corner mode, Space flips the bend, Shift locks the axis", "wire", { sep: true }),
+    tool("wire", "Wire", "Draw a wire; ends snap to pins. / changes the corner mode, Space flips the bend, Shift locks the axis", "wire", { sep: true }),
     tool("connect", "Connect pins", "Join two pins: click one, then the other (key 4)", "wire", { toolbar: undefined }),
-    tool("bus", "Bus", "Draw a named bus (AddBus): click the vertices, click the last one again or press Enter to finish", "bus", { split: "sch-bus" }),
-    tool("busentry", "Bus entry", "Join a member wire to a bus (AddBusEntry): click on a bus; R turns the entry", "bus-entry", { split: "sch-bus" }),
+    tool("bus", "Bus", "Draw a named bus: click the vertices, click the last one again or press Enter to finish", "bus", { split: "sch-bus" }),
+    tool("busentry", "Bus entry", "Join a member wire to a bus: click on a bus; R turns the entry", "bus-entry", { split: "sch-bus" }),
     ...power,
-    tool("label", "Net / power label", "Net label or power port (AddNetLabel; pick Net or Power in the tool options). Joins same-name labels on every sheet", "net-label", { split: "sch-labels", sep: true }),
-    tool("netport", "Net port (this sheet)", "Sheet-local net port (AddNetLabel scope local): joins same-name labels on this sheet only", "net-port", { split: "sch-labels" }),
-    tool("offpage", "Off-page connector", "Off-page connector (AddNetLabel scope off-page): joins the same name on every sheet", "off-page", { split: "sch-labels" }),
-    tool("noconnect", "No connect", "Mark a pin as intentionally unconnected (SetNoConnect); click a marked pin to remove it (DeleteNoConnect)", "no-connect", { split: "sch-marks" }),
-    tool("pinlabel", "Label pin", "Name the net on a pin (LabelPin)", "pin-label", { split: "sch-marks" }),
-    tool("line", "Line", "Draw a line on the sheet (AddSheetGraphic; drawing only, never a connection)", "line", { split: "sch-graphics", sep: true }),
-    tool("rect", "Rectangle", "Draw a rectangle on the sheet: click two corners (AddSheetGraphic)", "rect", { split: "sch-graphics" }),
-    tool("circle", "Circle", "Draw a circle on the sheet: click the centre, then a point on it (AddSheetGraphic)", "circle", { split: "sch-graphics" }),
-    tool("text", "Text", "Put text on the sheet (AddSheetGraphic text; never a net name)", "text", { split: "sch-graphics" }),
-    { id: "fanout-labels", label: "Fan out net labels", title: "Give every unconnected pin of the selected part a wire stub and a net label named after the pin (one Batch)", docs: SCH, menu: "Place", sep: true, enabled: needPart, run: fanOut("labels") },
-    { id: "fanout-noconnects", label: "Fan out no-connects", title: "Mark every unconnected pin of the selected part as intentionally unconnected (one Batch of SetNoConnect)", docs: SCH, menu: "Place", enabled: needPart, run: fanOut("noconnects") },
+    tool("label", "Net / power label", "Net label or power port (pick Net or Power in the tool options). Joins same-name labels on every sheet", "net-label", { split: "sch-labels", sep: true }),
+    tool("netport", "Net port (this sheet)", "Sheet-local net port: joins same-name labels on this sheet only", "net-port", { split: "sch-labels" }),
+    tool("offpage", "Off-page connector", "Off-page connector: joins the same name on every sheet", "off-page", { split: "sch-labels" }),
+    tool("noconnect", "No connect", "Mark a pin as intentionally unconnected; click a marked pin to remove the mark", "no-connect", { split: "sch-marks" }),
+    tool("pinlabel", "Label pin", "Name the net on a pin", "pin-label", { split: "sch-marks" }),
+    tool("line", "Line", "Draw a line on the sheet (drawing only, never a connection)", "line", { split: "sch-graphics", sep: true }),
+    tool("rect", "Rectangle", "Draw a rectangle on the sheet: click two corners", "rect", { split: "sch-graphics" }),
+    tool("circle", "Circle", "Draw a circle on the sheet: click the centre, then a point on it", "circle", { split: "sch-graphics" }),
+    tool("text", "Text", "Put text on the sheet (never a net name)", "text", { split: "sch-graphics" }),
+    { id: "fanout-labels", label: "Fan out net labels", title: "Give every unconnected pin of the selected part a wire stub and a net label named after the pin (one undo step)", docs: SCH, menu: "Place", sep: true, enabled: needPart, run: fanOut("labels") },
+    { id: "fanout-noconnects", label: "Fan out no-connects", title: "Mark every unconnected pin of the selected part as intentionally unconnected (one undo step)", docs: SCH, menu: "Place", enabled: needPart, run: fanOut("noconnects") },
     // The tools come before the parts: the library can hold dozens of parts, and a tool listed
     // after them would be pushed past the bottom of the window.
     ...d.library.map<Action>((c, i) => ({ id: `part-${c.id}`, label: `Part: ${c.name}`, docs: SCH, menu: "Place", sep: i === 0, palette: false, enabled: () => true, run: () => d.placePart(c) })),
     {
       id: "t-mirror",
       label: "Mirror selection",
-      title: "Mirror the selected symbol horizontally (FlipSymbol)",
+      title: "Mirror the selected symbol horizontally",
       docs: SCH,
       menu: "Edit",
       toolbar: "edit",
@@ -317,21 +317,21 @@ export function schematicActions(d: ActionDeps): Action[] {
 
 /** PCB editor: Place, Route, Design (DRC, DFM, placement, zones). */
 export function pcbActions(d: ActionDeps): Action[] {
-  const idle = () => (d.busy ? "An engine command is running" : true);
+  const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   const tool = (id: string, label: string, title: string, menu: "Place" | "Route", icon: IconName, split?: SplitId, more: Partial<Action> = {}): Action => ({ id: `t-${id}`, label, title, docs: PCB, menu, toolbar: "edit", icon, split, checked: d.activeTool === id, ...more, enabled: () => true, run: () => d.tool(id) });
   const fp = d.fpOfSelected;
   return [
-    tool("via", "Via", "Place a via (AddVia)", "Place", "via"),
-    tool("outline", "Board outline", "Draw the board outline (SetBoardOutline)", "Place", "outline", "pcb-regions"),
-    tool("zone", "Copper zone", "Draw a copper zone (AddZone). Its fill is derived from the outline; Design › Refill zones recomputes connectivity and DRC", "Place", "zone", "pcb-regions"),
-    tool("region", "Keep-out region", "Draw a keep-out or track-width constraint region (AddRegion); DRC-021 / DRC-022 check it", "Place", "keepout", "pcb-regions"),
-    tool("cutout", "Board cut-out", "Draw a hole milled through the board, inside the outline (AddBoardCutout)", "Place", "outline", undefined, { toolbar: undefined }),
-    tool("text", "PCB text", "Place text on a silkscreen or documentation layer; click a text to move it (AddPcbText, MovePcbText)", "Place", "text", undefined, { id: "t-pcb-text", sep: true }),
-    tool("dimension", "Dimension", "Measure between two clicked points (AddDimension)", "Place", "dimension"),
+    tool("via", "Via", "Place a via", "Place", "via"),
+    tool("outline", "Board outline", "Draw the board outline", "Place", "outline", "pcb-regions"),
+    tool("zone", "Copper zone", "Draw a copper zone. Its fill is derived from the outline; Design › Refill zones recomputes connectivity and DRC", "Place", "zone", "pcb-regions"),
+    tool("region", "Keep-out region", "Draw a keep-out or track-width constraint region; DRC checks it", "Place", "keepout", "pcb-regions"),
+    tool("cutout", "Board cut-out", "Draw a hole milled through the board, inside the outline", "Place", "outline", undefined, { toolbar: undefined }),
+    tool("text", "PCB text", "Place text on a silkscreen or documentation layer; click a text to move it", "Place", "text", undefined, { id: "t-pcb-text", sep: true }),
+    tool("dimension", "Dimension", "Measure between two clicked points", "Place", "dimension"),
     {
       id: "t-flip",
       label: "Flip footprint",
-      title: "Move the selected footprint to the other board side (MoveFootprint)",
+      title: "Move the selected footprint to the other board side",
       docs: PCB,
       menu: "Edit",
       toolbar: "edit",
@@ -339,7 +339,7 @@ export function pcbActions(d: ActionDeps): Action[] {
       enabled: () => (fp ? (fp.locked ? "The footprint is locked" : idle()) : "Select a part that has a footprint first"),
       run: () => fp && d.execute({ type: "MoveFootprint", footprint_id: fp.id, position: fp.position, rotation: null, side: fp.side === "top" ? "bottom" : "top" }),
     },
-    tool("route", "Route track", "Route a track with the chosen width and layer (AddTrack)", "Route", "route"),
+    tool("route", "Route track", "Route a track with the chosen width and layer", "Route", "route"),
     { id: "route", label: "Auto-route all nets", short: "Auto-route", title: "Auto-route all nets", docs: PCB, menu: "Route", sep: true, toolbar: "checks", icon: "autoroute", enabled: idle, run: () => d.execute({ type: "AutoRoute", nets: null }) },
     { id: "clear", label: "Clear all routing", docs: PCB, menu: "Route", destructive: true, enabled: idle, run: () => d.execute({ type: "ClearRouting", net: null }) },
     { id: "drc", label: "Run DRC", docs: PCB, menu: "Design", toolbar: "checks", icon: "drc", split: "pcb-checks", enabled: idle, run: () => d.check("drc") },
@@ -359,7 +359,7 @@ export function pcbActions(d: ActionDeps): Action[] {
     {
       id: "stitch-zones",
       label: "Stitch zones",
-      title: "Join every net's pours across copper layers with stitching vias, and reach SMD pads the fill misses (StitchZones, all nets)",
+      title: "Join every net's pours across copper layers with stitching vias, and reach SMD pads the fill misses",
       docs: PCB,
       menu: "Design",
       enabled: () => stitchBlocked(d.snapshot, null) ?? idle(),
@@ -370,11 +370,11 @@ export function pcbActions(d: ActionDeps): Action[] {
 
 /** The board as a whole (PCB editor and 3D view): manufacturing outputs. */
 export function boardActions(d: ActionDeps): Action[] {
-  const idle = () => (d.busy ? "An engine command is running" : true);
+  const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   return [
     { id: "export", label: "Export manufacturing files…", short: "Export manufacturing files", title: "Gerber, Excellon, BOM, CPL, fab-pack ZIP; runs ERC/DRC/MECH/DFM", docs: BOARD, menu: "Manufacturing", toolbar: "mfg", icon: "export", enabled: idle, run: () => d.dialog("export") },
     // E7: read-only view of the release gate (saved ERC/DRC/MECH/DFM reports and gates.rs); opening it runs nothing.
-    { id: "release-check", label: "Release check…", short: "Release check", title: "Every release gate of this revision (PASS, FAIL, UNKNOWN, NOT_RUN or disabled); outputs stay DRAFT unless all required gates pass", docs: BOARD, menu: "Manufacturing", enabled: () => true, run: () => d.dialog("release") },
+    { id: "release-check", label: "Release check…", short: "Release check", title: "Every release gate of this revision (pass, fail, unknown, not run or disabled); outputs stay DRAFT unless all required gates pass", docs: BOARD, menu: "Manufacturing", enabled: () => true, run: () => d.dialog("release") },
     { id: "show-mfg-panel", label: "Show manufacturing panel", docs: BOARD, menu: "Manufacturing", enabled: () => true, run: () => d.showSide("manufacturing") },
   ];
 }
@@ -426,14 +426,14 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     run: () => d.editorOp?.(id)?.run(),
   });
   return [
-    op("flip-v", "Mirror selection vertically", { title: "Mirror the selected symbols top to bottom (FlipSymbol)", hint: "Y", context: ["symbol"] }),
+    op("flip-v", "Mirror selection vertically", { title: "Mirror the selected symbols top to bottom", hint: "Y", context: ["symbol"] }),
     op("cut", "Cut", { sep: true, hint: "Mod+X", context: OBJ, contextSep: true }),
     op("copy", "Copy", { hint: "Mod+C", context: OBJ }),
     op("paste", "Paste", { title: "Paste at the pointer (another sheet keeps nets by label name only)", hint: "Mod+V", context: ["sheet"] }),
     op("duplicate", "Duplicate", { hint: "Mod+D", context: OBJ }),
     op("select-all", "Select all", { title: "Select every object the selection filter allows on this sheet", hint: "Mod+A", context: ["sheet"] }),
     op("find-similar", "Find similar objects", { title: "Select parts of the same library component, labels of the same name, or every wire", context: OBJ, contextSep: true }),
-    op("find", "Find and replace…", { title: "Find designators, values and net labels; replace as one Batch", hint: "Mod+F", context: ["sheet"] }),
+    op("find", "Find and replace…", { title: "Find designators, values and net labels; replace as one undo step", hint: "Mod+F", context: ["sheet"] }),
     op("highlight-net", "Highlight net", { sep: true, title: "Highlight the net of the selected wire or net label (engine netlist)", context: ["wire", "label"], contextSep: true }),
     op("clear-highlight", "Clear net highlight", { context: ["sheet", "wire", "label"] }),
     op("align-left", "Align left edges", { sep: true, context: ["symbol"], contextSep: true }),
@@ -444,9 +444,9 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     op("align-center-y", "Align centres on a horizontal line", { context: ["symbol"] }),
     op("distribute-x", "Distribute horizontally", { title: "Space three or more parts evenly from left to right", context: ["symbol"] }),
     op("distribute-y", "Distribute vertically", { title: "Space three or more parts evenly from bottom to top", context: ["symbol"] }),
-    op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one Batch)", context: OBJ }),
+    op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one undo step)", context: OBJ }),
     op("tidy", "Tidy sheet", { title: "Move the parts of this sheet onto a non-overlapping 2.54 mm grid; attached wires and labels stay connected" }),
-    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (Group, one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
-    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are (Ungroup)", hint: "Mod+Shift+G", context: OBJ }),
+    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
+    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are", hint: "Mod+Shift+G", context: OBJ }),
   ];
 }

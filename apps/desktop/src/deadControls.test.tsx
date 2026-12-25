@@ -98,7 +98,7 @@ describe("Saved badge and document marker (F5, A-SAVE)", () => {
     expect(badge().textContent).toContain("Writing");
     // one marker, on the active tab (Sheet 1), none on the PCB tab
     expect(markers()).toHaveLength(1);
-    expect(within(tabs().getByRole("tab", { name: /Sheet 1/ })).getByRole("img", { name: /in flight/ })).toBeTruthy();
+    expect(within(tabs().getByRole("tab", { name: /Sheet 1/ })).getByRole("img", { name: /is running/ })).toBeTruthy();
     expect(within(tabs().getByRole("tab", { name: /^PCB/ })).queryByRole("img")).toBeNull();
     await act(async () => pending!(resp()));
     await waitFor(() => expect(badge().textContent).toBe("Saved · r8"));

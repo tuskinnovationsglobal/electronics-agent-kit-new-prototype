@@ -25,7 +25,7 @@
     { "id": "e4-pl-field", "do": "click", "title": "Property List: focus the New value field (it holds the common value 1k)", "selector": "section[aria-label=\"Property list\"] input[aria-label=\"New value\"]", "shot": false },
     { "id": "e4-pl-all", "do": "key", "title": "Property List: select the field's text", "keys": "ctrl+a", "shot": false },
     { "id": "e4-pl-type", "do": "type", "title": "Property List: type 4k7", "value": "4k7", "shot": false },
-    { "id": "e4-pl-apply", "do": "key", "title": "Property List: Enter sends the two cells as ONE Batch command", "keys": "Return", "expect": "footer.status span.msg", "expectText": "Batch → revision" },
+    { "id": "e4-pl-apply", "do": "key", "title": "Property List: Enter sends the two cells as ONE Batch command", "keys": "Return", "expect": "footer.status span.msg", "expectText": "Change → revision" },
     { "id": "e4-pl-r1-new", "do": "wait", "title": "Property List: R1 now 4k7", "selector": "section[aria-label=\"Property list\"] button[aria-label=\"R1 Value\"]", "text": "4k7", "shot": false },
     { "id": "e4-pl-r2-new", "do": "wait", "title": "Property List: R2 now 4k7", "selector": "section[aria-label=\"Property list\"] button[aria-label=\"R2 Value\"]", "text": "4k7" },
     { "id": "e4-pl-undo", "do": "menu", "title": "Property List: ONE Edit > Undo", "menu": "Edit", "item": "Undo", "shot": false },

@@ -158,7 +158,7 @@ export interface PropModel {
   fields: PropField[];
 }
 
-const B1 = "Unavailable: the EAK-IR has no field for this yet (IR v3, slice B1)";
+const B1 = "Not available yet: the project does not store this property";
 const ROTATIONS: Rotation[] = ["R0", "R90", "R180", "R270"];
 export const ROTATION_CHOICES: Choice[] = ROTATIONS.map((r) => ({ value: r, label: `${r.slice(1)}°` }));
 const fmt = (nm: number) => mm(nm).toFixed(3);
@@ -541,7 +541,7 @@ function zoneFields(s: Snapshot, ids: Id[]): PropModel {
         },
       },
       { id: "outline", label: "Outline", ...common(zs.map((z) => `${z.outline.length} points`)) },
-      unavailable("fill", "Fill method, islands, priority", "Unavailable: the engine fills every zone solid and the EAK-IR has no fill-method, island or priority fields"),
+      unavailable("fill", "Fill method, islands, priority", "Not available yet: every zone is filled solid"),
     ],
   };
 }
@@ -641,7 +641,7 @@ export function documentModel(s: Snapshot, pcb: boolean, sheetId?: Id | null): P
         { id: "tracks", label: "Tracks", value: count(board.tracks) },
         { id: "vias", label: "Vias", value: count(board.vias) },
         { id: "zones", label: "Zones", value: count(board.zones) },
-        unavailable("layer-materials", "Loss tangent", "Unavailable: the EAK-IR stack-up has no loss tangent; copper weight, gaps, εr and thickness are edited in the Layers panel"),
+        unavailable("layer-materials", "Loss tangent", "Not available yet: the stack-up has no loss tangent; copper weight, gaps, εr and thickness are edited in the Layers panel"),
       ],
     };
   }

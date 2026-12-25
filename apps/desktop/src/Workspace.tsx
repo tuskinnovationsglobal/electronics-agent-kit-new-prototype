@@ -2,7 +2,7 @@
 // Monitor, activity log, status bar and command palette. State shown here is always the
 // latest engine snapshot; edits are engine calls carrying the rendered revision.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, describeError } from "./api";
+import { api, commandLabel, describeError } from "./api";
 import { useRealtimeDrc } from "./realtimeDrc";
 import { DomainPanel } from "./DomainPanel";
 import { RequirementsPanel } from "./RequirementsPanel";
@@ -285,11 +285,11 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     !d || d.kind === "file" || d.kind === "view"
       ? null
       : dirtyParts.has(d.id)
-        ? "Unsaved changes in this editor; Save sends them to the engine"
+        ? "Unsaved changes in this editor; Save writes them to the project"
         : snapshot.blocked
           ? `Writes are blocked: ${snapshot.blocked}`
           : busy && d.id === activeId
-            ? "A command is in flight; the engine has not confirmed it yet"
+            ? "A command is running; it is not written yet"
             : null;
   const [domain, setDomain] = useState<DomainReport | null>(null);
   const [domainError, setDomainError] = useState<string | null>(null);
@@ -439,8 +439,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       const r = await f();
       setMessage(
         r.accepted
-          ? `${r.command} → revision ${r.revision_after}${r.warnings.length ? ` (${r.warnings.length} warning(s))` : ""}. ${r.validation_note}`
-          : `${r.command} rejected: ${r.error ? describeError(r.error) : "unknown error"}`,
+          ? `${commandLabel(r.command)} → revision ${r.revision_after}${r.warnings.length ? ` (${r.warnings.length} warning(s))` : ""}. ${r.validation_note}`
+          : `${commandLabel(r.command)} rejected: ${r.error ? describeError(r.error) : "unknown error"}`,
       );
       await refresh();
     });
@@ -481,8 +481,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       if (last)
         setMessage(
           last.accepted
-            ? `${last.command} → revision ${last.revision_after}, saved${last.warnings.length ? ` (${last.warnings.join("; ")})` : ""}`
-            : `${last.command} rejected: ${last.error ? describeError(last.error) : "unknown error"}`,
+            ? `${commandLabel(last.command)} → revision ${last.revision_after}, saved${last.warnings.length ? ` (${last.warnings.join("; ")})` : ""}`
+            : `${commandLabel(last.command)} rejected: ${last.error ? describeError(last.error) : "unknown error"}`,
         );
       await refresh();
     });
@@ -745,7 +745,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   };
   const closeAll = () => {
     const close = () => setDocState({ open: [], active: null });
-    if (openDocs.some((d) => docMarker(d))) void whenConfirmed("The engine has not confirmed the latest change. Close all documents anyway?", close);
+    if (openDocs.some((d) => docMarker(d))) void whenConfirmed("The latest change is not written yet. Close all documents anyway?", close);
     else close();
   };
   const resetLayout = () => docks.reset(ctx);
@@ -879,7 +879,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       return;
     }
     const pins = t.kind === "net" ? netlist?.find((n) => n.name === t.name)?.pins.length : undefined;
-    setMessage(t.kind === "net" ? `${name}: ${pins ?? 0} pin(s) in the engine netlist; zoomed in the schematic` : `${name}: selected and zoomed in the schematic`);
+    setMessage(t.kind === "net" ? `${name}: ${pins ?? 0} pin(s) in the netlist; zoomed in the schematic` : `${name}: selected and zoomed in the schematic`);
   };
   // Find Results (slice E4): a click on a hit opens its sheet, selects the object there (the
   // schematic editor of that sheet takes the pick) and zooms to it.
@@ -974,7 +974,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       setMessage(
         s2.blocked
           ? `Writes are blocked: ${s2.blocked}`
-          : `Revision ${s2.project.revision}: every accepted command is already written (engine reports no blocked writes).`,
+          : `Revision ${s2.project.revision}: every change is already written to disk.`,
       );
     });
   const toolTo = (tool: string) => {
@@ -1163,7 +1163,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         )}
         <div className="center">
           {projects.length > 1 && (
-            <ProjectTabs projects={projects} onSwitch={switchTo} onClose={closeProjectTab} onOpen={() => setDialog("open")} disabled={busy ? "An engine command is running" : undefined} />
+            <ProjectTabs projects={projects} onSwitch={switchTo} onClose={closeProjectTab} onOpen={() => setDialog("open")} disabled={busy ? "Wait for the running command to finish" : undefined} />
           )}
           <div className="editor-area">
             <DocTabs docs={openDocs} active={activeId} marker={docMarker} onSelect={open} onClose={closeOne} onCloseAll={closeAll} split={split} onSplit={() => setSplit((v) => !v)} />
@@ -1193,7 +1193,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                         <PartEditor
                           kind={d.kind}
                           def={snapshot.project.library![d.ref] as unknown as ComponentDef}
-                          disabled={snapshot.blocked ? `Writes are blocked: ${snapshot.blocked}` : busy ? "An engine command is running" : null}
+                          disabled={snapshot.blocked ? `Writes are blocked: ${snapshot.blocked}` : busy ? "Wait for the running command to finish" : null}
                           placedOnPcb={Object.values(snapshot.project.pcb.footprints).filter((f) => f.component_id === d.ref).length}
                           execute={edit.execute}
                           onDirty={(dirty) => markPartDirty(d.id, dirty)}
@@ -1208,7 +1208,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               {noParts && (activeKind === "schematic" || activeKind === "pcb") && (
                 <div className="canvas-empty" aria-label="Empty design">
                   <strong>An empty design</strong>
-                  <span>Open the Library tab of the bottom panel to place a part, or use Quick open{quickKey ? ` (${formatShortcut(quickKey)})` : ""} to go anywhere.</span>
+                  <span>Open the Library from the left rail to place a part, or use Quick open{quickKey ? ` (${formatShortcut(quickKey)})` : ""} to go anywhere.</span>
                 </div>
               )}
             </div>

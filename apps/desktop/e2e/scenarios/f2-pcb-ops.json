@@ -67,7 +67,7 @@
       "menu": "Edit",
       "item": "Delete selection",
       "expect": "footer.status span.msg",
-      "expectText": "DeleteTrack → revision"
+      "expectText": "Delete track → revision"
     },
     {
       "id": "f2-track-gone",

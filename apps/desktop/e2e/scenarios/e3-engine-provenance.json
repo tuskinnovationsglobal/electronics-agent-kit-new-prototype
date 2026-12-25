@@ -114,7 +114,7 @@
       "title": "F8: click the sheet; one Batch copies the part into the project and places it",
       "selector": "[role=\"img\"][aria-label=\"Schematic canvas\"]",
       "expect": "footer.status span.msg",
-      "expectText": "Batch → revision"
+      "expectText": "Change → revision"
     },
     {
       "id": "e3-in-project",

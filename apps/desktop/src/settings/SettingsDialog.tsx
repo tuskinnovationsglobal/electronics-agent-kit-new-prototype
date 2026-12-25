@@ -343,8 +343,7 @@ function PowerPortsPage() {
       <h3>Power ports</h3>
       <p className="muted hint">
         Each entry is one item of the schematic toolbar&apos;s Power port button and of the Place menu. Placing it adds a power port
-        (AddNetLabel, kind power) with this net name, drawn with the chosen symbol. Analog ground uses the ground symbol: the EAK-IR has
-        ground, supply rail and chassis styles.
+        with this net name, drawn with the chosen symbol: ground, supply rail or chassis. Analog ground uses the ground symbol.
       </p>
       <table className="settings-table" aria-label="Power ports">
         <thead>

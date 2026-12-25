@@ -373,7 +373,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
 
   // B3: the operations the action registry runs on this editor (menus, palette, canvas context
   // menu). Each state is true or the reason it cannot run; published with the editor context.
-  const idle = (): true | string => (edit?.busy ? "An engine command is running" : true);
+  const idle = (): true | string => (edit?.busy ? "Wait for the running command to finish" : true);
   const needSel = (): true | string => (S.isEmpty(sel) ? "Select something first" : idle());
   const needParts = (n: 1 | 2 | 3): true | string => (sel.symbols.length >= n ? idle() : n === 1 ? "Select a part first" : `Select ${n === 2 ? "two" : "three"} or more parts first`);
   const netSeed = sel.symbols.length === 0 && S.count(sel) === 1 ? (sel.wires[0] ?? sel.labels[0]) : null;

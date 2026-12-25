@@ -64,7 +64,7 @@ export function ReleaseCheckDialog({ revision, busy, onClose, onCheck }: { revis
       setRunning(false);
     }
   };
-  const blocked = busy ? "An engine command is running" : undefined;
+  const blocked = busy ? "Wait for the running command to finish" : undefined;
   const required = check?.gates.filter((g) => g.required) ?? [];
   const open = required.filter((g) => g.state !== "PASS");
 

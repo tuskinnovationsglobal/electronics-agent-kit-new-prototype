@@ -988,7 +988,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
     selection: { ...NO_SELECTION, footprints: sel, tracks: selTrack ? [selTrack.id] : [], vias: selVia ? [selVia.id] : [], zones: selZone ? [selZone.id] : [] },
     // F2 (S2): Edit › Delete, the toolbar and the context menu run the PCB's own delete, never DeleteSymbol.
     ops: edit
-      ? { delete: { state: edit.busy ? "An engine command is running" : deletion().cmd ? true : sel.length ? `${fps(sel.length)} locked; unlock to delete` : "Select a track, via, zone or footprint first", run: deleteSelection } }
+      ? { delete: { state: edit.busy ? "Wait for the running command to finish" : deletion().cmd ? true : sel.length ? `${fps(sel.length)} locked; unlock to delete` : "Select a track, via, zone or footprint first", run: deleteSelection } }
       : undefined,
   });
   const inspector = useHasInspector();

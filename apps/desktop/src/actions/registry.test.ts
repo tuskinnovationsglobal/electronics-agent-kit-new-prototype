@@ -93,7 +93,7 @@ describe("action registry", () => {
     button().run!();
     expect(run).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(2);
-    ok = "An engine command is running";
+    ok = "Wait for the running command to finish";
     button().run!();
     expect(run).toHaveBeenCalledTimes(1);
     confirm.mockRestore();

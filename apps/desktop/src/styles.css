@@ -270,7 +270,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .via circle { fill: var(--c-via); }
 .via .drill { fill: var(--bg-canvas); }
 
-/* Engineering Monitor */
+/* Check reports */
 .monitor h2 { display: none; }
 .monitor h3 { font-size: var(--fs-sm); margin: var(--s-1) 0 var(--s-half); }
 .monitor p { margin: var(--s-half) 0; }
@@ -640,6 +640,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 /* Placeholder labels over the canvas: never pointer targets, so orbit and picking still work. */
 .v3d-labels { position: absolute; inset: 0; pointer-events: none; }
 .v3d-ph { padding: 1px 4px; border-radius: var(--r-1); background: var(--bg-panel); border: 1px solid var(--warn); color: var(--warn); font-size: var(--fs-xs); white-space: nowrap; }
+.v3d-notice { position: absolute; left: var(--s-1); bottom: var(--s-1); padding: var(--s-quarter) var(--s-1); border-radius: var(--r-1); background: var(--bg-panel); color: var(--fg-dim); font-size: var(--fs-xs); pointer-events: none; }
 .v3d-hint { margin-left: auto; color: var(--fg-dim); font-size: var(--fs-sm); }
 .v3d-main { flex: 1; min-height: 0; display: flex; }
 .v3d-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }

@@ -63,7 +63,7 @@
     { "id": "b2-kicad-search", "do": "type", "title": "B2: the imported KiCad symbol is listed", "selector": "input[aria-label=\"Search library\"]", "value": "EAK_B2", "expect": "ul[aria-label=\"Library parts\"] button", "expectText": "EAK_B2_OPAMP" },
     { "id": "b2-kicad-select", "do": "click", "title": "B2: select it", "selector": "ul[aria-label=\"Library parts\"] button", "text": "EAK_B2_OPAMP", "expect": "section.lib-detail button.primary", "expectText": "Place on schematic", "shot": false },
     { "id": "b2-kicad-arm", "do": "click", "title": "B2: Place on schematic arms the Place tool", "selector": "section.lib-detail button.primary", "text": "Place on schematic", "expect": "footer.status span.msg", "expectText": "Place tool armed with EAK_B2_OPAMP", "shot": false },
-    { "id": "b2-kicad-place", "do": "click", "title": "B2: place the imported symbol", "selector": "svg[aria-label=\"Schematic canvas\"]", "dx": 100, "dy": 60, "expect": "footer.status span.msg", "expectText": "Batch → revision", "shot": false },
+    { "id": "b2-kicad-place", "do": "click", "title": "B2: place the imported symbol", "selector": "svg[aria-label=\"Schematic canvas\"]", "dx": 100, "dy": 60, "expect": "footer.status span.msg", "expectText": "Change → revision", "shot": false },
     { "id": "b2-count", "do": "count", "title": "B2: six parts on the sheet", "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id]", "equals": 6, "shot": false },
 
     { "id": "b2-select-tool", "do": "key", "title": "B2: Esc back to Select (no place ghost)", "keys": "Escape", "shot": false },
