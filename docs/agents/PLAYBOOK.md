@@ -36,7 +36,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 
 ## 4. Schematic, one block at a time
 
-- Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` and `add_circuit_block` if present, otherwise the datasheet's reference circuit.
+- Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` and `AddCircuitBlock` if present, otherwise the datasheet's reference circuit.
 - Place on a 2.54 mm grid with the IC in the middle, inputs left and outputs right. Leave room for text.
 - Join pins of one block with `ConnectPins`. Use `LabelPin` for rails, grounds and nets that leave the block. A sheet of parts joined only by labels is a netlist, not a schematic.
 - Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.
@@ -63,7 +63,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Do these first, by hand or with constraints: power loops, USB and other differential pairs (`SetDiffPair`), crystals, sense lines.
 - Give power nets width from their current. Keep an unbroken ground plane under fast signals.
 - Then `AutoRoute` for the rest. Pour ground on each copper layer and run `StitchZones`.
-- Run `run_check` with drc and `verify_routing`. Render the board and look at it if a board render exists; otherwise ask the person to look at it in the app.
+- Run `run_check` with drc and `verify_routing`. Look at the board with `render_board` if present, after placement and after routing; otherwise ask the person to look at it in the app.
 
 ## 8. Outputs
 
@@ -87,7 +87,8 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - ERC-010 no decoupling: add the datasheet's capacitor at that supply pin.
 - ERC-011, ERC-022 rating: choose a higher-rated part, or declare the missing voltage.
 - ERC-012 supply and ground crossed: the pin map or label is wrong; read `get_component` again.
-- Other ERC and review rules: follow `suggested_fix`. If you disagree, tell the person why.
+- ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed.
+- Any other rule: follow `suggested_fix`. If you disagree, tell the person why.
 
 **Readability**
 - SCH-001 off the page: move it inside the border, or split the sheet.

@@ -58,7 +58,8 @@ const IF_PRESENT: &[&str] = &[
     "describe_part",
     "list_circuit_blocks",
     "describe_circuit_block",
-    "add_circuit_block",
+    "AddCircuitBlock",
+    "render_board",
 ];
 
 fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
@@ -249,7 +250,7 @@ impl Listing {
             .filter_map(|(name, text)| by_name(name).map(|t| entry(t, text)));
         let present = IF_PRESENT.iter().filter_map(|name| by_name(name));
         let revealed = self.revealed.iter().filter_map(|name| by_name(name));
-        core.chain(present.map(|t| entry(t, &t.description)))
+        core.chain(present.map(|t| entry(t, first_sentence(&t.description))))
             .chain(revealed.map(full_entry))
             .collect()
     }
