@@ -56,7 +56,7 @@ which skips the frontend build) and print the artifact path:
 .\scripts\build.ps1     # Windows
 ```
 
-Development loop: `cd apps/desktop && npm ci && npm run tauri dev`. Checks before a commit:
+Development loop: `cd apps/desktop && npm ci && npm run tauri dev`. GitHub Actions runs the checks on your pull request; to run them yourself:
 
 ```bash
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings \
@@ -67,24 +67,7 @@ More: [docs/DEVELOPMENT.md](DEVELOPMENT.md), [TESTING.md](../TESTING.md).
 
 ## What is in the box
 
-A coarse summary. "Reviewed" means read and statically checked. Per-feature evidence (unit, CI,
-real-window, engineering, manufacturing, hardware) is in [FEATURE_MATRIX.md](../FEATURE_MATRIX.md) and
-[STATUS.md](../STATUS.md); where they disagree with this table, they win. Nothing here is hardware-validated.
-
-| Capability | State |
-|---|---|
-| EAK-IR, typed commands, revisions, undo/redo, journal, crash recovery, project lock | Reviewed; ran before the build freeze |
-| Schematic and PCB editors, Project Home, IDE shell | Reviewed; never seen in a real window |
-| ERC, DRC, mechanical checks; fail-closed gates (unknown is not pass) | Reviewed; gaps listed in each report |
-| Engineering calculators, netlist, native router and placer | Reviewed; heuristic, not signed off |
-| Terminal engine (PTY sessions) and terminal workspace UI | PTY tests passed on Linux before the freeze; UI never run |
-| `eak` CLI, MCP server, app endpoint for agents | Written; end-to-end tests never run; no agent trialled |
-| Optional model providers (Anthropic, OpenAI-compatible, Gemini, Ollama) | Partial; no chat UI |
-| Parts search (Distributor), simulation panel (ngspice), library | Partial; not checked against live services |
-| 3D board viewer with component models | Written; never rendered |
-| Gerber, drill, BOM, CPL, Fabricator preparation | Reviewed; always labelled DRAFT; no fabricator check |
-| Agent approval UI, requirements capture, automatic component selection | Planned or partial |
-| Independent engineering review, fabricator DFM sign-off | Not done |
+See [STATUS.md](../STATUS.md): what works, known limitations and what is not implemented.
 
 ## Repository map
 
@@ -128,11 +111,11 @@ flowchart LR
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](ARCHITECTURE.md) · [docs/PRODUCT_VISION.md](PRODUCT_VISION.md) · [ROADMAP.md](../ROADMAP.md) · [ROADMAP_EXECUTION.md](../ROADMAP_EXECUTION.md)
+- [docs/ARCHITECTURE.md](ARCHITECTURE.md) · [docs/PRODUCT_VISION.md](PRODUCT_VISION.md) · [ROADMAP.md](../ROADMAP.md)
 - Problems: [docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md) (project lock, recovery, agents, harness, simulation) · install problems: [docs/INSTALL.md](INSTALL.md#troubleshooting)
 - Agents: [docs/AGENT_HARNESS.md](AGENT_HARNESS.md) · [docs/ENGINEERING_API.md](ENGINEERING_API.md) · [docs/TERMINAL_ARCHITECTURE.md](TERMINAL_ARCHITECTURE.md)
 - Decisions (ADRs): [docs/decisions](decisions)
-- State of the work: [STATUS.md](../STATUS.md) · [FEATURE_MATRIX.md](../FEATURE_MATRIX.md) · [docs/development/NEXT_ACTION.md](development/NEXT_ACTION.md) · [docs/development/STATIC_REVIEW.md](development/STATIC_REVIEW.md)
+- State of the work: [STATUS.md](../STATUS.md)
 - Install and platforms: [docs/INSTALL.md](INSTALL.md) · [docs/PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) · [docs/SECURITY.md](SECURITY.md)
 
 ## Contributing
@@ -142,6 +125,3 @@ unverified claims. Every bug fix needs a regression test; shared-contract change
 [docs/decisions](decisions).
 
 
-## Status log
-
-The honest per-area status is in [STATUS.md](../STATUS.md) and the [capability matrix](development/CAPABILITY_GAP_MATRIX.md).
