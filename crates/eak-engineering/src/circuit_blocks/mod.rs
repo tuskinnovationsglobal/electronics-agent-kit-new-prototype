@@ -184,7 +184,9 @@ fn positive(name: &str, v: f64) -> Result<f64, BlockError> {
     if v.is_finite() && v > 0.0 {
         Ok(v)
     } else {
-        Err(BlockError::Invalid(format!("{name} must be a positive number, got {v}")))
+        Err(BlockError::Invalid(format!(
+            "{name} must be a positive number, got {v}"
+        )))
     }
 }
 
@@ -412,7 +414,9 @@ impl<'a> Builder<'a> {
         let bound = self.bindings.get(name).map(|n| n.trim().to_string());
         let net = match &bound {
             Some(n) if n.is_empty() => {
-                return Err(BlockError::Invalid(format!("the net bound to port {name} is empty")));
+                return Err(BlockError::Invalid(format!(
+                    "the net bound to port {name} is empty"
+                )));
             }
             Some(n) => n.clone(),
             None if !port.default_net.is_empty() => port.default_net.to_string(),

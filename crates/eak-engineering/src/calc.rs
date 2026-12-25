@@ -188,7 +188,10 @@ mod tests {
         assert!(i2c_pullup_min_ohm(0.4, 0.4, 3e-3).is_err());
         assert!(near(i2c_pullup_max_ohm(300e-9, 100e-12).unwrap(), 3540.7));
         assert!(i2c_pullup_max_ohm(300e-9, 0.0).is_err());
-        assert!(near(crystal_load_capacitor_f(12e-12, 3e-12).unwrap(), 18e-12));
+        assert!(near(
+            crystal_load_capacitor_f(12e-12, 3e-12).unwrap(),
+            18e-12
+        ));
         assert!(crystal_load_capacitor_f(12e-12, 12e-12).is_err());
         assert!(crystal_load_capacitor_f(12e-12, -1e-12).is_err());
     }

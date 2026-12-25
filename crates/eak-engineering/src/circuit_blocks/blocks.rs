@@ -308,7 +308,10 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
     let vout_pin = |n: &str| stem_any(n, &["VOUT", "OUT", "VO"]);
     let has = |f: &dyn Fn(&str) -> bool| pins.iter().any(|x| f(&x.name));
     if !(has(&vin_pin) && has(&vout_pin) && has(&is_ground)) {
-        return Err(unsupported(&id, "a regulator needs pins named VIN, VOUT and GND"));
+        return Err(unsupported(
+            &id,
+            "a regulator needs pins named VIN, VOUT and GND",
+        ));
     }
     let stated = stated_output(&def);
     match stated {
@@ -351,7 +354,9 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
         None if headroom <= 0.0 => {
             return Err(unsupported(&id, "the lowest input is not above the output"));
         }
-        None => b.warn(format!("{id} has no dropout_voltage rating; dropout was not checked")),
+        None => b.warn(format!(
+            "{id} has no dropout_voltage rating; dropout was not checked"
+        )),
     }
 
     let watts = calc::linear_reg_dissipation_w(vin, vout, iout, 0.0)?;
@@ -494,7 +499,9 @@ fn thermal(
     let power = first(POWER_RATINGS, "W");
     let id = &def.id;
     if let Some(max) = power.filter(|max| watts > *max) {
-        b.warn(format!("{id} dissipates {watts:.2} W, above its {max} W package limit"));
+        b.warn(format!(
+            "{id} dissipates {watts:.2} W, above its {max} W package limit"
+        ));
     }
     if let Some(theta) = theta {
         let ta = match ambient.or(b.p.constraints.ambient_temp_c) {
@@ -550,7 +557,10 @@ fn find_pin(def: &ComponentDef, wanted: &str) -> Result<usize, BlockError> {
         .collect();
     match hits[..] {
         [i] => Ok(i),
-        [] => Err(BlockError::Invalid(format!("{} has no pin {wanted}", def.id))),
+        [] => Err(BlockError::Invalid(format!(
+            "{} has no pin {wanted}",
+            def.id
+        ))),
         _ => Err(BlockError::Invalid(format!(
             "{} has {} pins named {wanted}; use a pin number",
             def.id,
@@ -584,13 +594,16 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
                 return Err(unsupported(&id, why));
             }
             Some(_) => {}
-            None => b.warn(format!("{id} has no {name} rating; that limit was not checked")),
+            None => b.warn(format!(
+                "{id} has no {name} rating; that limit was not checked"
+            )),
         }
     }
-    let is_supply = |i: usize| {
-        pins[i].electrical_type == PinType::PowerIn && !is_ground(&pins[i].name)
-    };
-    let grounds: Vec<usize> = (0..pins.len()).filter(|i| is_ground(&pins[*i].name)).collect();
+    let is_supply =
+        |i: usize| pins[i].electrical_type == PinType::PowerIn && !is_ground(&pins[i].name);
+    let grounds: Vec<usize> = (0..pins.len())
+        .filter(|i| is_ground(&pins[*i].name))
+        .collect();
     let supplies: Vec<usize> = (0..pins.len()).filter(|i| is_supply(*i)).collect();
     if grounds.is_empty() || supplies.is_empty() {
         let why = "an MCU needs a ground pin and a power-input supply pin";
@@ -629,7 +642,9 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
         }
         let net = net.trim();
         if net.is_empty() {
-            return Err(BlockError::Invalid(format!("pin_nets: {name} has no net name")));
+            return Err(BlockError::Invalid(format!(
+                "pin_nets: {name} has no net name"
+            )));
         }
         nets.insert(i, b.named(net, NetKind::Signal, None)?);
     }
@@ -638,7 +653,10 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
         let i = find_pin(&def, &s.pin)?;
         let ohm = positive_or("straps ohm", s.ohm, 10e3)?;
         if straps.iter().any(|(x, _, _)| *x == i) {
-            return Err(BlockError::Invalid(format!("straps: {} is named twice", s.pin)));
+            return Err(BlockError::Invalid(format!(
+                "straps: {} is named twice",
+                s.pin
+            )));
         }
         if grounds.contains(&i) || supplies.contains(&i) || reset == Some(i) {
             return Err(BlockError::Invalid(format!(
@@ -743,10 +761,11 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
             open.join(", ")
         ));
     }
-    if let Some(name) = open
-        .iter()
-        .find(|n| ["VCAP", "VREF", "VDD", "VCORE"].iter().any(|x| n.to_uppercase().starts_with(x)))
-    {
+    if let Some(name) = open.iter().find(|n| {
+        ["VCAP", "VREF", "VDD", "VCORE"]
+            .iter()
+            .any(|x| n.to_uppercase().starts_with(x))
+    }) {
         b.warn(format!(
             "pin {name} is not a plain supply input and was not connected; the datasheet says what it needs"
         ));
@@ -952,7 +971,9 @@ fn crystal(b: &mut Builder, q: &Crystal) -> Result<(), BlockError> {
     let stray = match q.stray_capacitance_f {
         Some(c) => c,
         None => {
-            b.assume("Stray capacitance 3 pF (pins and tracks); measure or estimate it for the layout.");
+            b.assume(
+                "Stray capacitance 3 pF (pins and tracks); measure or estimate it for the layout.",
+            );
             3e-12
         }
     };
@@ -1048,7 +1069,9 @@ fn resistor_divider(b: &mut Builder, q: &ResistorDivider) -> Result<(), BlockErr
     let low = Series::E96.nearest(bottom)?;
     let pct = positive_or("tolerance_pct", q.tolerance_pct, 1.0)?;
     if pct >= 50.0 {
-        return Err(BlockError::Invalid(format!("tolerance_pct {pct} is too large")));
+        return Err(BlockError::Invalid(format!(
+            "tolerance_pct {pct} is too large"
+        )));
     }
     let ideal = calc::divider_top_ohm(q.vin_v, q.vout_v, low)?;
     let top = Series::E96.nearest(ideal)?;
@@ -1095,7 +1118,9 @@ fn resistor_divider(b: &mut Builder, q: &ResistorDivider) -> Result<(), BlockErr
         "Unloaded output: whatever it feeds must draw far less than the {} divider current.",
         micro_amps(amps)
     ));
-    b.cite("Unloaded resistive divider; worst case with both resistors at opposite tolerance limits");
+    b.cite(
+        "Unloaded resistive divider; worst case with both resistors at opposite tolerance limits",
+    );
     b.note(format!(
         "Resistors {} over {}, {pct} % parts.",
         ohm_text(top),

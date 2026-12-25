@@ -133,7 +133,9 @@ fn verify(
     after: &Netlist,
 ) -> Result<(), CommandError> {
     let wrong = |what: String| {
-        Err(CommandError::Integrity(format!("the block would not connect as planned: {what}")))
+        Err(CommandError::Integrity(format!(
+            "the block would not connect as planned: {what}"
+        )))
     };
     let net_of = |part: usize, pin: &str| {
         after
@@ -148,7 +150,10 @@ fn verify(
             let got = net_of(pin.part, &pin.pin);
             if got != net.name {
                 let refdes = &plan.parts[pin.part].refdes;
-                return wrong(format!("{refdes} pin {} is on {got}, not {}", pin.pin, net.name));
+                return wrong(format!(
+                    "{refdes} pin {} is on {got}, not {}",
+                    pin.pin, net.name
+                ));
             }
         }
         if !net.existing && pins_on(&net.name) != net.pins.len() {
