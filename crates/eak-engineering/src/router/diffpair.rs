@@ -517,7 +517,14 @@ pub(super) fn attempt(
             let short = usize::from(skew > 0.0);
             let mut all = placed.to_vec();
             all.extend(pair.iter().cloned());
-            if lengthen(env, &mut all, &pair[short].net, rule.gap, skew.abs(), max as f64) {
+            if lengthen(
+                env,
+                &mut all,
+                &pair[short].net,
+                rule.gap,
+                skew.abs(),
+                max as f64,
+            ) {
                 let own = all.split_off(placed.len());
                 if let Ok(own) = <[Placed; 2]>::try_from(own) {
                     pair = own;
@@ -547,11 +554,7 @@ fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
 
 /// Give the shorter of two complete nets of a declared pair the length it lacks, over the whole
 /// net: DRC-024 sums every track, also the parts that are not coupled. Returns the length added.
-pub(super) fn match_lengths(
-    env: &Env,
-    rule: &DiffPairRule,
-    placed: &mut [Placed],
-) -> Option<f64> {
+pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed]) -> Option<f64> {
     let max = rule.max_skew? as f64;
     let total = |net: &str| -> f64 {
         let old = env.p.pcb.tracks.values().filter(|t| t.net == net);
@@ -573,15 +576,10 @@ pub(super) fn match_lengths(
 /// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly
 /// and kept `gap` from other nets' tracks. Nothing changes unless less than `spare` is missing in
 /// the end.
-fn lengthen(
-    env: &Env,
-    placed: &mut [Placed],
-    net: &str,
-    gap: Nm,
-    extra: f64,
-    spare: f64,
-) -> bool {
-    let mine: Vec<usize> = (0..placed.len()).filter(|&k| placed[k].net == net).collect();
+fn lengthen(env: &Env, placed: &mut [Placed], net: &str, gap: Nm, extra: f64, spare: f64) -> bool {
+    let mine: Vec<usize> = (0..placed.len())
+        .filter(|&k| placed[k].net == net)
+        .collect();
     let mut order: Vec<(usize, usize)> = mine
         .iter()
         .flat_map(|&k| (0..placed[k].segs.len()).map(move |i| (k, i)))
@@ -634,7 +632,9 @@ fn lengthen(
                     || placed.iter().filter(|o| o.net != net).any(|o| {
                         let tracks = o.segs.iter().filter(|s| s.0 == l);
                         tracks.map(|s| bar(l, s.1, s.2, o.widths[l])).any(|t| {
-                            three.iter().any(|x| distance(&x.1, &t.1) < gap as f64 - 1.0)
+                            three
+                                .iter()
+                                .any(|x| distance(&x.1, &t.1) < gap as f64 - 1.0)
                         })
                     })
                     || own.iter().any(|(at, o)| {

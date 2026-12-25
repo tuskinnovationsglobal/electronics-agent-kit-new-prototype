@@ -219,7 +219,13 @@ impl Coupler<'_> {
     ) -> Option<(usize, Vec<Point>)> {
         // Both members have to follow every bend: few and shallow ones.
         let dear = |nm: f64| self.units(nm) as u32;
-        let turns = [0, dear(1_000_000.0), dear(4_000_000.0), dear(30_000_000.0), 0];
+        let turns = [
+            0,
+            dear(1_000_000.0),
+            dear(4_000_000.0),
+            dear(30_000_000.0),
+            0,
+        ];
         let tracks = std::mem::replace(&mut self.world.turn, turns);
         let maps = Maps {
             track: self.core.clone(),
@@ -391,12 +397,7 @@ impl Coupler<'_> {
     }
 
     /// Copper of member `m`.
-    fn piece(
-        &self,
-        m: usize,
-        segs: Vec<(usize, Point, Point)>,
-        vias: &[(Point, usize)],
-    ) -> Placed {
+    fn piece(&self, m: usize, segs: Vec<(usize, Point, Point)>, vias: &[(Point, usize)]) -> Placed {
         let q = &self.members[m];
         let blind = vias.iter().filter(|v| v.1 > 0);
         let mut pl = Placed {
@@ -430,14 +431,20 @@ impl Coupler<'_> {
     ) -> Option<Leg> {
         let (q, w) = (&self.members[m], &self.world);
         let (mut track, mut via) = q.maps.clone();
-        close_placed(self.env, &w.field, &w.slots, &q.profile, now, &mut track, &mut via);
+        close_placed(
+            self.env, &w.field, &w.slots, &q.profile, now, &mut track, &mut via,
+        );
         // The pair gap may be wider than the clearance the maps keep.
-        let keep = on_grid((self.rule.gap + q.profile.widths[l]) as f64 + 1.0, w.field.pitch);
+        let keep = on_grid(
+            (self.rule.gap + q.profile.widths[l]) as f64 + 1.0,
+            w.field.pitch,
+        );
         for pl in now.iter().filter(|p| p.net != q.net) {
             for (k, a, b) in &pl.segs {
                 if let Some(s) = w.slots.iter().position(|x| x == k) {
                     let map = &mut track[s];
-                    w.field.cells(&Core::Segment(*a, *b), keep, |i| map[i] = CLOSED);
+                    w.field
+                        .cells(&Core::Segment(*a, *b), keep, |i| map[i] = CLOSED);
                 }
             }
         }
@@ -520,8 +527,9 @@ impl Coupler<'_> {
         };
         let stub = |set: &[PortRef], state: u32| {
             let best = set.iter().filter(|p| p.state == state);
-            best.min_by_key(|p| p.cost)
-                .map_or_else(Vec::new, |p| ports[p.piece as usize][p.index as usize].stub.clone())
+            best.min_by_key(|p| p.cost).map_or_else(Vec::new, |p| {
+                ports[p.piece as usize][p.index as usize].stub.clone()
+            })
         };
         let (head, tail) = (
             stub(&from, f.states[0]),
@@ -555,15 +563,26 @@ mod tests {
     fn a_jog_shorter_than_the_offset_takes_folds_over() {
         let p = |x: Nm, y: Nm| Point::new(x, y);
         // 45 degrees out and back after 0.05 mm, members 0.15 mm off the centreline.
-        let jog = [p(0, 0), p(1_000_000, 0), p(1_050_000, 50_000), p(2_000_000, 50_000)];
-        assert!(both_sides(&jog, 150_000.0).is_some(), "an S bend keeps its order");
+        let jog = [
+            p(0, 0),
+            p(1_000_000, 0),
+            p(1_050_000, 50_000),
+            p(2_000_000, 50_000),
+        ];
+        assert!(
+            both_sides(&jog, 150_000.0).is_some(),
+            "an S bend keeps its order"
+        );
         let bend = [
             p(0, 0),
             p(1_000_000, 0),
             p(1_050_000, 50_000),
             p(1_050_000, 1_000_000),
         ];
-        assert!(both_sides(&bend, 150_000.0).is_none(), "a tight bend does not");
+        assert!(
+            both_sides(&bend, 150_000.0).is_none(),
+            "a tight bend does not"
+        );
         assert!(both_sides(&bend[..1], 150_000.0).is_none());
     }
 }

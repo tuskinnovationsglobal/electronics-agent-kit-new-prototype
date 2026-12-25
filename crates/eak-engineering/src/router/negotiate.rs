@@ -59,7 +59,9 @@ const STUB_CELLS: u32 = 8;
 const MAX_VICTIMS: usize = 10;
 /// A pad whose open surroundings are smaller than a square of this side counts as closed in.
 const POCKET_NM: Nm = 2_000_000;
-const RECOVERY_ROUNDS: usize = 4;
+const RECOVERY_ROUNDS: usize = 12;
+/// Recovery ends after this many rounds that only traded one open connection for another.
+const RECOVERY_PATIENCE: usize = 5;
 const CLEANUP_ROUNDS: usize = 2;
 
 /// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
@@ -574,6 +576,42 @@ fn via_at(w: &World, q: &Query, i: usize, a: usize, b: usize) -> Option<(usize, 
 /// Where a route lands on a pour: (span, index into `Query::pours`, island).
 type Landing = (usize, usize, u32);
 
+/// Columns and rows some goals of a search lie in.
+struct GoalBox {
+    c0: usize,
+    c1: usize,
+    r0: usize,
+    r1: usize,
+}
+
+const MAX_BOXES: usize = 8;
+
+/// A few boxes around the goal cells. One box around a net's scattered pads would say nothing
+/// about the distance left inside it, and the search would flood the whole box.
+fn goal_boxes(cells: impl Iterator<Item = usize> + Clone, cols: usize) -> Vec<GoalBox> {
+    let mut size = 32;
+    loop {
+        let mut boxes: BTreeMap<(usize, usize), GoalBox> = BTreeMap::new();
+        for i in cells.clone() {
+            let (c, r) = (i % cols, i / cols);
+            let b = boxes.entry((c / size, r / size)).or_insert(GoalBox {
+                c0: c,
+                c1: c,
+                r0: r,
+                r1: r,
+            });
+            b.c0 = b.c0.min(c);
+            b.c1 = b.c1.max(c);
+            b.r0 = b.r0.min(r);
+            b.r1 = b.r1.max(r);
+        }
+        if boxes.len() <= MAX_BOXES {
+            return boxes.into_values().collect();
+        }
+        size *= 2;
+    }
+}
+
 /// A* from any of `from` to any of `to` or onto a pour. Returns the end and the steps taken.
 fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     let n = w.n;
@@ -581,35 +619,31 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
     s.epoch += 1;
     let epoch = s.epoch;
-    let (mut c0, mut c1, mut r0, mut r1) = (usize::MAX, 0, usize::MAX, 0);
     for p in q.to {
         let st = p.state as usize;
         if s.goal[st] != epoch || p.cost < s.goal_cost[st] {
             s.goal[st] = epoch;
             s.goal_cost[st] = p.cost;
         }
-        let (c, r) = (st % n % cols, st % n / cols);
-        c0 = c0.min(c);
-        c1 = c1.max(c);
-        r0 = r0.min(r);
-        r1 = r1.max(r);
     }
     let guided = q.pours.is_empty() && !q.to.is_empty();
+    let boxes = if guided {
+        goal_boxes(q.to.iter().map(|p| p.state as usize % n), cols)
+    } else {
+        vec![]
+    };
     let h = |i: usize| -> u32 {
         if !guided {
             return 0;
         }
         let (c, r) = (i % cols, i / cols);
-        let dx = c0.saturating_sub(c).max(c.saturating_sub(c1)) as u32;
-        let dy = r0.saturating_sub(r).max(r.saturating_sub(r1)) as u32;
-        let (mn, mx) = (dx.min(dy), dx.max(dy));
-        let least = mn * DIAGONAL + (mx - mn) * STEP;
-        // Negotiation passes only need good routes, found fast; `clean_up` takes the detours out.
-        if q.mode.history {
-            least + least / 5
-        } else {
-            least
-        }
+        let to_box = |b: &GoalBox| {
+            let dx = b.c0.saturating_sub(c).max(c.saturating_sub(b.c1)) as u32;
+            let dy = b.r0.saturating_sub(r).max(r.saturating_sub(b.r1)) as u32;
+            let (mn, mx) = (dx.min(dy), dx.max(dy));
+            mn * DIAGONAL + (mx - mn) * STEP
+        };
+        boxes.iter().map(to_box).min().unwrap_or(0)
     };
     for p in q.from {
         let st = p.state as usize;
@@ -1635,7 +1669,15 @@ impl<'a> Router<'a> {
     /// search from going in circles.
     fn recover(&mut self) {
         let limit = self.budget.saturating_add(self.budget / 2);
+        let mut fewest = usize::MAX;
+        let mut idle = 0;
         for _ in 0..RECOVERY_ROUNDS {
+            let left: usize = self.jobs.iter().map(|x| x.route.open.len()).sum();
+            idle = if left < fewest { 0 } else { idle + 1 };
+            fewest = fewest.min(left);
+            if idle >= RECOVERY_PATIENCE {
+                break;
+            }
             let mut changed = false;
             for j in 0..self.jobs.len() {
                 let job = &self.jobs[j];
@@ -1693,22 +1735,35 @@ impl<'a> Router<'a> {
     /// negotiation made around routes that have since moved.
     fn clean_up(&mut self) {
         let limit = self.budget.saturating_mul(2);
+        // Where routes were taken out in the round before: only nets there can gain again.
+        let mut freed: Option<Vec<Rect>> = None;
         for _ in 0..CLEANUP_ROUNDS {
-            let mut gained = false;
+            let mut gone: Vec<Rect> = vec![];
             for j in 0..self.jobs.len() {
                 if self.work > limit {
                     return;
+                }
+                let route = &self.jobs[j].route;
+                let near = |bb: &Rect| {
+                    let hits = |f: &Rect| f.intersects(bb);
+                    freed.as_ref().is_none_or(|f| f.iter().any(hits))
+                };
+                if route.open.is_empty() && !route.bb.as_ref().is_some_and(near) {
+                    continue;
                 }
                 let old = self.take(j);
                 let new = self.build(j, HARD);
                 let key = |r: &Route| (r.open.len(), r.cost.round() as i64);
                 let better = key(&new) < key(&old);
-                gained |= better;
+                if better {
+                    gone.extend(old.bb);
+                }
                 self.put(j, if better { new } else { old });
             }
-            if !gained {
+            if gone.is_empty() {
                 break;
             }
+            freed = Some(gone);
         }
     }
 
@@ -2388,7 +2443,11 @@ fn fixed_maps(
     for (it, class) in env.geo.copper.iter().zip(env.classes) {
         if let Some(l) = env.p.pcb.board.stackup.index_of(it.layer) {
             let to = (&mut track, &mut via);
-            close_copper((env, field, slots, profile), (l, &it.shape, &it.net, *class), to);
+            close_copper(
+                (env, field, slots, profile),
+                (l, &it.shape, &it.net, *class),
+                to,
+            );
         }
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
@@ -2438,14 +2497,18 @@ fn close_copper(
         let gap = env.rules.gap(c, inner, mine, (group, class));
         let r = on_grid(gap + profile.widths[l] as f64 / 2.0, field.pitch);
         let map = &mut track[k];
-        field.cells(&shape.core, shape.radius + r - 1.0, |i| claim(&mut map[i], id));
+        field.cells(&shape.core, shape.radius + r - 1.0, |i| {
+            claim(&mut map[i], id)
+        });
     }
     for (map, s) in via.iter_mut().zip(&profile.spans) {
         if (s.lo..=s.hi).contains(&l) {
             let mine = (profile.group, ObjectClass::Via);
             let gap = env.rules.gap(c, inner, mine, (group, class));
             let r = gap + s.diameter as f64 / 2.0;
-            field.cells(&shape.core, shape.radius + r - 1.0, |i| claim(&mut map[i], id));
+            field.cells(&shape.core, shape.radius + r - 1.0, |i| {
+                claim(&mut map[i], id)
+            });
         }
     }
 }

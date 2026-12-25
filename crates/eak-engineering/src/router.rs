@@ -1072,6 +1072,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
     let mut open: Vec<negotiate::Open> = vec![];
     if !nets.is_empty() {
         let mut out = negotiate::run(&env, &nets, &placed);
+        let mut dropped = false;
         if !out.open.is_empty() && !escaped.is_empty() {
             // A coupled pair is never worth an open connection.
             let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
@@ -1088,9 +1089,32 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool) -> Run {
                     pair_fails.insert(*ci, PairFail::CostsConnections);
                 }
                 (out, placed) = (alone, kept);
+                dropped = true;
             }
         }
         placed.extend(out.placed);
+        // Pairs given up for that try again in the room the finished board leaves: nothing else
+        // moves, so this cannot open a connection.
+        for (&ip, &inn) in escaped.iter().filter(|_| dropped) {
+            let (a, b) = (&conns[ip].net, &conns[inn].net);
+            let whole = |net: &String| {
+                conns.iter().filter(|c| &c.net == net).count() == 1
+                    && !out.open.iter().any(|o| &o.net == net)
+            };
+            let Some(Ok(rule)) = coupled.get(a).filter(|_| whole(a) && whole(b)) else {
+                continue;
+            };
+            let member = |pl: &&Placed| &pl.net != a && &pl.net != b;
+            let others: Vec<Placed> = placed.iter().filter(member).cloned().collect();
+            let costs = Costs { congestion: &cong };
+            let (pos, neg) = ((&conns[ip], ip), (&conns[inn], inn));
+            if let Ok(pr) = diffpair::attempt(&env, rule, pos, neg, &others, &costs) {
+                pair_notes.insert(ip, pr.note);
+                pair_fails.remove(&ip);
+                placed = others;
+                placed.extend(pr.placed);
+            }
+        }
         result.passes = out.passes;
         result.ripups = out.ripups;
         result.stagnated = out.stagnated;
@@ -1479,7 +1503,6 @@ fn grid_with<'a>(env: &Env, placed: impl Iterator<Item = &'a Placed>) -> Grid {
     g
 }
 
-/// Ids of the pre-existing tracks the given placed copper replaces.
 /// All copper of `pl`: tracks, through vias on every layer, blind and buried vias on theirs.
 fn placed_shapes(pl: &Placed, nl: usize) -> Vec<(usize, Shape)> {
     let mut out = shapes_for(&pl.segs, &pl.vias, &pl.widths, pl.via_diameter, nl);
@@ -1503,6 +1526,7 @@ fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
     })
 }
 
+/// Ids of the pre-existing tracks the given placed copper replaces.
 fn moved_ids<'a>(placed: impl Iterator<Item = &'a Placed>) -> BTreeSet<String> {
     placed.filter_map(|pl| pl.moved.clone()).collect()
 }

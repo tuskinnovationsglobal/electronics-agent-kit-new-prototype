@@ -3,8 +3,8 @@
 
 use eak_core::pcb_objects::{Region, RegionObject};
 use eak_core::{
-    CopperLayer, DiffPairRule, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point, Project, Rotation,
-    Side, Stackup, Track, Via, FR4_ER,
+    CopperLayer, DiffPairRule, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point,
+    Project, Rotation, Side, Stackup, Track, Via, FR4_ER,
 };
 use eak_engineering::copper;
 use eak_engineering::router::{
@@ -380,8 +380,11 @@ fn auto_route_commands_written_before_the_options_still_decode() {
     );
 }
 
+/// A net and its ball (column, row) in either grid.
+type Balls<'a> = (&'a str, (usize, usize), (usize, usize));
+
 /// Two 6 x 6 ball grids at 0.8 mm pitch; the balls named in `nets` (column, row) carry a net.
-fn ball_grids(nets: &[(&str, (usize, usize), (usize, usize))]) -> Project {
+fn ball_grids(nets: &[Balls]) -> Project {
     let mut p = empty("balls", 40.0, 16.0, layers(4, &[1]));
     let grid = |x0: f64, pick: &dyn Fn(usize) -> (usize, usize)| -> Vec<(f64, f64, &str)> {
         let mut out = vec![];
