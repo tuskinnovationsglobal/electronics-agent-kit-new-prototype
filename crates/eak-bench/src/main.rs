@@ -13,6 +13,7 @@ eak-bench list
 eak-bench run [--set tuning|held-out|all] [--board NAME]... [--skip NAME]...
               [--mode given|autoplace|both] [--jobs N] [--out DIR] [--baseline FILE] [--export]
 eak-bench report RESULTS.json [--baseline FILE]
+eak-bench schematics DIR
 
 `run` uses the tuning set unless told otherwise. It exits with 1 on a crash, a board that does
 not build, or a new kind of inconsistency; never on a low score or a timeout.";
@@ -276,6 +277,10 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
             let baseline = baseline.as_deref().and_then(load_baseline);
             println!("{}", report::markdown(&results, baseline.as_ref()));
             Ok(true)
+        }
+        "schematics" => {
+            let dir = rest.first().ok_or(USAGE)?;
+            eak_bench::schematics::write(Path::new(dir)).map(|()| true)
         }
         _ => Err(USAGE.into()),
     }

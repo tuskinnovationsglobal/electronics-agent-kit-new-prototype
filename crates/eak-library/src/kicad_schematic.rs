@@ -5,16 +5,20 @@
 //! sheet, so objects of different sheets never share a page. A label that reaches other sheets is
 //! written as a global label, which joins across files; a sheet-local label joins only in its file.
 //!
+//! Every file embeds the symbols it uses, so KiCad finds the pins, and with them the nets, without
+//! a library. They carry the library nickname `EAK`.
+//!
 //! Coordinates are converted with `crate::kicad::xy_down`, as in `crate::kicad_project`.
 
-use crate::kicad::{quote, xy_down, GENERATOR};
+use crate::kicad::{quote, symbols_text, xy_down, GENERATOR};
 use crate::kicad_project::lose;
 use eak_core::geom::Point;
-use eak_core::{Project, SymbolInstance};
+use eak_core::kicad_import::SymbolImport;
+use eak_core::{ComponentDef, Project, SymbolInstance};
 use eak_engineering::netlist;
 use eak_engineering::schematic_draw::junctions;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 /// One file of a schematic export.
@@ -183,6 +187,66 @@ fn symbol_orientation(sym: &SymbolInstance) -> (u32, &'static str) {
     }
 }
 
+/// Nickname of the library the embedded symbols and the footprints belong to.
+const LIBRARY: &str = "EAK:";
+
+/// A name that is legal inside a KiCad library identifier.
+fn legal_name(name: &str) -> String {
+    let legal = |c: char| match c {
+        '.' | '_' | '+' | '-' => c,
+        c if c.is_ascii_alphanumeric() => c,
+        _ => '_',
+    };
+    let out: String = name.chars().map(legal).collect();
+    if out.is_empty() {
+        "part".into()
+    } else {
+        out
+    }
+}
+
+/// Library name of every component the schematic uses, by component id. Two ids never share one.
+fn symbol_names(project: &Project) -> BTreeMap<&str, String> {
+    let symbols = project.schematic.symbols.values();
+    let ids: BTreeSet<&str> = symbols.map(|s| s.component_id.as_str()).collect();
+    let mut taken = BTreeSet::new();
+    let mut out = BTreeMap::new();
+    for id in ids {
+        let base = legal_name(id);
+        let mut name = base.clone();
+        let mut n = 2;
+        while !taken.insert(name.clone()) {
+            name = format!("{base}_{n}");
+            n += 1;
+        }
+        out.insert(id, name);
+    }
+    out
+}
+
+fn footprint_name(def: &ComponentDef) -> String {
+    format!("{LIBRARY}{}", legal_name(&def.footprint.name))
+}
+
+fn library_symbol(name: &str, def: &ComponentDef) -> SymbolImport {
+    let prefix = def.refdes_prefix.trim();
+    SymbolImport {
+        name: name.into(),
+        item_id: name.into(),
+        def: def.symbol.clone(),
+        footprint: Some(footprint_name(def)),
+        datasheet: def.datasheet.clone(),
+        refdes_prefix: Some(prefix.to_string()).filter(|p| !p.is_empty()),
+        value: Some(def.default_value.clone()),
+    }
+}
+
+/// Whether a pin lands on a pad of another number. KiCad joins pins to pads by number.
+fn renumbers_pads(def: &ComponentDef) -> bool {
+    let mut pairs = def.pin_map.iter();
+    pairs.any(|(pin, pads)| pads.iter().any(|pad| pad != pin))
+}
+
 /// One sheet. `own` is the file's UUID and `path` the UUID path from the root to the sheet.
 fn sheet_file(
     project: &Project,
@@ -197,17 +261,36 @@ fn sheet_file(
     let mut out = header(own);
     let mut losses = Vec::new();
 
+    let names = symbol_names(project);
+    let placed = sch.symbols.values().filter(|s| s.sheet_id == sheet);
+    let used: BTreeSet<&str> = placed.map(|s| s.component_id.as_str()).collect();
+    let mut embedded = Vec::new();
+    for id in used {
+        if let Some(def) = project.library.get(id) {
+            embedded.push(library_symbol(&names[id], def));
+            if renumbers_pads(def) {
+                losses.push(format!(
+                    "{id}: pins and pads have different numbers, which KiCad cannot map"
+                ));
+            }
+        }
+    }
+    // What the symbol writer reports concerns reading the drawing back into EAK, not the nets.
+    let symbols = symbols_text(LIBRARY, &embedded, &mut Vec::new());
+    out.push_str("  (lib_symbols\n");
+    out.push_str(&symbols);
+    out.push_str("  )\n");
+
     let mut pins = Vec::new();
-    let mut symbols = 0;
     for sym in sch.symbols.values().filter(|s| s.sheet_id == sheet) {
-        symbols += 1;
-        match project.library.get(&sym.component_id) {
+        let def = project.library.get(&sym.component_id);
+        match def {
             Some(def) => {
                 let placed = def.symbol.pins.iter().map(|p| sym.place(p.position));
                 pins.extend(placed);
             }
             None => losses.push(format!(
-                "{}: component {} is not in the project library",
+                "{}: component {} is not in the project library; it has no pins, so nothing connects to it",
                 sym.refdes, sym.component_id
             )),
         }
@@ -215,7 +298,7 @@ fn sheet_file(
         writeln!(
             out,
             "  (symbol (lib_id {}) (at {} {rot}){mirror}",
-            quote(&sym.component_id),
+            quote(&format!("{LIBRARY}{}", names[sym.component_id.as_str()])),
             xy_down(sym.position)
         )
         .unwrap();
@@ -233,6 +316,15 @@ fn sheet_file(
                 "    (property \"{key}\" {} (at {} 0))",
                 quote(text),
                 xy_down(at)
+            )
+            .unwrap();
+        }
+        if let Some(def) = def {
+            writeln!(
+                out,
+                "    (property \"Footprint\" {} (at {} 0) (effects (font (size 1.27 1.27)) (hide yes)))",
+                quote(&footprint_name(def)),
+                xy_down(sym.position)
             )
             .unwrap();
         }
@@ -301,9 +393,6 @@ fn sheet_file(
         .unwrap();
     }
 
-    if symbols > 0 {
-        losses.push("symbol drawings are not embedded; KiCad needs the part library".into());
-    }
     let buses = sch.buses.values().filter(|b| b.sheet_id == sheet);
     let entries = sch.bus_entries.values().filter(|e| e.sheet_id == sheet);
     let graphics = sch.graphics.values().filter(|g| g.sheet_id == sheet);

@@ -163,6 +163,7 @@ fn placed_pads_keep_their_position_shape_hole_and_angle_on_both_sides() {
     let text = export_kicad_pcb(&p).text;
     for expected in [
         "(at 12 -5 90)",
+        "(fp_rect (start -",
         "(pad \"1\" smd oval (at 1 -2 90) (size 1.5 0.6) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\") (net 1 \"VCC\"))",
         "(pad \"2\" thru_hole oval (at -3 -0.5 90) (size 1 2.1) (drill oval 0.6 1.7) (layers \"*.Cu\" \"*.Mask\"))",
         "(pad \"\" np_thru_hole circle (at 4 1 90) (size 0.6 0.6) (drill 0.6) (layers \"*.Cu\" \"*.Mask\"))",
@@ -301,8 +302,8 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
     for expected in [
         "(wire (pts (xy 10 -20) (xy 10 -35)) ",
         "(global_label \"VCC\" (at 10 -35 0) ",
-        "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 90)\n",
-        "(symbol (lib_id \"CONN_1x02_P2.54\") (at 10 -20 270) (mirror y)\n",
+        "(symbol (lib_id \"EAK:CONN_1x02_P2.54\") (at 10 -20 90)\n",
+        "(symbol (lib_id \"EAK:CONN_1x02_P2.54\") (at 10 -20 270) (mirror y)\n",
         "(property \"Reference\" \"J1\" (at 10 -20 0))",
         "(property \"Value\" \"Header\" (at 10 -18 0))",
     ] {

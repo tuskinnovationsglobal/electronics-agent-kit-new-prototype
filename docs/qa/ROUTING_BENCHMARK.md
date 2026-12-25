@@ -125,6 +125,11 @@ Each board in `benchmark-boards` also has Gerber, Excellon, IPC-D-356 and Specct
 Gerber, drill and IPC-D-356 files describe the routed board in full; the Specctra file has the
 placement and netlist only. `losses.txt` holds what the exporters themselves report.
 
+The `kicad-schematic` job does the same for schematics: `eak-bench schematics DIR` writes two
+designs as `.kicad_sch` files with EAK's own netlist, and `scripts/kicad-netlist-check.mjs` compares
+that with the netlist KiCad reads. Both must have the same nets with the same pins. It never fails
+the pull request; the same comparison without KiCad is a test of `eak-bench` and does.
+
 ## Updating the baseline
 
 Change the baseline only in a pull request that changes scores on purpose, and only from CI:

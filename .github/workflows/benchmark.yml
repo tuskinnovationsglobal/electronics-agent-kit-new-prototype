@@ -13,7 +13,10 @@ on:
       - "crates/eak-core/src/ir.rs"
       - "crates/eak-core/src/pcb_objects.rs"
       - "crates/eak-runtime/src/command.rs"
+      - "crates/eak-library/src/kicad.rs"
       - "crates/eak-library/src/kicad_project.rs"
+      - "crates/eak-library/src/kicad_schematic.rs"
+      - "scripts/kicad-netlist-check.mjs"
       - ".github/workflows/benchmark.yml"
 permissions:
   contents: read
@@ -86,4 +89,36 @@ jobs:
         with:
           name: benchmark-kicad-drc
           path: kicad-drc
+          if-no-files-found: warn
+
+  # The same referee for schematics, informational only: the nets KiCad reads from EAK's
+  # .kicad_sch export against EAK's own netlist. It does not wait for the routing runs.
+  kicad-schematic:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Write the schematics and EAK's netlists
+        run: cargo run -p eak-bench --locked -- schematics schematics
+      - name: Install KiCad
+        run: |
+          sudo add-apt-repository --yes ppa:kicad/kicad-9.0-releases
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends kicad
+          kicad-cli version
+      - name: Compare KiCad's netlists with EAK's
+        run: node scripts/kicad-netlist-check.mjs schematics kicad-sch
+      - name: Table in the job summary
+        if: always()
+        run: cat kicad-sch/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-kicad-schematic
+          path: |
+            schematics
+            kicad-sch
           if-no-files-found: warn

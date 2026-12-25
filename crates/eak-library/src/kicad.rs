@@ -240,6 +240,19 @@ pub fn export_symbol_lib(symbols: &[SymbolImport]) -> Export {
         "(kicad_symbol_lib (version {SYMBOL_LIB_VERSION}) (generator {})\n",
         quote(GENERATOR)
     );
+    t.push_str(&symbols_text("", symbols, &mut losses));
+    t.push_str(")\n");
+    Export { text: t, losses }
+}
+
+/// The `(symbol ...)` definitions of `symbols`, each named `prefix` + its name. A schematic
+/// embeds them with the library nickname as prefix; the units inside never carry it.
+pub(crate) fn symbols_text(
+    prefix: &str,
+    symbols: &[SymbolImport],
+    losses: &mut Vec<String>,
+) -> String {
+    let mut t = String::new();
     for s in symbols {
         let name = &s.name;
         let pins = &s.def.pins;
@@ -255,7 +268,7 @@ pub fn export_symbol_lib(symbols: &[SymbolImport]) -> Export {
                 "{name}: pin number visibility is per symbol in this format; all numbers shown"
             ));
         }
-        let _ = write!(t, "  (symbol {}", quote(name));
+        let _ = write!(t, "  (symbol {}", quote(&format!("{prefix}{name}")));
         if names_hidden {
             t.push_str(" (pin_names hide)");
         }
@@ -280,7 +293,7 @@ pub fn export_symbol_lib(symbols: &[SymbolImport]) -> Export {
             &s.def.graphics
         };
         for g in graphics {
-            let _ = writeln!(t, "      {}", graphic_text(g, &mut losses, name));
+            let _ = writeln!(t, "      {}", graphic_text(g, losses, name));
         }
         t.push_str("    )\n");
         let _ = writeln!(t, "    (symbol {}", quote(&format!("{name}_1_1")));
@@ -312,8 +325,7 @@ pub fn export_symbol_lib(symbols: &[SymbolImport]) -> Export {
         }
         t.push_str("    )\n  )\n");
     }
-    t.push_str(")\n");
-    Export { text: t, losses }
+    t
 }
 
 pub(crate) fn pad_shape_text(s: PadShape) -> &'static str {
