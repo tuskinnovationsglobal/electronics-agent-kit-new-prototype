@@ -24,7 +24,7 @@ Do not use a bare `cargo build --release` for the app: it skips the frontend bui
 (`install.sh`, `install.ps1`) run these same scripts on a fresh checkout; `scripts/release-build.sh` is the separate
 Linux `.deb`/AppImage release build. Both are **code-reviewed only, never run**.
 
-## Run and check
+## Run and check (optional; pull requests are judged by CI)
 ```bash
 cd apps/desktop && npm ci && npm run tauri dev
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --release
@@ -33,14 +33,14 @@ bash scripts/check-no-python.sh && (cd apps/desktop && npm test)
 Low-memory machines: `docs/dev/LOW_MEMORY_DEVELOPMENT.md`, `scripts/ci-local.sh`.
 
 ## CI (GitHub Actions)
-Three workflows run on GitHub; CI is the evidence the roadmap counts (`ROADMAP_EXECUTION.md`).
+Builds and tests run on GitHub Actions, not on developer machines. CI is the evidence that counts.
 - `ci.yml` (every pull request and push to `main`): `linux` (Python-free check, engine-boundary check,
   release-doc and status-evidence checks, frontend typecheck and tests, UI inventory diff, frontend
-  build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking, a large-board benchmark and pictures of the 3D view in Chrome under Xvfb) and `cross-platform`
-  (frontend build, clippy and workspace tests on Windows, macOS arm64 and macOS x64).
+  build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking, a large-board benchmark and pictures of the 3D view, in Chrome under Xvfb) and `cross-platform`
+  (frontend build, clippy and workspace tests on Windows; also macOS arm64 and x64 on `main`).
 - `ui-evidence.yml` (changes under `apps/desktop/`, or manual): builds the app, drives data-driven
   scenarios in a real window under Xvfb and uploads screenshots. Not a required check. How to add a
-  scenario: `docs/qa/UI_EVIDENCE.md`. `STATUS.md`, `FEATURE_MATRIX.md` and `README.md` may cite only
+  scenario: `docs/qa/UI_EVIDENCE.md`. `STATUS.md` and `README.md` may cite only
   scenarios it runs (`scripts/check-status-evidence.sh`).
 - `release.yml` (version tag or manual): builds unsigned bundles and the `eak` CLI from a commit whose
   `ci` run is green, checksums them and publishes a GitHub Release with a provenance file.
