@@ -37,10 +37,9 @@
     {
       "id": "e3-library",
       "do": "click",
-      "title": "E3: open the Library tab of the bottom dock (Phase 1 A3)",
-      "selector": "section[aria-label=\"Bottom panel\"] [role=\"tab\"]",
-      "text": "Library",
-      "expect": "input[aria-label=\"Search library\"]"
+      "selector": "button[data-nav=\"library\"]",
+      "expect": "input[aria-label=\"Search library\"]",
+      "title": "E3: the Library rail button opens the library in the bottom dock"
     },
     {
       "id": "e3-manage",

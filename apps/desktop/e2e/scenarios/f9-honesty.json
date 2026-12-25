@@ -6,7 +6,7 @@
     { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "F9 Evidence Fixture", "folder": "f9-fixture" },
     { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "F9 Evidence Fixture", "expect": "nav[aria-label=\"Application menu\"]" },
     { "id": "fixture-lib", "do": "fixture-library", "title": "Import a fixture open-source library", "name": "f9-open-parts", "licence": "CC0-1.0", "source": "https://example.org/f9-open-parts", "from": "R_0603", "part": "F9_OSS_R", "partName": "F9 open resistor" },
-    { "id": "library", "do": "click", "title": "Library tab of the bottom dock", "selector": "section[aria-label=\"Bottom panel\"] [role=\"tab\"]", "text": "Library", "expect": "input[aria-label=\"Search library\"]", "shot": false },
+    { "id": "library", "do": "click", "selector": "button[data-nav=\"library\"]", "expect": "input[aria-label=\"Search library\"]", "shot": false, "title": "The Library rail button opens the library in the bottom dock" },
     { "id": "taller", "do": "drag", "title": "Taller bottom dock", "selector": "[role=\"separator\"][aria-label=\"Resize bottom panel\"]", "dy": -260, "shot": false },
     { "id": "manage", "do": "click", "title": "Library › Manage (part editor and library switches)", "selector": "[role=\"tablist\"][aria-label=\"Library modes\"] [role=\"tab\"]", "text": "Manage", "expect": "ul[aria-label=\"Library parts\"] button" },
     { "id": "s17-new-part", "do": "click", "title": "S17: New part… opens; Create part is disabled", "selector": ".lib-manage details.new-part summary", "text": "New part", "expect": ".lib-manage details.new-part button.primary[disabled]" },
@@ -21,7 +21,7 @@
     { "id": "browse", "do": "click", "title": "Back to Browse", "selector": "[role=\"tablist\"][aria-label=\"Library modes\"] [role=\"tab\"]", "text": "Browse", "expect": "button[aria-label=\"Distributor\"]", "shot": false },
     { "id": "s20-distributor", "do": "click", "title": "S20: Distributor scope: not configured (reserved host), said plainly", "selector": "button[aria-label=\"Distributor\"]", "expect": "[role=\"note\"][aria-label=\"Distributor not configured\"]" },
     { "id": "s20-no-catalogue", "do": "absent", "title": "S20: the catalogue is not offered", "selector": "details summary", "text": "Distributor catalogue: credentials", "shot": false },
-    { "id": "sim", "do": "click", "title": "Simulation tab of the bottom dock", "selector": "section[aria-label=\"Bottom panel\"] [role=\"tab\"]", "text": "Simulation", "expect": "section[aria-label=\"Simulation\"] h3 button", "shot": false },
+    { "id": "sim", "do": "menu", "menu": "Simulation", "item": "Run simulation", "expect": "section[aria-label=\"Simulation\"] h3 button", "shot": false, "title": "Simulation › Run simulation opens the Simulation tab of the bottom dock" },
     { "id": "s17-sim-why", "do": "wait", "title": "S17: Simulation + Add with no net is disabled and says why", "selector": "section[aria-label=\"Simulation\"] h3 button[disabled][title]", "text": "+ Add" },
     { "id": "s21-settings", "do": "menu", "title": "S21: Settings › Model settings", "menu": "Settings", "item": "Model settings", "expect": "[role=\"dialog\"][aria-label=\"Model settings\"]", "shot": false },
     { "id": "s21-performance", "do": "wait", "title": "S21: the Performance section is shown with its mode", "selector": "section[aria-label=\"Performance\"] select" }
