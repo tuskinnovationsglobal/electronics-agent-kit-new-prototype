@@ -167,7 +167,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .ask-chip { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); height: var(--h-sm); padding: 0 var(--s-1); border-radius: 12px; }
 .views { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); position: relative; overflow: hidden; }
 .views.single { grid-template-columns: 1fr; }
-.view { min-height: 0; min-width: 0; overflow: hidden; display: grid; grid-template-rows: auto auto minmax(0, 1fr); border-right: 1px solid var(--line); }
+.view { min-height: 0; min-width: 0; overflow: hidden; position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr); border-right: 1px solid var(--line); }
 /* Up to two rows come and go above the canvas (find bar, array panel; the PCB's layer tabs): the
    canvas always takes the last, flexible row. */
 .view > .canvas, .view > .canvas-stack { grid-row: 3; }
@@ -182,10 +182,10 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .status { display: flex; align-items: center; gap: var(--s-1); height: var(--h-status); padding: 0 var(--s-1h); background: var(--bg-deep); color: var(--fg-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; }
 .status .item { padding: 0 var(--s-1); }
 .status .item + .item { border-left: 0; }
-.status .strong { color: var(--fg-dim); font-weight: var(--fw-medium); }
 .status .bad { color: var(--err); }
 .status .warn { color: var(--warn); }
-.status .msg { overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.status > * { flex: none; }
+.status .msg { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .empty { padding: var(--s-2); }
 
 /* AI panel */
@@ -425,10 +425,11 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .lib-facts dd { margin: 0; overflow-wrap: anywhere; }
 .library-panel .field { display: grid; gap: 2px; font-size: var(--fs-sm); }
 
-.tb-title { display: flex; gap: var(--s-1); align-items: baseline; margin-right: var(--s-1); }
-.tb-group { display: flex; flex-direction: column; gap: var(--s-quarter); padding-right: var(--s-1h); border-right: 1px solid var(--line); }
+.menubar-aside { margin-left: auto; min-width: 0; padding: 0 var(--s-1); }
+.tb-title { display: flex; gap: var(--s-1); align-items: baseline; min-width: 0; white-space: nowrap; }
+.tb-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tb-group { display: flex; align-items: center; padding-right: var(--s-1); border-right: 1px solid var(--line); }
 .tb-group:last-child { border-right: 0; }
-.tb-cap { font-size: var(--fs-2xs); font-weight: var(--fw-strong); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--fg-faint); }
 .tb-row { display: flex; gap: var(--s-half); }
 .tb-item { display: inline-flex; }
 .toolbar button { padding: 0 var(--s-1h); height: var(--h-md); font-size: var(--fs-md); }
@@ -474,7 +475,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .side-scroll { flex: 1; min-height: 0; overflow: auto; }
 
 /* ---- App shell: workspace hosts ---- */
-.app { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); position: relative; background: var(--bg-app); }
+.app { height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg-app); }
 .ws-host { height: 100%; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .ws-host[hidden], .editor-area[hidden], .bottom-ext[hidden] { display: none; }
 .ws-host > .workspace { flex: 1; min-height: 0; }
@@ -788,7 +789,10 @@ button.danger { color: var(--err); border-color: var(--err); }
 .lib-standard { display: grid; gap: var(--s-1); }
 .lib-standard .row { display: flex; gap: var(--s-2); align-items: start; justify-content: space-between; }
 .lib-manage { display: grid; gap: var(--s-2); }
-.canvas-strip { display: flex; align-items: center; gap: var(--s-2); height: var(--h-sm); padding: 0 var(--s-2); flex: none; border-top: 1px solid var(--line); background: var(--bg-panel); color: var(--fg-dim); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; }
+.canvas-strip { display: inline-flex; align-items: center; gap: var(--s-1h); padding: 0 var(--s-1); white-space: nowrap; }
+.status-btn { height: 100%; padding: 0 var(--s-1); border: 0; border-radius: 0; background: transparent; color: var(--fg-dim); font-size: var(--fs-xs); }
+.status-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.status-btn[aria-pressed="true"] { color: var(--accent); }
 .canvas-strip .strip-val { font-family: var(--mono); color: var(--fg); display: inline-block; min-width: 7ch; text-align: right; }
 .canvas-strip .strip-unit { color: var(--fg); }
 

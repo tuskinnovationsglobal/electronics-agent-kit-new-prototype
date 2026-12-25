@@ -69,7 +69,7 @@ import { CanvasStrip } from "./shell/CanvasStrip";
 import { DesignManager } from "./shell/DesignManager";
 import { AssetsPanel } from "./shell/AssetsPanel";
 import { editorFor, pcbObjects, schematicPick, schematicPlace, schematicTarget, type ManagerTab, type NetRow, type Target } from "./shell/designManagerData";
-import { RightDock, shownRightTab, type RightTab } from "./shell/RightDock";
+import { RightDock, rightTabs, shownRightTab, type RightTab } from "./shell/RightDock";
 import { Inspector } from "./shell/Inspector";
 import { editorContext, useEditorContext } from "./shell/inspectorModel";
 import { SelectionFilter } from "./shell/SelectionFilter";
@@ -1057,31 +1057,29 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         settings={{ current: prefs, run: () => setPrefs(true) }}
       />
       <div className="workspace-body">
-      <MenuBar menus={menus} />
-      <Toolbar
-        groups={shownToolbar}
-        labels={tbLabels}
-        extras={gridKind ? { view: <GridControls kind={gridKind} /> } : {}}
-        left={
-          <div className="tb-title">
+      <MenuBar
+        menus={menus}
+        aside={
+          <div className="tb-title" title={snapshot.dir || undefined}>
             <strong>{snapshot.project.name}</strong>
             <span className="muted">revision {revision}</span>
             {snapshot.blocked ? (
               <span className="saved bad" data-state="blocked" title={`Writes are blocked: ${snapshot.blocked}`}>
-                Writes blocked · r{revision}
+                Writes blocked
               </span>
             ) : busy ? (
-              <span className="saved busy" data-state="busy" title="A command is in flight; the engine has not confirmed it yet">
-                Writing… · r{revision}
+              <span className="saved busy" data-state="busy" title="A command is running; it is not written yet">
+                Writing…
               </span>
             ) : (
-              <span className="saved" data-state="saved" title="Every accepted command is written to disk atomically before it returns">
-                Saved · r{revision}
+              <span className="saved" data-state="saved" title="Every accepted change is written to disk at once">
+                Saved
               </span>
             )}
           </div>
         }
       />
+      <Toolbar groups={shownToolbar} labels={tbLabels} extras={gridKind ? { view: <GridControls kind={gridKind} /> } : {}} />
       {snapshot.blocked && (
         <div role="alert" className="banner">
           Writes are blocked: {snapshot.blocked}
@@ -1214,7 +1212,6 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                 </div>
               )}
             </div>
-            {activeGrid && <CanvasStrip docId={activeId} cfg={activeGrid.cfg} />}
           </div>
           {bottomOpen && (
             <Splitter orientation="horizontal" label="Resize bottom panel" value={layout.bottom.size} min={LIMITS.bottom[0]} max={LIMITS.bottom[1]} onResize={(d) => resize("bottom", -d)} onReset={() => resetSize("bottom")} />
@@ -1290,7 +1287,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         )}
       </div>
       <StatusBar
-        project={snapshot.project.name}
+        strip={activeGrid ? <CanvasStrip docId={activeId} cfg={activeGrid.cfg} /> : null}
         revision={revision}
         layer={ctx === "pcb" ? statusLayerName(status.layer) : null}
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
@@ -1299,6 +1296,12 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         task={{ text: taskSummary(currentTask(agentTasks), revision), title: taskTitle(currentTask(agentTasks)) }}
         busy={busy}
         message={message}
+        problems={problems.length}
+        messagesOpen={bottomOpen}
+        onMessages={() => (bottomOpen ? setBottomOpen(false) : setBottomTab("messages"))}
+        rightOpen={rightOpen}
+        rightLabel={rightTabs(ctx === "pcb").find((t) => t.id === rightTab)?.label ?? "Properties"}
+        onRight={() => setRightOpen((o) => !o)}
       />
       </div>
       {dialog === "new" && <NewProjectDialog onOpened={onOpened} onLost={onClosed} onClose={() => setDialog(null)} />}
