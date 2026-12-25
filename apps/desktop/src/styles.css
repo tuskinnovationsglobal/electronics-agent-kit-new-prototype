@@ -644,16 +644,16 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .v3d-stack { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .v3d-stack th, .v3d-stack td { text-align: left; padding: 1px var(--s-half); border-bottom: 1px solid var(--line); }
 .v3d-stack tr[data-kind="dielectric"] td { color: var(--fg-dim); }
-/* Placeholder labels over the canvas: never pointer targets, so orbit and picking still work. */
-.v3d-labels { position: absolute; inset: 0; pointer-events: none; }
-.v3d-ph { padding: 1px 4px; border-radius: var(--r-1); background: var(--bg-panel); border: 1px solid var(--warn); color: var(--warn); font-size: var(--fs-xs); white-space: nowrap; }
-.v3d-notice { position: absolute; left: var(--s-1); bottom: var(--s-1); padding: var(--s-quarter) var(--s-1); border-radius: var(--r-1); background: var(--bg-panel); color: var(--fg-dim); font-size: var(--fs-xs); pointer-events: none; }
+.v3d-sep { width: 1px; align-self: stretch; margin: 0 var(--s-half); background: var(--line); }
 .v3d-hint { margin-left: auto; color: var(--fg-dim); font-size: var(--fs-sm); }
 .v3d-main { flex: 1; min-height: 0; display: flex; }
-.v3d-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+/* The studio behind the board: the canvas itself is clear (viewer3d/stage.ts paints the same into images). */
+.v3d-canvas { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: radial-gradient(circle at 50% 42%, var(--stage-centre), var(--stage-edge) 75%); }
 .v3d-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--s-3); color: var(--fg-dim); pointer-events: none; }
-.v3d-side { width: 230px; flex: none; overflow: auto; padding: var(--s-2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-1); }
+.v3d-side { width: 260px; flex: none; overflow: auto; padding: var(--s-2); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-1); }
 .v3d-side label { display: flex; align-items: center; gap: var(--s-1); color: var(--fg); }
+.v3d-side input[type="range"] { flex: 1; min-width: 0; width: 100%; }
+.v3d-models ul { max-height: 260px; overflow: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-half); }
 .v3d-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .v3d-note { margin-top: var(--s-2); color: var(--fg-dim); font-size: var(--fs-sm); line-height: 1.45; display: flex; flex-direction: column; gap: var(--s-1); }
 /* Manual routing: active net pads and airwires, selected track. */

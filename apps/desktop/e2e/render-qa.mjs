@@ -5,7 +5,9 @@
 //   1. pixel-diff snapshots of the three reference boards against `render-baselines/*.png`;
 //   2. real-input picking: a mouse click on a footprint pad in the PCB editor selects it;
 //   3. screenshots of the PCB editor (Canvas2D and the SVG fallback, and the benchmark board);
-//   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark.
+//   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
+//   5. the 3D board view on a populated demo board: it draws, a real click picks the right part from
+//      above (the view is not mirrored), and screenshots for people to look at.
 // Results go to $RENDER_QA_OUT (RENDER_QA.md, render-qa.json, snapshots/, diffs/, screens/).
 // Exit code 1 when a snapshot differs or has no baseline, a picking check fails, or a benchmark
 // correctness check fails (the fast pan/zoom paths must end on the same pixels as a fresh render).
@@ -95,7 +97,7 @@ class Cdp {
 }
 
 const procs = [];
-const results = { environment: {}, snapshots: [], picking: [], screens: [], bench: null, errors: [] };
+const results = { environment: {}, snapshots: [], picking: [], view3d: [], screens: [], bench: null, errors: [] };
 let failed = false;
 
 async function main() {
@@ -120,6 +122,8 @@ async function main() {
     "--no-default-browser-check",
     "--disable-extensions",
     "--window-size=1680,1120",
+    // WebGL without a GPU (the 3D view); newer Chrome versions ask for it by name.
+    "--enable-unsafe-swiftshader",
     "--force-device-scale-factor=1",
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
@@ -223,7 +227,68 @@ async function main() {
     await shot(`pcb-${board}-${renderer}.png`);
   }
 
-  // 5. Benchmark (recorded; not a gate).
+  // 5. The 3D view. Pictures are for people to look at; drawing and picking are checked.
+  const press3d = (label) =>
+    cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
+  const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
+  const settle3d = () => sleep(3500); // software rendering: the settled frame takes a while
+  const wheel = async (x, y, ticks) => {
+    for (let i = 0; i < Math.abs(ticks); i++) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
+      await sleep(120);
+    }
+  };
+  const check3d = (name, ok, detail) => {
+    if (!ok) failed = true;
+    results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
+  };
+  await open("?view=3d&fast=1");
+  const firstMs = await cdp.eval("window.__qa.shown3d()");
+  await settle3d();
+  const message = await cdp.eval("document.querySelector('.v3d-msg')?.textContent ?? null");
+  check3d("draws the demo board", message === null, message ?? `first picture after ${Math.round(firstMs)} ms (software rendering, development build)`);
+  if (message === null) {
+    await shot("3d-iso.png");
+    const [x, y, w, h] = await canvas3d();
+    await wheel(x + w * 0.5, y + h * 0.5, 9);
+    await settle3d();
+    await shot("3d-iso-close.png");
+    await wheel(x + w * 0.35, y + h * 0.5, 8);
+    await settle3d();
+    await shot("3d-iso-macro.png");
+    await press3d("Top");
+    await settle3d();
+    await shot("3d-top.png");
+    // J1 is at the left edge of the board, J4 at the right: a mirrored view swaps them.
+    const bounds = { w: 64, h: 44 };
+    const k = h / (2 * Math.hypot(bounds.w, bounds.h) * 0.5 * 1.15);
+    for (const [ref, px, py] of [["U1", 32, 22], ["J1", 4, 22], ["J4", 57.5, 27], ["J2", 32, 40]]) {
+      await click(x + w / 2 + (px - bounds.w / 2) * k, y + h / 2 - (py - bounds.h / 2) * k);
+      const got = await cdp.eval("document.querySelector('.v3d-models li.on button')?.textContent ?? null");
+      check3d(`click on ${ref} from above`, got === ref, `selected: ${got}`);
+    }
+    await settle3d();
+    await shot("3d-top-selected.png");
+    await press3d("Bottom");
+    await settle3d();
+    await shot("3d-bottom.png");
+    await press3d("Iso");
+    await press3d("Bare board");
+    await settle3d();
+    await shot("3d-bare.png");
+    await press3d("Bare board");
+    await cdp.eval("(() => { const s = document.querySelector('input[aria-label=\"Explode stack-up\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(s, '1'); s.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await settle3d();
+    await shot("3d-explode.png");
+    await open("?view=3d&fast=1&theme=light&mask=Matte%20black&finish=ENIG");
+    await settle3d();
+    await shot("3d-light-matte-black.png");
+    await open("?view=3d&mask=Blue&finish=HASL");
+    await settle3d();
+    await shot("3d-slow-gpu-blue.png");
+  }
+
+  // 6. Benchmark (recorded; not a gate).
   await open("");
   log("benchmark running (about 20 s)");
   results.bench = await cdp.eval("window.__qa.bench()");
@@ -237,7 +302,7 @@ async function main() {
 function report() {
   const env = results.environment;
   const lines = [
-    "# Render QA (Canvas2D PCB renderer, slice A4)",
+    "# Render QA (Canvas2D PCB renderer, slice A4; 3D board view, ADR-0086)",
     "",
     `Browser: ${env.browser ?? "?"} on ${env.display ?? "?"} · ${env.cpus ?? "?"} CPUs (${env.cpuModel ?? "?"}) · ${env.memoryGb ?? "?"} GB · ${env.runner ?? ""}`,
     "",
@@ -252,6 +317,12 @@ function report() {
     "| Board | Renderer asked | Result | Detail |",
     "|---|---|---|---|",
     ...results.picking.map((p) => `| ${p.board} | ${p.renderer} | ${p.status} | ${p.detail} |`),
+    "",
+    "## 3D board view (software rendering)",
+    "",
+    "| Check | Result | Detail |",
+    "|---|---|---|",
+    ...results.view3d.map((c) => `| ${c.name} | ${c.status} | ${c.detail} |`),
     "",
   ];
   const b = results.bench;
