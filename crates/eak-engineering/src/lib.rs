@@ -14,6 +14,8 @@
 //!   congestion, pairs, per-layer widths, failure explanations; declared differential pairs
 //!   routed coupled in `router::diffpair`).
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
+//! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
+//!   shared by the route tool and zone stitching.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
@@ -42,6 +44,7 @@ pub mod placer;
 pub mod power;
 pub mod priority;
 pub mod rating;
+mod route_rules;
 pub mod router;
 pub mod routing_intel;
 pub mod scene3d;

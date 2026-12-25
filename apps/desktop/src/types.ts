@@ -1401,11 +1401,15 @@ export interface RouteSegment {
   a: Point;
   b: Point;
 }
+/** The rule that refuses a piece of copper (`eak_engineering::interactive::RouteRule`). */
+export type RouteRule = "clearance" | "board_edge" | "cutout" | "hole" | "hole_spacing" | "keep_out" | "track_width";
 export interface ClearanceFeedback {
   object: string;
-  /** Copper-to-copper gap in nm (negative = overlap). */
+  /** Gap in nm (negative = overlap). */
   measured: number;
   required: Nm;
+  /** Absent from older engines. */
+  rule?: RouteRule;
 }
 export interface RouteStepReport {
   revision: number;
