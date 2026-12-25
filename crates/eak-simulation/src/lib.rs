@@ -13,12 +13,14 @@
 pub mod export;
 pub mod raw;
 pub mod run;
+pub mod scope;
 
 pub use export::{
     describe, export_netlist, Describe, Element, ElementKind, Export, ExtraSource, Skipped,
     SourceKind,
 };
 pub use run::{probe, run, Analysis, NgspiceStatus, SimRequest, SimResult};
+pub use scope::{scope, ModelScope};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SimError {

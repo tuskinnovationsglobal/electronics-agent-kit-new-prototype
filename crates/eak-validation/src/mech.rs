@@ -2,7 +2,8 @@
 
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
-use eak_core::{geom::to_mm, FootprintInstance, MountingHoleSpec, Point, Project, Rect, Side};
+use eak_core::geom::{point_in_polygon, to_mm};
+use eak_core::{FootprintInstance, MountingHoleSpec, Point, Project, Rect, Side};
 use eak_engineering::board::holes;
 use eak_engineering::copper::{self, Core, Shape};
 use eak_engineering::scene3d::body_rect;
@@ -92,6 +93,7 @@ pub fn run(p: &Project) -> Report {
     if let Some(e) = enclosure {
         mounting_holes(p, &e.mounting_holes, &bodies, &mut f);
     }
+    let no_fit = board_fit(p, &bodies, &mut f);
     let rules = vec![
         rule(
             "MECH-001",
@@ -115,6 +117,12 @@ pub fn run(p: &Project) -> Report {
             "Enclosure mounting holes",
             "a drilled hole within each declared position tolerance, at least the declared drill, and no other copper (tracks, pads, vias) or part body inside the keep-out radius",
             "Project enclosure declaration (ADR-0055)",
+        ),
+        rule(
+            "MECH-005",
+            "Part body within the board outline",
+            "every corner of each parametric body inside the board outline and outside every cut-out; wholly off the board is an error, an overhang a warning",
+            "EAK",
         ),
     ];
     let mut limitations: Vec<String> = vec!["Bodies are parametric boxes derived from library height and courtyard; real package shapes may differ".into()];
@@ -147,17 +155,95 @@ pub fn run(p: &Project) -> Report {
         let why = "no enclosure declared (Constraints.enclosure): mounting holes not checked";
         report = report.degrade("MECH-004", CheckState::Unknown, why);
     }
+    if let Some(why) = &no_fit {
+        report = report.degrade("MECH-005", CheckState::Unknown, why);
+    }
     if missing_bodies > 0 {
         let why = format!("{missing_bodies} part(s) have no 3D body data");
         report = report
             .degrade("MECH-001", CheckState::Unknown, &why)
             .degrade("MECH-002", CheckState::Unknown, &why)
-            .degrade("MECH-003", CheckState::Unknown, &why);
+            .degrade("MECH-003", CheckState::Unknown, &why)
+            .degrade("MECH-005", CheckState::Unknown, &why);
         if enclosure.is_some_and(|e| !e.mounting_holes.is_empty()) {
             report = report.degrade("MECH-004", CheckState::Unknown, &why);
         }
     }
     report
+}
+
+fn corners(r: &Rect) -> [Point; 4] {
+    [
+        r.min,
+        Point {
+            x: r.max.x,
+            y: r.min.y,
+        },
+        r.max,
+        Point {
+            x: r.min.x,
+            y: r.max.y,
+        },
+    ]
+}
+
+/// MECH-005: each part body (its parametric box) inside the board outline and clear of every
+/// cut-out. A body wholly off the board is an error; one overhanging the edge or a cut-out is a
+/// warning, since edge connectors overhang on purpose. Returns why the rule could not run.
+fn board_fit(
+    p: &Project,
+    bodies: &[(&FootprintInstance, Rect)],
+    f: &mut Vec<Finding>,
+) -> Option<String> {
+    if bodies.is_empty() {
+        return None;
+    }
+    let outline = p.pcb.board.outline_path();
+    if outline.len() < 3 {
+        return Some(
+            "no board outline: part bodies cannot be checked against the board edge".into(),
+        );
+    }
+    for (fp, r) in bodies {
+        let pts = corners(r);
+        let inside = pts
+            .iter()
+            .filter(|&&c| point_in_polygon(c, &outline))
+            .count();
+        let wholly_off = inside == 0
+            && !point_in_polygon(r.center(), &outline)
+            && !outline.iter().any(|&v| r.contains(v));
+        if wholly_off {
+            f.push(
+                finding(
+                    "MECH-005",
+                    Error,
+                    format!("{} body is outside the board outline", fp.refdes),
+                    vec![fp.id.clone()],
+                    Some(fp.position),
+                )
+                .fix(format!("Move {} onto the board.", fp.refdes)),
+            );
+        } else if inside < 4 {
+            f.push(
+                finding("MECH-005", Warning, format!("{} body overhangs the board edge", fp.refdes), vec![fp.id.clone()], Some(fp.position))
+                    .key("edge")
+                    .fix(format!("Move {} inside the board outline, or confirm the overhang is intended (an edge connector) and that the enclosure allows it.", fp.refdes)),
+            );
+        }
+        for (id, c) in &p.pcb.cutouts {
+            let over = pts.iter().any(|&q| point_in_polygon(q, &c.outline))
+                || c.outline.iter().any(|&v| r.contains(v));
+            if over {
+                f.push(
+                    finding("MECH-005", Warning, format!("{} body overlaps cut-out {id}", fp.refdes), vec![fp.id.clone(), id.clone()], Some(fp.position))
+                        .key(&format!("cutout-{id}"))
+                        .fix(format!("Move {} clear of cut-out {id}, or confirm the part is meant to sit over or through it.", fp.refdes)),
+                );
+            }
+        }
+    }
+    None
 }
 
 fn limit_mm(h: Option<i64>) -> String {
