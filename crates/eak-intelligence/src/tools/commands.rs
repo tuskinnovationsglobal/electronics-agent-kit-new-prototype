@@ -779,8 +779,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoPlace { .. } => (
             D::Pcb,
-            "Run EAK's constructive placer inside the board outline.",
-            obj(&[("grid", nullable(nm("placement grid; default 0.5 mm")))], &[]),
+            "Place the unlocked footprints inside the board outline by layout rules: mounting holes in corners; connectors, switches and on-board-antenna modules on the board edge, mating face or antenna outward, with the antenna keep-out left empty; ICs by signal flow (regulators first); each decoupling capacitor, crystal, ESD part and pull-up at the pin it serves; then a bounded, deterministic improvement of connection length. Locked footprints never move. The result warnings list what did not fit, the rules it could not satisfy and one reason per part (typed form: analyze_placement). A starting point to review, not a finished layout.",
+            obj(
+                &[
+                    ("grid", nullable(nm("grid for ICs and larger parts; default 0.5 mm"))),
+                    ("only_unplaced", boolean("keep every footprint already on the board and place only the others; default false")),
+                    ("bottom_passives", boolean("allow surface-mount passives on the bottom side; default false")),
+                ],
+                &[],
+            ),
         ),
         AutoRoute { .. } => (
             D::Pcb,
@@ -1331,6 +1338,8 @@ pub fn command_samples() -> Vec<Command> {
         },
         AutoPlace {
             grid: Some(500_000),
+            only_unplaced: true,
+            bottom_passives: true,
         },
         AutoRoute {
             nets: Some(vec!["N".into()]),
