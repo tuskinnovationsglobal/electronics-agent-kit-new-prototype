@@ -1,16 +1,18 @@
 // C4 drawing tools in the PCB editor (slice F5, audit M1 / S6): keep-out, cut-out, text,
 // dimension and the outline's arc edges are drawn with clicks and sent as typed commands, and
 // the Delete tool removes them. Before this change these objects could only be made over IPC.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
-import { PcbView, pcbBounds } from "../../PcbView";
+import { PcbView, pcbBounds, TOOLS } from "../../PcbView";
+import { DocIdContext, forgetViewports, setEditorTool } from "../../shell/viewState";
 import type { Command, Snapshot } from "../../types";
 import { fit, type ViewBox } from "../../viewport";
 import { OutlinePanel } from "./OutlinePanel";
 
 const SIZE = 1000;
+const DOC = "pcb:test";
 const mm = (v: number) => v * 1_000_000;
 const pt = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
 let sent: Command[];
@@ -28,6 +30,7 @@ beforeEach(() => {
   sent = [];
   notify = vi.fn<(m: string) => void>();
   localStorage.clear();
+  forgetViewports();
   Element.prototype.getBoundingClientRect = () =>
     ({ x: 0, y: 0, left: 0, top: 0, right: SIZE, bottom: SIZE, width: SIZE, height: SIZE, toJSON: () => ({}) }) as DOMRect;
 });
@@ -55,9 +58,14 @@ function drawn(): Snapshot {
 
 function setup(snap: Snapshot = fixture()) {
   vb = fit(pcbBounds(snap));
-  const r = render(<PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit()} />);
+  const r = render(
+    <DocIdContext.Provider value={DOC}>
+      <PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit()} />
+    </DocIdContext.Provider>,
+  );
   const svg = r.container.querySelector("svg.canvas")!;
-  const tool = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  // As the Place and Edit menus arm it: Text and Dimension have no digit key.
+  const tool = (name: string) => act(() => void setEditorTool(DOC, TOOLS.find(([, label]) => label === name)![0]));
   return { ...r, svg, tool };
 }
 

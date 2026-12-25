@@ -1,4 +1,4 @@
-// Engineering Monitor: ERC/DRC findings exactly as eak-validation reported them, with
+// Check reports (Engineering Monitor): ERC/DRC findings exactly as eak-validation reported them, with
 // the report's revision, what was not checked, and its limitations. Never shows "pass".
 // Phase 1 B5: severity filter chips with counts, export of the engine's report (CSV/JSON) and
 // clickable object references on every finding.
@@ -280,8 +280,8 @@ function ReportSection({
 export function EngineeringMonitor({ snapshot, results, onProbe, onNavigate, onObject, activeFinding, onExport, exportBlocked, realtimeDrc, onRealtimeDrc }: Props) {
   const common = { snapshot, onProbe, onNavigate, onObject, activeFinding, onExport, exportBlocked };
   return (
-    <div className="monitor" aria-label="Engineering Monitor">
-      <h2>Engineering Monitor</h2>
+    <div className="monitor" aria-label="Check reports">
+      <h2>Check reports</h2>
       <ReportSection title="ERC" result={results.erc} {...common} />
       {onRealtimeDrc && (
         <label className="rt-drc" title="After each change, once editing pauses, the engine runs DRC on that revision. Results still say which revision they are for.">

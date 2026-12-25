@@ -148,8 +148,7 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
             })}
           </div>
           <p className="muted hint">
-            Fills are computed by the engine (eak-engineering, 0.1 mm raster with thermal reliefs and dead islands removed), the same copper DRC checks; they are derived
-            for each revision and never stored.
+            Fills are the copper DRC checks, with thermal reliefs and dead islands removed; they are recomputed for each revision.
           </p>
         </>
       )}

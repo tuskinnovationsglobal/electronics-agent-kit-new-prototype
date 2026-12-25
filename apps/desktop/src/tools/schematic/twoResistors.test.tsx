@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
 import { GridControls } from "../../grid";
-import { SchematicView } from "../../SchematicView";
+import { SchematicView, TOOLS } from "../../SchematicView";
+import { pressTool } from "../../shell.test-data";
 import type { Command, Snapshot } from "../../types";
 import { boundsOf, fit, type ViewBox } from "../../viewport";
 
@@ -85,7 +86,7 @@ describe("two resistors: dragging one never moves the other", () => {
   for (const tool of ["Select", "Place", "Move"]) {
     it(`${tool} tool: dragging R1 moves only R1 and does not pan the view`, () => {
       const { svg, body } = setup();
-      if (tool !== "Select") fireEvent.click(screen.getByRole("button", { name: tool }));
+      pressTool(TOOLS, tool);
       const before = svg.getAttribute("viewBox");
       dragOn(body("sym_r1"), [50, 50], [50, 60.16]);
       expect(svg.getAttribute("viewBox")).toBe(before);
@@ -169,7 +170,7 @@ describe("schematic selection editing (directive section 2)", () => {
     clickOn(body("sym_r1"), [50, 50]);
     expect(container.querySelectorAll(".sel-box")).toHaveLength(1);
     expect(container.querySelector('[data-symbol-id="sym_r1"] .sel-box')).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Place" }));
+    pressTool(TOOLS, "Place");
     fireEvent.pointerMove(svg, client(100.3, 100.2));
     expect(container.querySelector('[data-place-ghost="R_0603"] rect')).toBeTruthy();
   });
@@ -200,7 +201,6 @@ describe("toolbar grid size and unit move the schematic snap (slice A2)", () => 
     expect(Math.abs(a.position.y - mm(52.54))).toBeLessThan(10);
     fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "mil" } });
     fireEvent.change(screen.getByLabelText("Grid spacing"), { target: { value: "0.635" } });
-    expect(screen.getByLabelText("Cursor position").textContent).toMatch(/mil$/);
     dragOn(body("sym_r1"), [50, 50], [50, 53]);
     const b = moved("sym_r1")[1] as Extract<Command, { type: "MoveSymbol" }>;
     expect(Math.abs(b.position.y - mm(53.175))).toBeLessThan(10);

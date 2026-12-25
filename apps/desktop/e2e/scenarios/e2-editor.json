@@ -34,21 +34,19 @@
     },
     {
       "id": "e2-place-tool",
-      "do": "click",
-      "title": "E2: Place tool (editor tool button)",
+      "do": "key",
+      "keys": "2",
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"place\"]",
       "shot": false,
-      "selector": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button",
-      "text": "Place",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Place"
+      "title": "E2: Place tool (key 2)"
     },
     {
       "id": "e2-place",
       "do": "click",
-      "title": "E2: click the empty sheet places one part (PlaceSymbol)",
       "selector": "section[aria-label=\"Schematic view\"] svg.canvas",
       "expect": "footer.status span.msg",
-      "expectText": "PlaceSymbol"
+      "expectText": "Place symbol",
+      "title": "E2: click the empty sheet places one part (PlaceSymbol)"
     },
     {
       "id": "e2-place-count",
@@ -75,21 +73,19 @@
     },
     {
       "id": "e2-nc-tool",
-      "do": "click",
-      "title": "E2: No connect tool (editor tool button)",
+      "do": "key",
+      "keys": "8",
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"noconnect\"]",
       "shot": false,
-      "selector": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button",
-      "text": "No connect",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "No connect"
+      "title": "E2: No connect tool (key 8)"
     },
     {
       "id": "e2-nc-set",
       "do": "click",
-      "title": "E2: click a pin marks it (SetNoConnect)",
       "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id] circle.pin-end",
       "expect": "footer.status span.msg",
-      "expectText": "SetNoConnect"
+      "expectText": "Set no connect",
+      "title": "E2: click a pin marks it (SetNoConnect)"
     },
     {
       "id": "e2-nc-set-count",
@@ -102,10 +98,10 @@
     {
       "id": "e2-nc-again",
       "do": "click",
-      "title": "E2: click the marked pin again removes the marker (DeleteNoConnect, never a duplicate)",
       "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id] circle.pin-end",
       "expect": "footer.status span.msg",
-      "expectText": "DeleteNoConnect"
+      "expectText": "Delete no connect",
+      "title": "E2: click the marked pin again removes the marker (DeleteNoConnect, never a duplicate)"
     },
     {
       "id": "e2-nc-again-count",
@@ -117,13 +113,11 @@
     },
     {
       "id": "e2-wire-tool",
-      "do": "click",
-      "title": "E2: Wire tool (editor tool button)",
+      "do": "key",
+      "keys": "3",
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"wire\"]",
       "shot": false,
-      "selector": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button",
-      "text": "Wire",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Wire"
+      "title": "E2: Wire tool (key 3)"
     },
     {
       "id": "e2-wire-start",
@@ -137,12 +131,12 @@
     {
       "id": "e2-wire-l",
       "do": "click",
-      "title": "E2: diagonal end point: an L-shaped wire sent as ONE Batch",
       "selector": "section[aria-label=\"Schematic view\"] svg.canvas",
       "dx": -80,
       "dy": -60,
       "expect": "footer.status span.msg",
-      "expectText": "Batch"
+      "expectText": "Change",
+      "title": "E2: diagonal end point: an L-shaped wire sent as ONE Batch"
     },
     {
       "id": "e2-wire-count",
@@ -221,38 +215,34 @@
     {
       "id": "fx-menu-place",
       "do": "menu",
-      "title": "FX: Place › Place part arms Place",
       "menu": "Place",
       "item": "Place part",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Place"
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"place\"]",
+      "title": "FX: Place › Place part arms Place"
     },
     {
       "id": "fx-menu-wire",
       "do": "menu",
-      "title": "FX: with Place armed, Place › Wire switches to Wire",
       "menu": "Place",
       "item": "Wire",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Wire"
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"wire\"]",
+      "title": "FX: with Place armed, Place › Wire switches to Wire"
     },
     {
       "id": "fx-menu-nc",
       "do": "menu",
-      "title": "FX: Place › No connect switches to No connect",
       "menu": "Place",
       "item": "No connect",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "No connect"
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"noconnect\"]",
+      "title": "FX: Place › No connect switches to No connect"
     },
     {
       "id": "fx-menu-label",
       "do": "menu",
-      "title": "FX: Place › Net / power label switches to Label",
       "menu": "Place",
       "item": "Net / power label",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Label"
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"label\"]",
+      "title": "FX: Place › Net / power label switches to Label"
     },
     {
       "id": "fx-esc-end",
@@ -260,6 +250,14 @@
       "title": "FX: Esc back to Select",
       "keys": "Escape",
       "shot": false
+    },
+    {
+      "id": "a5-right-panel",
+      "do": "menu",
+      "menu": "View",
+      "item": "Show Properties",
+      "expect": "section[aria-label=\"Properties\"]",
+      "title": "View › Show Properties opens the right panel (closed by default in the schematic)"
     },
     {
       "id": "a5-label-tool",
@@ -301,10 +299,10 @@
     {
       "id": "a5-value-commit",
       "do": "key",
-      "title": "A5: Enter commits the value as one SetSymbolValue",
       "keys": "Return",
       "expect": "footer.status span.msg",
-      "expectText": "SetSymbolValue"
+      "expectText": "Set symbol value",
+      "title": "A5: Enter commits the value as one SetSymbolValue"
     },
     {
       "id": "a5-esc",
@@ -324,10 +322,10 @@
     {
       "id": "a5-title-block",
       "do": "wait",
-      "title": "A5: the title block is shown as unavailable (IR v3, B1), not as a control",
       "selector": "section[aria-label=\"Properties\"] [data-field=\"title-block\"] .unavail",
-      "text": "Unavailable",
-      "shot": false
+      "text": "Not available yet",
+      "shot": false,
+      "title": "A5: the title block is shown as unavailable (IR v3, B1), not as a control"
     },
     {
       "id": "a5-menu-rest",
@@ -361,11 +359,10 @@
     },
     {
       "id": "a5-route",
-      "do": "click",
-      "title": "A5: Route tool: the inspector shows the routing options",
-      "selector": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button",
-      "text": "Route",
-      "expect": "section[aria-label=\"Properties\"][data-mode=\"tool\"] input[aria-label=\"Track width\"]"
+      "do": "key",
+      "keys": "4",
+      "expect": "section[aria-label=\"Properties\"][data-mode=\"tool\"] input[aria-label=\"Track width\"]",
+      "title": "A5: Route tool: the inspector shows the routing options"
     },
     {
       "id": "a5-route-strip",
@@ -376,11 +373,10 @@
     },
     {
       "id": "a5-route-off",
-      "do": "click",
-      "title": "A5: Select tool: the inspector leaves the tool options",
-      "selector": "section[aria-label=\"PCB view\"] [role=\"toolbar\"][aria-label=\"PCB tools\"] button",
-      "text": "Select",
-      "expect": "section[aria-label=\"Properties\"]:not([data-mode=\"tool\"])"
+      "do": "key",
+      "keys": "1",
+      "expect": "section[aria-label=\"Properties\"]:not([data-mode=\"tool\"])",
+      "title": "A5: Select tool: the inspector leaves the tool options"
     }
   ]
 }

@@ -4,6 +4,7 @@
 //! Exit codes: 0 ok, 1 tool error, 2 usage, 3 validation found errors, 4 stale revision.
 
 use crate::context::CallContext;
+use crate::listing::Listing;
 use crate::route;
 use eak_runtime::OperationClass;
 use serde_json::{json, Value};
@@ -22,11 +23,17 @@ OPTIONS (default from the EAK terminal session environment):
   --propose             design tools build a proposal the user applies in EAK; the
                         project does not change   [$EAK_HARNESS_APPLY_MODE=propose]
   --json                print one JSON object
+  --all-tools           with mcp: list every tool, not only the core set
+                                                 [$EAK_MCP_TOOLS=full]
   -V, --version         print version, commit and build date (also: eak version)
 
 COMMANDS:
   tools                         list tools (category, schema)
   guide                         print the agent guide
+  playbook                      print the engineering playbook and its decision tree
+  stage                         the design stage, what holds each gate, what to do next
+  gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
+                                interactive terminal only)
   new <DIR> <NAME>              create a project
   info                          project id, revision, counts
   requirements                  requirement record, completeness, blocked operations,
@@ -40,6 +47,8 @@ COMMANDS:
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
   render [SHEET]                draw a sheet (id, name or number; default all) to SVG and
                                 PDF files; prints paths, sizes and bounding boxes
+  render-board [VIEW]           draw the board to SVG and PNG files (top, bottom, all, layers,
+                                layer:F.Cu, ...; default top, bottom and all)
   readability [SHEET]           schematic readability report (SCH-001..015, neat, score)
   parts [WORDS...]              search library parts (words, all must match)
   part <ID>                     one part: pins, pads, ratings, verification status
@@ -145,6 +154,7 @@ fn exit_code(v: &Value) -> i32 {
 pub fn main_with(args: Vec<String>) -> i32 {
     let mut ctx = CallContext::from_env();
     let mut json_out = false;
+    let mut all_tools = false;
     let mut rest = vec![];
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -152,6 +162,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
         let r: Result<(), String> = match a.as_str() {
             "--json" => {
                 json_out = true;
+                Ok(())
+            }
+            "--all-tools" => {
+                all_tools = true;
                 Ok(())
             }
             "--project" => val("--project").map(|v| {
@@ -199,7 +213,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
     let a = |i: usize| rest.get(i).cloned();
     let (tool, args): (String, Value) = match cmd.as_str() {
         "mcp" => {
-            return match crate::mcp::serve(&ctx) {
+            return match crate::mcp::serve(&ctx, Listing::from_env(all_tools)) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("eak mcp: {e}");
@@ -216,6 +230,20 @@ pub fn main_with(args: Vec<String>) -> i32 {
             return 0;
         }
         "guide" => ("guide".into(), json!({})),
+        "playbook" if !json_out => {
+            out(eak_intelligence::playbook::PLAYBOOK);
+            return 0;
+        }
+        "playbook" => ("guide".into(), json!({"topic": "playbook"})),
+        "stage" => (crate::stage::TOOL.into(), json!({})),
+        "gate" => {
+            return match (a(1).as_deref(), a(2), rest.get(3..)) {
+                (Some("waive"), Some(fp), Some(reason)) if !reason.is_empty() => {
+                    crate::stage::waive_cli(&ctx, &fp, &reason.join(" "))
+                }
+                _ => usage("gate waive <FINGERPRINT> <REASON>"),
+            };
+        }
         "tools" => ("list_tools".into(), json!({})),
         "proposals" => ("proposal_list".into(), json!({})),
         "info" => ("project_info".into(), json!({})),
@@ -255,6 +283,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
             None => return usage("check <erc|drc|mech|dfm|all>"),
         },
         "render" => ("render_schematic".into(), sheet_args(a(1))),
+        "render-board" => {
+            let view = a(1).map_or(json!({}), |v| json!({"view": v}));
+            ("render_board".into(), view)
+        }
         "readability" => ("schematic_readability".into(), sheet_args(a(1))),
         "history" => (
             "get_history".into(),

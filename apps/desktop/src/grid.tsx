@@ -275,15 +275,3 @@ export function GridControls({ kind }: { kind: GridKind }) {
     </span>
   );
 }
-
-const DECIMALS: Record<Unit, number> = { mm: 3, mil: 1, inch: 4 };
-
-/** Cursor position readout in design coordinates (Y up), in the grid's unit. */
-export function Coords({ at, unit = "mm" }: { at: { x: number; y: number } | null; unit?: Unit }) {
-  const v = (nm: number) => fromMm(nm / 1e6, unit).toFixed(DECIMALS[unit]);
-  return (
-    <span className="coords muted" aria-label="Cursor position">
-      {at ? `X ${v(at.x)}  Y ${v(at.y)} ${unitLabel(unit)}` : `X —  Y — ${unitLabel(unit)}`}
-    </span>
-  );
-}

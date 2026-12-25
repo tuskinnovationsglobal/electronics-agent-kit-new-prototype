@@ -11,8 +11,6 @@
 .grid-controls { display: inline-flex; align-items: center; gap: var(--s-1); }
 .grid-controls label, .grid-controls .combo { display: inline-flex; align-items: center; gap: var(--s-quarter); }
 .grid-controls .icon { color: var(--fg-dim); flex: none; }
-.view-header .coords { margin-left: auto; }
-.coords { font-variant-numeric: tabular-nums; min-width: 17ch; white-space: pre; }
 .selection-bar { display: inline-flex; align-items: center; gap: var(--s-quarter); padding-left: var(--s-1); border-left: 1px solid var(--line); }
 /* Selection boundary and placement preview (schematic symbols and PCB footprints). */
 .sel-box { fill: none; stroke: var(--accent); stroke-width: 1px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }

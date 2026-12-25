@@ -38,7 +38,8 @@ const rebindable = (a: Action) => !/^(recent|part|open|proj)-/.test(a.id);
 const showKeys = (ks: readonly string[]) => (ks.length ? ks.map((k) => formatShortcut(k)).join(" / ") : "—");
 
 export interface SettingsProps {
-  actions: readonly Action[];
+  /** The workspace's actions, whose keys the Hotkeys page lists; null while no project is on screen (no Hotkeys page). */
+  actions: readonly Action[] | null;
   theme: "dark" | "light";
   onTheme: () => void;
   /** Opens the model provider settings (their own dialog). */
@@ -48,7 +49,7 @@ export interface SettingsProps {
 
 export function SettingsDialog({ actions, theme, onTheme, onModel, onClose }: SettingsProps) {
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState<Page>("keys");
+  const [page, setPage] = useState<Page>(actions ? "keys" : "theme");
   const capturing = useRef(false);
   // Escape closes the dialog, except while a key is being recorded (then it cancels the recording).
   const close = useRef(onClose);
@@ -65,7 +66,7 @@ export function SettingsDialog({ actions, theme, onTheme, onModel, onClose }: Se
   }, []);
 
   const q = query.trim().toLowerCase();
-  const nodes = TREE.filter((n) => !q || `${n.group} ${n.label} ${n.words}`.toLowerCase().includes(q));
+  const nodes = TREE.filter((n) => (actions || n.id !== "keys") && (!q || `${n.group} ${n.label} ${n.words}`.toLowerCase().includes(q)));
   const groups = [...new Set(nodes.map((n) => n.group))];
   const shown = nodes.some((n) => n.id === page) ? page : (nodes[0]?.id ?? page);
 
@@ -98,9 +99,10 @@ export function SettingsDialog({ actions, theme, onTheme, onModel, onClose }: Se
               ))}
             </ul>
             {nodes.length === 0 && <p className="muted">No setting matches</p>}
+            {!actions && <p className="muted hint">Hotkeys: open Settings from an open project's schematic or PCB.</p>}
           </nav>
           <section className="settings-page" aria-label={TREE.find((n) => n.id === shown)?.label}>
-            {shown === "keys" && <Hotkeys actions={actions} capturing={capturing} />}
+            {shown === "keys" && actions && <Hotkeys actions={actions} capturing={capturing} />}
             {shown === "theme" && (
               <>
                 <h3>Theme</h3>
@@ -341,8 +343,7 @@ function PowerPortsPage() {
       <h3>Power ports</h3>
       <p className="muted hint">
         Each entry is one item of the schematic toolbar&apos;s Power port button and of the Place menu. Placing it adds a power port
-        (AddNetLabel, kind power) with this net name, drawn with the chosen symbol. Analog ground uses the ground symbol: the EAK-IR has
-        ground, supply rail and chassis styles.
+        with this net name, drawn with the chosen symbol: ground, supply rail or chassis. Analog ground uses the ground symbol.
       </p>
       <table className="settings-table" aria-label="Power ports">
         <thead>

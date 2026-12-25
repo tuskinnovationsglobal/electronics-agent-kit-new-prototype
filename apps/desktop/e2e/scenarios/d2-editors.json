@@ -13,7 +13,7 @@
     },
     { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "D2 Editors Fixture", "expect": "nav[aria-label=\"Application menu\"]" },
     { "id": "sch", "do": "menu", "title": "Open schematic", "menu": "View", "item": "Go to Schematic editor", "expect": "section[aria-label=\"Schematic view\"]", "shot": false },
-    { "id": "d2-library", "do": "click", "title": "D2: Library tab of the bottom dock", "selector": "section[aria-label=\"Bottom panel\"] [role=\"tab\"]", "text": "Library", "expect": "section[aria-label=\"Library dock\"]", "shot": false },
+    { "id": "d2-library", "do": "click", "selector": "button[data-nav=\"library\"]", "expect": "section[aria-label=\"Library dock\"]", "shot": false, "title": "D2: the Library rail button opens the library in the bottom dock" },
     { "id": "d2-manage", "do": "click", "title": "D2: Manage mode of the Library dock (project library, New part…)", "selector": "section[aria-label=\"Library dock\"] [role=\"tablist\"][aria-label=\"Library modes\"] button[role=\"tab\"]", "text": "Manage", "expect": "details.new-part > summary", "shot": false },
     { "id": "d2-new", "do": "click", "title": "D2: New part… opens the form", "selector": "details.new-part > summary", "expect": "input[aria-label=\"New part id\"]" },
     { "id": "d2-new-id", "do": "type", "title": "D2: part id", "selector": "input[aria-label=\"New part id\"]", "value": "D2_SENSOR", "shot": false },
@@ -28,7 +28,7 @@
     },
     { "id": "d2-sym-canvas", "do": "wait", "title": "D2: the symbol is drawn by the Canvas2D renderer (B1 rectangle and pins)", "selector": "section[aria-label=\"Symbol editor D2_SENSOR\"] canvas[data-draw=\"drawn\"]" },
     { "id": "d2-pin-table", "do": "count", "title": "D2: the pin table lists the two starting pins", "selector": "section[aria-label=\"Symbol editor D2_SENSOR\"] table[aria-label=\"Pins\"] tbody tr", "equals": 2, "shot": false },
-    { "id": "d2-library-2", "do": "click", "title": "D2: Library tab again (a part editor has its own dock layout)", "selector": "section[aria-label=\"Bottom panel\"] [role=\"tab\"]", "text": "Library", "expect": "section[aria-label=\"Library dock\"]", "shot": false },
+    { "id": "d2-library-2", "do": "menu", "menu": "View", "item": "Show library", "expect": "section[aria-label=\"Library dock\"]", "shot": false, "title": "D2: View › Show library (a part editor has its own dock layout)" },
     { "id": "d2-manage-2", "do": "click", "title": "D2: Manage mode of the Library dock (project library, New part…)", "selector": "section[aria-label=\"Library dock\"] [role=\"tablist\"][aria-label=\"Library modes\"] button[role=\"tab\"]", "text": "Manage", "expect": "input[aria-label=\"Search library\"]", "shot": false },
     { "id": "d2-search", "do": "type", "title": "D2: the new part is in the library search", "selector": "input[aria-label=\"Search library\"]", "value": "D2_SENSOR", "expect": "ul[aria-label=\"Library parts\"] button", "expectText": "D2 sensor", "shot": false },
     { "id": "d2-select", "do": "click", "title": "D2: select it", "selector": "ul[aria-label=\"Library parts\"] button", "text": "D2 sensor", "expect": "section.lib-detail button", "expectText": "Edit footprint", "shot": false },
@@ -44,11 +44,11 @@
     {
       "id": "d2-fp-save",
       "do": "click",
-      "title": "D2: Save the footprint (AssignComponentFootprint)",
       "selector": "section[aria-label=\"Footprint editor D2_SENSOR\"] .pe-head button.primary",
       "text": "Save",
       "expect": "footer.status span.msg",
-      "expectText": "AssignComponentFootprint"
+      "expectText": "Assign component footprint",
+      "title": "D2: Save the footprint (AssignComponentFootprint)"
     },
     { "id": "d2-fp-clean", "do": "wait", "title": "D2: the footprint editor matches the project library after the save", "selector": "section[aria-label=\"Footprint editor D2_SENSOR\"][data-dirty=\"false\"]", "shot": false },
     { "id": "d2-sym-tab", "do": "click", "title": "D2: back to the symbol editor tab", "selector": "[role=\"tablist\"][aria-label=\"Documents\"] button[role=\"tab\"]", "text": "Symbol: D2_SENSOR", "expect": "section[aria-label=\"Symbol editor D2_SENSOR\"] table[aria-label=\"Pins\"]", "shot": false },
@@ -60,21 +60,21 @@
     {
       "id": "d2-sym-save",
       "do": "click",
-      "title": "D2: Save the symbol (UpsertComponentDefinition)",
       "selector": "section[aria-label=\"Symbol editor D2_SENSOR\"] .pe-head button.primary",
       "text": "Save",
       "expect": "footer.status span.msg",
-      "expectText": "UpsertComponentDefinition"
+      "expectText": "Upsert component definition",
+      "title": "D2: Save the symbol (UpsertComponentDefinition)"
     },
     { "id": "d2-sym-clean", "do": "wait", "title": "D2: the symbol editor matches the project library after the save", "selector": "section[aria-label=\"Symbol editor D2_SENSOR\"][data-dirty=\"false\"]", "shot": false },
     { "id": "d2-place-arm", "do": "click", "title": "D2: Place on schematic arms the Place tool with the new part", "selector": "section.lib-detail button.primary", "text": "Place on schematic", "expect": "footer.status span.msg", "expectText": "Place tool armed with D2 sensor" },
-    { "id": "d2-place", "do": "click", "title": "D2: click the sheet places the part (PlaceSymbol)", "selector": "[role=\"img\"][aria-label=\"Schematic canvas\"]", "expect": "footer.status span.msg", "expectText": "PlaceSymbol" },
+    { "id": "d2-place", "do": "click", "selector": "[role=\"img\"][aria-label=\"Schematic canvas\"]", "expect": "footer.status span.msg", "expectText": "Place symbol", "title": "D2: click the sheet places the part (PlaceSymbol)" },
     { "id": "d2-placed", "do": "count", "title": "D2: one symbol on the sheet", "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id]", "equals": 1 },
     { "id": "d2-sync", "do": "menu", "title": "D2: Design › Update PCB from schematic opens the review of the changes", "menu": "Design", "item": "Update PCB from schematic", "expect": "[role=\"dialog\"][aria-label=\"Update PCB: review changes\"] table[aria-label=\"Changes to apply\"]", "timeout": 60000 },
     { "id": "d2-sync-apply", "do": "click", "title": "D2: Apply changes runs the sync (C2 review dialog)", "selector": "[role=\"dialog\"][aria-label=\"Update PCB: review changes\"] button.primary", "text": "Apply changes", "expect": "[role=\"dialog\"][aria-label=\"Update PCB report\"]", "gone": "[role=\"dialog\"][aria-label=\"Update PCB: review changes\"]" },
     { "id": "d2-sync-close", "do": "key", "title": "D2: close the report", "keys": "Escape", "gone": "[role=\"dialog\"][aria-label=\"Update PCB report\"]", "shot": false },
     { "id": "d2-pcb", "do": "menu", "title": "D2: open the PCB", "menu": "View", "item": "Go to PCB editor", "expect": "section[aria-label=\"PCB view\"]", "shot": false },
-    { "id": "d2-autoplace", "do": "menu", "title": "D2: Design › Auto-place footprints puts it on the fixture board", "menu": "Design", "item": "Auto-place footprints", "expect": "footer.status span.msg", "expectText": "AutoPlace" },
+    { "id": "d2-autoplace", "do": "menu", "menu": "Design", "item": "Auto-place footprints", "expect": "footer.status span.msg", "expectText": "Auto place", "title": "D2: Design › Auto-place footprints puts it on the fixture board" },
     { "id": "v5-fp-tab", "do": "click", "title": "ADR-0044: back to the footprint editor of the placed part", "selector": "[role=\"tablist\"][aria-label=\"Documents\"] button[role=\"tab\"]", "text": "Footprint: D2_SENSOR", "expect": "section[aria-label=\"Footprint editor D2_SENSOR\"] input[aria-label=\"Pad 1 mask expansion\"]", "shot": false },
     { "id": "v5-mask-click", "do": "click", "title": "ADR-0044: pad 1 mask expansion field", "selector": "input[aria-label=\"Pad 1 mask expansion\"]", "shot": false },
     { "id": "v5-mask-all", "do": "key", "title": "ADR-0044: select the field text", "keys": "ctrl+a", "shot": false },
@@ -83,14 +83,15 @@
     {
       "id": "v5-mask-save",
       "do": "click",
-      "title": "ADR-0044: Save while the part is placed on the PCB sends SetPadExpansion (AssignComponentFootprint would be refused)",
       "selector": "section[aria-label=\"Footprint editor D2_SENSOR\"] .pe-head button.primary",
       "text": "Save",
       "expect": "footer.status span.msg",
-      "expectText": "SetPadExpansion"
+      "expectText": "Set pad expansion",
+      "title": "ADR-0044: Save while the part is placed on the PCB sends SetPadExpansion (AssignComponentFootprint would be refused)"
     },
     { "id": "v5-mask-clean", "do": "wait", "title": "ADR-0044: the editor matches the project library after the save", "selector": "section[aria-label=\"Footprint editor D2_SENSOR\"][data-dirty=\"false\"]", "shot": false },
     { "id": "v5-pcb-again", "do": "menu", "title": "ADR-0044: back to the PCB", "menu": "View", "item": "Go to PCB editor", "expect": "section[aria-label=\"PCB view\"]", "shot": false },
+    { "id": "d2-reports", "do": "menu", "menu": "View", "item": "Show check reports", "expect": "section[aria-label=\"Bottom panel\"] [role=\"tab\"][aria-selected=\"true\"]", "expectText": "Check reports", "title": "View › Show check reports opens the full check report tab" },
     { "id": "d2-drc", "do": "menu", "title": "D2: Design › Run DRC: no errors in implemented checks", "menu": "Design", "item": "Run DRC", "expect": "section[aria-label=\"DRC report\"] p", "expectText": "No errors in implemented checks", "timeout": 60000 },
     { "id": "d2-export-open", "do": "menu", "title": "D2: Manufacturing › Export manufacturing files…", "menu": "Manufacturing", "item": "Export manufacturing files", "expect": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"]", "shot": false },
     { "id": "d2-export", "do": "click", "title": "D2: Export writes the files (status as the engine words it)", "selector": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"] button.primary", "text": "Export", "expect": "ul[aria-label=\"Exported files\"] li", "timeout": 120000 }
