@@ -295,7 +295,8 @@ mod tests {
         let (root, mut e, ctx, _) = blocked("waive");
         let g = pcb_sync(e.project());
         let file = e.dir().unwrap().join(FLOW_DIR).join(WAIVERS);
-        let mut line = json!({"gate": PCB_SYNC, "fingerprint": g.fingerprint, "approved_by": "agent:x"});
+        let mut line =
+            json!({"gate": PCB_SYNC, "fingerprint": g.fingerprint, "approved_by": "agent:x"});
         assert!(append_jsonl(&file, &line).is_ok());
         let sync = Command::SyncSchematicToPcb;
         assert!(guard(&e, &ctx, &sync).is_err(), "an agent cannot waive");

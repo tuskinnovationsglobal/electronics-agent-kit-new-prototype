@@ -393,7 +393,8 @@ fn mcp_stdio_round_trip() {
         "ERC"
     );
     // A tool outside the core set runs through call_tool under its own name.
-    let args = json!({"tool": "AddRequirement", "arguments": {"expected_revision": 1, "text": "5 V in"}});
+    let args =
+        json!({"tool": "AddRequirement", "arguments": {"expected_revision": 1, "text": "5 V in"}});
     let wrapped = rpc(call("call_tool", args));
     let env = &wrapped["result"]["structuredContent"];
     assert_eq!(env["ok"], true, "{wrapped}");

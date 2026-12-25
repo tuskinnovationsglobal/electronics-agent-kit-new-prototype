@@ -327,7 +327,8 @@ mod tests {
 
     #[test]
     fn a_wrapped_call_names_an_inner_tool_and_keeps_the_project() {
-        let args = json!({"tool": "Annotate", "arguments": {"expected_revision": 3}, "project_id": "p"});
+        let args =
+            json!({"tool": "Annotate", "arguments": {"expected_revision": 3}, "project_id": "p"});
         let (tool, inner) = unwrap_call(&args).unwrap();
         assert_eq!(tool, "Annotate");
         assert_eq!(inner, json!({"expected_revision": 3, "project_id": "p"}));
