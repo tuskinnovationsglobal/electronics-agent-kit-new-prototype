@@ -79,26 +79,6 @@ pub struct RuntimeCapabilities {
     pub permissions: String,
 }
 
-impl RuntimeCapabilities {
-    pub fn native_provider(authenticated: bool, has_model: bool, mode: &str) -> Self {
-        let ready = authenticated && has_model;
-        Self {
-            kind: RuntimeKind::NativeProvider,
-            installed: true,
-            authenticated: Some(authenticated),
-            can_launch: ready,
-            can_send_message: ready,
-            can_stream: ready,
-            can_stop: true,
-            can_interrupt: true,
-            can_resume: true,
-            can_discover_model: authenticated,
-            can_access_mcp: false,
-            permissions: mode.to_string(),
-        }
-    }
-}
-
 /// One row of Settings › AI tools.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolStatus {

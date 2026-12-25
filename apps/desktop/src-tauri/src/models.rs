@@ -289,7 +289,7 @@ fn endpoint_of(p: &ProviderProfile) -> String {
 /// Environment variable that is never set. Pointing `api_key_env` at it stops
 /// `eak-intelligence` falling back to `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, so a key can only
 /// come from the credential store.
-const NO_ENV_KEY: &str = "EAK_KEYS_ARE_IN_THE_OS_CREDENTIAL_STORE_ONLY";
+pub(crate) const NO_ENV_KEY: &str = "EAK_KEYS_ARE_IN_THE_OS_CREDENTIAL_STORE_ONLY";
 
 fn config_for(p: &ProviderProfile, key: Option<String>) -> ProviderConfig {
     let spec = spec_of(p);

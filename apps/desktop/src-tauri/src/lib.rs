@@ -16,6 +16,7 @@
 pub mod agents;
 pub mod ai;
 pub mod catalogue;
+pub mod cli_chat;
 pub mod conversations;
 pub mod eco;
 pub mod home;
@@ -26,6 +27,7 @@ pub mod libstore;
 pub mod models;
 pub mod parts;
 pub mod proposal;
+pub mod readiness;
 pub mod resources;
 pub mod sync;
 pub mod terminal;
@@ -1533,7 +1535,6 @@ pub const IPC_COMMANDS: [&str; 125] = [
     "chat_set_lead_agent",
     "chat_send_message",
     "chat_stop_generation",
-    "chat_runtime_capabilities",
     "project_memory_get",
     "project_memory_save",
 ];
@@ -1951,6 +1952,14 @@ pub fn run() {
                     app.manage(models::ModelSettings::system(None).map_err(|e| e.to_string())?);
                 }
             }
+            // Find out once, in the background, what can answer in the Agents panel (ADR-0075). A
+            // panel opened meanwhile waits for this probe instead of starting its own.
+            app.manage(readiness::ReadinessState::system());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<readiness::ReadinessState>();
+                state.snapshot(&handle.state::<agents::AgentsState>(), false, None);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2096,6 +2105,7 @@ pub fn run() {
             agents::cmd::agent_session_restart,
             agents::cmd::weft_state,
             agents::cmd::agent_session_index_error,
+            readiness::cmd::agent_readiness,
             conversations::cmd::chat_list_conversations,
             conversations::cmd::chat_create_conversation,
             conversations::cmd::chat_get_conversation,
@@ -2106,7 +2116,6 @@ pub fn run() {
             conversations::cmd::chat_set_lead_agent,
             conversations::cmd::chat_send_message,
             conversations::cmd::chat_stop_generation,
-            conversations::cmd::chat_runtime_capabilities,
             conversations::cmd::project_memory_get,
             conversations::cmd::project_memory_save,
         ])
