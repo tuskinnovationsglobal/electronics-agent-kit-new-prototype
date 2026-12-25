@@ -8,7 +8,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../EditContext";
 import { fixture } from "../fixture.test-data";
-import { PcbView, pcbBounds } from "../PcbView";
+import { PcbView, pcbBounds, TOOLS } from "../PcbView";
+import { pressTool } from "../shell.test-data";
 import type { Command, Snapshot } from "../types";
 import { fit, type ViewBox } from "../viewport";
 import { RENDERER_KEY, setCanvas2dAvailableForTests } from "./flag";
@@ -107,25 +108,22 @@ describe("Canvas2D PCB renderer", () => {
     expect(container.querySelector("[data-footprint-id]")).toBeNull();
     expect(container.querySelector("[data-track-id]")).toBeNull();
     expect(container.querySelector(".canvas-stack > svg.canvas.canvas-top")).toBeTruthy();
-    expect((screen.getByLabelText("PCB renderer") as HTMLSelectElement).value).toBe("canvas");
     const el = container.querySelector("canvas.scene-canvas") as HTMLCanvasElement;
     await waitFor(() => expect(el.width).toBe(SIZE));
   });
 
-  it("the renderer flag switches back to the SVG markup and is remembered", () => {
+  it("the QA flag forces the SVG markup", () => {
+    localStorage.setItem(RENDERER_KEY, "svg");
     const { container } = setup(fixture());
-    fireEvent.change(screen.getByLabelText("PCB renderer"), { target: { value: "svg" } });
     expect(container.querySelector('[data-footprint-id="fp_r1"]')).toBeTruthy();
     expect(container.querySelector("canvas.scene-canvas")).toBeNull();
-    expect(localStorage.getItem(RENDERER_KEY)).toBe("svg");
   });
 
-  it("without a 2D context the SVG path is used and Canvas2D is shown as unavailable", () => {
+  it("without a 2D context the SVG path is used", () => {
     setCanvas2dAvailableForTests(false);
     const { container } = setup(fixture());
     expect(container.querySelector('[data-footprint-id="fp_r1"]')).toBeTruthy();
-    const opt = screen.getByRole("option", { name: "Canvas2D (unavailable)" }) as HTMLOptionElement;
-    expect(opt.disabled).toBe(true);
+    expect(container.querySelector("canvas.scene-canvas")).toBeNull();
   });
 });
 
@@ -140,7 +138,7 @@ describe("picking parity with the SVG path (PcbSelect scenarios on the canvas)",
 
   it("Move tool: dragging a footprint moves only it", () => {
     const { svg } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pressTool(TOOLS, "Move");
     dragOn(svg, [20, 10], [20, 13]);
     expect(moves().map((c) => c.type === "MoveFootprint" && c.footprint_id)).toEqual(["fp_d1"]);
   });
@@ -200,7 +198,7 @@ describe("picking parity with the SVG path (PcbSelect scenarios on the canvas)",
 describe("picking parity: delete tool and track selection", () => {
   it("Delete picks the via over the zone, the track over the zone, and the zone alone", () => {
     const { svg } = setup(fixture());
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    pressTool(TOOLS, "Delete");
     clickOn(svg, [15, 15]);
     clickOn(svg, [15, 10]);
     clickOn(svg, [5, 15]); // the zone is on B.Cu, the active layer is F.Cu: a miss
@@ -215,7 +213,7 @@ describe("picking parity: delete tool and track selection", () => {
 
   it("picking is active-layer-exclusive: with B.Cu active, the F.Cu track over the B.Cu zone is not picked", () => {
     const { svg } = setup(fixture());
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    pressTool(TOOLS, "Delete");
     fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
     clickOn(svg, [15, 10]);
     expect(sent).toEqual([{ type: "DeleteZone", zone_id: "zon_1" }]);

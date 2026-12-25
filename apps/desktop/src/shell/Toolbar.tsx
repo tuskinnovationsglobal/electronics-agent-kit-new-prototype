@@ -19,30 +19,27 @@ export interface ToolbarItem {
   disabled?: string;
   pressed?: boolean;
   title?: string;
-  /** Functional group (file/history, edit tools, view, design checks, manufacturing, app). */
+  /** Functional group (file/history, edit tools, view, design checks, manufacturing). */
   group?: ToolbarGroupId;
   icon?: IconName;
   /** Tool family shown as one split button. */
   split?: SplitId;
 }
-export type ToolbarGroupId = "file" | "edit" | "view" | "checks" | "mfg" | "app";
+export type ToolbarGroupId = "file" | "edit" | "view" | "checks" | "mfg";
 
-/** Caption shown over each group, and the toolbar width (px) below which the group moves into "More". */
+/** Name of each group (assistive tech), and the toolbar width (px) below which the group moves into "More". */
 export const GROUPS: Record<ToolbarGroupId, { label: string; minWidth: number }> = {
   file: { label: "File · History", minWidth: 0 },
   edit: { label: "Edit tools", minWidth: 640 },
   checks: { label: "Design · Checks", minWidth: 860 },
   view: { label: "View", minWidth: 1000 },
   mfg: { label: "Manufacturing", minWidth: 1100 },
-  app: { label: "App", minWidth: 1200 },
 };
 /** Name of each split-button family (its group label and dropdown title). */
 export const SPLITS: Record<SplitId, string> = {
   "sch-marks": "Net marks",
   "sch-labels": "Net labels and ports",
   "sch-power": "Power ports",
-  "sch-bus": "Bus tools",
-  "sch-graphics": "Graphics and text",
   "pcb-regions": "Board regions",
   "pcb-checks": "PCB checks",
 };
@@ -158,12 +155,12 @@ function Row({ g, labels, extra }: { g: ToolbarGroup; labels: boolean; extra?: R
 const groupId = (g: ToolbarGroup): ToolbarGroupId => g[0]?.group ?? "file";
 
 /**
- * Grouped toolbar. Controls are 28 px high with captions per group; on a narrow window the groups
+ * Grouped toolbar. Controls are 28 px high; on a narrow window the groups
  * with the highest minWidth fold into a "More" menu (same buttons, same reasons for disabled ones).
  * The width is unknown until measured, in which case everything is shown inline. `extras` adds
  * non-action controls to a group (the active editor's grid combos in View).
  */
-export function Toolbar({ groups, left, labels = false, extras = {} }: { groups: ToolbarGroup[]; left?: ReactNode; labels?: boolean; extras?: Partial<Record<ToolbarGroupId, ReactNode>> }) {
+export function Toolbar({ groups, labels = false, extras = {} }: { groups: ToolbarGroup[]; labels?: boolean; extras?: Partial<Record<ToolbarGroupId, ReactNode>> }) {
   const ref = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
   const [more, setMore] = useState(false);
@@ -180,7 +177,6 @@ export function Toolbar({ groups, left, labels = false, extras = {} }: { groups:
   const hidden = groups.filter(folded);
   const group = (g: ToolbarGroup) => (
     <div key={groupId(g)} className="tb-group" role="group" aria-label={GROUPS[groupId(g)].label}>
-      <span className="tb-cap">{GROUPS[groupId(g)].label}</span>
       <Row g={g} labels={labels} extra={extras[groupId(g)]} />
     </div>
   );
@@ -194,7 +190,6 @@ export function Toolbar({ groups, left, labels = false, extras = {} }: { groups:
         if (e.key === "Escape") setMore(false);
       }}
     >
-      {left}
       {inline.map(group)}
       {hidden.length > 0 && (
         <div className="tb-more">

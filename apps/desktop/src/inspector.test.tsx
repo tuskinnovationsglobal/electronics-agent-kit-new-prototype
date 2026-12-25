@@ -8,8 +8,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "./EditContext";
 import { fixture } from "./fixture.test-data";
-import { PcbView } from "./PcbView";
-import { SchematicView } from "./SchematicView";
+import { PcbView, TOOLS as PCB_TOOLS } from "./PcbView";
+import { SchematicView, TOOLS as SCH_TOOLS } from "./SchematicView";
+import { pressTool } from "./shell.test-data";
 import { Inspector } from "./shell/Inspector";
 import { NO_SELECTION, documentModel, resetInspectorStore, selectionModel, type PropField } from "./shell/inspectorModel";
 import { STANDARD_FORMAT } from "./shell/sheetProperties";
@@ -60,7 +61,7 @@ function Both({ pcb = false, selected = null, snap = fixture() }: { pcb?: boolea
 }
 const inspector = () => screen.getByRole("region", { name: "Properties" });
 const mode = () => inspector().getAttribute("data-mode");
-const tool = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const tool = (name: string) => pressTool(screen.queryByRole("region", { name: "PCB view" }) ? PCB_TOOLS : SCH_TOOLS, name);
 
 describe("document mode", () => {
   it("schematic: sheet size and the title block's fields, edited in Sheet properties", () => {
@@ -199,7 +200,7 @@ describe("selection mode", () => {
     expect(commit(field(t.fields, "width"), "0.4")).toEqual({ type: "EditTrack", track_id: "trk_1", width: 400_000 });
     expect(commit(field(t.fields, "width"), "-1")).toMatch(/not a positive width/);
     const w = selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"] })!;
-    expect(field(w.fields, "style").unavailable).toMatch(/^Unavailable/);
+    expect(field(w.fields, "style").unavailable).toMatch(/^Not available yet/);
     expect(selectionModel(s, { ...NO_SELECTION, wires: ["wir_1"], labels: ["lab_1"] })!.title).toBe("2 objects");
     expect(selectionModel(s, NO_SELECTION)).toBeNull();
   });

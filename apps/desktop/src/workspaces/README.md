@@ -5,12 +5,11 @@ registers a workspace through `../shell/registry.ts`; nobody edits the shell.
 
 Two placements:
 
-* **`placement: "app"` (default)** — a top-level area of the navigation rail, after the EDA
-  areas (the Terminal Workspace; `navLabel` gives the rail a shorter name and `icon` its button).
-  It fills the main area beside the rail. Give it `onNew` and the top bar shows the `+` button (and
-  `Ctrl/Cmd+Shift+T`) that creates a new space in it.
+* **`placement: "app"` (default)** — a top-level entry of the navigation rail, after Library (the
+  Terminal Workspace; `navLabel` gives the rail a shorter name and `icon` its button). It fills the
+  main area beside the rail. Give it `onNew` and `Ctrl/Cmd+Shift+T` creates a new space in it.
 * **`placement: "eda"`** — an independent view inside the EDA workspace next to Schematic and PCB
-  (the 3D board viewer). It gets a navigation-rail button (`icon`) and fills the editor area.
+  (the 3D board viewer). It gets a "Go to" entry in the View menu and opens as a document tab.
 
 ```tsx
 import { registerWorkspace } from "../shell/registry";
@@ -19,7 +18,6 @@ import { FileExplorer } from "../shell/FileExplorer";
 registerWorkspace({
   id: "terminal", // unique; "editor", "schematic", "pcb", "explorer" are reserved
   label: "Terminal Workspace",
-  newLabel: "New terminal space",
   onNew: () => createSpace(),
   render: (ctx) => <TerminalWorkspace active={ctx.active} projects={ctx.openProjects} />,
 });

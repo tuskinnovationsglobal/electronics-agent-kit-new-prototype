@@ -4,8 +4,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "./EditContext";
 import { fixture } from "./fixture.test-data";
-import { PcbView, pcbBounds } from "./PcbView";
-import { SchematicView } from "./SchematicView";
+import { PcbView, pcbBounds, TOOLS as PCB_TOOLS } from "./PcbView";
+import { SchematicView, TOOLS as SCH_TOOLS } from "./SchematicView";
+import { pressTool } from "./shell.test-data";
 import type { Command, LibraryEntry } from "./types";
 import { boundsOf, fit, mm, type ViewBox } from "./viewport";
 
@@ -64,7 +65,7 @@ const sheetVb = () =>
     ])!,
   );
 const pcbVb = () => fit(pcbBounds(fixture()));
-const tool = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const tool = (name: string) => pressTool(screen.queryByRole("region", { name: "PCB view" }) ? PCB_TOOLS : SCH_TOOLS, name);
 
 describe("schematic editor", () => {
   it("places the chosen library part on the snapped grid", () => {
@@ -195,7 +196,7 @@ describe("PCB editor", () => {
     expect(screen.getByRole("note", { name: "No board outline" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Draw board outline" }));
     expect(screen.queryByRole("note", { name: "No board outline" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Board outline" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("region", { name: "PCB view" }).getAttribute("data-tool")).toBe("outline");
   });
 
   it("draws a rectangular board outline from two corners", () => {

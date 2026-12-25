@@ -2,7 +2,7 @@
 // Monitor, activity log, status bar and command palette. State shown here is always the
 // latest engine snapshot; edits are engine calls carrying the rendered revision.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, describeError } from "./api";
+import { api, commandLabel, describeError } from "./api";
 import { useRealtimeDrc } from "./realtimeDrc";
 import { DomainPanel } from "./DomainPanel";
 import { RequirementsPanel } from "./RequirementsPanel";
@@ -21,7 +21,7 @@ import { APP_VERSION } from "./version";
 import { useEscape } from "./shell/useEscape";
 import { docContext, type Action, type DocContext } from "./actions/types";
 import type { Theme } from "./design/theme";
-import { ActivityBar, SIDE_VIEWS, type RailDockTab, type ShellArea, type SideView } from "./shell/ActivityBar";
+import { ActivityBar, SIDE_VIEWS, type ShellArea, type SideView } from "./shell/ActivityBar";
 import { BottomPanel, type BottomTab } from "./shell/BottomPanel";
 import { ManufacturingPanel } from "./shell/panels";
 import { ProjectOverview } from "./shell/ProjectOverview";
@@ -32,9 +32,9 @@ import { BomExportDialog, DocumentExportDialog } from "./shell/OutputDialogs";
 import { ReleaseCheckDialog } from "./shell/ReleaseCheckDialog";
 import { ProposalReviewDialog } from "./shell/ProposalReviewDialog";
 import { ActivityDialog } from "./shell/ActivityDialog";
-import { JourneyBar } from "./shell/JourneyBar";
+import { ProjectStatusDialog } from "./shell/ProjectStatusDialog";
 import { journeyStages, type StageId } from "./shell/journey";
-import { ProblemsPanel } from "./shell/ProblemsPanel";
+import { MessagesPanel } from "./shell/MessagesPanel";
 import { collectProblems, uncheckedChecks, type Problem } from "./shell/problems";
 import { outputRevisions } from "./shell/assetsModel";
 import { RulesDialog } from "./shell/RulesDialog";
@@ -70,7 +70,7 @@ import { CanvasStrip } from "./shell/CanvasStrip";
 import { DesignManager } from "./shell/DesignManager";
 import { AssetsPanel } from "./shell/AssetsPanel";
 import { editorFor, pcbObjects, schematicPick, schematicPlace, schematicTarget, type ManagerTab, type NetRow, type Target } from "./shell/designManagerData";
-import { RightDock, shownRightTab, type RightTab } from "./shell/RightDock";
+import { RightDock, rightTabs, shownRightTab, type RightTab } from "./shell/RightDock";
 import { Inspector } from "./shell/Inspector";
 import { editorContext, useEditorContext } from "./shell/inspectorModel";
 import { SelectionFilter } from "./shell/SelectionFilter";
@@ -82,7 +82,7 @@ import { formatLength, GridControls, useGridConfig } from "./grid";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { effectiveKeys, useKeymap } from "./settings/keymap";
 import { acceptsSnapshot, exactChange, isStale, needsRefetch, onRevisionChange, reconcileSelection, withSavedChecks, type RevisionChange, type Shown } from "./revisionSync";
-import { currentTask, taskSummary, taskTitle, useAgentTasks } from "./agentTasks";
+import { currentTask, taskPhase, taskTitle, useAgentTasks } from "./agentTasks";
 import { requestFindPick, useFindReveal } from "./shell/findResults";
 import type { FindHit } from "./tools/schematic/find";
 import { whenConfirmed } from "./confirm";
@@ -101,15 +101,15 @@ interface Props {
   /** Every project open in the window (the engine keeps them all; one is active). */
   projects: OpenProject[];
   onProjectsChanged: () => void;
-  /** Home in the navigation rail, given by the app shell (absent when shown on its own). */
-  home?: ShellArea;
-  /** The app shell's other top-level workspaces (the Terminal) for the navigation rail. */
+  /** File › Project Home. */
+  onHome: () => void;
+  /** The app shell's top-level workspaces (Agents, Terminal) for the navigation rail. */
   apps?: ShellArea[];
-  /** An area chosen in the app shell's rail while another workspace was shown; a new seq applies it. */
-  navRequest?: { area: string; seq: number } | null;
+  /** Library clicks in the app shell's rail; each new one shows the library here. */
+  libraryRequest?: number;
   /** Where to land on opening, when Project Home asked for a place (Continue, Needs attention). Applied once. */
   landing?: HomeTarget | null;
-  /** Help › Replay first-run tour. */
+  /** Help › Take the tour. */
   onTour?: () => void;
 }
 
@@ -135,8 +135,8 @@ const writeFlag = (key: string, on: boolean) => {
   }
 };
 
-export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, home, apps, navRequest }: Props) {
-  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity">(null);
+export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, onHome, apps, libraryRequest = 0 }: Props) {
+  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity" | "status">(null);
   /** The sheet the Sheet properties dialog shows; null = the one in the active document. */
   const [propsSheet, setPropsSheet] = useState<string | null>(null);
   // Proposal the activity view asked the review dialog to show first.
@@ -200,7 +200,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     setRealtimeDrcState(on);
   };
   const agentTasks = useAgentTasks(snapshot.project.id, revision);
-  // Facts the journey bar and the Problems tab read (S2, S3): the read-only release check of this
+  // Facts the Project status dialog and the Messages tab read (S2, S3): the read-only release check of this
   // revision (re-read when a check result arrives, since checks save their evidence) and whether
   // an output folder exists for this revision (re-read after each export).
   const [release, setRelease] = useState<{ check: ReleaseCheck | null; error: string | null }>({ check: null, error: null });
@@ -270,6 +270,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const rightOpen = layout.right.open;
   const sideView: SideView = SIDE_VIEWS.some((v) => v.id === layout.left.tab) ? (layout.left.tab as SideView) : "project";
   const bottomTab: BottomTab = layout.bottom.tab;
+  // Where a finished check shows: Messages, unless the user is reading Check reports.
+  const reportTab: BottomTab = bottomOpen && bottomTab === "findings" ? "findings" : "messages";
   const rightTab = shownRightTab(layout.right.tab, ctx === "pcb");
   const toggler = (dock: DockId) => (f: boolean | ((o: boolean) => boolean)) => docks.patch(ctx, dock, (d) => ({ open: typeof f === "function" ? f(d.open) : f }));
   const setSideOpen = toggler("left");
@@ -290,11 +292,11 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     !d || d.kind === "file" || d.kind === "view"
       ? null
       : dirtyParts.has(d.id)
-        ? "Unsaved changes in this editor; Save sends them to the engine"
+        ? "Unsaved changes in this editor; Save writes them to the project"
         : snapshot.blocked
           ? `Writes are blocked: ${snapshot.blocked}`
           : busy && d.id === activeId
-            ? "A command is in flight; the engine has not confirmed it yet"
+            ? "A command is running; it is not written yet"
             : null;
   const [domain, setDomain] = useState<DomainReport | null>(null);
   const [domainError, setDomainError] = useState<string | null>(null);
@@ -459,8 +461,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       const r = await f();
       setMessage(
         r.accepted
-          ? `${r.command} → revision ${r.revision_after}${r.warnings.length ? ` (${r.warnings.length} warning(s))` : ""}. ${r.validation_note}`
-          : `${r.command} rejected: ${r.error ? describeError(r.error) : "unknown error"}`,
+          ? `${commandLabel(r.command)} → revision ${r.revision_after}${r.warnings.length ? ` (${r.warnings.length} warning(s))` : ""}. ${r.validation_note}`
+          : `${commandLabel(r.command)} rejected: ${r.error ? describeError(r.error) : "unknown error"}`,
       );
       await refresh();
     });
@@ -501,8 +503,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       if (last)
         setMessage(
           last.accepted
-            ? `${last.command} → revision ${last.revision_after}, saved${last.warnings.length ? ` (${last.warnings.join("; ")})` : ""}`
-            : `${last.command} rejected: ${last.error ? describeError(last.error) : "unknown error"}`,
+            ? `${commandLabel(last.command)} → revision ${last.revision_after}, saved${last.warnings.length ? ` (${last.warnings.join("; ")})` : ""}`
+            : `${commandLabel(last.command)} rejected: ${last.error ? describeError(last.error) : "unknown error"}`,
         );
       await refresh();
     });
@@ -619,7 +621,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const redo = () => submit(() => api.redo(revision));
   // Zone fill is derived from the board at analysis time (the IR stores only the outline), so
   // "refill" recomputes the engine's connectivity (islands, airwires) and re-runs DRC for this
-  // revision, and shows the results in Findings. It changes no design data.
+  // revision, and lists the results. It changes no design data.
   const refillZones = () =>
     guarded(async () => {
       const out = await track(
@@ -629,14 +631,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       );
       setConn(out.conn);
       setResults((old) => ({ ...old, drc: out.drc }));
-      setBottomTab("findings");
+      setBottomTab(reportTab);
       setMessage(`Zones refilled: connectivity and DRC recomputed for revision ${out.drc.report.revision}`);
     });
-  const check = (c: Check, tab: BottomTab = "findings") =>
+  const check = (c: Check) =>
     guarded(async () => {
       const result = await track(`Run ${c.toUpperCase()}`, () => api.runCheck(c), (r) => `${r.report.findings.length} finding(s) at revision ${r.report.revision}`);
       setResults((old) => ({ ...old, [c]: result }));
-      setBottomTab(tab);
+      setBottomTab(reportTab);
       setMessage(`${result.report.check} ran on revision ${result.report.revision}`);
       await syncTo(result.report.revision);
     });
@@ -673,10 +675,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const selectedSymbol = selected ? snapshot.project.schematic.symbols[selected] : undefined;
   const selLabel = selectedSymbol ? `${selectedSymbol.refdes} (${selectedSymbol.value})` : null;
 
-  // "Show <view>" (menus, overview links) always shows; the activity bar button toggles, so
-  // pressing the open view again collapses the panel (E1). Both act on this workspace's left dock.
+  // "Show <view>" (menus, overview links, the panel's own picker) always shows (E1).
   const showSide = (v: SideView) => docks.patch(ctx, "left", { open: true, tab: v });
-  const toggleSideView = (v: SideView) => docks.patch(ctx, "left", (d) => (d.open && d.tab === v ? { open: false } : { open: true, tab: v }));
 
   // Net summary from the geometry the engine derived (no model involved).
   const showNet = (name: string) => {
@@ -693,7 +693,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     const d = docs.find((x) => x.kind === kind);
     if (d) open(d.id);
   };
-  // Activity-bar / shortcut navigation: "schematic" and "pcb" open that editor on its own;
+  // Menu and shortcut navigation: "schematic" and "pcb" open that editor on its own;
   // anything else is a registered EDA view (e.g. 3D) that opens as its own document tab (C6).
   const showWorkspace = (id: string) => {
     if (id === "schematic" || id === "pcb") {
@@ -703,21 +703,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       if (same) open(same.id);
     } else if (edaViews.some((w) => w.id === id)) open(viewDocId(id));
   };
-  // Navigation rail: Library and Checks are the bottom dock's Library and Findings tabs; pressing
-  // the shown one collapses the dock, like the side views.
-  const toggleBottomTab = (tab: RailDockTab) => (bottomOpen && bottomTab === tab ? setBottomOpen(false) : setBottomTab(tab));
-  // An area picked in the app shell's rail while this workspace was hidden: always shows it.
-  const goArea = (area: string) => {
-    if (area === "library" || area === "checks") setBottomTab(area === "checks" ? "findings" : "library");
-    else if (area === "manufacturing") showSide("manufacturing");
-    else showWorkspace(area);
-  };
-  const navSeq = useRef(navRequest?.seq ?? 0);
+  // Library in the rail: here it toggles the bottom dock's Library tab; from another workspace it shows it.
+  const libraryShown = bottomOpen && bottomTab === "library";
+  const seenLibraryRequest = useRef(libraryRequest);
   useEffect(() => {
-    if (!navRequest || navRequest.seq === navSeq.current) return;
-    navSeq.current = navRequest.seq;
-    goArea(navRequest.area);
-  });
+    if (libraryRequest === seenLibraryRequest.current) return;
+    seenLibraryRequest.current = libraryRequest;
+    setBottomTab("library");
+  }, [libraryRequest]);
   // Project Home (S1) opened the project for one item: show the place that acts on it, once.
   // A check target re-runs that read-only check so its findings are listed for this revision.
   const landed = useRef(false);
@@ -774,7 +767,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   };
   const closeAll = () => {
     const close = () => setDocState({ open: [], active: null });
-    if (openDocs.some((d) => docMarker(d))) void whenConfirmed("The engine has not confirmed the latest change. Close all documents anyway?", close);
+    if (openDocs.some((d) => docMarker(d))) void whenConfirmed("The latest change is not written yet. Close all documents anyway?", close);
     else close();
   };
   const resetLayout = () => docks.reset(ctx);
@@ -797,7 +790,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const navigateFinding = (f: Finding, checkName: Check, tab: BottomTab = "findings") => {
     const kind = checkName === "erc" ? "schematic" : "pcb";
     setActiveFinding(findingKey(f));
-    // The findings (or the Problems list it came from) stay in view in the workspace the finding opened.
+    // The findings (or the Messages list it came from) stay in view in the workspace the finding opened.
     setBottomTab(tab, kind);
     if (kind === "schematic") {
       setFocus(null);
@@ -831,7 +824,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     }
     setBottomTab("findings", "schematic");
   };
-  // Journey bar (S2): a stage opens the view that acts on it.
+  // Project status dialog (S2): a stage opens the view that acts on it.
   const has3d = edaViews.some((w) => w.id === "viewer3d");
   const goStage = (id: StageId) => {
     switch (id) {
@@ -842,13 +835,13 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       case "schematic":
       case "erc":
         showWorkspace("schematic");
-        if (id === "erc") setBottomTab("problems", "schematic");
+        if (id === "erc") setBottomTab("messages", "schematic");
         return;
       case "layout":
       case "routing":
       case "drc":
         showWorkspace("pcb");
-        if (id === "drc") setBottomTab("problems", "pcb");
+        if (id === "drc") setBottomTab("messages", "pcb");
         return;
       case "3d":
         return showWorkspace("viewer3d");
@@ -858,14 +851,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         return setDialog("release");
     }
   };
-  // Problems tab (S3): findings go through the F7 navigation (the Problems tab stays in view);
+  // Messages tab (S3): findings go through the F7 navigation (the Messages tab stays in view);
   // the other rows open the view that holds what is missing.
   const goProblem = (p: Problem) => {
     if (!p.go) return;
     setActiveProblem(p.key);
     switch (p.go.kind) {
       case "finding":
-        return navigateFinding(p.go.finding, p.go.check, "problems");
+        return navigateFinding(p.go.finding, p.go.check, "messages");
       case "rules":
         return setDialog("rules");
       case "assets":
@@ -908,7 +901,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       return;
     }
     const pins = t.kind === "net" ? netlist?.find((n) => n.name === t.name)?.pins.length : undefined;
-    setMessage(t.kind === "net" ? `${name}: ${pins ?? 0} pin(s) in the engine netlist; zoomed in the schematic` : `${name}: selected and zoomed in the schematic`);
+    setMessage(t.kind === "net" ? `${name}: ${pins ?? 0} pin(s) in the netlist; zoomed in the schematic` : `${name}: selected and zoomed in the schematic`);
   };
   // Find Results (slice E4): a click on a hit opens its sheet, selects the object there (the
   // schematic editor of that sheet takes the pick) and zooms to it.
@@ -1003,7 +996,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       setMessage(
         s2.blocked
           ? `Writes are blocked: ${s2.blocked}`
-          : `Revision ${s2.project.revision}: every accepted command is already written (engine reports no blocked writes).`,
+          : `Revision ${s2.project.revision}: every change is already written to disk.`,
       );
     });
   const toolTo = (tool: string) => {
@@ -1017,7 +1010,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // B3: the active editor's own editing operations (clipboard, arrange, find, net highlight), read
   // from the context it publishes; subscribing re-renders the menus when their state changes.
   const editorDoc = visible && activeKind !== "view" ? activeId : null;
-  useEditorContext(editorDoc);
+  const activeTool = useEditorContext(editorDoc)?.tool ?? null;
   const editorOp = (op: string) => {
     const o = editorContext(editorDoc)?.ops?.[op];
     return o ? { enabled: () => editorContext(editorDoc)?.ops?.[op]?.state ?? o.state, run: () => (editorContext(editorDoc)?.ops?.[op] ?? o).run() } : null;
@@ -1030,8 +1023,10 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     sideViews: SIDE_VIEWS,
     edaViews,
     dialog: setDialog,
+    home: onHome,
     save, undo, redo, close, openRecent, execute, check, syncPcb, refillZones, rotateSel, deleteSel,
     tool: toolTo,
+    activeTool,
     // G2: say so instead of silently doing nothing when the document has no canvas registered yet.
     zoomBy: (f) => {
       const c = canvasControls(activeId);
@@ -1074,51 +1069,40 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const menus = menusFor(allActions, ctx);
   const shownToolbar = toolbarFor(allActions, ctx);
   const noParts = Object.keys(snapshot.project.schematic.symbols).length === 0;
+  const shownTask = currentTask(agentTasks);
 
   return (
     <div className="workspace">
       <ActivityBar
-        sideView={sideView}
-        sideOpen={sideOpen}
-        onSide={toggleSideView}
-        workspace={activeKind === "view" ? (docs.find((d) => d.id === activeId)?.ref ?? "") : activeKind === "schematic" || activeKind === "pcb" ? activeKind : ""}
-        onWorkspace={showWorkspace}
-        registered={edaViews}
-        bottomTab={bottomOpen ? bottomTab : null}
-        onBottom={toggleBottomTab}
-        onSettings={onSettings}
-        onPreferences={() => setPrefs(true)}
-        home={home}
+        project={{ title: sideOpen ? "Project: hide the side panel" : "Project: show the side panel", current: sideOpen, run: () => setSideOpen((o) => !o) }}
+        library={{ current: libraryShown, run: () => (libraryShown ? setBottomOpen(false) : setBottomTab("library")) }}
         apps={apps}
-        theme={theme}
-        onTheme={onTheme}
+        settings={{ current: prefs, run: () => setPrefs(true) }}
       />
       <div className="workspace-body">
-      <MenuBar menus={menus} aside={<JourneyBar stages={stages} onStage={goStage} blocked={(id) => (id === "3d" && !has3d ? "Unavailable: no 3D view is registered in this window" : null)} />} />
-      <Toolbar
-        groups={shownToolbar}
-        labels={tbLabels}
-        extras={gridKind ? { view: <GridControls kind={gridKind} /> } : {}}
-        left={
-          <div className="tb-title">
+      <MenuBar
+        menus={menus}
+        aside={
+          <div className="tb-title" title={snapshot.dir || undefined}>
             <strong>{snapshot.project.name}</strong>
             <span className="muted">revision {revision}</span>
             {snapshot.blocked ? (
               <span className="saved bad" data-state="blocked" title={`Writes are blocked: ${snapshot.blocked}`}>
-                Writes blocked · r{revision}
+                Writes blocked
               </span>
             ) : busy ? (
-              <span className="saved busy" data-state="busy" title="A command is in flight; the engine has not confirmed it yet">
-                Writing… · r{revision}
+              <span className="saved busy" data-state="busy" title="A command is running; it is not written yet">
+                Writing…
               </span>
             ) : (
-              <span className="saved" data-state="saved" title="Every accepted command is written to disk atomically before it returns">
-                Saved · r{revision}
+              <span className="saved" data-state="saved" title="Every accepted change is written to disk at once">
+                Saved
               </span>
             )}
           </div>
         }
       />
+      <Toolbar groups={shownToolbar} labels={tbLabels} extras={gridKind ? { view: <GridControls kind={gridKind} /> } : {}} />
       {snapshot.blocked && (
         <div role="alert" className="banner">
           Writes are blocked: {snapshot.blocked}
@@ -1131,9 +1115,15 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         className="main"
         style={{ gridTemplateColumns: `${sideOpen ? layout.left.size : 0}px ${sideOpen ? 4 : 0}px minmax(0, 1fr) ${rightOpen ? 4 : 0}px ${rightOpen ? layout.right.size : 0}px` }}
       >
-        <aside className={sideOpen ? "side open" : "side"} aria-label="Side panel" aria-hidden={!sideOpen}>
+        <aside className={sideOpen ? "side open" : "side"} data-view={sideView} aria-label="Side panel" aria-hidden={!sideOpen}>
           <header className="panel-head">
-            <span className="title">{SIDE_VIEWS.find((v) => v.id === sideView)?.label}</span>
+            <select className="title" aria-label="Side panel view" value={sideView} onChange={(e) => showSide(e.target.value as SideView)}>
+              {SIDE_VIEWS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
           </header>
           {sideView === "overview" && (
             <div className="side-scroll">
@@ -1149,7 +1139,6 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                 onCheck={check}
                 onFindings={() => {
                   setBottomTab("findings");
-                  setBottomOpen(true);
                 }}
                 onLayers={() => {
                   showWorkspace("pcb");
@@ -1197,7 +1186,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         )}
         <div className="center">
           {projects.length > 1 && (
-            <ProjectTabs projects={projects} onSwitch={switchTo} onClose={closeProjectTab} onOpen={() => setDialog("open")} disabled={busy ? "An engine command is running" : undefined} />
+            <ProjectTabs projects={projects} onSwitch={switchTo} onClose={closeProjectTab} onOpen={() => setDialog("open")} disabled={busy ? "Wait for the running command to finish" : undefined} />
           )}
           <div className="editor-area">
             <DocTabs docs={openDocs} active={activeId} marker={docMarker} onSelect={open} onClose={closeOne} onCloseAll={closeAll} split={split} onSplit={() => setSplit((v) => !v)} onSheetProperties={(id) => (setPropsSheet(id), setDialog("sheet"))} />
@@ -1205,7 +1194,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               {openDocs.length === 0 && (
                 <div className="canvas-empty static" aria-label="No documents open">
                   <strong>No documents open</strong>
-                  <span>Open the schematic or the PCB from the activity bar, the Explorer or the Project menu.</span>
+                  <span>Open the schematic or the PCB from the Project menu.</span>
                 </div>
               )}
               {[...openDocs].sort((a, b) => rank(a.kind) - rank(b.kind)).map((d) => {
@@ -1217,7 +1206,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                   <DocIdContext.Provider key={d.id} value={d.id}>
                     <div className={visible ? "view-slot" : "view-slot off"} onPointerDownCapture={() => d.id !== activeId && open(d.id)}>
                       {d.kind === "schematic" ? (
-                        <SchematicView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} armPart={armPart} sheetId={d.ref} onOpenSheet={(id) => open(`sch:${id}`)} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
+                        <SchematicView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} armPart={armPart} sheetId={d.ref} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
                       ) : d.kind === "pcb" ? (
                         <PcbView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} onStatus={setStatus} layerView={layerView} focus={focus} airwires={conn && conn.revision === revision ? conn.ratsnest : null} zoneFills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
                       ) : d.kind === "view" ? (
@@ -1227,7 +1216,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                         <PartEditor
                           kind={d.kind}
                           def={snapshot.project.library![d.ref] as unknown as ComponentDef}
-                          disabled={snapshot.blocked ? `Writes are blocked: ${snapshot.blocked}` : busy ? "An engine command is running" : null}
+                          disabled={snapshot.blocked ? `Writes are blocked: ${snapshot.blocked}` : busy ? "Wait for the running command to finish" : null}
                           placedOnPcb={Object.values(snapshot.project.pcb.footprints).filter((f) => f.component_id === d.ref).length}
                           execute={edit.execute}
                           onDirty={(dirty) => markPartDirty(d.id, dirty)}
@@ -1242,11 +1231,10 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               {noParts && (activeKind === "schematic" || activeKind === "pcb") && (
                 <div className="canvas-empty" aria-label="Empty design">
                   <strong>An empty design</strong>
-                  <span>Open the Library tab of the bottom panel to place a part, or use Quick open{quickKey ? ` (${formatShortcut(quickKey)})` : ""} to go anywhere.</span>
+                  <span>Open the Library from the left rail to place a part, or use Quick open{quickKey ? ` (${formatShortcut(quickKey)})` : ""} to go anywhere.</span>
                 </div>
               )}
             </div>
-            {activeGrid && <CanvasStrip docId={activeId} cfg={activeGrid.cfg} />}
           </div>
           {bottomOpen && (
             <Splitter orientation="horizontal" label="Resize bottom panel" value={layout.bottom.size} min={LIMITS.bottom[0]} max={LIMITS.bottom[1]} onResize={(d) => resize("bottom", -d)} onReset={() => resetSize("bottom")} />
@@ -1258,7 +1246,6 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onTab={(t) => setBottomTab(t)}
               snapshot={snapshot}
               results={results}
-              events={events}
               onProbe={setSelected}
               tasks={tasks}
               onClearTasks={clearFinished}
@@ -1274,13 +1261,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onFindPick={navigateFind}
               onClose={() => setBottomOpen(false)}
               problemCount={problems.length}
-              problems={
-                <ProblemsPanel
+              messages={
+                <MessagesPanel
                   problems={problems}
+                  events={events}
                   revision={revision}
                   unchecked={uncheckedChecks(results, revision)}
                   onGo={goProblem}
-                  onCheck={(c) => void check(c, "problems")}
+                  onCheck={(c) => void check(c)}
                   onRelease={() => setDialog("release")}
                   busy={busy}
                   activeKey={activeProblem}
@@ -1322,15 +1310,21 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         )}
       </div>
       <StatusBar
-        project={snapshot.project.name}
+        strip={activeGrid ? <CanvasStrip docId={activeId} cfg={activeGrid.cfg} /> : null}
         revision={revision}
         layer={ctx === "pcb" ? statusLayerName(status.layer) : null}
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
         drc={results.drc}
         selection={selLabel ? `Selected ${selLabel}` : null}
-        task={{ text: taskSummary(currentTask(agentTasks), revision), title: taskTitle(currentTask(agentTasks)) }}
+        task={shownTask ? { text: taskPhase(shownTask, revision), title: taskTitle(shownTask) } : undefined}
         busy={busy}
         message={message}
+        problems={problems.length}
+        messagesOpen={bottomOpen}
+        onMessages={() => (bottomOpen ? setBottomOpen(false) : setBottomTab("messages"))}
+        rightOpen={rightOpen}
+        rightLabel={rightTabs(ctx === "pcb").find((t) => t.id === rightTab)?.label ?? "Properties"}
+        onRight={() => setRightOpen((o) => !o)}
       />
       </div>
       {dialog === "new" && <NewProjectDialog onOpened={onOpened} onLost={onClosed} onClose={() => setDialog(null)} />}
@@ -1354,6 +1348,15 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       {dialog === "bom" && <BomExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}
       {dialog === "outputs" && <DocumentExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}
       {dialog === "release" && <ReleaseCheckDialog revision={revision} busy={busy} onCheck={(c) => setRelease({ check: c, error: null })} onClose={() => setDialog(null)} />}
+      {dialog === "status" && (
+        <ProjectStatusDialog
+          revision={revision}
+          stages={stages}
+          onStage={goStage}
+          blocked={(id) => (id === "3d" && !has3d ? "Unavailable: no 3D view is registered in this window" : null)}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === "activity" && (
         <ActivityDialog
           revision={revision}

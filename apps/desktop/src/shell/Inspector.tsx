@@ -19,7 +19,7 @@ import {
   type PropField,
 } from "./inspectorModel";
 
-const IN_FLIGHT = "A command is in flight; the engine has not confirmed it yet";
+const IN_FLIGHT = "A command is running; it is not written yet";
 
 /**
  * A tool's options. In the inspector (`docId` given) a change is routed to the editor's latest

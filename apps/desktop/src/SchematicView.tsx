@@ -19,7 +19,7 @@ import { Canvas, type DragHandler, type DropHandler } from "./Canvas";
 import { getDraggedComponent, setDraggedComponent, EAK_COMPONENT_MIME } from "./dragState";
 import { isTyping, type EditCtx } from "./EditContext";
 import { mmToNm, snapPoint } from "./editing";
-import { Coords, GridLayer, snapStepNm, useGridConfig } from "./grid";
+import { GridLayer, snapStepNm, useGridConfig } from "./grid";
 import type { Command, FlipAxis, Id, LabelOrientation, Point, Rotation, SheetText, Snapshot, SymbolGeom, SymbolInstance } from "./types";
 import { powerPortShape, powerStyleOf, symbolDrawing, type DrawableSymbol } from "./render/symbolDraw";
 import { SymbolSvg } from "./tools/schematic/SymbolSvg";
@@ -63,11 +63,6 @@ interface Props {
   armPart?: { id: string; n: number } | null;
   /** Engine sheet id this document shows (from the document tab). */
   sheetId?: Id;
-  /**
-   * The header sheet picker opens that sheet's document (`sch:<id>`), so the tab, its viewport and
-   * cross-probes follow the sheet shown (F7). Without it the picker switches the view locally.
-   */
-  onOpenSheet?: (sheetId: Id) => void;
   /** Canvas context menu for a right-click target: the action registry's entries for it (slice B3). */
   contextMenu?: (target: CanvasTarget) => ContextItem[];
 }
@@ -88,7 +83,7 @@ type Tool =
   | "netport"
   | "offpage"
   | GraphicTool;
-/** The editor's own tool buttons; digit keys 1-9 select them in this order. */
+/** The tools with a digit key, 1-9 in this order; the toolbar and the Edit and Place menus arm them too. */
 export const TOOLS: [Tool, string][] = [
   ["select", "Select"],
   ["place", "Place"],
@@ -158,13 +153,9 @@ type Drag = { mode: "move" | "marquee" | "field"; from: Point; to: Point; additi
 const single = (s: S.Selection): [S.Kind, Id] | null =>
   S.count(s) !== 1 ? null : s.symbols.length ? ["symbol", s.symbols[0]] : s.wires.length ? ["wire", s.wires[0]] : s.labels.length ? ["label", s.labels[0]] : s.drawn ? ["drawn", s.drawn[0]] : null;
 
-export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = [], armPart, sheetId: docSheet, onOpenSheet, contextMenu }: Props) {
+export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = [], armPart, sheetId: docSheet, contextMenu }: Props) {
   const { schematic } = snapshot.project;
   const sheets = sheetsInOrder(schematic);
-  const [sheetId, setSheetId] = useState<Id | undefined>(docSheet ?? sheets[0]?.id);
-  useEffect(() => {
-    if (docSheet) setSheetId(docSheet);
-  }, [docSheet]);
   const [tool, setTool] = useState<Tool>("select");
   const [partId, setPartId] = useState("");
   const [placeRotation, setPlaceRotation] = useState<Rotation>("R0");
@@ -214,7 +205,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const pressed = useRef<Id | null>(null);
   // The last press began on an object (Place tool: a click there never places).
   const downOnObject = useRef(false);
-  const sheet = sheets.find((s) => s.id === sheetId) ?? sheets[0];
+  const sheet = sheets.find((s) => s.id === docSheet) ?? sheets[0];
   // Find Results (slice E4) and every other cross-probe (F7): an object picked elsewhere on this
   // sheet becomes the selection.
   useEffect(() => {
@@ -367,6 +358,12 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       setArraying(false);
       submit(S.arrayCommands(c, sheet.id, cols, rows, { x: mmToNm(stepXmm), y: mmToNm(stepYmm) }), `Array ${cols}×${rows}: ${cols * rows - 1} copies`);
     },
+    /** The engine places and wires the sheet again from its netlist; connections never change. */
+    arrange: () => {
+      // LayoutSchematic refuses sheets with buses (ADR-0076); those still get the older tidy.
+      const buses = Object.values(schematic.buses ?? {}).some((b) => b.sheet_id === sheet.id);
+      submit([{ type: buses ? "TidySheet" : "LayoutSchematic", sheet_id: sheet.id }], "Auto-arrange sheet");
+    },
     /** Highlights the net of a wire or label: the engine netlist names it, the sheet's drawing shows it. */
     highlight: (id: Id) => {
       const groups = sheetGroups(snapshot, sheet.id);
@@ -386,7 +383,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
 
   // B3: the operations the action registry runs on this editor (menus, palette, canvas context
   // menu). Each state is true or the reason it cannot run; published with the editor context.
-  const idle = (): true | string => (edit?.busy ? "An engine command is running" : true);
+  const idle = (): true | string => (edit?.busy ? "Wait for the running command to finish" : true);
   const needSel = (): true | string => (S.isEmpty(sel) ? "Select something first" : idle());
   const needParts = (n: 1 | 2 | 3): true | string => (sel.symbols.length >= n ? idle() : n === 1 ? "Select a part first" : `Select ${n === 2 ? "two" : "three"} or more parts first`);
   const netSeed = sel.symbols.length === 0 && S.count(sel) === 1 ? (sel.wires[0] ?? sel.labels[0]) : null;
@@ -418,6 +415,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           "distribute-x": { state: needParts(3), run: () => actions.distribute("x") },
           "distribute-y": { state: needParts(3), run: () => actions.distribute("y") },
           array: { state: needSel(), run: () => setArraying(true) },
+          arrange: { state: idle(), run: actions.arrange },
           group: {
             state: typeof groupCmd === "string" ? groupCmd : idle(),
             run: () => {
@@ -542,7 +540,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
                 onChange: (v) => setBendFlip(v === "flip"),
                 title: "Which leg comes first (Space flips it); Shift keeps the point on one axis",
               },
-              ...(tool === "wire" ? [{ kind: "unavailable" as const, name: "Wire style", label: "Width, colour, line style", reason: "Unavailable: the EAK-IR has no wire style fields yet (IR v3, slice B1)" }] : []),
+              ...(tool === "wire" ? [{ kind: "unavailable" as const, name: "Wire style", label: "Width, colour, line style", reason: "Not available yet: wires have one fixed style" }] : []),
             ]
           : tool === "busentry"
             ? [{ kind: "select", name: "Entry direction", label: "Direction", value: String(entryDir), options: ENTRY_DIR_LABELS.map((l, i) => ({ value: String(i), label: l })), onChange: (v) => setEntryDir(Number(v)), title: "Where the member wire leaves the bus (R turns it)" }]
@@ -800,8 +798,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     switch (tool) {
       case "place": {
         // A click on an existing symbol selects it (drag start); it never places on top. Decided
-        // by what the press hit (selecting mounts the selection bar, which shifts the canvas
-        // before the release) and by geometry (the target can be the ghost, not the body).
+        // by what the press hit and by geometry (the target can be the ghost, not the body).
         const pressedObject = downOnObject.current;
         downOnObject.current = false;
         const at = fromView(x, y);
@@ -950,51 +947,12 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const entryPreview = hoverSnap && tool === "busentry" ? { a: hoverSnap, b: busEntryWirePoint(hoverSnap, entryDir), onBus: !!busAt(snapshot, sheet.id, hoverSnap) } : null;
   // Crosshair guides through the snapped pointer while a place tool is armed.
   const guide = edit && tool !== "select" && tool !== "move" ? legTarget : null;
-
+  // The options strip floats over the foot of the canvas while a tool is armed or something is
+  // selected, so neither ever resizes the canvas.
+  const showOptions = !!edit && (tool !== "select" || !S.isEmpty(sel) || !!externalDrag);
 
   return (
     <section className="view" aria-label="Schematic view" data-tool={tool} data-wire-mode={wireMode}>
-      <header className="view-header">
-        <span>Schematic</span>
-        {sheets.length > 1 && (
-          <select aria-label="Sheet" value={sheet.id} onChange={(e) => (onOpenSheet ? onOpenSheet(e.target.value) : setSheetId(e.target.value))}>
-            {sheets.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        )}
-        {edit && (
-          <div className="tools" role="toolbar" aria-label="Schematic tools">
-            {TOOLS.map(([t, label], i) => (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={tool === t}
-                className={tool === t ? "on" : ""}
-                title={`${label} (${i + 1})`}
-                onClick={() => choose(t)}
-              >
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              disabled={edit.busy}
-              title="Place and wire this sheet again from its netlist: parts grouped by function, short wires, labels and power ports on stubs. Connections never change."
-              onClick={() => {
-                // LayoutSchematic refuses sheets with buses (ADR-0076); those still get the older tidy.
-                const buses = Object.values(schematic.buses ?? {}).some((b) => b.sheet_id === sheet.id);
-                submit([{ type: buses ? "TidySheet" : "LayoutSchematic", sheet_id: sheet.id }], "Auto-arrange sheet");
-              }}
-            >
-              Auto-arrange sheet
-            </button>
-          </div>
-        )}
-        <Coords at={hover} unit={grid.unit} />
-      </header>
       {edit && finding && (
         <FindBar
           snapshot={snapshot}
@@ -1011,8 +969,8 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       {edit && arraying && actions && (
         <ArrayPanel stepMm={Math.round(8 * grid.spacingMm * 1000) / 1000} busy={edit.busy} onCreate={actions.array} onClose={() => setArraying(false)} />
       )}
-      {edit && (
-        <div className="tool-options">
+      {edit && showOptions && (
+        <div className="tool-options" role="group" aria-label="Tool options">
           {!inspector && <ToolOptionFields fields={options} layout="strip" />}
           {sym && !inspector && <SymbolFields key={`${sym.id}|${sym.refdes}|${sym.value}`} sym={sym} edit={edit} />}
           {actions && !S.isEmpty(sel) && (
@@ -1035,10 +993,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             </span>
           )}
           <span className="muted hint">
-            {tool === "select" &&
-              (S.isEmpty(sel)
-                ? "Click or drag a box to select (Shift adds, Ctrl toggles) · right-click for actions · W wire · Ctrl+V paste · Ctrl+F find · middle-drag pans"
-                : `${objects(S.count(sel))} selected · drag to move · R rotate · X/Y flip · Del delete · Ctrl+C/X/V/D copy/cut/paste/duplicate · Esc clear`)}
+            {tool === "select" && !S.isEmpty(sel) && `${objects(S.count(sel))} selected · drag to move · R rotate · X/Y flip · Del delete · Esc clear`}
             {tool === "place" && `Click sheet to place · R rotate (${placeRotation}) · Esc cancel`}
             {externalDrag && `Drop component to place · R rotate (${placeRotation})`}
             {tool === "wire" && (start ? "Click to end the wire segment · Esc stops" : "Click a start point (pins snap)")}
@@ -1046,7 +1001,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             {tool === "label" && "Click to drop the label"}
             {tool === "move" && (picked ? "Click the new position" : "Drag a part, or click a symbol then its destination")}
             {tool === "delete" && "Click a symbol, wire or label"}
-            {tool === "noconnect" && "Click a pin to mark it intentionally unconnected (the ERC-001 remedy); click a marked pin to remove its marker"}
+            {tool === "noconnect" && "Click a pin to mark it intentionally unconnected (clears the ERC \"unconnected pin\" error); click a marked pin to remove its marker"}
             {tool === "pinlabel" && "Click a pin to put the net label on it"}
             {LEG_TOOLS.includes(tool) &&
               `${tool === "bus" ? (busPts.length ? "Click the next vertex · click the last one again or Enter finishes" : "Click the bus start") : ""} · / corners (${WIRE_MODES.find((m) => m.id === wireMode)?.label}) · Space flips the bend · Shift locks the axis · Esc stops`}

@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "../../EditContext";
 import { fixture } from "../../fixture.test-data";
-import { SchematicView } from "../../SchematicView";
+import { SchematicView, TOOLS } from "../../SchematicView";
+import { pressTool } from "../../shell.test-data";
 import type { Command, Snapshot } from "../../types";
 import { boundsOf, fit, type ViewBox } from "../../viewport";
 
@@ -129,7 +130,7 @@ describe("schematic select tool", () => {
     clickOn(symbol("sym_d1"), [80, 50], true);
     expect(screen.getByText(/2 objects selected/)).toBeTruthy();
     clickOn(svg, [150, 150]);
-    expect(screen.getByText(/Click or drag a box to select/)).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Tool options" })).toBeNull();
     fireEvent.keyDown(window, { key: "Delete" });
     expect(sent).toEqual([]);
   });
@@ -169,12 +170,13 @@ describe("schematic select tool", () => {
 
   it("W arms the wire tool; Esc returns to select and clears", () => {
     const { symbol } = setup();
+    const armed = () => screen.getByRole("region", { name: "Schematic view" }).getAttribute("data-tool");
     clickOn(symbol("sym_r1"), [50, 50]);
     fireEvent.keyDown(window, { key: "w" });
-    expect(screen.getByRole("button", { name: "Wire" }).getAttribute("aria-pressed")).toBe("true");
+    expect(armed()).toBe("wire");
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/Click or drag a box to select/)).toBeTruthy();
+    expect(armed()).toBe("select");
+    expect(screen.queryByRole("group", { name: "Tool options" })).toBeNull();
   });
 
   it("Ctrl+A selects everything on the sheet", () => {
@@ -197,7 +199,7 @@ describe("schematic select tool", () => {
 describe("pin tools (evaluator C3: ERC-001 remedy)", () => {
   it("No connect marks the clicked pin with SetNoConnect", () => {
     const { svg } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "No connect" }));
+    pressTool(TOOLS, "No connect");
     clickOn(svg, [46.3, 50.2]); // captures R1 pin 1 at (46, 50)
     expect(sent).toEqual([{ type: "SetNoConnect", symbol_id: "sym_r1", pin: "1" }]);
     clickOn(svg, [150, 150]); // no pin: nothing sent, user told why
@@ -207,7 +209,7 @@ describe("pin tools (evaluator C3: ERC-001 remedy)", () => {
 
   it("Pin label puts the typed net name on the clicked pin with LabelPin", () => {
     const { svg } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Pin label" }));
+    pressTool(TOOLS, "Pin label");
     fireEvent.change(screen.getByLabelText("Net name"), { target: { value: "VCC" } });
     fireEvent.change(screen.getByLabelText("Label kind"), { target: { value: "power" } });
     clickOn(svg, [76.2, 49.8]); // D1 pin 2 at (76, 50)

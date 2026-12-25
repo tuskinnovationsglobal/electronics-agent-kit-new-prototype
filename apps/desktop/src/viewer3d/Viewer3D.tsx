@@ -275,7 +275,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   const [projection, setProjectionState] = useState<Projection>("perspective");
   const [measuring, setMeasuring] = useState(false);
   const [points, setPoints] = useState<V3[]>([]);
-  const [labelsOn, setLabelsOn] = useState(true);
+  // Off: one notice counts the parts without a model; the labels name each on the board on request.
+  const [labelsOn, setLabelsOn] = useState(false);
   /** Stack-up explode, 0 (real stack-up) to 1 (layers pulled apart); view only. */
   const [explode, setExplode] = useState(0);
   const hiddenRef = useRef(hidden);
@@ -587,7 +588,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, ready, modelled, look]);
 
-  // Placeholder labels: every part without a loaded model says so on the board (never a silent box).
+  // Placeholder labels (on request): every part without a loaded model says so on the board.
   useEffect(() => {
     const t = three.current;
     if (!t || !scene) return;
@@ -694,6 +695,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   // which re-renders this view); withdrawn on unmount. Without WebGL nothing is published and the
   // 3D actions say why they are unavailable.
   const modelCount = scene?.parts.filter((p) => p.model).length ?? 0;
+  const unmodelled = scene?.parts.filter((p) => !loads[p.footprintId]?.ok).length ?? 0;
   useEffect(() => {
     if (!ready) return;
     publishView3d({
@@ -731,7 +733,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     ...(scene?.layers ?? []).map((l) => ({ key: `cu:${l.key}`, label: `${l.name} copper`, colour: l.colour })),
   ];
   const mfg = snapshot?.project.manufacturing;
-  const mfgWhy = !execute ? "Unavailable: this view has no engine connection" : !mfg ? "Unavailable: the project has no manufacturing settings" : busy ? "An engine command is running" : null;
+  const mfgWhy = !execute ? "Unavailable: this view is read-only" : !mfg ? "Unavailable: the project has no manufacturing settings" : busy ? "Wait for the running command to finish" : null;
   const setMfg = (patch: { solder_mask_color?: string; surface_finish?: string }) => {
     if (mfg) void execute?.({ type: "SetManufacturing", config: { ...mfg, ...patch } });
   };
@@ -785,6 +787,11 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
           )}
           {webgl && !projectId && <div className="v3d-msg">Open a project to see its board in 3D.</div>}
           {error && <div className="v3d-msg">{error}</div>}
+          {scene && unmodelled > 0 && (
+            <div className="v3d-notice" role="note" aria-label="Parts without a 3D model">
+              {unmodelled} of {scene.parts.length} parts have no 3D model loaded: drawn as amber boxes, sizes approximate
+            </div>
+          )}
         </div>
         <aside className="v3d-side" aria-label="3D properties">
           {look && (
@@ -792,7 +799,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               <strong>Board</strong>
               <label>
                 Solder mask
-                <select aria-label="Solder mask colour" value={look.maskName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project (SetManufacturing); the fabricator gets it too"} onChange={(e) => setMfg({ solder_mask_color: e.target.value })}>
+                <select aria-label="Solder mask colour" value={look.maskName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project; the fabricator gets it too"} onChange={(e) => setMfg({ solder_mask_color: e.target.value })}>
                   {[...new Set([look.maskName, ...Object.keys(MASK_COLOURS)])].map((k) => (
                     <option key={k} value={k}>
                       {k}
@@ -802,7 +809,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
               </label>
               <label>
                 Finish
-                <select aria-label="Surface finish" value={look.finishName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project (SetManufacturing); the fabricator gets it too"} onChange={(e) => setMfg({ surface_finish: e.target.value })}>
+                <select aria-label="Surface finish" value={look.finishName} disabled={mfgWhy !== null} title={mfgWhy ?? "Stored in the project; the fabricator gets it too"} onChange={(e) => setMfg({ surface_finish: e.target.value })}>
                   {[...new Set([look.finishName, ...Object.keys(FINISHES)])].map((k) => (
                     <option key={k} value={k}>
                       {k}
@@ -865,7 +872,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
                 Board {scene.thickness.toFixed(2)} mm, {scene.layers.length} copper layer{scene.layers.length === 1 ? "" : "s"}. Copper colours follow the PCB layer manager.
               </div>
               {scene.outline.length < 3 && <div>No board outline set: the board slab is not drawn.</div>}
-              <div>Parts without a loaded model are placeholders, drawn with amber edges and a label: boxes from the footprint courtyard and library body height. {scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the engine board geometry DRC checks." : "Engine board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
+              <div>Parts without a loaded model are boxes with amber edges, from the footprint courtyard and library body height. {scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
               {scene.missing.length > 0 && <div>No body height in the library, outline only: {scene.missing.join(", ")}.</div>}
             </div>
           )}
@@ -881,8 +888,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
                       <button type="button" aria-pressed={p.footprintId === selectedFp} onClick={() => pick.current(p.footprintId)} title={p.model ? modelKey(p.model) : "Select this part (also in the schematic and PCB)"}>
                         {p.refdes}
                       </button>{" "}
-                      <span data-status={st}>{STATUS_TEXT[st]}</span>
-                      {why && <span className="muted"> — {why}</span>}
+                      <span data-status={st} title={why ?? undefined}>{STATUS_TEXT[st]}</span>
+                      {why && p.model && <span className="muted"> — {why}</span>}
                     </li>
                   );
                 })}
@@ -913,7 +920,7 @@ function ModelAssign({ refdes, def, execute, busy, onProbe }: { refdes: string; 
   const current = (def as unknown as { model3d?: { model_ref?: ModelRef | null } } | undefined)?.model3d?.model_ref ?? null;
   const [f, setF] = useState<ModelForm>(() => modelFormOf(current));
   const check = modelRefFromForm(f);
-  const why = !execute ? "Unavailable: this view has no engine connection" : !def ? "Unavailable: the part's definition is not in the project library" : busy ? "An engine command is running" : null;
+  const why = !execute ? "Unavailable: this view is read-only" : !def ? "Unavailable: the part's definition is not in the project library" : busy ? "Wait for the running command to finish" : null;
   const withModel = (ref: ModelRef | null): Command | null =>
     def ? { type: "UpsertComponentDefinition", definition: { ...def, model3d: { kind: "box", color: "#808080", external_ref: null, ...def.model3d, model_ref: ref } } } : null;
   const run = (c: Command | null) => {
