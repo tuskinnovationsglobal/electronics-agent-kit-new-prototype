@@ -23,6 +23,12 @@
     room, and `analyze_placement` still reports parts against the full 5 mm.
   - Costs are integers, parts are ordered by reference designator and nothing is random, so there is
     no seed parameter.
+  - A surface-mount IC with 12 or more signals asks for a fan-out channel on every side: 1 mm plus
+    the tracks of a quarter of its signals, at most 5 mm, and 0.7 mm to small parts so that a via fits
+    between their pads. Cut-outs, track keep-outs and board edges count like neighbouring parts, and
+    standing in a track keep-out (for such an IC also a via keep-out) is a last resort. These are
+    costs, not hard rules: a crowded board still gets placed. Found on the routing benchmark
+    (`keepout_cutout_2l`, `bga256_6l`), where parts packed around an IC closed its pins in.
   - `AutoPlace` gains `only_unplaced` and `bottom_passives`, both false by default. No IR change.
   - Reasons and unmet rules are measured on the finished board by `placement_intel::analyze`, not
     reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,
