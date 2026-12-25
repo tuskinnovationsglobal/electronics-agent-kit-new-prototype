@@ -143,6 +143,35 @@ pub fn voltage_drop(
     Check::compare(i * r, max, b, u, s)
 }
 
+pub const SOURCE_COPPER_RISE: &str = "IPC-2221 conductor formula solved for the temperature rise, ΔT = (I / (k·A^0.725))^(1/0.44), k 0.048 outer / 0.024 inner (eak_engineering::ipc::temp_rise_c); one isolated track at steady state, no heat spreading into zones or planes; verified_against_standard = false; IPC-2152 not implemented";
+
+/// Estimated copper temperature rise of one track carrying the net current, against the allowed
+/// rise. The copper weight is that of the track's own layer.
+pub fn copper_temperature_rise(
+    current_a: Option<f64>,
+    width_mm: f64,
+    copper_oz: Option<f64>,
+    inner: bool,
+    allowed_rise_c: Option<f64>,
+) -> Check {
+    let (b, u, s) = (Bound::Max, "°C", SOURCE_COPPER_RISE);
+    let (Some(i), Some(oz), Some(max)) = (current_a, copper_oz, allowed_rise_c) else {
+        let missing = [
+            ("net current", current_a.is_none()),
+            ("copper weight of the track's layer", copper_oz.is_none()),
+            ("allowed temperature rise", allowed_rise_c.is_none()),
+        ];
+        return Check::unknown(&missing, b, u, s);
+    };
+    if !positive(max) {
+        return Check::blocked("the allowed temperature rise must be positive", b, u, s);
+    }
+    match ipc::temp_rise_c(i, width_mm * ipc::MIL_PER_MM, inner, oz) {
+        Ok(rise) => Check::compare(rise, max, b, u, s),
+        Err(e) => Check::blocked(e.to_string(), b, u, s),
+    }
+}
+
 /// Junction temperature estimate `Ta + P·θJA` against the part's maximum junction temperature.
 pub fn junction_temperature(
     power_w: Option<f64>,
@@ -247,6 +276,25 @@ pub fn voltage_spacing(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copper_temperature_rise_outcomes() {
+        // A track sized for 2 A at 10 °C rise passes at 10 °C and fails at 5 °C.
+        let w_mm = ipc::trace_width_mm(2.0, false, 1.0, 10.0).unwrap();
+        let ok = copper_temperature_rise(Some(2.0), w_mm, Some(1.0), false, Some(10.0));
+        assert_eq!(ok.verdict, Verdict::Pass);
+        assert!((ok.value.unwrap() - 10.0).abs() < 1e-6, "{ok:?}");
+        let hot = copper_temperature_rise(Some(2.0), w_mm, Some(1.0), false, Some(5.0));
+        assert_eq!(hot.verdict, Verdict::Fail);
+        let unknown = copper_temperature_rise(None, w_mm, None, false, Some(10.0));
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.reason,
+            "missing input: net current, copper weight of the track's layer"
+        );
+        let blocked = copper_temperature_rise(Some(2.0), 0.0, Some(1.0), false, Some(10.0));
+        assert_eq!(blocked.verdict, Verdict::Blocked);
+    }
 
     #[test]
     fn via_current_outcomes() {

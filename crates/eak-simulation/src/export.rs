@@ -81,8 +81,8 @@ pub struct Describe {
     pub skipped: Vec<Skipped>,
 }
 
-const GENERIC_DIODE: &str = ".model EAK_D D(IS=1e-14 N=1)";
-const GENERIC_LED: &str = ".model EAK_LED D(IS=1e-18 N=2 RS=5)";
+pub(crate) const GENERIC_DIODE: &str = ".model EAK_D D(IS=1e-14 N=1)";
+pub(crate) const GENERIC_LED: &str = ".model EAK_LED D(IS=1e-18 N=2 RS=5)";
 
 fn alnum(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
