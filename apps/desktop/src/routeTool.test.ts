@@ -170,6 +170,18 @@ describe("route tool reducer", () => {
     expect(t).toContain("blocked by track trk_1");
     expect(feedbackText(null)).toBe("");
   });
+
+  it("names the rule that refuses a segment", () => {
+    const t = feedbackText(
+      report({
+        blocking: [
+          { object: "antenna", measured: 0, required: 0, rule: "keep_out" },
+          { object: "non-plated hole H1.1", measured: 50_000, required: 200_000, rule: "hole" },
+        ],
+      }),
+    );
+    expect(t).toContain("blocked by antenna (keep-out), non-plated hole H1.1");
+  });
 });
 
 // Written without running (no local builds/tests in this phase): unrun.

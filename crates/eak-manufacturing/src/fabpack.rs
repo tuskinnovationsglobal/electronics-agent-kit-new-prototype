@@ -130,6 +130,7 @@ pub fn describe(name: &str) -> &'static str {
         "gto" => "Top silkscreen (legend)",
         "gbo" => "Bottom silkscreen (legend)",
         "gm1" => "Board outline (Edge cuts)",
+        "drl" if name.ends_with("-NPTH.drl") => "Non-plated holes (Excellon)",
         "drl" if name.ends_with("-PTH.drl") => "Plated through holes (Excellon)",
         "drl" => "Blind/buried via holes for one layer span (Excellon)",
         e if e.starts_with('g') && e[1..].chars().all(|c| c.is_ascii_digit()) => {
@@ -173,6 +174,7 @@ mod tests {
         assert_eq!(describe("b-F_Cu.gtl"), "Top copper");
         assert_eq!(describe("b-In1_Cu.g2"), "Inner copper layer");
         assert_eq!(describe("b-PTH.drl"), "Plated through holes (Excellon)");
+        assert_eq!(describe("b-NPTH.drl"), "Non-plated holes (Excellon)");
         assert_eq!(describe("b-Edge_Cuts.gm1"), "Board outline (Edge cuts)");
     }
 }

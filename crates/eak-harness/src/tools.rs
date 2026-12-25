@@ -246,6 +246,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.extend(
         crate::eyes::tool_specs()
             .into_iter()
+            .chain([crate::kicad_export::tool_spec()])
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -872,6 +873,9 @@ fn dispatch(
         Category::Read if crate::eyes::draws(&spec.name) => {
             crate::eyes::draw(&spec.name, engine.project(), engine.dir(), None, args)
         }
+        Category::Read if spec.name == crate::kicad_export::EXPORT => {
+            crate::kicad_export::export(engine.project(), engine.dir(), None)
+        }
         Category::Read => read(engine, &spec.name, args),
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
@@ -925,6 +929,9 @@ fn propose_mode(
                 Category::Read if crate::eyes::draws(&spec.name) => {
                     let (p, dir) = (view.project(), engine.dir());
                     crate::eyes::draw(&spec.name, p, dir, Some(&id), args)
+                }
+                Category::Read if spec.name == crate::kicad_export::EXPORT => {
+                    crate::kicad_export::export(view.project(), engine.dir(), Some(&id))
                 }
                 Category::Read => read(&view, &spec.name, args),
                 Category::Validation if spec.name == "run_gates" => run_gates(&mut view, args),
@@ -1552,6 +1559,7 @@ fn list_footprints(p: &Project) -> Value {
                                 "number": pad.number, "kind": pad.kind, "shape": pad.shape,
                                 "position": p.pad_position(f, pad),
                                 "size_x": pad.size_x, "size_y": pad.size_y, "drill": pad.drill,
+                                "slot": pad.slot, "plated": pad.plated,
                                 "net": f.pad_nets.get(&pad.number),
                             })
                         })

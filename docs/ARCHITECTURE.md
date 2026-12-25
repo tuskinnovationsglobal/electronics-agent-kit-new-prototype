@@ -64,7 +64,7 @@ The diagram above shows the engine path; external agents reach `Engine::execute`
   deterministic results.
 - **ADR-0006 Python-free, cross-platform toolchain:** stable Rust and npm only. CI covers Windows,
   Ubuntu, macOS arm64 and macOS x64.
-- **Schema:** the IR is at schema v11 (`SCHEMA_VERSION` in `crates/eak-core/src/ir.rs`; v9 requirements ADR-0057, v10 reference-plane limits ADR-0059, v11 requirement conflicts and domain classification ADR-0060). `eak-core::migrate` handles older versions; an unknown or newer schema fails safely instead of loading.
+- **Schema:** the IR is at schema v12 (`SCHEMA_VERSION` in `crates/eak-core/src/ir.rs`; v9 requirements ADR-0057, v10 reference-plane limits ADR-0059, v11 requirement conflicts and domain classification ADR-0060, v12 slots and non-plated holes ADR-0079). `eak-core::migrate` handles older versions; an unknown or newer schema fails safely instead of loading.
 - ADRs run to 0060; the index is `docs/decisions/README.md`.
 
 ## Crash safety

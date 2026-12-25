@@ -201,7 +201,8 @@ fn check_component(
         push("SRC-009", Error, problem);
     }
     let mapped: BTreeSet<&String> = def.pin_map.values().flatten().collect();
-    let pads: BTreeSet<&String> = def.footprint.pads.iter().map(|p| &p.number).collect();
+    let copper = def.footprint.pads.iter().filter(|p| p.has_copper());
+    let pads: BTreeSet<&String> = copper.map(|p| &p.number).collect();
     let unmapped: Vec<&str> = pads
         .iter()
         .filter(|n| !mapped.contains(*n))
