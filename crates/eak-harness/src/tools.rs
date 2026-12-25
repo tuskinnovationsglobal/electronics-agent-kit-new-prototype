@@ -1209,10 +1209,13 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
     let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
+    let consistency = eak_manufacturing::readback::consistency(&out)
+        .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     Ok(json!({
         "revision": engine.project().revision,
         "out_dir": out,
         "manifest": manifest,
+        "consistency": consistency,
         "checks": reports.iter().map(|r| json!({"check": r.check, "errors": r.errors, "warnings": r.warnings})).collect::<Vec<_>>(),
     }))
 }

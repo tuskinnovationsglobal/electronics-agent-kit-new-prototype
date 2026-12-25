@@ -130,6 +130,10 @@ fn reference_design_end_to_end() {
         eak_manufacturing::verify_package(&dir).unwrap(),
         Vec::<String>::new()
     );
+    // ADR-0073: the files agree with each other when read back.
+    let c = eak_manufacturing::readback::consistency(&dir).unwrap();
+    assert_eq!(c.problems, Vec::<String>::new(), "{c:?}");
+    assert_eq!(c.checked.len(), 3, "{c:?}");
     // The fab pack holds every Gerber and drill file plus the README of layers.
     let zip = m.files.iter().find(|f| f.kind == "fab-pack").unwrap();
     let names =

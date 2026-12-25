@@ -22,6 +22,7 @@ pub mod matching;
 pub mod netlist_export;
 pub mod outputs;
 pub mod provider;
+pub mod readback;
 pub mod schematic_doc;
 pub mod sourcing;
 pub mod stackup;
