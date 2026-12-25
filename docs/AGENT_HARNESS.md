@@ -94,10 +94,10 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis` |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
-| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow") |
+| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
 | `manufacturing` | writes `output/rev-N/` only | `export_manufacturing` |
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
@@ -148,6 +148,29 @@ unconfirmed values in your report.
   `NEEDS_CONFIRMATION`, or run the classifier.
 - Readiness is advisory: no tool refuses an operation on it yet. Say which operations are
   still blocked, and which rest on unconfirmed values, when you report.
+
+## Look at every sheet (ADR-0073)
+
+You cannot see the canvas, and ERC says nothing about neatness: a sheet with parts off the page
+and text over wires passes ERC. After you finish or change a sheet:
+
+1. `eak render [SHEET] --json` (tool `render_schematic {sheet?, formats?}`) draws it to SVG and PDF
+   in `output/schematic-rev-N/` and returns the paths, the sheet size, the border and title-block
+   rectangles, and the bounding box of every symbol, label and bus. `SHEET` is an id, a name or a
+   1-based number. Open the PDF or SVG if you can view files; otherwise use the boxes. Objects in
+   `outside_page` are not visible in the files at all.
+2. `eak readability [SHEET] --json` (tool `schematic_readability {sheet?}`) measures the same drawing
+   and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
+   sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
+   `neat`.
+3. Fix the findings with typed commands and repeat. Do not call a schematic done while `neat` is
+   false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an
+   almost empty sheet) yourself: they do not affect `neat`.
+
+`neat: true` means every rule ran and none reported a warning or an error. It is not an
+electrical check: run ERC as well. No tool blocks on it yet. In propose mode both tools show the
+copy with your proposal applied. The rule table is at the top of
+`crates/eak-validation/src/readability.rs`. There is no PNG output and no board render.
 
 ## Board flow (DESK method; heuristics, not a certification)
 

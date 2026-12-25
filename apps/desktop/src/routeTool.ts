@@ -2,7 +2,7 @@
 // (`route_step` IPC -> eak_engineering::interactive); this reducer only records the steps the
 // user fixed with a click and turns the finished route into ONE `Batch` command, so a whole
 // route is one revision and one undo step. Nothing here writes the project.
-import type { BendMode, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize } from "./types";
+import type { BendMode, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize, ViaSpanRule } from "./types";
 import { layerKey, layerName, sameLayer, viaLayers } from "./layers";
 
 /** One fixed piece of the route: segments on one layer, optionally starting with a via. */
@@ -136,14 +136,14 @@ export function stepRequest(d: RouteDraft, cursor: Point): RouteStepRequest {
 }
 
 /**
- * The finished route as one Batch (null when nothing was fixed). A via between the two outer
- * layers is a through via; a via that starts or ends on an inner layer is sent with its span
- * (`from`/`to`), so the engine makes a blind or buried via instead of a through via.
+ * The finished route as one Batch (null when nothing was fixed). Every layer switch is a through
+ * via, which is what `route_step` checked, unless the board declares that very span in `spans`
+ * (`Constraints.via_spans`); then the via is blind or buried (`viaSpan`).
  * `remove` lists committed tracks the route replaces (loop removal); they are deleted first,
  * in the same Batch, so the new route and the removal are one undo step. Tracks push mode
  * moved are replaced the same way: deleted, then re-added along their new polyline.
  */
-export function routeBatch(d: RouteDraft, remove: string[] = []): Command | null {
+export function routeBatch(d: RouteDraft, remove: string[] = [], spans: ViaSpanRule[] = []): Command | null {
   if (!d.steps.length) return null;
   const shoved = draftShoved(d);
   // A pushed track is replaced by its polyline: deleted, then re-added segment by segment.
@@ -154,16 +154,17 @@ export function routeBatch(d: RouteDraft, remove: string[] = []): Command | null
       commands.push({ type: "AddTrack", layer: s.layer, a: s.points[k], b: s.points[k + 1], width: s.width, net: s.net });
   for (const s of d.steps) {
     if (s.via)
-      commands.push({ type: "AddVia", position: s.via.position, net: d.net, drill: s.via.drill, diameter: s.via.diameter, ...viaSpan(s.viaFrom, s.layer) });
+      commands.push({ type: "AddVia", position: s.via.position, net: d.net, drill: s.via.drill, diameter: s.via.diameter, ...viaSpan(s.viaFrom, s.layer, spans) });
     for (const g of s.segments) commands.push({ type: "AddTrack", layer: s.layer, a: g.a, b: g.b, width: s.width, net: d.net });
   }
   return commands.length ? { type: "Batch", commands, label: `Route ${d.net}` } : null;
 }
 
-/** The `from`/`to` of a route via: null/null (through) unless an end is an inner layer. */
-export function viaSpan(from: CopperLayer | null, to: CopperLayer): { from: CopperLayer | null; to: CopperLayer | null } {
+/** The `from`/`to` of a via: null/null (through) unless the board declares exactly this blind or buried span. */
+export function viaSpan(from: CopperLayer | null, to: CopperLayer, spans: ViaSpanRule[] = []): { from: CopperLayer | null; to: CopperLayer | null } {
   if (!from || (typeof from === "string" && typeof to === "string")) return { from: null, to: null };
-  return { from, to };
+  const declared = spans.some((s) => (sameLayer(s.from, from) && sameLayer(s.to, to)) || (sameLayer(s.from, to) && sameLayer(s.to, from)));
+  return declared ? { from, to } : { from: null, to: null };
 }
 
 /** Rip up a net's tracks and vias and re-route it with the engine's router, as one undo step. */
@@ -268,6 +269,8 @@ export interface BoardCopper {
   tracks: Track[];
   vias: Via[];
   footprints: FootprintGeom[];
+  /** Blind/buried spans the board allows (`Constraints.via_spans`); none = through vias only. */
+  viaSpans?: ViaSpanRule[];
 }
 
 const padCovers = (pad: PadGeom, p: Point) =>
@@ -297,7 +300,7 @@ export function layerChangeVias(t: Track, to: CopperLayer, board: BoardCopper): 
       return { refuse: `The via at the track's ${end} does not reach ${layerName(to)}; moving the track there would disconnect it.` };
     }
     const joins = board.tracks.some((o) => o.id !== t.id && o.net === t.net && sameLayer(o.layer, from) && (samePt(o.a, p) || samePt(o.b, p)));
-    if (joins) vias.push({ type: "AddVia", position: p, net: t.net, drill: null, diameter: null, ...viaSpan(from, to) });
+    if (joins) vias.push({ type: "AddVia", position: p, net: t.net, drill: null, diameter: null, ...viaSpan(from, to, board.viaSpans) });
   }
   return { vias };
 }

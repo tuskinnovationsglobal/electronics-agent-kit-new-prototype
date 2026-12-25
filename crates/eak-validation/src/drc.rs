@@ -402,6 +402,54 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
+    // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
+    for (i, a) in geo.fills.iter().enumerate() {
+        for b in &geo.fills[i + 1..] {
+            if a.layer != b.layer || a.net == b.net {
+                continue;
+            }
+            let (Some(za), Some(zb)) = (p.pcb.zones.get(&a.zone_id), p.pcb.zones.get(&b.zone_id))
+            else {
+                continue;
+            };
+            let req = copper::zone_clearance(c, za, zb);
+            let Some((gap, at)) = copper::fill_gap(a, b, (req - 1.0).max(0.0)) else {
+                continue;
+            };
+            let what = if gap <= 0.0 {
+                "touches".to_string()
+            } else {
+                format!("is {} from", mm(gap))
+            };
+            f.push(
+                finding(
+                    "DRC-032",
+                    Error,
+                    format!(
+                        "copper of zone {} ({}) {what} zone {} ({}) on {}; {} is required",
+                        a.zone_id,
+                        a.net,
+                        b.zone_id,
+                        b.net,
+                        a.layer.name(),
+                        mm(req)
+                    ),
+                    vec![a.zone_id.clone(), b.zone_id.clone()],
+                    Some(at),
+                )
+                .mm_min(gap / 1e6, req / 1e6)
+                .fix(format!(
+                    "Redraw zone {} or {} so their outlines are at least {} apart on {}.",
+                    a.zone_id,
+                    b.zone_id,
+                    mm(req),
+                    a.layer.name()
+                )),
+            );
+        }
+    }
+
     // DRC-005: copper inside board with edge clearance.
     if has_outline {
         let edge = c.board_edge_clearance as f64;
@@ -908,6 +956,29 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                     )
                     .fix(format!("Replace via {} with one whose start and end are different layers of the stackup.", v.id)),
                 );
+            } else if !c.via_span_allowed(st, v.from, v.to) {
+                // DRC-033: a blind or buried via nobody declared (ADR-0070).
+                f.push(
+                    finding(
+                        "DRC-033",
+                        Error,
+                        format!(
+                            "via {} spans {}-{}, which this board does not allow; allowed: {}",
+                            v.id,
+                            v.from.name(),
+                            v.to.name(),
+                            c.allowed_via_spans()
+                        ),
+                        vec![v.id.clone()],
+                        Some(v.position),
+                    )
+                    .fix(format!(
+                        "Replace via {} with a through via, or declare the {}-{} span with SetViaSpans if the fabricator offers it.",
+                        v.id,
+                        v.from.name(),
+                        v.to.name()
+                    )),
+                );
             }
         }
         for l in st
@@ -1021,6 +1092,18 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         crate::requirements::DRC_031_PARAMETERS,
         "EAK RequirementSet",
     ));
+    rules.push(rule(
+        "DRC-032",
+        "Copper zones of different nets",
+        "gap between zone fills on one layer ≥ the largest of min clearance, net classes, declared voltages, net-pair rule, zone / zone matrix cell and both zone clearances; where zones overlap the smaller outline keeps its copper",
+        "EAK (ADR-0070)",
+    ));
+    rules.push(rule(
+        "DRC-033",
+        "Via layer spans",
+        format!("allowed: {}", c.allowed_via_spans()),
+        "Project constraints (SetViaSpans); EAK (ADR-0070)",
+    ));
     let not_implemented = vec![
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1038,6 +1121,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let mut limitations: Vec<String> = vec![
         "Zone fill connectivity is evaluated on a 0.1 mm raster; necks narrower than the raster may be misjudged".into(),
         "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet); vias and tracks connect solidly".into(),
+        "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
+        "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
         "The autorouter routes every signal layer with through vias, and blind/buried vias of an allowed span (SetViaSpans) only where a through via does not fit. Via aspect ratio and drill-to-layer-span limits are not checked".into(),
         "Pad shapes: rectangle, circle, oval (no rounded-rectangle or custom polygons)".into(),
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
@@ -1215,14 +1300,16 @@ fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
     (!why.is_empty()).then(|| why.join("; "))
 }
 /// The rule that enforces a clearance-matrix cell, `None` when no rule does (Phase 1 C5,
-/// ADR-0046). Copper pairs are DRC-002 (between different nets), copper to holes DRC-018, holes
-/// to holes DRC-019, copper to the outline DRC-005 and silkscreen to the outline DRC-020.
+/// ADR-0046). Copper pairs are DRC-002 (between different nets), zone to zone DRC-032, copper to
+/// holes DRC-018, holes to holes DRC-019, copper to the outline DRC-005 and silkscreen to the
+/// outline DRC-020.
 pub fn matrix_cell_rule(a: ObjectClass, b: ObjectClass) -> Option<&'static str> {
     use ObjectClass::*;
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     let copper = |k: ObjectClass| matches!(k, Track | SmdPad | ThPad | Via);
     match (a, b) {
         (x, y) if copper(x) && copper(y) => Some("DRC-002"),
+        (Zone, Zone) => Some("DRC-032"),
         (x, Hole) if copper(x) => Some("DRC-018"),
         (Hole, Hole) => Some("DRC-019"),
         (x, Outline) if copper(x) => Some("DRC-005"),
@@ -1562,6 +1649,124 @@ mod tests {
         };
         assert_eq!(drc008(CopperLayer::Top), 0);
         assert_eq!(drc008(CopperLayer::Inner(1)), 1);
+    }
+
+    /// Two bottom zones, "z" (GND) and "z2" (PWR, x from `x0` to 19 mm), each with a track of its
+    /// net so its fill is kept.
+    fn two_zones(x0: f64) -> Project {
+        let rect = |x0: f64, x1: f64| {
+            vec![
+                Point::mm(x0, 2.0),
+                Point::mm(x1, 2.0),
+                Point::mm(x1, 18.0),
+                Point::mm(x0, 18.0),
+            ]
+        };
+        let mut p = board(&rect(2.0, 12.0));
+        let mut z2 = p.pcb.zones["z"].clone();
+        z2.id = "z2".into();
+        z2.net = "PWR".into();
+        z2.outline = rect(x0, 19.0);
+        p.pcb.zones.insert("z2".into(), z2);
+        p.pcb.tracks.insert(
+            "t".into(),
+            eak_core::Track {
+                id: "t".into(),
+                layer: CopperLayer::Bottom,
+                width: 250_000,
+                a: Point::mm(17.0, 9.0),
+                b: Point::mm(17.0, 11.0),
+                net: "PWR".into(),
+                arc_deg: None,
+            },
+        );
+        p
+    }
+
+    fn drc032(p: &Project, geo: &BoardGeometry) -> Vec<Finding> {
+        let mut f = run_with(p, geo).findings;
+        f.retain(|f| f.rule_id == "DRC-032");
+        f
+    }
+
+    #[test]
+    fn zone_fills_of_different_nets_that_touch_or_come_too_close_are_errors() {
+        // The fill cuts overlapping zones apart: nothing to report.
+        let p = two_zones(10.0);
+        let geo = BoardGeometry::build(&p);
+        assert_eq!(geo.fills.len(), 2);
+        assert!(drc032(&p, &geo).is_empty());
+
+        // Forced: each zone filled as if the other did not exist.
+        let forced = |p: &Project| {
+            let mut geo = BoardGeometry::build(p);
+            for (k, other) in ["z2", "z"].into_iter().enumerate() {
+                let mut q = p.clone();
+                q.pcb.zones.remove(other);
+                geo.fills[k] = BoardGeometry::build(&q).fills.remove(0);
+            }
+            geo
+        };
+        let geo = forced(&p);
+        let f = drc032(&p, &geo);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].severity, Error);
+        assert!(f[0].message.contains("touches"), "{}", f[0].message);
+        assert_eq!(f[0].objects, vec!["z".to_string(), "z2".to_string()]);
+        assert_eq!(run_with(&p, &geo).state_of("DRC-032"), CheckState::Fail);
+
+        // 0.2 mm between outlines whose zones ask for 0.3 mm.
+        let p = two_zones(12.2);
+        let f = drc032(&p, &forced(&p));
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.contains("is 0."), "{}", f[0].message);
+        assert!(drc032(&p, &BoardGeometry::build(&p)).is_empty());
+
+        // One net: overlap is fine.
+        let mut p = two_zones(10.0);
+        p.pcb.zones.get_mut("z2").unwrap().net = "GND".into();
+        assert!(drc032(&p, &forced(&p)).is_empty());
+    }
+
+    #[test]
+    fn a_via_span_the_board_does_not_allow_is_an_error() {
+        let mut p = Project::new("spans");
+        p.pcb.board.stackup = eak_core::Stackup::multilayer(16, 1_600_000, 1.0, 0.5, "FR-4", 4.5);
+        for (id, to) in [
+            ("blind", CopperLayer::Inner(2)),
+            ("through", CopperLayer::Bottom),
+        ] {
+            p.pcb.vias.insert(
+                id.into(),
+                eak_core::Via {
+                    id: id.into(),
+                    position: Point::mm(5.0, 5.0),
+                    drill: 300_000,
+                    diameter: 600_000,
+                    net: "N".into(),
+                    from: CopperLayer::Top,
+                    to,
+                },
+            );
+        }
+        let drc033 = |p: &Project| {
+            let mut f = run(p).findings;
+            f.retain(|f| f.rule_id == "DRC-033");
+            f
+        };
+        let f = drc033(&p);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].severity, Error);
+        assert_eq!(f[0].objects, vec!["blind".to_string()]);
+        assert!(f[0].message.contains("F.Cu-In2.Cu"), "{}", f[0].message);
+        // Declaring the span (either way round) allows it.
+        p.constraints.via_spans.push(eak_core::ViaSpanRule {
+            from: CopperLayer::Inner(2),
+            to: CopperLayer::Top,
+            drill: 300_000,
+            diameter: 600_000,
+        });
+        assert!(drc033(&p).is_empty());
     }
 
     #[test]

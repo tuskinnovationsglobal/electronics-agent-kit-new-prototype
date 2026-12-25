@@ -1115,8 +1115,8 @@ pub struct Constraints {
     /// Declared differential pairs (schema v8, ADR-0055).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_pairs: Vec<DiffPairRule>,
-    /// Via layer spans the router may use besides through vias (schema v8, ADR-0055); empty =
-    /// through vias only.
+    /// Via layer spans allowed besides through vias (schema v8, ADR-0055); empty = through vias
+    /// only. The autorouter, `AddVia` and DRC-033 all keep to them (ADR-0070).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via_spans: Vec<ViaSpanRule>,
     /// Engineering-check inputs (schema v8, ADR-0055), set together by `SetEngineeringInputs`.
@@ -1164,7 +1164,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 25),
-    ("DRC", 31),
+    ("DRC", 33),
     ("DFM", 10),
     ("MECH", 4),
     ("SRC", 12),
@@ -1394,6 +1394,26 @@ impl Constraints {
             .iter()
             .find(|r| (r.net_a == x && r.net_b == y) || (r.net_a == y && r.net_b == x))
             .map(|r| r.clearance)
+    }
+
+    /// Whether a via between `a` and `b` (either order) may be used on `stackup` (ADR-0070): a
+    /// through via always, any other span only when `via_spans` declares it.
+    pub fn via_span_allowed(&self, stackup: &Stackup, a: CopperLayer, b: CopperLayer) -> bool {
+        let (Some(i), Some(j)) = (stackup.index_of(a), stackup.index_of(b)) else {
+            return false;
+        };
+        let through = i.min(j) == 0 && i.max(j) + 1 == stackup.copper_layers();
+        let declared = |s: &ViaSpanRule| (s.from, s.to) == (a, b) || (s.from, s.to) == (b, a);
+        i != j && (through || self.via_spans.iter().any(declared))
+    }
+
+    /// The spans [`Constraints::via_span_allowed`] accepts, for messages.
+    pub fn allowed_via_spans(&self) -> String {
+        let mut out = "F.Cu-B.Cu (through)".to_string();
+        for s in &self.via_spans {
+            out.push_str(&format!(", {}-{}", s.from.name(), s.to.name()));
+        }
+        out
     }
 
     pub fn class_for(&self, net: &str) -> &NetClass {

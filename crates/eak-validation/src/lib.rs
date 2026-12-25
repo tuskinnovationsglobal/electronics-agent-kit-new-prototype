@@ -14,6 +14,7 @@ pub mod mech;
 mod pairs;
 pub mod pin_pad;
 mod power_tree;
+pub mod readability;
 pub mod report;
 pub mod requirements;
 pub mod sourcing;

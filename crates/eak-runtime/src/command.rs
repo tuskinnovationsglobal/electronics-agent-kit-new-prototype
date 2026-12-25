@@ -142,8 +142,9 @@ pub enum Command {
     ReorderSheets {
         sheet_ids: Vec<Id>,
     },
-    /// Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid while
-    /// rubber-banding attached wire ends and net labels so connectivity stays intact.
+    /// Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid. Wires and labels
+    /// follow or are drawn again; where no clean wire fits, net labels replace it. Refused,
+    /// with nothing changed, when the symbols do not fit or the netlist would differ.
     TidySheet {
         #[serde(default)]
         sheet_id: Option<Id>,
@@ -436,7 +437,8 @@ pub enum Command {
         drill: Option<Nm>,
         #[serde(default)]
         diameter: Option<Nm>,
-        /// First layer of the barrel; omit for a through via (top to bottom).
+        /// First layer of the barrel; omit for a through via (top to bottom). A blind or buried
+        /// span is refused unless `SetViaSpans` declared it (ADR-0070).
         #[serde(default)]
         from: Option<CopperLayer>,
         /// Last layer of the barrel; omit for a through via.
@@ -1407,7 +1409,7 @@ fn connection_points(p: &Project, sheet: &str) -> Vec<Point> {
 }
 
 /// Absolute connection points of one symbol's pins.
-fn connection_points_of(p: &Project, s: &SymbolInstance) -> Vec<Point> {
+pub(crate) fn connection_points_of(p: &Project, s: &SymbolInstance) -> Vec<Point> {
     p.library
         .get(&s.component_id)
         .map(|def| {
@@ -1422,7 +1424,7 @@ fn connection_points_of(p: &Project, s: &SymbolInstance) -> Vec<Point> {
 
 /// World-space bounding box `(min_x, min_y, max_x, max_y)` in nanometres for a placed
 /// schematic symbol, padded slightly beyond its pin envelope so body + refdes stay clear.
-fn symbol_bounds_nm(p: &Project, s: &SymbolInstance) -> (i64, i64, i64, i64) {
+pub(crate) fn symbol_bounds_nm(p: &Project, s: &SymbolInstance) -> (i64, i64, i64, i64) {
     const PAD: i64 = 3_810_000; // 3.81 mm around pin envelope
     let pts = connection_points_of(p, s);
     if pts.is_empty() {
@@ -1841,164 +1843,9 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         }
         TidySheet { sheet_id } => {
             let sheet = sheet_or_first(p, sheet_id)?;
-            let sheet_w = p
-                .schematic
-                .sheets
-                .get(&sheet)
-                .map(|s| s.width)
-                .unwrap_or(297_000_000);
-            let mut syms: Vec<SymbolInstance> = p
-                .schematic
-                .symbols
-                .values()
-                .filter(|s| s.sheet_id == sheet)
-                .cloned()
-                .collect();
-            if syms.is_empty() {
-                return Err(CommandError::NothingTo("tidy: sheet has no symbols".into()));
-            }
-            syms.sort_by(|a, b| a.refdes.cmp(&b.refdes).then_with(|| a.id.cmp(&b.id)));
-
-            const GRID: i64 = 2_540_000; // 2.54 mm
-            const MARGIN_X: i64 = 25_400_000; // 25.4 mm
-            const MARGIN_Y: i64 = 25_400_000;
-            const GAP: i64 = 15_240_000; // 15.24 mm clear gap between symbol bounds
-            let max_x_limit = (sheet_w - MARGIN_X).max(MARGIN_X + 100_000_000);
-
-            let snap = |v: i64| -> i64 {
-                let r = v.rem_euclid(GRID);
-                if r * 2 >= GRID {
-                    v + (GRID - r)
-                } else {
-                    v - r
-                }
-            };
-
-            let mut cursor_x = MARGIN_X;
-            let mut cursor_y = MARGIN_Y;
-            let mut row_height: i64 = 0;
-            let mut pin_moves: Vec<(Point, Point)> = Vec::new();
-            let mut moved_any = false;
-
-            for old in &syms {
-                let (min_x, min_y, max_x, max_y) = symbol_bounds_nm(p, old);
-                let w = (max_x - min_x).max(10_160_000);
-                let h = (max_y - min_y).max(10_160_000);
-                if cursor_x > MARGIN_X && cursor_x + w > max_x_limit {
-                    cursor_x = MARGIN_X;
-                    cursor_y = snap(cursor_y + row_height + GAP);
-                    row_height = 0;
-                }
-                let target_min_x = snap(cursor_x);
-                let target_min_y = snap(cursor_y);
-                let dx = snap(target_min_x - min_x);
-                let dy = snap(target_min_y - min_y);
-                let new_pos = Point::new(old.position.x + dx, old.position.y + dy);
-
-                if new_pos != old.position {
-                    moved_any = true;
-                    let old_pins = connection_points_of(p, old);
-                    if let Some(s_mut) = p.schematic.symbols.get_mut(&old.id) {
-                        s_mut.position = new_pos;
-                    }
-                    let new_pins = connection_points_of(p, &p.schematic.symbols[&old.id]);
-                    for (op, np) in old_pins.into_iter().zip(new_pins) {
-                        if op != np {
-                            pin_moves.push((op, np));
-                        }
-                    }
-                }
-                cursor_x = snap(target_min_x + w + GAP);
-                row_height = row_height.max(h);
-            }
-
-            for w in p.schematic.wires.values_mut() {
-                if w.sheet_id != sheet {
-                    continue;
-                }
-                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == w.a) {
-                    w.a = *np;
-                }
-                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == w.b) {
-                    w.b = *np;
-                }
-            }
-            for l in p.schematic.labels.values_mut() {
-                if l.sheet_id != sheet {
-                    continue;
-                }
-                if let Some((_, np)) = pin_moves.iter().find(|(op, _)| *op == l.position) {
-                    l.position = *np;
-                }
-            }
-
-            // Re-orthogonalize any wire that became diagonal (or was already diagonal)
-            // into an L-shaped pair, and drop zero-length/duplicate wires & labels.
-            let pts = connection_points(p, &sheet);
-            let mut zero_wire_ids = Vec::new();
-            let mut diag_wires: Vec<(Id, Point, Point)> = Vec::new();
-            for (wid, w) in &p.schematic.wires {
-                if w.sheet_id != sheet {
-                    continue;
-                }
-                if w.a == w.b {
-                    zero_wire_ids.push(wid.clone());
-                } else if w.a.x != w.b.x && w.a.y != w.b.y {
-                    diag_wires.push((wid.clone(), w.a, w.b));
-                }
-            }
-            let fixed_wires = !zero_wire_ids.is_empty() || !diag_wires.is_empty();
-            for wid in zero_wire_ids {
-                p.schematic.wires.remove(&wid);
-            }
-            for (wid, a, b) in diag_wires {
-                let c1 = Point::new(b.x, a.y);
-                let c2 = Point::new(a.x, b.y);
-                let corner = [c1, c2]
-                    .into_iter()
-                    .find(|c| {
-                        passes_through(a, *c, &pts, &[a, b]).is_empty()
-                            && passes_through(*c, b, &pts, &[a, b]).is_empty()
-                    })
-                    .unwrap_or(c1);
-                if let Some(w) = p.schematic.wires.get_mut(&wid) {
-                    w.b = corner;
-                }
-                let seg2_id = new_id("wir");
-                p.schematic.wires.insert(
-                    seg2_id.clone(),
-                    Wire {
-                        id: seg2_id.clone(),
-                        sheet_id: sheet.clone(),
-                        a: corner,
-                        b,
-                    },
-                );
-                created.push(seg2_id);
-            }
-
-            // Deduplicate identical net labels on the exact same (position, name).
-            let mut seen_labels: std::collections::BTreeSet<(i64, i64, String)> =
-                std::collections::BTreeSet::new();
-            let mut dup_label_ids = Vec::new();
-            for (lid, l) in &p.schematic.labels {
-                if l.sheet_id != sheet {
-                    continue;
-                }
-                if !seen_labels.insert((l.position.x, l.position.y, l.name.clone())) {
-                    dup_label_ids.push(lid.clone());
-                }
-            }
-            let removed_dups = !dup_label_ids.is_empty();
-            for lid in dup_label_ids {
-                p.schematic.labels.remove(&lid);
-            }
-
-            if !moved_any && !fixed_wires && !removed_dups {
-                return Err(CommandError::NothingTo(
-                    "tidy: symbols and wires are already cleanly arranged".into(),
-                ));
-            }
+            let done = crate::tidy::tidy_sheet(p, &sheet)?;
+            created.extend(done.created);
+            warnings.extend(done.warnings);
         }
         PlaceSymbol {
             sheet_id,
@@ -2038,7 +1885,7 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 let ob = symbol_bounds_nm(p, other);
                 if new_box.0 < ob.2 && new_box.2 > ob.0 && new_box.1 < ob.3 && new_box.3 > ob.1 {
                     warnings.push(format!(
-                        "symbol {} overlaps {} on sheet {}; move one of them or run TidySheet",
+                        "symbol {} overlaps {} on sheet {}; move it to a free spot on the 2.54 mm grid",
                         refdes, other.refdes, sheet
                     ));
                     break;
@@ -3138,6 +2985,15 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 } else {
                     (to, from)
                 };
+            let stackup = &p.pcb.board.stackup;
+            if !p.constraints.via_span_allowed(stackup, from, to) {
+                return Err(CommandError::Precondition(format!(
+                    "a {}-{} via is blind or buried and this board does not allow that span; allowed: {}. Omit from/to for a through via, or declare the span with SetViaSpans if the fabricator offers it",
+                    from.name(),
+                    to.name(),
+                    p.constraints.allowed_via_spans()
+                )));
+            }
             let class = p.constraints.class_for(net).clone();
             let (d, dia) = (
                 drill.unwrap_or(class.via_drill),
@@ -3188,6 +3044,11 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .clearance
                     .max(p.constraints.min_clearance),
             );
+            if cl < 0 {
+                return Err(CommandError::Invalid(
+                    "zone clearance must not be negative".into(),
+                ));
+            }
             p.pcb.zones.insert(
                 id.clone(),
                 Zone {

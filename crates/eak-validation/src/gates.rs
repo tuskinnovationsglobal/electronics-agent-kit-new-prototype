@@ -279,7 +279,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "no_shorts",
         "No short circuits between nets",
         &drc,
-        &[("DRC-003", Error)],
+        &[("DRC-003", Error), ("DRC-032", Error)],
         true,
     );
     if !has_copper {
@@ -319,9 +319,14 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
 
     let mut g = from_findings(
         "clearances",
-        "Track, pad and via clearances (net class, declared voltages, holes, board edge)",
+        "Track, pad, via and zone clearances (net class, declared voltages, holes, board edge)",
         &drc,
-        &[("DRC-002", Error), ("DRC-018", Error), ("DRC-005", Error)],
+        &[
+            ("DRC-002", Error),
+            ("DRC-018", Error),
+            ("DRC-005", Error),
+            ("DRC-032", Error),
+        ],
         true,
     );
     if !has_copper {
@@ -358,9 +363,13 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
 
     let mut g = from_findings(
         "stackup",
-        "Valid layer stackup and layer assignments",
+        "Valid layer stackup, layer assignments and via spans",
         &drc,
-        &[("DRC-016", Warning), ("DRC-017", Warning)],
+        &[
+            ("DRC-016", Warning),
+            ("DRC-017", Warning),
+            ("DRC-033", Error),
+        ],
         true,
     );
     let st_errors = p.pcb.board.stackup.validate();
