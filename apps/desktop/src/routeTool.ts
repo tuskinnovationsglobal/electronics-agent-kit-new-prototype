@@ -2,7 +2,7 @@
 // (`route_step` IPC -> eak_engineering::interactive); this reducer only records the steps the
 // user fixed with a click and turns the finished route into ONE `Batch` command, so a whole
 // route is one revision and one undo step. Nothing here writes the project.
-import type { BendMode, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize, ViaSpanRule } from "./types";
+import type { BendMode, ClearanceFeedback, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteRule, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize, ViaSpanRule } from "./types";
 import { layerKey, layerName, sameLayer, viaLayers } from "./layers";
 
 /** One fixed piece of the route: segments on one layer, optionally starting with a via. */
@@ -177,6 +177,17 @@ export const ripUpAndReroute = (net: string): Command => ({
   label: `Rip up and re-route ${net}`,
 });
 
+/** Refusal reasons the blocking object's name does not already tell. */
+const ruleText: Partial<Record<RouteRule, string>> = {
+  hole_spacing: "hole spacing",
+  keep_out: "keep-out",
+  track_width: "track width not allowed there",
+};
+const blockText = (b: ClearanceFeedback) => {
+  const why = b.rule && ruleText[b.rule];
+  return why ? `${b.object} (${why})` : b.object;
+};
+
 /** One-line live clearance feedback for the tool hint. */
 export function feedbackText(s: RouteStepReport | null): string {
   if (!s) return "";
@@ -186,7 +197,7 @@ export function feedbackText(s: RouteStepReport | null): string {
   if (s.walkaround) parts.push("walkaround");
   if (s.shoved?.length) parts.push(`pushed ${s.shoved.map((t) => t.id).join(", ")}`);
   if (s.min_gap) parts.push(`min gap ${mm(s.min_gap.measured)} mm to ${s.min_gap.object}`);
-  if (s.blocking.length) parts.push(`blocked by ${s.blocking.map((b) => b.object).join(", ")}`);
+  if (s.blocking.length) parts.push(`blocked by ${s.blocking.map(blockText).join(", ")}`);
   if (s.message) parts.push(s.message);
   return parts.join(" · ");
 }
