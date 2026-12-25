@@ -51,7 +51,8 @@ export function spanProblem(st: Stackup, spans: ViaSpanRule[], span: ViaSpanRule
   if (from === to) return "A span joins two different layers.";
   if (from > to) return "List the upper layer first.";
   if (from === 0 && to === st.layers.length - 1) return "Through vias are always allowed; declare only blind or buried spans.";
-  if (spans.some((x) => sameLayer(x.from, span.from) && sameLayer(x.to, span.to))) return "This span is already declared.";
+  const same = (a: ViaSpanRule, b: ViaSpanRule) => sameLayer(a.from, b.from) && sameLayer(a.to, b.to);
+  if (spans.some((x) => same(x, span) || same({ ...x, from: x.to, to: x.from }, span))) return "This span is already declared.";
   if (!(span.drill > 0)) return "The drill must be a positive number (mm).";
   if (span.diameter <= span.drill) return "The via diameter must be larger than its drill.";
   return null;
@@ -186,7 +187,9 @@ function SpansTab({ snapshot, busy, edit }: TabProps) {
     if (!why) void edit({ type: "SetViaSpans", spans: [...spans, span] });
   };
   const used = (s: ViaSpanRule) =>
-    Object.values(snapshot.project.pcb.vias).filter((v) => v.from && v.to && sameLayer(v.from, s.from) && sameLayer(v.to, s.to)).length;
+    Object.values(snapshot.project.pcb.vias).filter(
+      ({ from: a, to: b }) => a && b && ((sameLayer(a, s.from) && sameLayer(b, s.to)) || (sameLayer(a, s.to) && sameLayer(b, s.from))),
+    ).length;
   const pick = (label: string, value: string, set: (v: string) => void) => (
     <label>
       {label}

@@ -1,6 +1,7 @@
 // Design rules / net class dialog: each Apply is one typed engine command; bad input sends nothing.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "./api";
 import { ercResult, fixture } from "./fixture.test-data";
 import { matrixCellRule, ruleCommands } from "./shell/ruleTables";
 import { AnnotateDialog, annotateCommand } from "./shell/AnnotateDialog";
@@ -23,7 +24,10 @@ const setup = () => {
   sent = [];
   render(<RulesDialog snapshot={withRules()} busy={false} apply={async (c) => void sent.push(c)} onClose={() => {}} />);
 };
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("design rules dialog", () => {
@@ -70,6 +74,40 @@ describe("design rules dialog", () => {
     type("Nets (comma separated)", "GND, VIN");
     fireEvent.click(screen.getByRole("button", { name: "Save net class" }));
     expect((sent[0] as Command[])[0]).toEqual({ type: "UpsertNetClass", class: { name: "Power", track_width: 800_000, clearance: 250_000, via_drill: 400_000, via_diameter: 800_000, nets: ["GND", "VIN"] } });
+  });
+  it("regression: a net-class save keeps the stored target Z0, and emptying the field clears it explicitly", () => {
+    vi.spyOn(api, "stackupImpedance").mockResolvedValue({ revision: 7, layers: [] });
+    const s = withRules();
+    s.project.constraints!.net_classes![0].target_z0_ohm = 50;
+    sent = [];
+    render(<RulesDialog snapshot={s} busy={false} apply={async (c) => void sent.push(c)} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /Power/ }));
+    type("Class track width (mm)", "0.8");
+    fireEvent.click(screen.getByRole("button", { name: "Save net class" }));
+    expect((sent[0] as Command[])[0]).toEqual({ type: "UpsertNetClass", class: { ...s.project.constraints!.net_classes![0], track_width: 800_000 } });
+    type("Target Z0 (Ω, empty = none)", "");
+    fireEvent.click(screen.getByRole("button", { name: "Save net class" }));
+    const cleared = (sent[1] as Command[])[0] as Extract<Command, { type: "UpsertNetClass" }>;
+    expect(cleared.clear_target_z0).toBe(true);
+    expect("target_z0_ohm" in cleared.class).toBe(false);
+  });
+  it("proposes the engine's track width per layer for a target Z0 and says when there is none", async () => {
+    const ask = vi.spyOn(api, "stackupImpedance").mockResolvedValue({
+      revision: 7,
+      layers: [
+        { layer: "top", z0: { state: "known", ohm: 60, formula: "f" }, width_for_target: { state: "known", value: 345_000, achieved_ohm: 50.1, formula: "f" }, zdiff: null, gap_for_target: null },
+        { layer: "bottom", z0: { state: "known", ohm: 60, formula: "f" }, width_for_target: { state: "unknown", missing: "a width in range" }, zdiff: null, gap_for_target: null },
+      ],
+    });
+    setup();
+    type("Target Z0 (Ω, empty = none)", "50");
+    const list = await screen.findByRole("list", { name: "Track width for the target Z0" });
+    expect(ask).toHaveBeenLastCalledWith({ width: 250_000, target_z0_ohm: 50 });
+    expect(list.textContent).toContain("0.345 mm (50.1 Ω)");
+    expect(list.textContent).toContain("not computed: needs a width in range");
+    fireEvent.click(screen.getByRole("button", { name: "Use the F.Cu width" }));
+    expect((screen.getByLabelText("Class track width (mm)") as HTMLInputElement).value).toBe("0.345");
+    expect(sent).toEqual([]);
   });
   it("declares and clears net current and voltage, sending only what changed", () => {
     setup();
