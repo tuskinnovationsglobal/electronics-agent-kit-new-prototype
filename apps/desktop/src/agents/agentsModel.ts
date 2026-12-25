@@ -143,7 +143,7 @@ export function needsYou(view: WeftView | null, queue: EngineerRequest[], confli
     });
   }
   conflicts.forEach((c, i) => {
-    out.push({ key: `conflict:${i}:${c.proposals.join(",")}`, kind: "conflict", title: `${c.kind === "stale" ? "Stale proposal" : "Overlapping proposals"}: ${c.proposals.join(", ")}`, detail: c.resolve });
+    out.push({ key: `conflict:${i}:${c.proposals.join(",")}`, kind: "conflict", title: `${c.kind === "stale" ? "Stale proposal" : "Overlapping proposals"}`, detail: c.resolve });
   });
   for (const t of view?.tasks ?? []) {
     if (t.task.status === "blocked") out.push({ key: `blocked:${t.task.id}`, kind: "blocked", title: `Blocked: ${t.task.title}`, detail: `owner ${who(t.task.owner)}`, select: { kind: "task", id: t.task.id } });

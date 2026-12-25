@@ -1,4 +1,4 @@
-// Definition-of-done slice F7 (audit S11, S12, S13, the S24 sheet-picker drift), in the whole app
+// Definition-of-done slice F7 (audit S11, S12, S13), in the whole app
 // against a mocked engine IPC on a two-sheet fixture (D1 and a second wire on Sheet 2): every
 // navigation path opens the sheet the object is on (`sch:<id>`), selects it there and zooms to it.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -96,12 +96,12 @@ describe("F7 navigation opens the sheet the object is on", () => {
     expect(document.querySelector("footer.status")!.textContent).toContain("D1: selected and zoomed in the schematic");
   });
 
-  it("S11: Quick open › Net goes to the net with the engine netlist instead of only printing a message", async () => {
+  it("S11: Quick open › Net goes to the net with the netlist instead of only printing a message", async () => {
     await open();
     await quickOpen(/^GND/);
     // GND's pin D1.1 is on sheet 2 (the netlist's pins come before the labels)
     await waitFor(() => expect(sheetTab("Sheet 2")).toBe("true"));
-    expect(document.querySelector("footer.status")!.textContent).toContain("Net GND: 1 pin(s) in the engine netlist; zoomed in the schematic");
+    expect(document.querySelector("footer.status")!.textContent).toContain("Net GND: 1 pin(s) in the netlist; zoomed in the schematic");
   });
 
   it("S13: Design manager › Objects › a wire opens its sheet and selects the wire", async () => {
@@ -117,14 +117,6 @@ describe("F7 navigation opens the sheet the object is on", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Objects" }));
     fireEvent.click(within(screen.getByRole("tabpanel", { name: "Objects" })).getByRole("button", { name: /GND power port/ }));
     await waitFor(() => expect(selected("data-label-id", "lab_1")).toBe(true));
-  });
-
-  it("S24: the header sheet picker opens the sch:<id> document instead of switching the view under the tab", async () => {
-    await open();
-    const picker = document.querySelector<HTMLSelectElement>('section[aria-label="Schematic view"] select[aria-label="Sheet"]')!;
-    fireEvent.change(picker, { target: { value: "sht_2" } });
-    await waitFor(() => expect(sheetTab("Sheet 2")).toBe("true"));
-    expect(sheetTab("Sheet 1")).toBe("false");
   });
 });
 

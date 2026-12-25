@@ -8,7 +8,7 @@
 // changed part or footprint.
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { actorName, checkDeltas, conflictText, firstChanged, groupByActor, latestRevision, type ActivityItem, type EngineerRequest, type WeftConflict } from "./activity";
+import { actorName, checkDeltas, conflictText, firstChanged, groupByActor, kindLabel, latestRevision, type ActivityItem, type EngineerRequest, type WeftConflict } from "./activity";
 import { useEscape } from "./useEscape";
 
 const message = (e: unknown) => String(e).replace(/^Error: /, "");
@@ -100,9 +100,9 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
       setReload((n) => n + 1);
     }
   };
-  const reject = (id: string) => answer(id, "reject", "Rejected by the engineer.", true, `Proposal ${id} rejected: discarded, and its agent was told on the WEFT bus.`);
+  const reject = (id: string) => answer(id, "reject", "Rejected by the engineer.", true, `Proposal ${id} rejected: discarded, and its agent was told.`);
   const repropose = (id: string) =>
-    answer(id, "request_changes", `Propose again on revision ${revision}.`, true, `Proposal ${id} sent back: discarded, and its agent was asked on the WEFT bus to propose again on revision ${revision}.`);
+    answer(id, "request_changes", `Propose again on revision ${revision}.`, true, `Proposal ${id} sent back: discarded, and its agent was asked to propose again on revision ${revision}.`);
   const off = busy || working;
 
   // A failed read shows its error only, never the last list as if it were current.
@@ -115,7 +115,7 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
       <div className="palette eco-preview proposal-review" role="dialog" aria-modal="true" aria-label="Agent activity" onClick={(e) => e.stopPropagation()}>
         <h3>Agent activity (revision {revision})</h3>
         <div className="proposal-body">
-          <p className="muted">From the project's journals only: revisions, proposals, WEFT messages and saved checks. Updated while open.</p>
+          <p className="muted">From the project's journals only: revisions, proposals, agent messages and saved checks. Updated while open.</p>
           {error && (
             <p role="alert" className="explorer-error">
               {error}
@@ -146,13 +146,13 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
                     <button type="button" onClick={() => onReview(id)}>
                       Review proposal
                     </button>
-                    <button type="button" disabled title="EAK does not rebase a proposal (ADR-0051): send it back to be proposed again on the current revision">
+                    <button type="button" disabled title="EAK does not rebase a proposal: send it back to be proposed again on the current revision">
                       Rebase
                     </button>
-                    <button type="button" disabled={off} onClick={() => void repropose(id)} title="Discard it and ask its agent, on the WEFT bus, to propose again on the current revision">
+                    <button type="button" disabled={off} onClick={() => void repropose(id)} title="Discard it and ask its agent to propose again on the current revision">
                       Re-propose
                     </button>
-                    <button type="button" className="danger" disabled={off} onClick={() => void reject(id)} title="Discard it and tell its agent on the WEFT bus">
+                    <button type="button" className="danger" disabled={off} onClick={() => void reject(id)} title="Discard it and tell its agent">
                       Reject
                     </button>
                   </div>
@@ -197,7 +197,7 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
                   const isLatest = latest !== null && it === latest && !/^(undo|redo)$/i.test(it.kind);
                   return (
                     <li key={`${it.source}-${it.op_id ?? it.proposal_id ?? ""}-${it.ts_ms}-${i}`} data-activity={it.source} data-kind={it.kind}>
-                      <span className="muted">{time(it.ts_ms)}</span> <span className="pill">{it.source}</span> <strong>{it.kind}</strong> {it.summary}
+                      <span className="muted">{time(it.ts_ms)}</span> <span className="pill">{it.source === "weft" ? "agents" : it.source}</span> <strong>{kindLabel(it)}</strong> {it.summary}
                       {it.source === "revision" && it.revision_before !== null && (
                         <span className="muted">
                           {" "}
@@ -222,7 +222,7 @@ export function ActivityDialog({ revision, busy, onReview, onUndo, onShow, onClo
                           </button>
                         )}
                         {isLatest && (
-                          <button type="button" onClick={onUndo} disabled={busy} title={busy ? "An engine command is running" : "Take this revision back (Edit › Undo, one undo step)"}>
+                          <button type="button" onClick={onUndo} disabled={busy} title={busy ? "Wait for the running command to finish" : "Take this revision back (Edit › Undo, one undo step)"}>
                             Undo this revision
                           </button>
                         )}

@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
 import { ActivityDialog } from "./ActivityDialog";
-import { actorName, checkDeltas, firstChanged, groupByActor, latestRevision, type ActivityItem } from "./activity";
+import { actorName, checkDeltas, firstChanged, groupByActor, kindLabel, latestRevision, type ActivityItem } from "./activity";
 
 const base: ActivityItem = { ts_ms: 1, source: "revision", actor: "", kind: "", summary: "", revision_before: null, revision_after: null, op_id: null, proposal_id: null, task_id: null, objects: [], errors: null, warnings: null };
 const AGENT = "agent:layout@s1";
@@ -35,6 +35,14 @@ describe("activity helpers", () => {
     const noBefore = items.filter((i) => !(i.source === "check" && i.revision_after === 0));
     expect(checkDeltas(noBefore, items[3])).toEqual([{ check: "ERC", text: "ERC: not run → 2 error(s)" }]);
     expect(checkDeltas(items, items[0])).toEqual([]);
+  });
+
+  it("rows are named in words, not by event names", () => {
+    expect(items.slice(0, 4).map(kindLabel)).not.toContain("agent_registered");
+    expect(kindLabel(items[0])).toBe("Joined");
+    expect(kindLabel(items[2])).toBe("Submitted");
+    expect(kindLabel(items[3])).toBe("Change");
+    expect(kindLabel({ source: "weft", kind: "some_new_event" })).toBe("Some new event");
   });
 
   it("only the newest revision is offered for undo", () => {

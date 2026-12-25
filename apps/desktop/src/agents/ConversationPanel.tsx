@@ -1,6 +1,7 @@
 // One conversation: its messages, the answer being streamed, and the composer with its one agent
 // chip (ADR-0075). When no agent can answer yet the composer's place to start is `AgentSetup`.
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { commandLabel } from "../api";
 import { EmptyState, Pill } from "../design/ui";
 import type { ConnectStart } from "../ModelSettings";
 import type { AiProposal, AiStep } from "../types";
@@ -92,7 +93,7 @@ function ProposalCard({
   return (
     <div className="ag-proposal-card" role="region" aria-label={`Proposal ${proposal.id}`}>
       <header className="ag-proposal-head">
-        <strong>Proposed design changes (#{proposal.id})</strong>
+        <strong>Proposed design changes</strong>
         <span className="muted">base r{proposal.revision}</span>
         {stale && <Pill tone="warn">Revision moved (r{projectRevision})</Pill>}
       </header>
@@ -104,7 +105,7 @@ function ProposalCard({
           return (
             <li key={step.id} className="ag-proposal-step" data-step-id={step.id}>
               <div className="ag-proposal-step-head">
-                <code>{cmdType}</code>
+                <strong>{commandLabel(cmdType)}</strong>
                 <Pill tone={step.class === "destructive" ? "warn" : "info"}>{step.class}</Pill>
                 {st.status === "applied" && <Pill tone="ok">Applied</Pill>}
                 {st.status === "rejected" && <Pill tone="neutral">Rejected</Pill>}
@@ -482,7 +483,7 @@ export function ConversationPanel({
                     <li key={id} className="ag-need">
                       <span className="ag-need-text">
                         <strong>Proposed design change</strong>
-                        <span className="muted">{id} · nothing changes until you apply it</span>
+                        <span className="muted">Nothing changes until you apply it</span>
                       </span>
                       <button type="button" disabled={!projectId} title={projectId ? "Open EAK's review of this proposal (Apply is there)" : "Open the project first"} onClick={() => onReviewProposal(id)}>
                         Review proposal

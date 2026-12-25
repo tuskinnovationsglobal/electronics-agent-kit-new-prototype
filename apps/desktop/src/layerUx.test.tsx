@@ -8,7 +8,8 @@ import { fixture } from "./fixture.test-data";
 import { commandLayers, lockProblem, objectLocked, pickableOn } from "./layerLock";
 import { statusLayerName } from "./layers";
 import { COLOUR_PRESETS, sanitizePrefs, stepLayer, useLayerView } from "./layerView";
-import { PcbView, pcbBounds } from "./PcbView";
+import { PcbView, pcbBounds, TOOLS } from "./PcbView";
+import { pressTool } from "./shell.test-data";
 import { buildPcbScene } from "./render/pcbScene";
 import { LayerManager } from "./shell/LayerManager";
 import type { Command, CopperLayer, Snapshot } from "./types";
@@ -73,9 +74,9 @@ describe("layer lock (acceptance: locking a layer blocks selection and edits on 
     expect(screen.getByRole("tab", { name: "F.Cu" }).getAttribute("data-locked")).toBe("true");
 
     // Edits: the delete tool does not pick it; a via spanning F.Cu is refused with the reason.
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    pressTool(TOOLS, "Delete");
     press(track());
-    fireEvent.click(screen.getByRole("button", { name: "Via" }));
+    pressTool(TOOLS, "Via");
     fireEvent.change(screen.getByLabelText("Net"), { target: { value: "GND" } });
     const vb = fit(pcbBounds(fixture()));
     press(container.querySelector("svg.canvas")!, client(vb, 25, -5));
@@ -86,7 +87,7 @@ describe("layer lock (acceptance: locking a layer blocks selection and edits on 
     fireEvent.click(screen.getByLabelText("Lock F.Cu"));
     press(container.querySelector("svg.canvas")!, client(vb, 25, -5));
     expect(sent).toEqual([{ type: "AddVia", position: pt(25, 5), net: "GND", drill: null, diameter: null, from: "top", to: "bottom" }]);
-    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    pressTool(TOOLS, "Select");
     press(track());
     expect(screen.getByRole("group", { name: "Track selection" })).toBeTruthy();
   });
@@ -209,7 +210,7 @@ describe("flip-board and outline views", () => {
     fireEvent.click(screen.getByRole("button", { name: "Flip board" }));
     const svg = container.querySelector("svg.canvas") as SVGSVGElement;
     expect(svg.style.transform).toBe("scaleX(-1)");
-    fireEvent.click(screen.getByRole("button", { name: "Via" }));
+    pressTool(TOOLS, "Via");
     fireEvent.change(screen.getByLabelText("Net"), { target: { value: "GND" } });
     press(svg, client(fit(pcbBounds(fixture())), 25, -5, true));
     expect(sent).toEqual([{ type: "AddVia", position: pt(25, 5), net: "GND", drill: null, diameter: null, from: "top", to: "bottom" }]);

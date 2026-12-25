@@ -26,7 +26,7 @@ export interface Menu {
 
 type Focus = "first" | "last" | null;
 
-/** `aside`: shown at the end of the menu row (the workspace puts the journey bar there, so it takes no editor height). */
+/** `aside`: shown at the end of the menu row (the workspace shows the project's name, revision and save state there). */
 export function MenuBar({ menus, confirm = nativeConfirm, aside }: { menus: Menu[]; confirm?: Confirm; aside?: ReactNode }) {
   const [open, setOpen] = useState<number | null>(null);
   const root = useRef<HTMLElement>(null);
@@ -162,7 +162,7 @@ export function MenuBar({ menus, confirm = nativeConfirm, aside }: { menus: Menu
           )}
         </div>
       ))}
-      {aside}
+      {aside && <div className="menubar-aside">{aside}</div>}
     </nav>
   );
 }

@@ -75,7 +75,7 @@
 .ag-chat-title h2 { margin: 0; font-size: var(--fs-lg); }
 .ag-chat-controls { display: flex; align-items: flex-end; gap: var(--s-1); flex-wrap: wrap; }
 .ag-chat-select-label { display: grid; gap: 2px; font-size: var(--fs-xs); color: var(--fg-dim); }
-.ag-chat-select-label select, .ag-chat-select-label input { height: var(--h-sm); font-size: var(--fs-sm); max-width: 170px; }
+.ag-chat-select-label select, .ag-chat-select-label input { height: var(--h-sm); font-size: var(--fs-sm); max-width: 100%; }
 
 .ag-chat-messages { flex: 1; min-height: 0; overflow: auto; padding: var(--s-2) 0; display: flex; flex-direction: column; gap: var(--s-1h); }
 .ag-chat-msg { padding: var(--s-1h); border: var(--border) solid var(--line); border-radius: var(--r-2); background: var(--bg-panel); }

@@ -374,7 +374,7 @@ describe("Agents workspace", () => {
     fireEvent.click(await roster().findByRole("button", { name: "Overview" }));
     const needs = within(await screen.findByRole("region", { name: "Needs you now" }));
     fireEvent.click(await needs.findByRole("button", { name: "Request changes" }));
-    await screen.findByText(/Proposal prop-1 sent back/);
+    await screen.findByText(/Proposal sent back/);
     const sent = calls.filter((c) => c.cmd === "weft_engineer_verdict");
     expect(sent).toHaveLength(1);
     expect(sent[0].args).toMatchObject({ proposal_id: "prop-1", verdict: "request_changes", discard: true });
@@ -408,7 +408,7 @@ describe("Agents workspace", () => {
     expect(inspector().getByText("Schematic engineering task")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Apply step" }));
-    await screen.findByText(/Applied → revision 5/);
+    await screen.findByText(/^Applied\. The project is now at revision 5/);
     expect(calls.some((c) => c.cmd === "ai_accept" && c.args.step_id === 201)).toBe(true);
 
     const convSection = within(screen.getByRole("region", { name: "Conversations" }));

@@ -66,8 +66,8 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
     <div className="ai-tools">
       <h3>AI tools</h3>
       <p className="muted">
-        Coding agents installed on this computer. EAK uses each tool's own sign-in and never stores its keys. Connect registers EAK's MCP server (eak-mcp) with the tool for the open project, so the agent works
-        through EAK's engine and checks. The Agents panel does this for you when you send the first message.
+        Coding agents installed on this computer. EAK uses each tool's own sign-in and never stores its keys. Connect gives the tool access to the open project through EAK's own commands and checks (MCP server eak-mcp).
+        The Agents panel does this for you when you send the first message.
       </p>
       <div className="row">
         <button type="button" onClick={() => void probe()} disabled={probing} title={probing ? "Checking…" : undefined}>

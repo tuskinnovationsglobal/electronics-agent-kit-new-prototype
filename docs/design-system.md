@@ -37,7 +37,7 @@ Status: code-reviewed only. Nothing in this document has been checked visually i
 | Corners | `--r-1` 6 (controls, rows), `--r-2` 8 (popovers, cards), `--r-3` 12 (dialogs, overlays), `--r-pill` | |
 | Type | `--fs-2xs` 10, `--fs-xs` 11, `--fs-sm` 12, `--fs-md` 13 (body), `--fs-lg` 15, `--fs-xl` 20, `--fs-2xl` 28; `--lh`, `--lh-tight`; `--fw-light`, `--fw-regular`, `--fw-medium`, `--fw-strong`; `--tracking-caps` (0.08 em, 11 px uppercase labels only) | `--font` system UI stack (Inter first when installed), `--mono` for designators, nets, values, paths and the terminal; tabular numbers |
 | Control heights | `--h-row` 22, `--h-sm` 24 (toolbars, rows), `--h-md` 28 (buttons, fields), `--h-lg` 32 (tabs, main action), `--h-bar` 34 | |
-| Shell layout | `--w-rail` 56 (navigation rail), `--h-topbar` 46, `--h-status` 26 | panels 264 (explorer) and 320 (inspector) by default |
+| Shell layout | `--w-rail` 56 (navigation rail), `--h-status` 26 | panels 264 (explorer) and 320 (inspector) by default |
 | Motion | `--t-fast` 140 (state), `--t-med` 180, `--t-slow` 240 (panels); `--ease` interface curve, `--ease-camera` camera moves | one thing moves at a time; reduced motion zeroes the durations |
 | Surfaces (elevation) | 0 `--bg-canvas` (and `--bg-deep`, the rail) < 1 `--bg-app`, `--bg-panel` < 2 `--bg-raised` < 3 overlay (`--bg-raised` + `--shadow`); `--bg-hover`, `--bg-active` | separation comes from tone steps |
 | Lines | `--hairline` (only where two equal tones meet), `--line` (quiet), `--line-strong` (controls, popovers) | `--border` is the 1 px width |

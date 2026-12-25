@@ -182,7 +182,8 @@ afterEach(() => {
 async function openPanel() {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: /Model and provider settings/ }));
+  fireEvent.click(screen.getByRole("button", { name: "AI tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Model settings…" }));
   await screen.findByRole("dialog", { name: "Model settings" });
 }
 

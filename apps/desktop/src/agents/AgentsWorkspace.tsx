@@ -14,7 +14,7 @@ import { EmptyState, Pill } from "../design/ui";
 import { ModelSettings, type ConnectStart } from "../ModelSettings";
 import type { AiProposal, AiStep } from "../types";
 import { eventText, SESSION_STATE_LABEL, type AgentSession } from "../settings/aiTools";
-import { actorName, type ActivityItem, type EngineerRequest, type WeftConflict } from "../shell/activity";
+import { actorName, kindLabel, type ActivityItem, type EngineerRequest, type WeftConflict } from "../shell/activity";
 import { ProposalReviewDialog } from "../shell/ProposalReviewDialog";
 import {
   CHAT,
@@ -250,7 +250,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         pushActivity("tool_call", `Running ${k.name}`);
       } else if (k.type === "proposal_created") {
         setProposalsById((prev) => ({ ...prev, [k.proposal.id]: k.proposal }));
-        pushActivity("proposal", `Proposed ${k.proposal.steps.length} step(s) (#${k.proposal.id})`);
+        pushActivity("proposal", `Proposed ${k.proposal.steps.length} step(s)`);
       } else if (k.type === "run_completed") {
         setActiveConv(k.conversation);
         setChatError(null);
@@ -343,6 +343,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const dir = weft?.project_dir ?? projectDir;
   const needs = needsYou(weft, queue, conflicts, sessions.filter((s) => inProject(s, dir)));
   const agents = (weft?.agents ?? []).filter((a) => matches(filter, a.card.id, a.card.name, a.card.tool, a.card.model));
+  const taskTitles = (ids: string[]) => ids.map((id) => weft?.tasks.find((t) => t.task.id === id)?.task.title ?? id).join(", ");
   const tree = taskTree(weft?.tasks ?? []);
   const tasks = tree.filter((r) => matches(filter, r.task.task.id, r.task.task.title, r.task.task.owner, r.task.task.status));
   const shownSessions = sessions.filter((s) => (!thisProject || inProject(s, dir)) && matches(filter, s.id, s.label, s.tool, s.state, s.prompt));
@@ -394,11 +395,11 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         type="button"
         disabled={off}
           title="Discard it and ask its agent to propose again on the current revision"
-          onClick={() => void verdict(pid, "request_changes", `Propose again on revision ${revision ?? "now"}.`, `Proposal ${pid} sent back: discarded, and its agent was asked to propose again.`)}
+          onClick={() => void verdict(pid, "request_changes", `Propose again on revision ${revision ?? "now"}.`, `Proposal sent back: discarded, and its agent was asked to propose again.`)}
       >
         Request changes
       </button>
-      <button type="button" disabled={off} title="Discard it and tell its agent" onClick={() => void verdict(pid, "reject", "Rejected by the engineer.", `Proposal ${pid} rejected: discarded, and its agent was told.`)}>
+      <button type="button" disabled={off} title="Discard it and tell its agent" onClick={() => void verdict(pid, "reject", "Rejected by the engineer.", `Proposal rejected: discarded, and its agent was told.`)}>
         Reject
       </button>
     </span>
@@ -441,7 +442,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
               <div className="ag-msg-meta muted">
                 {m.message.verdict && <span>verdict: {m.message.verdict.replace("_", " ")} · </span>}
                 {m.message.status && <span>status: {TASK_STATUS_LABEL[m.message.status]} · </span>}
-                {m.message.proposal_id && <span>proposal {m.message.proposal_id} · </span>}
+                {m.message.proposal_id && <span title={m.message.proposal_id}>with a proposal · </span>}
                 <span data-delivery={d.answered === null ? "none" : d.answered ? "answered" : "awaiting"}>{d.text}</span>
               </div>
             </li>
@@ -670,10 +671,10 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           [step.id]: {
             status: "applied",
             opId: resp.op_id,
-            message: `Applied → revision ${resp.revision_after}`,
+            message: `Applied. The project is now at revision ${resp.revision_after}.`,
           },
         }));
-        setNotice({ ok: true, text: `Applied step ${step.id} → revision ${resp.revision_after}` });
+        setNotice({ ok: true, text: `Change applied. The project is now at revision ${resp.revision_after}.` });
         await loadProject();
       } else {
         setStepStates((prev) => ({
@@ -716,9 +717,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       if (resp.accepted) {
         setStepStates((prev) => ({
           ...prev,
-          [stepId]: { status: "rejected", message: `Rolled back → revision ${resp.revision_after}` },
+          [stepId]: { status: "rejected", message: `Undone. The project is now at revision ${resp.revision_after}.` },
         }));
-        setNotice({ ok: true, text: `Rolled back step ${stepId} → revision ${resp.revision_after}` });
+        setNotice({ ok: true, text: `Change undone. The project is now at revision ${resp.revision_after}.` });
         await loadProject();
       }
     } catch (e) {
@@ -802,7 +803,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
                         {t.ready && <span className="muted"> ready</span>}
                       </td>
                       <td>{who(t.task.owner)}</td>
-                      <td>{t.waiting_on.length ? t.waiting_on.join(", ") : "—"}</td>
+                      <td>{t.waiting_on.length ? taskTitles(t.waiting_on) : "—"}</td>
                       <td className="muted">{revision === null ? `r${t.created_revision}` : revisionText(t.created_revision, revision)}</td>
                     </tr>
                   ))}
@@ -1080,12 +1081,12 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           <Facts
             rows={[
               ["Task id", <code key="id">{t.task.id}</code>],
-              ["Parent", t.task.parent ?? "none"],
+              ["Parent", t.task.parent ? taskTitles([t.task.parent]) : "none"],
               ["Owner", who(t.task.owner)],
               ["Delegated by", who(t.task.created_by)],
               ["Status", TASK_STATUS_LABEL[t.task.status]],
-              ["Depends on", t.task.depends_on.join(", ") || "nothing"],
-              ["Waits on", t.waiting_on.join(", ") || (t.ready ? "nothing: ready" : "nothing")],
+              ["Depends on", taskTitles(t.task.depends_on) || "nothing"],
+              ["Waits on", taskTitles(t.waiting_on) || (t.ready ? "nothing: ready" : "nothing")],
               ["Revision", revision === null ? `r${t.created_revision}` : revisionText(t.created_revision, revision)],
               ["Created", clock(t.created_ms)],
               ["Last change", clock(t.updated_ms)],
@@ -1345,7 +1346,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             <ol className="ag-timeline">
               {shownActivity.map((it, i) => (
                 <li key={`${it.source}-${it.ts_ms}-${i}`} data-activity={it.source} data-kind={it.kind}>
-                  <span className="muted">{clock(it.ts_ms)}</span> <Pill>{it.source === "weft" ? "agents" : it.source}</Pill> <span>{actorName(it.actor)}</span> <strong>{it.kind}</strong> <span>{it.summary}</span>
+                  <span className="muted">{clock(it.ts_ms)}</span> <Pill>{it.source === "weft" ? "agents" : it.source}</Pill> <span>{actorName(it.actor)}</span> <strong>{kindLabel(it)}</strong> <span>{it.summary}</span>
                   {it.revision_after !== null && <span className="muted"> r{it.revision_after}</span>}
                   {it.source === "check" && it.errors !== null && <span className="muted"> · {it.errors} error(s)</span>}
                 </li>
@@ -1360,7 +1361,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           busy={false}
           onApplied={(out) => {
             setReview(null);
-            setNotice({ ok: true, text: `Applied as one undo step: proposal ${out.proposal.id} → revision ${out.response.revision_after} (checkpoint ${out.checkpoint})` });
+            setNotice({ ok: true, text: `Proposal applied as one undo step. The project is now at revision ${out.response.revision_after}.` });
             void refresh();
           }}
           onClose={() => setReview(null)}
