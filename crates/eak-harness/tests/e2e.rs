@@ -528,3 +528,29 @@ fn cli_records_requirements_and_an_agent_never_confirms_them() {
     assert_eq!(usb["source"]["kind"], "calculation", "{r}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// ADR-0065 (M8.2) through the real CLI: the spacing tables come with per-cell provenance, every
+/// cell is PROVISIONAL, the loader finds no problem and nothing is a compliance claim.
+#[test]
+fn cli_reads_spacing_tables_with_per_cell_provenance() {
+    let root = temp_dir("tables");
+    let dir = root.join("tables.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Tables"]);
+    assert_eq!(code, 0, "{v}");
+    let (code, r) = eak(&dir, &["call", "spacing_tables"]);
+    assert_eq!(code, 0, "{r}");
+    let t = &r["result"];
+    assert_eq!(t["loader_problems"], json!([]), "{r}");
+    assert_eq!(t["compliance_claim"], false);
+    let sets = t["datasets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2);
+    for d in sets {
+        assert!(d["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["status"] == "PROVISIONAL"));
+        assert_eq!(d["content_sha256"].as_str().unwrap().len(), 64);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

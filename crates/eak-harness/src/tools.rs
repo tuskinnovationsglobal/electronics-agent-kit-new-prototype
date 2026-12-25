@@ -258,6 +258,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
     ));
     v.push(spec(
+        "spacing_tables",
+        Read,
+        "The standard tables the spacing rules read (IPC-2221B Table 6-1 clearance, IEC 60664-1 Table F.4 creepage) as datasets with per-cell provenance: standard, clause, table, each cell's key, value, unit and status (all PROVISIONAL: not compared with the standard text), a content hash and the loader problems. A result from a provisional cell is never a compliance claim.",
+        empty(),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -1334,6 +1340,14 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         }
         "calc_copper_voltage_drop" => {
             crate::engineering::voltage_drop(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
+        }
+        "spacing_tables" => {
+            let sets = eak_validation::tables::datasets();
+            let problems: Vec<String> = sets
+                .iter()
+                .flat_map(eak_validation::tables::validate)
+                .collect();
+            Ok(json!({"datasets": sets, "loader_problems": problems, "compliance_claim": false}))
         }
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
