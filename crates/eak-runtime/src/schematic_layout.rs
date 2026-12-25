@@ -1190,6 +1190,13 @@ struct Hold {
     out: Dir,
 }
 
+impl Hold {
+    /// The point right in front of the pin. A wire of another net there would seal the pin in.
+    fn exit(&self) -> Point {
+        step(self.seg.a, self.out, 1)
+    }
+}
+
 /// Pins and wires of one net that hang together.
 #[derive(Default)]
 struct Comp {
@@ -1426,6 +1433,8 @@ impl Canvas {
         // A label in the middle of a wire would name whatever crosses there.
         let names = self.labels.iter().filter(|(_, n)| *n != net);
         points.extend(names.map(|(l, _)| l.position));
+        let held = self.holds.iter().filter(|h| foreign(&h.seg));
+        points.extend(held.map(Hold::exit));
         walls.extend(points.iter().map(|q| Bounds::of(&[pos(*q)]).inflate(0.3)));
         let mut map = Map::new(&grid);
         for b in &walls {
@@ -1572,6 +1581,9 @@ impl Canvas {
             }
         }
         let mut held = self.holds.iter().filter(|h| h.seg.net != s.net);
+        if held.clone().any(|h| s.touches(h.exit())) {
+            return false;
+        }
         crossing || !held.any(|h| segments_intersect(s.a, s.b, h.seg.a, h.seg.b))
     }
 
@@ -1852,6 +1864,21 @@ mod tests {
         let new = c.wires[1];
         assert!(!new.joins(&c.wires[0]));
         assert_eq!((new.a, new.b), (g(0, 0), g(20, 0)));
+    }
+
+    #[test]
+    fn a_wire_never_seals_in_a_pin_that_is_not_wired_yet() {
+        let mut c = Canvas {
+            tips: vec![
+                pin(g(0, -10), (0, 1), 0),
+                pin(g(0, 10), (0, -1), 0),
+                pin(g(1, 0), (-1, 0), 1),
+            ],
+            ..Canvas::default()
+        };
+        c.hold(g(1, 0), (-1, 0), HOLD, 1);
+        assert!(c.link(g(0, -10), (0, 1), 0, WIRE_LIMIT));
+        assert!(!c.wires.iter().any(|w| w.touches(g(0, 0))), "sealed in");
     }
 
     #[test]
