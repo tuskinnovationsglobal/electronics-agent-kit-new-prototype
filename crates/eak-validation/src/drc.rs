@@ -12,6 +12,7 @@ use eak_core::{Nm, ObjectClass, PadKind, Point, Project, Rect, RegionObject, Sid
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::ipc::{self, ClearanceCondition};
+use eak_engineering::power::net_voltage;
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{netlist, pathres, silk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1244,7 +1245,7 @@ pub fn unenforced_cells() -> Vec<String> {
     out
 }
 
-/// Copper nets with no declared current, and with no declared voltage.
+/// Copper nets with no declared current, and with no voltage (a reference net is 0 V).
 fn undeclared_nets(p: &Project, items: &[copper::CopperItem]) -> (Vec<String>, Vec<String>) {
     let c = &p.constraints;
     let nets: BTreeSet<String> = items
@@ -1257,7 +1258,7 @@ fn undeclared_nets(p: &Project, items: &[copper::CopperItem]) -> (Vec<String>, V
     };
     (
         missing(&|n| c.net_currents_a.contains_key(n)),
-        missing(&|n| c.net_voltages_v.contains_key(n)),
+        missing(&|n| net_voltage(c, n).is_some()),
     )
 }
 
@@ -1278,7 +1279,7 @@ pub fn undeclared_nets_not_evaluated(p: &Project) -> Vec<String> {
         .collect();
     let no_voltage: Vec<&str> = nets
         .iter()
-        .filter(|n| !c.net_voltages_v.contains_key(*n))
+        .filter(|n| net_voltage(c, n).is_none())
         .map(String::as_str)
         .collect();
     let mut out = Vec::new();
@@ -1573,11 +1574,27 @@ mod tests {
         ]);
         let r = run(&p);
         assert_eq!(r.state_of("DRC-008"), CheckState::Unknown);
-        assert_eq!(r.state_of("DRC-002"), CheckState::Unknown);
+        // The only net is ground, which is 0 V without a declaration.
+        assert_ne!(r.state_of("DRC-002"), CheckState::Unknown);
         assert!(!r.overall.certifies());
         let mut q = p.clone();
         q.constraints.net_currents_a.insert("GND".into(), 1.0);
-        q.constraints.net_voltages_v.insert("GND".into(), 0.0);
+        q.pcb.tracks.insert(
+            "t".into(),
+            eak_core::Track {
+                id: "t".into(),
+                layer: CopperLayer::Bottom,
+                width: 500_000,
+                a: Point::mm(2.0, 2.0),
+                b: Point::mm(5.0, 2.0),
+                net: "SIG".into(),
+                arc_deg: None,
+            },
+        );
+        q.constraints.net_currents_a.insert("SIG".into(), 0.1);
+        let r = run(&q);
+        assert_eq!(r.state_of("DRC-002"), CheckState::Unknown);
+        q.constraints.net_voltages_v.insert("SIG".into(), 3.3);
         let r = run(&q);
         assert_ne!(r.state_of("DRC-008"), CheckState::Unknown);
         assert_ne!(r.state_of("DRC-002"), CheckState::Unknown);

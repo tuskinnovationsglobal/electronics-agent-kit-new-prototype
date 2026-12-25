@@ -7,6 +7,7 @@
 //! layers; the table is not verified against the standard text).
 
 use crate::ipc::{self, ClearanceCondition};
+use crate::power::{is_reference_net, net_voltage};
 use eak_core::{Constraints, CopperLayer, InsulationStandard, Nm};
 
 /// DRC-019 minimum drill-edge to drill-edge spacing (EAK default, common fabricator practice,
@@ -29,7 +30,8 @@ pub fn condition(c: &Constraints, layer: CopperLayer) -> ClearanceCondition {
 }
 
 /// The voltage part of the rule between nets `a` and `b` on `layer`: the spacing (nm), what it
-/// rests on and the voltage difference (V). `None` unless both nets declare a voltage. A declared
+/// rests on and the voltage difference (V). `None` unless both nets have a voltage
+/// ([`net_voltage`]: declared, or 0 V for a reference net). A declared
 /// IEC 60664-1 creepage the transcribed table does not cover adds nothing here;
 /// [`spacing_unknown`] reports it.
 pub fn voltage_clearance(
@@ -38,7 +40,7 @@ pub fn voltage_clearance(
     b: &str,
     layer: CopperLayer,
 ) -> Option<(f64, String, f64)> {
-    let (va, vb) = (c.net_voltages_v.get(a)?, c.net_voltages_v.get(b)?);
+    let (va, vb) = (net_voltage(c, a)?, net_voltage(c, b)?);
     let dv = (va - vb).abs();
     let cond = condition(c, layer);
     let mut nm = ipc::clearance_mm(dv, cond) * 1e6;
@@ -62,11 +64,14 @@ pub fn voltage_clearance(
 /// Why the voltage part of DRC-002 is not settled (`None` when it is): no insulation declared
 /// while the declared voltages need more than the board minimum under the worst IPC-2221B outer
 /// condition (B3), so altitude or coating would change the answer; or a declared IEC 60664-1
-/// creepage the transcribed table does not cover. Uses the largest declared voltage difference.
+/// creepage the transcribed table does not cover. Uses the largest declared voltage difference,
+/// counting the 0 V reference when no reference net declares another voltage.
 pub fn spacing_unknown(c: &Constraints) -> Option<String> {
-    let vs = c.net_voltages_v.values();
-    let lo = vs.clone().fold(f64::MAX, |a, &b| a.min(b));
-    let dv = vs.fold(f64::MIN, |a, &b| a.max(b)) - lo;
+    let reference = c.net_voltages_v.keys().any(|n| is_reference_net(n));
+    let implicit = (!reference && !c.net_voltages_v.is_empty()).then_some(0.0);
+    let vs = c.net_voltages_v.values().copied().chain(implicit);
+    let lo = vs.clone().fold(f64::MAX, f64::min);
+    let dv = vs.fold(f64::MIN, f64::max) - lo;
     if dv <= 0.0 {
         return None;
     }
@@ -128,6 +133,20 @@ mod tests {
         assert_eq!(required(&c, "A", "B", CopperLayer::Top), 200_000.0);
         assert_eq!(required(&c, "A", "HV", CopperLayer::Top), 400_000.0);
         assert!(voltage_clearance(&c, "A", "HV", CopperLayer::Top).is_none());
+    }
+
+    /// Regression: an undeclared ground made every voltage rule against it silent.
+    #[test]
+    fn an_undeclared_ground_is_zero_volts_and_a_declared_one_wins() {
+        let mut c = constraints();
+        c.net_voltages_v.insert("HV".into(), 300.0);
+        let dv = |c: &Constraints, a: &str| voltage_clearance(c, a, "HV", CopperLayer::Top);
+        assert_eq!(dv(&c, "GND").unwrap().2, 300.0);
+        assert!(dv(&c, "A").is_none(), "a signal net has no implicit voltage");
+        assert!(spacing_unknown(&c).unwrap().contains("300 V"));
+        c.net_voltages_v.insert("GND".into(), 100.0);
+        assert_eq!(dv(&c, "GND").unwrap().2, 200.0);
+        assert!(spacing_unknown(&c).unwrap().contains("200 V"));
     }
 
     #[test]
