@@ -6,6 +6,8 @@
 import { useState } from "react";
 import { netNames } from "./panels";
 import { mmToNm } from "../editing";
+import { layerKey, layerName } from "../layers";
+import { positive as num, sizingText, toMm, useImpedance } from "./impedance";
 import { ClearanceMatrix, NetPairs, RuleTable } from "./ruleTables";
 import type { Command, Constraints, NetClass, Report, Snapshot } from "../types";
 
@@ -20,13 +22,6 @@ interface Props {
   onRun?: (check: "erc" | "drc") => void;
 }
 
-const toMm = (nm: number | null | undefined) => (nm === null || nm === undefined ? "" : String(+(nm / 1e6).toFixed(4)));
-/** Parse a positive number from a form field; null = empty, NaN-safe `undefined` = invalid. */
-function num(s: string): number | null | undefined {
-  if (s.trim() === "") return null;
-  const v = Number(s);
-  return Number.isFinite(v) && v > 0 ? v : undefined;
-}
 
 const declared = (m: Record<string, number> | undefined, net: string) => (m?.[net] !== undefined ? String(m[net]) : "");
 
@@ -80,8 +75,11 @@ export function RulesDialog({ snapshot, busy, apply, onClose, reports, onRun }: 
   });
   const [error, setError] = useState<string | null>(null);
   const classes = c?.net_classes ?? [];
-  const blank = { name: "", track_width: "", clearance: "", via_drill: "", via_diameter: "", nets: "" };
+  const blank = { name: "", track_width: "", clearance: "", via_drill: "", via_diameter: "", target_z0: "", nets: "" };
   const [cls, setCls] = useState(blank);
+  // The width that reaches the class's target impedance, per signal layer, from the engine.
+  const target = num(cls.target_z0);
+  const widths = useImpedance(target && c ? { width: c.default_class.track_width, target_z0_ohm: target } : null, snapshot.project.revision);
   const nets = netNames(snapshot);
   const [netSel, setNetSel] = useState(nets[0] ?? "");
   // Prefilled with the preselected net's stored declaration, so Apply never clears it unasked.
@@ -89,7 +87,7 @@ export function RulesDialog({ snapshot, busy, apply, onClose, reports, onRun }: 
   const [volts, setVolts] = useState(() => declared(c?.net_voltages_v, nets[0] ?? ""));
 
   const loadClass = (n: NetClass) =>
-    setCls({ name: n.name, track_width: toMm(n.track_width), clearance: toMm(n.clearance), via_drill: toMm(n.via_drill), via_diameter: toMm(n.via_diameter), nets: n.nets.join(", ") });
+    setCls({ name: n.name, track_width: toMm(n.track_width), clearance: toMm(n.clearance), via_drill: toMm(n.via_drill), via_diameter: toMm(n.via_diameter), target_z0: n.target_z0_ohm ? String(n.target_z0_ohm) : "", nets: n.nets.join(", ") });
 
   const mm = (s: string): number | null | undefined => {
     const v = num(s);
@@ -115,7 +113,13 @@ export function RulesDialog({ snapshot, busy, apply, onClose, reports, onRun }: 
     const tw = mm(cls.track_width), cl = mm(cls.clearance), vd = mm(cls.via_drill), vdi = mm(cls.via_diameter);
     if (!name) return setError("A net class needs a name.");
     if (!tw || !cl || !vd || !vdi) return setError("Track width, clearance, via drill and via diameter must all be positive numbers (mm).");
-    run([{ type: "UpsertNetClass", class: { name, track_width: tw, clearance: cl, via_drill: vd, via_diameter: vdi, nets: cls.nets.split(",").map((n) => n.trim()).filter(Boolean) } }]);
+    if (target === undefined) return setError("The target Z0 must be a positive number (ohm), or empty for none.");
+    // Start from the stored class, so a field this form does not show is sent back unchanged. The
+    // engine keeps a stored target that is omitted, so emptying the field is an explicit clear.
+    const { target_z0_ohm: storedTarget, ...stored }: Partial<NetClass> = classes.find((n) => n.name === name) ?? {};
+    const next: NetClass = { ...stored, name, track_width: tw, clearance: cl, via_drill: vd, via_diameter: vdi, nets: cls.nets.split(",").map((n) => n.trim()).filter(Boolean) };
+    if (target) next.target_z0_ohm = target;
+    run([{ type: "UpsertNetClass", class: next, ...(!target && storedTarget ? { clear_target_z0: true } : {}) }]);
   };
   const applyNet = () => {
     if (!netSel) return setError("Pick a net first.");
@@ -203,8 +207,16 @@ export function RulesDialog({ snapshot, busy, apply, onClose, reports, onRun }: 
             </ul>
           )}
           <div className="grid2">
-            {(["name", "track_width", "clearance", "via_drill", "via_diameter", "nets"] as const).map((k) => {
-              const label = { name: "Class name", track_width: "Class track width (mm)", clearance: "Class clearance (mm)", via_drill: "Class via drill (mm)", via_diameter: "Class via diameter (mm)", nets: "Nets (comma separated)" }[k];
+            {(["name", "track_width", "clearance", "via_drill", "via_diameter", "target_z0", "nets"] as const).map((k) => {
+              const label = {
+                name: "Class name",
+                track_width: "Class track width (mm)",
+                clearance: "Class clearance (mm)",
+                via_drill: "Class via drill (mm)",
+                via_diameter: "Class via diameter (mm)",
+                target_z0: "Target Z0 (Ω, empty = none)",
+                nets: "Nets (comma separated)",
+              }[k];
               return (
                 <label key={k}>
                   {label}
@@ -213,6 +225,29 @@ export function RulesDialog({ snapshot, busy, apply, onClose, reports, onRun }: 
               );
             })}
           </div>
+          {widths.error && <p role="alert" className="error">Impedance unavailable: {widths.error}</p>}
+          {widths.layers && (
+            <ul className="tree" aria-label="Track width for the target Z0">
+              {widths.layers.map((l) => {
+                const w = l.width_for_target;
+                if (!w) return null;
+                return (
+                  <li key={layerKey(l.layer)} className="row">
+                    <span>{layerName(l.layer)}</span>
+                    <span className="muted">
+                      {sizingText(w)}
+                      {w.state === "known" && c && w.value < c.min_track_width ? ", below the board's minimum track width" : ""}
+                    </span>
+                    {w.state === "known" && (
+                      <button type="button" aria-label={`Use the ${layerName(l.layer)} width`} onClick={() => setCls({ ...cls, track_width: toMm(w.value) })}>
+                        Use
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <button type="button" className="primary" disabled={busy} onClick={applyClass}>Save net class</button>
         </section>
         <section aria-label="Net declarations" id="rules-nets">

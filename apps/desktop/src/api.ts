@@ -18,6 +18,8 @@ import type {
   LockState,
   BoardGeometry,
   ConnectivityReport,
+  ImpedanceQuery,
+  StackupImpedance,
   ConnectionReport,
   EngineEvent,
   ModelInfo,
@@ -151,6 +153,7 @@ export const IPC_COMMANDS = [
   "release_check",
   "run_release_checks",
   "connectivity",
+  "stackup_impedance",
   "board_geometry",
   "ai_propose",
   "ai_accept",
@@ -394,6 +397,8 @@ export const api = {
   releaseCheck: () => call<ReleaseCheck>("release_check"),
   runReleaseChecks: () => call<ReleaseCheck>("run_release_checks"),
   connectivity: () => call<ConnectivityReport>("connectivity"),
+  /** Impedance of every signal layer for a track width, and the width or gap that reaches a target (ADR-0082). */
+  stackupImpedance: (query: ImpedanceQuery) => call<StackupImpedance>("stackup_impedance", { query }),
   /** E1 (ADR-0052): the board as fabricated, the geometry DRC checks; the 2D and 3D views draw it. */
   boardGeometry: () => call<BoardGeometry>("board_geometry"),
   aiPropose: (providerId: string, prompt: string) => call<AiProposal>("ai_propose", { provider_id: providerId, prompt }),

@@ -1,15 +1,16 @@
 // PCB Layer Manager: the copper layers of the engine's stackup grouped top / inner / bottom, and
 // the mechanical layer (board outline), each with active-layer, show / hide, lock and colour
-// controls and colour presets (all display state); the stackup itself (kind, copper weight,
-// dielectric gaps, εr, finished thickness, material) and each plane layer's net, edited only through
-// the SetLayerCount / SetStackup / AddZone / EditZone engine commands; and the zones with the
-// engine's fill of each and StitchZones per net (slice E5).
-import { useEffect, useState } from "react";
+// controls and colour presets (all display state); the stackup itself (StackupEditor, and the Layer
+// Stack dialog for the rest of it, ADR-0082), edited only through engine commands; and the zones
+// with the engine's fill of each and StitchZones per net (slice E5).
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { layerCountOptions, layerKey, layerName, stackLayers } from "../layers";
 import { COLOUR_PRESETS, type LayerView } from "../layerView";
-import type { Command, CopperLayer, FillView, Snapshot, Stackup, StackupLayer } from "../types";
-import { netNames } from "./panels";
-import { assignPlaneNet, buildUpUm, planeNet, stitchBlocked, withThickness, zoneNets } from "./planes";
+import type { Command, CopperLayer, FillView, Snapshot } from "../types";
+import { LayerStackDialog } from "./LayerStackDialog";
+import { stitchBlocked, zoneNets } from "./planes";
+import { StackupEditor } from "./StackupEditor";
 
 interface Props {
   snapshot: Snapshot;
@@ -21,24 +22,14 @@ interface Props {
   fills?: FillView[] | null;
 }
 
-/** A full engine Stackup with one layer replaced; fields the engine did not report keep defaults. */
-export function withLayer(s: Snapshot, layer: CopperLayer, patch: Partial<StackupLayer>): Stackup | null {
-  const st = s.project.pcb.board.stackup;
-  if (!st) return null;
-  return { ...st, layers: st.layers.map((l) => (layerKey(l.layer) === layerKey(layer) ? { ...l, ...patch } : l)) };
-}
-
 /** Copper group of a layer for the panel's headings. */
 export const layerGroup = (l: CopperLayer): "Top" | "Inner" | "Bottom" => (l === "top" ? "Top" : l === "bottom" ? "Bottom" : "Inner");
 
 export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = null }: Props) {
-  const outline = snapshot.project.pcb.board.outline;
+  const [stackOpen, setStackOpen] = useState(false);
   const zones = Object.values(snapshot.project.pcb.zones);
-  // Plane-net choices: every net of the design, and the nets the zones already carry.
-  const nets = [...new Set([...netNames(snapshot), ...zones.map((z) => z.net)])].sort();
   const stack = stackLayers(snapshot.project.pcb.board.stackup);
   const st = snapshot.project.pcb.board.stackup;
-  const entries = st?.layers ?? [];
   const order = stack.map((s) => s.layer);
   return (
     <div className="panel-body layer-manager">
@@ -108,92 +99,13 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
       </label>
 
       <h3>Stackup</h3>
-      {!st ? (
-        <p className="empty-state">This project has no explicit stackup: it is treated as a 2-layer board (top and bottom copper).</p>
-      ) : (
-        <>
-          <table className="bom stackup" aria-label="Stackup">
-            <thead>
-              <tr>
-                <th>Layer</th>
-                <th>Type</th>
-                <th title="Copper weight, oz/ft²">Cu oz</th>
-                <th title="Dielectric thickness below this layer, µm">Gap µm</th>
-                <th title="Relative permittivity of the dielectric below this layer">εr</th>
-                <th title="Net of the plane layer's copper (its zones)">Plane net</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((l, i) => {
-                const name = layerName(l.layer);
-                const set = (patch: Partial<StackupLayer>) => {
-                  const next = withLayer(snapshot, l.layer, patch);
-                  if (next) void edit({ type: "SetStackup", stackup: next });
-                };
-                const last = i === entries.length - 1;
-                const pn = l.kind === "plane" ? planeNet(snapshot, l.layer) : "";
-                return (
-                  <tr key={layerKey(l.layer)} data-layer={layerKey(l.layer)}>
-                    <td>{name}</td>
-                    <td>
-                      <select aria-label={`Type ${name}`} value={l.kind ?? "signal"} disabled={busy} onChange={(e) => set({ kind: e.target.value as "signal" | "plane" })}>
-                        <option value="signal">signal</option>
-                        <option value="plane">plane</option>
-                      </select>
-                    </td>
-                    <td>
-                      <NumField label={`Copper oz ${name}`} value={l.copper_oz} step={0.5} disabled={busy} onCommit={(v) => set({ copper_oz: v })} />
-                    </td>
-                    <td>{last ? "—" : <NumField label={`Gap µm ${name}`} value={l.dielectric_after_um} step={10} disabled={busy} onCommit={(v) => set({ dielectric_after_um: Math.round(v) })} />}</td>
-                    <td>{last ? "—" : <NumField label={`εr ${name}`} value={l.er} step={0.1} disabled={busy} onCommit={(v) => set({ er: v })} />}</td>
-                    <td>
-                      {l.kind === "plane" ? (
-                        <select
-                          aria-label={`Plane net ${name}`}
-                          value={pn ?? "__mixed"}
-                          disabled={busy || (pn === "" && outline.length < 3)}
-                          title={pn === "" && outline.length < 3 ? "Draw a board outline first: a new plane zone covers the outline" : "Zones on this layer move to the net (EditZone); with none, one zone over the board outline is added (AddZone)"}
-                          onChange={(e) => {
-                            const cmd = e.target.value ? assignPlaneNet(snapshot, l.layer, e.target.value, outline) : null;
-                            if (cmd) void edit(cmd);
-                          }}
-                        >
-                          {pn === "" && <option value="">— none —</option>}
-                          {pn === null && <option value="__mixed">mixed</option>}
-                          {nets.map((n) => (
-                            <option key={n} value={n}>{n}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <label className="row">
-            <span className="muted">Board thickness (mm)</span>
-            <NumField
-              label="Board thickness mm"
-              value={Number((st.board_thickness / 1e6).toFixed(3))}
-              step={0.1}
-              disabled={busy}
-              title="Finished thickness: the dielectric gaps are scaled so the build-up totals it (copper kept); sent as SetStackup"
-              onCommit={(v) => void edit({ type: "SetStackup", stackup: withThickness(st, Math.round(v * 1e6)) })}
-            />
-          </label>
-          <label className="row">
-            <span className="muted">Dielectric</span>
-            <TextField label="Dielectric material" value={st.dielectric} disabled={busy} onCommit={(v) => void edit({ type: "SetStackup", stackup: { ...st, dielectric: v } })} />
-          </label>
-          <p className="muted hint" data-build-up-um={Math.round(buildUpUm(st))}>
-            Build-up {Math.round(buildUpUm(st))} µm against the declared {Math.round(st.board_thickness / 1000)} µm (the engine refuses more than ±10 % apart). Every edit is a SetStackup
-            command the engine validates. Solder mask, silkscreen and paste layers are not in the engine stackup yet, so they are not listed.
-          </p>
-        </>
+      <StackupEditor snapshot={snapshot} busy={busy} edit={edit} />
+      {st && (
+        <button type="button" onClick={() => setStackOpen(true)} title="Templates, core and prepreg, impedance per layer, via spans and differential pairs">
+          Edit layer stack…
+        </button>
       )}
+      {stackOpen && createPortal(<LayerStackDialog snapshot={snapshot} busy={busy} edit={edit} onClose={() => setStackOpen(false)} />, document.body)}
 
       <h3>Zones and fills</h3>
       {zones.length === 0 ? (
@@ -242,57 +154,5 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
         </>
       )}
     </div>
-  );
-}
-
-/** A number cell that sends on Enter or blur, and only a changed, finite value. */
-function NumField({ label, value, step, disabled, title, onCommit }: { label: string; value: number; step: number; disabled: boolean; title?: string; onCommit: (v: number) => void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const commit = () => {
-    const v = Number(text);
-    setText(String(value));
-    if (text.trim() !== "" && Number.isFinite(v) && v !== value) onCommit(v);
-  };
-  return (
-    <input
-      type="number"
-      aria-label={label}
-      value={text}
-      step={step}
-      disabled={disabled}
-      title={title}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        else if (e.key === "Escape") setText(String(value));
-      }}
-    />
-  );
-}
-
-/** A text field that sends a changed, non-empty value on Enter or blur. */
-function TextField({ label, value, disabled, onCommit }: { label: string; value: string; disabled: boolean; onCommit: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const commit = () => {
-    const v = text.trim();
-    setText(value);
-    if (v && v !== value) onCommit(v);
-  };
-  return (
-    <input
-      type="text"
-      aria-label={label}
-      value={text}
-      disabled={disabled}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        else if (e.key === "Escape") setText(value);
-      }}
-    />
   );
 }
