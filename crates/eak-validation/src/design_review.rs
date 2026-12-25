@@ -1,5 +1,5 @@
 //! Design review checks (ERC-026..032): what a senior engineer looks for in a schematic review
-//! that connectivity alone does not show: decoupling per IC, I2C pull-ups, floating control
+//! that connectivity alone does not show: decoupling per supply pin, I2C pull-ups, floating control
 //! pins, USB-C CC termination, crystal load capacitors, regulator capacitors and LED current
 //! limiting.
 //!
@@ -26,8 +26,15 @@ use eak_engineering::calc::parse_value;
 use eak_engineering::netlist::{Net, Netlist, PinRef};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Capacitors from this value up are bulk storage: they serve a regulator, not an IC's pins.
-const BULK_F: f64 = 22e-6;
+/// The largest capacitor that decouples an IC's supply pin; larger ones are bulk storage.
+const LOCAL_MAX_F: f64 = 4.7e-6;
+/// The smallest bulk capacitor, and the smallest regulator output capacitor when the part has no
+/// `output_capacitance_min` rating.
+const STORAGE_MIN_F: f64 = 1e-6;
+/// An IC with this many supply pins on a net wants a bulk capacitor besides the local ones.
+const BULK_PINS: usize = 3;
+/// A resistor up to this value in series with a capacitor adds ESR; the capacitor still counts.
+const ESR_MAX_OHM: f64 = 1.0;
 /// Series resistors up to this value keep an I2C line one line (damping resistors).
 const I2C_SERIES_MAX_OHM: f64 = 470.0;
 /// I2C low-level output: 3 mA at 0.4 V, which sets the smallest pull-up.
@@ -49,8 +56,8 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
     vec![
         rule(
             "ERC-026",
-            "Decoupling capacitor per IC",
-            "each supply net needs a capacitor to ground per IC with a supply pin on it, plus one per regulator on it; 22 uF and above is bulk and does not count for an IC",
+            "Decoupling capacitor per supply pin",
+            "every supply pin of an IC needs its own capacitor to ground of at most 4.7 uF on its net; larger ones, one per regulator on the net and the bulk capacitor of an IC with three or more supply pins do not count",
             src,
         ),
         rule(
@@ -80,7 +87,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "ERC-031",
             "Regulator input and output capacitors",
-            "a capacitor to ground on each regulator input and output net (behind the inductor for a switching regulator)",
+            "a capacitor to ground on each regulator input and output net (behind the inductor for a switching regulator); per output one of at least output_capacitance_min (1 uF when the part has no such rating), besides one bulk capacitor per IC with three or more supply pins on the net",
             src,
         ),
         rule(
@@ -96,11 +103,11 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
 pub(crate) fn limitations() -> Vec<String> {
     vec![
         "ERC-026..032 are name, pin-type and value heuristics; a warning needs an engineer's judgement and no finding does not prove the circuit".into(),
-        "ERC-026 counts capacitors per net: it cannot tell which IC a capacitor sits next to, and extra capacitors on one IC can hide a missing one on another".into(),
+        "ERC-026 counts capacitors per net against supply pins and names the pins left over by distance on the sheet: the count is reliable, the pin named is a guess, and an extra capacitor on one IC can hide a missing one on another".into(),
         "ERC-027 finds a bus by a pin named only SDA/SCL or a net named SDA/SCL; a multi-function pin alone does not make one, and pull-ups inside an IC are not known".into(),
         "ERC-028 knows control pins by name only: strapping pins named as plain GPIO (ESP32 IO0, IO2, IO8, IO9 and similar) are not checked, nor is the level a pin is tied to".into(),
         "ERC-030 does not know load capacitors built into the oscillator pins of an IC".into(),
-        "ERC-031 checks that capacitors exist, not their value, ESR or voltage".into(),
+        "ERC-031 does not check input capacitance, ESR, DC bias loss or voltage, and assumes 1 uF as the smallest output capacitor when the part has no output_capacitance_min rating".into(),
         "ERC-032 checks that a series resistance exists, not the resulting LED current".into(),
     ]
 }
@@ -544,6 +551,18 @@ impl<'a> Ctx<'a> {
         caps
     }
 
+    /// Capacitors from a net to ground, also behind a small series (ESR) resistor.
+    fn rail_caps(&self, net: &str) -> Vec<&Part<'a>> {
+        let mut caps = self.caps_to_ground(net);
+        for (r, other) in self.resistors(net) {
+            let esr = leading_value(&r.s.value).is_some_and(|v| v <= ESR_MAX_OHM);
+            if esr && !self.is_ground(other) && !self.is_supply(other) {
+                caps.extend(self.caps_to_ground(other));
+            }
+        }
+        caps
+    }
+
     /// Two-terminal resistors on a net with their other net.
     fn resistors(&self, net: &str) -> Vec<(&Part<'a>, &'a str)> {
         let mut v = vec![];
@@ -688,87 +707,183 @@ fn rails<'a>(c: &Ctx<'a>, part: &Part<'a>) -> Rails<'a> {
     r
 }
 
-/// What wants a capacitor on a supply net: ICs with their supply pin, and regulators.
+/// A supply pin of an IC.
+type SupplyPin<'c, 'a> = (&'c Part<'a>, &'a SymbolPin);
+
+/// What wants a capacitor on a supply net: supply pins of ICs, and regulators.
 #[derive(Default)]
 struct Need<'c, 'a> {
-    ics: Vec<(&'c Part<'a>, &'a SymbolPin)>,
+    pins: Vec<SupplyPin<'c, 'a>>,
     regulators: Vec<&'c Part<'a>>,
 }
 
-/// ERC-026: capacitors to ground on each supply net against the ICs and regulators on it.
-fn decoupling(c: &Ctx, out: &mut Out) {
-    let mut need: BTreeMap<&str, Need> = BTreeMap::new();
+impl<'c, 'a> Need<'c, 'a> {
+    /// ICs with so many supply pins on the net that they want a bulk capacitor too.
+    fn bulk_users(&self) -> Vec<&'c Part<'a>> {
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut v = vec![];
+        for (part, _) in &self.pins {
+            let n = count.entry(part.s.id.as_str()).or_default();
+            *n += 1;
+            if *n == BULK_PINS {
+                v.push(*part);
+            }
+        }
+        v
+    }
+}
+
+fn supply_needs<'c, 'a>(c: &'c Ctx<'a>) -> BTreeMap<&'a str, Need<'c, 'a>> {
+    let mut needs: BTreeMap<&'a str, Need<'c, 'a>> = BTreeMap::new();
     for part in c.of_kind(Kind::Ic) {
         if is_regulator(part) {
             let r = rails(c, part);
             let nets: BTreeSet<&str> = r.inputs.keys().chain(r.outputs.keys()).copied().collect();
             for net in nets {
-                need.entry(net).or_default().regulators.push(part);
+                needs.entry(net).or_default().regulators.push(part);
             }
             continue;
         }
-        let (refdes, pins) = (&part.s.refdes, &part.def.symbol.pins);
-        if !pins.iter().any(supply_pin) {
-            let why = format!("{refdes}: no supply pin in its library definition");
-            out.not_checked("ERC-026", why);
-        }
         let mut seen = BTreeSet::new();
-        for q in pins.iter().filter(|q| supply_pin(q)) {
+        for q in part.def.symbol.pins.iter().filter(|q| supply_pin(q)) {
             let Some(net) = c.wired(part, &q.number) else {
                 continue;
             };
-            if !c.is_ground(&net.name) && seen.insert(net.name.as_str()) {
-                let entry = need.entry(net.name.as_str()).or_default();
-                entry.ics.push((part, q));
+            let net = net.name.as_str();
+            // Pins drawn on top of each other are one supply pin group.
+            let drawn = (net, q.name.as_str(), q.position.x, q.position.y);
+            if !c.is_ground(net) && seen.insert(drawn) {
+                needs.entry(net).or_default().pins.push((part, q));
             }
         }
     }
-    for (net, wants) in need {
-        let (ics, regulators) = (wants.ics, wants.regulators);
-        let Some((first, first_pin)) = ics.first() else {
-            continue;
-        };
-        let caps = c.caps_to_ground(net);
-        let bulk = |cap: &&&Part| farads(&cap.s.value).is_some_and(|v| v >= BULK_F * 0.999);
-        let local = caps.len() - caps.iter().filter(bulk).count();
-        let wanted = ics.len() + regulators.len();
-        if local >= ics.len() && caps.len() >= wanted {
+    needs
+}
+
+/// Capacitance of a part, 0 when its value cannot be read.
+fn cap_size(part: &Part) -> f64 {
+    farads(&part.s.value).unwrap_or(0.0)
+}
+
+/// The supply pins left without a capacitor when each capacitor serves one pin, nearest pairs
+/// on the sheet first.
+fn bare_pins<'c, 'a>(
+    c: &Ctx,
+    pins: &[SupplyPin<'c, 'a>],
+    caps: &[&Part],
+) -> Vec<SupplyPin<'c, 'a>> {
+    let mut pairs = vec![];
+    for (i, (part, q)) in pins.iter().enumerate() {
+        let pin = c.p.pin_position(part.s, &q.number);
+        let at = pin.unwrap_or(part.s.position);
+        for (k, cap) in caps.iter().enumerate() {
+            let to = cap.s.position;
+            let far = ((at.x - to.x) as f64).hypot((at.y - to.y) as f64);
+            pairs.push((part.s.sheet_id != cap.s.sheet_id, far, i, k));
+        }
+    }
+    pairs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let (mut served, mut used) = (BTreeSet::new(), BTreeSet::new());
+    for (_, _, i, k) in pairs {
+        if !served.contains(&i) && !used.contains(&k) {
+            served.insert(i);
+            used.insert(k);
+        }
+    }
+    let all = pins.iter().enumerate();
+    let left = all.filter(|(i, _)| !served.contains(i));
+    left.map(|(_, pin)| *pin).collect()
+}
+
+/// ERC-026: a local capacitor to ground for every supply pin of an IC.
+fn decoupling(c: &Ctx, out: &mut Out) {
+    for part in c.of_kind(Kind::Ic) {
+        let (refdes, pins) = (&part.s.refdes, &part.def.symbol.pins);
+        if !is_regulator(part) && !pins.iter().any(supply_pin) {
+            let why = format!("{refdes}: no supply pin in its library definition");
+            out.not_checked("ERC-026", why);
+        }
+    }
+    for (net, need) in supply_needs(c) {
+        if need.pins.is_empty() {
             continue;
         }
-        let users: Vec<String> = ics
+        let caps = c.rail_caps(net);
+        let mut local = caps.clone();
+        local.retain(|x| cap_size(x) <= LOCAL_MAX_F * 1.001);
+        local.sort_by(|a, b| {
+            let size = cap_size(b).total_cmp(&cap_size(a));
+            size.then_with(|| a.s.refdes.cmp(&b.s.refdes))
+        });
+        // Regulators and bulk storage use the larger capacitors first. What they still lack comes
+        // out of the local ones: any size for a regulator, 1 µF and up for bulk storage.
+        let big = caps.len() - local.len();
+        let regulators = need.regulators.len();
+        let lacking = regulators.saturating_sub(big);
+        let claims = (regulators + need.bulk_users().len()).saturating_sub(big);
+        let first = local.iter().take(claims);
+        let storage = first.filter(|x| cap_size(x) >= STORAGE_MIN_F * 0.999);
+        let taken = storage.count().max(lacking).min(local.len());
+        let local = local.split_off(taken);
+
+        let bare = bare_pins(c, &need.pins, &local);
+        let Some((first, first_pin)) = bare.first() else {
+            let mut unread = local.clone();
+            unread.retain(|x| farads(&x.s.value).is_none());
+            if local.len() - unread.len() < need.pins.len() {
+                let why = format!("{net}: the value of {} cannot be read", names(&unread));
+                out.not_checked("ERC-026", why);
+            }
+            continue;
+        };
+        let users: Vec<String> = bare
             .iter()
-            .map(|(x, q)| format!("{}.{}", x.s.refdes, q.name))
+            .map(|(x, q)| format!("{}.{} ({})", x.s.refdes, q.name, q.number))
             .collect();
         let users = users.join(", ");
-        let have = match caps.len() {
-            0 => "no capacitor to ground".to_string(),
-            n => format!("{n} capacitor(s) to ground ({})", names(&caps)),
-        };
-        let bulk_note = match caps.len() - local {
-            0 => String::new(),
-            n => format!(", {n} of them bulk (22 µF or more)"),
-        };
-        let also = match regulators.is_empty() {
-            true => String::new(),
-            false => format!(" and regulator(s) {}", names(&regulators)),
-        };
-        let msg = format!(
-            "supply net {net} has {have}{bulk_note} for {users}{also}: {wanted} expected, {} of them local decoupling",
-            ics.len()
+        let mut msg = format!(
+            "supply net {net}: no decoupling capacitor left for {users}; {} supply pin(s) share {} local capacitor(s)",
+            need.pins.len(),
+            local.len()
         );
+        if !local.is_empty() {
+            msg.push_str(&format!(" ({})", names(&local)));
+        }
+        if big + taken > 0 {
+            let n = big + taken;
+            msg.push_str(&format!(", {n} more are bulk or regulator capacitors"));
+        }
+        let ids: BTreeSet<&Id> = bare.iter().map(|(x, _)| &x.s.id).collect();
         let at = Place {
-            objects: ics.iter().map(|(x, _)| x.s.id.clone()).collect(),
+            objects: ids.into_iter().cloned().collect(),
             point: c.p.pin_position(first.s, &first_pin.number),
         };
         let fix = format!(
-            "Give each of {users} its own decoupling capacitor from {net} to ground next to its supply pin (100 nF is usual; take value and count from the datasheet)."
+            "Give {users} its own decoupling capacitor from {net} to ground next to the pin (100 nF is usual; take value and count from the datasheet)."
         );
         out.warn("ERC-026", msg, at, &format!("net:{net}"), fix);
     }
 }
 
-/// ERC-031: a capacitor to ground on every input and output net of a regulator.
+/// The smallest output capacitor of a regulator, `None` where any capacitor will do: internal
+/// supplies brought out by a switching regulator (VCC) and voltage references.
+fn min_output_f(part: &Part, how: &str) -> Option<f64> {
+    let main = output_name(how) || how.starts_with("output through");
+    let aux = part.has_switch_node() && !main;
+    if aux || has_word(&part.words(), "REFERENCE REFERENCES") {
+        return None;
+    }
+    let mut ratings = part.def.ratings.iter();
+    let rated = ratings.find(|r| r.name == "output_capacitance_min" && r.unit == "F");
+    Some(rated.map_or(STORAGE_MIN_F, |r| r.value))
+}
+
+/// ERC-031: a capacitor to ground on every input and output net of a regulator, and one of at
+/// least the minimum output capacitance per output that no bulk user of the net needs itself.
 fn regulator_capacitors(c: &Ctx, out: &mut Out) {
+    let needs = supply_needs(c);
+    // Regulator outputs seen on each net so far: each needs its own capacitor.
+    let mut outputs: BTreeMap<&str, usize> = BTreeMap::new();
     for part in c.of_kind(Kind::Ic) {
         if !is_regulator(part) {
             continue;
@@ -780,10 +895,47 @@ fn regulator_capacitors(c: &Ctx, out: &mut Out) {
         }
         for (side, nets) in [("input", r.inputs), ("output", r.outputs)] {
             for (net, how) in nets {
-                if !c.caps_to_ground(net).is_empty() {
-                    continue;
+                let caps = c.rail_caps(net);
+                let mut msg =
+                    format!("{refdes} {side} net {net} ({how}) has no capacitor to ground");
+                if !caps.is_empty() {
+                    if side == "input" {
+                        continue;
+                    }
+                    let Some(min) = min_output_f(part, &how) else {
+                        continue;
+                    };
+                    let nth = outputs.entry(net).or_default();
+                    *nth += 1;
+                    let bulk = needs.get(net).map(Need::bulk_users).unwrap_or_default();
+                    let wanted = *nth + bulk.len();
+                    let from = |min: f64| {
+                        let sizes = caps.iter().map(|x| cap_size(x));
+                        sizes.filter(|v| *v >= min * 0.999).count()
+                    };
+                    let (fit, storage) = (from(min), from(min.min(STORAGE_MIN_F)));
+                    let enough = |more: usize| fit + more >= *nth && storage + more >= wanted;
+                    if enough(0) {
+                        continue;
+                    }
+                    let mut unread = caps.clone();
+                    unread.retain(|x| farads(&x.s.value).is_none());
+                    if enough(unread.len()) {
+                        let list = names(&unread);
+                        let why = format!("{refdes} {net}: the value of {list} cannot be read");
+                        out.not_checked("ERC-031", why);
+                        continue;
+                    }
+                    let min_uf = (min * 1e9).round() / 1e3;
+                    msg = format!(
+                        "{refdes} output net {net} ({how}) has {fit} capacitor(s) of {min_uf} µF or more to ground among {}; one per regulator output is expected",
+                        names(&caps)
+                    );
+                    if !bulk.is_empty() {
+                        let list = names(&bulk);
+                        msg.push_str(&format!(" besides the bulk capacitor of {list}"));
+                    }
                 }
-                let msg = format!("{refdes} {side} net {net} ({how}) has no capacitor to ground");
                 let at = Place {
                     objects: vec![part.s.id.clone()],
                     point: Some(part.s.position),

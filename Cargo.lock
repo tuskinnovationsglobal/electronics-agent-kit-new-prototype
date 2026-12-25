@@ -1071,6 +1071,7 @@ version = "0.2.0"
 dependencies = [
  "eak-core",
  "eak-engineering",
+ "eak-validation",
  "rusqlite",
  "serde",
  "serde_json",

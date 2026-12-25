@@ -563,14 +563,14 @@ impl Grid {
                 // In the gap: count filled void cells across the spoke.
                 let mut n = 1;
                 for side in [1, -1] {
-                    let (mut cc, mut rr) = (c + side * dir.1, r + side * dir.0);
+                    let (mut cc, mut rr) = (c - side * dir.1, r + side * dir.0);
                     while self.inside(cc, rr) {
                         let j = rr as usize * self.cols + cc as usize;
                         if !filled(j) || !void.contains(self.center(cc as usize, rr as usize)) {
                             break;
                         }
                         n += 1;
-                        cc += side * dir.1;
+                        cc -= side * dir.1;
                         rr += side * dir.0;
                     }
                 }
@@ -735,6 +735,9 @@ pub fn fill_zone_raw_with_relief(
             radius: (rule.spoke_width + pitch) as f64 / 2.0 - 1.0,
         }
     };
+    // A spoke squeezed below the minimum track width (fine-pitch neighbours) is dropped, never
+    // drawn: the pad keeps its other spokes, or is left for a track or an escape via.
+    let min_spoke = p.constraints.min_track_width;
     // Try cardinal spokes first; if all 4 cardinal spokes fail for a pad, fall back to
     // 45-degree diagonal spokes (`DIAG_SPOKE_DIRS`).
     let mut use_diag = vec![false; pads.len()];
@@ -767,6 +770,7 @@ pub fn fill_zone_raw_with_relief(
                 } else {
                     (false, None)
                 };
+                let connected = connected && narrowest.is_none_or(|w| w >= min_spoke);
                 next[k][d] = connected;
                 spokes.push(Spoke {
                     dir: *dir,

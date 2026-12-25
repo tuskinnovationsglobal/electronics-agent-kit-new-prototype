@@ -56,10 +56,10 @@
     board is routed again with such vias allowed, first for the nets left open, then for all nets,
     and a run that leaves fewer connections open is kept: the strict rule alone lost connections on
     two benchmark boards. A board that cannot be completed therefore takes up to three runs.
-    Two kinds of pad are left out: balls of a ball grid, where a via on the ball stays possible at a high price, and exposed pads and tabs, which
-    need thermal vias. **DRC-036** (warning) reports every other via on an SMD pad, balls included,
-    whoever placed it. There is no setting per net class or fabricator yet; the rule can be
-    re-graded or switched off in the project (ADR-0046).
+    Two kinds of pad are left out: balls of a ball grid, where a via on the ball stays possible at
+    a high price, and exposed pads and tabs, which need thermal vias. **DRC-036** (warning) reports
+    every other via on an SMD pad, balls included, whoever placed it. There is no setting per net
+    class or fabricator yet; the rule can be re-graded or switched off in the project (ADR-0046).
   - **The gap of a declared pair replaces the net-class clearance between its members.** Before, a
     pair with a gap below that clearance was refused and routed as two nets. The board minimum,
     voltage, net-pair and matrix rules still apply between them.

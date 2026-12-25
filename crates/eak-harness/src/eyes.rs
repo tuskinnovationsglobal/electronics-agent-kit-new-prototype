@@ -4,7 +4,7 @@
 //! * `render_schematic` writes SVG, PDF and PNG files of one sheet or all sheets into
 //!   `<project>/output/schematic-rev-N/` and returns the paths, page sizes and the bounding box
 //!   of every symbol, label and bus.
-//! * `schematic_readability` runs `eak_validation::readability` (SCH-001..SCH-015).
+//! * `schematic_readability` runs `eak_validation::readability` (SCH-001..SCH-016).
 //!
 //! The board has its own tool in `board_eyes` (ADR-0085).
 
@@ -61,7 +61,7 @@ pub fn tool_specs() -> Vec<(&'static str, Category, &'static str, Value)> {
         (
             READABILITY,
             Category::Validation,
-            "Geometric neatness of the schematic: objects off the sheet, off-grid parts, overlapping bodies, wires through symbols, crossings, slanted wires, overprinted text, stacked labels, label-only connectivity, floating parts, distant decoupling, wrong-way power ports, crowded sheets. Typed findings SCH-001..SCH-015 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat` (true only when every rule was evaluated and reported no warning or error). Says nothing about electrical correctness: run ERC for that. A run over every sheet is stored as evidence.",
+            "Geometric neatness of the schematic: objects off the sheet, off-grid parts, overlapping bodies, wires through symbols, crossings, slanted wires, overprinted text, stacked labels, label-only connectivity, floating parts, distant decoupling, wrong-way power ports, crowded sheets, pins or ports touching another net. Typed findings SCH-001..SCH-016 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat` (true only when every rule was evaluated and reported no warning or error). Says nothing about electrical correctness: run ERC for that. A run over every sheet is stored as evidence.",
             props(json!({"sheet": sheet()}), &[]),
         ),
         crate::board_eyes::tool_spec(),

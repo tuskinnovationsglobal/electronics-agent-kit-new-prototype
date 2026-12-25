@@ -9,11 +9,15 @@
 //!    symbol body; where no such wire exists both sides get a label of the same net instead.
 //! 4. The netlist of the result is compared with the original. Any difference refuses the
 //!    command. All work happens on a copy, so a refusal leaves the project untouched.
+//! 5. The result is compared with that of `LayoutSchematic` by readability score. When that one
+//!    is better, the answer says so and names it.
 
 use crate::command::{connection_points_of, symbol_bounds_nm, Applied, CommandError};
+use crate::schematic_layout::layout_sheet;
 use eak_core::geom::{point_segment_distance, to_mm};
 use eak_core::*;
 use eak_engineering::netlist::{self, Netlist};
+use eak_validation::readability;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,15 +73,32 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
             s.position = at;
         }
     }
-    let applied = rewire(p, &mut next, sheet, &before, &geometry)?;
+    let mut applied = rewire(p, &mut next, sheet, &before, &geometry)?;
+    let better = better_layout(&next, sheet);
     if next.schematic == p.schematic {
-        return Err(CommandError::NothingTo(
-            "tidy: symbols and wires are already cleanly arranged".into(),
-        ));
+        let mut text = "tidy: every symbol and wire is where this command puts it".to_string();
+        if let Some(better) = better {
+            text = format!("{text}, but {better}");
+        }
+        return Err(CommandError::NothingTo(text));
     }
     prove_unchanged(&before, &netlist::build(&next))?;
     *p = next;
+    applied
+        .warnings
+        .extend(better.map(|b| format!("tidy: {b}")));
     Ok(applied)
+}
+
+/// What to say when `LayoutSchematic` would draw the tidied sheet better, by readability score.
+fn better_layout(tidied: &Project, sheet: &Id) -> Option<String> {
+    let score = |p: &Project| readability::run(p, Some(sheet)).score;
+    let mut other = tidied.clone();
+    layout_sheet(&mut other, sheet).ok()?;
+    let (ours, theirs) = (score(tidied)?, score(&other)?);
+    (theirs > ours).then(|| {
+        format!("this drawing scores {ours:.1} for readability and that of LayoutSchematic {theirs:.1}; run LayoutSchematic on this sheet instead")
+    })
 }
 
 /// Refuse a result whose connectivity, net names included, is not exactly the original one.

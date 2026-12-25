@@ -2,7 +2,7 @@
 //! reported and one the rule cannot judge (UNKNOWN with the reason, never PASS). Every circuit
 //! is built with typed commands.
 
-use eak_core::{builtin, Id, LabelKind, PinType, Point, Project, Rotation};
+use eak_core::{builtin, Id, LabelKind, PinType, Point, Project, Rating, Rotation};
 use eak_runtime::{fixtures, Actor, Command as C, CommandRequest, Engine};
 use eak_validation::{erc, Bound, CheckState, Finding, Severity};
 
@@ -170,7 +170,7 @@ fn a_complete_sensor_board_passes_and_a_stripped_one_does_not() {
     }
     // The live test this module answers: no decoupling, no I2C pull-ups, no EN pull-up.
     let p = sensor_board(&["C3", "C4", "R1", "R2", "R3"]).done();
-    one(&p, "ERC-026", &["+3V3", "U2.3V3", "U3.VDD", "3 expected"]);
+    one(&p, "ERC-026", &["+3V3", "U2.3V3 (3)", "U3.VDD (3)"]);
     let i2c = found(&p, "ERC-027");
     assert_eq!(i2c.len(), 2, "{i2c:?}");
     assert!(i2c.iter().any(|f| f.message.contains("net SDA has no")));
@@ -183,18 +183,33 @@ fn erc_026_counts_capacitors_per_ic() {
     // One of the two IC capacitors is missing: the net still has two, ERC-010 is content.
     let p = sensor_board(&["C4"]).done();
     assert!(found(&p, "ERC-010").is_empty());
-    one(&p, "ERC-026", &["2 capacitor(s)", "C2, C3"]);
+    one(&p, "ERC-026", &["2 supply pin(s) share 1", "(C3)"]);
     // Bulk capacitors do not decouple an IC.
     let mut p = sensor_board(&[]).done();
     set_value(&mut p, "C3", "100u");
     set_value(&mut p, "C4", "47uF/10V");
-    one(&p, "ERC-026", &["2 of them bulk"]);
+    one(&p, "ERC-026", &["share 0", "3 more are bulk"]);
+    // A value that cannot be read may or may not decouple.
+    set_value(&mut p, "C3", "tbd");
+    set_value(&mut p, "C4", "100n");
+    unknown(&p, "ERC-026", "the value of C3 cannot be read");
     // An IC whose library part has no supply pin cannot be judged.
     let mut p = sensor_board(&[]).done();
     let def = p.library.get_mut("SHT40_DFN-4").unwrap();
     def.symbol.pins[2].name = "A1".into();
     def.symbol.pins[2].electrical_type = PinType::Bidirectional;
     unknown(&p, "ERC-026", "U3: no supply pin");
+}
+
+#[test]
+fn erc_026_names_the_supply_pin_left_without_a_capacitor() {
+    let mut b = Board::new();
+    b.part("ATTINY85_SOIC-8", "U1", "", "4=GND 8=+5V");
+    b.part("C_0603", "C1", "100n", "1=+5V 2=GND");
+    b.part("R_0603", "R1", "1k", "1=A 2=B");
+    b.part("ATTINY85_SOIC-8", "U2", "", "4=GND 8=+5V");
+    let f = one(&b.done(), "ERC-026", &["left for U2.VCC (8);"]);
+    assert_eq!(f.objects.len(), 1, "{f:?}");
 }
 
 #[test]
@@ -364,6 +379,35 @@ fn erc_031_checks_linear_and_switching_regulators() {
     one(&p, "ERC-031", &["U1 output net +5V", "through L1"]);
     // Without the inductor the output net is not known.
     unknown(&buck(&["L1"]), "ERC-031", "no output found");
+}
+
+#[test]
+fn erc_031_wants_a_real_output_capacitor() {
+    // Decoupling capacitors on the output net are not the output capacitor.
+    let mut p = sensor_board(&["C2"]).done();
+    let words = ["U1 output net +3V3", "0 capacitor(s) of 1 µF"];
+    one(&p, "ERC-031", &words);
+    set_value(&mut p, "C3", "tbd");
+    unknown(&p, "ERC-031", "the value of C3 cannot be read");
+    // The part's own minimum counts when the library has it.
+    let mut p = sensor_board(&[]).done();
+    passes(&p, "ERC-031");
+    let def = p.library.get_mut("AMS1117-3.3_SOT-223").unwrap();
+    def.ratings.push(Rating {
+        name: "output_capacitance_min".into(),
+        value: 22e-6,
+        unit: "F".into(),
+        source: "test".into(),
+        verified: false,
+    });
+    one(&p, "ERC-031", &["0 capacitor(s) of 22 µF"]);
+    set_value(&mut p, "C2", "22u");
+    passes(&p, "ERC-031");
+    // An ESR resistor in series with the output capacitor.
+    let mut b = sensor_board(&["C2"]);
+    b.part("R_0603", "R4", "0.22", "1=+3V3 2=ESR");
+    b.part("C_0805", "C6", "22u", "1=ESR 2=GND");
+    passes(&b.done(), "ERC-031");
 }
 
 #[test]

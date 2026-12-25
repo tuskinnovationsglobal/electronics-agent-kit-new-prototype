@@ -22,6 +22,7 @@
 //! | SCH-013 | decoupling capacitor far from the supply pin it serves | warning |
 //! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
 //! | SCH-015 | sheet too dense; almost empty | warning; info |
+//! | SCH-016 | symbol pin, port or label touches a wire, pin or port of another net | error |
 //!
 //! `neat` is the one value an orchestrator can gate on. Error-level findings hold the PCB gate for
 //! agents (ADR-0083). The rules are not in `eak_core::RULE_FAMILIES`, so a project cannot
@@ -30,7 +31,7 @@
 use crate::erc::is_ground_net;
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
-use eak_core::geom::{mm, point_segment_distance, segments_intersect};
+use eak_core::geom::{mm, point_segment_distance, segment_segment_distance, segments_intersect};
 use eak_core::{
     Id, LabelKind, NetLabel, Nm, PinType, Point, PowerStyle, Project, Rect, Sheet, SymbolInstance,
     Wire, ON_SEGMENT_TOL_NM,
@@ -56,8 +57,10 @@ pub const SPARSE: f64 = 0.01;
 const STACKED_MM: f64 = 1.27;
 /// Overlaps shallower than this are touching, not overlapping, mm.
 const TOUCH: f64 = 0.1;
+/// Lines of two nets closer than this look connected, mm: their strokes are 0.25 mm wide.
+const APART: f64 = 0.2;
 
-const RULES: [(&str, &str, &str); 15] = [
+const RULES: [(&str, &str, &str); 16] = [
     (
         "SCH-001",
         "Object outside the sheet, its border or over the title block",
@@ -109,6 +112,11 @@ const RULES: [(&str, &str, &str); 15] = [
         "Sheet occupancy",
         "1 % to 50 % of the area inside the border",
     ),
+    (
+        "SCH-016",
+        "Symbol, port or label touches a wire of another net",
+        "pin lines, port drawings and label points at least 0.2 mm from the wires, pins and ports of other nets",
+    ),
 ];
 
 /// Counts and ratios of one sheet.
@@ -145,6 +153,8 @@ pub struct SheetMetrics {
     pub floating_symbols: usize,
     pub distant_decoupling: usize,
     pub misdirected_power_ports: usize,
+    /// Pins, ports and labels drawn on something of another net.
+    pub false_connections: usize,
     /// Symbol and label extents over the area inside the border less the title block.
     pub occupancy: f64,
 }
@@ -227,8 +237,9 @@ fn limitations() -> Vec<String> {
         "Text is measured with Helvetica metrics at the positions of the SVG/PDF export; the desktop canvas uses the same positions with another font",
         "Bodies are bounding boxes, so a wire through the empty corner of a round or triangular body counts as inside it",
         "Label-only connectivity counts a pin with a short wire stub to a label as wired",
-        "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin is assumed to be the one served",
+        "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin, or pin of a larger part of its group, is assumed to be the one served",
         "Occupancy adds up extents, so overlapping objects count twice",
+        "SCH-016 looks at lines: the name of a label over a wire of another net is SCH-008, a wire through a body SCH-004, two wires that cross SCH-005",
         "Thresholds are EAK drawing practice, not a published standard",
     ]
     .into_iter()
@@ -344,6 +355,7 @@ fn check_sheet(p: &Project, nl: &Netlist, s: &Sheet, n: usize) -> (Vec<Finding>,
     decoupling(&v, nl, &mut f);
     power_ports(&v, &mut f);
     let occupancy = occupancy(&v, &mut f);
+    false_connections(&v, nl, &mut f);
     let count = |rules: &[&str]| {
         f.iter()
             .filter(|x| rules.contains(&x.rule_id.as_str()))
@@ -378,6 +390,7 @@ fn check_sheet(p: &Project, nl: &Netlist, s: &Sheet, n: usize) -> (Vec<Finding>,
         floating_symbols: count(&["SCH-012"]),
         distant_decoupling: count(&["SCH-013"]),
         misdirected_power_ports: count(&["SCH-014"]),
+        false_connections: count(&["SCH-016"]),
         occupancy,
     };
     (f, metrics)
@@ -788,13 +801,23 @@ fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             (true, false) => (b, &cap.pins[1]),
             _ => continue,
         };
+        // In a group (a circuit block) it may also serve a part without a power pin, such as the
+        // connector a supply comes in on.
+        let group = v.p.schematic.group_of(&cap.s.id);
+        let mate = |id: &Id| {
+            let big = |x: &Part| x.s.id == *id && x.pins.len() > 2;
+            group.is_some_and(|g| g.members.contains(id)) && v.parts.iter().any(big)
+        };
         let served: Vec<_> = nl
             .nets
             .get(rail)
             .map(|n| n.pins.as_slice())
             .unwrap_or_default()
             .iter()
-            .filter(|q| matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut))
+            .filter(|q| {
+                matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut)
+                    || mate(&q.symbol_id)
+            })
             .collect();
         let nearest = served
             .iter()
@@ -925,6 +948,104 @@ fn occupancy(v: &View, f: &mut Vec<Finding>) -> f64 {
     };
     f.push(found.measured(share, "ratio"));
     share
+}
+
+/// A line of the drawing that belongs to a net.
+struct Trace<'a> {
+    owner: &'a Id,
+    net: &'a str,
+    wire: bool,
+    a: Point,
+    b: Point,
+}
+
+/// SCH-016: what the drawing shows as connected and the netlist does not. One finding per pair of
+/// objects.
+fn false_connections(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
+    let mut net_of: BTreeMap<&Id, &str> = BTreeMap::new();
+    for n in nl.nets.values() {
+        let ids = n.wire_ids.iter().chain(&n.label_ids);
+        net_of.extend(ids.map(|id| (id, n.name.as_str())));
+    }
+    let mut traces: Vec<Trace> = vec![];
+    for w in &v.wires {
+        if let Some(net) = net_of.get(&w.id).copied() {
+            traces.push(Trace {
+                owner: &w.id,
+                net,
+                wire: true,
+                a: w.a,
+                b: w.b,
+            });
+        }
+    }
+    for part in &v.parts {
+        for q in &part.pins {
+            let key = (part.s.id.clone(), q.number.clone());
+            if let Some(net) = nl.pin_net.get(&key) {
+                traces.push(Trace {
+                    owner: &part.s.id,
+                    net,
+                    wire: false,
+                    a: q.at,
+                    b: Point::mm(q.inner.0, q.inner.1),
+                });
+            }
+        }
+    }
+    for d in v.drawn {
+        let Some(owner) = &d.object else { continue };
+        let Some(net) = net_of.get(owner).copied() else {
+            continue;
+        };
+        let points: Vec<Pos> = match (&d.shape, d.role) {
+            (Shape::Line { a, b, .. }, Role::PowerPort) => vec![*a, *b],
+            (Shape::Path { points, .. }, Role::PortShape) => {
+                points.iter().chain(points.first()).copied().collect()
+            }
+            (Shape::Circle { at, .. }, Role::LabelAnchor) => vec![*at, *at],
+            _ => continue,
+        };
+        traces.extend(points.windows(2).map(|q| Trace {
+            owner,
+            net,
+            wire: false,
+            a: Point::mm(q[0].0, q[0].1),
+            b: Point::mm(q[1].0, q[1].1),
+        }));
+    }
+    let mut seen: BTreeSet<(&Id, &Id)> = BTreeSet::new();
+    for (i, x) in traces.iter().enumerate() {
+        for y in &traces[i + 1..] {
+            if x.net == y.net || (x.wire && y.wire) || x.owner == y.owner {
+                continue;
+            }
+            if segment_segment_distance(x.a, x.b, y.a, y.b) >= mm(APART) as f64 {
+                continue;
+            }
+            // Name the pin, port or label first.
+            let (x, y) = if x.wire { (y, x) } else { (x, y) };
+            if !seen.insert((x.owner.min(y.owner), x.owner.max(y.owner))) {
+                continue;
+            }
+            f.push(
+                finding(
+                    "SCH-016",
+                    Error,
+                    format!(
+                        "{} (net {}) is drawn touching {} of net {}: it looks connected and is not",
+                        v.name(x.owner),
+                        x.net,
+                        v.name(y.owner),
+                        y.net
+                    ),
+                    vec![x.owner.clone(), y.owner.clone()],
+                    Some(x.a),
+                )
+                .fix("Move one of them so that at least one grid step (1.27 mm) stays free between the two nets."),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1217,6 +1338,31 @@ mod tests {
     }
 
     #[test]
+    fn sch_013_a_capacitor_grouped_with_a_connector_serves_it() {
+        let mut x = Fixture::new();
+        x.part("U1", "LMR33630_HSOIC-8", g(40, 100));
+        let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
+        let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
+        x.label("VIN", vin, LabelKind::Net);
+        x.part("J1", "CONN_1x04_P2.54", g(130, 70));
+        let def = builtin::get("CONN_1x04_P2.54").expect("built-in part");
+        let supply = def.pin("1").expect("pin 1").position.plus(g(130, 70));
+        x.label("VIN", supply, LabelKind::Net);
+        x.part("C1", "C_0603", g(120, 70));
+        x.label("VIN", g(116, 70), LabelKind::Net);
+        x.label("GND", g(124, 70), LabelKind::Power);
+        assert_eq!(x.found("SCH-013").len(), 1);
+        let group = eak_core::SchematicGroup {
+            id: "grp".into(),
+            sheet_id: x.sheet.clone(),
+            name: "power entry".into(),
+            members: vec!["C1".into(), "J1".into()],
+        };
+        x.p.schematic.groups.insert("grp".into(), group);
+        assert!(x.found("SCH-013").is_empty());
+    }
+
+    #[test]
     fn sch_014_power_port_direction() {
         let mut x = Fixture::new();
         // Wrong glyph for the name.
@@ -1256,6 +1402,49 @@ mod tests {
         let f = x.found("SCH-015");
         assert_eq!((f.len(), f[0].severity), (1, Warning));
         assert!(x.run().sheets[0].occupancy > DENSE);
+    }
+
+    #[test]
+    fn sch_016_port_label_or_pin_on_a_wire_of_another_net() {
+        // The bar of a supply port one step above (60, 40) lies on the wire.
+        let mut x = Fixture::new();
+        x.label("LED", g(50, 41), LabelKind::Net);
+        x.wire(g(50, 41), g(70, 41));
+        x.label("+3V3", g(60, 40), LabelKind::Power);
+        x.wire(g(60, 40), g(60, 35));
+        let f = x.found("SCH-016");
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!((&*f[0].objects[0], &*f[0].objects[1]), ("l3", "w2"));
+        assert_eq!(f[0].severity, Error);
+        assert_eq!(x.run().sheets[0].false_connections, 1);
+        assert!(!x.run().neat);
+
+        // One step lower it is clear, and wires that only cross are SCH-005.
+        let mut x = Fixture::new();
+        x.label("LED", g(50, 41), LabelKind::Net);
+        x.wire(g(50, 41), g(70, 41));
+        x.label("+3V3", g(60, 39), LabelKind::Power);
+        x.wire(g(60, 39), g(60, 35));
+        x.label("SDA", g(65, 35), LabelKind::Net);
+        x.wire(g(65, 35), g(65, 45));
+        assert!(x.found("SCH-016").is_empty());
+        assert_eq!(x.found("SCH-005").len(), 1);
+
+        // The end of a ground bar on a wire that runs down beside it.
+        let mut x = Fixture::new();
+        x.label("GND", g(60, 40), LabelKind::Power);
+        x.label("OSC", g(61, 45), LabelKind::Net);
+        x.wire(g(61, 45), g(61, 30));
+        assert_eq!(x.found("SCH-016").len(), 1);
+
+        // A wire across the pin line of a resistor (pins at 56 and 64, body from 58 to 62).
+        let mut x = neat();
+        assert!(x.found("SCH-016").is_empty());
+        x.label("SDA", g(57, 110), LabelKind::Net);
+        x.wire(g(57, 110), g(57, 90));
+        let f = x.found("SCH-016");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].objects[0], "R1");
     }
 
     #[test]
