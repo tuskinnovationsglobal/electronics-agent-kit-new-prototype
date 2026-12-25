@@ -53,8 +53,8 @@ An inconsistency is a disagreement between parts of EAK that should agree:
 | Routed % | Share of those the copper connects afterwards |
 | DRC errors | Errors after routing without DRC-004 (open nets), which Routed % already shows. `drc_errors` in the JSON includes it, `drc_errors_before_routing` lists what the placed board already had |
 | Vias | All vias; the JSON splits them into through, blind and buried |
-| Length ratio | Track length over reference length, for completely routed nets only |
-| Worst detour | Highest ratio of a single completely routed net with a reference of 2 mm or more |
+| Length ratio | Track length over reference length, for completely routed nets without a pour (a pour joins pads without track) |
+| Worst detour | Highest ratio among those nets, for references of 2 mm or more |
 | Pairs coupled | Share of declared pairs' track length with the other member beside it, within 1.5 times the declared gap. The JSON also has the skew |
 | Route s | Time inside `AutoRoute`. Runner speed varies, so read it as an order of magnitude |
 | `groups` | Longest minus shortest net of a matched group |

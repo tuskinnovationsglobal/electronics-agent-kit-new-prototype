@@ -138,7 +138,7 @@ pub struct CaseResult {
     /// Sum over all open nets of the straight-line spanning tree of their pads.
     pub reference_mm: f64,
     pub half_perimeter_mm: f64,
-    /// Track length over reference length, completely routed nets only.
+    /// Track length over reference length: completely routed nets without a pour.
     pub length_ratio: Option<f64>,
     pub worst_detour: Option<Detour>,
     pub vias: usize,
@@ -332,7 +332,10 @@ fn measure(
     r.track_mm = round3(length.values().sum());
     let of = |net: &str| length.get(net).copied().unwrap_or(0.0);
     let (mut done_track, mut done_reference) = (0.0, 0.0);
-    for (net, shortest) in reference.iter().filter(|(net, _)| complete(net)) {
+    // A pour joins pads without any track, so the length of its net says nothing.
+    let poured = |net: &str| p.pcb.zones.values().any(|z| z.net == net);
+    let measured = |net: &str| complete(net) && !poured(net);
+    for (net, shortest) in reference.iter().filter(|(net, _)| measured(net)) {
         done_track += of(net);
         done_reference += shortest;
         let ratio = round3(of(net) / shortest);
