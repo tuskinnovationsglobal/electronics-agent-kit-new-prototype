@@ -744,6 +744,10 @@ impl Command {
             .unwrap_or_default()
     }
 
+    /// The approval class. A deletion is `Destructive` when it removes work that one or two
+    /// commands cannot put back: a part or its placement, a sheet, a copper pour, an area rule, a
+    /// board cut-out, a requirement item, or all routing. Deleting one connection or drawing (a
+    /// wire, label, track, via, text, dimension) has the class of adding it.
     pub fn class(&self) -> OperationClass {
         use Command::*;
         use OperationClass::*;
@@ -817,16 +821,12 @@ impl Command {
             | AddVia { .. }
             | DeleteVia { .. }
             | AddZone { .. }
-            | DeleteZone { .. }
             | MoveTrack { .. }
             | EditTrack { .. }
             | MoveVia { .. }
             | EditZone { .. }
-            | DeleteFootprint { .. }
             | AddRegion { .. }
-            | DeleteRegion { .. }
             | AddBoardCutout { .. }
-            | DeleteBoardCutout { .. }
             | SetOutlineArc { .. }
             | AutoPlace { .. }
             | AutoRoute { .. }
@@ -845,6 +845,10 @@ impl Command {
             | SetManufacturing { .. } => EngineeringImpacting,
             DeleteSymbol { .. }
             | DeleteSheet { .. }
+            | DeleteFootprint { .. }
+            | DeleteZone { .. }
+            | DeleteRegion { .. }
+            | DeleteBoardCutout { .. }
             | ClearRouting { .. }
             | DeleteRequirementItem { .. } => Destructive,
             // A batch carries the risk of its riskiest step, so approval covers every step.
@@ -980,7 +984,7 @@ pub fn human_only(p: &Project, cmd: &Command) -> Option<String> {
     let decided = |e: &ReqEntry| e.status.human_only();
     match cmd {
         Command::SetRequirementField { path, status, .. } if status.human_only() => Some(format!(
-            "only a person can record {} for requirement {path}; an agent records NEEDS_CONFIRMATION (source agent_proposal or calculation) for a person to confirm",
+            "only a person can record {} for requirement {path}; an agent records the value as NEEDS_CONFIRMATION with where it came from (source client, document, datasheet, standard, calculation, assumption or agent_proposal); work goes on with it, listed as unconfirmed, until a person confirms it",
             status.as_str()
         )),
         Command::SetRequirementField {

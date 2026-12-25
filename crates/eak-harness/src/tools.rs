@@ -179,8 +179,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 &["dir", "name"],
             ),
         ),
-        spec("project_info", Read, "Project id, name, folder, current revision, undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec("list_symbols", Read, "Schematic symbols with refdes, value, component, position and every pin (number, name, electrical type, absolute position, net).", empty()),
+        spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
+        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
             "validate_component_definition",
@@ -219,7 +219,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "run_gates",
         Validation,
         "Fail-closed engineering gates on the current revision: shorts, required pads connected, net connectivity, clearances, annular ring, outline, stackup, copper continuity, fabricator capability, electrical constraints, return path. Each gate is PASS, FAIL, UNKNOWN or NOT_RUN with evidence; only PASS passes and unknown is never a pass. Stored as evidence. Not a manufacturing-ready claim.",
-        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile; none leaves the capability gate UNKNOWN"}}), &["fab_profile"]),
+        props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile. Omit it to use the one the project declares (SetManufacturing fabricator_profile); none, or a declared profile EAK has no data for, leaves the capability gate UNKNOWN"}}), &[]),
     ));
     v.extend(
         crate::eyes::tool_specs()
@@ -331,6 +331,14 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
         class: Some(OperationClass::EngineeringImpacting),
         rerun_checks: vec!["drc".into()],
+    });
+    v.push(ToolSpec {
+        name: crate::parts::IMPORT.into(),
+        category: Category::Design,
+        description: crate::parts::description().into(),
+        input_schema: crate::parts::schema(),
+        class: Some(OperationClass::EngineeringImpacting),
+        rerun_checks: vec!["erc".into(), "drc".into()],
     });
     // Advisory knowledge retrieval (ADR-0024, `knowledge` module).
     v.push(spec(
@@ -679,7 +687,7 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
-            json!({"hint": "destructive commands need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
+            json!({"hint": "destructive commands (deleting a symbol, sheet, footprint, zone, region, cut-out or requirement item, and ClearRouting) need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
         ),
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
@@ -962,6 +970,38 @@ fn build_ses_batch_command(args: &Value) -> Result<(eak_runtime::Command, Vec<St
     ))
 }
 
+/// The command of a design tool that reads files, with fields to add to the tool's result.
+/// `None`: the tool is a plain typed command.
+fn file_import(
+    engine: &Engine,
+    name: &str,
+    args: &Value,
+) -> Result<Option<(eak_runtime::Command, Value)>, Fail> {
+    if name == crate::parts::IMPORT {
+        let (command, notes) = crate::parts::build(args, engine.project(), engine.dir())?;
+        return Ok(Some((command, json!({"import": notes}))));
+    }
+    if name == "import_ses" {
+        let (command, unmapped) = build_ses_batch_command(args)?;
+        let extra = if unmapped.is_empty() {
+            json!({})
+        } else {
+            json!({"unmapped_layers": unmapped})
+        };
+        return Ok(Some((command, extra)));
+    }
+    Ok(None)
+}
+
+/// Adds the fields of `extra` to a tool result.
+fn add_fields(v: &mut Value, extra: Value) {
+    if let Value::Object(fields) = extra {
+        for (k, field) in fields {
+            v[k] = field;
+        }
+    }
+}
+
 fn propose_design(
     engine: &mut Engine,
     ctx: &CallContext,
@@ -976,11 +1016,13 @@ fn propose_design(
             json!({"apply_mode": "propose"}),
         ));
     }
-    let command = if spec.name == "import_ses" {
-        build_ses_batch_command(args)?.0
-    } else {
-        decode_command(&spec.name, &command_args(args))
-            .map_err(|e| fail(ErrorCode::InvalidArguments, e))?
+    let (command, extra) = match file_import(engine, &spec.name, args)? {
+        Some(import) => import,
+        None => (
+            decode_command(&spec.name, &command_args(args))
+                .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
+            Value::Null,
+        ),
     };
     // The same ERC gate as standing mode guards a proposed PCB synchronisation (ADR-0036).
     if carries_pcb_sync(&command) {
@@ -994,6 +1036,7 @@ fn propose_design(
     }
     let mut v = crate::proposal::propose(engine, ctx, &spec.name, command, expected)?;
     v["rerun_checks"] = json!(spec.rerun_checks);
+    add_fields(&mut v, extra);
     Ok(v)
 }
 
@@ -1015,18 +1058,18 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let mut extra = Value::Null;
     let resp = match spec.name.as_str() {
         "Undo" => engine.undo(expected, &actor),
         "Redo" => engine.redo(expected, &actor),
         name => {
-            let (command, unmapped_layers) = if name == "import_ses" {
-                build_ses_batch_command(args)?
-            } else {
-                (
-                    decode_command(name, &command_args(args))
-                        .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
-                    Vec::new(),
-                )
+            let command = match file_import(engine, name, args)? {
+                Some((command, fields)) => {
+                    extra = fields;
+                    command
+                }
+                None => decode_command(name, &command_args(args))
+                    .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
             };
             // ADR-0036: PCB synchronisation needs a committed schematic and an ERC run on it.
             if carries_pcb_sync(&command) {
@@ -1038,7 +1081,7 @@ fn design(
                     )
                 })?;
             }
-            let resp = engine.execute(CommandRequest {
+            engine.execute(CommandRequest {
                 expected_revision: expected,
                 actor,
                 command,
@@ -1047,15 +1090,7 @@ fn design(
                     max_class: ctx.max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
-            });
-            if !unmapped_layers.is_empty() && resp.error.is_none() {
-                let mut v = serde_json::to_value(&resp)
-                    .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
-                v["rerun_checks"] = json!(spec.rerun_checks);
-                v["unmapped_layers"] = json!(unmapped_layers);
-                return Ok(v);
-            }
-            resp
+            })
         }
     };
     if let Some(e) = &resp.error {
@@ -1068,6 +1103,7 @@ fn design(
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["rerun_checks"] = json!(spec.rerun_checks);
+    add_fields(&mut v, extra);
     Ok(v)
 }
 
@@ -1279,6 +1315,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),
             "blocked": engine.blocked_reason(),
+            "sheets": sheets(p),
             "counts": {
                 "sheets": p.schematic.sheets.len(),
                 "symbols": p.schematic.symbols.len(),
@@ -1307,7 +1344,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                         .ok_or_else(|| {
                             fail(
                                 ErrorCode::NotFound,
-                                format!("component {id} (call list_library_components)"),
+                                format!("component {id} (call search_parts)"),
                             )
                         })?,
                     false,
@@ -1419,6 +1456,14 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
     }
 }
 
+/// Sheet ids and names in sheet order: what a command's `sheet_id` takes.
+fn sheets(p: &Project) -> Value {
+    p.sheets_in_order()
+        .iter()
+        .map(|s| json!({"id": s.id, "name": s.name}))
+        .collect()
+}
+
 fn list_symbols(p: &Project) -> Value {
     let nl = netlist::build(p);
     let symbols: Vec<Value> = p
@@ -1452,7 +1497,7 @@ fn list_symbols(p: &Project) -> Value {
             })
         })
         .collect();
-    json!({"revision": p.revision, "symbols": symbols, "units": UNITS})
+    json!({"revision": p.revision, "sheets": sheets(p), "symbols": symbols, "units": UNITS})
 }
 
 fn list_footprints(p: &Project) -> Value {

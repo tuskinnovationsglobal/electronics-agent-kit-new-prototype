@@ -101,6 +101,19 @@ pub fn project_facts(path: &str) -> Result<HomeFacts, String> {
     Ok(facts_of(&dir, &p))
 }
 
+/// Values in the structured requirement record (`SetRequirementField`). An entry that only says
+/// UNKNOWN holds none, and the `domain.*` entries are the classifier's output.
+fn recorded_requirements(p: &eak_core::Project) -> usize {
+    p.requirement_set
+        .entries()
+        .iter()
+        .filter(|(path, e)| {
+            e.status != eak_core::ReqStatus::Unknown
+                && !eak_core::requirements::is_domain_path(path)
+        })
+        .count()
+}
+
 fn facts_of(dir: &Path, p: &eak_core::Project) -> HomeFacts {
     let symbols: Vec<_> = p.schematic.symbols.values().collect();
     let placed: std::collections::BTreeSet<&str> = p
@@ -139,7 +152,7 @@ fn facts_of(dir: &Path, p: &eak_core::Project) -> HomeFacts {
             .iter()
             .filter(|s| !def(s.component_id.as_str()).is_some_and(|d| d.mpn.is_some()))
             .count(),
-        requirements: p.requirements.len(),
+        requirements: p.requirements.len() + recorded_requirements(p),
     };
     let unknown = |r: &eak_validation::Report| {
         let u = eak_validation::CheckState::Unknown;

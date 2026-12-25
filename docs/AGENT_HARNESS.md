@@ -26,7 +26,7 @@ Inside an EAK terminal session these are exported; flags and tool arguments over
 | `EAK_SESSION_ID` | your session id, recorded in the journal (`--session`) |
 | `EAK_AGENT_NAME` | your agent name, recorded in the journal (`--agent`) |
 | `EAK_HARNESS_SOCKET`, `EAK_HARNESS_TOKEN_FILE` | the desktop app's harness endpoint (informational; the CLI finds it from `<project>/.harness.json`) |
-| `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` | user opt-in for destructive commands (`--allow-destructive`) |
+| `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` | user opt-in for destructive commands (`--allow-destructive`): `DeleteSymbol`, `DeleteSheet`, `DeleteFootprint`, `DeleteZone`, `DeleteRegion`, `DeleteBoardCutout`, `DeleteRequirementItem`, `ClearRouting`, and a `Batch` containing one. Deleting a single wire, label, track, via, text or dimension needs no opt-in |
 | `EAK_HARNESS_APPLY_MODE=propose` | propose mode (`--propose`, ADR-0051): design tools build a proposal the user reviews and applies in EAK; the project does not change |
 
 There is no global "active project": every call names its project, and every response echoes
@@ -62,6 +62,10 @@ The path of one agent edit, from the shell in an EAK terminal to the pixels:
    screen. The schematic, PCB and 3D views render from that snapshot; the airwires and
    classification refetch only when an area they read changed. The 1.5 s event poll remains as a
    fallback if an event is missed.
+6. **Check reports.** `run_check` moves no revision; it saves the report in the project
+   (`evidence/`) and the engine records an `evidence_recorded` event. The same event poll sees it
+   and the workspace reads the reports saved for the revision on screen (`saved_checks`), so ERC
+   run by `eak` shows in the app, and a report of an older revision does not.
 
 Switching between the Terminal and EDA workspaces keeps both mounted, so terminal sessions and
 design state survive. Commits made by the UI itself do not emit the event (the caller already has
@@ -70,9 +74,13 @@ the response). Tests: `apps/desktop/src-tauri/tests/live_sync.rs`, `apps/desktop
 
 ## Workflow
 
-1. `eak info --json` → note `project.id` and `project.revision`.
+1. `eak info --json` → note `project.id`, `project.revision` and `result.sheets` (id and name):
+   the ids that `sheet_id` takes in `PlaceSymbol`, `AddWire`, `AddNetLabel` and others.
 2. Read: `list_symbols`, `get_component`, `get_netlist`, `list_footprints`, `get_board`,
-   `get_connectivity`, `list_library_components`, `get_history`.
+   `get_connectivity`, `get_history`. Find parts with `search_parts` (`eak parts usb-c`) and read
+   one with `describe_part` (`eak part <ID>`): its pads, ratings, what is unverified and what its
+   footprint cannot express. Add a user's KiCad part with `import_kicad_part`
+   (`eak import-kicad`); it stays unverified (ADR-0078).
 3. Modify with **one typed command per call**, passing the revision you read:
    `eak exec <REV> '{"type":"PlaceSymbol","component_id":"R_0805","position":{"x":10000000,"y":20000000}}' --json`
    The response has `revision_after`; use it as the next `expected_revision`. Group related steps
@@ -89,10 +97,10 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
-| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `Undo`, `Redo` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `import_ses`, `import_kicad_part`, `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
-| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes), `schematic_readability` (SCH-001..015, ADR-0073) |
+| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
 | `manufacturing` | writes `output/rev-N/` only | `export_manufacturing` |
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
@@ -107,16 +115,25 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 `eak requirements --json` (tool `get_requirements`) returns the structured requirement record,
 its evaluation and the field catalogue: completeness per section, which operations (architecture,
 part selection, schematic capture, power sizing, board outline, placement, routing, safety
-spacing, manufacturing release) each missing or unconfirmed value blocks, and targeted questions.
+spacing, manufacturing release) each missing value blocks (`blocked_by`), which recorded values
+each still needs confirmed (`unconfirmed`), and targeted questions.
 A field with nothing recorded is `UNKNOWN`. Never put a number where nobody gave one.
+
+Missing and unconfirmed are different (ADR-0072). A **missing** value (nothing recorded, UNKNOWN,
+in conflict, or derived from a changed input) blocks. A value you recorded with its source as
+`NEEDS_CONFIRMATION` does **not** block: checks compute with it, DRC-031 warns with the list of
+unconfirmed values, and no result that rests on it is a pass for that value. It never becomes
+`CONFIRMED` without a person. So record what you know with where it came from, and list the
+unconfirmed values in your report.
 
 - Record a value: `{"type":"SetRequirementField","path":"supply.input_voltage","status":"NEEDS_CONFIRMATION","value":{"kind":"range","min":4.5,"nom":5.0,"max":5.5,"unit":"V"},"source":{"kind":"client","reference":"kick-off call 2026-11-20"},"owner":"Client PM","risk_if_wrong":"the input protection and regulator are re-selected"}`.
   NEEDS_CONFIRMATION needs a source, the `owner` who must confirm it and `risk_if_wrong`.
   A rail or interface field is `<item id>/<field>`. Add the item first with
   `UpsertRequirementItem` (`kind` `rail` or `interface`; a rail's `parent` is the rail it is
   generated from).
-- As an agent you record `UNKNOWN` or `NEEDS_CONFIRMATION`; give a value you computed or proposed
-  the source kind `calculation` or `agent_proposal`. Only a person records `CONFIRMED` or
+- As an agent you record `UNKNOWN` or `NEEDS_CONFIRMATION`, with the source kind the value came
+  from: `client` (the user said so), `document`, `datasheet`, `standard`, `calculation`,
+  `assumption`, or `agent_proposal`. Only a person records `CONFIRMED` or
   `NOT_APPLICABLE`: the engine refuses them from an agent (`precondition`). Only `ClassifyDomain`
   records `DERIVED`. A recorded `UNKNOWN` names its `owner`. A rail
   or interface list has no status of its own: it is as firm as its items' material fields. Ask the person, and quote the report's question for the field.
@@ -133,7 +150,7 @@ A field with nothing recorded is `UNKNOWN`. Never put a number where nobody gave
   `recorded_up_to_date`. Do not record a class yourself as fact: propose it as
   `NEEDS_CONFIRMATION`, or run the classifier.
 - Readiness is advisory: no tool refuses an operation on it yet. Say which operations are
-  still blocked when you report.
+  still blocked, and which rest on unconfirmed values, when you report.
 
 ## Look at every sheet (ADR-0073)
 
@@ -198,7 +215,13 @@ read (`pad_numbers_too_small`); raise `png_size` or open the SVG for them.
    own layer does not reach, and a stitching via for each pour island without one. Islands that
    touch no GND copper are dropped from the fill as dead copper.
 4. `run_check all`, then `run_gates`; fix what they report and repeat. Nothing here certifies
-   the board.
+   the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
+   capabilities; without the argument the profile the project declares (`SetManufacturing`,
+   `fabricator_profile`) is used, and one EAK has no data for (or `"none"`) leaves the capability
+   gate UNKNOWN.
+
+What the checks assume: ground nets (`GND*`, `*GND`, `VSS`, `0V`) are 0 V unless you declare
+another voltage. `supply_voltage_max` is compared directly with the part's supply rail, not derated.
 
 ## Errors
 
