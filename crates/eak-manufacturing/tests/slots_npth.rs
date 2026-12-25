@@ -115,6 +115,45 @@ fn plated_and_non_plated_holes_and_slots_go_to_their_own_files() {
     assert!(!drill::validate(&broken).ok);
 }
 
+/// The built-in USB-C receptacle fits only with routed shell slots and bare peg holes.
+#[test]
+fn the_usb_c_receptacle_gets_routed_slots_and_non_plated_holes() {
+    let def = eak_core::builtin::get("USB_C_Receptacle_USB2.0_16P").unwrap();
+    let mut p = Project::new("usb");
+    p.pcb.footprints.insert(
+        "J1".into(),
+        FootprintInstance {
+            id: "J1".into(),
+            symbol_id: "sym_J1".into(),
+            component_id: def.id.clone(),
+            refdes: "J1".into(),
+            position: Point::mm(10.0, 10.0),
+            rotation: Rotation::R0,
+            side: Side::Top,
+            pad_nets: Default::default(),
+            locked: false,
+        },
+    );
+    p.library.insert(def.id.clone(), def);
+
+    let pth = drill::excellon(&p);
+    let c = drill::validate(&pth);
+    assert!(c.ok, "{:?}", c.problems);
+    assert_eq!((c.tools, c.holes, c.slots), (1, 4, 4), "{pth}");
+    for slot in [
+        "X5.6800Y12.1600G85X5.6800Y13.2600",
+        "X14.3200Y12.1600G85X14.3200Y13.2600",
+        "X5.6800Y8.2300G85X5.6800Y8.8300",
+        "X14.3200Y8.2300G85X14.3200Y8.8300",
+    ] {
+        assert!(body(&pth).contains(&slot), "{slot}: {pth}");
+    }
+    let npth = drill::excellon_npth(&p);
+    assert!(npth.contains("T1C0.650\n"), "{npth}");
+    let pegs = ["T1", "X7.1100Y12.1800", "X12.8900Y12.1800", "T0", "M30"];
+    assert_eq!(body(&npth), pegs);
+}
+
 #[test]
 fn bare_holes_have_no_copper_and_are_marked_unplated_in_the_netlist() {
     let p = with_bare_holes();

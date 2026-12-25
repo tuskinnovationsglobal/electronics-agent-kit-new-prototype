@@ -995,6 +995,7 @@ dependencies = [
  "eak-core",
  "eak-engineering",
  "eak-intelligence",
+ "eak-library",
  "eak-manufacturing",
  "eak-runtime",
  "eak-simulation",
@@ -1025,6 +1026,7 @@ name = "eak-library"
 version = "0.2.0"
 dependencies = [
  "eak-core",
+ "eak-engineering",
  "eak-manufacturing",
  "eak-validation",
  "rusqlite",
