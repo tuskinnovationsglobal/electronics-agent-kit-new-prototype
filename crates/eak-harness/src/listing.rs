@@ -31,13 +31,14 @@ const CORE: &[(&str, &str)] = &[
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
     ("TidySheet", "Re-arrange one sheet and redraw its wires; the netlist does not change."),
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
-    ("render_schematic", "Draw the sheets to SVG and PDF files. Look at the picture after every sheet."),
+    ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-015 with location and fix. Errors hold the PCB gate."),
     ("run_check", "Run erc, drc, mech, dfm or all, with findings and suggested fixes. No errors does not prove the design correct."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),
     ("AutoPlace", "Place the footprints inside the outline: a starting point to correct."),
     ("MoveFootprint", "Move, rotate or flip one footprint."),
+    ("render_board", "Draw the board to PNG and SVG files. Look at the picture after placement and after routing."),
     ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
     ("AutoRoute", "Route the remaining nets, or only the nets named."),
     ("run_gates", "Fail-closed board gates; only PASS passes, and unknown is not a pass."),
@@ -59,7 +60,6 @@ const IF_PRESENT: &[&str] = &[
     "list_circuit_blocks",
     "describe_circuit_block",
     "AddCircuitBlock",
-    "render_board",
 ];
 
 fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
