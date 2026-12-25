@@ -202,6 +202,12 @@ impl CaseResult {
     }
 }
 
+/// The command as a caller that sets no option sends it, so a new option needs no change here.
+fn with_defaults(command: &str) -> Command {
+    serde_json::from_value(serde_json::json!({ "type": command }))
+        .expect("every option of the command has a default")
+}
+
 fn round3(v: f64) -> f64 {
     (v * 1e3).round() / 1e3
 }
@@ -239,7 +245,7 @@ fn case(
     let mut r = CaseResult::empty(board, mode, Status::Timeout, "time budget used up");
     if mode == Mode::Autoplace {
         let t = Instant::now();
-        let placed = execute(&mut engine, Command::AutoPlace { grid: None });
+        let placed = execute(&mut engine, with_defaults("AutoPlace"));
         r.place_s = round3(t.elapsed().as_secs_f64());
         if !placed.accepted {
             r.status = Status::BuildFailed;
@@ -269,7 +275,7 @@ fn case(
     before_routing(&r);
 
     let t = Instant::now();
-    let response = execute(&mut engine, Command::AutoRoute { nets: None });
+    let response = execute(&mut engine, with_defaults("AutoRoute"));
     r.route_s = round3(t.elapsed().as_secs_f64());
     r.router = claim(&response.warnings);
     r.router.refused = response.error.map(|e| e.to_string());
@@ -565,6 +571,12 @@ mod tests {
         let c = claim(&w);
         assert_eq!((c.routed, c.failed), (Some(81), Some(20)));
         assert_eq!(c.rip_ups, Some(7));
+    }
+
+    #[test]
+    fn the_measured_commands_need_no_option() {
+        with_defaults("AutoPlace");
+        with_defaults("AutoRoute");
     }
 
     #[test]
