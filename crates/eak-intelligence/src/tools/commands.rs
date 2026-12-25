@@ -11,6 +11,7 @@
 use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::*;
+use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
 
@@ -238,6 +239,26 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             D::Schematic,
             "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
+        ),
+        AddCircuitBlock { .. } => (
+            D::Schematic,
+            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button or divider as one step: EAK computes the values, places the parts and connects them. Get the kind's parameters from describe_circuit_block.",
+            obj(
+                &[
+                    ("sheet_id", sheet()),
+                    ("block", circuit_block()),
+                    ("net_bindings", net_bindings()),
+                    ("position", nullable(point("top-left corner; omit for a free area"))),
+                    (
+                        "passive_size",
+                        nullable(enumeration(
+                            &["0402", "0603", "0805", "1206", "1210"],
+                            "smallest R and C chip size, default 0603",
+                        )),
+                    ),
+                ],
+                &["block"],
+            ),
         ),
         LayoutSchematic { .. } => (
             D::Schematic,
@@ -1099,6 +1120,18 @@ pub fn command_samples() -> Vec<Command> {
             sheet_ids: vec!["sht".into()],
         },
         TidySheet { sheet_id: None },
+        AddCircuitBlock {
+            sheet_id: None,
+            block: Box::new(CircuitBlock::IndicatorLed(IndicatorLed {
+                supply_v: 3.3,
+                forward_v: 2.0,
+                current_a: 0.005,
+                ..IndicatorLed::default()
+            })),
+            net_bindings: [("vcc".to_string(), "VDD_IO".to_string())].into(),
+            position: Some(p),
+            passive_size: Some("0402".into()),
+        },
         LayoutSchematic { sheet_id: None },
         PlaceSymbol {
             sheet_id: None,
@@ -1640,10 +1673,10 @@ mod tests {
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, and SetFieldPlacement,
-        // SetNetLabelOrientation and SetSheetSize of ADR-0084); keep in step with
-        // REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 104);
+        // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
+        // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
+        // ADR-0084); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 105);
         for t in &tools {
             assert!(t
                 .spec
@@ -1664,6 +1697,24 @@ mod tests {
             // And the args decode back into the identical command.
             assert_eq!(decode(&c.name(), &v).unwrap(), c);
         }
+    }
+
+    #[test]
+    fn the_block_schemas_accept_every_circuit_block() {
+        for block in CircuitBlock::examples() {
+            let v = serde_json::to_value(&block).unwrap();
+            validate(&circuit_block(), &v, block.kind()).unwrap();
+            let schema = circuit_block_kind(block.info());
+            validate(&schema, &v, block.kind()).unwrap();
+            // The required parameters alone decode.
+            let min = minimal(&schema);
+            let block: Result<CircuitBlock, _> = serde_json::from_value(min.clone());
+            assert!(block.is_ok(), "{min}: {block:?}");
+        }
+        let typo = json!({"block": {
+            "kind": "indicator_led", "supply_v": 5, "forward_v": 2, "current_ma": 5
+        }});
+        assert!(decode("AddCircuitBlock", &typo).is_err());
     }
 
     #[test]

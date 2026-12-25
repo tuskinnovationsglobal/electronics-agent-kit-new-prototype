@@ -5,6 +5,7 @@ use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
 };
 use eak_core::*;
+use eak_engineering::circuit_blocks::CircuitBlock;
 use eak_engineering::{netlist, placer, router, schematic_draw};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,6 +149,24 @@ pub enum Command {
     TidySheet {
         #[serde(default)]
         sheet_id: Option<Id>,
+    },
+    /// Draw a proven application circuit (USB-C sink, LDO, MCU minimum system, ...) from typed
+    /// parameters (ADR-0077). It expands into PlaceSymbol, ConnectPins, LabelPin, SetNoConnect,
+    /// SetNetVoltage and Group steps of this one revision; refused, with nothing changed, when
+    /// the resulting netlist is not exactly the planned one.
+    AddCircuitBlock {
+        #[serde(default)]
+        sheet_id: Option<Id>,
+        block: Box<CircuitBlock>,
+        /// Block port -> net name; omitted ports use their default net.
+        #[serde(default)]
+        net_bindings: BTreeMap<String, String>,
+        /// Top-left corner; omit for the first free area of the sheet.
+        #[serde(default)]
+        position: Option<Point>,
+        /// Chip size of resistors and capacitors (0402 to 1210); omit for 0603.
+        #[serde(default)]
+        passive_size: Option<String>,
     },
     /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
     /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
@@ -965,6 +984,7 @@ impl Command {
             | MoveBusEntry { .. }
             | DeleteBusEntry { .. }
             | AddWire { .. }
+            | AddCircuitBlock { .. }
             | ConnectPins { .. }
             | LabelPin { .. }
             | SetNoConnect { .. }
@@ -1468,7 +1488,7 @@ fn set_ends(p: &mut Project, ends: &[(Id, bool)], to: Point) -> Result<(), Comma
     Ok(())
 }
 
-fn sheet_or_first(p: &Project, s: &Option<Id>) -> Result<Id, CommandError> {
+pub(crate) fn sheet_or_first(p: &Project, s: &Option<Id>) -> Result<Id, CommandError> {
     match s {
         Some(id) if p.schematic.sheets.contains_key(id) => Ok(id.clone()),
         Some(id) => Err(CommandError::NotFound(format!("sheet {id}"))),
@@ -2162,6 +2182,11 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         TidySheet { sheet_id } => {
             let sheet = sheet_or_first(p, sheet_id)?;
             let done = crate::tidy::tidy_sheet(p, &sheet)?;
+            created.extend(done.created);
+            warnings.extend(done.warnings);
+        }
+        AddCircuitBlock { .. } => {
+            let done = crate::circuit_block::expand(p, cmd)?;
             created.extend(done.created);
             warnings.extend(done.warnings);
         }

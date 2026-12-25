@@ -8,7 +8,9 @@ use super::parts;
 use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::Project;
+use eak_engineering::circuit_blocks::{CircuitBlock, CATALOGUE};
 use eak_engineering::{calc, ipc, netlist};
+use eak_runtime::{plan_circuit_block, Command};
 use serde_json::{json, Value};
 
 pub struct ReadTool {
@@ -76,6 +78,18 @@ pub fn read_tools() -> Vec<ReadTool> {
             "list_library_components",
             "Components available for placement (built-in and project library). Pins are listed for project parts only; use search_parts to find a part and describe_part for the pins and pads of any part.",
             obj(&[], &[]),
+            true,
+        ),
+        tool(
+            "list_circuit_blocks",
+            "The circuits add_circuit_block can draw: kinds, purpose, required parameters, ports and parts needed.",
+            obj(&[], &[]),
+            false,
+        ),
+        tool(
+            "describe_circuit_block",
+            "One circuit block in full: every parameter with type, unit and default, the ports with their default nets, a working example, and what that example computes in this project (parts, nets, values with formulas, assumptions, cited basis) or why it cannot be drawn.",
+            obj(&[("kind", string("block kind from list_circuit_blocks"))], &["kind"]),
             true,
         ),
         tool(
@@ -318,6 +332,64 @@ fn library(p: &Project) -> Value {
     parts::all_parts(p).into_iter().map(row).collect()
 }
 
+fn circuit_blocks() -> Value {
+    let blocks: Vec<Value> = CATALOGUE
+        .iter()
+        .map(|b| {
+            let required: Vec<&str> = b
+                .params
+                .iter()
+                .filter(|x| x.required)
+                .map(|x| x.name)
+                .collect();
+            json!({
+                "kind": b.kind, "title": b.title, "summary": b.summary,
+                "required_params": required,
+                "ports": b.ports.iter().map(|x| x.name).collect::<Vec<_>>(),
+                "parts": b.parts,
+            })
+        })
+        .collect();
+    json!({"blocks": blocks, "next": "describe_circuit_block for the parameters of a kind, then add_circuit_block"})
+}
+
+fn describe_circuit_block(p: &Project, args: &Value) -> Result<Value, String> {
+    let kind = args.get("kind").and_then(Value::as_str).unwrap_or("");
+    let example = CircuitBlock::examples()
+        .into_iter()
+        .find(|b| b.kind() == kind)
+        .ok_or_else(|| {
+            let known: Vec<&str> = CATALOGUE.iter().map(|b| b.kind).collect();
+            format!("no circuit block {kind:?}; kinds: {}", known.join(", "))
+        })?;
+    let info = example.info();
+    let command = Command::AddCircuitBlock {
+        sheet_id: None,
+        block: Box::new(example.clone()),
+        net_bindings: Default::default(),
+        position: None,
+        passive_size: None,
+    };
+    let preview = match plan_circuit_block(p, &command) {
+        Some(Ok(plan)) => json!({"ok": true, "plan": plan}),
+        Some(Err(e)) => json!({"ok": false, "why": e.to_string()}),
+        None => Value::Null,
+    };
+    Ok(json!({
+        "revision": p.revision,
+        "kind": info.kind,
+        "title": info.title,
+        "summary": info.summary,
+        "ports": info.ports,
+        "parts": info.parts,
+        "block_schema": circuit_block_kind(info),
+        "default_nets": "an empty default_net means: a supply is named from its voltage (3V3, 5V), a signal <main part>_<PORT>",
+        "example": example,
+        "example_preview": preview,
+        "note": CALC_NOTE,
+    }))
+}
+
 fn nets(p: &Project, only: Option<&str>) -> Value {
     let nl = netlist::build(p);
     let nets: Vec<Value> = nl
@@ -367,6 +439,8 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
         "list_library_components" => Ok(json!({"revision": p.revision, "components": library(p)})),
+        "list_circuit_blocks" => Ok(circuit_blocks()),
+        "describe_circuit_block" => describe_circuit_block(p, args),
         "get_netlist" => Ok(nets(p, args.get("net").and_then(Value::as_str))),
         "run_erc" => serde_json::to_value(eak_validation::erc::run(p)).map_err(|e| e.to_string()),
         "schematic_readability" => serde_json::to_value(eak_validation::readability::run(p, None))

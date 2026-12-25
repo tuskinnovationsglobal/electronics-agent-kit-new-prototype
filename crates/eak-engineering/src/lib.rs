@@ -2,6 +2,8 @@
 //!
 //! * `ipc`     – trace ampacity, clearance, creepage, via current (provenance: DESK audit).
 //! * `calc`    – circuit calculations and engineering value parsing.
+//! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
+//!   reset, divider) planned as parts, nets and computed values (ADR-0077).
 //! * `netlist` – schematic connectivity → canonical nets.
 //! * `board`   – the one derived board geometry (outline, copper, fills, holes, silk) that DRC,
 //!   connectivity, the 3D scene and the desktop views all read (ADR-0052).
@@ -30,6 +32,7 @@
 
 pub mod board;
 pub mod calc;
+pub mod circuit_blocks;
 pub mod clearance;
 pub mod copper;
 pub mod domain;

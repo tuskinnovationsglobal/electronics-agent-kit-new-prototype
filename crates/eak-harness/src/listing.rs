@@ -25,6 +25,8 @@ const CORE: &[(&str, &str)] = &[
     ("list_library_components", "Search or list the parts in the library. Never invent a part."),
     ("get_component", "One part: pins, footprint, pin map, ratings, provenance."),
     ("AddSheet", "Add a sheet. One function per sheet."),
+    ("list_circuit_blocks", "Ready circuits add_circuit_block can draw, with their required parameters."),
+    ("add_circuit_block", "Draw a ready circuit with computed values. Parameters: call_tool describe_circuit_block."),
     ("PlaceSymbol", "Place a part on a sheet, on the 2.54 mm grid."),
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
@@ -53,14 +55,7 @@ const CORE: &[(&str, &str)] = &[
 ];
 
 /// Tools that belong in the core set and that a build may not have.
-const IF_PRESENT: &[&str] = &[
-    "LayoutSchematic",
-    "search_parts",
-    "describe_part",
-    "list_circuit_blocks",
-    "describe_circuit_block",
-    "AddCircuitBlock",
-];
+const IF_PRESENT: &[&str] = &["LayoutSchematic", "search_parts", "describe_part"];
 
 fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
     ToolSpec {
@@ -303,6 +298,18 @@ mod tests {
         let (_, bytes) = size(false);
         assert!(bytes < 40_000, "{bytes} bytes");
         assert_eq!(size(true).0, crate::tools::tool_specs().len());
+    }
+
+    #[test]
+    fn circuit_blocks_cost_the_listing_little() {
+        let tools = Listing::new(false).tools();
+        let blocks: Vec<&Value> = tools
+            .iter()
+            .filter(|t| t["name"].as_str().unwrap().contains("ircuit"))
+            .collect();
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        let bytes = json!(blocks).to_string().len();
+        assert!(bytes < 3_000, "{bytes} bytes");
     }
 
     #[test]

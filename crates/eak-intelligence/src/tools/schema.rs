@@ -1,6 +1,7 @@
 //! Small JSON Schema builders for tool input schemas, mirroring the serde shape of the
 //! EAK-IR types used by commands.
 
+use eak_engineering::circuit_blocks::{BlockInfo, ParamInfo, ParamType, CATALOGUE};
 use serde_json::{json, Map, Value};
 
 pub fn obj(props: &[(&str, Value)], required: &[&str]) -> Value {
@@ -640,6 +641,72 @@ pub fn pin_map() -> Value {
         "additionalProperties": array(string("pad number"), "pads"),
         "description": "symbol pin number -> footprint pad numbers",
     })
+}
+
+/// The `block` argument of `AddCircuitBlock`: its kind and any parameters. The parameters of each
+/// kind stay out of the tool listing, which every agent pays for: `describe_circuit_block` gives
+/// them, and serde refuses a wrong one by name.
+pub fn circuit_block() -> Value {
+    let kinds: Vec<&str> = CATALOGUE.iter().map(|b| b.kind).collect();
+    json!({
+        "type": "object",
+        "properties": {"kind": enumeration(&kinds, "block kind")},
+        "required": ["kind"],
+        "additionalProperties": true,
+        "description": "kind plus its parameters in SI base units, from describe_circuit_block",
+    })
+}
+
+/// Full schema of one `CircuitBlock` kind, generated from its catalogue entry (ADR-0077).
+pub fn circuit_block_kind(b: &BlockInfo) -> Value {
+    let param = |p: &ParamInfo| {
+        let text = match p.unit {
+            "" => p.description.to_string(),
+            unit => format!("{} [{unit}]", p.description),
+        };
+        let v = match p.ty {
+            ParamType::Number => number(&text),
+            ParamType::Boolean => boolean(&text),
+            ParamType::Text => string(&text),
+            ParamType::Choice(names) => enumeration(names, &text),
+            // Lists and maps have an empty default, not null.
+            ParamType::TextList => return array(string("entry"), &text),
+            ParamType::Straps => {
+                let strap = obj(
+                    &[
+                        ("pin", string("pin number or name")),
+                        ("level", enumeration(&["high", "low"], "level at reset")),
+                        ("ohm", nullable(number("resistance, default 10 kΩ [Ω]"))),
+                    ],
+                    &["pin", "level"],
+                );
+                return array(strap, &text);
+            }
+            ParamType::PinNets => return text_map("net name", &text),
+        };
+        if p.required {
+            v
+        } else {
+            nullable(v)
+        }
+    };
+    let mut props = vec![("kind", enumeration(&[b.kind], "block kind"))];
+    props.extend(b.params.iter().map(|p| (p.name, param(p))));
+    let mut required = vec!["kind"];
+    required.extend(b.params.iter().filter(|p| p.required).map(|p| p.name));
+    obj(&props, &required)
+}
+
+/// Block port -> net name.
+pub fn net_bindings() -> Value {
+    text_map(
+        "net name",
+        "block port -> net name; an omitted port uses its default net",
+    )
+}
+
+fn text_map(value: &str, desc: &str) -> Value {
+    json!({"type": "object", "additionalProperties": string(value), "description": desc})
 }
 
 pub fn component_def() -> Value {

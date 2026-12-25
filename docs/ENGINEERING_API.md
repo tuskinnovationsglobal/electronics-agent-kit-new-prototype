@@ -35,7 +35,7 @@ name; pins with absolute position and net),
 `get_component`, `list_footprints` (pads with absolute position, size, drill, net), `get_board`
 (outline, stackup, tracks, vias, zones, constraints), `get_connectivity` (copper groups, shorts,
 ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence files),
-`get_design_summary`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
+`get_design_summary`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks` and `describe_circuit_block` (ADR-0077), `classify_domain`, `analyze_placement` (roles, decap/crystal/ESD snaps with measured distances, clusters, MST airwire length, findings, limitations; the rules `AutoPlace` applies),
 `render_schematic` (optional `sheet`, `formats`, `png_size`: SVG, PDF and PNG files under `output/schematic-rev-N/`,
 with sheet size, frame and object bounding boxes; ADR-0073), `render_board` (optional `view`, `formats`,
 `highlight_nets`, `show_ratsnest`, `show_drc`, `png_size`: SVG and PNG files under `output/board-rev-N/`, with

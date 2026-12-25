@@ -383,6 +383,7 @@ export type Command =
   | { type: "SetComponentProperties"; component_id: string; manufacturer: string | null; mpn: string | null; distributor: string | null; datasheet: string | null }
   | { type: "AssignComponentFootprint"; component_id: string; footprint: FootprintDef; pin_map: Record<string, string[]> }
   | { type: "SetPadExpansion"; component_id: string; pad: string; mask_expansion: Nm | null; paste_expansion: Nm | null }
+  | { type: "AddCircuitBlock"; sheet_id?: Id | null; block: { kind: string; [param: string]: unknown }; net_bindings?: Record<string, string>; position?: Point | null; passive_size?: string | null }
   | { type: "PlaceSymbol"; sheet_id: Id | null; component_id: string; position: Point; rotation: Rotation; refdes: string | null; value: string | null; mirror?: boolean; no_connects?: string[] }
   | { type: "MoveSymbol"; symbol_id: Id; position: Point }
   | { type: "RotateSymbol"; symbol_id: Id; rotation: Rotation }
