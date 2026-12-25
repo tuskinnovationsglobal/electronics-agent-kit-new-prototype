@@ -114,12 +114,12 @@ jobs:
           if-no-files-found: warn
 
   # The one-line installers against fake packages: which release they pick, that an older install is replaced
-  # and nothing else is deleted. About a minute; builds nothing.
+  # and nothing else is deleted. About a minute; builds nothing. macOS on main only, as below.
   installers:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
