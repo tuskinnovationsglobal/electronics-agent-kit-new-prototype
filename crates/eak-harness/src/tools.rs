@@ -253,6 +253,19 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
     ));
     v.push(spec(
+        "calc_passive_derivation",
+        Read,
+        "Passive derivation record (M5.8): LED series resistor (rounded up), regulator feedback divider or unloaded voltage divider, chosen from an IEC 60063 E-series, with nominal and worst-case results over the stated resistor tolerance (and reference tolerance when given). Every input is {value, source}; a missing input or tolerance returns state blocked naming it, a non-physical one invalid. States the worst-case dissipation, never a rating to buy.",
+        props(
+            json!({
+                "request": {"type": "object", "description": "{kind: led_resistor, supply_v, forward_v, current_a} | {kind: feedback_divider, vref_v, vout_v, r_bottom_ohm, vref_tolerance_pct?} | {kind: voltage_divider, vin_v, vout_v, r_top_ohm}; each input {value, source}"},
+                "series": {"type": "string", "enum": ["E6", "E12", "E24", "E96"]},
+                "tolerance_pct": num("resistor tolerance, ± %"),
+            }),
+            &["request", "series", "tolerance_pct"],
+        ),
+    ));
+    v.push(spec(
         "power_analysis",
         Read,
         "Track-only DC drop upper bound per net with a declared current, declared currents with no copper, and return-path continuity (signal tracks over gaps in the adjacent ground plane, split ground zones). Unknown entries are reported with the reason.",
@@ -1317,6 +1330,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
         "calc_copper_voltage_drop" => {
             crate::engineering::voltage_drop(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
         }
+        "calc_passive_derivation" => crate::engineering::passive_derivation(args)
+            .map_err(|e| fail(ErrorCode::InvalidArguments, e)),
         "power_analysis" => {
             crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
         }

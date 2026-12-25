@@ -19,6 +19,8 @@
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip/stripline and edge-coupled differential Z0 from the stack-up (IPC-2141A).
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
+//! * `passive` – passive derivation records: E-series resistor choice from stated inputs with the
+//!   worst case over the stated tolerance; missing inputs block (M5.8).
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
@@ -34,6 +36,7 @@ pub mod impedance;
 pub mod interactive;
 pub mod ipc;
 pub mod netlist;
+pub mod passive;
 pub mod pathres;
 pub mod placement_intel;
 pub mod placer;
