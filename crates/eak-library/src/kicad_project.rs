@@ -4,6 +4,8 @@
 //! schematic symbols, wires, and labels using `eak_core::sexpr::parse`. Everything not
 //! represented is reported explicitly in `losses` (no silent data loss).
 //!
+//! The schematic is written by `crate::kicad_schematic`, one file per sheet.
+//!
 //! Both files measure Y downwards and EAK upwards. Every point is written with
 //! `crate::kicad::xy_down` and read with `parse_xy_node`, which are inverses.
 
@@ -11,10 +13,7 @@ use crate::kicad::{drill_text, mm_text, pad_shape_text, quote, xy_down, Export, 
 use eak_core::geom::{Nm, Point, Rotation};
 use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
-use eak_core::{
-    CopperLayer, LabelKind, NetScope, PadKind, Pcb, Project, Side, SymbolInstance, Via, ViaKind,
-    Zone,
-};
+use eak_core::{CopperLayer, PadKind, Pcb, Project, Side, Via, ViaKind, Zone};
 use eak_engineering::copper::zone_outranks;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -191,19 +190,8 @@ fn zone_priority(pcb: &Pcb, z: &Zone) -> usize {
         .count()
 }
 
-/// Angle and mirror clause of a placed symbol. EAK mirrors a symbol and then rotates it; the
-/// file rotates first and mirrors last, so a mirrored symbol turns the other way.
-fn symbol_orientation(sym: &SymbolInstance) -> (u32, &'static str) {
-    let deg = sym.rotation.degrees();
-    if sym.mirror {
-        ((360 - deg) % 360, " (mirror y)")
-    } else {
-        (deg, "")
-    }
-}
-
 /// Record how many of `count` objects are left out of the file.
-fn lose(losses: &mut Vec<String>, count: usize, what: &str) {
+pub(crate) fn lose(losses: &mut Vec<String>, count: usize, what: &str) {
     if count > 0 {
         losses.push(format!("{count} {what} not written"));
     }
@@ -726,84 +714,6 @@ pub fn import_kicad_pcb(src: &str) -> Result<KicadPcbImport, ParseError> {
     Ok(out)
 }
 
-/// Export `project.schematic` to a `.kicad_sch` S-expression string.
-pub fn export_kicad_sch(project: &Project) -> Export {
-    let mut out = String::with_capacity(2048);
-    let mut losses = Vec::new();
-    writeln!(out, "(kicad_sch (version 20231120) (generator {GENERATOR})").unwrap();
-
-    for sym in project.schematic.symbols.values() {
-        let (rot, mirror) = symbol_orientation(sym);
-        writeln!(
-            out,
-            "  (symbol (lib_id {}) (at {} {rot}){mirror}",
-            quote(&sym.component_id),
-            xy_down(sym.position)
-        )
-        .unwrap();
-        // Field positions are absolute on the sheet: the value sits 2 mm below the reference.
-        let below = Point::new(sym.position.x, sym.position.y - 2_000_000);
-        for (key, text, at) in [
-            ("Reference", &sym.refdes, sym.position),
-            ("Value", &sym.value, below),
-        ] {
-            writeln!(
-                out,
-                "    (property \"{key}\" {} (at {} 0))",
-                quote(text),
-                xy_down(at)
-            )
-            .unwrap();
-        }
-        writeln!(out, "  )").unwrap();
-    }
-
-    for w in project.schematic.wires.values() {
-        writeln!(
-            out,
-            "  (wire (pts (xy {}) (xy {})))",
-            xy_down(w.a),
-            xy_down(w.b)
-        )
-        .unwrap();
-    }
-    for l in project.schematic.labels.values() {
-        let head = if l.scope == NetScope::Global || l.kind == LabelKind::Power {
-            "global_label"
-        } else {
-            "label"
-        };
-        writeln!(
-            out,
-            "  ({head} {} (at {} 0))",
-            quote(&l.name),
-            xy_down(l.position)
-        )
-        .unwrap();
-    }
-
-    let sch = &project.schematic;
-    if sch.sheets.len() > 1 {
-        losses.push(format!(
-            "{} sheets are written on top of each other in one sheet: objects that share a position there may connect",
-            sch.sheets.len()
-        ));
-    }
-    if !sch.symbols.is_empty() {
-        losses.push("symbol drawings are not embedded; KiCad needs the part library".into());
-    }
-    if !sch.wires.is_empty() {
-        losses.push("junction dots are not written; add them where wires meet".into());
-    }
-    lose(&mut losses, sch.no_connects.len(), "no-connect markers");
-    lose(&mut losses, sch.buses.len(), "buses");
-    lose(&mut losses, sch.bus_entries.len(), "bus entries");
-    lose(&mut losses, sch.graphics.len(), "sheet drawings");
-
-    writeln!(out, ")").unwrap();
-    Export { text: out, losses }
-}
-
 /// Import a `.kicad_sch` S-expression file into structured EAK schematic records.
 pub fn import_kicad_sch(src: &str) -> Result<KicadSchImport, ParseError> {
     let root = parse(src, Limits::default())?;
@@ -812,6 +722,11 @@ pub fn import_kicad_sch(src: &str) -> Result<KicadSchImport, ParseError> {
         out.losses
             .push("root expression is not (kicad_sch ...)".into());
         return Ok(out);
+    }
+    let sheets = root.children("sheet").count();
+    if sheets > 0 {
+        out.losses
+            .push(format!("{sheets} sheets are in files of their own"));
     }
 
     for sym in root.children("symbol") {
@@ -885,7 +800,9 @@ pub fn import_kicad_sch(src: &str) -> Result<KicadSchImport, ParseError> {
 mod tests {
     use super::*;
     use eak_core::builtin;
-    use eak_core::{FootprintInstance, NetClass, Sheet, SymbolInstance, Wire, Zone};
+    use eak_core::{
+        FootprintInstance, LabelKind, NetClass, NetScope, Sheet, SymbolInstance, Wire, Zone,
+    };
 
     #[test]
     fn kicad_pcb_bidirectional_sync_preserves_outlines_zones_netclasses_and_footprints() {
@@ -1005,8 +922,10 @@ mod tests {
             },
         );
 
-        let exported = export_kicad_sch(&p);
-        let imported = import_kicad_sch(&exported.text).expect("import_kicad_sch");
+        let exported = crate::kicad_schematic::export_kicad_sch(&p, "sync");
+        assert_eq!(exported.len(), 1);
+        let text = &exported[0].text;
+        let imported = import_kicad_sch(text).expect("import_kicad_sch");
         assert_eq!(imported.symbols.len(), 1);
         assert_eq!(imported.symbols[0].refdes, "J1");
         assert_eq!(imported.symbols[0].value, "Header_2");

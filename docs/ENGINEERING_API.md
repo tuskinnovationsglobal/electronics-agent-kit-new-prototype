@@ -40,7 +40,8 @@ ratsnest), `get_history` (journal revisions with actor, tool-call log, evidence 
 with sheet size, frame and object bounding boxes; ADR-0073), `render_board` (optional `view`, `formats`,
 `highlight_nets`, `show_ratsnest`, `show_drc`, `png_size`: SVG and PNG files under `output/board-rev-N/`, with
 the board bounding box and track, via, zone, hole and unrouted counts per view; ADR-0085), `export_kicad` (CLI `export-kicad`: a
-`.kicad_pcb` and a `.kicad_sch` under `output/kicad-rev-N/`, with the `losses` of each file; not yet
+`.kicad_pcb` and a `.kicad_sch`, or a root and one `.kicad_sch` per sheet, under
+`output/kicad-rev-N/`, with the `losses` of each file; not yet
 checked in KiCad itself), and the calculators `calc_trace_width`, `calc_conductor_clearance`, `calc_led_resistor`,
 `calc_voltage_divider`, `calc_linear_regulator`, `calc_rc_time_constant`.
 
