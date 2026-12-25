@@ -122,16 +122,23 @@ fn a_message_connects_eak_answers_and_resumes() {
     let r = send(&agents, "Still there?", false).unwrap();
     assert_eq!(r.run.status, TaskRunStatus::Completed);
     let again = read("stdin");
-    assert!(again.contains("Engineer: What is in the design?"), "{again}");
+    assert!(
+        again.contains("Engineer: What is in the design?"),
+        "{again}"
+    );
 
     // Nothing here changed the project.
     assert_eq!(current_project(&s).unwrap().project.revision, 0);
     assert!(events
         .iter()
         .any(|e| matches!(e, ChatEventKind::TextDelta { text } if text.contains("empty"))));
-    assert!(events
-        .iter()
-        .any(|e| matches!(e, ChatEventKind::ToolExecuted { is_error: false, .. })));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        ChatEventKind::ToolExecuted {
+            is_error: false,
+            ..
+        }
+    )));
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&project);
     let _ = std::fs::remove_dir_all(&bin);

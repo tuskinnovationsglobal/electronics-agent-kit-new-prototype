@@ -13,7 +13,9 @@
 //!   the shell and file writes off. The init event lists the MCP servers and their status.
 
 use super::{check_prompt, line_value};
-use crate::chat::{content_text, preview, tool_name, ChatEvent, ChatOptions, ChatParser, ToolsState};
+use crate::chat::{
+    content_text, preview, tool_name, ChatEvent, ChatOptions, ChatParser, ToolsState,
+};
 use crate::probe::{self, Output, CHANGE_TIMEOUT, PROBE_TIMEOUT};
 use crate::{
     clip, identity_env, server_command, AgentEvent, AgentTool, Auth, Parser, Registration, Surface,
