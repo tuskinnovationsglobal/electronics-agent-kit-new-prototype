@@ -11,6 +11,7 @@
 use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::*;
+use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
 
@@ -239,6 +240,26 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
+        AddCircuitBlock { .. } => (
+            D::Schematic,
+            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button or divider as one step: EAK computes the values, places the parts and connects them. Get the kind's parameters from describe_circuit_block.",
+            obj(
+                &[
+                    ("sheet_id", sheet()),
+                    ("block", circuit_block()),
+                    ("net_bindings", net_bindings()),
+                    ("position", nullable(point("top-left corner; omit for a free area"))),
+                    (
+                        "passive_size",
+                        nullable(enumeration(
+                            &["0402", "0603", "0805", "1206", "1210"],
+                            "smallest R and C chip size, default 0603",
+                        )),
+                    ),
+                ],
+                &["block"],
+            ),
+        ),
         LayoutSchematic { .. } => (
             D::Schematic,
             "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, labels and power ports on short stubs. Place parts roughly and connect them first, call this, then run schematic_readability. Positions chosen before are not kept. Refused when the parts do not fit the sheet or it has buses.",
@@ -246,7 +267,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         PlaceSymbol { .. } => (
             D::Schematic,
-            "Place a component symbol on a sheet (imports a built-in component if needed).",
+            "Place a component symbol on a sheet (imports a built-in component if needed). Refused when the position is off the sheet.",
             obj(
                 &[
                     ("sheet_id", sheet()),
@@ -255,6 +276,8 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("rotation", rotation()),
                     ("refdes", nullable(string("reference designator; omit to auto-assign"))),
                     ("value", nullable(string("value; omit for the component default"))),
+                    ("mirror", boolean("mirror left to right before rotating")),
+                    ("no_connects", array(string("pin number"), "pins to mark as intentionally unconnected")),
                 ],
                 &["component_id", "position"],
             ),
@@ -352,13 +375,14 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("kind", label_kind()),
                     ("scope", net_scope()),
                     ("power_style", nullable(power_style())),
+                    ("orientation", nullable(label_orientation())),
                 ],
                 &["name", "position"],
             ),
         ),
         LabelPin { .. } => (
             D::Schematic,
-            "Place a net label directly on a pin (names the pin's net).",
+            "Connect a net label to a pin (names the pin's net): draws a short wire stub away from the body with the label on its end. The label goes on the pin itself when the pin is already wired or there is no room.",
             obj(
                 &[
                     ("symbol_id", id("symbol id")),
@@ -447,11 +471,36 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["symbol_id", "field", "visible"],
             ),
         ),
+        SetFieldPlacement { .. } => (
+            D::Schematic,
+            "Move one text field of a placed symbol (its offset from the symbol origin), or place it automatically with null.",
+            obj(
+                &[
+                    ("symbol_id", id("symbol id")),
+                    ("field", symbol_field()),
+                    ("placement", nullable(field_placement())),
+                ],
+                &["symbol_id", "field"],
+            ),
+        ),
+        SetNetLabelOrientation { .. } => (
+            D::Schematic,
+            "Set the direction a net label's name grows in, or null for automatic (away from the symbol or wire).",
+            obj(
+                &[("label_id", id("label id")), ("orientation", nullable(label_orientation()))],
+                &["label_id"],
+            ),
+        ),
         AddBus { .. } => (
             D::Schematic,
             "Draw a named bus (D[0..7] or {SDA,SCL}) as a polyline. A bus is not a conductor: members connect through labelled wires on bus entries; a global label with the bus name on the bus exports its members to every sheet.",
             obj(
-                &[("sheet_id", sheet()), ("name", string("bus name")), ("points", points("2 or more vertices"))],
+                &[
+                    ("sheet_id", sheet()),
+                    ("name", string("bus name")),
+                    ("points", points("2 or more vertices")),
+                    ("entries", array(points("bus point, then wire point"), "bus entries to add with the bus")),
+                ],
                 &["name", "points"],
             ),
         ),
@@ -509,9 +558,17 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["sheet_id"],
             ),
         ),
+        SetSheetSize { .. } => (
+            D::Schematic,
+            "Set the page size of a sheet (50 to 2000 mm a side; A4 landscape is 297 x 210 mm). Nothing on the sheet moves.",
+            obj(
+                &[("sheet_id", id("sheet id")), ("width", nm("page width")), ("height", nm("page height"))],
+                &["sheet_id", "width", "height"],
+            ),
+        ),
         Annotate { .. } => (
             D::Schematic,
-            "Assign reference designators. scope: unannotated (default: designators ending in '?'), all, or selection (the symbols listed). Numbering follows the sheet order, then order: across (default: by Y, then X) or down (by X, then Y). reset returns the designators in scope to '<prefix>?' instead. Designators outside the scope never change.",
+            "Assign reference designators. scope: unannotated (default: designators ending in '?'), all, or selection (the symbols listed). Numbering follows the sheet order, then order: across (default: rows from the top, each left to right) or down (columns from the left, each top to bottom). reset returns the designators in scope to '<prefix>?' instead. Designators outside the scope never change.",
             obj(
                 &[
                     ("order", enumeration(&["across", "down"], "numbering order within a sheet")),
@@ -1063,6 +1120,18 @@ pub fn command_samples() -> Vec<Command> {
             sheet_ids: vec!["sht".into()],
         },
         TidySheet { sheet_id: None },
+        AddCircuitBlock {
+            sheet_id: None,
+            block: Box::new(CircuitBlock::IndicatorLed(IndicatorLed {
+                supply_v: 3.3,
+                forward_v: 2.0,
+                current_a: 0.005,
+                ..IndicatorLed::default()
+            })),
+            net_bindings: [("vcc".to_string(), "VDD_IO".to_string())].into(),
+            position: Some(p),
+            passive_size: Some("0402".into()),
+        },
         LayoutSchematic { sheet_id: None },
         PlaceSymbol {
             sheet_id: None,
@@ -1071,6 +1140,8 @@ pub fn command_samples() -> Vec<Command> {
             rotation: Rotation::R90,
             refdes: Some("R1".into()),
             value: None,
+            mirror: true,
+            no_connects: vec!["2".into()],
         },
         MoveSymbol {
             symbol_id: "s".into(),
@@ -1121,6 +1192,7 @@ pub fn command_samples() -> Vec<Command> {
             kind: LabelKind::Power,
             scope: NetScope::OffPage,
             power_style: Some(PowerStyle::Rail),
+            orientation: Some(LabelOrientation::Left),
         },
         LabelPin {
             symbol_id: "s".into(),
@@ -1172,10 +1244,23 @@ pub fn command_samples() -> Vec<Command> {
             field: SymbolField::Mpn,
             visible: true,
         },
+        SetFieldPlacement {
+            symbol_id: "s".into(),
+            field: SymbolField::Value,
+            placement: Some(FieldPlacement {
+                offset: Point::new(0, -5),
+                rotation: Rotation::R90,
+            }),
+        },
+        SetNetLabelOrientation {
+            label_id: "l".into(),
+            orientation: Some(LabelOrientation::Up),
+        },
         AddBus {
             sheet_id: None,
             name: "D[0..7]".into(),
             points: vec![p, Point::new(10, 0)],
+            entries: vec![(p, Point::new(1, 1))],
         },
         MoveBus {
             bus_id: "b".into(),
@@ -1226,6 +1311,11 @@ pub fn command_samples() -> Vec<Command> {
                 }],
                 ..DrawingFormat::standard()
             }),
+        },
+        SetSheetSize {
+            sheet_id: "sht".into(),
+            width: 420_000_000,
+            height: 297_000_000,
         },
         Annotate {
             order: AnnotateOrder::Down,
@@ -1583,9 +1673,10 @@ mod tests {
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060, and LayoutSchematic of ADR-0076); keep in step with
-        // REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 101);
+        // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
+        // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
+        // ADR-0084); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 105);
         for t in &tools {
             assert!(t
                 .spec
@@ -1606,6 +1697,24 @@ mod tests {
             // And the args decode back into the identical command.
             assert_eq!(decode(&c.name(), &v).unwrap(), c);
         }
+    }
+
+    #[test]
+    fn the_block_schemas_accept_every_circuit_block() {
+        for block in CircuitBlock::examples() {
+            let v = serde_json::to_value(&block).unwrap();
+            validate(&circuit_block(), &v, block.kind()).unwrap();
+            let schema = circuit_block_kind(block.info());
+            validate(&schema, &v, block.kind()).unwrap();
+            // The required parameters alone decode.
+            let min = minimal(&schema);
+            let block: Result<CircuitBlock, _> = serde_json::from_value(min.clone());
+            assert!(block.is_ok(), "{min}: {block:?}");
+        }
+        let typo = json!({"block": {
+            "kind": "indicator_led", "supply_v": 5, "forward_v": 2, "current_ma": 5
+        }});
+        assert!(decode("AddCircuitBlock", &typo).is_err());
     }
 
     #[test]

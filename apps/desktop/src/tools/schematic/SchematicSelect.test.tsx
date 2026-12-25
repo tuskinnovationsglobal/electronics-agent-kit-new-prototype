@@ -80,7 +80,9 @@ describe("schematic select tool", () => {
         type: "Batch",
         label: "Move 1 object",
         commands: [
-          { type: "MoveWire", wire_id: "wir_1", a: pt(54, 50), b: { x: mm(76), y: mm(50) + d } },
+          { type: "MoveWire", wire_id: "wir_1", a: pt(54, 50), b: { x: 64_770_000, y: mm(50) } },
+          { type: "AddWire", sheet_id: "sht_1", a: { x: 64_770_000, y: mm(50) }, b: { x: 64_770_000, y: mm(50) + d } },
+          { type: "AddWire", sheet_id: "sht_1", a: { x: 64_770_000, y: mm(50) + d }, b: { x: mm(76), y: mm(50) + d } },
           { type: "MoveNetLabel", label_id: "lab_1", position: { x: mm(84), y: mm(50) + d } },
           { type: "MoveSymbol", symbol_id: "sym_d1", position: { x: mm(80), y: mm(50) + d } },
         ],
@@ -95,7 +97,9 @@ describe("schematic select tool", () => {
     fireEvent.pointerMove(target, { ...client(80, 55.08), buttons: 1 });
     expect(sent).toEqual([]);
     expect(container.querySelector('[data-symbol-id="sym_d1"]')!.getAttribute("transform")).toMatch(/^translate\(0 -5\.08/);
-    expect(container.querySelectorAll("line.wire.preview")).toHaveLength(1);
+    // the new route has three legs; the wire as it was fades
+    expect(container.querySelectorAll("line.wire.preview")).toHaveLength(3);
+    expect(container.querySelector('[data-wire-id="wir_1"]')!.classList.contains("moving")).toBe(true);
     fireEvent.pointerLeave(target);
     expect(container.querySelector('[data-symbol-id="sym_d1"]')!.getAttribute("transform")).toBeNull();
     expect(sent).toEqual([]);
@@ -140,7 +144,9 @@ describe("schematic select tool", () => {
         type: "Batch",
         label: "Rotate 1 object",
         commands: [
-          { type: "MoveWire", wire_id: "wir_1", a: pt(50, 54), b: pt(76, 50) },
+          { type: "MoveWire", wire_id: "wir_1", a: pt(50, 54), b: pt(63.5, 54) },
+          { type: "AddWire", sheet_id: "sht_1", a: pt(63.5, 54), b: pt(63.5, 50) },
+          { type: "AddWire", sheet_id: "sht_1", a: pt(63.5, 50), b: pt(76, 50) },
           { type: "RotateSymbol", symbol_id: "sym_r1", rotation: "R90" },
         ],
       },

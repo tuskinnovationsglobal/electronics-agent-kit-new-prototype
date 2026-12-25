@@ -27,6 +27,8 @@ fn place(e: &mut Engine, comp: &str, x: f64, y: f64) -> String {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     );
     assert!(r.accepted, "{:?}", r.error);

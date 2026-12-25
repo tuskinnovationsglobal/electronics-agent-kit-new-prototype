@@ -305,3 +305,38 @@ fn a_proposal_goes_stale_when_the_project_moves_and_cannot_be_applied() {
     assert_ne!(v["result"]["proposal_id"], pid.as_str());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_circuit_block_reports_its_parts_and_values_when_proposed_and_when_applied() {
+    let root = temp_dir("block");
+    let dir = root.join("board.eak");
+    let (code, v) = eak(&dir, false, &["new", dir.to_str().unwrap(), "Blocks"]);
+    assert_eq!(code, 0, "{v}");
+    let args = json!({
+        "expected_revision": 0,
+        "block": {"kind": "indicator_led", "supply_v": 3.3, "forward_v": 2, "current_a": 0.005},
+    })
+    .to_string();
+    let call = ["call", "add_circuit_block", args.as_str()];
+
+    // The second proposed block is planned on the first: its parts are R2 and D2.
+    for refdes in ["R1", "R2"] {
+        let (code, v) = eak(&dir, true, &call);
+        assert_eq!(code, 0, "{v}");
+        assert_eq!(v["project"]["revision"], 0, "{v}");
+        let part = &v["result"]["circuit_block"]["parts"][0];
+        assert_eq!(part["refdes"], refdes, "{v}");
+        assert_eq!(part["symbol_id"], v["result"]["created"][0]);
+    }
+
+    let (code, v) = eak(&dir, false, &call);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(rev(&v), 1);
+    let block = &v["result"]["circuit_block"];
+    assert_eq!(block["parts"][0]["value"], "270", "{v}");
+    assert_eq!(block["nets"][0]["name"], "3V3", "{v}");
+    assert!(block["values"][0]["formula"].is_string(), "{v}");
+    let (n, _) = symbol_count(&dir, false);
+    assert_eq!(n, 2);
+    std::fs::remove_dir_all(&root).ok();
+}

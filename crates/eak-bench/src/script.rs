@@ -5,7 +5,7 @@
 
 use crate::parts;
 use eak_core::{geom::mm, ComponentDef, CopperLayer, Point, Project, Rotation, Side, Stackup};
-use eak_runtime::command::MAX_BATCH;
+use eak_runtime::command::{MAX_BATCH, SHEET_SIDE};
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,7 +312,9 @@ fn component_ids(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Build a board: put the benchmark parts it uses in the project library, then run the script.
+/// Build a board: put the benchmark parts it uses in the project library, enlarge the sheet (the
+/// scripts place their symbols in one long row, and the engine refuses a position off the sheet),
+/// then run the script.
 pub fn build(name: &str, script: &[Value]) -> Result<Engine, String> {
     let mut e = Engine::in_memory(Project::new(name));
     let mut used = BTreeSet::new();
@@ -323,6 +325,19 @@ pub fn build(name: &str, script: &[Value]) -> Result<Engine, String> {
         let r = execute(&mut e, Command::UpsertComponentDefinition { definition });
         if !r.accepted {
             return Err(format!("{name}: part {id}: {:?}", r.error));
+        }
+    }
+    let sheets: Vec<_> = e.project().schematic.sheets.keys().cloned().collect();
+    for sheet_id in sheets {
+        let (width, height) = (SHEET_SIDE.1, SHEET_SIDE.1);
+        let size = Command::SetSheetSize {
+            sheet_id,
+            width,
+            height,
+        };
+        let r = execute(&mut e, size);
+        if !r.accepted {
+            return Err(format!("{name}: sheet size: {:?}", r.error));
         }
     }
     for (step, v) in script.iter().enumerate() {

@@ -36,7 +36,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 
 ## 4. Schematic, one block at a time
 
-- Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` and `AddCircuitBlock` if present, otherwise the datasheet's reference circuit.
+- Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` (through `call_tool`) and `add_circuit_block` (the `AddCircuitBlock` command), otherwise the datasheet's reference circuit.
 - Place on a 2.54 mm grid with the IC in the middle, inputs left and outputs right. Leave room for text.
 - Join pins of one block with `ConnectPins`. Use `LabelPin` for rails, grounds and nets that leave the block. A sheet of parts joined only by labels is a netlist, not a schematic.
 - Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.

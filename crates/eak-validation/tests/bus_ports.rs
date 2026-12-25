@@ -51,6 +51,7 @@ fn label(name: &str, at: Point, scope: NetScope) -> C {
         kind: LabelKind::Net,
         scope,
         power_style: None,
+        orientation: None,
     }
 }
 
@@ -63,6 +64,7 @@ fn bus_entry_and_bus_name_findings() {
             sheet_id: None,
             name: "D[0..1]".into(),
             points: vec![Point::mm(0.0, 50.0), Point::mm(100.0, 50.0)],
+            entries: vec![],
         },
     );
     run(
@@ -71,6 +73,7 @@ fn bus_entry_and_bus_name_findings() {
             sheet_id: None,
             name: "DATA".into(),
             points: vec![Point::mm(0.0, 150.0), Point::mm(50.0, 150.0)],
+            entries: vec![],
         },
     );
     assert_eq!(count(e.project(), "ERC-017"), 1, "illegal bus name");
@@ -150,6 +153,7 @@ fn off_page_connector_needs_a_partner_on_another_sheet() {
             kind: LabelKind::Net,
             scope: NetScope::Local,
             power_style: None,
+            orientation: None,
         },
     );
     assert_eq!(

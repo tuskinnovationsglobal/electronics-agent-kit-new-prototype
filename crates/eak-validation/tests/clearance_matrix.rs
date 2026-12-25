@@ -55,6 +55,8 @@ fn footprint(e: &mut Engine, component: &str, at: Point) {
             rotation: Rotation::R0,
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     );
     let before: Vec<String> = e.project().pcb.footprints.keys().cloned().collect();

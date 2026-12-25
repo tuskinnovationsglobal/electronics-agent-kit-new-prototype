@@ -45,6 +45,8 @@ fn place(e: &mut Engine, sheet: &str, x: f64) -> String {
             rotation: Default::default(),
             refdes: None,
             value: None,
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]

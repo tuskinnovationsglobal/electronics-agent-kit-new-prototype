@@ -35,6 +35,8 @@ fn place(x: f64, y: f64) -> C {
         rotation: Rotation::default(),
         refdes: None,
         value: None,
+        mirror: false,
+        no_connects: vec![],
     }
 }
 
@@ -140,7 +142,7 @@ fn preview_equals_the_applied_delta_for_random_edit_sequences() {
             // One random schematic edit (refused edits are fine: they leave the project as is).
             let pick = |rng: &mut Rng| symbols[rng.below(symbols.len())].clone();
             let edit = match rng.below(if symbols.len() < 2 { 1 } else { 5 }) {
-                0 => place(20.0 + rng.below(200) as f64, -40.0 - rng.below(100) as f64),
+                0 => place(20.0 + rng.below(200) as f64, 40.0 + rng.below(100) as f64),
                 1 => C::ConnectPins {
                     a_symbol: pick(&mut rng),
                     a_pin: "1".into(),
@@ -211,7 +213,7 @@ fn stale_preview_and_stale_apply_are_rejected() {
     let s = session();
     create_project(&s, &path(&d), "ECO stale").unwrap();
     let mut rev = 0;
-    for c in [outline(), place(40.0, -50.0), place(80.0, -50.0)] {
+    for c in [outline(), place(40.0, 50.0), place(80.0, 50.0)] {
         let r = execute_command(&s, rev, c).unwrap();
         assert!(r.accepted, "{:?}", r.error);
         rev = r.revision_after;
@@ -228,7 +230,7 @@ fn stale_preview_and_stale_apply_are_rejected() {
         preview.changes
     );
     // The project moves on (another window, a terminal agent): the old preview is stale.
-    let moved = execute_command(&s, rev, place(120.0, -50.0)).unwrap();
+    let moved = execute_command(&s, rev, place(120.0, 50.0)).unwrap();
     assert!(moved.accepted);
     let err = sync_preview(&s, rev).unwrap_err();
     assert!(err.contains("stale revision"), "{err}");
@@ -258,7 +260,7 @@ fn export_saves_the_engines_preview_as_evidence_without_applying() {
     let s = session();
     create_project(&s, &path(&d), "ECO export").unwrap();
     let mut rev = 0;
-    for c in [outline(), place(40.0, -50.0)] {
+    for c in [outline(), place(40.0, 50.0)] {
         let r = execute_command(&s, rev, c).unwrap();
         assert!(r.accepted, "{:?}", r.error);
         rev = r.revision_after;

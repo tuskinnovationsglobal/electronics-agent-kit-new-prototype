@@ -1,0 +1,495 @@
+//! Circuit blocks (ADR-0077): each block on an empty sheet makes exactly the planned netlist,
+//! with the computed values, in one undoable revision, and ERC reports no error.
+
+use eak_core::*;
+use eak_engineering::circuit_blocks::*;
+use eak_engineering::netlist;
+use eak_runtime::command::Command as C;
+use eak_runtime::{Actor, CommandError, CommandRequest, CommandResponse, Engine};
+use std::collections::BTreeMap;
+
+fn engine() -> Engine {
+    Engine::in_memory(Project::new("blocks"))
+}
+
+fn run(e: &mut Engine, command: C) -> CommandResponse {
+    e.execute(CommandRequest {
+        expected_revision: e.project().revision,
+        actor: Actor::human(),
+        command,
+        approval: None,
+    })
+}
+
+fn add_bound(e: &mut Engine, block: CircuitBlock, nets: &[(&str, &str)]) -> CommandResponse {
+    let bind = |(port, net): &(&str, &str)| (port.to_string(), net.to_string());
+    run(
+        e,
+        C::AddCircuitBlock {
+            sheet_id: None,
+            block: Box::new(block),
+            net_bindings: nets.iter().map(bind).collect(),
+            position: None,
+            passive_size: None,
+        },
+    )
+}
+
+/// Add a block that must be accepted, as one revision.
+fn add(e: &mut Engine, block: CircuitBlock) -> CommandResponse {
+    let r = add_bound(e, block, &[]);
+    assert!(r.accepted, "{:?}", r.error);
+    assert_eq!(r.revision_after, r.revision_before + 1);
+    r
+}
+
+/// Net name -> its pins as `REFDES.PIN`, without pins that are alone and unlabelled.
+fn topology(e: &Engine) -> BTreeMap<String, Vec<String>> {
+    netlist::build(e.project())
+        .nets
+        .into_values()
+        .filter(|n| n.pins.len() > 1 || !n.label_ids.is_empty())
+        .map(|n| {
+            let mut pins: Vec<String> = n
+                .pins
+                .iter()
+                .map(|x| format!("{}.{}", x.refdes, x.pin))
+                .collect();
+            pins.sort();
+            (n.name, pins)
+        })
+        .collect()
+}
+
+fn assert_topology(e: &Engine, want: &[(&str, &str)]) {
+    let want: BTreeMap<String, Vec<String>> = want
+        .iter()
+        .map(|(net, pins)| {
+            let mut pins: Vec<String> = pins.split(' ').map(String::from).collect();
+            pins.sort();
+            (net.to_string(), pins)
+        })
+        .collect();
+    assert_eq!(topology(e), want);
+}
+
+fn assert_values(e: &Engine, want: &[(&str, &str)]) {
+    for (refdes, value) in want {
+        let mut symbols = e.project().schematic.symbols.values();
+        let s = symbols.find(|s| s.refdes == *refdes);
+        assert_eq!(s.map(|s| s.value.as_str()), Some(*value), "{refdes}");
+    }
+}
+
+fn assert_no_erc_errors(e: &Engine) {
+    let r = eak_validation::erc::run(e.project());
+    let errors: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.severity == eak_validation::Severity::Error)
+        .map(|f| &f.message)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(r.errors, 0);
+}
+
+/// A header part with its pins renamed: `names` in pin order.
+fn part(id: &str, prefix: &str, category: &str, names: &[&str]) -> C {
+    let mut d = builtin::get(&format!("CONN_1x{:02}_P2.54", names.len())).unwrap();
+    d.id = id.into();
+    d.name = id.into();
+    d.refdes_prefix = prefix.into();
+    d.category = category.into();
+    for (pin, name) in d.symbol.pins.iter_mut().zip(names) {
+        pin.name = name.to_string();
+    }
+    C::UpsertComponentDefinition {
+        definition: Box::new(d),
+    }
+}
+
+fn usb_parts(e: &mut Engine) {
+    let usb = [
+        "VBUS", "GND", "CC1", "CC2", "D+", "D-", "D+", "D-", "SBU1", "SHIELD",
+    ];
+    let esd = ["I/O1", "GND", "I/O2", "I/O2", "VBUS", "I/O1"];
+    for command in [
+        part("TEST_USB_C", "J", "Connector", &usb),
+        part("TEST_ESD", "U", "Protection", &esd),
+    ] {
+        let r = run(e, command);
+        assert!(r.accepted, "{:?}", r.error);
+    }
+}
+
+fn usb() -> UsbCSink {
+    UsbCSink {
+        receptacle: Some("TEST_USB_C".into()),
+        esd_part: Some("TEST_ESD".into()),
+        ..UsbCSink::default()
+    }
+}
+
+#[test]
+fn usb_c_sink_has_separate_rd_and_protected_data() {
+    let mut e = engine();
+    usb_parts(&mut e);
+    add(&mut e, CircuitBlock::UsbCSink(usb()));
+    assert_topology(
+        &e,
+        &[
+            ("VBUS", "J1.1 U1.5 C1.1"),
+            ("GND", "J1.2 J1.10 U1.2 R1.2 R2.2 C1.2"),
+            ("J1_CC1", "J1.3 R1.1"),
+            ("J1_CC2", "J1.4 R2.1"),
+            ("USB_DP", "J1.5 J1.7 U1.1 U1.6"),
+            ("USB_DM", "J1.6 J1.8 U1.3 U1.4"),
+        ],
+    );
+    assert_values(&e, &[("R1", "5.1k"), ("R2", "5.1k"), ("C1", "4.7u")]);
+    assert_eq!(e.project().schematic.no_connects.len(), 1, "SBU1");
+    assert_eq!(e.project().constraints.net_voltages_v["VBUS"], 5.0);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn usb_c_sink_finds_the_library_parts() {
+    let mut e = engine();
+    let r = add(&mut e, CircuitBlock::examples().swap_remove(0));
+    assert!(!r.warnings.iter().any(|w| w.contains("incomplete")));
+    assert_topology(
+        &e,
+        &[
+            ("VBUS", "J1.A4 U1.5 C1.1"),
+            ("GND", "J1.A1 J1.S1 U1.2 R1.2 R2.2 C1.2"),
+            ("J1_CC1", "J1.A5 R1.1"),
+            ("J1_CC2", "J1.B5 R2.1"),
+            ("USB_DP", "J1.A6 J1.B6 U1.1 U1.6"),
+            ("USB_DM", "J1.A7 J1.B7 U1.3 U1.4"),
+        ],
+    );
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn usb_c_power_only_with_rc_shield() {
+    let mut e = engine();
+    usb_parts(&mut e);
+    let q = UsbCSink {
+        usb2_data: Some(false),
+        shield: Some(ShieldTie::Rc),
+        current_a: Some(1.5),
+        ..usb()
+    };
+    let r = add(&mut e, CircuitBlock::UsbCSink(q));
+    assert!(r.warnings.iter().any(|w| w.contains("CC voltage")));
+    assert_topology(
+        &e,
+        &[
+            ("VBUS", "J1.1 C1.1"),
+            ("GND", "J1.2 R1.2 R2.2 C1.2 R3.2 C2.2"),
+            ("J1_CC1", "J1.3 R1.1"),
+            ("J1_CC2", "J1.4 R2.1"),
+            ("J1_SHIELD", "J1.10 R3.1 C2.1"),
+        ],
+    );
+    assert_values(&e, &[("R3", "1M"), ("C2", "4.7n")]);
+    assert_eq!(e.project().schematic.no_connects.len(), 5);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn a_missing_part_is_named_and_nothing_changes() {
+    let mut e = engine();
+    let q = UsbCSink {
+        receptacle: Some("NO_SUCH_PART".into()),
+        ..UsbCSink::default()
+    };
+    let r = add_bound(&mut e, CircuitBlock::UsbCSink(q), &[]);
+    let want = CommandError::NotFound("part NO_SUCH_PART not in library".into());
+    assert_eq!(r.error, Some(want));
+    assert_eq!(e.project().revision, 0);
+    assert!(e.project().schematic.symbols.is_empty());
+}
+
+#[test]
+fn ldo_regulator_with_enable_pull_up() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(1));
+    assert_topology(
+        &e,
+        &[
+            ("5V", "U1.1 C1.1 R1.1"),
+            ("3V3", "U1.5 C2.1"),
+            ("GND", "U1.2 C1.2 C2.2"),
+            ("U1_EN", "U1.3 R1.2"),
+        ],
+    );
+    assert_values(&e, &[("C1", "10u"), ("C2", "10u"), ("R1", "100k")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn ldo_regulator_with_output_esr() {
+    let mut e = engine();
+    let q = LdoRegulator {
+        regulator: "AMS1117-3.3_SOT-223".into(),
+        vin_v: 5.0,
+        vout_v: 3.3,
+        iout_a: 0.3,
+        output_esr_ohm: Some(0.22),
+        ..LdoRegulator::default()
+    };
+    add(&mut e, CircuitBlock::LdoRegulator(q));
+    assert_topology(
+        &e,
+        &[
+            ("5V", "U1.3 C1.1"),
+            ("3V3", "U1.2 R1.1"),
+            ("N_C2_1", "R1.2 C2.1"),
+            ("GND", "U1.1 C1.2 C2.2"),
+        ],
+    );
+    assert_values(&e, &[("R1", "0.22"), ("C2", "22u")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn mcu_minimum_system() {
+    let mut e = engine();
+    let q = McuMinimum {
+        mcu: "ATTINY85_SOIC-8".into(),
+        supply_v: 3.3,
+        straps: vec![Strap {
+            pin: "PB3".into(),
+            level: StrapLevel::Low,
+            ohm: Some(4700.0),
+        }],
+        header: ["VDD", "GND", "RESET", "PB0"].map(String::from).to_vec(),
+        pin_nets: [("PB1".to_string(), "SDA".to_string())].into(),
+        unused_pins: Some(UnusedPins::NoConnect),
+        ..McuMinimum::default()
+    };
+    add(&mut e, CircuitBlock::McuMinimum(q));
+    assert_topology(
+        &e,
+        &[
+            ("3V3", "U1.8 J1.1 C1.1 C2.1 R1.1"),
+            ("GND", "U1.4 J1.2 C1.2 C2.2 C3.2 R2.2"),
+            ("U1_RESET", "U1.1 J1.3 R1.2 C3.1"),
+            ("U1_PB0", "U1.5 J1.4"),
+            ("U1_PB3", "U1.2 R2.1"),
+            ("SDA", "U1.6"),
+        ],
+    );
+    let want = [
+        ("C1", "100n"),
+        ("C2", "10u"),
+        ("C3", "100n"),
+        ("R1", "10k"),
+        ("R2", "4.7k"),
+    ];
+    assert_values(&e, &want);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn esp32_module_gets_its_enable_delay_and_straps() {
+    let mut e = engine();
+    let mut block = CircuitBlock::examples().swap_remove(2);
+    if let CircuitBlock::McuMinimum(q) = &mut block {
+        q.unused_pins = Some(UnusedPins::NoConnect);
+    }
+    add(&mut e, block);
+    let nets = topology(&e);
+    assert_eq!(nets["U1_RESET"], ["C3.1", "J1.5", "R1.2", "U1.8"]);
+    assert_eq!(nets["U1_IO9"], ["J1.6", "R4.2", "U1.23"]);
+    assert_eq!(nets["U1_IO2"], ["R2.2", "U1.5"]);
+    assert_values(&e, &[("C3", "1u"), ("R1", "10k"), ("R4", "10k")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn stm32_analog_ground_is_not_a_supply() {
+    let mut e = engine();
+    let q = McuMinimum {
+        mcu: "STM32F103CB_LQFP-48".into(),
+        supply_v: 3.3,
+        straps: vec![Strap {
+            pin: "BOOT0".into(),
+            level: StrapLevel::Low,
+            ohm: None,
+        }],
+        unused_pins: Some(UnusedPins::NoConnect),
+        ..McuMinimum::default()
+    };
+    add(&mut e, CircuitBlock::McuMinimum(q));
+    let nets = topology(&e);
+    let mcu = |net: &str| {
+        let pins = nets[net].iter().filter(|x| x.starts_with("U1."));
+        pins.cloned().collect::<Vec<_>>()
+    };
+    // VSSA is pin 8; VBAT 1, VDDA 9 and the three VDD pins get a capacitor each.
+    assert_eq!(mcu("GND"), ["U1.23", "U1.35", "U1.47", "U1.8"]);
+    assert_eq!(mcu("3V3"), ["U1.1", "U1.24", "U1.36", "U1.48", "U1.9"]);
+    assert_values(&e, &[("C5", "100n"), ("C6", "10u"), ("C7", "100n")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn i2c_pull_ups_once_per_bus() {
+    let mut e = engine();
+    let block = CircuitBlock::examples().swap_remove(3);
+    add(&mut e, block.clone());
+    let want = [("3V3", "R1.1 R2.1"), ("SDA", "R1.2"), ("SCL", "R2.2")];
+    assert_topology(&e, &want);
+    assert_values(&e, &[("R1", "1.8k"), ("R2", "1.8k")]);
+    assert_no_erc_errors(&e);
+    // A second pair on the same bus is refused, on another bus it is not.
+    let r = add_bound(&mut e, block.clone(), &[]);
+    assert!(matches!(r.error, Some(CommandError::Precondition(_))));
+    let r = add_bound(&mut e, block, &[("sda", "SDA2"), ("scl", "SCL2")]);
+    assert!(r.accepted, "{:?}", r.error);
+}
+
+#[test]
+fn indicator_leds() {
+    let mut e = engine();
+    let block = CircuitBlock::examples().swap_remove(4);
+    add(&mut e, block.clone());
+    // Pin 2 of the LED is the anode. (3.3 V - 2 V) / 5 mA = 260 Ω, next E24 value 270 Ω.
+    let want = [("3V3", "R1.1"), ("N_D1_2", "R1.2 D1.2"), ("GND", "D1.1")];
+    assert_topology(&e, &want);
+    assert_values(&e, &[("R1", "270")]);
+    assert_no_erc_errors(&e);
+
+    // A second one, driven low by a signal, joins the rail and stays clear of the first.
+    let CircuitBlock::IndicatorLed(mut q) = block else {
+        panic!("the fifth example is the LED");
+    };
+    q.drive = Some(LedDrive::ActiveLow);
+    let nets = [("signal", "LED_N")];
+    let r = add_bound(&mut e, CircuitBlock::IndicatorLed(q), &nets);
+    assert!(r.accepted, "{:?}", r.error);
+    let nets = topology(&e);
+    assert_eq!(nets["3V3"], ["R1.1", "R2.1"]);
+    assert_eq!(nets["LED_N"], ["D2.1"]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn crystal_load_capacitors() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(5));
+    // 2 * (12 pF - 3 pF) = 18 pF.
+    assert_topology(
+        &e,
+        &[
+            ("Y1_XIN", "Y1.1 C1.1"),
+            ("Y1_XOUT", "Y1.3 C2.1"),
+            ("GND", "Y1.2 C1.2 C2.2"),
+        ],
+    );
+    assert_values(&e, &[("C1", "18p"), ("C2", "18p"), ("Y1", "16MHz")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn reset_button_with_debounce() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(6));
+    assert_topology(
+        &e,
+        &[
+            ("3V3", "R1.1"),
+            ("SW1_OUT", "SW1.1 R1.2 C1.1"),
+            ("GND", "SW1.2 C1.2"),
+        ],
+    );
+    assert_values(&e, &[("R1", "10k"), ("C1", "100n")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn resistor_divider() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(7));
+    let want = [("12V", "R1.1"), ("R1_OUT", "R1.2 R2.1"), ("GND", "R2.2")];
+    assert_topology(&e, &want);
+    // 10 kΩ * (12 / 3 - 1) = 30 kΩ, nearest E96 value 30.1 kΩ.
+    assert_values(&e, &[("R1", "30.1k"), ("R2", "10k")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn blocks_pass_the_design_review_rules() {
+    for block in CircuitBlock::examples() {
+        let kind = block.kind();
+        let mut e = engine();
+        add(&mut e, block);
+        let r = eak_validation::erc::run(e.project());
+        let review: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| ("ERC-026"..="ERC-032").contains(&f.rule_id.as_str()))
+            .map(|f| &f.message)
+            .collect();
+        assert!(review.is_empty(), "{kind}: {review:?}");
+    }
+}
+
+#[test]
+fn a_block_is_one_undo_step_and_one_group() {
+    let mut e = engine();
+    let before = e.project().clone();
+    add(&mut e, CircuitBlock::examples().swap_remove(6));
+    assert_eq!(e.project().schematic.groups.len(), 1);
+    let r = e.undo(e.project().revision, &Actor::human());
+    assert!(r.accepted, "{:?}", r.error);
+    assert_eq!(e.project().schematic, before.schematic);
+    assert_eq!(e.project().constraints, before.constraints);
+}
+
+#[test]
+fn blocks_join_by_rail_and_never_overlap() {
+    let mut e = engine();
+    for i in [1, 3, 4, 5, 6] {
+        add(&mut e, CircuitBlock::examples().swap_remove(i));
+    }
+    // LDO output, I2C pull-ups, LED and button pull-up share the rail; the regulator drives it.
+    let nets = topology(&e);
+    for pin in ["U1.5", "C2.1", "R2.1", "R3.1", "R4.1", "R5.1"] {
+        assert!(nets["3V3"].iter().any(|x| x == pin), "{pin}: {nets:?}");
+    }
+    assert_no_erc_errors(&e);
+    let report = eak_validation::readability::run(e.project(), None);
+    let overlaps: Vec<_> = report
+        .report
+        .findings
+        .iter()
+        .filter(|f| f.severity == eak_validation::Severity::Error)
+        .collect();
+    assert!(overlaps.is_empty(), "{overlaps:?}");
+}
+
+#[test]
+fn contradictions_with_the_design_are_refused() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(4));
+    let revision = e.project().revision;
+    let led = |supply_v: f64| {
+        CircuitBlock::IndicatorLed(IndicatorLed {
+            supply_v,
+            forward_v: 2.0,
+            current_a: 0.005,
+            ..IndicatorLed::default()
+        })
+    };
+    // 3V3 is declared at 3.3 V.
+    let r = add_bound(&mut e, led(5.0), &[("vcc", "3V3")]);
+    assert!(matches!(r.error, Some(CommandError::Precondition(_))));
+    // An automatic net name is not a label to join by.
+    let r = add_bound(&mut e, led(5.0), &[("vcc", "N_D1_2")]);
+    assert!(matches!(r.error, Some(CommandError::Precondition(_))));
+    assert_eq!(e.project().revision, revision);
+}
