@@ -28,6 +28,8 @@
   - Callers that read built-in pins from `list_library_components` must use `describe_part`.
   - The USB-C receptacle does not fit until slotted and non-plated holes exist: its shell tabs are
     drawn with round holes. It must be corrected before a board with it is ordered.
+    **Update (ADR-0079):** corrected. Projects that already hold the old drawing keep it, and its
+    `geometry_gaps`, until the part is replaced.
   - KiCad footprint files measure Y downwards and EAK upwards. `import_footprint` converts, once, for
     every caller, and `export_footprint` converts back (fixed 2026-12-25; before that the desktop
     imports stored mirror images). Footprints imported earlier stay mirrored until imported again:

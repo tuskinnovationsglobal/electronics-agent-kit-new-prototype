@@ -15,11 +15,11 @@ use super::*;
 
 /// Start of the provenance of every part in this module.
 pub const UNVERIFIED: &str = "unverified";
-/// The part needs slotted holes; its pads carry round ones. Not orderable as drawn.
-// TODO(needs-slot): replace with slotted pads once the footprint model has them.
+/// The part needs slotted holes; its pads carry round ones. Not orderable as drawn. No built-in
+/// part has this any more (ADR-0079), but projects keep their own copy of an older drawing.
 pub const NEEDS_SLOT: &str = "NEEDS-SLOT";
-/// The part has non-plated holes that are drawn as plated pads.
-// TODO(needs-npth): replace with non-plated holes once the footprint model has them.
+/// The part has non-plated holes that are drawn as plated pads. As [`NEEDS_SLOT`], only in projects
+/// that hold an older drawing.
 pub const NEEDS_NPTH: &str = "NEEDS-NPTH";
 /// A copper-only pad: the stencil aperture is shrunk to 0.02 mm because it cannot be left out.
 pub const NEEDS_NO_PASTE: &str = "NEEDS-NO-PASTE";
@@ -739,28 +739,30 @@ fn usb_c_receptacle() -> ComponentDef {
     ] {
         pads.push(smd(n, x, 3.625, w, 1.45));
     }
-    // TODO(needs-slot): the shell tabs need 0.6 x 1.7 mm (rear) and 0.6 x 1.2 mm (front) slots.
-    for (n, x, y, h) in [
-        ("SH1", -4.32, 2.71, 2.1),
-        ("SH2", 4.32, 2.71, 2.1),
-        ("SH3", -4.32, -1.47, 1.6),
-        ("SH4", 4.32, -1.47, 1.6),
+    // Shell tabs: 0.6 x 1.7 mm (rear) and 0.6 x 1.2 mm (front) plated slots.
+    for (n, x, y, h, length) in [
+        ("SH1", -4.32, 2.71, 2.1, 1.7),
+        ("SH2", 4.32, 2.71, 2.1, 1.7),
+        ("SH3", -4.32, -1.47, 1.6, 1.2),
+        ("SH4", 4.32, -1.47, 1.6, 1.2),
     ] {
         let mut p = tht(n, x, y, 1.0, 0.6, false);
         p.shape = PadShape::Oval;
         p.size_y = mm(h);
+        p.slot = Some(Slot {
+            length: mm(length),
+            axis: SlotAxis::Y,
+        });
         pads.push(p);
     }
-    // TODO(needs-npth): the locating pegs need 0.65 mm non-plated holes.
-    pads.push(tht("MP1", -2.89, 2.18, 0.95, 0.65, false));
-    pads.push(tht("MP2", 2.89, 2.18, 0.95, 0.65, false));
-    let basis = format!(
-        "{NEEDS_SLOT}: the four shell tabs need 0.6 mm wide slots and are drawn with round 0.6 mm \
-         holes, so the connector does not fit until they are slotted; {NEEDS_NPTH}: the two \
-         locating pegs MP1 and MP2 are drawn plated and tied to the shell; contact order from the \
-         USB Type-C specification; land pattern from HRO's published TYPE-C-31-M-12 dimensions, \
-         not compared with the drawing"
-    );
+    // Locating pegs: 0.65 mm non-plated holes.
+    for (n, x) in [("MP1", -2.89), ("MP2", 2.89)] {
+        let mut p = tht(n, x, 2.18, 0.65, 0.65, false);
+        p.plated = false;
+        pads.push(p);
+    }
+    let basis = "contact order from the USB Type-C specification; land pattern from HRO's \
+                 published TYPE-C-31-M-12 dimensions, not compared with the drawing";
     let mut c = build(
         Head {
             id: "USB_C_Receptacle_USB2.0_16P",
@@ -768,7 +770,7 @@ fn usb_c_receptacle() -> ComponentDef {
             category: "Connector",
             prefix: "J",
             value: "USB_C_USB2.0",
-            basis: &basis,
+            basis,
         },
         box_symbol(
             &[],
@@ -796,7 +798,7 @@ fn usb_c_receptacle() -> ComponentDef {
     for (pin, on) in [
         ("A4", vec!["A4B9", "B4A9"]),
         ("A1", vec!["A1B12", "B1A12"]),
-        ("S1", vec!["SH1", "SH2", "SH3", "SH4", "MP1", "MP2"]),
+        ("S1", vec!["SH1", "SH2", "SH3", "SH4"]),
     ] {
         let on: Vec<String> = on.into_iter().map(String::from).collect();
         c.pin_map.insert(pin.into(), on);
@@ -1956,7 +1958,7 @@ mod tests {
     }
 
     #[test]
-    fn usb_c_joins_both_orientations_and_flags_its_holes() {
+    fn usb_c_joins_both_orientations_and_has_its_slots_and_pegs() {
         let c = part("USB_C_Receptacle_USB2.0_16P");
         assert_eq!(c.pin_map["A4"], ["A4B9", "B4A9"]);
         assert_eq!(c.pin_map["A1"], ["A1B12", "B1A12"]);
@@ -1964,7 +1966,11 @@ mod tests {
             names(&c.id, &["A6", "B6", "A7", "B7"]),
             ["D+", "D+", "D-", "D-"]
         );
-        assert!(c.provenance.contains(NEEDS_SLOT) && c.provenance.contains(NEEDS_NPTH));
+        assert!(!c.provenance.contains(NEEDS_SLOT) && !c.provenance.contains(NEEDS_NPTH));
+        let slots = c.footprint.pads.iter().filter(|p| p.slot.is_some());
+        assert_eq!(slots.count(), 4);
+        let mut pegs = c.footprint.pads.iter().filter(|p| !p.plated);
+        assert!(pegs.all(|p| p.number.starts_with("MP") && p.drill == Some(650_000)));
         // Contact order across the connector, mating face towards the viewer.
         let mut row: Vec<&PadDef> = c.footprint.pads.iter().collect();
         row.retain(|p| p.drill.is_none());

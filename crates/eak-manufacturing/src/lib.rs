@@ -493,6 +493,14 @@ fn files_and_manifest(
             stackup::stackup_json(p),
         ),
     ]);
+    // Non-plated holes are drilled after plating, so they get a file of their own.
+    if !drill::npth_holes(p).is_empty() {
+        files.push((
+            format!("{stem}-NPTH.drl"),
+            "drill".into(),
+            drill::excellon_npth(p),
+        ));
+    }
     // ADR-0095: the package carries the netlists too, labelled with its own status: IPC-D-356
     // for the fabricator's bare-board electrical test and the JSON schematic connectivity.
     let status = status_of(&blocking);

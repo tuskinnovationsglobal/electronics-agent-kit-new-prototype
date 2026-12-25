@@ -84,6 +84,14 @@ export interface BoardScene {
 const rotDeg = (r: unknown) => ({ R90: 90, R180: 180, R270: 270 } as Record<string, number>)[String(r)] ?? 0;
 const pt = (p: Point): [number, number] => [toMm(p.x), toMm(p.y)];
 
+/** Outline of a round hole or slot of radius `r` between the end centres a and b (mm). */
+export function holeRing(ax: number, ay: number, bx: number, by: number, r: number): [number, number][] {
+  const dir = Math.atan2(by - ay, bx - ax);
+  const half = (cx: number, cy: number, from: number) =>
+    Array.from({ length: 13 }, (_, i): [number, number] => [cx + r * Math.cos(from + (i * Math.PI) / 12), cy + r * Math.sin(from + (i * Math.PI) / 12)]);
+  return [...half(bx, by, dir - Math.PI / 2), ...half(ax, ay, dir + Math.PI / 2)];
+}
+
 /**
  * Centre heights per copper layer: outer layers sit on the surfaces; inner ones at their depth in the
  * stack-up (copper plus the dielectric gap after each layer, as `SetStackup` sets them, scaled to the
@@ -159,7 +167,8 @@ function shapeOf(i: { shape: CopperShape }): Omit<ScenePad, "layer"> {
 /** The footprint's pads back in its own frame: unrotated and seen from its own side. */
 function localPads(fp: FootprintGeom, rotationDeg: number): LocalPad[] {
   const turned = rotationDeg % 180 !== 0;
-  return fp.pads.map((pad) => {
+  // Bare locating holes carry no lead.
+  return fp.pads.filter((q) => q.plated !== false).map((pad) => {
     const [dx, dy] = [toMm(pad.position.x - fp.position.x), toMm(pad.position.y - fp.position.y)];
     const [x, y] = rotationDeg === 90 ? [dy, -dx] : rotationDeg === 180 ? [-dx, -dy] : rotationDeg === 270 ? [-dy, dx] : [dx, dy];
     const [sx, sy] = [toMm(pad.size_x), toMm(pad.size_y)];
@@ -213,7 +222,7 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
     const [cx, cy] = pt(fp.position);
     courtyards.push({ side: fp.side, x: cx, y: cy, hw: toMm(fp.half_w), hh: toMm(fp.half_h) });
     if (!geo)
-      for (const pad of fp.pads) {
+      for (const pad of fp.pads.filter((q) => q.plated !== false)) {
         const [x, y] = pt(pad.position);
         const base = { shape: pad.shape, x, y, sx: toMm(pad.size_x), sy: toMm(pad.size_y) };
         // A through-hole pad is copper on both outer layers; an SMD pad only on its footprint's side.
@@ -318,6 +327,8 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
   for (const fp of s.geometry.footprints)
     for (const pad of fp.pads) {
       if (pad.kind !== "tht" || !pad.drill) continue;
+      // The engine geometry's bare holes are cut-outs already (`bare` below).
+      if (geo && pad.plated === false) continue;
       const [x, y] = pt(pad.position);
       const d = toMm(pad.drill);
       // A hole at least as wide as its pad has no copper left around it: unplated.
@@ -327,7 +338,9 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
     }
 
   const outline = (geo ? geo.outline : p.pcb.board.outline).map(pt);
-  const cutouts = (geo?.cutouts ?? []).map((c) => c.map(pt));
+  // Bare (non-plated) holes go through the slab like cut-outs; plated ones are in `holes`.
+  const bare = (geo?.holes ?? []).filter((h) => h.plated === false).map((h) => holeRing(...pt(h.ends?.[0] ?? h.center), ...pt(h.ends?.[1] ?? h.center), toMm(h.drill) / 2));
+  const cutouts = [...(geo?.cutouts ?? []).map((c) => c.map(pt)), ...bare];
   const xs: number[] = [];
   const ys: number[] = [];
   const add = (x: number, y: number) => {
