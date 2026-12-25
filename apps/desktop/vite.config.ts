@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  // The build identity the release workflow sets (src/version.ts); nothing else is exposed.
+  envPrefix: ["VITE_", "EAK_RELEASE_VERSION", "EAK_COMMIT", "EAK_BUILD_DATE"],
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   build: {
     // Low-memory development (docs/dev/LOW_MEMORY_DEVELOPMENT.md): no source maps in the packaged

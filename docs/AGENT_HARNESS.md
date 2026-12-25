@@ -166,7 +166,8 @@ and text over wires passes ERC. After you finish or change a sheet:
    and returns findings `SCH-001`..`SCH-015` with `objects`, `location` and `suggested_fix`, metrics per
    sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
    `neat`.
-3. Fix the findings with typed commands and repeat. Do not call a schematic done while `neat` is
+3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and
+   wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. Do not call a schematic done while `neat` is
    false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an
    almost empty sheet) yourself: they do not affect `neat`.
 
@@ -174,6 +175,34 @@ and text over wires passes ERC. After you finish or change a sheet:
 electrical check: run ERC as well. No tool blocks on it yet. In propose mode both tools show the
 copy with your proposal applied. The rule table is at the top of
 `crates/eak-validation/src/readability.rs`. There is no PNG output and no board render.
+
+## Design review checks (ERC-026..032)
+
+`run_check erc` also looks for what a senior engineer looks for in a schematic review. Run it
+before you sync to the PCB and fix the findings; a schematic that only connects is not complete.
+
+| Rule | Expects | Severity |
+|---|---|---|
+| ERC-026 | per supply net, one local capacitor (below 22 µF) to ground per IC on it, plus one per regulator on it | warning |
+| ERC-027 | exactly one pull-up per SDA/SCL line, not below (V - 0.4 V) / 3 mA (1 kΩ if the rail voltage is not declared) | warning |
+| ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
+| ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
+| ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck) | warning |
+| ERC-032 | a series resistance for every LED | warning; error straight across a supply |
+
+- `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
+  why (an IC without a supply pin in its library definition, a crystal without a
+  `load_capacitance` rating, a bus that leaves through a connector). Fix the library data or check
+  it yourself and say so. Do not report it as passed.
+- The rules go by library `category`, reference prefix, pin names and pin types. Give parts you
+  create a real category (`Capacitor`, `Connector`, `Crystal`, `Power`, ...), datasheet pin names
+  and correct pin types, or the rules cannot see them.
+- They do not know your part's datasheet. Strapping pins named as GPIO (ESP32 IO0, IO2, IO8, IO9),
+  capacitor values, internal pull-ups and built-in crystal load capacitors are yours to check. If
+  a warning does not apply for such a reason, say why instead of adding parts.
+
+The heuristics are listed at the top of `crates/eak-validation/src/design_review.rs`.
 
 ## Board flow (DESK method; heuristics, not a certification)
 

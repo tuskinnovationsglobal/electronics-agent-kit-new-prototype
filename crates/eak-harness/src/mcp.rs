@@ -37,7 +37,7 @@ pub fn handle_message(ctx: &CallContext, msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": v,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "eak-harness", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "eak-harness", "version": eak_core::version::SEMVER},
                 "instructions": "EAK engineering harness. Call project_info first, pass its revision as expected_revision to design tools, verify with run_check, and read `guide` for the workflow. Lengths are integer nanometres.",
             }))
         }

@@ -17,7 +17,7 @@ commands, recomputes the numbers, labels the evidence and refuses to self-certif
 | 2 | read tools (`search_parts`, `describe_part`, `get_component`, `list_symbols`, ...) | | understand parts and state |
 | 3 | `eak design plan plan.json` | `design_plan` | decodes every step; nothing runs; returns `plan_id` + `base_revision` |
 | 4 | `eak design apply <PLAN_ID> <REV>` | `design_apply` | one `Engine::execute` (Batch): all or nothing, one undo step |
-| 5 | `eak design validate` | `design_validate` | ERC/DRC/MECH/DFM + spec evaluation; findings with `suggested_fix` |
+| 5 | `eak design validate` | `design_validate` | ERC/DRC/MECH/DFM + spec evaluation; findings with `suggested_fix` (ERC-026..032: "Design review checks" in `docs/AGENT_HARNESS.md`) |
 | 5a | `eak render`, `eak readability` | `render_schematic`, `schematic_readability` | after each sheet: look at it, fix the `SCH-` findings until `neat` is true (see "Look at every sheet" in `docs/AGENT_HARNESS.md`) |
 | 6 | back to 3 with a plan whose `addresses` lists the finding ids it fixes | | iterate |
 | 7 | `eak design claim claim.json` | `design_claim` | state a claim + basis; EAK labels it |
