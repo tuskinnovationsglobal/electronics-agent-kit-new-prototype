@@ -188,8 +188,7 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
             ),
             vec![],
         )
-        .measured(actual_clr_mm, "mm")
-        .required(Bound::Min, req_clr_mm, "mm");
+        .mm_min(actual_clr_mm, req_clr_mm);
         finding.suggested_fix = Some(format!(
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
@@ -262,7 +261,8 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
             ),
             vec![],
         )
-        .measured(density_mw_cm2, "mW/cm2")
+        // To 0.001 mW/cm², so the saved report reads back as the same value.
+        .measured((density_mw_cm2 * 1e3).round() / 1e3, "mW/cm2")
         .required(Bound::Max, limit_mw_cm2, "mW/cm2");
         finding.suggested_fix = Some(
             "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
