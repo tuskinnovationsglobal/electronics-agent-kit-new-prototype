@@ -25,6 +25,10 @@ pub fn boolean(desc: &str) -> Value {
 pub fn number(desc: &str) -> Value {
     json!({"type": "number", "description": desc})
 }
+/// A number, or text in engineering notation.
+pub fn num_or_value(desc: &str) -> Value {
+    json!({"type": ["number", "string"], "description": format!("{desc}; a number or engineering notation such as 4k7, 100n")})
+}
 pub fn integer(desc: &str) -> Value {
     json!({"type": "integer", "description": desc})
 }

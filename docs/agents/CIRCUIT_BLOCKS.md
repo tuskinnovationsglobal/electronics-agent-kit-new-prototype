@@ -49,8 +49,10 @@ propose mode it comes with the proposal step.
 * Read `assumptions` and `warnings` and pass them on. An unstated library rating is reported as
   not checked, never as passed. Ratings and thermal data come from the library, which marks most
   of them unverified.
-* `part X not in library`: add the part or name another. `usb_c_sink` needs a receptacle, and an
-  ESD array unless `esd` is false.
+* `part X not in library`: add the part or name another. `usb_c_sink` takes the library's USB-C
+  receptacle and two-line ESD array unless you name others.
+* A warning that a footprint is incomplete means the board cannot be ordered with it as drawn;
+  `describe_part` says why.
 * `mcu_minimum` leaves unused pins open, and ERC-001 reports them, unless `unused_pins` is
   `no_connect`. Boot straps are not guessed: take them from the MCU's documentation.
 * A block's power port declares its rail as supplied, so ERC-003 stays quiet there. The block

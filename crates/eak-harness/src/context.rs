@@ -37,8 +37,9 @@ pub struct CallContext {
     pub session_id: String,
     pub agent: String,
     /// Highest operation class the session may execute. Defaults to engineering-impacting;
-    /// destructive commands (DeleteSymbol, ClearRouting) need an explicit opt-in by the user
-    /// who starts the agent.
+    /// destructive commands (deleting a symbol, sheet, footprint, zone, region, cut-out or
+    /// requirement item, and ClearRouting) need an explicit opt-in by the user who starts the
+    /// agent.
     pub max_class: OperationClass,
     /// `propose`: design tools build a proposal a person reviews and applies; the project
     /// does not change (ADR-0051). Default `apply`.

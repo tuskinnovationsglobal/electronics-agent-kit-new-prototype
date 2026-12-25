@@ -47,9 +47,6 @@ fn the_catalogue_describes_every_block() {
 fn examples_plan_on_an_empty_sheet() {
     let p = Project::new("t");
     for block in CircuitBlock::examples() {
-        if block.kind() == "usb_c_sink" {
-            continue; // needs library parts EAK may not have
-        }
         let plan = plan_of(&p, &block).unwrap_or_else(|e| panic!("{}: {e}", block.kind()));
         assert!(!plan.basis.is_empty(), "{} cites nothing", plan.kind);
         assert!(plan.values.iter().all(|v| v.value.is_finite()));
@@ -107,6 +104,16 @@ fn a_regulator_is_checked_against_its_ratings() {
     refused(LdoRegulator {
         vout_v: 1.8,
         ..ldo("LDO_SOT-23-5")
+    });
+    // Only an absolute maximum (6.5 V) is known; the output is stated in the name.
+    refused(LdoRegulator {
+        vin_v: 12.0,
+        ..ldo("AP2112K-3.3_SOT-23-5")
+    });
+    refused(LdoRegulator {
+        vin_v: 6.0,
+        vout_v: 5.0,
+        ..ldo("ME6211C33_SOT-23-5")
     });
     refused(ldo("R_0603"));
     let old = plan_of(&p, &CircuitBlock::LdoRegulator(ldo("AMS1117-3.3_SOT-223"))).unwrap();

@@ -153,6 +153,26 @@ fn usb_c_sink_has_separate_rd_and_protected_data() {
 }
 
 #[test]
+fn usb_c_sink_finds_the_library_parts() {
+    let mut e = engine();
+    let r = add(&mut e, CircuitBlock::examples().swap_remove(0));
+    // The receptacle needs slotted holes the footprint does not have.
+    assert!(r.warnings.iter().any(|w| w.contains("incomplete")));
+    assert_topology(
+        &e,
+        &[
+            ("VBUS", "J1.A4 U1.5 C1.1"),
+            ("GND", "J1.A1 J1.S1 U1.2 R1.2 R2.2 C1.2"),
+            ("J1_CC1", "J1.A5 R1.1"),
+            ("J1_CC2", "J1.B5 R2.1"),
+            ("USB_DP", "J1.A6 J1.B6 U1.1 U1.6"),
+            ("USB_DM", "J1.A7 J1.B7 U1.3 U1.4"),
+        ],
+    );
+    assert_no_erc_errors(&e);
+}
+
+#[test]
 fn usb_c_power_only_with_rc_shield() {
     let mut e = engine();
     usb_parts(&mut e);
@@ -287,6 +307,33 @@ fn esp32_module_gets_its_enable_delay_and_straps() {
     assert_eq!(nets["U1_IO9"], ["J1.6", "R4.2", "U1.23"]);
     assert_eq!(nets["U1_IO2"], ["R2.2", "U1.5"]);
     assert_values(&e, &[("C3", "1u"), ("R1", "10k"), ("R4", "10k")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn stm32_analog_ground_is_not_a_supply() {
+    let mut e = engine();
+    let q = McuMinimum {
+        mcu: "STM32F103CB_LQFP-48".into(),
+        supply_v: 3.3,
+        straps: vec![Strap {
+            pin: "BOOT0".into(),
+            level: StrapLevel::Low,
+            ohm: None,
+        }],
+        unused_pins: Some(UnusedPins::NoConnect),
+        ..McuMinimum::default()
+    };
+    add(&mut e, CircuitBlock::McuMinimum(q));
+    let nets = topology(&e);
+    let mcu = |net: &str| {
+        let pins = nets[net].iter().filter(|x| x.starts_with("U1."));
+        pins.cloned().collect::<Vec<_>>()
+    };
+    // VSSA is pin 8; VBAT 1, VDDA 9 and the three VDD pins get a capacitor each.
+    assert_eq!(mcu("GND"), ["U1.23", "U1.35", "U1.47", "U1.8"]);
+    assert_eq!(mcu("3V3"), ["U1.1", "U1.24", "U1.36", "U1.48", "U1.9"]);
+    assert_values(&e, &[("C5", "100n"), ("C6", "10u"), ("C7", "100n")]);
     assert_no_erc_errors(&e);
 }
 

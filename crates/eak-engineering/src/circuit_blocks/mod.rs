@@ -316,6 +316,12 @@ impl<'a> Builder<'a> {
     fn add_main(&mut self, def: ComponentDef, role: &str, value: Option<String>) -> usize {
         let i = self.add(def, role, value);
         self.items.push(Item::Upright(i));
+        if self.defs[i].provenance.contains("NEEDS-") {
+            let id = self.defs[i].id.clone();
+            self.warn(format!(
+                "the footprint of {id} is incomplete in the library and does not suit production as drawn; describe_part says what is missing"
+            ));
+        }
         i
     }
 

@@ -24,6 +24,55 @@ fn request(dir: &std::path::Path, id: &str, tool: &str, args: Value) -> Request 
     }
 }
 
+/// Regression: requirements recorded and ERC run through `eak` were not visible in the open app
+/// ("No requirements recorded", "ERC not run"). Both sides read the same saved project.
+#[test]
+fn requirements_and_checks_from_the_cli_are_what_the_app_reads() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("eak-live-true-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Session::new(Index::in_memory());
+    let snap = create_project(&s, &dir.display().to_string(), "Truth").expect("create");
+    let id = snap.project.id.clone();
+    let call = |tool: &str, args: Value| {
+        let out = harness_call(&s, &request(&dir, &id, tool, args), &|_| {});
+        assert_eq!(out["ok"], json!(true), "{out}");
+    };
+    assert!(saved_checks(&s).unwrap().is_empty());
+    let last = |s: &Session| events_since(s, 0).unwrap().last().map_or(0, |e| e.seq);
+
+    let input = json!({
+        "expected_revision": 0,
+        "path": "supply.input_voltage",
+        "status": "NEEDS_CONFIRMATION",
+        "value": {"kind": "range", "min": 4.5, "nom": 5.0, "max": 5.5, "unit": "V"},
+        "source": {"kind": "client", "reference": "chat"},
+        "owner": "Client",
+        "risk_if_wrong": "the regulator is re-selected",
+    });
+    call("SetRequirementField", input);
+    let p = current_project(&s).unwrap().project;
+    let fields = &p.requirement_set.fields;
+    assert!(fields.contains_key("supply.input_voltage"));
+    let facts = eak_desktop::home::project_facts(&dir.display().to_string()).unwrap();
+    assert_eq!(facts.design.requirements, 1);
+
+    // The check moves no revision: the event tells the app, the saved report is what it shows.
+    let before = last(&s);
+    call("run_check", json!({"check": "erc"}));
+    let fresh = events_since(&s, before).unwrap();
+    assert!(fresh.iter().any(|e| e.kind == "evidence_recorded"));
+    let saved = saved_checks(&s).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].report.check, "ERC");
+    assert_eq!(saved[0].report.revision, p.revision);
+
+    // A new revision makes the saved report stale: it is not returned.
+    let sheet = json!({"expected_revision": p.revision, "name": "Power"});
+    call("AddSheet", sheet);
+    assert!(saved_checks(&s).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn harness_commits_emit_one_typed_event_with_changed_areas() {
     let dir: PathBuf = std::env::temp_dir().join(format!("eak-live-sync-{}", std::process::id()));

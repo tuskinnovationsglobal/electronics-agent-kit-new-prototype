@@ -14,7 +14,7 @@ commands, recomputes the numbers, labels the evidence and refuses to self-certif
 |---|---|---|---|
 | 0 | `eak design schema` | `design_spec_schema` | spec schema, evaluable metrics, labels |
 | 1 | `eak design spec spec.json` | `design_spec_set` | stores the spec (structural errors refuse it) |
-| 2 | read tools (`list_library_components`, `get_component`, `list_symbols`, ...) | | understand parts and state |
+| 2 | read tools (`search_parts`, `describe_part`, `get_component`, `list_symbols`, ...) | | understand parts and state |
 | 3 | `eak design plan plan.json` | `design_plan` | decodes every step; nothing runs; returns `plan_id` + `base_revision` |
 | 3a | `list_circuit_blocks`, `describe_circuit_block` | | common circuits (USB-C input, LDO, MCU support, I2C pull-ups, LED, crystal, reset, divider) as one `AddCircuitBlock` step with computed values: `docs/agents/CIRCUIT_BLOCKS.md` |
 | 4 | `eak design apply <PLAN_ID> <REV>` | `design_apply` | one `Engine::execute` (Batch): all or nothing, one undo step |
@@ -55,7 +55,7 @@ Rules:
 
 Parts are the built-in buck-board set in `crates/eak-core/src/builtin.rs` (TI LMR33630
 `LMR33630_HSOIC-8`, Bourns SRP1038A inductor, Phoenix 5.08 mm terminals `TERM_1x02_P5.08`).
-Confirm ids with `list_library_components` before planning.
+Confirm ids with `search_parts` before planning.
 
 ### 1. Spec (`spec.json`)
 

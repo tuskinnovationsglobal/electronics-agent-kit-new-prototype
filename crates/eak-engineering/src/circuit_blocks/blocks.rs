@@ -39,8 +39,12 @@ fn stem_any(pin: &str, names: &[&str]) -> bool {
     })
 }
 
+/// `GND`, `PGND`, `GNDA`, `VSS`, `VSSA`, `AVSS`, ...
 fn is_ground(pin: &str) -> bool {
-    stem_any(pin, &["GND", "AGND", "DGND", "PGND", "VSS", "AVSS", "DVSS"])
+    let ground = |s: &String| {
+        s.contains("GND") || s.starts_with("VSS") || s.starts_with("AVSS") || s.starts_with("DVSS")
+    };
+    segments(pin).iter().any(ground)
 }
 
 // ---- USB-C
@@ -285,10 +289,16 @@ fn stated_output(def: &ComponentDef) -> Option<f64> {
     if let Some(v) = rating(def, "output_voltage", "V") {
         return Some(v);
     }
-    def.default_value
+    let in_value = def
+        .default_value
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .filter(|t| t.contains('.') && !t.starts_with('.') && !t.ends_with('.'))
-        .find_map(|t| t.parse().ok())
+        .find_map(|t| t.parse().ok());
+    // `LD1117S33 LDO regulator 3.3 V (SOT-223)`.
+    let words: Vec<&str> = def.name.split_whitespace().collect();
+    let stated = |w: &&[&str]| w[1] == "V" && w[0].parse::<f64>().is_ok();
+    let in_name = || words.windows(2).find(stated)?[0].parse::<f64>().ok();
+    in_value.or_else(in_name)
 }
 
 fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
@@ -334,6 +344,7 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
         found => Ok(found),
     };
     let vin_rated = limit("input_voltage_max", "V", vin, "input")?;
+    limit("input_voltage_abs_max", "V", vin, "input")?;
     let iout_rated = limit("output_current_max", "A", iout, "output current")?;
     if vin_rated.is_none() || iout_rated.is_none() {
         b.warn(format!(
@@ -605,6 +616,11 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
         .filter(|i| is_ground(&pins[*i].name))
         .collect();
     let supplies: Vec<usize> = (0..pins.len()).filter(|i| is_supply(*i)).collect();
+    let negative = |i: &&usize| named_any(&pins[**i].name, &["VEE", "V-"]);
+    if let Some(i) = supplies.iter().find(negative) {
+        let why = format!("its pin {} is a negative supply", pins[*i].name);
+        return Err(unsupported(&id, why));
+    }
     if grounds.is_empty() || supplies.is_empty() {
         let why = "an MCU needs a ground pin and a power-input supply pin";
         return Err(unsupported(&id, why));
@@ -873,7 +889,7 @@ fn pullups_on(p: &Project, nl: &Netlist, net: &str) -> Vec<String> {
             && def.symbol.pins.iter().any(|other| {
                 nl.pin_net
                     .get(&(s.id.clone(), other.number.clone()))
-                    .filter(|n| n.as_str() != net && !stem_any(n, &["GND", "VSS"]))
+                    .filter(|n| n.as_str() != net && !is_ground(n))
                     .and_then(|n| nl.nets.get(n))
                     .is_some_and(|n| n.has_power_port || has_source(n))
             })
