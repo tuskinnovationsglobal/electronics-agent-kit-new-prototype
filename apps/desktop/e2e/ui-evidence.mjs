@@ -199,15 +199,15 @@ const visibleRectOf = (selector, text) =>
     text ?? null,
   );
 
-/** The rect once it stops moving: a dock that slides open carries its controls with it. */
+/** The rect once it stops moving (three equal readings in a row: on a busy runner one frame can
+ *  outlast a reading): a dock that slides open carries its controls with it. */
 async function settledRect(selector, text) {
   let r = await waitRect(selector, text);
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0, still = 0; i < 30 && still < 2; i++) {
     await sleep(100);
     const next = await waitRect(selector, text);
-    const still = ["x", "y", "w", "h"].every((k) => Math.abs(next[k] - r[k]) < 0.5);
+    still = ["x", "y", "w", "h"].every((k) => Math.abs(next[k] - r[k]) < 0.5) ? still + 1 : 0;
     r = next;
-    if (still) break;
   }
   return r;
 }
@@ -218,16 +218,22 @@ async function xclick(selector, text, dx = 0, dy = 0, button = 1, at = null) {
   await waitRect(selector, text);
   await reveal(selector, text);
   await sleep(150);
-  let r = await settledRect(selector, text);
-  // `at` [fx, fy]: fractions of the element's visible part, measured now (a canvas whose size
-  // depends on the window and the docks), instead of px offsets from its centre.
-  if (at) {
-    const v = await visibleRectOf(selector, text);
-    if (!v || v.vis.w === 0 || v.vis.h === 0) throw new Error(`no visible part of ${selector}`);
-    r = { x: v.vis.x + v.vis.w * at[0] - v.vis.w / 2, y: v.vis.y + v.vis.h * at[1] - v.vis.h / 2, w: v.vis.w, h: v.vis.h };
+  let r;
+  // A dock whose slide has not painted yet still has its controls outside the window: measure
+  // again for up to 5 s, and fail only when the click point stays covered.
+  for (const end = Date.now() + 5000; ; await sleep(200)) {
+    r = await settledRect(selector, text);
+    // `at` [fx, fy]: fractions of the element's visible part, measured now (a canvas whose size
+    // depends on the window and the docks), instead of px offsets from its centre.
+    if (at) {
+      const v = await visibleRectOf(selector, text);
+      if (!v || v.vis.w === 0 || v.vis.h === 0) throw new Error(`no visible part of ${selector}`);
+      r = { x: v.vis.x + v.vis.w * at[0] - v.vis.w / 2, y: v.vis.y + v.vis.h * at[1] - v.vis.h / 2, w: v.vis.w, h: v.vis.h };
+    }
+    const cover = await coveredBy(selector, text, r.x + r.w / 2 + dx, r.y + r.h / 2 + dy);
+    if (!cover) break;
+    if (Date.now() > end) throw new Error(`the click point of ${selector}${text ? ` "${text}"` : ""} is covered by or scrolled out to ${cover}`);
   }
-  const cover = await coveredBy(selector, text, r.x + r.w / 2 + dx, r.y + r.h / 2 + dy);
-  if (cover) throw new Error(`the click point of ${selector}${text ? ` "${text}"` : ""} is covered by or scrolled out to ${cover}`);
   const o = origin();
   const x = Math.round(o.x + r.x + r.w / 2 + dx);
   const y = Math.round(o.y + r.y + r.h / 2 + dy);
