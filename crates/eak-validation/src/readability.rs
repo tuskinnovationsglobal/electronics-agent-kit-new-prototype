@@ -237,7 +237,7 @@ fn limitations() -> Vec<String> {
         "Text is measured with Helvetica metrics at the positions of the SVG/PDF export; the desktop canvas uses the same positions with another font",
         "Bodies are bounding boxes, so a wire through the empty corner of a round or triangular body counts as inside it",
         "Label-only connectivity counts a pin with a short wire stub to a label as wired",
-        "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin is assumed to be the one served",
+        "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin, or pin of a larger part of its group, is assumed to be the one served",
         "Occupancy adds up extents, so overlapping objects count twice",
         "SCH-016 looks at lines: the name of a label over a wire of another net is SCH-008, a wire through a body SCH-004, two wires that cross SCH-005",
         "Thresholds are EAK drawing practice, not a published standard",
@@ -801,13 +801,23 @@ fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             (true, false) => (b, &cap.pins[1]),
             _ => continue,
         };
+        // In a group (a circuit block) it may also serve a part without a power pin, such as the
+        // connector a supply comes in on.
+        let group = v.p.schematic.group_of(&cap.s.id);
+        let mate = |id: &Id| {
+            let big = |x: &Part| x.s.id == *id && x.pins.len() > 2;
+            group.is_some_and(|g| g.members.contains(id)) && v.parts.iter().any(big)
+        };
         let served: Vec<_> = nl
             .nets
             .get(rail)
             .map(|n| n.pins.as_slice())
             .unwrap_or_default()
             .iter()
-            .filter(|q| matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut))
+            .filter(|q| {
+                matches!(q.electrical_type, PinType::PowerIn | PinType::PowerOut)
+                    || mate(&q.symbol_id)
+            })
             .collect();
         let nearest = served
             .iter()
@@ -1325,6 +1335,31 @@ mod tests {
         assert_eq!(f[0].objects, ["C1", "U1"]);
         assert!(f[0].measured.as_ref().is_some_and(|q| q.value > 50.8));
         assert!(far(36).is_empty(), "{:?}", far(36));
+    }
+
+    #[test]
+    fn sch_013_a_capacitor_grouped_with_a_connector_serves_it() {
+        let mut x = Fixture::new();
+        x.part("U1", "LMR33630_HSOIC-8", g(40, 100));
+        let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
+        let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
+        x.label("VIN", vin, LabelKind::Net);
+        x.part("J1", "CONN_1x04_P2.54", g(130, 70));
+        let def = builtin::get("CONN_1x04_P2.54").expect("built-in part");
+        let supply = def.pin("1").expect("pin 1").position.plus(g(130, 70));
+        x.label("VIN", supply, LabelKind::Net);
+        x.part("C1", "C_0603", g(120, 70));
+        x.label("VIN", g(116, 70), LabelKind::Net);
+        x.label("GND", g(124, 70), LabelKind::Power);
+        assert_eq!(x.found("SCH-013").len(), 1);
+        let group = eak_core::SchematicGroup {
+            id: "grp".into(),
+            sheet_id: x.sheet.clone(),
+            name: "power entry".into(),
+            members: vec!["C1".into(), "J1".into()],
+        };
+        x.p.schematic.groups.insert("grp".into(), group);
+        assert!(x.found("SCH-013").is_empty());
     }
 
     #[test]
