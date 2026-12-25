@@ -14,20 +14,31 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// Invoke one tool with an explicit context. Always returns the JSON envelope.
 pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
+    if tool == crate::listing::CALL {
+        // The inner call is routed, gated and logged under its own name.
+        return match crate::listing::unwrap_call(args) {
+            Ok((inner, inner_args)) => invoke(base, &inner, &inner_args),
+            Err(e) => envelope_error(tool, base, ErrorCode::InvalidArguments, &e, Value::Null),
+        };
+    }
     let ctx = base.with_args(args);
     let Some(spec) = tools::find_spec(tool) else {
         return envelope_error(
             tool,
             &ctx,
             ErrorCode::UnknownTool,
-            &format!("no tool named {tool}; call list_tools"),
+            &format!("no tool named {tool}; search with find_tools"),
             Value::Null,
         );
     };
     match spec.category {
         Category::Discovery => {
-            let result = tools::discovery(tool);
-            return json!({"ok": true, "tool": tool, "category": spec.category, "result": result});
+            return match tools::discovery(tool, args) {
+                Ok(result) => {
+                    json!({"ok": true, "tool": tool, "category": spec.category, "result": result})
+                }
+                Err(e) => envelope_error(tool, &ctx, e.0, &e.1, e.2),
+            };
         }
         Category::Project => return create_project(&ctx, args),
         _ => {}

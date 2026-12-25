@@ -7,7 +7,7 @@ use crate::tools::{fail, props, str_schema, ErrorCode, Fail};
 use eak_core::kicad_import::{import_footprint, import_symbol_lib, sanitize_item_id};
 use eak_core::kicad_import::{ImportReport, ImportStatus, SymbolImport};
 use eak_core::sexpr::Limits;
-use eak_core::{pinmap, ComponentDef, FootprintDef, Model3d, Project};
+use eak_core::{pinmap, ComponentDef, Model3d, Project};
 use eak_runtime::Command;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -108,13 +108,6 @@ fn choose(symbols: Vec<SymbolImport>, name: Option<&str>) -> Result<SymbolImport
     found.ok_or_else(|| invalid(format!("set symbol_name to one of: {}", names.join(", "))))
 }
 
-/// KiCad footprint files measure Y downwards, EAK upwards; without this the part is mirrored.
-fn flip_y(footprint: &mut FootprintDef) {
-    for pad in &mut footprint.pads {
-        pad.position.y = -pad.position.y;
-    }
-}
-
 fn pin_map_argument(args: &Value) -> Result<BTreeMap<String, Vec<String>>, Fail> {
     match args.get("pin_map") {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
@@ -151,11 +144,10 @@ pub(crate) fn build(
     let footprint_text = read(&footprint_path, "kicad_mod", project_dir)?;
     let file = import_footprint(&footprint_text, Limits::default())
         .map_err(|e| invalid(format!("{footprint_path}: {e}")))?;
-    let Some(mut footprint) = file.footprint else {
+    let Some(footprint) = file.footprint else {
         let why = rejections(&file.report);
         return Err(invalid(format!("{footprint_path}: not usable: {why}")));
     };
-    flip_y(&mut footprint.def);
 
     let id = match text(args, "component_id")? {
         Some(id) if sanitize_item_id(&id) != id => {

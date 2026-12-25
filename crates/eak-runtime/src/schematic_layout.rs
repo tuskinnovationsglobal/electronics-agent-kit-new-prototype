@@ -159,7 +159,11 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
     if p.schematic.graphics.values().any(|g| on(&g.sheet_id)) {
         warnings.push("layout: sheet drawings and texts were left where they are".into());
     }
-    Ok(Applied { created, warnings })
+    Ok(Applied {
+        created,
+        warnings,
+        route: None,
+    })
 }
 
 // ---- the sheet's wiring in the project

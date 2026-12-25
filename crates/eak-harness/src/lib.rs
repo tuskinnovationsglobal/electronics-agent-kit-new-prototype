@@ -17,6 +17,10 @@
 //!   open (single writer), and its client.
 //! * `route`    – picks the running app's engine (socket) or a direct engine under the project
 //!   lock, and invokes a tool.
+//! * `listing`  – the core tool set an MCP client is shown and the tools that find the rest
+//!   (ADR-0083).
+//! * `stage`    – stage gates before the PCB and a release export, and the human waiver
+//!   (ADR-0083).
 //! * `mcp`      – Model Context Protocol server over stdio exposing the same tools.
 //! * `proposal` – propose mode (ADR-0051): design edits collected on a copy, reviewed with their
 //!   ERC/DRC delta and applied by a person as one checkpointed `Batch`.
@@ -35,12 +39,14 @@ pub mod engineering;
 pub mod eyes;
 pub mod intel;
 pub mod knowledge;
+pub mod listing;
 pub mod mcp;
 pub mod memory;
 pub mod parts;
 pub mod proposal;
 pub mod rework;
 pub mod route;
+pub mod stage;
 pub mod task_approval;
 pub mod task_context;
 pub mod task_graph;
