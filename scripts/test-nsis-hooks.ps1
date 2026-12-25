@@ -20,7 +20,7 @@ Set-Content -Path (Join-Path $work 'test.nsi') -Encoding ASCII -Value @"
 Unicode true
 !include "$hooks"
 Name "EAK hook test"
-OutFile "$work\setup.exe"
+OutFile "$work\eak-hook-test.exe"
 InstallDir "$dir"
 RequestExecutionLevel user
 Section
@@ -38,7 +38,7 @@ Assert ($LASTEXITCODE -eq 0) 'the hooks compile without warnings'
 
 $before = [Environment]::GetEnvironmentVariable('Path', 'User')
 [Environment]::SetEnvironmentVariable('Path', "$stale;$before", 'User')
-$p = Start-Process (Join-Path $work 'setup.exe') '/S' -Wait -PassThru
+$p = Start-Process (Join-Path $work 'eak-hook-test.exe') '/S' -Wait -PassThru
 Assert ($p.ExitCode -eq 0) 'the setup program succeeds'
 Assert ((Get-Entries)[0] -eq $dir) 'its folder is first on the user PATH'
 Assert (-not ((Get-Entries) -contains $stale)) 'the stale entry is removed'
