@@ -3,29 +3,16 @@
 //! `structuredContent`, with `isError` set when the envelope is not ok.
 
 use crate::context::CallContext;
+use crate::listing::{Listing, DESCRIBE};
 use crate::route;
-use crate::tools::tool_specs;
+use eak_intelligence::playbook::PLAYBOOK;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
 const PROTOCOL: &str = "2025-06-18";
 
-fn tools_list() -> Value {
-    let tools: Vec<Value> = tool_specs()
-        .into_iter()
-        .map(|t| {
-            json!({
-                "name": t.name,
-                "description": format!("[{}] {}", serde_json::to_value(t.category).unwrap_or_default().as_str().unwrap_or(""), t.description),
-                "inputSchema": t.input_schema,
-            })
-        })
-        .collect();
-    json!({"tools": tools})
-}
-
 /// Handle one JSON-RPC message; `None` for notifications.
-pub fn handle_message(ctx: &CallContext, msg: &Value) -> Option<Value> {
+pub fn handle_message(ctx: &CallContext, listing: &mut Listing, msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let result = match method {
@@ -36,13 +23,13 @@ pub fn handle_message(ctx: &CallContext, msg: &Value) -> Option<Value> {
                 .unwrap_or(PROTOCOL);
             Ok(json!({
                 "protocolVersion": v,
-                "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "eak-harness", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "EAK engineering harness. Call project_info first, pass its revision as expected_revision to design tools, verify with run_check, and read `guide` for the workflow. Lengths are integer nanometres.",
+                "capabilities": {"tools": {"listChanged": true}},
+                "serverInfo": {"name": "eak-harness", "version": eak_core::version::SEMVER},
+                "instructions": PLAYBOOK,
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools_list()),
+        "tools/list" => Ok(json!({"tools": listing.tools()})),
         "tools/call" => {
             let name = msg
                 .pointer("/params/name")
@@ -54,6 +41,9 @@ pub fn handle_message(ctx: &CallContext, msg: &Value) -> Option<Value> {
                 .unwrap_or(json!({}));
             let env = route::invoke(ctx, name, &args);
             let is_error = env["ok"] != json!(true);
+            if name == DESCRIBE && !is_error {
+                listing.reveal(env["result"]["name"].as_str().unwrap_or(""));
+            }
             Ok(json!({
                 "content": [{"type": "text", "text": env.to_string()}],
                 "structuredContent": env,
@@ -70,7 +60,6 @@ pub fn handle_message(ctx: &CallContext, msg: &Value) -> Option<Value> {
     })
 }
 
-/// Serve MCP on stdin/stdout until EOF.
 /// Launch registration (ADR-0053): when the launcher set `EAK_AGENT_TOOL`, register the session
 /// on the WEFT bus through the same `weft_register` tool path as any call. Tried after
 /// `initialize` and, while it has not succeeded (for example the project does not exist yet),
@@ -91,7 +80,8 @@ fn try_register(ctx: &CallContext, pending: &Option<Value>) -> bool {
     }
 }
 
-pub fn serve(ctx: &CallContext) -> std::io::Result<()> {
+/// Serve MCP on stdin/stdout until EOF, showing the tools of `listing`.
+pub fn serve(ctx: &CallContext, mut listing: Listing) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     let mut launch = crate::weft::launch_registration(|k| std::env::var(k).ok());
@@ -102,7 +92,7 @@ pub fn serve(ctx: &CallContext) -> std::io::Result<()> {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => {
-                let reply = handle_message(ctx, &msg);
+                let reply = handle_message(ctx, &mut listing, &msg);
                 let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
                 if launch.is_some()
                     && matches!(method, "initialize" | "tools/call")
@@ -118,6 +108,10 @@ pub fn serve(ctx: &CallContext) -> std::io::Result<()> {
         };
         if let Some(r) = reply {
             writeln!(out, "{r}")?;
+            if listing.take_changed() {
+                let method = "notifications/tools/list_changed";
+                writeln!(out, "{}", json!({"jsonrpc": "2.0", "method": method}))?;
+            }
             out.flush()?;
         }
     }

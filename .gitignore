@@ -2,6 +2,7 @@
 **/node_modules/
 **/dist/
 apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/binaries/
 *.tmp
 .env
 .env.*

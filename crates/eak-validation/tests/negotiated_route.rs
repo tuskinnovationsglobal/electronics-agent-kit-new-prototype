@@ -1,0 +1,381 @@
+//! Negotiated-congestion routing (ADR-0080): small boards built directly in the IR are routed, the
+//! result is put on the board, and EAK's own DRC and copper analysis judge it.
+
+use eak_core::pcb_objects::{Region, RegionObject};
+use eak_core::{
+    CopperLayer, FootprintInstance, LayerKind, PadDef, PadKind, PadShape, Point, Project, Rotation,
+    Side, Stackup, Track, Via, FR4_ER,
+};
+use eak_engineering::copper;
+use eak_engineering::router::{
+    self, Direction, FailReason, LayerDirection, RouteResult, RouterOptions,
+};
+use eak_runtime::Command;
+use eak_validation::drc;
+
+/// Rules about copper the router places: clearance, widths, edge, holes and keep-outs.
+const COPPER_RULES: [&str; 7] = [
+    "DRC-002", "DRC-003", "DRC-005", "DRC-018", "DRC-019", "DRC-021", "DRC-022",
+];
+
+fn empty(name: &str, w: f64, h: f64, stackup: Stackup) -> Project {
+    let mut p = Project::new(name);
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(w, 0.0),
+        Point::mm(w, h),
+        Point::mm(0.0, h),
+    ];
+    p.pcb.board.stackup = stackup;
+    p
+}
+
+fn layers(n: usize, planes: &[usize]) -> Stackup {
+    let mut s = match n {
+        2 => Stackup::two_layer(1_600_000, 1.0, "FR-4", FR4_ER),
+        _ => Stackup::multilayer(n, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER),
+    };
+    for (i, l) in s.layers.iter_mut().enumerate() {
+        l.kind = match planes.contains(&i) {
+            true => LayerKind::Plane,
+            false => LayerKind::Signal,
+        };
+    }
+    s
+}
+
+/// One footprint with an SMD pad of `size` (mm) for each `(x, y, net)`, given in board mm.
+fn pads(p: &mut Project, id: &str, side: Side, size: (f64, f64), at: &[(f64, f64, &str)]) {
+    let mut def = eak_core::builtin::get("CONN_1x02_P2.54").unwrap();
+    def.id = format!("PADS_{id}");
+    def.footprint.pads = at
+        .iter()
+        .enumerate()
+        .map(|(i, (x, y, _))| PadDef {
+            number: (i + 1).to_string(),
+            kind: PadKind::Smd,
+            shape: PadShape::Rect,
+            position: Point::mm(*x, *y),
+            size_x: (size.0 * 1e6) as i64,
+            size_y: (size.1 * 1e6) as i64,
+            drill: None,
+            mask_expansion: None,
+            paste_expansion: None,
+        })
+        .collect();
+    p.pcb.footprints.insert(
+        id.into(),
+        FootprintInstance {
+            id: id.into(),
+            symbol_id: format!("sym_{id}"),
+            component_id: def.id.clone(),
+            refdes: id.into(),
+            position: Point::mm(0.0, 0.0),
+            rotation: Rotation::R0,
+            side,
+            pad_nets: at
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, net))| ((i + 1).to_string(), net.to_string()))
+                .collect(),
+            locked: false,
+        },
+    );
+    p.library.insert(def.id.clone(), def);
+}
+
+fn wall(p: &mut Project, id: &str, x: (f64, f64), y: (f64, f64), on: &[CopperLayer]) {
+    let corners = [(x.0, y.0), (x.1, y.0), (x.1, y.1), (x.0, y.1)];
+    p.pcb.regions.insert(
+        id.into(),
+        Region {
+            id: id.into(),
+            name: id.into(),
+            outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+            layers: on.to_vec(),
+            forbid: [RegionObject::Tracks, RegionObject::Vias].into(),
+            min_track_width: None,
+            max_track_width: None,
+        },
+    );
+}
+
+/// Put the route on the board; its copper must break no rule and short nothing.
+fn commit(p: &Project, res: &RouteResult) -> Project {
+    let mut p = p.clone();
+    for (k, t) in res.tracks.iter().enumerate() {
+        let id = format!("trk{k}");
+        let track = Track {
+            id: id.clone(),
+            layer: t.layer,
+            width: t.width,
+            a: t.a,
+            b: t.b,
+            net: t.net.clone(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(id, track);
+    }
+    for (k, v) in res.vias.iter().enumerate() {
+        let id = format!("via{k}");
+        let via = Via {
+            id: id.clone(),
+            position: v.position,
+            drill: v.drill,
+            diameter: v.diameter,
+            net: v.net.clone(),
+            from: v.from,
+            to: v.to,
+        };
+        p.pcb.vias.insert(id, via);
+    }
+    let broken: Vec<String> = drc::run(&p)
+        .findings
+        .iter()
+        .filter(|f| COPPER_RULES.contains(&f.rule_id.as_str()))
+        .map(|f| format!("{} {}", f.rule_id, f.message))
+        .collect();
+    assert!(broken.is_empty(), "{broken:#?}");
+    assert!(copper::analyse(&p).shorts.is_empty());
+    p
+}
+
+/// Routed completely, and the copper analysis agrees.
+fn assert_complete(p: &Project, res: &RouteResult) {
+    let after = commit(p, res);
+    let open = copper::analyse(&after).ratsnest;
+    assert!(
+        open.is_empty() && res.failed_connections.is_empty(),
+        "open: {open:?}\nreported: {:#?}",
+        res.failed_connections
+    );
+    assert!(res.outcomes.iter().all(|o| o.routed));
+}
+
+/// Track length over the straight distance of the connections routed.
+fn detour(p: &Project, res: &RouteResult) -> f64 {
+    let direct: f64 = copper::analyse(p)
+        .ratsnest
+        .iter()
+        .map(|(_, a, b)| a.dist(*b))
+        .sum();
+    res.tracks.iter().map(|t| t.a.dist(t.b)).sum::<f64>() / direct
+}
+
+fn default_route(p: &Project) -> RouteResult {
+    router::route(p, &RouterOptions::default())
+}
+
+/// Eight contacts at 0.5 mm pitch with 0.3 mm pads, off any 0.25 mm grid, fanned out to a 1.5 mm
+/// column. The old router's inflated grid closed every one of these pads.
+fn fine_pitch_board() -> Project {
+    let mut p = empty("fine-pitch", 24.0, 16.0, layers(2, &[]));
+    let nets: Vec<String> = (0..8).map(|i| format!("D{i}")).collect();
+    let conn: Vec<_> = (0..8)
+        .map(|i| (6.13, 6.07 + 0.5 * i as f64, nets[i].as_str()))
+        .collect();
+    let header: Vec<_> = (0..8)
+        .map(|i| (18.0, 2.5 + 1.5 * i as f64, nets[i].as_str()))
+        .collect();
+    pads(&mut p, "J1", Side::Top, (1.2, 0.3), &conn);
+    pads(&mut p, "J2", Side::Top, (0.8, 0.8), &header);
+    p
+}
+
+#[test]
+fn pads_at_half_a_millimetre_pitch_are_escaped() {
+    let p = fine_pitch_board();
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(res.outcomes.len(), 8);
+    assert_eq!(res.routed_connections, 8);
+    assert!(detour(&p, &res) < 1.2, "ratio {}", detour(&p, &res));
+}
+
+/// Six nets in reversed order through a 1.6 mm gap that holds three tracks a layer: the routes
+/// that come first have to give way.
+#[test]
+fn a_full_channel_is_shared_by_ripping_up_routes_in_conflict() {
+    let mut p = empty("channel", 30.0, 16.0, layers(2, &[]));
+    let nets: Vec<String> = (0..6).map(|i| format!("S{i}")).collect();
+    let column = |x: f64, order: &dyn Fn(usize) -> usize| -> Vec<(f64, f64, &str)> {
+        (0..6)
+            .map(|i| (x, 3.0 + 2.0 * i as f64, nets[order(i)].as_str()))
+            .collect()
+    };
+    let (left, right) = (column(4.0, &|i| i), column(26.0, &|i| 5 - i));
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &left);
+    pads(&mut p, "J2", Side::Top, (1.0, 1.0), &right);
+    let both = [CopperLayer::Top, CopperLayer::Bottom];
+    wall(&mut p, "low", (14.0, 16.0), (0.0, 7.2), &both);
+    wall(&mut p, "high", (14.0, 16.0), (8.8, 16.0), &both);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert!(res.ripups > 0, "the first routes cannot all stay");
+}
+
+#[test]
+fn nets_with_nothing_in_the_way_take_no_detour() {
+    let mut p = empty("free", 40.0, 30.0, layers(2, &[]));
+    let nets: Vec<String> = (0..8).map(|i| format!("F{i}")).collect();
+    let left: Vec<_> = (0..8)
+        .map(|i| (5.03, 4.0 + 3.0 * i as f64, nets[i].as_str()))
+        .collect();
+    let right: Vec<_> = (0..8)
+        .map(|i| (34.9, 3.11 + 3.2 * i as f64, nets[i].as_str()))
+        .collect();
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &left);
+    pads(&mut p, "J2", Side::Top, (1.0, 1.0), &right);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let ratio = detour(&p, &res);
+    assert!(ratio < 1.1, "ratio {ratio}");
+    assert!(res.vias.is_empty(), "{:?}", res.vias);
+}
+
+/// Crossing buses, west to east and south to north.
+fn crossing(name: &str, n: usize, planes: &[usize]) -> Project {
+    let mut p = empty(name, 24.0, 24.0, layers(n, planes));
+    let nets: Vec<(String, String)> = (0..8).map(|i| (format!("H{i}"), format!("V{i}"))).collect();
+    let at = |i: usize| 6.5 + 1.5 * i as f64;
+    let side = |vertical: bool, far: f64| -> Vec<(f64, f64, &str)> {
+        (0..8)
+            .map(|i| match vertical {
+                true => (at(i), far, nets[i].1.as_str()),
+                false => (far, at(i), nets[i].0.as_str()),
+            })
+            .collect()
+    };
+    let size = (0.8, 0.8);
+    pads(&mut p, "W", Side::Top, size, &side(false, 2.0));
+    pads(&mut p, "E", Side::Top, size, &side(false, 22.0));
+    pads(&mut p, "S", Side::Top, size, &side(true, 2.0));
+    pads(&mut p, "N", Side::Top, size, &side(true, 22.0));
+    p
+}
+
+/// Length of the tracks on `layer` along x and along y.
+fn run_lengths(res: &RouteResult, layer: CopperLayer) -> (f64, f64) {
+    let on = res.tracks.iter().filter(|t| t.layer == layer);
+    on.fold((0.0, 0.0), |(x, y), t| {
+        let (dx, dy) = ((t.a.x - t.b.x).abs() as f64, (t.a.y - t.b.y).abs() as f64);
+        (x + dx, y + dy)
+    })
+}
+
+#[test]
+fn four_layers_follow_the_preferred_directions_and_leave_planes_alone() {
+    let p = crossing("four", 4, &[1]);
+    let opts = |top, bottom| RouterOptions {
+        directions: vec![
+            LayerDirection {
+                layer: CopperLayer::Top,
+                direction: top,
+            },
+            LayerDirection {
+                layer: CopperLayer::Bottom,
+                direction: bottom,
+            },
+        ],
+        layers: Some(vec![CopperLayer::Top, CopperLayer::Bottom]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &opts(Direction::Horizontal, Direction::Vertical));
+    assert_complete(&p, &res);
+    let used = |r: &RouteResult, l| r.tracks.iter().any(|t| t.layer == l);
+    assert!(!used(&res, CopperLayer::Inner(1)) && !used(&res, CopperLayer::Inner(2)));
+    let (x, y) = run_lengths(&res, CopperLayer::Top);
+    assert!(x > 2.0 * y, "Top: {x} along x, {y} along y");
+    let (x, y) = run_lengths(&res, CopperLayer::Bottom);
+    assert!(y > 2.0 * x, "Bottom: {x} along x, {y} along y");
+
+    let turned = router::route(&p, &opts(Direction::Vertical, Direction::Horizontal));
+    assert_complete(&p, &turned);
+    let (x, y) = run_lengths(&turned, CopperLayer::Top);
+    assert!(y > 2.0 * x, "turned Top: {x} along x, {y} along y");
+}
+
+#[test]
+fn eight_layers_route_complete_without_touching_the_planes() {
+    let p = crossing("eight", 8, &[1, 3, 6]);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    for plane in [1, 3, 6] {
+        let l = CopperLayer::Inner(plane);
+        assert!(res.tracks.iter().all(|t| t.layer != l), "{}", l.name());
+    }
+}
+
+#[test]
+fn the_result_depends_on_the_board_only_not_on_object_ids() {
+    let p = crossing("same", 2, &[]);
+    let first = default_route(&p);
+    assert_eq!(first.tracks, default_route(&p).tracks);
+    let mut renamed = p.clone();
+    renamed.pcb.footprints = p
+        .pcb
+        .footprints
+        .into_values()
+        .enumerate()
+        .map(|(i, mut f)| {
+            f.id = format!("other{}", 9 - i);
+            (f.id.clone(), f)
+        })
+        .collect();
+    let second = default_route(&renamed);
+    assert_eq!(first.tracks, second.tracks);
+    assert_eq!(first.vias, second.vias);
+}
+
+#[test]
+fn every_open_connection_has_a_typed_reason() {
+    // A pad on the bottom while only Top may be routed on.
+    let mut p = empty("layer", 20.0, 10.0, layers(2, &[]));
+    pads(&mut p, "A", Side::Top, (1.0, 1.0), &[(4.0, 5.0, "X")]);
+    pads(&mut p, "B", Side::Bottom, (1.0, 1.0), &[(-14.0, 5.0, "X")]);
+    let top_only = RouterOptions {
+        layers: Some(vec![CopperLayer::Top]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &top_only);
+    assert_eq!(res.outcomes.len(), 1);
+    let f = &res.outcomes[0].failures[0];
+    assert_eq!(f.reason, FailReason::LayerNotAllowed, "{f:?}");
+
+    // Copper of another net 0.1 mm away on every side of a pad.
+    let mut p = empty("boxed", 20.0, 10.0, layers(2, &[]));
+    let size = (0.5, 0.5);
+    let ring = [
+        (4.0, 5.0, "X"),
+        (3.4, 5.0, "G"),
+        (4.6, 5.0, "G"),
+        (4.0, 4.4, "G"),
+        (4.0, 5.6, "G"),
+    ];
+    pads(&mut p, "A", Side::Top, size, &ring);
+    pads(&mut p, "B", Side::Top, size, &[(14.0, 5.0, "X")]);
+    let only_x = RouterOptions {
+        nets: Some(vec!["X".into()]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &only_x);
+    let f = &res.outcomes[0].failures[0];
+    assert_eq!(f.reason, FailReason::PadNotEscapable, "{f:?}");
+    assert!(f.at.is_some(), "{f:?}");
+}
+
+#[test]
+fn auto_route_commands_written_before_the_options_still_decode() {
+    let old: Command = serde_json::from_str(r#"{"type":"AutoRoute","nets":["A"]}"#).unwrap();
+    let Command::AutoRoute { nets, options } = &old else {
+        panic!("{old:?}");
+    };
+    assert_eq!(nets.as_deref(), Some(&["A".to_string()][..]));
+    assert_eq!(options, &Default::default());
+    // Unset options are not written, so an older reader sees the command it knows.
+    let json = serde_json::to_value(&old).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "AutoRoute", "nets": ["A"]})
+    );
+}

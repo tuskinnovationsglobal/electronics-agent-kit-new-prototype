@@ -135,6 +135,18 @@ else
   ( cd "$APP" && npm ci --no-audit --no-fund ) || die "npm ci failed" "Check the network and that package-lock.json matches package.json."
 fi
 
+CLI_ARGS=(--locked); if [ "${EAK_UNLOCKED:-0}" = 1 ]; then CLI_ARGS=(); fi
+say "Building the EAK CLI and MCP harness: cargo build --release ${CLI_ARGS[*]} -p eak-harness --bin eak --bin eak-mcp"
+( cd "$ROOT" && CARGO_TARGET_DIR="$TARGET" cargo build --release "${CLI_ARGS[@]}" -p eak-harness --bin eak --bin eak-mcp ) \
+  || die "eak-harness build failed" "Command: cargo build --release ${CLI_ARGS[*]} -p eak-harness --bin eak --bin eak-mcp" \
+         "Out of memory or a killed linker: re-run with EAK_BUILD_JOBS=1."
+CLI_DIR="$TARGET/release"
+for b in eak eak-mcp; do [ -s "$CLI_DIR/$b" ] || die "expected harness binary not found or empty: $CLI_DIR/$b"; done
+if [ "$BUNDLES" != none ]; then   # every bundle carries eak and eak-mcp beside the app
+  CARGO_TARGET_DIR="$TARGET" bash "$ROOT/scripts/stage-sidecars.sh" release || die "could not stage the bundled eak and eak-mcp"
+  BUNDLE_ARGS+=(--config src-tauri/tauri.bundle.conf.json)
+fi
+
 CARGO_ARGS=(-- --locked)
 if [ "${EAK_UNLOCKED:-0}" = 1 ]; then CARGO_ARGS=(--); fi
 say "Building the desktop app: npm run tauri -- build ${BUNDLE_ARGS[*]} (frontend build runs once via beforeBuildCommand)"
@@ -143,14 +155,6 @@ printf '    the first build compiles the whole Rust dependency tree and can take
   || die "tauri build failed" "Command: (cd apps/desktop && npm run tauri -- build --ci ${BUNDLE_ARGS[*]} ${CARGO_ARGS[*]})" \
          "If the message mentions the lockfile: Cargo.lock needs a deliberate fix; do not build unlocked for an install." \
          "Out of memory or a killed linker: re-run with EAK_BUILD_JOBS=1."
-
-CLI_ARGS=(--locked); if [ "${EAK_UNLOCKED:-0}" = 1 ]; then CLI_ARGS=(); fi
-say "Building the EAK CLI and MCP harness: cargo build --release ${CLI_ARGS[*]} -p eak-harness --bin eak --bin eak-mcp"
-( cd "$ROOT" && CARGO_TARGET_DIR="$TARGET" cargo build --release "${CLI_ARGS[@]}" -p eak-harness --bin eak --bin eak-mcp ) \
-  || die "eak-harness build failed" "Command: cargo build --release ${CLI_ARGS[*]} -p eak-harness --bin eak --bin eak-mcp" \
-         "Out of memory or a killed linker: re-run with EAK_BUILD_JOBS=1."
-CLI_DIR="$TARGET/release"
-for b in eak eak-mcp; do [ -s "$CLI_DIR/$b" ] || die "expected harness binary not found or empty: $CLI_DIR/$b"; done
 
 # ---------------------------------------------------------------- verified artifact discovery
 say "Locating the build artifact"

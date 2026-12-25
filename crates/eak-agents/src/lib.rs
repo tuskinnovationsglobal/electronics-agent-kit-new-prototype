@@ -19,6 +19,7 @@
 
 pub mod adapters;
 pub mod chat;
+pub mod playbook;
 pub mod probe;
 pub mod sessions;
 
@@ -461,7 +462,8 @@ mod tests {
             "claude-1-1",
         )
         .unwrap();
-        assert_eq!(p.argv, vec!["/opt/claude".to_string()]);
+        let (flag, brief) = ("--append-system-prompt", crate::playbook::BRIEF);
+        assert_eq!(p.argv, vec!["/opt/claude", flag, brief]);
         assert!(p
             .env
             .contains(&("EAK_AGENT_NAME".to_string(), "claude-code".to_string())));

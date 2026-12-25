@@ -4,6 +4,7 @@
 //! Every report is bound to a project revision and input hash and lists the checks
 //! that are not implemented (unknown is never reported as pass).
 
+mod design_review;
 pub mod dfm;
 pub mod drc;
 pub mod erc;

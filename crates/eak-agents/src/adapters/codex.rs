@@ -13,6 +13,7 @@
 
 use super::check_prompt;
 use crate::chat::{content_text, preview, ChatEvent, ChatOptions, ChatParser};
+use crate::playbook::BRIEF;
 use crate::probe::{self, Output, CHANGE_TIMEOUT, PROBE_TIMEOUT};
 use crate::{
     clip, identity_env, server_command, AgentEvent, AgentTool, Auth, Parser, Registration, Surface,
@@ -119,13 +120,17 @@ impl AgentTool for Codex {
     }
 
     /// Codex gives an MCP server only its configured env; `env_vars` names variables to pass on
-    /// from Codex's own environment. Set for this run only (`codex -c key=value`).
+    /// from Codex's own environment. `developer_instructions` is the documented key for extra
+    /// instructions; it takes the place of the user's own value, if any. Both are set for this
+    /// run only (`codex -c key=value`).
     fn session_args(&self) -> Vec<String> {
         vec![
             "-c".into(),
             format!(
                 "mcp_servers.{MCP_SERVER_NAME}.env_vars=[\"EAK_SESSION_ID\",\"{APPLY_MODE_ENV}\"]"
             ),
+            "-c".into(),
+            format!("developer_instructions=\"{BRIEF}\""),
         ]
     }
 
