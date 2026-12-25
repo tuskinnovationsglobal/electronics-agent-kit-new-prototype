@@ -57,7 +57,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 mod diffpair;
 mod negotiate;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedTrack {
     pub layer: CopperLayer,
     pub a: Point,
@@ -68,7 +68,7 @@ pub struct RoutedTrack {
 
 /// A via the router or the stitcher places: a through via (top to bottom), or a blind or buried
 /// via of an allowed `Constraints::via_spans` span where a through via does not fit.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedVia {
     pub position: Point,
     pub drill: Nm,

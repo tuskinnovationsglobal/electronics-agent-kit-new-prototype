@@ -384,10 +384,9 @@ fn a_blind_span_is_used_where_no_through_via_fits() {
     );
 }
 
-/// Per-net inflation: a 3 A +5V rail (about 1.3 mm wide) inflates the shared grid by more than
-/// the 0.67 mm gap between the SOIC-8 pads, so on that grid every pad's own cell is blocked and
-/// the escapes found no path (NO_LEGAL_PATH). Each signal net now retries on a grid inflated for
-/// its own clearance and width, and the board routes complete and DRC clean.
+/// A 3 A +5V rail (about 1.3 mm wide) next to SOIC-8 pads with 0.67 mm gaps: inflating every net
+/// for the widest one closed every pad. Each net routes on a grid of its own width and spacing, and
+/// the board routes complete and DRC clean.
 #[test]
 fn fine_pitch_escapes_route_next_to_a_wide_power_net() {
     let (e, warnings) = build("route_fine_pitch", 0);
