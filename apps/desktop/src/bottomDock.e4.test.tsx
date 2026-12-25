@@ -80,7 +80,7 @@ describe("Property List tab", () => {
   it("Pick every Value cell, type, Apply: execute is called ONCE with one Batch", async () => {
     const sent: Command[] = [];
     render(
-      <BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} events={[]} onProbe={() => {}} onClose={() => {}} execute={async (c) => void sent.push(c)} />,
+      <BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} onProbe={() => {}} onClose={() => {}} execute={async (c) => void sent.push(c)} />,
     );
     const list = within(screen.getByRole("region", { name: "Property list" }));
     fireEvent.click(list.getByRole("button", { name: "Pick every Value cell" }));
@@ -96,7 +96,7 @@ describe("Property List tab", () => {
     const sent: Command[] = [];
     const snap = fixture();
     snap.project.schematic.symbols.sym_d1.rotation = "R90";
-    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={snap} results={{}} events={[]} onProbe={() => {}} onClose={() => {}} execute={async (c) => void sent.push(c)} />);
+    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={snap} results={{}} onProbe={() => {}} onClose={() => {}} execute={async (c) => void sent.push(c)} />);
     const list = within(screen.getByRole("region", { name: "Property list" }));
     const apply = () => list.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
     // Value: 330 and Green, so the field starts empty; Apply would blank both
@@ -116,7 +116,7 @@ describe("Property List tab", () => {
   });
 
   it("Ctrl+click adds and removes cells of one column; a click in another column starts over", () => {
-    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} events={[]} onProbe={() => {}} onClose={() => {}} execute={async () => {}} />);
+    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} onProbe={() => {}} onClose={() => {}} execute={async () => {}} />);
     const list = within(screen.getByRole("region", { name: "Property list" }));
     const sel = () => list.getByLabelText("Batch selection").textContent;
     fireEvent.click(list.getByRole("button", { name: "R1 Value" }));
@@ -131,7 +131,7 @@ describe("Property List tab", () => {
   });
 
   it("without an engine connection the grid is read-only: Apply stays disabled with the reason", () => {
-    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} events={[]} onProbe={() => {}} onClose={() => {}} />);
+    render(<BottomPanel tab="proplist" onTab={() => {}} snapshot={fixture()} results={{}} onProbe={() => {}} onClose={() => {}} />);
     const apply = screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
     expect(apply.title).toMatch(/read-only/);

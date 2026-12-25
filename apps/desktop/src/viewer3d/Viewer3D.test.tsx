@@ -39,7 +39,7 @@ afterEach(() => {
 const panel = () => within(screen.getByRole("complementary", { name: "3D properties" }));
 
 describe("3D document properties", () => {
-  it("shows the IR stack-up, says WebGL is missing, and labels parts without a model", async () => {
+  it("shows the IR stack-up, says WebGL is missing, and counts the parts without a model", async () => {
     render(<Viewer3D projectId="prj_1" revision={7} active />);
     const table = await screen.findByRole("table", { name: "Stack-up layers" });
     const rows = within(table)
@@ -58,7 +58,7 @@ describe("3D document properties", () => {
     expect(top.disabled).toBe(true);
     expect(top.title).toMatch(/^Unavailable: WebGL/);
     const models = within(screen.getByRole("region", { name: "3D model quality" }));
-    expect(models.getAllByText(/no 3D model attached/)).toHaveLength(2);
+    expect(models.getAllByTitle(/no 3D model attached/)).toHaveLength(2);
     // nothing references a model file, so Reload is off and says why
     const reload = models.getByRole("button", { name: "Reload models" }) as HTMLButtonElement;
     expect(reload.disabled).toBe(true);
@@ -88,7 +88,7 @@ describe("3D document properties", () => {
       throw new Error(`unexpected ${cmd}`);
     });
     render(<Viewer3D projectId="prj_1" revision={7} active />);
-    expect(await screen.findByText(/engine board geometry DRC checks/)).toBeTruthy();
+    expect(await screen.findByText(/same board geometry DRC checks/)).toBeTruthy();
   });
 
   it("board colour and finish are SetManufacturing commands on the IR settings", async () => {

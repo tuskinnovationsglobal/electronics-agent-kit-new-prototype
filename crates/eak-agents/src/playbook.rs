@@ -10,7 +10,7 @@ Work in stages: requirements, schematic, schematic verified, PCB, PCB verified, 
 Use real library parts and never invent a pin map. Draw one function per sheet, wire inside a block and label between blocks. \
 After every sheet run render_schematic and look at the picture, then schematic_readability, then run_check with erc, and fix what they report. \
 SyncSchematicToPcb is refused while ERC or readability has errors, and only a person can waive a gate. \
-Place connectors, then ICs, then their satellites; route critical nets before AutoRoute; then run_check with drc. \
+Place connectors, then ICs, then their satellites; route critical nets before AutoRoute; look at render_board after placement and after routing; then run_check with drc. \
 Most tools are not listed: find_tools searches them all. \
 Never call a design verified or manufacturing-ready. When you are blocked, stop and report what fails.";
 

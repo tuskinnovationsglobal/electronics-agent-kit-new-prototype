@@ -34,21 +34,19 @@
     },
     {
       "id": "b1-place-tool",
-      "do": "click",
-      "title": "B1: Place tool",
+      "do": "key",
+      "keys": "2",
+      "expect": "section[aria-label=\"Schematic view\"][data-tool=\"place\"]",
       "shot": false,
-      "selector": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button",
-      "text": "Place",
-      "expect": "section[aria-label=\"Schematic view\"] [role=\"toolbar\"][aria-label=\"Schematic tools\"] button[aria-pressed=\"true\"]",
-      "expectText": "Place"
+      "title": "B1: Place tool"
     },
     {
       "id": "b1-place",
       "do": "click",
-      "title": "B1: place a part on the v3 project (PlaceSymbol accepted)",
       "selector": "section[aria-label=\"Schematic view\"] svg.canvas",
       "expect": "footer.status span.msg",
-      "expectText": "PlaceSymbol"
+      "expectText": "Place symbol",
+      "title": "B1: place a part on the v3 project (PlaceSymbol accepted)"
     },
     {
       "id": "b1-symbol-drawn",

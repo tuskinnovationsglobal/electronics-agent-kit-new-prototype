@@ -57,7 +57,7 @@ export function PropertyList({ snapshot, busy, execute }: Props) {
   const why = !execute
     ? "This project is read-only here"
     : busy
-      ? "An engine command is running"
+      ? "Wait for the running command to finish"
       : n === 0
         ? "Pick cells in an editable column first"
         : blankMixed

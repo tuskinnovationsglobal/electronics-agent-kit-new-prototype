@@ -233,7 +233,7 @@ try {
     const lib = await ipc("library_components");
     ok(lib.length > 0, "library is empty");
     const part = lib.find((c) => /resistor/i.test(`${c.name} ${c.id}`)) ?? lib[0];
-    await clickButton('[aria-label="Schematic tools"]', "Place");
+    await menu("Place", "Place part");
     await browser.$('select[aria-label="Part"]').selectByAttribute("value", part.id);
     const sheet = Object.values((await snap()).project.schematic.sheets)[0];
     // View space is mm with y pointing down; the sheet spans x 0..w, y -h..0.
@@ -259,7 +259,7 @@ try {
     const s0 = await snap();
     const syms = s0.geometry.symbols;
     ok(syms.length >= 2, "need two placed symbols");
-    await clickButton('[aria-label="Schematic tools"]', "Connect pins");
+    await menu("Place", "Connect pins");
     // Left/right part by x; inner pins face each other, outer pins face away.
     const [a, b] = [...syms].sort((p, q) => p.position.x - q.position.x);
     const byX = (s) => [...s.pins].sort((p, q) => p.position.x - q.position.x);
@@ -283,7 +283,7 @@ try {
     await click(bInner.position, `${b.refdes}.${bInner.number}`);
     rev = (await waitRevisionAbove(rev, "ConnectPins was not accepted")).project.revision;
     // Outer pins: Wire tool, three segments routed 7.62 mm above both parts.
-    await clickButton('[aria-label="Schematic tools"]', "Wire");
+    await menu("Place", "Wire");
     const up = 7.62 * NM_PER_MM;
     const path = [aOuter.position, { x: aOuter.position.x, y: aOuter.position.y + up }, { x: bOuter.position.x, y: bOuter.position.y + up }, bOuter.position];
     await click(path[0], "wire start");
@@ -323,7 +323,7 @@ try {
 
   const pcbSvg = 'section[aria-label="PCB view"] svg[aria-label="PCB canvas"]';
   await step("S08", "Board outline (Board outline tool, 2 corners, Finish)", "UI", async () => {
-    await clickButton('[aria-label="PCB tools"]', "Board outline");
+    await menu("Place", "Board outline");
     const s0 = await snap();
     // A 50 × 36 mm board centred on the synced footprints, drawn in board millimetres.
     const fps = Object.values(s0.project.pcb.footprints).map((f) => f.position);
@@ -346,7 +346,7 @@ try {
     ok(o.length >= 3, "outline not stored");
     const xs = o.map((p) => p.x / NM_PER_MM);
     const ys = o.map((p) => p.y / NM_PER_MM);
-    await clickButton('[aria-label="PCB tools"]', "Select");
+    await menu("Edit", "Select tool");
     return `outline ${o.length} points, ${(Math.max(...xs) - Math.min(...xs)).toFixed(1)} × ${(Math.max(...ys) - Math.min(...ys)).toFixed(1)} mm → r${s.project.revision}`;
   });
 
@@ -380,7 +380,7 @@ try {
   });
 
   await step("S12", "Copper zone (Zone tool, layer + net, 2 corners, Finish)", "UI", async () => {
-    await clickButton('[aria-label="PCB tools"]', "Zone");
+    await menu("Place", "Copper zone");
     const opts = (s) =>
       browser.execute((q) => [...document.querySelectorAll(q.split(",").map((x) => `${x.trim()} option`).join(", "))].map((o) => o.value).filter(Boolean), s);
     // Tool options live in the right dock's inspector when it is shown (A5), else in the strip.
@@ -419,8 +419,10 @@ try {
     ["S14", "drc"],
   ]) {
     const label = chk.toUpperCase();
-    await step(id, `${label} (toolbar Run ${label})`, "UI", async () => {
-      await clickButton("header.toolbar", `Run ${label}`);
+    await step(id, `${label} (Design → Run ${label})`, "UI", async () => {
+      if (chk === "erc") await menu("View", "Go to Schematic editor");
+      else await menu("View", "Go to PCB editor");
+      await menu("Design", `Run ${label}`);
       await waitFor(async () => (await statusMessage()).includes(`${chk} ran on revision`) || (await statusMessage()).includes("ran on revision"), `${chk} did not report in the status bar`);
       // The same check through IPC, to read the full report the findings panel renders.
       const r = (await ipc("run_check", { check: chk })).report;
@@ -431,19 +433,10 @@ try {
   }
 
   // ---- Extended panels (v0.1.3): Library, Distributor, Fabricator/DFM, Simulation, AI assistant ----
-  const sideView = async (label) => {
-    const b = await browser.$(`nav[aria-label="Activity bar"] button[aria-label="${label}"]`);
-    await b.waitForClickable({ timeout: 10000 });
-    // The activity bar toggles: only click when the panel is not already the open one.
-    const open = await browser.execute(() => document.querySelector("aside.side.open .panel-head .title")?.textContent ?? "");
-    if (open !== label) await b.click();
-  };
+  const sideView = (label) => menu("View", `Show ${label}`);
 
   await step("X1", "Library panel: open, search, previews", "UI", async () => {
-    // Phase 1 A3: the library is the Library tab of the bottom panel.
-    const tab = await browser.$('section[aria-label="Bottom panel"] [role="tab"]=Library');
-    await tab.waitForDisplayed({ timeout: 10000 });
-    await tab.click();
+    await menu("View", "Show library");
     const q = await browser.$('input[aria-label="Search library"]');
     await q.waitForDisplayed({ timeout: 10000 });
     await q.setValue("0603");
@@ -479,7 +472,7 @@ try {
   });
 
   await step("X3", "Fabricator prep: DFM check + BOM/DFM tables + bundle", "UI", async () => {
-    await clickButton("header.toolbar", "Run DFM");
+    await menu("Design", "Run DFM");
     await waitFor(async () => /ran on revision/i.test(await statusMessage()), "DFM did not report in the status bar");
     const dfm = (await ipc("run_check", { check: "dfm" })).report;
     await sideView("Manufacturing");
@@ -502,18 +495,15 @@ try {
   });
 
   await step("X4", "Simulation panel (Simulation menu → Run simulation…)", "UI", async () => {
-    const tb = await browser.$('header.toolbar button[aria-label="Simulate"]');
-    const tbDisabled = (await tb.isExisting()) ? !(await tb.isEnabled()) : null;
-    ok(tbDisabled === false, 'toolbar "Simulate" must be enabled (defect F2)');
-    await tb.click();
+    await menu("View", "Go to Schematic editor");
+    await menu("Simulation", "Run simulation");
     const sim = await browser.$('section[aria-label="Simulation"]');
     await sim.waitForDisplayed({ timeout: 10000 });
     const head = await sim.$("p").getText();
     // Defect F1: the Run button is the topmost element at its centre (not covered by the PCB view).
     const covered = await browser.execute(() => { const b = [...document.querySelectorAll('section[aria-label="Simulation"] button')].find((x) => x.textContent?.trim() === "Run simulation"); if (!b) return "no Run button"; b.scrollIntoView({ block: "nearest" }); const r = b.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return b === t || b.contains(t) ? "" : `covered by <${t?.tagName}>`; });
     ok(!covered, `Run simulation button unreachable in split view: ${covered}`);
-    const note = tbDisabled ? ` Toolbar "Simulate" is disabled ("Not implemented: no SPICE integration yet") while the menu opens a working panel: inconsistent.` : "";
-    if (/not installed/i.test(head)) return `panel open; reports honestly: "${head}"; Run disabled.${note}`;
+    if (/not installed/i.test(head)) return `panel open; reports honestly: "${head}"; Run disabled.`;
     // ngspice present: one 5 V source on the first net, operating point.
     await sim.$("button=+ Add").click();
     await sim.$('input[aria-label="Source 1 value"]').setValue("5");
@@ -521,7 +511,7 @@ try {
     await waitFor(async () => (await sim.$('table[aria-label="Node voltages"]').isExisting()) || (await sim.$('[role="alert"]').isExisting()), "simulation produced neither result nor error", 60000);
     if (!(await sim.$('table[aria-label="Node voltages"]').isExisting())) throw new Error(`simulation error: ${await sim.$('[role="alert"]').getText()}`);
     const rows = (await sim.$$('table[aria-label="Node voltages"] tbody tr')).length;
-    return `${head}; operating point with V1=5 V → ${rows} node voltage row(s).${note}`;
+    return `${head}; operating point with V1=5 V → ${rows} node voltage row(s).`;
   });
 
   await step("X5", "AI assistant with no model configured", "UI", async () => {
@@ -539,7 +529,7 @@ try {
   });
 
   await step("S15", "Generate outputs + manufacturing checks (Export dialog)", "UI", async () => {
-    await clickButton("header.toolbar", "Export manufacturing files");
+    await menu("Manufacturing", "Export manufacturing files");
     const dlg = await browser.$('[role="dialog"][aria-label="Export manufacturing files"]');
     await dlg.waitForDisplayed({ timeout: 10000 });
     await dlg.$("button=Export").click();
@@ -560,14 +550,14 @@ try {
     const s = await snap();
     pre.rev = s.project.revision;
     pre.counts = [count(s.project.schematic.symbols), count(s.project.pcb.footprints), count(s.project.pcb.tracks), count(s.project.pcb.zones)];
-    await browser.$("header.toolbar strong").click();
+    await browser.$(".tb-title strong").click();
     await browser.keys(["Control", "s"]);
     await waitFor(async () => /Saved:|already written/.test(await statusMessage()), "no save confirmation in the status bar");
     return `status: "${(await statusMessage()).match(/(Saved:|Revision \d+: every)[^|]*/)?.[0]?.trim()}"; project folder: ${fs.readdirSync(PROJECT_DIR).join(", ")}`;
   });
 
-  await step("S17", "Close project (toolbar Close project)", "UI", async () => {
-    await clickButton("header.toolbar", "Close project");
+  await step("S17", "Close project (File → Close project)", "UI", async () => {
+    await menu("File", "Close project");
     await browser.$("main.home").waitForDisplayed({ timeout: 10000 });
     let err = "";
     try {

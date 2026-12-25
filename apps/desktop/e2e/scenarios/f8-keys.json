@@ -14,6 +14,7 @@
       "expect": "section[aria-label=\"Schematic view\"] g[data-symbol-id]"
     },
     { "id": "f8-one", "do": "count", "title": "One part on the sheet", "selector": "section[aria-label=\"Schematic view\"] g[data-symbol-id]", "equals": 1, "shot": false },
+    { "id": "f8-bottom-open", "do": "key", "keys": "ctrl+j", "expect": "section[aria-label=\"Bottom panel\"] button[aria-label=\"Hide bottom panel\"]", "title": "F8: Ctrl+J opens the bottom panel (closed by default)" },
     { "id": "f8-tip-default", "do": "wait", "title": "F8: the bottom panel's Hide tooltip shows the default key Ctrl+J", "selector": "section[aria-label=\"Bottom panel\"] button[aria-label=\"Hide bottom panel\"][title=\"Hide panel (Ctrl+J)\"]", "shot": false },
     { "id": "f8-rules", "do": "menu", "title": "F8: Design > Design rules opens a modal dialog", "menu": "Design", "item": "Design rules and net classes", "expect": "[role=\"dialog\"][aria-modal=\"true\"][aria-label=\"Design rules\"]" },
     { "id": "f8-rules-undo", "do": "key", "title": "F8: Ctrl+Z with Design rules open", "keys": "ctrl+z", "shot": false },

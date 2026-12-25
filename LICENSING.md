@@ -12,12 +12,20 @@ EAK is licensed under the [O'Saasy License](LICENSE) (<https://osaasy.dev>), cop
 | rusqlite (bundled SQLite) | MIT; SQLite is public domain | metadata index |
 | tauri, tauri-build (2.x) | MIT OR Apache-2.0 | desktop shell (`apps/desktop/src-tauri`) |
 | keyring 3 (`apple-native`, `windows-native`, `sync-secret-service`, `crypto-rust`) | MIT OR Apache-2.0 | OS credential storage for model API keys (`apps/desktop/src-tauri`); transitive backends not yet inventoried |
+| tiny-skia 0.12, tiny-skia-path 0.12 | BSD-3-Clause (`third_party/licenses/tiny-skia/LICENSE`) | PNG renders of the board and the schematic (`eak-manufacturing`, ADR-0085); pure Rust |
+| ttf-parser 0.25 | MIT OR Apache-2.0 | glyph outlines of the bundled font for those PNG files |
 | ureq 3 (`rustls` feature; optional, `remote-http`) | MIT OR Apache-2.0 | HTTPS client for model providers (`eak-intelligence`) |
 
 Document writers without a dependency (slice D3, ADR-0041): the XLSX workbook
 (`eak-manufacturing::xlsx`, over the crate's own stored-ZIP writer) and the schematic PDF/SVG
 (`eak-manufacturing::schematic_doc`, standard Helvetica fonts, not embedded) are EAK's own code
 under the project licence. No third-party spreadsheet or PDF writer is used.
+
+### Crates added by the PNG renders (ADR-0085)
+Besides the two direct crates above, `tiny-skia` brings in arrayref 0.3.9 (BSD-2-Clause), arrayvec
+0.7.9 (MIT OR Apache-2.0) and strict-num 0.1.1 (MIT). Its other dependencies (bytemuck, cfg-if,
+log, png) were already in the lockfile. None is copyleft and none needs a system library. The SVG
+rasteriser `resvg` (MPL-2.0) is not used.
 
 ### Crates added by `eak-intelligence` (feature `remote-http`)
 Generated with `cargo metadata --all-features` by diffing the lockfile against `main`. All of them
@@ -99,4 +107,6 @@ The schematic symbol text uses JetBrains Mono NL Regular 2.304
 (`apps/desktop/src/assets/fonts/JetBrainsMonoNL-Regular.ttf`, unmodified), Copyright 2020 The
 JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono), under the SIL Open
 Font License 1.1 (`third_party/licenses/JetBrainsMono/OFL.txt`). It is bundled so that pin names and
-numbers measure the same on Windows, Linux and macOS (slice B2). The font is not sold by itself.
+numbers measure the same on Windows, Linux and macOS (slice B2). The same file is compiled into
+`eak-manufacturing` (so into the `eak` and `eak-mcp` programs and the app) to draw the text of PNG
+renders without system fonts (ADR-0085). The font is not sold by itself.

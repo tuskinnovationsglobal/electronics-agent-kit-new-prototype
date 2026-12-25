@@ -1,11 +1,11 @@
-// First-run tour panel. Non-modal on purpose: it sits in Home's page flow (or, when replayed from
-// the workspace Help menu, in a corner) and never blocks the controls it describes.
+// Introduction tour panel. Non-modal on purpose: it sits in Home's page flow (or, when started
+// from the workspace Help menu, in a corner) and never blocks the controls it describes.
 import { useEffect, useState } from "react";
-import { TOUR_STEPS, type TourStep } from "./tourState";
+import { TOUR_STEPS, type TourStep } from "./tourSteps";
 
 interface Props {
   /** The tour ended: finished on the last step, or skipped. */
-  onClose: (how: "done" | "skipped") => void;
+  onClose: () => void;
   /** The step shown changed (Home highlights `step.target`). */
   onStep?: (step: TourStep) => void;
   floating?: boolean;
@@ -17,15 +17,15 @@ export function Tour({ onClose, onStep, floating = false }: Props) {
   const last = i === TOUR_STEPS.length - 1;
   useEffect(() => onStep?.(step), [step, onStep]);
   return (
-    <section role="region" aria-label="First-run tour" className={floating ? "tour floating" : "tour"} data-step={step.id}>
+    <section role="region" aria-label="Tour" className={floating ? "tour floating" : "tour"} data-step={step.id}>
       <div className="tour-head">
         <span className="tour-count">
           Step {i + 1} of {TOUR_STEPS.length}
         </span>
         <span className="spacer" />
         {!last && (
-          <button type="button" className="ghost" onClick={() => onClose("skipped")}>
-            Skip tour
+          <button type="button" className="ghost" onClick={() => onClose()}>
+            Close tour
           </button>
         )}
       </div>
@@ -44,7 +44,7 @@ export function Tour({ onClose, onStep, floating = false }: Props) {
           </button>
         )}
         {last ? (
-          <button type="button" className="primary" onClick={() => onClose("done")}>
+          <button type="button" className="primary" onClick={() => onClose()}>
             Done
           </button>
         ) : (
