@@ -3,6 +3,7 @@
 #   irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex
 # Force a mode: $env:EAK_INSTALL_MODE='source' (build from source) or 'prebuilt' (prebuilt only, fail if none):
 #   $env:EAK_INSTALL_MODE='source'; irm https://raw.githubusercontent.com/NijoP/electronics-agent-kit-new-prototype/main/install.ps1 | iex
+# Prebuilt means the newest release, release candidates included; $env:EAK_STABLE='1' takes only final ones.
 # Options are environment variables (see scripts/install-source.ps1): EAK_REF, EAK_UNINSTALL, EAK_CLEAN_CACHE,
 # EAK_NO_LAUNCH, EAK_ASSUME_YES, EAK_FORCE, EAK_BUILD_JOBS.
 #
@@ -24,13 +25,13 @@ function Start-EakInstall {
     return
   }
   # auto: the verified prebuilt (built by the release workflow from a CI-green commit, SHA-256 checked) is the
-  # fast path when one is published; otherwise build the source, and say so. Never an old release.
+  # fast path when one is published; otherwise build the source, and say so.
   if ($mode -eq 'auto') {
     $mode = 'source'
     try {
       try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-      $rels = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers @{ 'User-Agent' = 'eak-installer' }
-      if (@($rels | Where-Object { -not $_.draft -and $_.tag_name -like 'prebuilt-*' }).Count -gt 0) { $mode = 'prebuilt' }
+      $rels = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases?per_page=100" -Headers @{ 'User-Agent' = 'eak-installer' }
+      if (@($rels | Where-Object { -not $_.draft -and $_.tag_name -match '^(v\d+\.\d+\.\d+|prebuilt-\d)' }).Count -gt 0) { $mode = 'prebuilt' }
     } catch { }
     if ($mode -eq 'prebuilt') { Write-Host 'EAK: a verified prebuilt release is published: installing it (fast path). Set $env:EAK_INSTALL_MODE=''source'' to build from source instead.' }
     else { Write-Host 'EAK: no verified prebuilt release is published for this repository: building from source.' }
