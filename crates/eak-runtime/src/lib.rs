@@ -7,6 +7,7 @@
 //! * `process` – project-scoped process supervisor.
 //! * `tasks`   – small durable engineering task model.
 //! * `tidy`    – connectivity-preserving `TidySheet`.
+//! * `schematic_layout` – `LayoutSchematic`: place and wire a sheet from its netlist (ADR-0076).
 //! * `index`   – SQLite metadata index (recent projects, event log); rebuildable cache.
 
 pub mod command;
@@ -15,6 +16,7 @@ pub mod engine;
 pub mod fixtures;
 pub mod index;
 pub mod process;
+mod schematic_layout;
 pub mod status;
 pub mod store;
 pub mod tasks;

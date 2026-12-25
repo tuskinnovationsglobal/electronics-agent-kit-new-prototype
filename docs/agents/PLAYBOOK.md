@@ -42,7 +42,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
-- Run `LayoutSchematic` if present, otherwise `TidySheet`, then render, look, and run readability and ERC.
+- Run `LayoutSchematic` (`TidySheet` on a sheet with buses), then render, look, and run readability and ERC.
 - Look at the picture as a reviewer: can you follow the signal, and would you sign it? A clean report on an ugly sheet is not finished.
 
 ## 5. Verified schematic, then PCB

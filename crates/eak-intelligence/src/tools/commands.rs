@@ -239,6 +239,11 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
+        LayoutSchematic { .. } => (
+            D::Schematic,
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, labels and power ports on short stubs. Place parts roughly and connect them first, call this, then run schematic_readability. Positions chosen before are not kept. Refused when the parts do not fit the sheet or it has buses.",
+            obj(&[("sheet_id", nullable(sheet()))], &[]),
+        ),
         PlaceSymbol { .. } => (
             D::Schematic,
             "Place a component symbol on a sheet (imports a built-in component if needed).",
@@ -779,8 +784,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoPlace { .. } => (
             D::Pcb,
-            "Run EAK's constructive placer inside the board outline.",
-            obj(&[("grid", nullable(nm("placement grid; default 0.5 mm")))], &[]),
+            "Place the unlocked footprints inside the board outline by layout rules: mounting holes in corners; connectors, switches and on-board-antenna modules on the board edge, mating face or antenna outward, with the antenna keep-out left empty; ICs by signal flow (regulators first); each decoupling capacitor, crystal, ESD part and pull-up at the pin it serves; then a bounded, deterministic improvement of connection length. Locked footprints never move. The result warnings list what did not fit, the rules it could not satisfy and one reason per part (typed form: analyze_placement). A starting point to review, not a finished layout.",
+            obj(
+                &[
+                    ("grid", nullable(nm("grid for ICs and larger parts; default 0.5 mm"))),
+                    ("only_unplaced", boolean("keep every footprint already on the board and place only the others; default false")),
+                    ("bottom_passives", boolean("allow surface-mount passives on the bottom side; default false")),
+                ],
+                &[],
+            ),
         ),
         AutoRoute { .. } => (
             D::Pcb,
@@ -1024,6 +1036,7 @@ pub fn command_samples() -> Vec<Command> {
             sheet_ids: vec!["sht".into()],
         },
         TidySheet { sheet_id: None },
+        LayoutSchematic { sheet_id: None },
         PlaceSymbol {
             sheet_id: None,
             component_id: "c".into(),
@@ -1331,6 +1344,8 @@ pub fn command_samples() -> Vec<Command> {
         },
         AutoPlace {
             grid: Some(500_000),
+            only_unplaced: true,
+            bottom_passives: true,
         },
         AutoRoute {
             nets: Some(vec!["N".into()]),
@@ -1522,14 +1537,15 @@ mod tests {
         let tools = command_tools();
         let names: BTreeSet<_> = tools.iter().map(|t| t.spec.name.clone()).collect();
         assert_eq!(names.len(), tools.len(), "duplicate command sample");
-        // 97 commands (incl. Batch, SetLayerCount, StitchZones, DeleteNoConnect, the 14 schema-v3
+        // 101 commands (incl. Batch, SetLayerCount, StitchZones, DeleteNoConnect, the 14 schema-v3
         // schematic commands of ADR-0040, the 16 PCB commands of ADR-0042 (15 schema-v4 edits plus
         // SyncSchematicToPcbSelected), the 3 sheet commands of ADR-0043, the 2 schema-v5 commands of
         // ADR-0044, the 3 group and rename commands of ADR-0045, the 3 schema-v7 rule commands
         // of ADR-0046, SetNetLabelKind of ADR-0049, the 4 schema-v8 commands of ADR-0055 and the 4
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
-        // ClassifyDomain of ADR-0060); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 100);
+        // ClassifyDomain of ADR-0060, and LayoutSchematic of ADR-0076); keep in step with
+        // REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 101);
         for t in &tools {
             assert!(t
                 .spec

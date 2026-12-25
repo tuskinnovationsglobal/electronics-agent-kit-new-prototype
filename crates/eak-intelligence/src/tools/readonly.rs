@@ -50,7 +50,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_placement",
-            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds decoupling/crystal/ESD snaps with measured pad distances, functional clusters per IC, total and longest airwire length (MST), and findings (decap > 2 mm from its IC pad, connector far from the board edge, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
+            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
             obj(&[], &[]),
             true,
         ),

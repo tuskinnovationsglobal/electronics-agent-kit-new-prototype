@@ -165,6 +165,7 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
     "DeleteSheet",
     "ReorderSheets",
     "TidySheet",
+    "LayoutSchematic",
     "PlaceSymbol",
     "MoveSymbol",
     "RotateSymbol",
@@ -824,6 +825,11 @@ mod tests {
         l.observe(&ev(design(&["TidySheet"]), 1, 2, 1)).unwrap();
         assert_eq!(l.tasks[0].phase, Phase::SchematicCommitted);
         assert_eq!(l.tasks[0].last_erc_errors, None);
+        l.observe(&ev(erc(0), 2, 2, 1)).unwrap();
+        assert_eq!(l.tasks[0].phase, Phase::SchematicApproved);
+        l.observe(&ev(design(&["LayoutSchematic"]), 2, 3, 1))
+            .unwrap();
+        assert_eq!(l.tasks[0].phase, Phase::SchematicCommitted);
     }
 
     #[test]
