@@ -34,7 +34,7 @@ const CORE: &[(&str, &str)] = &[
     ("TidySheet", "Re-arrange one sheet and redraw its wires; the netlist does not change."),
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
-    ("schematic_readability", "Neatness findings SCH-001 to SCH-015 with location and fix. Errors hold the PCB gate."),
+    ("schematic_readability", "Neatness findings SCH-001 to SCH-016 with location and fix. Errors hold the PCB gate."),
     ("run_check", "Run erc, drc, mech, dfm or all, with findings and suggested fixes. No errors does not prove the design correct."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),

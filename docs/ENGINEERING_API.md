@@ -63,7 +63,7 @@ report: `check`, `revision`, `input_sha256`, `outcome`, `errors`, `warnings`, `f
 `run_gates` (optional `fab_profile`: `fabricator_standard` or `none`; omitted, the profile the
 project declares) evaluates the fail-closed gates.
 
-`schematic_readability` (optional `sheet`) is one such report about neatness, rules SCH-001..015,
+`schematic_readability` (optional `sheet`) is one such report about neatness, rules SCH-001..016,
 with `neat`, `score` and `sheets[]` metrics added; a run on one sheet stores no evidence.
 
 **Manufacturing** (writes `output/rev-N/`): `export_manufacturing` (optional

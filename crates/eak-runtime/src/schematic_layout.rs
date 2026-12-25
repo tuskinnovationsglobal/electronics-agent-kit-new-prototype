@@ -2,7 +2,8 @@
 //!
 //! 1. **Cluster.** Every part with more than two pins and every connector anchors a block. A
 //!    decoupling capacitor joins the IC supply pin it serves; any other two-pin part joins the
-//!    block it shares the most signal nets with.
+//!    block it shares the most signal nets with. A schematic group, such as a circuit block, stays
+//!    together: its parts join only blocks of the group, and those are packed as one unit.
 //! 2. **Build each block on its own canvas.** Anchor first, then its parts one at a time at the
 //!    nearest free place where they can really be wired, grounds down and supplies up. A grid
 //!    router draws the wires; nets that leave the block get a label on a short stub, supplies and
@@ -14,7 +15,8 @@
 //!    happens on a copy.
 //!
 //! The shapes that must not overlap are those of `eak_engineering::schematic_draw`, the same ones
-//! the readability report measures. The result does not depend on where the parts were.
+//! the readability report measures. The result does not depend on where the parts were, except
+//! that a capacitor drawn at an IC stays with that IC.
 
 use crate::command::{Applied, CommandError};
 use crate::tidy::{islands, natural_key, near, prove_unchanged, wires_join};
@@ -28,16 +30,25 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 /// Schematic grid: every symbol origin and wire end is a multiple of it.
 const G: Nm = 1_270_000;
 const G_MM: f64 = 1.27;
-/// Free space between a new symbol and anything else, mm.
-const GAP: f64 = 0.4;
+/// Free space between a new symbol and anything else, mm. The next one is used when a block has
+/// no room for all its labels with the first.
+const GAPS: [f64; 4] = [0.4, 1.3, 2.6, 5.2];
+/// Free space between the drawing of a port and the wires, pins and parts of other nets, mm.
+const CLEAR: f64 = 0.3;
+/// Free space between the blocks of one unit, mm.
+const UNIT_GAP: f64 = 5.0;
+/// A capacitor drawn this close to a supply pin belongs to that IC, mm.
+const BESIDE: f64 = 20.0;
 /// Grid steps kept free in front of a pin that is not wired yet: while the stubs of the anchor are
 /// drawn, and while parts are placed around it.
 const HOLD_LONG: Nm = 8;
 const HOLD: Nm = 4;
 /// How far, in grid steps, parts are tried around the pins they connect to.
 const WINDOW: Nm = 26;
-/// Free places tried with real wiring before the nearest one is taken as it is.
+/// Free places tried with real wiring: the nearest ones, then as many that are `SPREAD` grid
+/// steps away from every place that failed.
 const ATTEMPTS: usize = 24;
+const SPREAD: Nm = 4;
 /// Router costs: grid step, bend, crossing of another net.
 const STEP: u32 = 2;
 const BEND: u32 = 5;
@@ -96,6 +107,14 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
     for block in &blocks {
         canvases.push(ctx.build(block, &mut named)?);
     }
+    for (canvas, block) in canvases.iter().zip(&blocks) {
+        if let Some(net) = canvas.blocked {
+            return Err(CommandError::Precondition(format!(
+                "layout: no place around {} for the port of net '{}' that is clear of other nets; move parts of that function to another sheet. Nothing was changed",
+                ctx.parts[block.anchor].s.refdes, ctx.nets[net].name
+            )));
+        }
+    }
 
     let mut next = p.clone();
     let old = take_wiring(&mut next, &geometry);
@@ -106,7 +125,7 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
         .map(|(b, c)| (b.rank, c.extent()))
         .collect();
     let (area, fixed) = free_area(&next, sh);
-    let shifts = pack(&sizes, area, &fixed).ok_or_else(|| {
+    let shifts = pack_units(&ctx.units(&blocks), &sizes, area, &fixed).ok_or_else(|| {
         CommandError::Precondition(format!(
             "layout: the {} part(s) of sheet '{}' do not fit on it ({:.0} x {:.0} mm) in {} block(s); use a larger sheet or move a function to another sheet. Nothing was changed",
             ctx.parts.len(),
@@ -283,6 +302,41 @@ fn free_area(next: &Project, sheet: &Sheet) -> (Bounds, Vec<Bounds>) {
     (area.inflate(-1.5), fixed)
 }
 
+/// Where each block goes. The blocks of a unit stand together, the first one left and the others
+/// in a column beside it; apart only on a sheet that has no room for that.
+fn pack_units(
+    units: &[Vec<usize>],
+    sizes: &[(u8, Bounds)],
+    area: Bounds,
+    fixed: &[Bounds],
+) -> Option<Vec<Point>> {
+    let mut inner = vec![Point::new(0, 0); sizes.len()];
+    let mut whole = vec![];
+    for unit in units {
+        let (rank, lead) = sizes[unit[0]];
+        let (mut all, mut top) = (lead, lead.y1);
+        for &i in &unit[1..] {
+            let b = sizes[i].1;
+            let nx = ((lead.x1 + UNIT_GAP - b.x0) / G_MM).ceil();
+            let ny = ((top - b.y1) / G_MM).floor();
+            inner[i] = Point::new(nx as Nm * G, ny as Nm * G);
+            let at = moved(b, (nx * G_MM, ny * G_MM));
+            all = all.union(at);
+            top = at.y0 - UNIT_GAP;
+        }
+        whole.push((rank, all));
+    }
+    let Some(shifts) = pack(&whole, area, fixed) else {
+        return pack(sizes, area, fixed);
+    };
+    for (unit, shift) in units.iter().zip(shifts) {
+        for &i in unit {
+            inner[i] = inner[i].plus(shift);
+        }
+    }
+    Some(inner)
+}
+
 /// Where each block goes (the shift of its canvas), or `None` when they do not fit. Tried in
 /// order: one column per rank, then rank order without columns, then tallest first; roomy before
 /// tight.
@@ -376,6 +430,11 @@ struct Part {
     nets: Vec<Option<usize>>,
     types: Vec<PinType>,
     connector: bool,
+    crystal: bool,
+    /// The schematic group it shares with other parts of the sheet.
+    group: Option<Id>,
+    /// Where its pins were, and the piece of wiring each was on.
+    old: Vec<(Point, Option<String>)>,
 }
 
 impl Part {
@@ -395,6 +454,8 @@ struct Block {
     members: Vec<usize>,
     /// (part, pin of the anchor it decouples).
     decaps: Vec<(usize, usize)>,
+    /// The schematic group its anchor is in.
+    group: Option<Id>,
 }
 
 impl Block {
@@ -477,6 +538,13 @@ impl<'a> Ctx<'a> {
                 labels,
             });
         }
+        let mut group_of: BTreeMap<&Id, &Id> = BTreeMap::new();
+        for g in p.schematic.groups.values() {
+            let symbols: Vec<&Id> = g.members.iter().filter(|id| here(id)).collect();
+            if symbols.len() > 1 {
+                group_of.extend(symbols.into_iter().map(|id| (id, &g.id)));
+            }
+        }
         let mut parts = vec![];
         for s in p.schematic.symbols.values().filter(|s| here(&s.id)) {
             let Some(def) = p.library.get(&s.component_id) else {
@@ -491,11 +559,18 @@ impl<'a> Ctx<'a> {
                 index.get(name.as_str()).copied()
             };
             let category = def.category.to_ascii_lowercase();
+            let old = |pin: &SymbolPin| {
+                let key = (s.id.clone(), pin.number.clone());
+                (s.place(pin.position), geometry.pin_net.get(&key).cloned())
+            };
             parts.push(Part {
                 key: natural_key(&s.refdes),
                 nets: def.symbol.pins.iter().map(net_of).collect(),
                 types: def.symbol.pins.iter().map(|q| q.electrical_type).collect(),
                 connector: category.contains("connector"),
+                crystal: category.contains("crystal") || category.contains("resonator"),
+                group: group_of.get(&s.id).map(|g| (*g).clone()),
+                old: def.symbol.pins.iter().map(old).collect(),
                 s: s.clone(),
             });
         }
@@ -563,6 +638,26 @@ impl<'a> Ctx<'a> {
                 blocks.push(self.block(i));
             }
         }
+        // A group of two-pin parts is a block too: around its crystal, else the part with the
+        // most signals.
+        let mut groups: BTreeMap<&Id, usize> = BTreeMap::new();
+        for (i, q) in self.parts.iter().enumerate() {
+            let Some(g) = &q.group else { continue };
+            if blocks.iter().any(|b| b.group.as_ref() == Some(g)) {
+                continue;
+            }
+            let key = |i: usize| (self.parts[i].crystal, self.signals(i).len());
+            let lead = groups.entry(g).or_insert(i);
+            if key(i) > key(*lead) {
+                *lead = i;
+            }
+        }
+        let mut leads: Vec<usize> = groups.into_values().collect();
+        leads.sort_unstable();
+        for i in leads {
+            home[i] = Some(blocks.len());
+            blocks.push(self.block(i));
+        }
         // Each supply pin gets one capacitor, regulators' outputs in designator order with the
         // rest; what is left goes where there are the fewest capacitors per pin of the part.
         let mut load: BTreeMap<(usize, usize), usize> = BTreeMap::new();
@@ -573,6 +668,9 @@ impl<'a> Ctx<'a> {
             let pins = |power_only: bool| -> Vec<(usize, usize)> {
                 let mut v = vec![];
                 for (b, block) in blocks.iter().enumerate() {
+                    if !self.may_join(i, block) {
+                        continue;
+                    }
                     let a = &self.parts[block.anchor];
                     for (k, net) in a.nets.iter().enumerate() {
                         let power = matches!(a.types[k], PinType::PowerIn | PinType::PowerOut);
@@ -586,6 +684,9 @@ impl<'a> Ctx<'a> {
             let mut served = pins(true);
             if served.is_empty() {
                 served = pins(false);
+            }
+            if let Some(b) = self.drawn_at(i, rail, &served, &blocks) {
+                served.retain(|(x, _)| *x == b);
             }
             let share = |&(b, k): &(usize, usize)| {
                 let have = load.get(&(b, k)).copied().unwrap_or(0);
@@ -604,6 +705,12 @@ impl<'a> Ctx<'a> {
             let Some(i) = home.iter().position(Option::is_none) else {
                 break;
             };
+            let own = |b: &Block| self.parts[i].group.is_some() && self.may_join(i, b);
+            if let Some(b) = blocks.iter().position(own) {
+                home[i] = Some(b);
+                blocks[b].members.push(i);
+                continue;
+            }
             home[i] = Some(blocks.len());
             blocks.push(self.block(i));
         }
@@ -617,7 +724,56 @@ impl<'a> Ctx<'a> {
             anchor,
             members: vec![],
             decaps: vec![],
+            group: self.parts[anchor].group.clone(),
         }
+    }
+
+    /// Whether a part may be drawn in a block: one of a group only in a block of that group.
+    fn may_join(&self, part: usize, block: &Block) -> bool {
+        let group = &self.parts[part].group;
+        group.is_none() || *group == block.group
+    }
+
+    /// The block whose supply pin a capacitor without a group was wired to, else was drawn close
+    /// to.
+    fn drawn_at(
+        &self,
+        cap: usize,
+        rail: usize,
+        served: &[(usize, usize)],
+        blocks: &[Block],
+    ) -> Option<usize> {
+        let q = &self.parts[cap];
+        if q.group.is_some() {
+            return None;
+        }
+        let (at, wiring) = &q.old[q.nets.iter().position(|n| *n == Some(rail))?];
+        let pin = |&(b, k): &(usize, usize)| &self.parts[blocks[b].anchor].old[k];
+        let wired = |s: &&(usize, usize)| wiring.is_some() && pin(s).1 == *wiring;
+        let near = served.iter().map(|s| (pin(s).0.dist(*at) / 1e6, s.0));
+        let wired = served.iter().filter(wired);
+        let wired = wired.map(|s| (pin(s).0.dist(*at) / 1e6, s.0));
+        let first = |a: &(f64, usize), b: &(f64, usize)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        wired
+            .min_by(first)
+            .or_else(|| near.filter(|(d, _)| *d <= BESIDE).min_by(first))
+            .map(|(_, b)| b)
+    }
+
+    /// The blocks that stay together, the one with the biggest anchor first.
+    fn units(&self, blocks: &[Block]) -> Vec<Vec<usize>> {
+        let mut units: Vec<Vec<usize>> = vec![];
+        for (i, b) in blocks.iter().enumerate() {
+            let same = |u: &Vec<usize>| b.group.is_some() && blocks[u[0]].group == b.group;
+            match units.iter().position(same) {
+                Some(u) => units[u].push(i),
+                None => units.push(vec![i]),
+            }
+        }
+        for u in &mut units {
+            u.sort_by_key(|&i| (Reverse(self.parts[blocks[i].anchor].nets.len()), i));
+        }
+        units
     }
 
     /// Give every part without a block to the one it shares the most signal nets with, in rounds
@@ -638,13 +794,15 @@ impl<'a> Ctx<'a> {
                     let shared = mine.intersection(&nets[b]);
                     shared.map(|&n| 1_000_000 / self.nets[n].pins).sum()
                 };
-                // Of equals, an IC takes a part before a connector does.
-                let is_ic = |b: usize| !self.parts[blocks[b].anchor].connector;
+                // A crystal keeps its load capacitors. Of equals, an IC takes a part before a
+                // connector does.
+                let anchor = |b: usize| &self.parts[blocks[b].anchor];
                 let best = (0..blocks.len())
-                    .map(|b| (score(b), is_ic(b), Reverse(b)))
+                    .filter(|&b| self.may_join(i, &blocks[b]))
+                    .map(|b| (score(b), anchor(b).crystal, !anchor(b).connector, Reverse(b)))
                     .filter(|(s, ..)| *s > 0)
                     .max();
-                if let Some((_, _, Reverse(b))) = best {
+                if let Some((_, _, _, Reverse(b))) = best {
                     *slot = Some(b);
                     blocks[b].members.push(i);
                     found = true;
@@ -791,8 +949,48 @@ impl<'a> Ctx<'a> {
 
     // ---- one block
 
+    /// Draw a block, with more room between its parts while a label finds no place.
     fn build(&self, b: &Block, named: &mut BTreeSet<usize>) -> Result<Canvas, CommandError> {
-        let mut c = Canvas::default();
+        let mut best: Option<(Canvas, BTreeSet<usize>)> = None;
+        let mut failed = None;
+        for gap in GAPS {
+            let mut names = named.clone();
+            let c = match self.build_with(b, &mut names, gap) {
+                Ok(c) => c,
+                Err(e) => {
+                    failed = failed.or(Some(e));
+                    continue;
+                }
+            };
+            let done = c.crowded.is_empty();
+            let bad = |c: &Canvas| (c.blocked.is_some(), c.crowded.len());
+            if best.as_ref().is_none_or(|(o, _)| bad(&c) < bad(o)) {
+                best = Some((c, names));
+            }
+            if done {
+                break;
+            }
+        }
+        match (best, failed) {
+            (Some((c, names)), _) => {
+                *named = names;
+                Ok(c)
+            }
+            (None, Some(e)) => Err(e),
+            (None, None) => Ok(Canvas::default()),
+        }
+    }
+
+    fn build_with(
+        &self,
+        b: &Block,
+        named: &mut BTreeSet<usize>,
+        gap: f64,
+    ) -> Result<Canvas, CommandError> {
+        let mut c = Canvas {
+            gap,
+            ..Canvas::default()
+        };
         let mut inner: BTreeMap<usize, usize> = BTreeMap::new();
         for i in b.parts() {
             for n in self.parts[i].nets.iter().flatten() {
@@ -966,20 +1164,30 @@ impl<'a> Ctx<'a> {
             .collect();
         for window in [WINDOW, 4 * WINDOW] {
             let mut first: Option<(usize, Point)> = None;
-            let mut tried = 0;
-            for spot in self.spots(c, nets, &targets, &poses, window) {
-                let (pose, outline) = &poses[spot.pose];
-                if !c.fits(outline, spot.at, nets) {
-                    continue;
-                }
-                first.get_or_insert((spot.pose, spot.at));
-                if let Some(done) = self.attempt(c, part, outline, spot.at, *pose)? {
-                    *c = done;
-                    return Ok(());
-                }
-                tried += 1;
-                if tried == ATTEMPTS {
-                    break;
+            let spots = self.spots(c, nets, &targets, &poses, window);
+            // All pins wired, else a signal without a way to its net on a label.
+            for loose in [false, true] {
+                let mut tried: Vec<Point> = vec![];
+                for spot in &spots {
+                    let close = |q: &Point| {
+                        (q.x - spot.at.x).abs().max((q.y - spot.at.y).abs()) < SPREAD * G
+                    };
+                    if tried.len() >= ATTEMPTS && tried.iter().any(close) {
+                        continue;
+                    }
+                    let (pose, outline) = &poses[spot.pose];
+                    if !c.fits(outline, spot.at, nets) {
+                        continue;
+                    }
+                    first.get_or_insert((spot.pose, spot.at));
+                    if let Some(done) = self.attempt(c, part, outline, spot.at, *pose, loose)? {
+                        *c = done;
+                        return Ok(());
+                    }
+                    tried.push(spot.at);
+                    if tried.len() == 2 * ATTEMPTS {
+                        break;
+                    }
                 }
             }
             if let Some((k, at)) = first {
@@ -1053,7 +1261,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The canvas with the part in place and its pins connected, or `None` when that needs a
-    /// detour or a label that does not fit.
+    /// detour or a label that does not fit. `loose` allows a label where a signal has no way.
     fn attempt(
         &self,
         c: &Canvas,
@@ -1061,6 +1269,7 @@ impl<'a> Ctx<'a> {
         outline: &Outline,
         at: Point,
         pose: Pose,
+        loose: bool,
     ) -> Result<Option<Canvas>, CommandError> {
         let mut t = c.clone();
         let nets = &self.parts[part].nets;
@@ -1082,7 +1291,11 @@ impl<'a> Ctx<'a> {
                 } else if t.goals(n, Some(tip)).is_empty() {
                     t.hold(tip, *out, HOLD, n);
                 } else if !t.link(tip, *out, n, WIRE_LIMIT) {
-                    return Ok(None);
+                    let label = self.label_of(n).ok().filter(|_| loose);
+                    let comp = Comp::pin(tip, *out);
+                    if !label.is_some_and(|l| t.stub(&comp, n, &l, STUB_LIMIT / 2, false)) {
+                        return Ok(None);
+                    }
                 }
             }
         }
@@ -1233,6 +1446,7 @@ struct Stub {
     legs: Vec<Seg>,
     label: NetLabel,
     ink: Vec<Bounds>,
+    glyph: Option<Bounds>,
 }
 
 #[derive(Clone, Default)]
@@ -1243,11 +1457,17 @@ struct Canvas {
     tips: Vec<Tip>,
     wires: Vec<Seg>,
     labels: Vec<(NetLabel, usize)>,
+    /// Drawings of the ports, texts not included. No other net may touch them.
+    glyphs: Vec<(Bounds, usize)>,
     holds: Vec<Hold>,
     /// Straight out of the anchor's pins: not blocked, but better left free by parts.
     corridors: Vec<Seg>,
     /// Nets with a label that found no free place.
     crowded: Vec<usize>,
+    /// A net whose port has no place clear of other nets.
+    blocked: Option<usize>,
+    /// Free space between a new symbol and anything else, mm.
+    gap: f64,
 }
 
 impl Canvas {
@@ -1284,7 +1504,7 @@ impl Canvas {
     fn fits(&self, o: &Outline, at: Point, nets: &[Option<usize>]) -> bool {
         let d = pos(at);
         for b in o.boxes.iter().chain(&o.leads) {
-            let wide = moved(*b, d).inflate(GAP);
+            let wide = moved(*b, d).inflate(self.gap);
             let mut ink = self.boxes.iter().chain(&self.leads);
             if ink.any(|x| x.overlaps(&wide)) || self.wires.iter().any(|w| runs_through(&wide, w)) {
                 return false;
@@ -1382,9 +1602,13 @@ impl Canvas {
 
     // ---- wires
 
-    /// Whether a wire would run over a symbol or a text.
+    /// Whether a wire would run over a symbol or a text, or touch the port of another net.
     fn over_ink(&self, s: &Seg) -> bool {
-        let line = Bounds::of(&[pos(s.a), pos(s.b)]).inflate(0.05);
+        let line = Bounds::of(&[pos(s.a), pos(s.b)]).inflate(0.15);
+        let mut ports = self.glyphs.iter().filter(|(_, n)| *n != s.net);
+        if ports.any(|(b, _)| runs_through(&b.inflate(CLEAR), s)) {
+            return true;
+        }
         self.boxes
             .iter()
             .any(|b| runs_through(&b.inflate(-0.05), s))
@@ -1436,7 +1660,9 @@ impl Canvas {
 
         let grid = Grid::around(start, goals.keys());
         let mut walls: Vec<Bounds> = self.boxes.iter().map(|b| b.inflate(-0.05)).collect();
-        walls.extend(self.leads.iter().map(|b| b.inflate(0.05)));
+        walls.extend(self.leads.iter().map(|b| b.inflate(0.15)));
+        let glyphs = self.glyphs.iter().filter(|(_, n)| *n != net);
+        walls.extend(glyphs.map(|(b, _)| b.inflate(CLEAR)));
         let mut points: Vec<Point> = self.tips.iter().map(|t| t.at).collect();
         for w in self.wires.iter().filter(|w| foreign(w)) {
             points.extend([w.a, w.b]);
@@ -1471,23 +1697,63 @@ impl Canvas {
 
     // ---- labels and ports
 
-    /// Name a piece of a net: on a stub if at all possible, else on the pin or wire itself.
+    /// Name a piece of a net: on a stub if at all possible, else on the wire or pin itself, where
+    /// the drawing of a port is clear of every other net.
     fn name(&mut self, c: &Comp, net: usize, label: &NetLabel) {
         if self.stub(c, net, label, STUB_LIMIT, false) || self.stub(c, net, label, STUB_LIMIT, true)
         {
             return;
         }
-        let pin = c.tips.first().map(|(t, _)| *t);
-        if let Some(position) = pin.or(c.wires.first().map(|w| w.a)) {
-            let l = NetLabel {
-                position,
-                ..label.clone()
-            };
+        let at = |position: Point| NetLabel {
+            position,
+            ..label.clone()
+        };
+        let ends = c.wires.iter().flat_map(|w| [w.a, w.b]);
+        let mut nodes: Vec<Point> = c.wires.iter().flat_map(Seg::nodes).chain(ends).collect();
+        // Where another net crosses, a label would join the two.
+        nodes.retain(|q| !self.wires.iter().any(|w| w.net != net && w.touches(*q)));
+        let tips = c.tips.iter().map(|(t, _)| *t);
+        let places: Vec<Point> = tips.chain(nodes).collect();
+        let clear = |q: &&Point| glyph(&at(**q)).is_none_or(|b| self.glyph_clear(&b, net, **q));
+        let open = |q: &&Point| {
+            let ink = draw::draw_label(&at(**q));
+            let mut ink = ink.iter().map(|d| d.shape.bounds());
+            clear(q) && !ink.any(|b| self.boxes.iter().any(|o| o.overlaps(&b)))
+        };
+        let good = places.iter().find(open).or_else(|| places.iter().find(clear));
+        let good = good.copied();
+        if good.is_none() {
+            self.blocked = Some(net);
+        }
+        if let Some(position) = good.or(places.first().copied()) {
+            let l = at(position);
             let ink = draw::draw_label(&l);
             self.boxes.extend(ink.iter().map(|d| d.shape.bounds()));
+            self.glyphs.extend(glyph(&l).map(|b| (b, net)));
             self.labels.push((l, net));
             self.crowded.push(net);
         }
+    }
+
+    /// Whether the drawing `b` of a port at `at` touches no pin or wire of another net.
+    fn glyph_clear(&self, b: &Bounds, net: usize, at: Point) -> bool {
+        let wide = b.inflate(CLEAR);
+        let dot = |q: Point| Bounds::of(&[pos(q)]).inflate(0.01);
+        let over = |q: Point| dot(q).overlaps(&wide);
+        let mut wires = self.wires.iter().filter(|w| w.net != net);
+        let mut tips = self.tips.iter().filter(|t| t.net != Some(net));
+        let mut held = self.holds.iter().filter(|h| h.seg.net != net);
+        let mut glyphs = self.glyphs.iter().filter(|(_, n)| *n != net);
+        // Not the pin the port itself sits on.
+        let mut leads = self
+            .leads
+            .iter()
+            .filter(|l| !l.inflate(0.25).overlaps(&dot(at)));
+        !(wires.any(|w| runs_through(&wide, w))
+            || tips.any(|t| over(t.at))
+            || held.any(|h| over(h.exit()))
+            || glyphs.any(|(g, _)| g.overlaps(&wide))
+            || leads.any(|l| l.overlaps(&wide)))
     }
 
     /// Draw the shortest free stub with `label` at its end. False when there is none.
@@ -1497,6 +1763,7 @@ impl Canvas {
         };
         self.wires.extend(s.legs);
         self.boxes.extend(s.ink);
+        self.glyphs.extend(s.glyph.map(|b| (b, net)));
         self.labels.push((s.label, net));
         self.holds
             .retain(|h| !c.tips.iter().any(|(t, _)| *t == h.seg.a));
@@ -1578,8 +1845,13 @@ impl Canvas {
                     ..label.clone()
                 };
                 let ink = self.label_clear(&label, net, &legs, crossing)?;
-                let legs = legs.clone();
-                Some(Stub { legs, label, ink })
+                let (legs, glyph) = (legs.clone(), glyph(&label));
+                Some(Stub {
+                    legs,
+                    label,
+                    ink,
+                    glyph,
+                })
             })
         })
     }
@@ -1626,6 +1898,9 @@ impl Canvas {
         if others.any(|w| w.touches(l.position)) {
             return None;
         }
+        if glyph(l).is_some_and(|b| !self.glyph_clear(&b, net, l.position)) {
+            return None;
+        }
         let drawn = draw::draw_label(l);
         let of = |role: Role| {
             let shapes = drawn.iter().filter(|d| d.role == role);
@@ -1649,6 +1924,15 @@ impl Canvas {
         }
         Some(ink)
     }
+}
+
+/// Extent of what a port draws besides its name; `None` for a plain net label.
+fn glyph(l: &NetLabel) -> Option<Bounds> {
+    let drawn = draw::draw_label(l);
+    let ink = drawn
+        .iter()
+        .filter(|d| matches!(d.role, Role::PowerPort | Role::PortShape));
+    ink.map(|d| d.shape.bounds()).reduce(Bounds::union)
 }
 
 // ---- the router
@@ -1905,6 +2189,49 @@ mod tests {
         c.hold(g(1, 0), (-1, 0), HOLD, 1);
         assert!(c.link(g(0, -10), (0, 1), 0, WIRE_LIMIT));
         assert!(!c.wires.iter().any(|w| w.touches(g(0, 0))), "sealed in");
+    }
+
+    #[test]
+    fn no_other_net_touches_the_drawing_of_a_port() {
+        // A supply port at (10, 0): its bar lies on the grid line above, from (9, 1) to (11, 1).
+        let label = NetLabel {
+            id: String::new(),
+            sheet_id: String::new(),
+            name: "+3V3".into(),
+            position: g(10, 0),
+            kind: LabelKind::Power,
+            scope: NetScope::Global,
+            power_style: Some(PowerStyle::Rail),
+            orientation: None,
+        };
+        let bar = glyph(&label).expect("a port");
+        let mut c = Canvas {
+            tips: vec![pin(g(0, 1), (1, 0), 0), pin(g(20, 1), (-1, 0), 0)],
+            ..Canvas::default()
+        };
+        // The wire first: the port has no place there.
+        let wired = Canvas {
+            wires: vec![Seg::new(g(0, 1), g(20, 1), 0)],
+            ..c.clone()
+        };
+        assert!(!wired.glyph_clear(&bar, 1, g(10, 0)));
+        assert!(wired.glyph_clear(&bar, 0, g(10, 0)), "its own net may touch it");
+        assert!(wired.label_clear(&label, 1, &[], true).is_none());
+        // The port first: the wire goes around it.
+        c.glyphs.push((bar, 1));
+        assert!(c.link(g(0, 1), (1, 0), 0, WIRE_LIMIT));
+        assert!(c.wires.len() > 1);
+        assert!(c.wires.iter().all(|w| !runs_through(&bar, w)));
+    }
+
+    #[test]
+    fn the_blocks_of_a_unit_stand_side_by_side() {
+        let area = Bounds::new(0.0, 0.0, 200.0, 100.0);
+        let block = |rank: u8| (rank, Bounds::new(-10.0, -10.0, 10.0, 10.0));
+        let sizes = [block(0), block(2), block(4)];
+        let at = pack_units(&[vec![0, 2], vec![1]], &sizes, area, &[]).expect("fits");
+        assert!(at[0].x < at[2].x && at[2].x < at[1].x, "{at:?}");
+        assert!(to_mm(at[2].x - at[0].x) < 20.0 + UNIT_GAP + G_MM, "{at:?}");
     }
 
     #[test]

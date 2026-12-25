@@ -97,6 +97,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - SCH-011 label-only: replace labels inside a block with wires.
 - SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves.
 - SCH-015 crowded: one function per sheet.
+- SCH-016 a pin, port or label touches another net: the drawing shows a connection that does not exist. Move it one grid step away; run `LayoutSchematic` when there are several.
 
 **Unrouted net**
 - Pads boxed in: move or rotate the part, or move the decoupling capacitor off the escape path.

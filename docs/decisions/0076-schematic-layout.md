@@ -24,6 +24,17 @@
     ids of the old ones.
   - The desktop's "Tidy" button becomes "Auto-arrange sheet"; on a sheet with buses it still sends
     `TidySheet`.
+- **Added on 2026-12-26, after the validation of release candidate 8:**
+  - The parts of a schematic group (a circuit block, ADR-0077) are drawn only in blocks of that group,
+    and those blocks are packed as one unit; apart only when the sheet has no room for the units. A
+    group with one part on the sheet does not count.
+  - A capacitor without a group stays with the IC whose supply pin it was wired to, else the one
+    within 20 mm. Only this depends on the old drawing. A crystal keeps its load capacitors.
+  - The drawing of a port keeps 0.3 mm from the wires, pins and ports of other nets. A block without
+    room for a label is built again with wider spacing; when a port still has no clear place the
+    command refuses. Rule SCH-016 of the readability report checks the result.
+  - `TidySheet` compares its result with this layout by readability score and names this command
+    when it scores higher. `eak-runtime` depends on `eak-validation` for that.
 - **Consequences:**
   - No IR or schema change. The command is a schematic change for the agent ledger: ERC and the
     approval must be renewed.

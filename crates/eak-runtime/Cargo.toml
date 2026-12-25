@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 eak-core.workspace = true
 eak-engineering.workspace = true
+eak-validation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
