@@ -73,7 +73,7 @@ PowerShell: `$env:EAK_REF='v0.2.0'` first). Linux/macOS also accept `bash -s -- 
 
 ## Where things go
 - **Linux**: app `~/.local/share/eak/versions/<commit>-<time>/eak-desktop` with `~/.local/share/eak/current` pointing at it
-  (executable, no bundle: `npm run tauri -- build --no-bundle`), command `~/.local/bin/eak-desktop`, menu entry
+  (executable, no bundle: `npm run tauri -- build --no-bundle`), command `~/.local/bin/eak-desktop` (`eak` is the command line, not the app), menu entry
   `~/.local/share/applications/eak.desktop` + icon, record `~/.local/share/eak/source-install.info`, build cache
   `~/.cache/eak/source-build/` (source, `target/`, npm cache, user-local Node), log `~/.local/state/eak/install-source.log`.
 - **macOS**: `~/Applications/EAK.app` (a real `.app` from `tauri build --bundles app`), cache `~/Library/Caches/EAK/source-build`,
@@ -142,7 +142,7 @@ script. See [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Linux: missing `webkit2gtk-4.1` or `pkg-config` modules**: accept the package list, or install the Tauri prerequisites and use
   `EAK_SKIP_SYSTEM_DEPS=1`. Distributions without WebKitGTK 4.1 packages cannot build EAK.
 - **"Cargo.lock needs to be updated"**: the build is deliberately `--locked`; this means the lockfile in that commit is
-  inconsistent (the integrated tree has not been compiled since Phase 1, so this can happen). Do not work around it for an install; report it.
+  inconsistent. Do not work around it for an install; report it.
 - **Windows linker errors / `link.exe` not found**: the C++ workload or Windows SDK is missing; re-run after installing it.
 - **Windows "path too long"**: enable long paths (`LongPathsEnabled=1` under `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`) or use a shorter `%LOCALAPPDATA%`.
 - **EAK exits right after launch**: Linux needs the WebKitGTK runtime; Windows needs the WebView2 runtime; run the launcher from a terminal.

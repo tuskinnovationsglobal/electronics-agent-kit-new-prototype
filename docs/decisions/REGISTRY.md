@@ -4,7 +4,7 @@ The single place to take a new rule ID, ADR number or schema version. Take the n
 change this file **in the same pull request** that uses it. If two pull requests take the same value,
 the one that merges second renumbers. IDs are never reused.
 
-Maxima computed from `main` at `ba4e06b` on 2026-12-25.
+Maxima computed from `main` at `034a0d8c` on 2026-12-25.
 
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
@@ -12,13 +12,23 @@ Maxima computed from `main` at `ba4e06b` on 2026-12-25.
 | ERC rule | ERC-032 | From ERC-040: open stacks | **ERC-033** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-015 | none | **SCH-016** |
-| ADR | 0098 | 0071 to 0084: allocated on 2026-12-25. 0085: #235. 0086: #245. From 0099: open stacks | **0087** (to 0089) |
+| ADR | 0098 | 0075: #231. 0077: #241. 0084: #236. From 0099: open stacks | **0087** (to 0089) |
 | IR schema version | 12 | none | **13** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
 `RULES` in `crates/eak-validation/src/readability.rs` (SCH), the files in this folder (ADR),
 `SCHEMA_VERSION` in `crates/eak-core/src/ir.rs`. `RULE_FAMILIES` holds a count for each family, so a
 gap in the numbers needs a change to that check first.
+
+## Taken on 2026-12-25
+
+- **DRC-032, DRC-033:** #224. **DRC-034, DRC-035:** #237.
+- **ERC-026 to ERC-032:** #240. **MECH-005:** #232. **SCH-001 to SCH-015:** #229.
+- **Schema version 12:** #237.
+- **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0076 (#234), 0078 (#242), 0079 (#237),
+  0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0085 (#235),
+  0086 (#245), 0090 to 0098 (#232).
+- **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack
