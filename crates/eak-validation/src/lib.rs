@@ -13,6 +13,7 @@ pub mod holes;
 pub mod mech;
 mod pairs;
 pub mod pin_pad;
+pub mod readability;
 pub mod report;
 pub mod requirements;
 pub mod sourcing;

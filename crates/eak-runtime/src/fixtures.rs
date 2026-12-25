@@ -6,7 +6,7 @@
 
 use crate::command::Command as C;
 use crate::engine::{Actor, CommandRequest, CommandResponse, Engine};
-use eak_core::{CopperLayer, Enclosure, Id, LabelKind, Point, Rating, Rotation};
+use eak_core::{CopperLayer, Enclosure, Id, LabelKind, Point, Rating, Rotation, ViaSpanRule};
 
 pub struct Builder<'a> {
     pub engine: &'a mut Engine,
@@ -141,7 +141,8 @@ pub fn build_pcb(engine: &mut Engine) -> Result<Vec<String>, String> {
 
 /// Build the reference board on `copper_layers` layers (even, 2..=16). With 4 or more layers the
 /// first inner layer is a GND plane and the last a +5V plane (both with thermal reliefs on their
-/// pads), and one blind (top to In1) and one buried (In1 to the last inner layer) GND via are added.
+/// pads), and one blind (top to In1) and one buried (In1 to the last inner layer) GND via are added,
+/// both of a span declared with `SetViaSpans`.
 /// Everything goes through typed commands.
 pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<String>, String> {
     let mut b = Builder {
@@ -214,6 +215,19 @@ pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<St
                 clearance: Some(300_000),
             })?;
         }
+        // Declared after routing, so the autorouter keeps to through vias.
+        let span = |from, to| ViaSpanRule {
+            from,
+            to,
+            drill: 300_000,
+            diameter: 600_000,
+        };
+        b.run(C::SetViaSpans {
+            spans: vec![
+                span(CopperLayer::Top, CopperLayer::Inner(1)),
+                span(CopperLayer::Inner(1), last_inner),
+            ],
+        })?;
         b.run(C::AddVia {
             position: Point::mm(2.0, 28.0),
             net: "GND".into(),

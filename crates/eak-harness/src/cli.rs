@@ -38,6 +38,9 @@ COMMANDS:
   call <TOOL> [ARGS_JSON|-]     invoke any tool with a JSON object of arguments
   exec <REV> <COMMAND_JSON|->   execute one typed command ({\"type\":\"PlaceSymbol\",...}) at revision REV
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
+  render [SHEET]                draw a sheet (id, name or number; default all) to SVG and
+                                PDF files; prints paths, sizes and bounding boxes
+  readability [SHEET]           schematic readability report (SCH-001..015, neat, score)
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
   export-dsn [FILE]             export Specctra .dsn for external autorouters
@@ -81,6 +84,10 @@ fn read_json_or_file(s: &str) -> Result<Value, String> {
     }
     let text = std::fs::read_to_string(s).map_err(|e| format!("{s}: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("{s}: invalid JSON: {e}"))
+}
+
+fn sheet_args(sheet: Option<String>) -> Value {
+    sheet.map_or(json!({}), |s| json!({"sheet": s}))
 }
 
 /// Print one line to stdout. A closed reader (`eak guide | head`) is not an error: `println!`
@@ -236,6 +243,8 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Some(c) => ("run_check".into(), json!({"check": c})),
             None => return usage("check <erc|drc|mech|dfm|all>"),
         },
+        "render" => ("render_schematic".into(), sheet_args(a(1))),
+        "readability" => ("schematic_readability".into(), sheet_args(a(1))),
         "history" => (
             "get_history".into(),
             match a(1).and_then(|s| s.parse::<u64>().ok()) {

@@ -134,6 +134,7 @@ pub fn subsystem_of(rule_id: &str) -> &'static str {
         "MECH" => "Mechanical fit",
         "DFM" => "Fabrication",
         "SRC" => "Sourcing",
+        "SCH" => "Schematic readability",
         _ => "Other",
     }
 }

@@ -98,7 +98,7 @@ pub enum ErrorCode {
     Internal,
 }
 
-fn str_schema(desc: &str) -> Value {
+pub(crate) fn str_schema(desc: &str) -> Value {
     json!({"type": "string", "description": desc})
 }
 
@@ -149,7 +149,7 @@ fn empty() -> Value {
     json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false})
 }
 
-fn props(p: Value, required: &[&str]) -> Value {
+pub(crate) fn props(p: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": p, "required": required, "additionalProperties": false})
 }
 
@@ -221,6 +221,11 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "Fail-closed engineering gates on the current revision: shorts, required pads connected, net connectivity, clearances, annular ring, outline, stackup, copper continuity, fabricator capability, electrical constraints, return path. Each gate is PASS, FAIL, UNKNOWN or NOT_RUN with evidence; only PASS passes and unknown is never a pass. Stored as evidence. Not a manufacturing-ready claim.",
         props(json!({"fab_profile": {"type": "string", "enum": ["none", "fabricator_standard"], "description": "fabricator capability profile; none leaves the capability gate UNKNOWN"}}), &["fab_profile"]),
     ));
+    v.extend(
+        crate::eyes::tool_specs()
+            .into_iter()
+            .map(|(name, category, description, schema)| spec(name, category, description, schema)),
+    );
     let num = |d: &str| json!({"type": "number", "description": d});
     v.push(spec(
         "calc_copper_trace_width",
@@ -640,7 +645,7 @@ fn project_echo(e: &Engine) -> Value {
 
 pub(crate) struct Fail(pub(crate) ErrorCode, pub(crate) String, pub(crate) Value);
 
-fn fail(code: ErrorCode, msg: impl Into<String>) -> Fail {
+pub(crate) fn fail(code: ErrorCode, msg: impl Into<String>) -> Fail {
     Fail(code, msg.into(), Value::Null)
 }
 
@@ -800,12 +805,18 @@ fn dispatch(
     match spec.category {
         Category::Design => design(engine, ctx, spec, args),
         Category::Validation if spec.name == "run_gates" => run_gates(engine, args),
+        Category::Validation if spec.name == crate::eyes::READABILITY => {
+            crate::eyes::readability(engine, args)
+        }
         Category::Validation => {
             let check = args.get("check").and_then(Value::as_str).unwrap_or("");
             run_checks(engine, check)
         }
         Category::Manufacturing => export(engine, args),
         Category::Simulation => simulation(engine.project(), &spec.name, args),
+        Category::Read if spec.name == crate::eyes::RENDER => {
+            crate::eyes::render(engine.project(), engine.dir(), None, args)
+        }
         Category::Read => read(engine, &spec.name, args),
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
@@ -854,8 +865,15 @@ fn propose_mode(
         Category::Read | Category::Validation | Category::Simulation => {
             let (mut view, id) = crate::proposal::session_view(engine, ctx)?;
             let mut r = match spec.category {
+                // The copy has no folder: the render goes to the project's output area.
+                Category::Read if spec.name == crate::eyes::RENDER => {
+                    crate::eyes::render(view.project(), engine.dir(), Some(&id), args)
+                }
                 Category::Read => read(&view, &spec.name, args),
                 Category::Validation if spec.name == "run_gates" => run_gates(&mut view, args),
+                Category::Validation if spec.name == crate::eyes::READABILITY => {
+                    crate::eyes::readability(&mut view, args)
+                }
                 Category::Validation => {
                     let check = args.get("check").and_then(Value::as_str).unwrap_or("");
                     run_checks(&mut view, check)
@@ -1212,7 +1230,7 @@ fn simulation(p: &Project, name: &str, args: &Value) -> Result<Value, Fail> {
     Ok(json!({"revision": p.revision, "simulation": r}))
 }
 
-const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
+pub(crate) const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
 
 fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
     let p = engine.project();
