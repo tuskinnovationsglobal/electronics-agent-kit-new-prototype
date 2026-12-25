@@ -1638,7 +1638,7 @@ mod tests {
             assert!(problems.is_empty(), "{}: {problems:?}", c.id);
 
             // Every symbol pin (including no-connects) maps to at least one pad, and every
-            // pad is reached from some pin.
+            // pad with copper is reached from some pin.
             let mut mapped = BTreeSet::new();
             for pin in &c.symbol.pins {
                 let pads = c.pin_map.get(&pin.number);
@@ -1650,7 +1650,7 @@ mod tests {
                 );
                 mapped.extend(pads.unwrap().iter().cloned());
             }
-            for pad in &c.footprint.pads {
+            for pad in c.footprint.pads.iter().filter(|x| x.has_copper()) {
                 assert!(
                     mapped.contains(&pad.number),
                     "{}: pad {} is not mapped from any pin",
