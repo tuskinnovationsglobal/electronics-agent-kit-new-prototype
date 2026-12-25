@@ -81,7 +81,7 @@ import { formatLength, GridControls, useGridConfig } from "./grid";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { effectiveKeys, useKeymap } from "./settings/keymap";
 import { acceptsSnapshot, exactChange, isStale, needsRefetch, onRevisionChange, reconcileSelection, type RevisionChange, type Shown } from "./revisionSync";
-import { currentTask, taskSummary, taskTitle, useAgentTasks } from "./agentTasks";
+import { currentTask, taskPhase, taskTitle, useAgentTasks } from "./agentTasks";
 import { requestFindPick, useFindReveal } from "./shell/findResults";
 import type { FindHit } from "./tools/schematic/find";
 import { whenConfirmed } from "./confirm";
@@ -1047,6 +1047,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const menus = menusFor(allActions, ctx);
   const shownToolbar = toolbarFor(allActions, ctx);
   const noParts = Object.keys(snapshot.project.schematic.symbols).length === 0;
+  const shownTask = currentTask(agentTasks);
 
   return (
     <div className="workspace">
@@ -1293,7 +1294,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
         drc={results.drc}
         selection={selLabel ? `Selected ${selLabel}` : null}
-        task={{ text: taskSummary(currentTask(agentTasks), revision), title: taskTitle(currentTask(agentTasks)) }}
+        task={shownTask ? { text: taskPhase(shownTask, revision), title: taskTitle(shownTask) } : undefined}
         busy={busy}
         message={message}
         problems={problems.length}

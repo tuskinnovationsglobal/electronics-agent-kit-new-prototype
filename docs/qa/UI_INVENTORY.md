@@ -17,8 +17,8 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 
 ## Summary
 
-- Action registry: 140 controls: 0 unavailable with a reason, 0 violations (0 allowlisted).
-- Component scan: 502 controls: 1 unavailable with a reason, 0 violations (0 allowlisted).
+- Action registry: 156 controls: 0 unavailable with a reason, 0 violations (0 allowlisted).
+- Component scan: 651 controls: 3 unavailable with a reason, 0 violations (0 allowlisted).
 - Quick open: 6 items probed, 0 no-op handlers.
 - Allowlist: 0 entries.
 
@@ -26,22 +26,24 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 
 | Id | Label | Documents | Menu | Toolbar | Keys | State |
 |---|---|---|---|---|---|---|
-| `new` | New project… | home, schematic, pcb, 3d, file | File | file |  | state-dependent |
-| `open` | Open project… | home, schematic, pcb, 3d, file | File | file |  | state-dependent |
+| `new` | New project… | home, schematic, pcb, 3d, file | File |  |  | state-dependent |
+| `open` | Open project… | home, schematic, pcb, 3d, file | File |  |  | state-dependent |
+| `home` | Project Home | home, schematic, pcb, 3d, file | File |  |  | enabled |
 | `recent-prj_other` | Recent: Other | home, schematic, pcb, 3d, file | File |  |  | state-dependent |
-| `save` | Save (confirm written) | home, schematic, pcb, 3d, file | File | file | Mod+S | state-dependent |
+| `save` | Save (confirm written) | home, schematic, pcb, 3d, file | File |  | Mod+S | state-dependent |
 | `export-bom` | Export BOM… | home, schematic, pcb | File |  |  | state-dependent |
 | `export-docs` | Export schematic and netlist… | home, schematic, pcb | File |  |  | state-dependent |
-| `close` | Close project | home, schematic, pcb, 3d, file | File | app |  | state-dependent |
+| `close` | Close project | home, schematic, pcb, 3d, file | File |  |  | state-dependent |
 | `undo` | Undo | home, schematic, pcb, 3d, file | Edit | file | Mod+Z | state-dependent |
 | `redo` | Redo | home, schematic, pcb, 3d, file | Edit | file | Mod+Shift+Z, Mod+Y | state-dependent |
 | `select` | Select tool | schematic, pcb | Edit | edit |  | enabled |
-| `move` | Move tool | schematic, pcb | Edit | edit |  | enabled |
+| `move` | Move tool | schematic, pcb | Edit |  |  | enabled |
+| `delete-tool` | Delete tool | schematic, pcb | Edit |  |  | enabled |
 | `rotate` | Rotate selection | schematic, pcb | Edit | edit |  | state-dependent |
-| `delete` | Delete selection | schematic, pcb | Edit | edit |  | state-dependent |
+| `delete` | Delete selection | schematic, pcb | Edit |  |  | state-dependent |
 | `deselect` | Clear selection | home, schematic, pcb, 3d, file | Edit |  | Escape | state-dependent |
-| `zout` | Zoom out | schematic, pcb | View | view |  | enabled |
-| `zin` | Zoom in | schematic, pcb | View | view |  | enabled |
+| `zout` | Zoom out | schematic, pcb | View |  |  | enabled |
+| `zin` | Zoom in | schematic, pcb | View |  |  | enabled |
 | `fit` | Fit to view | schematic, pcb | View | view |  | enabled |
 | `grid-show` | Show grid | schematic, pcb | View |  |  | state-dependent |
 | `grid-snap` | Snap to grid | schematic, pcb | View |  |  | state-dependent |
@@ -57,36 +59,49 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | `toggle-split` | Split schematic and PCB | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-overview` | Show Overview | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-project` | Show Explorer | home, schematic, pcb, 3d, file | View |  | Mod+Shift+E | enabled |
+| `show-requirements` | Show Requirements | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-design` | Show Design manager | home, schematic, pcb, 3d, file | View |  | Mod+Shift+D | enabled |
 | `show-domain` | Show Domain | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-manufacturing` | Show Manufacturing | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-assets` | Show Assets | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-properties` | Show Properties | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `show-layers` | Show Layers | pcb | View |  |  | enabled |
+| `show-messages` | Show Messages | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-find` | Show Find Results | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-reports` | Show check reports | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `library` | Show library | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-proplist` | Show Property List | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-netlist` | Show netlist | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `bom` | Show BOM | home, schematic, pcb, 3d, file | View |  |  | enabled |
-| `log` | Show log | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-search` | Show search | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-tasks` | Show tasks | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `show-diagnostics` | Show diagnostics | home, schematic, pcb, 3d, file | View |  |  | enabled |
 | `ws-schematic` | Go to Schematic editor | home, schematic, pcb, 3d, file | View |  | Mod+1 | enabled |
 | `ws-pcb` | Go to PCB editor | home, schematic, pcb, 3d, file | View |  | Mod+2 | enabled |
 | `ws-viewer3d` | Go to 3D view | home, schematic, pcb, 3d, file | View |  | Mod+3 | enabled |
 | `reset-layout` | Reset panel layout | home, schematic, pcb, 3d, file | View |  |  | enabled |
+| `project-status` | Project status… | home, schematic, pcb, 3d, file | Project |  |  | enabled |
 | `open-sch:sht_1` | Open sheet Sheet 1 | home, schematic, pcb, 3d, file | Project |  |  | enabled |
 | `open-pcb:prj_1` | Open PCB | home, schematic, pcb, 3d, file | Project |  |  | enabled |
 | `close-all` | Close all documents | home, schematic, pcb, 3d, file | Project |  |  | enabled |
 | `proj-prj_2` | Switch to project Second | home, schematic, pcb, 3d, file | Project |  |  | state-dependent |
-| `palette` | Command palette | home, schematic, pcb, 3d, file | Tools | app | Mod+K, Mod+Shift+P | enabled |
+| `palette` | Command palette | home, schematic, pcb, 3d, file | Tools |  | Mod+K, Mod+Shift+P | enabled |
 | `quick-open` | Go to part, net or sheet… | home, schematic, pcb, 3d, file | Tools |  | Mod+P | enabled |
+| `proposals` | Review agent proposals… | home, schematic, pcb | Tools |  |  | enabled |
+| `activity` | Agent activity… | home, schematic, pcb | Tools |  |  | enabled |
 | `preferences` | Settings… | home, schematic, pcb, 3d, file | Settings |  | Mod+, | enabled |
 | `settings` | Model settings | home, schematic, pcb, 3d, file | Settings |  |  | enabled |
 | `theme` | Light theme | home, schematic, pcb, 3d, file | Settings |  |  | enabled |
 | `help` | Keyboard shortcuts | home, schematic, pcb, 3d, file | Help |  |  | enabled |
+| `tour` | Take the tour | home, schematic, pcb, 3d, file | Help |  |  | enabled |
 | `about` | About EAK | home, schematic, pcb, 3d, file | Help |  |  | enabled |
 | `sync` | Update PCB from schematic | home, schematic, pcb | Design | checks |  | state-dependent |
-| `rules` | Design rules and net classes… | home, schematic, pcb | Design | checks |  | enabled |
+| `rules` | Design rules and net classes… | home, schematic, pcb | Design |  |  | enabled |
 | `t-place` | Place part | schematic | Place | edit |  | enabled |
 | `t-wire` | Wire | schematic | Place | edit |  | enabled |
-| `t-bus` | Bus | schematic | Place | edit |  | enabled |
-| `t-busentry` | Bus entry | schematic | Place | edit |  | enabled |
+| `t-connect` | Connect pins | schematic | Place |  |  | enabled |
+| `t-bus` | Bus | schematic | Place |  |  | enabled |
+| `t-busentry` | Bus entry | schematic | Place |  |  | enabled |
 | `t-power-0` | Power port GND | schematic | Place | edit |  | enabled |
 | `t-power-1` | Power port +3V3 | schematic | Place | edit |  | enabled |
 | `t-power-2` | Power port +5V | schematic | Place | edit |  | enabled |
@@ -97,14 +112,14 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | `t-offpage` | Off-page connector | schematic | Place | edit |  | enabled |
 | `t-noconnect` | No connect | schematic | Place | edit |  | enabled |
 | `t-pinlabel` | Label pin | schematic | Place | edit |  | enabled |
-| `t-line` | Line | schematic | Place | edit |  | enabled |
-| `t-rect` | Rectangle | schematic | Place | edit |  | enabled |
-| `t-circle` | Circle | schematic | Place | edit |  | enabled |
-| `t-text` | Text | schematic | Place | edit |  | enabled |
+| `t-line` | Line | schematic | Place |  |  | enabled |
+| `t-rect` | Rectangle | schematic | Place |  |  | enabled |
+| `t-circle` | Circle | schematic | Place |  |  | enabled |
+| `t-text` | Text | schematic | Place |  |  | enabled |
 | `fanout-labels` | Fan out net labels | schematic | Place |  |  | state-dependent |
 | `fanout-noconnects` | Fan out no-connects | schematic | Place |  |  | state-dependent |
 | `part-res` | Part: Resistor | schematic | Place |  |  | enabled |
-| `t-mirror` | Mirror selection | schematic | Edit | edit |  | state-dependent |
+| `t-mirror` | Mirror selection | schematic | Edit |  |  | state-dependent |
 | `flip-v` | Mirror selection vertically | schematic | Edit |  |  | state-dependent |
 | `cut` | Cut | schematic | Edit |  |  | state-dependent |
 | `copy` | Copy | schematic | Edit |  |  | state-dependent |
@@ -124,27 +139,28 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | `distribute-x` | Distribute horizontally | schematic | Edit |  |  | state-dependent |
 | `distribute-y` | Distribute vertically | schematic | Edit |  |  | state-dependent |
 | `array` | Array… | schematic | Edit |  |  | state-dependent |
+| `tidy` | Tidy sheet | schematic | Edit |  |  | state-dependent |
 | `group` | Group | schematic | Edit |  |  | state-dependent |
 | `ungroup` | Ungroup | schematic | Edit |  |  | state-dependent |
 | `erc` | Run ERC | schematic | Design | checks |  | state-dependent |
 | `annotate` | Annotate schematic | schematic | Design |  |  | state-dependent |
 | `annotate-options` | Annotate options… | schematic | Design |  |  | state-dependent |
-| `sim` | Run simulation… | schematic | Simulation | checks |  | enabled |
+| `sim` | Run simulation… | schematic | Simulation |  |  | enabled |
 | `t-via` | Via | pcb | Place | edit |  | enabled |
 | `t-outline` | Board outline | pcb | Place | edit |  | enabled |
 | `t-zone` | Copper zone | pcb | Place | edit |  | enabled |
 | `t-region` | Keep-out region | pcb | Place | edit |  | enabled |
 | `t-cutout` | Board cut-out | pcb | Place |  |  | enabled |
-| `t-pcb-text` | PCB text | pcb | Place | edit |  | enabled |
-| `t-dimension` | Dimension | pcb | Place | edit |  | enabled |
+| `t-pcb-text` | PCB text | pcb | Place |  |  | enabled |
+| `t-dimension` | Dimension | pcb | Place |  |  | enabled |
 | `t-flip` | Flip footprint | pcb | Edit | edit |  | state-dependent |
 | `t-route` | Route track | pcb | Route | edit |  | enabled |
-| `route` | Auto-route all nets | pcb | Route | checks |  | state-dependent |
+| `route` | Auto-route all nets | pcb | Route |  |  | state-dependent |
 | `clear` | Clear all routing | pcb | Route |  |  | state-dependent |
 | `drc` | Run DRC | pcb | Design | checks |  | state-dependent |
 | `dfm` | Run DFM (Fabricator standard) | pcb | Design | checks |  | state-dependent |
 | `autoplace` | Auto-place footprints | pcb | Design |  |  | state-dependent |
-| `t-refill` | Refill zones | pcb | Design | edit |  | state-dependent |
+| `t-refill` | Refill zones | pcb | Design |  |  | state-dependent |
 | `stitch-zones` | Stitch zones | pcb | Design |  |  | state-dependent |
 | `export` | Export manufacturing files… | pcb, 3d | Manufacturing | mfg |  | state-dependent |
 | `release-check` | Release check… | pcb, 3d | Manufacturing |  |  | enabled |
@@ -171,9 +187,53 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 
 | File | Element | Label | Handlers | Count | State |
 |---|---|---|---|---|---|
-| src/App.tsx | button[role=tab] | Electronics workspace: project, schematic, PCB | onClick | 1 | handler |
-| src/App.tsx | button[role=tab] | (dynamic) | onClick | 1 | handler |
-| src/App.tsx | button | + | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | (dynamic) | onClick | 3 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Review proposal | onClick | 2 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Discard it and ask its agent on the WEFT bus to propose again on the current revision | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Discard it and tell its agent on the WEFT bus | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Open | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | (no label) | onClick | 7 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Stop | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Restart | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Show in Terminal | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=radio] | (no label) | onChange | 2 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=text] | First message | onChange | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Launch session | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Sign in | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Connect | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | textarea | Board target, MCU, rails, form factor… | onChange | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | textarea | Key engineering decisions, stackup, constraints… | onChange | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Read the journals and sessions again now | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Model providers and models (Model settings) | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Start a new persistent conversation | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=search] | Search conversations | onChange | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=checkbox] | (no label) | onChange | 2 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=text] | Rename conversation | onChange | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Save | form submit | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Cancel | onClick | 2 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Confirm | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Rename conversation | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | button | Delete conversation | onClick | 1 | handler |
+| src/agents/AgentsWorkspace.tsx | input[type=search] | Filter agents, tasks and sessions | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | (dynamic) | onClick | 2 | handler |
+| src/agents/ConversationPanel.tsx | button | Reject | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Undo this applied step while it is the latest change | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | select | Conversation provider | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | select | Conversation model | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | input[type=text] | Conversation model | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | select | Lead agent | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | select | Agent mode | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Configure model providers and API keys | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Start a new conversation | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Open Model settings | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Retry | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | × | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | textarea | Engineering instruction | onChange, onKeyDown, onPaste | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | + Folder | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | input[type=file] | (no label) | onChange | 1 | handler |
+| src/agents/ConversationPanel.tsx | input[type=file] | (no label) | onChange, {...props} | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Stop generation | onClick | 1 | handler |
+| src/agents/ConversationPanel.tsx | button | Send | onClick | 1 | handler |
 | src/CataloguePanel.tsx | button | Show credential status | onClick | 1 | handler |
 | src/CataloguePanel.tsx | input[type=text] | (no label) | onChange | 1 | handler |
 | src/CataloguePanel.tsx | input[type=password] | (no label) | onChange | 1 | handler |
@@ -209,6 +269,8 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/KicadImport.tsx | input[type=text] | Library licence | onChange | 1 | handler |
 | src/KicadImport.tsx | input[type=text] | Library source URL | onChange | 1 | handler |
 | src/KicadImport.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/library/ComponentEditor.tsx | input[type=text] | (dynamic) | onChange, {...props} | 2 | handler |
+| src/library/ComponentEditor.tsx | button | Save to personal library | onClick | 1 | handler |
 | src/LibraryBrowser.tsx | select | (no label) | onChange | 1 | handler |
 | src/LibraryBrowser.tsx | input[type=text] | id, name, MPN, Distributor #, package | onChange | 1 | handler |
 | src/LibraryBrowser.tsx | button | Search library | form submit | 1 | handler |
@@ -262,25 +324,24 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/PartsPanel.tsx | input[type=text] | C25804 | onChange | 1 | handler |
 | src/PartsPanel.tsx | button | Search | form submit | 1 | handler |
 | src/PartsPanel.tsx | button | Retry | onClick | 1 | handler |
-| src/PcbView.tsx | button | (dynamic) | onClick | 2 | handler |
-| src/PcbView.tsx | select | PCB renderer | onChange | 1 | handler |
 | src/PcbView.tsx | button | Place a via here and continue on the next copper layer (L) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Undo step | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | button | Discard this route (Esc) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Finish route ( | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | button | Rip up &amp; re-route net | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | button | Route next ( | onClick, {...props} | 1 | handler |
-| src/PcbView.tsx | button | Run DRC (clearance and connectivity) in eak-validation | onClick | 1 | handler |
+| src/PcbView.tsx | button | Run DRC: clearance and connectivity | onClick | 1 | handler |
 | src/PcbView.tsx | button | Finish zone ( | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | button | Finish keep-out ( | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | button | Finish cut-out ( | onClick, {...props} | 1 | handler |
-| src/PcbView.tsx | button | Turn the picked text 90° (MovePcbText) | onClick | 1 | handler |
+| src/PcbView.tsx | button | Turn the picked text 90° | onClick | 1 | handler |
 | src/PcbView.tsx | button | Put the text down where it is (Esc) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Finish outline ( | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | input[type=text] | Selected track width | onChange | 1 | handler |
 | src/PcbView.tsx | button | Apply width | onClick, {...props} | 1 | handler |
 | src/PcbView.tsx | select | Selected track layer | onChange | 1 | handler |
 | src/PcbView.tsx | button | Delete this track (Delete) | onClick | 1 | handler |
+| src/PcbView.tsx | button | (dynamic) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Rotate 90° (R) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Flip to the other board side (F) | onClick | 1 | handler |
 | src/PcbView.tsx | button | Align left edges | onClick | 1 | handler |
@@ -305,26 +366,56 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/PerformancePanel.tsx | input[type=checkbox] | (no label) | onChange, {...props} | 1 | handler |
 | src/ProjectHome.tsx | button | Recover and open… | onClick | 1 | handler |
 | src/ProjectHome.tsx | button | Confirm: recover and open | onClick | 1 | handler |
-| src/ProjectHome.tsx | button | Cancel | onClick | 2 | handler |
+| src/ProjectHome.tsx | button | Cancel | onClick | 3 | handler |
 | src/ProjectHome.tsx | button | Try again | onClick | 2 | handler |
-| src/ProjectHome.tsx | button | Open | onClick | 1 | handler |
-| src/ProjectHome.tsx | button | New | onClick | 1 | handler |
-| src/ProjectHome.tsx | a | Recent | href | 1 | handler |
-| src/ProjectHome.tsx | button | Settings | onClick | 1 | handler |
-| src/ProjectHome.tsx | button[role=menuitem] | Theme: | onClick | 1 | handler |
-| src/ProjectHome.tsx | button[role=menuitem] | Model and provider settings (optional)… | onClick | 1 | handler |
-| src/ProjectHome.tsx | button | Open Project… | onClick | 1 | handler |
-| src/ProjectHome.tsx | button | New Project | onClick | 1 | handler |
-| src/ProjectHome.tsx | button | Reopen last session ( | onClick | 1 | handler |
-| src/ProjectHome.tsx | input[type=text] | e.g. motor-driver | onChange | 1 | handler |
+| src/ProjectHome.tsx | button | Continue · | onClick | 1 | handler |
+| src/ProjectHome.tsx | button | (dynamic) | onClick | 3 | handler |
 | src/ProjectHome.tsx | button | Choose parent folder… | onClick | 1 | handler |
+| src/ProjectHome.tsx | input[type=text] | Parent folder | onChange | 1 | handler |
+| src/ProjectHome.tsx | button | Help | onClick | 1 | handler |
+| src/ProjectHome.tsx | button[role=menuitem] | Take the tour | onClick | 1 | handler |
+| src/ProjectHome.tsx | textarea | Describe the board | onChange, onKeyDown | 1 | handler |
+| src/ProjectHome.tsx | button | Review the brief, then create the project. No AI is used. | form submit | 1 | handler |
+| src/ProjectHome.tsx | input[type=text] | (no label) | onChange, {...props} | 1 | handler |
+| src/ProjectHome.tsx | button | Create project and brief | form submit | 1 | handler |
+| src/ProjectHome.tsx | input[type=text] | e.g. motor-driver | onChange | 1 | handler |
 | src/ProjectHome.tsx | select | (no label) | onChange | 1 | handler |
 | src/ProjectHome.tsx | button | Create | form submit | 1 | handler |
-| src/ProjectHome.tsx | button | (dynamic) | onClick | 2 | handler |
+| src/ProjectHome.tsx | button | Close | onClick | 1 | handler |
+| src/ProjectHome.tsx | button | Open Project… | onClick | 1 | handler |
+| src/ProjectHome.tsx | button | New Project | onClick | 1 | handler |
+| src/ProjectHome.tsx | button | Build the reference board (5 V header, AMS1117 LDO, ATtiny85, LED) in a new folder through the engine's typed commands, then open it | onClick | 1 | handler |
+| src/ProjectHome.tsx | button | Import… | onClick | 1 | handler |
+| src/ProjectHome.tsx | button[role=menuitem] | KiCad symbols or footprints (.kicad_sym, .kicad_ | onClick | 1 | handler |
+| src/ProjectHome.tsx | button[role=menuitem] | Not available yet: EAK imports KiCad symbols and footprints into your library; importing a KiCad board or project is not built |  | 1 | unavailable |
+| src/ProjectHome.tsx | button | Reopen last session ( | onClick | 1 | handler |
 | src/ProjectHome.tsx | select | Sort projects | onChange | 1 | handler |
 | src/ProjectHome.tsx | input[type=search] | Search projects | onChange, onKeyDown | 1 | handler |
-| src/SchematicView.tsx | select | Sheet | onChange | 1 | handler |
-| src/SchematicView.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Your name | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | button | Keep | onClick | 2 | handler |
+| src/RequirementsPanel.tsx | button | (no label) | onClick | 2 | handler |
+| src/RequirementsPanel.tsx | button | Confirm | onClick | 2 | handler |
+| src/RequirementsPanel.tsx | button | Clear | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | textarea | Value | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | button | Yes | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | No | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Minimum | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | (dynamic) | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Maximum | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | select | Unit | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | select | Source kind | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Source reference | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Owner | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Risk if wrong | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | Note | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | button | A different value is kept beside the recorded one as a conflict, never written over it | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | Replace the recorded value and drop its conflicting values | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | Cancel | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | Classify | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | Reject | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | input[type=text] | New item name | onChange | 1 | handler |
+| src/RequirementsPanel.tsx | button | Add a supply rail with its own fields | onClick | 1 | handler |
+| src/RequirementsPanel.tsx | button | Add an external interface with its own fields | onClick | 1 | handler |
 | src/SchematicView.tsx | button | Rotate 90° (R) | onClick | 1 | handler |
 | src/SchematicView.tsx | button | Flip left/right (X) | onClick | 1 | handler |
 | src/SchematicView.tsx | button | Flip top/bottom (Y) | onClick | 1 | handler |
@@ -332,6 +423,17 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/SchematicView.tsx | button | Delete (Del) | onClick | 1 | handler |
 | src/SchematicView.tsx | input[type=text] | Reference | onChange, onBlur, onKeyDown | 1 | handler |
 | src/SchematicView.tsx | input[type=text] | Value | onChange, onBlur, onKeyDown | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Connect | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Disconnect | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Sign in | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Launch session | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | input[type=radio] | (no label) | onChange | 2 | handler |
+| src/settings/AiToolsSettings.tsx | input[type=text] | First message | onChange | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Show log | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Stop | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Restart | onClick | 1 | handler |
+| src/settings/AiToolsSettings.tsx | button | Refresh log | onClick | 1 | handler |
 | src/settings/SettingsDialog.tsx | button | Close | onClick | 1 | handler |
 | src/settings/SettingsDialog.tsx | input[type=search] | Search settings | onChange | 1 | handler |
 | src/settings/SettingsDialog.tsx | button | (no label) | onClick | 2 | handler |
@@ -351,9 +453,16 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/settings/SettingsDialog.tsx | input[type=text] | (dynamic) | onChange | 1 | handler |
 | src/settings/SettingsDialog.tsx | select | (dynamic) | onChange | 1 | handler |
 | src/settings/SettingsDialog.tsx | button | Add power port | onClick | 1 | handler |
-| src/shell/ActivityBar.tsx | button | (dynamic) | onClick | 2 | handler |
-| src/shell/ActivityBar.tsx | button | Toggle light/dark theme | onClick | 1 | handler |
-| src/shell/ActivityBar.tsx | button | Model settings | onClick | 1 | handler |
+| src/shell/ActivityBar.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Review proposal | onClick | 2 | handler |
+| src/shell/ActivityDialog.tsx | button | EAK does not rebase a proposal: send it back to be proposed again on the current revision |  | 1 | unavailable |
+| src/shell/ActivityDialog.tsx | button | Discard it and ask its agent to propose again on the current revision | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Discard it and tell its agent | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Tell its agent you approve, then open the review to apply it | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Reject | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Show on canvas | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Undo this revision | onClick | 1 | handler |
+| src/shell/ActivityDialog.tsx | button | Close | onClick | 1 | handler |
 | src/shell/AnnotateDialog.tsx | button | Close | onClick | 1 | handler |
 | src/shell/AnnotateDialog.tsx | select | Annotate scope | onChange | 1 | handler |
 | src/shell/AnnotateDialog.tsx | select | Annotate order | onChange | 1 | handler |
@@ -364,7 +473,7 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/BottomPanel.tsx | button | Remove finished tasks from the list | onClick | 1 | handler |
 | src/shell/BottomPanel.tsx | input[type=search] | Search query | onChange | 1 | handler |
 | src/shell/BottomPanel.tsx | button | Select in the editor | onClick | 1 | handler |
-| src/shell/BottomPanel.tsx | button[role=tab] | (dynamic) | onClick | 1 | handler |
+| src/shell/BottomPanel.tsx | button[role=tab] | (no label) | onClick | 1 | handler |
 | src/shell/BottomPanel.tsx | button | Hide bottom panel | onClick | 1 | handler |
 | src/shell/CanvasContextMenu.tsx | button[role=menuitem] | (dynamic) | onClick | 1 | handler |
 | src/shell/DesignManager.tsx | button | (dynamic) | onClick | 1 | handler |
@@ -387,7 +496,6 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/DocTabs.tsx | button | Close all documents | onClick | 1 | handler |
 | src/shell/EcoPreviewDialog.tsx | select | Group changes by | onChange | 1 | handler |
 | src/shell/EcoPreviewDialog.tsx | input[type=checkbox] | Select all changes | onChange | 1 | handler |
-| src/shell/EcoPreviewDialog.tsx | input[type=checkbox] | (dynamic) | onChange | 1 | handler |
 | src/shell/EcoPreviewDialog.tsx | button | Save this preview as evidence/eco-r<revision>.json in the project | onClick | 1 | handler |
 | src/shell/EcoPreviewDialog.tsx | button | Apply changes | onClick | 1 | handler |
 | src/shell/EcoPreviewDialog.tsx | button | Cancel | onClick | 1 | handler |
@@ -395,10 +503,14 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/ExportDialog.tsx | button | (no label) | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | New file in the selected folder | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | New folder in the selected folder | onClick | 1 | handler |
+| src/shell/FileExplorer.tsx | button | Upload PDFs, images, datasheets, or code files | onClick | 1 | handler |
+| src/shell/FileExplorer.tsx | button | Upload a folder into the project | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | Rename | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | Delete | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | Reload the folder from disk | onClick | 1 | handler |
 | src/shell/FileExplorer.tsx | button | Collapse all | onClick | 1 | handler |
+| src/shell/FileExplorer.tsx | input[type=file] | (no label) | onChange | 1 | handler |
+| src/shell/FileExplorer.tsx | input[type=file] | (no label) | onChange, {...props} | 1 | handler |
 | src/shell/FileExplorer.tsx | input[type=text] | (dynamic) | onChange, onKeyDown, {...props} | 1 | handler |
 | src/shell/FileExplorer.tsx | button | (no label) | form submit | 1 | handler |
 | src/shell/FileExplorer.tsx | button | Cancel | onClick | 1 | handler |
@@ -437,6 +549,14 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/LibraryDock.tsx | button | Run the sourcing check again on the current revision | onClick | 1 | handler |
 | src/shell/LibraryManager.tsx | input[type=text] | Search libraries | onChange | 1 | handler |
 | src/shell/LibraryManager.tsx | input[type=checkbox] | (dynamic) | onChange | 1 | handler |
+| src/shell/LibraryManager.tsx | button | Import a library folder… | onClick | 1 | handler |
+| src/shell/LibraryManager.tsx | input[type=text] | Folder licence | onChange | 1 | handler |
+| src/shell/LibraryManager.tsx | input[type=text] | Folder source | onChange | 1 | handler |
+| src/shell/LibraryManager.tsx | button | Import to library database | onClick | 1 | handler |
+| src/shell/LibraryManager.tsx | input[type=text] | Search library database | onChange | 1 | handler |
+| src/shell/LibraryManager.tsx | select | Library to export | onChange | 1 | handler |
+| src/shell/LibraryManager.tsx | button | Export library… | onClick | 1 | handler |
+| src/shell/LibraryManager.tsx | button | Import a library file… | onClick | 1 | handler |
 | src/shell/LibraryPanel.tsx | input[type=text] | New part id | onChange, {...props} | 1 | handler |
 | src/shell/LibraryPanel.tsx | input[type=text] | New part name | onChange, {...props} | 1 | handler |
 | src/shell/LibraryPanel.tsx | input[type=text] | New part reference prefix | onChange, {...props} | 1 | handler |
@@ -464,6 +584,16 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/LibraryPanel.tsx | button | Remove 3D model | onClick | 1 | handler |
 | src/shell/MenuBar.tsx | button | (no label) | onClick, onPointerEnter, onKeyDown | 1 | handler |
 | src/shell/MenuBar.tsx | button[role=menuitem] | (dynamic) | onClick | 1 | handler |
+| src/shell/MessagesPanel.tsx | button | (dynamic) | onClick, {...props} | 2 | handler |
+| src/shell/MessagesPanel.tsx | input[type=search] | Filter messages | onChange, {...props} | 1 | handler |
+| src/shell/MessagesPanel.tsx | button | Run ERC | onClick | 1 | handler |
+| src/shell/MessagesPanel.tsx | button | Run DRC | onClick | 1 | handler |
+| src/shell/MessagesPanel.tsx | button | Release check… | onClick | 1 | handler |
+| src/shell/MessagesPanel.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/shell/onboarding/Tour.tsx | button | Close tour | onClick | 1 | handler |
+| src/shell/onboarding/Tour.tsx | button | Back | onClick | 1 | handler |
+| src/shell/onboarding/Tour.tsx | button | Done | onClick | 1 | handler |
+| src/shell/onboarding/Tour.tsx | button | Next | onClick | 1 | handler |
 | src/shell/OutputDialogs.tsx | button | Close | onClick | 2 | handler |
 | src/shell/OutputDialogs.tsx | input[type=checkbox] | (dynamic) | onChange | 1 | handler |
 | src/shell/OutputDialogs.tsx | input[type=text] | (dynamic) | onChange | 2 | handler |
@@ -492,6 +622,8 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/ProjectOverview.tsx | button | Library | onClick | 1 | handler |
 | src/shell/ProjectOverview.tsx | button | Findings | onClick | 1 | handler |
 | src/shell/ProjectOverview.tsx | button | Run | onClick | 1 | handler |
+| src/shell/ProjectStatusDialog.tsx | button | Close | onClick | 1 | handler |
+| src/shell/ProjectStatusDialog.tsx | button | (dynamic) | onClick | 1 | handler |
 | src/shell/ProjectTabs.tsx | button[role=tab] | (dynamic) | onClick | 1 | handler |
 | src/shell/ProjectTabs.tsx | button | × | onClick | 1 | handler |
 | src/shell/ProjectTabs.tsx | button | Open another project | onClick | 1 | handler |
@@ -500,8 +632,17 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/PropertyList.tsx | input[type=text] | New value | onChange, onKeyDown | 1 | handler |
 | src/shell/PropertyList.tsx | button | Apply | onClick | 1 | handler |
 | src/shell/PropertyList.tsx | button | (dynamic) | onClick | 2 | handler |
+| src/shell/ProposalReviewDialog.tsx | select | Proposal | onChange | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | select | Group changes by | onChange | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Save EAK's review of the checked steps as evidence/proposal-<id>-r<revision>.json in the project | onClick | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Mark the proposal discarded; the design is not changed | onClick | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Keep proposal | onClick | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Discard proposal | onClick | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Apply proposal | onClick | 1 | handler |
+| src/shell/ProposalReviewDialog.tsx | button | Close | onClick | 1 | handler |
 | src/shell/ReleaseCheckDialog.tsx | button | Close | onClick | 1 | handler |
 | src/shell/ReleaseCheckDialog.tsx | button | (dynamic) | onClick | 1 | handler |
+| src/shell/ReviewTable.tsx | input[type=checkbox] | (dynamic) | onChange | 1 | handler |
 | src/shell/RightDock.tsx | button[role=tab] | (dynamic) | onClick | 1 | handler |
 | src/shell/RightDock.tsx | button | Hide right panel | onClick | 1 | handler |
 | src/shell/RulesDialog.tsx | input[type=text] | (dynamic) | onChange, {...props} | 2 | handler |
@@ -526,6 +667,8 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/shell/ruleTables.tsx | button | Apply | onClick | 1 | handler |
 | src/shell/SelectionFilter.tsx | input[type=checkbox] | (no label) | onChange | 1 | handler |
 | src/shell/SelectionFilter.tsx | button | Allow every kind | onClick | 1 | handler |
+| src/shell/StatusBar.tsx | button | Messages | onClick | 1 | handler |
+| src/shell/StatusBar.tsx | button | (dynamic) | onClick | 1 | handler |
 | src/shell/SyncReportDialog.tsx | button | Open PCB editor | onClick | 1 | handler |
 | src/shell/SyncReportDialog.tsx | button | Close | onClick | 1 | handler |
 | src/shell/Toolbar.tsx | button | (dynamic) | onClick | 2 | handler |
@@ -600,6 +743,7 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/viewer3d/Viewer3D.tsx | button | Measure | onClick | 1 | handler |
 | src/viewer3d/Viewer3D.tsx | select | Solder mask colour | onChange | 1 | handler |
 | src/viewer3d/Viewer3D.tsx | select | Surface finish | onChange | 1 | handler |
+| src/viewer3d/Viewer3D.tsx | input[type=range] | Explode stack-up | onChange | 1 | handler |
 | src/viewer3d/Viewer3D.tsx | input[type=checkbox] | (no label) | onChange | 2 | handler |
 | src/viewer3d/Viewer3D.tsx | button | Reload models | onClick | 1 | handler |
 | src/viewer3d/Viewer3D.tsx | button | Open the PCB with this part selected | onClick | 1 | handler |
@@ -610,6 +754,7 @@ Rules (the unit test fails on a violation that is not allowlisted in `src/qa/uiI
 | src/viewer3d/Viewer3D.tsx | input[type=text] | Selected part 3D model provenance | onChange, {...props} | 1 | handler |
 | src/viewer3d/Viewer3D.tsx | button | Remove model | onClick | 1 | handler |
 | src/Workspace.tsx | button | Accept on-disk state | onClick | 1 | handler |
+| src/Workspace.tsx | select | Side panel view | onChange | 1 | handler |
 | src/Workspace.tsx | button | Close | onClick | 2 | handler |
 
 ## Allowlist

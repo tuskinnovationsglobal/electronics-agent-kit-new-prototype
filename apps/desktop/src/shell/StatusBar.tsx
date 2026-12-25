@@ -16,7 +16,7 @@ interface Props {
   grid: string | null;
   drc: CheckResult | undefined;
   selection: string | null;
-  /** Revision + agent task phase, the same text the Terminal workspace shows (ADR-0036). */
+  /** Phase of the current agent task (ADR-0036); absent when the project has none. */
   task?: { text: string; title: string };
   busy: boolean;
   message: string | null;

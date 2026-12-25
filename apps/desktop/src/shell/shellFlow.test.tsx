@@ -252,6 +252,7 @@ describe("navigation rail", () => {
     await open();
     expect(names()).toEqual(["Project", "Library", "Agents", "Settings"]); // Terminal is not registered in vitest
     expect(screen.getAllByText("revision 7")).toHaveLength(1);
+    expect(document.querySelector("footer.status")!.textContent).not.toMatch(/rev 7/);
     expect(document.querySelector(".tb-title strong")!.textContent).toBe("Fixture board");
   });
 

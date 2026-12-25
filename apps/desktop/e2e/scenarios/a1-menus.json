@@ -54,6 +54,7 @@
     { "id": "a3-sch-right", "do": "click", "selector": "footer.status button.status-btn", "text": "Properties", "expect": "aside[aria-label=\"Right panel\"] [role=\"tab\"][aria-selected=\"true\"]", "expectText": "Properties", "title": "S1: the Properties button in the status row opens it" },
     { "id": "a3-library", "do": "menu", "menu": "View", "item": "Show library", "expect": "button[aria-label=\"Built-in\"]", "title": "A3: View › Show library shows the library in the bottom dock" },
     { "id": "a3-library-builtin", "do": "click", "title": "A3: the Library dock lists the built-in parts (D1 grid)", "selector": "button[aria-label=\"Built-in\"]", "expect": "table[aria-label=\"Library grid\"] button" },
+    { "id": "a3-status-fits", "do": "fits", "selector": "footer.status", "title": "S1: with the bottom dock open the whole status row stays inside the window" },
     { "id": "a3-quick-open", "do": "key", "title": "A3: Quick open (Ctrl+P) to arm the Place tool with a part", "keys": "ctrl+p", "expect": "[role=\"dialog\"][aria-label=\"Quick open\"]" },
     { "id": "a3-quick-type", "do": "type", "title": "A3: XTest typing the part name", "value": "Resistor 0603", "expect": "[role=\"dialog\"][aria-label=\"Quick open\"] [role=\"option\"][aria-selected=\"true\"]", "expectText": "Resistor 0603" },
     { "id": "a3-quick-arm", "do": "key", "title": "A3: Enter arms the schematic Place tool", "keys": "Return", "gone": "[role=\"dialog\"][aria-label=\"Quick open\"]" },
