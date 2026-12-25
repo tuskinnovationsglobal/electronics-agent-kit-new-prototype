@@ -72,6 +72,13 @@ The harness reports this as `simulator_unavailable`.
   `limitations`. An unknown check is never a pass, and no output is manufacturing-ready. Read the
   limitations before you trust a result.
 
+## Imported KiCad footprints
+
+**A footprint imported from KiCad is a mirror image of the real part**
+KiCad imports before 2026-12-25 kept KiCad's downward Y axis, so pads came in mirrored top to bottom.
+New imports are correct. Stored parts are not changed, because nothing in them tells a mirrored one
+from a correct one: import the library again, and check boards that already use such a part.
+
 ## Reporting a problem
 
 Include the EAK commit (the installer prints it), the exact message, and what Diagnostics shows. Do

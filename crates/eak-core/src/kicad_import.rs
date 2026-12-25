@@ -691,7 +691,8 @@ fn free_number(taken: &BTreeSet<String>, prefix: &str, mut k: u32) -> String {
     }
 }
 
-/// Parse one footprint file.
+/// Parse one footprint file. The file measures Y downwards and EAK upwards, so pad positions are
+/// converted here, once, for every caller; pads keep their size, and the courtyard is symmetric.
 pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport, ParseError> {
     let root = parse(src, limits)?;
     let mut report = ImportReport {
@@ -868,6 +869,9 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             footprint: None,
             report,
         });
+    }
+    for pad in &mut pads {
+        pad.position.y = -pad.position.y;
     }
     // Courtyard: extent of graphics on the courtyard layers.
     let (mut cx, mut cy, mut have_court) = (0.0f64, 0.0f64, false);
@@ -1184,6 +1188,10 @@ mod tests {
             ]
         );
         assert!(f.def.pads.iter().all(|p| p.hole_problems().is_empty()));
+        // The file is Y down: holes move with their pads, and a slot keeps its axis.
+        assert_eq!(f.def.pads[0].position, Point::mm(0.0, 4.0));
+        assert_eq!(f.def.pads[3].position, Point::mm(-2.9, 3.0));
+        assert_eq!(f.def.pads[4].position, Point::mm(2.9, 3.0));
     }
 
     #[test]

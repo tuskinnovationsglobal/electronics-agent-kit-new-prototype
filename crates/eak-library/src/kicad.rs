@@ -382,7 +382,8 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             "  (pad {} {kind} {} (at {}) (size {} {}){drill} (layers {layers}))",
             quote(n),
             pad_shape_text(p.shape),
-            xy(p.position),
+            // A footprint file measures Y downwards (symbol libraries, like EAK, upwards).
+            xy(Point::new(p.position.x, -p.position.y)),
             mm_text(p.size_x),
             mm_text(p.size_y)
         );

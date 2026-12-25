@@ -14,6 +14,7 @@ use eak_library::kicad::{
 const SYM: &str = include_str!("fixtures/eak_demo.kicad_sym");
 const SOIC: &str = include_str!("fixtures/EAK_SOIC-8_Demo.kicad_mod");
 const HEADER: &str = include_str!("fixtures/EAK_Header_1x03_Demo.kicad_mod");
+const ASYM: &str = include_str!("fixtures/EAK_Asym_Demo.kicad_mod");
 
 fn symbols(src: &str) -> Vec<SymbolImport> {
     let r = import_symbol_lib(src, Limits::default()).expect("symbol library parses");
@@ -99,6 +100,19 @@ fn smd_footprint_round_trips() {
     let b = again.footprint.expect("re-imported");
     assert_eq!(a, b);
     assert_eq!(export_footprint(&b).text, out.text);
+}
+
+/// Regression: pads were stored with the file's Y-down coordinates, so every imported part was a
+/// mirror image, and exported parts were mirrored in KiCad.
+#[test]
+fn footprints_are_not_mirrored_on_import_or_export() {
+    let a = footprint(ASYM);
+    let at: Vec<Point> = a.def.pads.iter().map(|p| p.position).collect();
+    let expected = [(-2.0, 1.0), (-2.0, -1.0), (2.0, -0.5)];
+    assert_eq!(at, expected.map(|(x, y)| Point::mm(x, y)));
+    let out = export_footprint(&a);
+    assert!(out.text.contains("(at -2 -1)"), "{}", out.text);
+    assert_eq!(footprint(&out.text), a);
 }
 
 #[test]

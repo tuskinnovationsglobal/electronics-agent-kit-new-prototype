@@ -30,8 +30,9 @@
     drawn with round holes. It must be corrected before a board with it is ordered.
     **Update (ADR-0079):** corrected. Projects that already hold the old drawing keep it, and its
     `geometry_gaps`, until the part is replaced.
-  - KiCad footprint files measure Y downwards and EAK upwards. `import_kicad_part` converts;
-    `eak_core::kicad_import::import_footprint` itself still returns the coordinates as written, so
-    other callers (the desktop folder import) need the same conversion. Open issue.
+  - KiCad footprint files measure Y downwards and EAK upwards. `import_footprint` converts, once, for
+    every caller, and `export_footprint` converts back (fixed 2026-12-25; before that the desktop
+    imports stored mirror images). Footprints imported earlier stay mirrored until imported again:
+    nothing in the stored part tells them from correct ones.
   - The import writes to the project library only, not to the user library of the desktop app.
 - **Source requirement:** LIB-01.
