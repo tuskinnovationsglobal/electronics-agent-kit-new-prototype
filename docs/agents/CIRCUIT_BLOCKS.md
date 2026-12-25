@@ -39,6 +39,8 @@ eak call add_circuit_block '{
   first sheet. When there is none the call is refused; add a sheet and pass its id.
 * `passive_size` (default 0603) is a minimum: a part grows where its power or voltage rating
   needs it.
+* To tidy a finished sheet run `LayoutSchematic` (ADR-0076). It re-places every part on the sheet, so
+  use it once at the end, not after each block.
 
 The response has `circuit_block`: `parts` (refdes, symbol id, value), `nets` (name, port, pins),
 `values` (each with formula and inputs), `assumptions`, `notes`, `warnings` and `basis`. In
