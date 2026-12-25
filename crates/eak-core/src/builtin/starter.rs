@@ -837,7 +837,12 @@ fn small_ics() -> Vec<ComponentDef> {
         soic8(),
         vec![unverified("supply_voltage_max", 5.5, "V")],
     );
-    v.push(made_by(c, MICROCHIP, "AT24C256C-SSHL-T", Some(AT24C256C_DS)));
+    v.push(made_by(
+        c,
+        MICROCHIP,
+        "AT24C256C-SSHL-T",
+        Some(AT24C256C_DS),
+    ));
 
     // Single op-amps in SOT-23-5: the two common pinouts differ, so each part has its own.
     let c = build(
@@ -1520,7 +1525,14 @@ fn header_2xn(n: usize) -> ComponentDef {
             side * 7.62,
             pin_top - 2.54 * row,
         ));
-        pads.push(tht(&num, side * 1.27, pad_top - 2.54 * row, 1.7, 1.0, i == 1));
+        pads.push(tht(
+            &num,
+            side * 1.27,
+            pad_top - 2.54 * row,
+            1.7,
+            1.0,
+            i == 1,
+        ));
     }
     let mut c = build(
         Head {
