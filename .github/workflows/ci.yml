@@ -37,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-release-docs.sh
-      - name: STATUS / FEATURE_MATRIX / README cite only scenarios ui-evidence runs (scripts/check-status-evidence.sh)
+      - name: STATUS / README cite only scenarios ui-evidence runs (scripts/check-status-evidence.sh)
         run: bash scripts/check-status-evidence.sh
       - name: Frontend install, typecheck, tests
         working-directory: apps/desktop
