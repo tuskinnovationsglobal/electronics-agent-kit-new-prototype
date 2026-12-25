@@ -42,9 +42,11 @@ fn run(e: &mut Engine, cmd: C) -> CommandResponse {
 }
 
 fn place(e: &mut Engine, comp: &str, value: Option<&str>) -> Id {
+    // Rows of 13 parts stay on the A4 sheet.
+    let n = e.project().schematic.symbols.len();
     let at = Point::mm(
-        20.0 * (e.project().schematic.symbols.len() as f64 + 1.0),
-        50.0,
+        20.0 * ((n % 13) as f64 + 1.0),
+        50.0 + 60.0 * (n / 13) as f64,
     );
     run(
         e,
@@ -55,6 +57,8 @@ fn place(e: &mut Engine, comp: &str, value: Option<&str>) -> Id {
             rotation: Rotation::R0,
             refdes: None,
             value: value.map(String::from),
+            mirror: false,
+            no_connects: vec![],
         },
     )
     .created[0]

@@ -324,9 +324,9 @@
     {
       "id": "a5-title-block",
       "do": "wait",
-      "title": "A5: the title block is shown as unavailable (IR v3, B1), not as a control",
-      "selector": "section[aria-label=\"Properties\"] [data-field=\"title-block\"] .unavail",
-      "text": "Unavailable",
+      "title": "A5: the document mode names the title block's fields",
+      "selector": "section[aria-label=\"Properties\"] [data-field=\"title-block\"] dd",
+      "text": "Title",
       "shot": false
     },
     {

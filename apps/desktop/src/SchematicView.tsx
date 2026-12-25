@@ -20,7 +20,7 @@ import { getDraggedComponent, setDraggedComponent, EAK_COMPONENT_MIME } from "./
 import { isTyping, type EditCtx } from "./EditContext";
 import { mmToNm, snapPoint } from "./editing";
 import { Coords, GridLayer, snapStepNm, useGridConfig } from "./grid";
-import type { Command, FlipAxis, Id, Point, Rotation, Snapshot, SymbolGeom, SymbolInstance } from "./types";
+import type { Command, FlipAxis, Id, LabelOrientation, Point, Rotation, SheetText, Snapshot, SymbolGeom, SymbolInstance } from "./types";
 import { powerPortShape, powerStyleOf, symbolDrawing, type DrawableSymbol } from "./render/symbolDraw";
 import { SymbolSvg } from "./tools/schematic/SymbolSvg";
 import { boundsOf, fromView, mm, toView } from "./viewport";
@@ -46,6 +46,7 @@ import {
   type WireMode,
 } from "./tools/schematic/placeTools";
 import { GraphicShape, SheetGraphics } from "./tools/schematic/SheetGraphics";
+import { labelRuns, SheetFrameSvg, TextSvg } from "./tools/schematic/SheetTexts";
 import { powerPortProblem, usePowerPorts } from "./settings/powerPorts";
 import { reportCanvas } from "./shell/viewState";
 import "./tools/schematic/schematic.css";
@@ -133,7 +134,9 @@ const objectAt = (e: { target: EventTarget }): [S.Kind, Id] | null => {
   const l = hit(e, "data-label-id");
   if (l) return ["label", l];
   const w = hit(e, "data-wire-id");
-  return w ? ["wire", w] : null;
+  if (w) return ["wire", w];
+  const d = hit(e, "data-bus-entry-id") ?? hit(e, "data-bus-id") ?? hit(e, "data-graphic-id");
+  return d ? ["drawn", d] : null;
 };
 
 /** Bus, bus entry or sheet drawing under the pointer (Delete tool). */
@@ -146,11 +149,14 @@ const drawnAt = (e: { target: EventTarget }): Command | null => {
   return g ? { type: "DeleteSheetGraphic", graphic_id: g } : null;
 };
 
-type Drag = { mode: "move" | "marquee"; from: Point; to: Point; additive: boolean };
+/** Turn (degrees, SVG) of an off-page outline drawn to the right, for each way a name can run. */
+const LABEL_TURN: Record<LabelOrientation, number> = { right: 0, left: 180, up: -90, down: 90 };
+
+type Drag = { mode: "move" | "marquee" | "field"; from: Point; to: Point; additive: boolean; text?: SheetText };
 
 /** The one selected object, if exactly one is selected. */
 const single = (s: S.Selection): [S.Kind, Id] | null =>
-  S.count(s) !== 1 ? null : s.symbols.length ? ["symbol", s.symbols[0]] : s.wires.length ? ["wire", s.wires[0]] : ["label", s.labels[0]];
+  S.count(s) !== 1 ? null : s.symbols.length ? ["symbol", s.symbols[0]] : s.wires.length ? ["wire", s.wires[0]] : s.labels.length ? ["label", s.labels[0]] : s.drawn ? ["drawn", s.drawn[0]] : null;
 
 export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = [], armPart, sheetId: docSheet, onOpenSheet, contextMenu }: Props) {
   const { schematic } = snapshot.project;
@@ -306,7 +312,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     flip: (axis: FlipAxis) => submit(S.flipCommands(snapshot, sheet.id, sel, axis), `Flip ${objects(sel.symbols.length)}`),
     remove: () => {
       if (S.isEmpty(sel)) return;
-      submit(S.deleteCommands(sel), `Delete ${objects(S.count(sel))}`);
+      submit(S.deleteCommands(snapshot, sel), `Delete ${objects(S.count(sel))}`);
       edit?.notify(`Deleted ${objects(S.count(sel))}: Ctrl+Z restores it.`);
       setSel(S.EMPTY);
     },
@@ -324,7 +330,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       if (!c) return;
       setClipboard(c);
       edit?.notify(`Cut ${objects(S.count(sel))}.`);
-      submit(S.deleteCommands(sel), `Cut ${objects(S.count(sel))}`);
+      submit(S.deleteCommands(snapshot, sel), `Cut ${objects(S.count(sel))}`);
       setSel(S.EMPTY);
     },
     /** Pastes the window's clipboard (copied on any sheet) at the pointer: new objects, nets by label name only. */
@@ -569,6 +575,10 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const inspector = useHasInspector();
   if (!sheet) return <p className="empty">This project has no schematic sheet.</p>;
 
+  // Texts as the engine lays them out for this sheet and its exported page (ADR-0084).
+  const texts = snapshot.geometry.texts ?? [];
+  const labelText = new Map(texts.filter((t) => t.field === null).map((t) => [t.object, t] as const));
+  const frame = snapshot.geometry.frames?.find((f) => f.sheet_id === sheet.id);
   const pinAt = new Map(
     snapshot.geometry.symbols.flatMap((s) => s.pins.map((p) => [`${s.id}/${p.number}`, p.position] as const)),
   );
@@ -586,7 +596,13 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   // box, Select all or Find similar; the press then acts as on the empty sheet.
   const pickAt = (e: { target: EventTarget }): [S.Kind, Id] | null => {
     const o = objectAt(e);
-    return o && filter[o[0]] ? o : null;
+    return o && S.allows(filter, o[0]) ? o : null;
+  };
+  /** The movable text of a placed part (designator, value, …) under the pointer. */
+  const fieldAt = (e: { target: EventTarget }): SheetText | null => {
+    const field = hit(e, "data-field");
+    const id = hit(e, "data-symbol-id");
+    return texts.find((t) => t.field !== null && t.field === field && t.object === id) ?? null;
   };
   const selectClick = (e: React.PointerEvent) => {
     const o = pickAt(e);
@@ -602,7 +618,9 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     start: (x, y, e) => {
       if (!edit || edit.busy) return false;
       const at = fromView(x, y);
-      const o = pickAt(e);
+      const under = pickAt(e);
+      // Buses and drawings are picked by the Select tool only: other tools work over them.
+      const o = under && under[0] === "drawn" && tool !== "select" ? null : under;
       pressed.current = null;
       downOnObject.current = !!o;
       if (!o && tool !== "select") return false;
@@ -611,7 +629,9 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
         setSel(S.pickGrouped(snapshot, sel, o[0], o[1], S.pickMode(e) === "replace" ? "replace" : "add"));
         if (o[0] === "symbol") onSelect(o[1]);
       }
-      setDrag({ mode: o ? "move" : "marquee", from: at, to: at, additive: S.pickMode(e) !== "replace" });
+      const text = o && tool === "select" ? fieldAt(e) : null;
+      if (text) setDrag({ mode: "field", from: at, to: at, additive: false, text });
+      else setDrag({ mode: o ? "move" : "marquee", from: at, to: at, additive: S.pickMode(e) !== "replace" });
       return true;
     },
     move: (x, y) => setDrag((d) => d && { ...d, to: fromView(x, y) }),
@@ -625,6 +645,13 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
         setSel(d.additive ? S.union(sel, found) : found);
         return;
       }
+      if (d.mode === "field") {
+        const { text } = d;
+        const owner = text && schematic.symbols[text.object];
+        const c = text?.field && owner ? S.moveFieldCommand(owner, { field: text.field, middle: text.middle, upright: text.upright }, snapDelta(d.from, to)) : null;
+        if (c) submit([c], "Move text");
+        return;
+      }
       submit(S.moveCommands(snapshot, sheet.id, sel, snapDelta(d.from, to)), `Move ${objects(S.count(sel))}`);
     },
     cancel: () => setDrag(null),
@@ -632,6 +659,19 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   // Live preview of a move: the commands the drop would submit, drawn over the sheet.
   const movePreview = drag?.mode === "move" ? S.moveCommands(snapshot, sheet.id, sel, snapDelta(drag.from, drag.to)) : [];
   const dragDelta = drag?.mode === "move" ? snapDelta(drag.from, drag.to) : null;
+  const moving = new Set(movePreview.flatMap((c) => (c.type === "MoveWire" || c.type === "DeleteWire" ? [c.wire_id] : [])));
+  const shiftOf = (d: Point): string => `translate(${mm(d.x)} ${-mm(d.y)})`;
+  const fieldShift = (t: SheetText): string | undefined => (drag?.mode === "field" && drag.text?.object === t.object && drag.text.field === t.field ? shiftOf(snapDelta(drag.from, drag.to)) : undefined);
+  /** Preview shift of a bus, bus entry or sheet drawing that moves with the drag. */
+  const drawnShift = (id: Id): string | undefined => {
+    for (const c of movePreview) {
+      if (c.type === "MoveBus" && c.bus_id === id && dragDelta) return shiftOf(dragDelta);
+      if (c.type === "MoveSheetGraphic" && c.graphic_id === id) return shiftOf(c.by);
+      const e = c.type === "MoveBusEntry" && c.entry_id === id ? schematic.bus_entries?.[id] : undefined;
+      if (e && c.type === "MoveBusEntry") return shiftOf({ x: c.bus_point.x - e.bus_point.x, y: c.bus_point.y - e.bus_point.y });
+    }
+    return undefined;
+  };
   const labelShift = (id: Id): string | undefined => {
     const c = movePreview.find((m) => m.type === "MoveNetLabel" && m.label_id === id);
     if (!c || c.type !== "MoveNetLabel") return undefined;
@@ -649,7 +689,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       setSel(S.pickGrouped(snapshot, sel, o[0], o[1], "replace"));
       if (o[0] === "symbol") onSelect(o[1]);
     }
-    const label = !o ? `Sheet ${sheet.name}` : o[0] === "symbol" ? `Part ${schematic.symbols[o[1]]?.refdes ?? ""}`.trim() : o[0] === "label" ? `Net label ${schematic.labels[o[1]]?.name ?? ""}`.trim() : "Wire";
+    const label = !o ? `Sheet ${sheet.name}` : o[0] === "symbol" ? `Part ${schematic.symbols[o[1]]?.refdes ?? ""}`.trim() : o[0] === "label" ? `Net label ${schematic.labels[o[1]]?.name ?? ""}`.trim() : o[0] === "wire" ? "Wire" : schematic.buses?.[o[1]] ? `Bus ${schematic.buses[o[1]].name}` : schematic.bus_entries?.[o[1]] ? "Bus entry" : "Drawing";
     setMenu({ x: e.clientX, y: e.clientY, target: o ? o[0] : "sheet", label });
   };
   const hiM = hi ? netMembers(sheetGroups(snapshot, sheet.id), hi) : null;
@@ -1028,10 +1068,11 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           <>
             <rect className="sheet" x={0} y={-mm(sheet.height)} width={mm(sheet.width)} height={mm(sheet.height)} />
             <GridLayer vb={vb} kind="schematic" cfg={grid} />
+            {frame && <SheetFrameSvg frame={frame} />}
           </>
         )}
       >
-        <SheetGraphics snapshot={snapshot} sheetId={sheet.id} />
+        <SheetGraphics snapshot={snapshot} sheetId={sheet.id} selected={sel.drawn} shift={drawnShift} />
         {guide && (
           <g className="guides" data-guide="crosshair" pointerEvents="none">
             <line x1={0} y1={toView(guide)[1]} x2={mm(sheet.width)} y2={toView(guide)[1]} />
@@ -1044,7 +1085,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             const [x1, y1] = toView(w.a);
             const [x2, y2] = toView(w.b);
             return (
-              <g key={w.id} data-wire-id={w.id} className={[S.has(sel, "wire", w.id) ? "selected" : "", hiM?.wires.has(w.id) ? "net-hi" : ""].filter(Boolean).join(" ") || undefined}>
+              <g key={w.id} data-wire-id={w.id} className={[S.has(sel, "wire", w.id) ? "selected" : "", hiM?.wires.has(w.id) ? "net-hi" : "", moving.has(w.id) ? "moving" : ""].filter(Boolean).join(" ") || undefined}>
                 <line className="wire" x1={x1} y1={y1} x2={x2} y2={y2} />
                 <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
               </g>
@@ -1077,11 +1118,11 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             y2={toView(entryPreview.b)[1]}
           />
         )}
-        {movePreview.flatMap((c) => {
-          if (c.type !== "MoveWire") return [];
+        {movePreview.flatMap((c, i) => {
+          if (c.type !== "MoveWire" && c.type !== "AddWire") return [];
           const [x1, y1] = toView(c.a);
           const [x2, y2] = toView(c.b);
-          return [<line key={`mv-${c.wire_id}`} className="wire preview" x1={x1} y1={y1} x2={x2} y2={y2} />];
+          return [<line key={`mv-${i}`} className="wire preview" x1={x1} y1={y1} x2={x2} y2={y2} />];
         })}
         {symbols.map((s) => {
           const [x, y] = toView(s.position);
@@ -1107,12 +1148,18 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
               <rect className="sym-hit" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
               <SymbolSvg drawing={drawing} activePin={pin?.symbol === s.id ? pin.pin : null} hiPins={hiM ? new Set(drawing.pins.map((p) => p.number).filter((n) => hiM.pinKeys.has(`${s.id}/${n}`))) : undefined} />
               {S.has(sel, "symbol", s.id) && <SelectionBox s={s} />}
-              <text className="refdes" x={x} y={y - hh - 1}>
-                {s.refdes}
-              </text>
-              <text className="value" x={x} y={y + hh + 2.5}>
-                {s.value}
-              </text>
+              {snapshot.geometry.texts ? (
+                texts.filter((t) => t.object === s.id && t.field !== null).map((t) => <TextSvg key={t.field} t={t} className={t.field ?? undefined} shift={fieldShift(t)} />)
+              ) : (
+                <>
+                  <text className="refdes" x={x} y={y - hh - 1}>
+                    {s.refdes}
+                  </text>
+                  <text className="value" x={x} y={y + hh + 2.5}>
+                    {s.value}
+                  </text>
+                </>
+              )}
             </g>
           );
         })}
@@ -1122,6 +1169,21 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             const [x, y] = toView(l.position);
             const style = l.kind === "power" ? powerStyleOf(l.name, l.power_style) : null;
             const port = style ? powerPortShape(style, x, y) : null;
+            const text = labelText.get(l.id);
+            const runs = labelRuns(l, text);
+            const along = LABEL_TURN[runs];
+            const upright = runs === "up" || runs === "down";
+            const turn = upright ? `rotate(-90 ${x} ${y})` : undefined;
+            const anchor = { textAnchor: runs === "left" || runs === "down" ? ("end" as const) : ("start" as const) };
+            const side = runs === "left" || runs === "down" ? -1 : 1;
+            const name = (dx: number, dy: number) =>
+              text ? (
+                <TextSvg t={text} />
+              ) : (
+                <text x={x + side * dx} y={y + dy} transform={turn} style={anchor}>
+                  {l.name}
+                </text>
+              );
             return (
               <g
                 key={l.id}
@@ -1141,15 +1203,11 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
                   </>
                 ) : l.scope === "off_page" ? (
                   <>
-                    <path className="port-shape" d={offPageShape(x, y, l.name)} />
-                    <text x={x + 1.6} y={y + 0.55}>
-                      {l.name}
-                    </text>
+                    <path className="port-shape" d={offPageShape(x, y, l.name)} transform={along ? `rotate(${along} ${x} ${y})` : undefined} />
+                    {name(1.6, 0.55)}
                   </>
                 ) : (
-                  <text x={x + 1} y={y - 0.8}>
-                    {l.name}
-                  </text>
+                  name(1, -0.8)
                 )}
               </g>
             );

@@ -122,7 +122,7 @@ describe("action registry", () => {
     expect(labels("schematic", "Place")).toEqual(["Place part", "Wire", "Bus", "Bus entry", "Power port GND", "Power port +3V3", "Power port +5V", "Power port AGND", "Power port CHASSIS", "Net / power label", "Net port (this sheet)", "Off-page connector", "No connect", "Label pin", "Line", "Rectangle", "Circle", "Text", "Fan out net labels", "Fan out no-connects", "Part: Resistor"]);
     expect(labels("pcb", "Place")).toEqual(["Via", "Board outline", "Copper zone", "Keep-out region", "Board cut-out", "PCB text", "Dimension"]);
     expect(labels("pcb", "Route")).toEqual(["Route track", "Auto-route all nets", "Clear all routing"]);
-    expect(labels("schematic", "Design")).toEqual(["Update PCB from schematic", "Design rules and net classes…", "Run ERC", "Annotate schematic", "Annotate options…"]);
+    expect(labels("schematic", "Design")).toEqual(["Update PCB from schematic", "Design rules and net classes…", "Run ERC", "Annotate schematic", "Annotate options…", "Sheet properties…"]);
     expect(labels("pcb", "Design")).toEqual(["Update PCB from schematic", "Design rules and net classes…", "Run DRC", "Run DFM (Fabricator standard)", "Auto-place footprints", "Refill zones", "Stitch zones"]);
     // the 3D view has no editing tools at all, only the board outputs and shared chrome
     expect(labels("3d", "Place")).toBeNull();
@@ -337,7 +337,7 @@ describe("dock actions (slice A3)", () => {
 });
 
 describe("schematic editing set and canvas context menu (slice B3)", () => {
-  const TARGETS = ["symbol", "wire", "label", "sheet"] as const;
+  const TARGETS = ["symbol", "wire", "label", "drawn", "sheet"] as const;
   const editor = () => {
     const ran: string[] = [];
     const state: Record<string, true | string> = {};
@@ -359,7 +359,8 @@ describe("schematic editing set and canvas context menu (slice B3)", () => {
     expect(labelsOf("symbol")).toEqual(expect.arrayContaining(["Cut", "Copy", "Duplicate", "Delete selection", "Rotate selection", "Mirror selection", "Mirror selection vertically", "Align left edges", "Distribute horizontally", "Array…", "Find similar objects", "Group", "Ungroup"]));
     expect(labelsOf("wire")).toEqual(expect.arrayContaining(["Highlight net", "Clear net highlight", "Cut", "Copy"]));
     expect(labelsOf("wire")).not.toContain("Rotate selection");
-    expect(labelsOf("sheet")).toEqual(["Paste", "Select all", "Find and replace…", "Clear net highlight"]);
+    expect(labelsOf("sheet")).toEqual(["Paste", "Select all", "Find and replace…", "Clear net highlight", "Sheet properties…"]);
+    expect(labelsOf("drawn")).toEqual(["Delete selection", "Cut", "Copy", "Duplicate", "Find similar objects", "Array…"]);
     // the PCB has no schematic context menu entries
     for (const t of TARGETS) expect(contextMenuFor(all, "pcb", t).filter((i) => i.id === "copy")).toEqual([]);
   });

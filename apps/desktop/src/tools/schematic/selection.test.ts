@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { fixture } from "../../fixture.test-data";
-import type { Snapshot } from "../../types";
+import type { Command, Rotation, Snapshot } from "../../types";
+import { sheetGroups } from "./nets";
 import {
   pickMode,
   EMPTY,
   asBatch,
   copy,
   deleteCommands,
+  flipCommands,
   marquee,
   moveCommands,
+  moveFieldCommand,
   moveSymbolsTo,
   pasteCommands,
   pick,
@@ -27,7 +30,7 @@ import {
   withGroups,
 } from "./selection";
 
-const mm = (v: number) => v * 1_000_000;
+const mm = (v: number) => Math.round(v * 1_000_000);
 const pt = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
 
 /** Fixture with the wire joining R1 pin 2 (54,50) to D1 pin 2 (76,50), GND label on D1 pin 1. */
@@ -76,25 +79,30 @@ describe("selection", () => {
 });
 
 describe("move", () => {
-  it("drags attached wire ends and pin labels, wire edits before the symbol move", () => {
+  it("drags attached wires with corners and pin labels, wire edits before the symbol move", () => {
     const snap = wired();
     const cmds = moveCommands(snap, "sht_1", { ...EMPTY, symbols: ["sym_d1"] }, pt(0, 10));
+    const x = 64_770_000; // the grid line nearest the middle
     expect(cmds).toEqual([
-      { type: "MoveWire", wire_id: "wir_1", a: pt(54, 50), b: pt(76, 60) },
+      { type: "MoveWire", wire_id: "wir_1", a: pt(54, 50), b: { x, y: mm(50) } },
+      { type: "AddWire", sheet_id: "sht_1", a: { x, y: mm(50) }, b: { x, y: mm(60) } },
+      { type: "AddWire", sheet_id: "sht_1", a: { x, y: mm(60) }, b: pt(76, 60) },
       { type: "MoveNetLabel", label_id: "lab_1", position: pt(84, 60) },
       { type: "MoveSymbol", symbol_id: "sym_d1", position: pt(80, 60) },
     ]);
   });
 
-  it("moves a selected wire whole and stretches wires sharing its ends", () => {
+  it("moves a selected wire sideways and joins its ends back to the pins they were on", () => {
     const snap = wired();
     snap.project.schematic.wires.wir_2 = { id: "wir_2", sheet_id: "sht_1", a: pt(76, 50), b: pt(76, 70) };
     snap.project.schematic.wires.wir_3 = { id: "wir_3", sheet_id: "sht_1", a: pt(0, 0), b: pt(5, 0) };
-    const cmds = moveCommands(snap, "sht_1", { ...EMPTY, wires: ["wir_1"] }, pt(-2, 0));
-    expect(cmds).toEqual([
-      { type: "MoveWire", wire_id: "wir_1", a: pt(52, 50), b: pt(74, 50) },
-      { type: "MoveWire", wire_id: "wir_2", a: pt(74, 50), b: pt(76, 70) },
+    // wir_2 already runs up from D1's pin, so only R1's side needs a new piece
+    expect(moveCommands(snap, "sht_1", { ...EMPTY, wires: ["wir_1"] }, pt(-2, 5))).toEqual([
+      { type: "MoveWire", wire_id: "wir_1", a: pt(54, 55), b: pt(76, 55) },
+      { type: "AddWire", sheet_id: "sht_1", a: pt(54, 50), b: pt(54, 55) },
     ]);
+    // between two pins a wire has nowhere to go along itself
+    expect(moveCommands(snap, "sht_1", { ...EMPTY, wires: ["wir_1"] }, pt(-2, 0))).toEqual([]);
   });
 
   it("deletes a wire that would collapse to a point", () => {
@@ -133,20 +141,135 @@ describe("move", () => {
   });
 });
 
+/** The snapshot after `cmds`, for the commands a drag sends (parts keep their pins' offsets). */
+function applied(before: Snapshot, cmds: Command[]): Snapshot {
+  const s = JSON.parse(JSON.stringify(before)) as Snapshot;
+  const sch = s.project.schematic;
+  let n = 0;
+  for (const c of cmds) {
+    if (c.type === "MoveWire") Object.assign(sch.wires[c.wire_id], { a: c.a, b: c.b });
+    else if (c.type === "DeleteWire") delete sch.wires[c.wire_id];
+    else if (c.type === "AddWire") {
+      n += 1;
+      sch.wires[`new_${n}`] = { id: `new_${n}`, sheet_id: "sht_1", a: c.a, b: c.b };
+    } else if (c.type === "MoveNetLabel") sch.labels[c.label_id].position = c.position;
+    else if (c.type === "MoveSymbol") {
+      const g = s.geometry.symbols.find((x) => x.id === c.symbol_id)!;
+      const d = { x: c.position.x - g.position.x, y: c.position.y - g.position.y };
+      g.position = c.position;
+      for (const p of g.pins) p.position = { x: p.position.x + d.x, y: p.position.y + d.y };
+    } else throw new Error(`unexpected ${c.type}`);
+  }
+  return s;
+}
+/** Which pins and labels are joined: the drawing's nets without its wires. */
+const nets = (s: Snapshot) =>
+  sheetGroups(s, "sht_1")
+    .map((g) => [...g.pinKeys, ...g.labels].sort().join(" "))
+    .filter(Boolean)
+    .sort();
+const straight = (s: Snapshot) => Object.values(s.project.schematic.wires).every((w) => (w.a.x === w.b.x) !== (w.a.y === w.b.y));
+
+describe("orthogonal drag", () => {
+  const wire = (s: Snapshot, id: string, a: { x: number; y: number }, b: { x: number; y: number }) => {
+    s.project.schematic.wires[id] = { id, sheet_id: "sht_1", a, b };
+  };
+  const D1 = { ...EMPTY, symbols: ["sym_d1"] };
+
+  it("slides an existing corner instead of adding one", () => {
+    const s = wired();
+    // R1.2 right to x = 76, then up to D1.2 moved to (80,70)
+    const d1 = s.geometry.symbols.find((g) => g.id === "sym_d1")!;
+    d1.position = pt(80, 70);
+    for (const p of d1.pins) p.position = { x: p.position.x, y: mm(70) };
+    s.project.schematic.symbols.sym_d1.position = pt(80, 70);
+    s.project.schematic.labels.lab_1.position = pt(84, 70);
+    wire(s, "wir_2", pt(76, 50), pt(76, 70));
+    const cmds = moveCommands(s, "sht_1", D1, pt(6, 4));
+    expect(cmds.filter((c) => c.type === "MoveWire" || c.type === "AddWire" || c.type === "DeleteWire")).toEqual([
+      { type: "MoveWire", wire_id: "wir_1", a: pt(54, 50), b: pt(82, 50) },
+      { type: "MoveWire", wire_id: "wir_2", a: pt(82, 50), b: pt(82, 74) },
+    ]);
+  });
+
+  it("slides a branch along its trunk", () => {
+    const s = wired();
+    s.project.schematic.wires = {};
+    wire(s, "trunk", pt(60, 30), pt(60, 80));
+    wire(s, "branch", pt(60, 50), pt(76, 50));
+    expect(moveCommands(s, "sht_1", D1, pt(0, 10)).slice(0, 2)).toEqual([
+      { type: "MoveWire", wire_id: "branch", a: pt(60, 60), b: pt(76, 60) },
+      { type: "MoveNetLabel", label_id: "lab_1", position: pt(84, 60) },
+    ]);
+  });
+
+  it("a part moved off a through wire stays joined to it", () => {
+    const s = wired();
+    s.project.schematic.wires = {};
+    wire(s, "through", pt(54, 50), pt(76, 50));
+    // R1's pin 2 end, and D1's pin 2 in the middle of a vertical wire
+    wire(s, "rail", pt(76, 20), pt(76, 90));
+    const after = applied(s, moveCommands(s, "sht_1", D1, pt(10, 5)));
+    expect(nets(after)).toEqual(nets(s));
+    expect(straight(after)).toBe(true);
+    expect(after.project.schematic.wires.rail).toEqual(s.project.schematic.wires.rail);
+  });
+
+  it("a label stub follows its pin; a turned part turns the label with it", () => {
+    const s = wired();
+    const l = s.project.schematic.labels.lab_1;
+    s.project.schematic.labels.lab_1 = { ...l, kind: "net", position: pt(86.54, 50), orientation: "right" };
+    wire(s, "stub", pt(84, 50), pt(86.54, 50));
+    expect(moveCommands(s, "sht_1", D1, pt(20, 0))).toContainEqual({ type: "MoveNetLabel", label_id: "lab_1", position: { x: mm(86.54) + mm(20), y: mm(50) } });
+    const turned = rotateCommands(s, "sht_1", D1);
+    expect(turned).toContainEqual({ type: "MoveNetLabel", label_id: "lab_1", position: { x: mm(80), y: mm(86.54) - mm(80) + mm(50) } });
+    expect(turned).toContainEqual({ type: "SetNetLabelOrientation", label_id: "lab_1", orientation: "up" });
+    expect(flipCommands(s, "sht_1", D1, "horizontal")).toContainEqual({ type: "SetNetLabelOrientation", label_id: "lab_1", orientation: "left" });
+  });
+
+  it("parallel wires between two parts get separate corners: no two nets touch", () => {
+    const s = wired();
+    s.project.schematic.wires = {};
+    s.project.schematic.labels = {};
+    const [r1, d1] = s.geometry.symbols;
+    const ys = [44.92, 47.46, 50, 52.54, 55.08];
+    r1.half_h = d1.half_h = mm(8);
+    r1.pins = ys.map((y, i) => ({ number: `${i + 1}`, name: "~", position: pt(54, y) }));
+    d1.pins = ys.map((y, i) => ({ number: `${i + 1}`, name: "~", position: pt(76, y) }));
+    ys.forEach((y, i) => wire(s, `w${i}`, pt(54, y), pt(76, y)));
+    for (const d of [pt(0, 10.16), pt(0, -7.62), pt(5.08, 2.54), pt(-5.08, 15.24)]) {
+      const after = applied(s, moveCommands(s, "sht_1", D1, d));
+      expect(nets(after)).toEqual(nets(s));
+      expect(straight(after)).toBe(true);
+    }
+  });
+
+  it("joins collinear pieces: moving a part out and back leaves one wire", () => {
+    const s = wired();
+    const out = applied(s, moveCommands(s, "sht_1", D1, pt(0, 10)));
+    out.project.schematic.symbols.sym_d1.position = pt(80, 60);
+    const back = applied(out, moveCommands(out, "sht_1", D1, pt(0, -10)));
+    expect(nets(back)).toEqual(nets(s));
+    expect(Object.values(back.project.schematic.wires).map((w) => [w.a, w.b])).toEqual([[pt(54, 50), pt(76, 50)]]);
+  });
+});
+
 describe("rotate, delete, copy/paste", () => {
   it("rotates a quarter turn and drags the wire end to the rotated pin", () => {
     const snap = wired();
     const cmds = rotateCommands(snap, "sht_1", { ...EMPTY, symbols: ["sym_r1"] });
     // R1 at (50,50): pin 2 at (54,50) turns to (50,54).
     expect(cmds).toEqual([
-      { type: "MoveWire", wire_id: "wir_1", a: pt(50, 54), b: pt(76, 50) },
+      { type: "MoveWire", wire_id: "wir_1", a: pt(50, 54), b: pt(63.5, 54) },
+      { type: "AddWire", sheet_id: "sht_1", a: pt(63.5, 54), b: pt(63.5, 50) },
+      { type: "AddWire", sheet_id: "sht_1", a: pt(63.5, 50), b: pt(76, 50) },
       { type: "RotateSymbol", symbol_id: "sym_r1", rotation: "R90" },
     ]);
     expect(rotateCommands(snap, "sht_1", { ...EMPTY, wires: ["wir_1"] })).toEqual([]);
   });
 
   it("deletes labels, wires, then symbols", () => {
-    expect(deleteCommands({ symbols: ["s"], wires: ["w"], labels: ["l"] })).toEqual([
+    expect(deleteCommands(fixture(), { symbols: ["s"], wires: ["w"], labels: ["l"] })).toEqual([
       { type: "DeleteNetLabel", label_id: "l" },
       { type: "DeleteWire", wire_id: "w" },
       { type: "DeleteSymbol", symbol_id: "s" },
@@ -162,6 +285,23 @@ describe("rotate, delete, copy/paste", () => {
       { type: "AddWire", sheet_id: "sht_1", a: pt(59, 55), b: pt(81, 55) },
       { type: "AddNetLabel", sheet_id: "sht_1", name: "GND", kind: "power", position: pt(89, 55) },
     ]);
+  });
+
+  it("a copy keeps mirroring, no-connects and label direction, so pins and wires still meet", () => {
+    const s = wired();
+    s.project.schematic.symbols.sym_d1.mirror = true;
+    s.project.schematic.no_connects = { nc_1: { id: "nc_1", symbol_id: "sym_d1", pin: "2" } };
+    s.project.schematic.labels.lab_1.orientation = "left";
+    const [part, label] = pasteCommands(copy(s, { symbols: ["sym_d1"], wires: [], labels: ["lab_1"] })!, "sht_1", pt(0, 20));
+    expect(part).toEqual({ type: "PlaceSymbol", sheet_id: "sht_1", component_id: "LED_0603", position: pt(80, 70), rotation: "R0", refdes: null, value: "Green", mirror: true, no_connects: ["2"] });
+    expect(label).toMatchObject({ type: "AddNetLabel", orientation: "left" });
+  });
+
+  it("moves a field text: the offset is from the part's origin to the middle of the text", () => {
+    const part = { ...fixture().project.schematic.symbols.sym_r1, rotation: "R90" as Rotation };
+    expect(moveFieldCommand(part, { field: "value", middle: pt(50, 47), upright: false }, pt(3, -1))).toEqual({ type: "SetFieldPlacement", symbol_id: "sym_r1", field: "value", placement: { offset: pt(3, -4) } });
+    expect(moveFieldCommand(part, { field: "refdes", middle: pt(47, 50), upright: true }, pt(0, 2))).toMatchObject({ placement: { offset: pt(-3, 2), rotation: "R90" } });
+    expect(moveFieldCommand(part, { field: "refdes", middle: pt(47, 50), upright: true }, pt(0, 0))).toBeNull();
   });
 
   it("wraps several commands in one Batch, passes one through, and none is nothing", () => {
@@ -233,6 +373,53 @@ describe("slice B3: arrange, array, similar, filter, paste on another sheet", ()
     expect(cmds.map((c) => c.type)).toEqual(["PlaceSymbol", "AddWire", "AddNetLabel"]);
     expect(cmds[2]).toEqual({ type: "AddNetLabel", sheet_id: "sht_2", name: "GND", kind: "power", position: pt(84, 50), scope: "global", power_style: "ground" });
     expect(cmds[0]).toMatchObject({ refdes: null });
+  });
+});
+
+describe("buses and drawings", () => {
+  function drawn(): Snapshot {
+    const s = wired();
+    const sch = s.project.schematic;
+    sch.buses = { bus_1: { id: "bus_1", sheet_id: "sht_1", name: "D[0..7]", points: [pt(20, 100), pt(60, 100)] } };
+    sch.bus_entries = { be_1: { id: "be_1", sheet_id: "sht_1", bus_id: "bus_1", bus_point: pt(30, 100), wire_point: pt(32, 98) } };
+    sch.graphics = { gfx_1: { id: "gfx_1", sheet_id: "sht_1", graphic: { kind: "line", a: pt(10, 10), b: pt(20, 10) } } };
+    sch.wires = { w: { id: "w", sheet_id: "sht_1", a: pt(32, 98), b: pt(32, 80) } };
+    return s;
+  }
+
+  it("a box selects them, an earlier selection keeps its three lists", () => {
+    const s = drawn();
+    expect(marquee(s, "sht_1", rectOf(pt(0, 90), pt(70, 110)))).toEqual({ ...EMPTY, drawn: ["bus_1", "be_1"] });
+    expect(pick(EMPTY, "drawn", "gfx_1", "replace")).toEqual({ ...EMPTY, drawn: ["gfx_1"] });
+    expect(prune({ ...EMPTY, drawn: ["gfx_1", "gone"] }, s)).toEqual({ ...EMPTY, drawn: ["gfx_1"] });
+    expect(groupCommand(s, { ...EMPTY, wires: ["w"], drawn: ["bus_1"] })).toMatch(/cannot be grouped/);
+  });
+
+  it("a moved bus takes its entries and their wires along; a drawing moves by the offset", () => {
+    expect(moveCommands(drawn(), "sht_1", { ...EMPTY, drawn: ["bus_1", "gfx_1"] }, pt(0, 5))).toEqual([
+      { type: "MoveWire", wire_id: "w", a: pt(32, 103), b: pt(32, 80) },
+      { type: "MoveBus", bus_id: "bus_1", points: [pt(20, 105), pt(60, 105)] },
+      { type: "MoveBusEntry", entry_id: "be_1", bus_point: pt(30, 105), wire_point: pt(32, 103) },
+      { type: "MoveSheetGraphic", graphic_id: "gfx_1", by: pt(0, 5) },
+    ]);
+  });
+
+  it("an entry moved on its own stays on its bus", () => {
+    expect(moveCommands(drawn(), "sht_1", { ...EMPTY, drawn: ["be_1"] }, pt(4, 5))).toContainEqual({ type: "MoveBusEntry", entry_id: "be_1", bus_point: pt(34, 100), wire_point: pt(36, 98) });
+    expect(moveCommands(drawn(), "sht_1", { ...EMPTY, drawn: ["be_1"] }, pt(0, 5))).toEqual([]);
+  });
+
+  it("copies a bus with its entries and a drawing, and deletes a bus once", () => {
+    const s = drawn();
+    const sel = { ...EMPTY, drawn: ["bus_1", "be_1", "gfx_1"] };
+    expect(pasteCommands(copy(s, sel)!, "sht_1", pt(0, 10))).toEqual([
+      { type: "AddBus", sheet_id: "sht_1", name: "D[0..7]", points: [pt(20, 110), pt(60, 110)], entries: [[pt(30, 110), pt(32, 108)]] },
+      { type: "AddSheetGraphic", sheet_id: "sht_1", graphic: { kind: "line", a: pt(10, 20), b: pt(20, 20) } },
+    ]);
+    expect(deleteCommands(s, sel)).toEqual([
+      { type: "DeleteSheetGraphic", graphic_id: "gfx_1" },
+      { type: "DeleteBus", bus_id: "bus_1" },
+    ]);
   });
 });
 

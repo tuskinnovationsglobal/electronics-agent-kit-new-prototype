@@ -39,6 +39,7 @@ import { collectProblems, uncheckedChecks, type Problem } from "./shell/problems
 import { outputRevisions } from "./shell/assetsModel";
 import { RulesDialog } from "./shell/RulesDialog";
 import { AnnotateDialog } from "./shell/AnnotateDialog";
+import { SheetPropertiesDialog } from "./shell/SheetPropertiesDialog";
 import { NewProjectDialog, OpenProjectDialog } from "./shell/ProjectDialogs";
 import { Toolbar } from "./shell/Toolbar";
 import { canvasControls, DocIdContext, modalOpen, setActiveEditor, setEditorTool } from "./shell/viewState";
@@ -135,7 +136,9 @@ const writeFlag = (key: string, on: boolean) => {
 };
 
 export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, home, apps, navRequest }: Props) {
-  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity">(null);
+  const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity">(null);
+  /** The sheet the Sheet properties dialog shows; null = the one in the active document. */
+  const [propsSheet, setPropsSheet] = useState<string | null>(null);
   // Proposal the activity view asked the review dialog to show first.
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentProject[]>([]);
@@ -255,6 +258,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   useEffect(() => saveDocState(snapshot.project.id, effective), [snapshot.project.id, openIds.join("|"), activeId]);
   const shown = visibleDocs(effective, docs, split);
   const activeKind = docs.find((d) => d.id === activeId)?.kind;
+  const sheetsById: Partial<Snapshot["project"]["schematic"]["sheets"]> = snapshot.project.schematic.sheets;
+  const dialogSheet = sheetsById[propsSheet ?? docs.find((d) => d.id === activeId)?.ref ?? ""];
   // The workspace whose dock layout is shown (spec UI-01: layout persists per workspace).
   const ctx: DocContext = docContext(activeKind);
   const layout = docks.get(ctx);
@@ -1178,7 +1183,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
             <ProjectTabs projects={projects} onSwitch={switchTo} onClose={closeProjectTab} onOpen={() => setDialog("open")} disabled={busy ? "An engine command is running" : undefined} />
           )}
           <div className="editor-area">
-            <DocTabs docs={openDocs} active={activeId} marker={docMarker} onSelect={open} onClose={closeOne} onCloseAll={closeAll} split={split} onSplit={() => setSplit((v) => !v)} />
+            <DocTabs docs={openDocs} active={activeId} marker={docMarker} onSelect={open} onClose={closeOne} onCloseAll={closeAll} split={split} onSplit={() => setSplit((v) => !v)} onSheetProperties={(id) => (setPropsSheet(id), setDialog("sheet"))} />
             <div className={`views ${shown.length > 1 ? "split" : "single"}`}>
               {openDocs.length === 0 && (
                 <div className="canvas-empty static" aria-label="No documents open">
@@ -1325,6 +1330,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       )}
       {dialog === "annotate" && (
         <AnnotateDialog busy={busy} selected={selectedSymbol ? selected ?? undefined : undefined} apply={executeChecked} onClose={() => setDialog(null)} />
+      )}
+      {dialog === "sheet" && dialogSheet && (
+        <SheetPropertiesDialog key={dialogSheet.id} sheet={dialogSheet} busy={busy} apply={executeChecked} onClose={() => (setPropsSheet(null), setDialog(null))} />
       )}
       {dialog === "bom" && <BomExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}
       {dialog === "outputs" && <DocumentExportDialog revision={revision} busy={busy} onExported={outputExported} onClose={() => setDialog(null)} />}

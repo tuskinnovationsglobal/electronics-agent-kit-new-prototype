@@ -34,7 +34,7 @@ export interface ActionDeps {
   projects: OpenProject[];
   sideViews: { id: SideView; label: string }[];
   edaViews: { id: string; label: string; shortcut?: string }[];
-  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "release" | "proposals" | "activity") => void;
+  dialog: (d: "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity") => void;
   save: () => void;
   undo: () => void;
   redo: () => void;
@@ -136,7 +136,7 @@ export function commonActions(d: ActionDeps): Action[] {
     { id: "select", label: "Select tool", title: "Select tool (key 1)", docs: EDITING, menu: "Edit", sep: true, toolbar: "edit", icon: "select", enabled: () => true, run: () => d.tool("select") },
     { id: "move", label: "Move tool", title: "Move tool (schematic key 6, PCB key 3)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "move", enabled: () => true, run: () => d.tool("move") },
     { id: "rotate", label: "Rotate selection", title: "Rotate selection (key R)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "rotate", hint: "R", context: ["symbol"], contextSep: true, enabled: viaEditor(d, "rotate", needSel), run: () => runVia(d, "rotate", d.rotateSel) },
-    { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "delete", context: ["symbol", "wire", "label"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
+    { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "delete", context: ["symbol", "wire", "label", "drawn"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
     { id: "deselect", label: "Clear selection", keys: ["Escape"], menu: "Edit", enabled: () => (d.selected ? true : "Nothing is selected"), run: () => d.select(null) },
 
     { id: "zout", label: "Zoom out", docs: EDITING, menu: "View", toolbar: "view", icon: "zoom-out", enabled: () => true, run: () => d.zoomBy(1.4) },
@@ -290,6 +290,7 @@ export function schematicActions(d: ActionDeps): Action[] {
     { id: "erc", label: "Run ERC", docs: SCH, menu: "Design", toolbar: "checks", icon: "erc", enabled: idle, run: () => d.check("erc") },
     { id: "annotate", label: "Annotate schematic", docs: SCH, menu: "Design", enabled: idle, run: () => d.execute({ type: "Annotate" }) },
     { id: "annotate-options", label: "Annotate options…", docs: SCH, menu: "Design", enabled: idle, run: () => d.dialog("annotate") },
+    { id: "sheet-properties", label: "Sheet properties…", title: "Size, orientation and title block of this sheet (SetSheetSize, SetSheetFormat)", docs: SCH, menu: "Design", context: ["sheet"], contextSep: true, enabled: idle, run: () => d.dialog("sheet") },
     { id: "sim", label: "Run simulation…", short: "Simulate", title: "Open the Simulation panel (ngspice)", docs: SCH, menu: "Simulation", toolbar: "checks", icon: "simulate", enabled: () => true, run: () => d.showBottom("sim") },
   ];
 }
@@ -394,7 +395,9 @@ export const workspaceActions = (d: ActionDeps): Action[] => [...commonActions(d
  * bound twice.
  */
 export function schematicEditActions(d: ActionDeps): Action[] {
-  const OBJ = ["symbol", "wire", "label"] as const;
+  const OBJ = ["symbol", "wire", "label", "drawn"] as const;
+  /** Kinds a group can hold (ADR-0045). */
+  const GROUPED = ["symbol", "wire", "label"] as const;
   const op = (id: string, label: string, more: Partial<Action> = {}): Action => ({
     id,
     label,
@@ -424,7 +427,7 @@ export function schematicEditActions(d: ActionDeps): Action[] {
     op("distribute-x", "Distribute horizontally", { title: "Space three or more parts evenly from left to right", context: ["symbol"] }),
     op("distribute-y", "Distribute vertically", { title: "Space three or more parts evenly from bottom to top", context: ["symbol"] }),
     op("array", "Array…", { title: "Paste copies of the selection on a grid of columns and rows (one Batch)", context: OBJ }),
-    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (Group, one undo step)", hint: "Mod+G", context: OBJ, contextSep: true }),
-    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are (Ungroup)", hint: "Mod+Shift+G", context: OBJ }),
+    op("group", "Group", { sep: true, title: "Group the selected objects so they select and move together (Group, one undo step)", hint: "Mod+G", context: GROUPED, contextSep: true }),
+    op("ungroup", "Ungroup", { title: "Dissolve the groups of the selection; the objects stay where they are (Ungroup)", hint: "Mod+Shift+G", context: GROUPED }),
   ];
 }

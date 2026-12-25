@@ -1082,11 +1082,12 @@ pub fn title_rows(format: Option<&DrawingFormat>) -> Vec<TitleRow> {
     if !sheet.into_iter().all(has) {
         rows.push(TitleRow::Sheet);
     }
-    rows.push(if has(FieldSource::ProjectRevision) {
-        TitleRow::Date
-    } else {
-        TitleRow::Revision
-    });
+    let dated = fields.iter().any(|f| f.label.trim() == "Date");
+    if !has(FieldSource::ProjectRevision) {
+        rows.push(TitleRow::Revision);
+    } else if !dated {
+        rows.push(TitleRow::Date);
+    }
     rows.extend([TitleRow::Status, TitleRow::Hash, TitleRow::Tool]);
     rows
 }

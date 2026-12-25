@@ -8,6 +8,7 @@ export const FILTER_KINDS: readonly { kind: Kind; label: string }[] = [
   { kind: "symbol", label: "Parts (symbols)" },
   { kind: "wire", label: "Wires" },
   { kind: "label", label: "Net labels and power ports" },
+  { kind: "drawn", label: "Buses and drawings" },
 ];
 
 const KEY = "eak.schematic.selectFilter";
@@ -16,7 +17,7 @@ const listeners = new Set<() => void>();
 function load(): Filter {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Filter> | null;
-    if (raw && typeof raw === "object") return { symbol: raw.symbol !== false, wire: raw.wire !== false, label: raw.label !== false };
+    if (raw && typeof raw === "object") return { symbol: raw.symbol !== false, wire: raw.wire !== false, label: raw.label !== false, drawn: raw.drawn !== false };
   } catch {
     /* storage unavailable or corrupt: everything selectable */
   }
