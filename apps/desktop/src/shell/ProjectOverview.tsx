@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { ago } from "../ProjectHome";
 import { Fact, Pill, Section, StatusDot, type Tone } from "../design/ui";
 import { term, type SessionInfo } from "../terminal/api";
-import type { Check, CheckResult, ConnectivityReport, DomainReport, EngineEvent, Snapshot } from "../types";
+import type { Check, CheckResult, ConnectivityReport, DomainReport, EngineEvent, Project, Snapshot } from "../types";
 import { netNames } from "./panels";
 
 interface Props {
