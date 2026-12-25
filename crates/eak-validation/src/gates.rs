@@ -471,13 +471,14 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         &["ERC-011", "ERC-022", "ERC-023", "ERC-024"],
     ));
 
-    // Mechanical fit (MECH-001..004): height limits, body collisions, 3D data and the declared
-    // enclosure mounting holes; UNKNOWN when a limit, the enclosure or body data is missing.
+    // Mechanical fit (MECH-001..005): height limits, body collisions, 3D data, the declared
+    // enclosure mounting holes and bodies within the board outline; UNKNOWN when a limit, the
+    // enclosure, the outline or body data is missing.
     gates.push(rules_gate(
         "mechanical_fit",
         "Part heights, body collisions and enclosure mounting holes within the declared limits",
         &mech::run(&at_defaults),
-        &["MECH-001", "MECH-002", "MECH-003", "MECH-004"],
+        &["MECH-001", "MECH-002", "MECH-003", "MECH-004", "MECH-005"],
     ));
 
     // Return-path continuity: advisory (a signal-integrity concern, not a fabrication fault),
