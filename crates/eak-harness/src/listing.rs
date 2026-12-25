@@ -1,0 +1,363 @@
+//! The tool set an MCP client is shown (ADR-0083). Every schema of every tool costs an agent more
+//! context than its task, so `tools/list` returns a core set in design order. Nothing is removed:
+//! `find_tools` searches every tool, `describe_tool` returns a schema and adds the tool to the
+//! listing, `call_tool` runs a tool for a client that only calls listed ones, and an unlisted tool
+//! can still be called by its name. `eak mcp --all-tools` or `EAK_MCP_TOOLS=full` lists everything.
+
+use crate::tools::{fail, props, str_schema, Category, ErrorCode, Fail, ToolSpec};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const FIND: &str = "find_tools";
+pub const DESCRIBE: &str = "describe_tool";
+pub const CALL: &str = "call_tool";
+/// `full` lists every tool.
+pub const ENV_TOOLS: &str = "EAK_MCP_TOOLS";
+/// Matches `find_tools` returns.
+const FOUND: usize = 15;
+
+/// The core set: tool and the description shown in the listing.
+const CORE: &[(&str, &str)] = &[
+    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision."),
+    ("design_stage", "The stage the design is in, what holds each gate, and the tool to run next."),
+    ("create_project", "Create a project folder."),
+    ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
+    ("list_library_components", "Search or list the parts in the library. Never invent a part."),
+    ("get_component", "One part: pins, footprint, pin map, ratings, provenance."),
+    ("AddSheet", "Add a sheet. One function per sheet."),
+    ("list_circuit_blocks", "Ready circuits add_circuit_block can draw, with their required parameters."),
+    ("add_circuit_block", "Draw a ready circuit with computed values. Parameters: call_tool describe_circuit_block."),
+    ("PlaceSymbol", "Place a part on a sheet, on the 2.54 mm grid."),
+    ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
+    ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
+    ("SetNoConnect", "Mark a pin as deliberately unconnected."),
+    ("TidySheet", "Re-arrange one sheet and redraw its wires; the netlist does not change."),
+    ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
+    ("render_schematic", "Draw the sheets to SVG and PDF files. Look at the picture after every sheet."),
+    ("schematic_readability", "Neatness findings SCH-001 to SCH-015 with location and fix. Errors hold the PCB gate."),
+    ("run_check", "Run erc, drc, mech, dfm or all, with findings and suggested fixes. No errors does not prove the design correct."),
+    ("SetBoardOutline", "Set the board outline polygon."),
+    ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),
+    ("AutoPlace", "Place the footprints inside the outline: a starting point to correct."),
+    ("MoveFootprint", "Move, rotate or flip one footprint."),
+    ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
+    ("AutoRoute", "Route the remaining nets, or only the nets named."),
+    ("run_gates", "Fail-closed board gates; only PASS passes, and unknown is not a pass."),
+    ("export_manufacturing", "Compile the output package. draft false is refused until ERC and DRC are clean."),
+    ("Undo", "Undo the latest change."),
+    ("save_checkpoint", "Save a named snapshot before a risky step."),
+    ("proposal_submit", "Propose mode: hand your proposal to the person who applies it."),
+    ("guide", "The harness guide, or with topic playbook the engineering playbook and decision tree."),
+    (FIND, "Search every EAK tool by keyword. Most tools are not in this list."),
+    (DESCRIBE, "The full description and input schema of one tool."),
+    (CALL, "Run any EAK tool by name, listed or not."),
+];
+
+/// Tools that belong in the core set and that a build may not have.
+const IF_PRESENT: &[&str] = &[
+    "LayoutSchematic",
+    "search_parts",
+    "describe_part",
+    "render_board",
+];
+
+fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
+    ToolSpec {
+        name: name.into(),
+        category: Category::Discovery,
+        description: description.into(),
+        input_schema,
+        class: None,
+        rerun_checks: vec![],
+    }
+}
+
+/// The three tools that reach the rest.
+pub(crate) fn tool_specs() -> Vec<ToolSpec> {
+    let query = str_schema("keywords; omit for every tool name by category");
+    let name = || str_schema("exact tool name");
+    let arguments = json!({"type": "object", "description": "that tool's arguments"});
+    vec![
+        discovery(
+            FIND,
+            "Search every EAK tool by keyword. Returns name, category and a one-line description, best match first.",
+            props(json!({"query": query}), &[]),
+        ),
+        discovery(
+            DESCRIBE,
+            "Full description and input schema of one tool. An MCP server also adds the tool to its listing.",
+            props(json!({"tool": name()}), &["tool"]),
+        ),
+        discovery(
+            CALL,
+            "Run any EAK tool by name with its arguments, for clients that can call only listed tools. The same checks, gates and log apply as in a direct call.",
+            props(json!({"tool": name(), "arguments": arguments}), &["tool"]),
+        ),
+    ]
+}
+
+/// The tool and arguments inside a `call_tool` call.
+pub(crate) fn unwrap_call(args: &Value) -> Result<(String, Value), String> {
+    let tool = args.get("tool").and_then(Value::as_str).unwrap_or("");
+    if tool.is_empty() || tool == CALL {
+        return Err("tool must name the EAK tool to run; search with find_tools".into());
+    }
+    let mut inner = match args.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(v) => v.clone(),
+    };
+    if let (Some(m), Some(outer)) = (inner.as_object_mut(), args.as_object()) {
+        for key in ["project_dir", "project_id"] {
+            if let Some(v) = outer.get(key) {
+                m.entry(key).or_insert_with(|| v.clone());
+            }
+        }
+    }
+    Ok((tool.to_string(), inner))
+}
+
+/// Lower-case words of a tool name: `AddSheet`, `run_check`.
+fn words(name: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for c in name.chars() {
+        if c.is_uppercase() || !c.is_alphanumeric() {
+            out.push(String::new());
+        }
+        if let (true, Some(w)) = (c.is_alphanumeric(), out.last_mut()) {
+            w.extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+fn score(t: &ToolSpec, query: &[String]) -> usize {
+    let (name, parts) = (t.name.to_lowercase(), words(&t.name));
+    let description = t.description.to_lowercase();
+    query
+        .iter()
+        .map(|q| {
+            if parts.contains(q) || name == *q {
+                4
+            } else if name.contains(q.as_str()) {
+                3
+            } else {
+                usize::from(description.contains(q.as_str()))
+            }
+        })
+        .sum()
+}
+
+fn first_sentence(s: &str) -> &str {
+    s.split_once(". ").map_or(s, |(first, _)| first)
+}
+
+fn find(query: &str) -> Value {
+    let query: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let specs = crate::tools::tool_specs();
+    if query.is_empty() {
+        let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for t in specs {
+            let category = json!(t.category).as_str().unwrap_or("").to_string();
+            by.entry(category).or_default().push(t.name);
+        }
+        return json!({"tools_by_category": by});
+    }
+    let mut hits: Vec<(usize, &ToolSpec)> = specs
+        .iter()
+        .map(|t| (score(t, &query), t))
+        .filter(|(s, _)| *s > 0)
+        .collect();
+    hits.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+    let line = |t: &ToolSpec| {
+        let description = first_sentence(&t.description);
+        json!({"name": t.name, "category": t.category, "description": description})
+    };
+    let tools: Vec<Value> = hits.iter().take(FOUND).map(|(_, t)| line(t)).collect();
+    json!({"matches": hits.len(), "tools": tools, "next": "describe_tool gives the input schema"})
+}
+
+pub(crate) fn dispatch(tool: &str, args: &Value) -> Result<Value, Fail> {
+    if tool == FIND {
+        let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+        return Ok(find(query));
+    }
+    if tool == CALL {
+        // `route::invoke` replaces this call with the inner one.
+        let why = "call the inner tool by its own name on this interface";
+        return Err(fail(ErrorCode::InvalidArguments, why));
+    }
+    let name = args.get("tool").and_then(Value::as_str).unwrap_or("");
+    match crate::tools::find_spec(name) {
+        Some(t) => Ok(json!(t)),
+        None => Err(Fail(
+            ErrorCode::NotFound,
+            format!("no tool named {name:?}"),
+            find(&words(name).join(" ")),
+        )),
+    }
+}
+
+/// What one MCP session lists.
+#[derive(Debug, Default)]
+pub struct Listing {
+    full: bool,
+    revealed: BTreeSet<String>,
+    changed: bool,
+}
+
+impl Listing {
+    pub fn new(full: bool) -> Listing {
+        Listing {
+            full,
+            ..Listing::default()
+        }
+    }
+
+    /// Every tool when the flag was given or `EAK_MCP_TOOLS=full`.
+    pub fn from_env(all_tools: bool) -> Listing {
+        let full = std::env::var(ENV_TOOLS).is_ok_and(|v| v.eq_ignore_ascii_case("full"));
+        Listing::new(all_tools || full)
+    }
+
+    /// Add a described tool to the listing.
+    pub(crate) fn reveal(&mut self, name: &str) {
+        let listed = self.full || IF_PRESENT.contains(&name) || CORE.iter().any(|c| c.0 == name);
+        if !listed && self.revealed.insert(name.to_string()) {
+            self.changed = true;
+        }
+    }
+
+    /// Whether the listing changed since the last call.
+    pub(crate) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The `tools` array of `tools/list`.
+    pub fn tools(&self) -> Vec<Value> {
+        let specs = crate::tools::tool_specs();
+        if self.full {
+            return specs.iter().map(full_entry).collect();
+        }
+        let by_name = |name: &str| specs.iter().find(|t| t.name == name);
+        let core = CORE
+            .iter()
+            .filter_map(|(name, text)| by_name(name).map(|t| entry(t, text)));
+        let present = IF_PRESENT.iter().filter_map(|name| by_name(name));
+        let revealed = self.revealed.iter().filter_map(|name| by_name(name));
+        core.chain(present.map(|t| entry(t, first_sentence(&t.description))))
+            .chain(revealed.map(full_entry))
+            .collect()
+    }
+}
+
+fn full_entry(t: &ToolSpec) -> Value {
+    let category = json!(t.category);
+    let text = format!("[{}] {}", category.as_str().unwrap_or(""), t.description);
+    json!({"name": t.name, "description": text, "inputSchema": t.input_schema})
+}
+
+/// A core entry: the arguments every tool shares are named without their long descriptions.
+fn entry(t: &ToolSpec, description: &str) -> Value {
+    let mut schema = t.input_schema.clone();
+    for (key, text) in [
+        ("project_dir", "default: this session's project"),
+        ("project_id", "optional check"),
+        ("expected_revision", "current revision"),
+    ] {
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            p["description"] = json!(text);
+        }
+    }
+    json!({"name": t.name, "description": description, "inputSchema": schema})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn names(l: &Listing) -> Vec<String> {
+        let tools = l.tools();
+        let name = |t: &Value| t["name"].as_str().unwrap().to_string();
+        tools.iter().map(name).collect()
+    }
+
+    /// Before ADR-0083 the listing was about 204 KB.
+    #[test]
+    fn the_default_listing_stays_within_its_budget() {
+        let size = |full: bool| {
+            let tools = Listing::new(full).tools();
+            let bytes = json!({ "tools": tools }).to_string().len();
+            // Written past the test harness, so the CI log always shows the measured size.
+            let mut log = std::io::stderr();
+            let count = tools.len();
+            let _ = writeln!(log, "tools/list full={full}: {count} tools, {bytes} bytes");
+            (count, bytes)
+        };
+        let (_, bytes) = size(false);
+        assert!(bytes < 40_000, "{bytes} bytes");
+        assert_eq!(size(true).0, crate::tools::tool_specs().len());
+    }
+
+    #[test]
+    fn circuit_blocks_cost_the_listing_little() {
+        let tools = Listing::new(false).tools();
+        let blocks: Vec<&Value> = tools
+            .iter()
+            .filter(|t| t["name"].as_str().unwrap().contains("ircuit"))
+            .collect();
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        let bytes = json!(blocks).to_string().len();
+        assert!(bytes < 3_000, "{bytes} bytes");
+    }
+
+    #[test]
+    fn every_core_tool_exists() {
+        let listed = names(&Listing::new(false));
+        for (name, text) in CORE {
+            assert!(listed.iter().any(|n| n == name), "{name} does not exist");
+            assert!(text.len() < 130, "{name}: keep the description tight");
+        }
+    }
+
+    #[test]
+    fn a_tool_outside_the_core_is_found_described_and_then_listed() {
+        let hits = find("differential pair");
+        let found = hits["tools"].as_array().unwrap();
+        assert!(found.iter().any(|t| t["name"] == "SetDiffPair"), "{hits}");
+        let mut l = Listing::new(false);
+        assert!(!names(&l).contains(&"SetDiffPair".to_string()));
+        l.reveal("SetDiffPair");
+        assert!(l.take_changed() && !l.take_changed());
+        assert!(names(&l).contains(&"SetDiffPair".to_string()));
+        l.reveal("PlaceSymbol");
+        assert!(!l.take_changed(), "a core tool is already listed");
+        let all = find("");
+        assert!(all["tools_by_category"]["design"].is_array(), "{all}");
+    }
+
+    #[test]
+    fn a_wrapped_call_names_an_inner_tool_and_keeps_the_project() {
+        let args =
+            json!({"tool": "Annotate", "arguments": {"expected_revision": 3}, "project_id": "p"});
+        let (tool, inner) = unwrap_call(&args).unwrap();
+        assert_eq!(tool, "Annotate");
+        assert_eq!(inner, json!({"expected_revision": 3, "project_id": "p"}));
+        assert!(unwrap_call(&json!({"tool": CALL})).is_err());
+        assert!(unwrap_call(&json!({})).is_err());
+    }
+
+    #[test]
+    fn the_plan_schema_publishes_the_intended_connectivity() {
+        let plan = crate::tools::find_spec("design_plan").unwrap();
+        let intent = &plan.input_schema["properties"]["intent"];
+        let item = &intent["properties"]["connections"]["items"];
+        assert!(item["properties"]["net"].is_object(), "{intent}");
+        assert_eq!(item["properties"]["pins"]["type"], "array");
+    }
+}

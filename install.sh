@@ -5,6 +5,7 @@
 # Force a mode (the variable goes on the shell, AFTER the pipe):
 #   curl -fsSL .../install.sh | bash -s -- --source        (or EAK_INSTALL_MODE=source)  build from source
 #   curl -fsSL .../install.sh | bash -s -- --prebuilt      (or EAK_INSTALL_MODE=prebuilt) prebuilt only, fail if none
+# Prebuilt means the newest release, release candidates included; --stable (or EAK_STABLE=1) takes only final ones.
 # Other arguments (--uninstall, --clean-cache, --no-launch, --yes, --force, --ref X) go to the chosen installer.
 #
 # Works piped from curl (no reliance on a script directory) and from a clone: a clone uses its own
@@ -34,11 +35,11 @@ esac
 case "$REPO" in */*) ;; *) echo "invalid EAK_REPO '$REPO' (want owner/name)" >&2; exit 2 ;; esac
 
 # auto: the verified prebuilt (built by the release workflow from a CI-green commit, SHA-256 checked) is
-# the fast path when one is published; otherwise build the source, and say so. Never an old release.
+# the fast path when one is published; otherwise build the source, and say so.
 if [ "$MODE" = auto ]; then
   MODE=source
   if command -v curl >/dev/null 2>&1 \
-    && curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/$REPO/releases?per_page=30" 2>/dev/null | grep -q '"tag_name": *"prebuilt-'; then
+    && curl -fsSL --proto '=https' --tlsv1.2 "https://api.github.com/repos/$REPO/releases?per_page=100" 2>/dev/null | grep -qE '"tag_name": *"(v[0-9]+\.[0-9]+\.[0-9]+|prebuilt-[0-9])'; then
     MODE=prebuilt
     echo "EAK: a verified prebuilt release is published: installing it (fast path). Pass --source to build from source instead." >&2
   else

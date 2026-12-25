@@ -423,6 +423,23 @@ fn resistor_divider() {
 }
 
 #[test]
+fn blocks_pass_the_design_review_rules() {
+    for block in CircuitBlock::examples() {
+        let kind = block.kind();
+        let mut e = engine();
+        add(&mut e, block);
+        let r = eak_validation::erc::run(e.project());
+        let review: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| ("ERC-026"..="ERC-032").contains(&f.rule_id.as_str()))
+            .map(|f| &f.message)
+            .collect();
+        assert!(review.is_empty(), "{kind}: {review:?}");
+    }
+}
+
+#[test]
 fn a_block_is_one_undo_step_and_one_group() {
     let mut e = engine();
     let before = e.project().clone();

@@ -28,8 +28,9 @@
   - Callers that read built-in pins from `list_library_components` must use `describe_part`.
   - The USB-C receptacle does not fit until slotted and non-plated holes exist: its shell tabs are
     drawn with round holes. It must be corrected before a board with it is ordered.
-  - KiCad footprint files measure Y downwards and EAK upwards. `import_kicad_part` converts;
-    `eak_core::kicad_import::import_footprint` itself still returns the coordinates as written, so
-    other callers (the desktop folder import) need the same conversion. Open issue.
+  - KiCad footprint files measure Y downwards and EAK upwards. `import_footprint` converts, once, for
+    every caller, and `export_footprint` converts back (fixed 2026-12-25; before that the desktop
+    imports stored mirror images). Footprints imported earlier stay mirrored until imported again:
+    nothing in the stored part tells them from correct ones.
   - The import writes to the project library only, not to the user library of the desktop app.
 - **Source requirement:** LIB-01.

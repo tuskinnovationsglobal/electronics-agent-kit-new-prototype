@@ -6,9 +6,11 @@
 //! - `claude mcp add -s local <name> -- <command> [args...]`, `claude mcp get <name>`,
 //!   `claude mcp remove <name> -s local`; local scope is keyed to the folder the command runs in
 //!   and kept in the user's Claude config, so nothing is written into the project folder;
+//! - `claude --append-system-prompt <prompt>` adds to the default system prompt, in both surfaces;
 //! - headless: `claude -p <prompt> --output-format stream-json --verbose`, one JSON event per line.
 
 use super::{check_prompt, line_value};
+use crate::playbook::BRIEF;
 use crate::probe::{self, Output, CHANGE_TIMEOUT, PROBE_TIMEOUT};
 use crate::{
     clip, identity_env, server_command, AgentEvent, AgentTool, Auth, Parser, Registration, Surface,
@@ -120,7 +122,11 @@ impl AgentTool for Claude {
             check_prompt(p)?;
         }
         match surface {
-            Surface::Terminal => Ok(prompt.map(|p| vec![p.to_string()]).unwrap_or_default()),
+            Surface::Terminal => {
+                let mut args = vec!["--append-system-prompt".to_string(), BRIEF.into()];
+                args.extend(prompt.map(String::from));
+                Ok(args)
+            }
             Surface::Headless => {
                 let p = prompt.ok_or("a headless session needs a first message")?;
                 // EAK's own MCP tools are allowed without a prompt (nobody can answer one in a
@@ -132,6 +138,8 @@ impl AgentTool for Claude {
                     "--output-format".into(),
                     "stream-json".into(),
                     "--verbose".into(),
+                    "--append-system-prompt".into(),
+                    BRIEF.into(),
                     "-p".into(),
                     p.to_string(),
                 ])
@@ -359,6 +367,7 @@ mod tests {
             .unwrap();
         assert_eq!(a.last().map(String::as_str), Some("add a USB-C input"));
         assert!(a.contains(&"stream-json".to_string()));
+        assert!(a.contains(&BRIEF.to_string()));
         assert!(Claude.launch_args(Surface::Headless, None).is_err());
         assert!(Claude
             .launch_args(Surface::Terminal, Some("--dangerous"))

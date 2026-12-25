@@ -20,6 +20,9 @@ parameters in one step (ADR-0077). Use one instead of drawing these circuits by 
 | `reset_button` | button, pull-up, debounce capacitor | `supply_v` |
 | `resistor_divider` | two resistors, optional filter capacitor | `vin_v`, `vout_v` |
 
+An MCP client sees `list_circuit_blocks` and `add_circuit_block` in its tool list. The parameters
+of a kind come from `describe_circuit_block`, run through `call_tool` when it is not listed.
+
 ## Call
 
 ```sh

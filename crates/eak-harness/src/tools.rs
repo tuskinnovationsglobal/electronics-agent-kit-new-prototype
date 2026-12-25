@@ -164,12 +164,32 @@ fn plain(name: &str, category: Category, description: &str, input_schema: Value)
     }
 }
 
+/// `design_plan`'s `intent`: the net each pin is meant to be on (`design::parse_intent`).
+fn intent_schema() -> Value {
+    let pins = json!({"type": "array", "items": {"type": "string"}, "description": "pins as REFDES.PIN, e.g. U1.2"});
+    let connection = props(
+        json!({"net": str_schema("net name"), "pins": pins}),
+        &["net", "pins"],
+    );
+    let mut v = props(
+        json!({"connections": {"type": "array", "items": connection}}),
+        &["connections"],
+    );
+    v["description"] = json!("intended connectivity, read back by design_validate");
+    v
+}
+
 /// Every tool the harness offers, in a stable order.
 pub fn tool_specs() -> Vec<ToolSpec> {
     use Category::{Design, Discovery, Manufacturing, Read, Simulation, Validation};
     let mut v = vec![
-        plain("list_tools", Discovery, "List every EAK harness tool with its category and JSON input schema.", empty()),
-        plain("guide", Discovery, "The agent guide: workflow, revision rules, categories and error codes (markdown).", empty()),
+        plain("list_tools", Discovery, "List every EAK harness tool with its category and JSON input schema (large; find_tools searches it).", empty()),
+        plain(
+            "guide",
+            Discovery,
+            "The agent guide: workflow, revision rules, categories and error codes (markdown). topic playbook returns the engineering playbook and its diagnostic decision tree.",
+            props(json!({"topic": {"type": "string", "enum": ["harness", "playbook"], "description": "default harness"}}), &[]),
+        ),
         plain(
             "create_project",
             Category::Project,
@@ -180,6 +200,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (ERC and readability before the PCB, ERC and DRC before a release export), what holds it, the tool to run next, and any waiver a person recorded.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -198,9 +219,10 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
+    v.extend(crate::listing::tool_specs());
     for t in read_tools() {
-        if t.spec.name == "run_erc" || t.spec.name == "run_drc" {
-            continue; // superseded by run_check, which also stores evidence
+        if ["run_erc", "run_drc", crate::eyes::READABILITY].contains(&t.spec.name.as_str()) {
+            continue; // superseded by run_check and eyes, which also store evidence
         }
         v.push(spec(
             &t.spec.name,
@@ -308,8 +330,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "export_manufacturing",
         Manufacturing,
-        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. Never 'manufacturing-ready'.",
-        empty(),
+        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. draft false asks for a release candidate and is refused while ERC or DRC has errors. Never 'manufacturing-ready'.",
+        props(json!({"draft": {"type": "boolean", "description": "default true: compile whatever the state is; false: refuse unless ERC and DRC are clean"}}), &[]),
     ));
     v.push(spec(
         "export_dsn",
@@ -397,6 +419,12 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             }),
             &["outcome"],
         ),
+    ));
+    v.push(spec(
+        "save_checkpoint",
+        Category::Task,
+        "Save a named snapshot of the project as it is now, before a risky step. A person can restore it in EAK; Undo steps back one change at a time. Does not change the design.",
+        props(json!({"name": str_schema("short name, e.g. before-routing")}), &["name"]),
     ));
     v.push(spec(
         "agent_task_status",
@@ -520,13 +548,14 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "design_plan",
         flow,
-        "Record a plan: an ordered list of typed commands ({\"type\": \"PlaceSymbol\", ...}), each decoded now against the command schemas. Nothing is executed; returns plan_id bound to the current revision.",
+        "Record a plan: an ordered list of typed commands ({\"type\": \"PlaceSymbol\", ...}), each decoded now against the command schemas, with the intended net of each pin in intent (design_validate compares the netlist with it). Nothing is executed; returns plan_id bound to the current revision.",
         props(
             json!({
                 "title": str_schema("short plan title"),
                 "rationale": str_schema("why: which spec items or findings this addresses"),
                 "addresses": {"type": "array", "items": {"type": "string"}, "description": "finding or criterion ids this plan fixes"},
                 "steps": {"type": "array", "items": {"type": "object"}, "description": "typed commands; same shapes as the design tools plus \"type\""},
+                "intent": intent_schema(),
             }),
             &["title", "steps"],
         ),
@@ -740,7 +769,7 @@ pub fn handle(
     let result = match &spec {
         None => Err(fail(
             ErrorCode::UnknownTool,
-            format!("no tool named {tool}; call list_tools"),
+            format!("no tool named {tool}; search with find_tools"),
         )),
         Some(_) if !args.is_object() && !args.is_null() => Err(fail(
             ErrorCode::InvalidArguments,
@@ -853,12 +882,13 @@ fn dispatch(
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
+        Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),
         // Discovery needs no project, but a client that sends its project context (the MCP
         // server, any app-endpoint client) must still get an answer rather than a refusal.
-        Category::Discovery => Ok(discovery(&spec.name)),
+        Category::Discovery => discovery(&spec.name, args),
         Category::Project => Err(fail(
             ErrorCode::InvalidArguments,
             format!("{} does not run against an open project", spec.name),
@@ -889,7 +919,7 @@ fn propose_mode(
         ))),
         // Project records (identity, history, the stored spec behind intel_*) stay the project's.
         Category::Read
-            if matches!(spec.name.as_str(), "project_info" | "get_history")
+            if ["project_info", "get_history", crate::stage::TOOL].contains(&spec.name.as_str())
                 || spec.name.starts_with("intel_") =>
         {
             None
@@ -1032,16 +1062,8 @@ fn propose_design(
             Value::Null,
         ),
     };
-    // The same ERC gate as standing mode guards a proposed PCB synchronisation (ADR-0036).
-    if carries_pcb_sync(&command) {
-        crate::agent_task::pcb_sync_gate(engine).map_err(|why| {
-            Fail(
-                ErrorCode::Precondition,
-                why,
-                json!({"gate": "pcb_sync", "needs": ["committed schematic symbols", "ERC run since the last schematic change"]}),
-            )
-        })?;
-    }
+    // The same stage gate as standing mode guards a proposed PCB synchronisation (ADR-0083).
+    crate::stage::guard(engine, ctx, &command)?;
     // Planned on what the session sees: the project with its own open proposal applied.
     let is_block = matches!(command, eak_runtime::Command::AddCircuitBlock { .. });
     let plan = is_block.then(|| {
@@ -1059,13 +1081,19 @@ fn propose_design(
 }
 
 /// Result of a discovery tool; none of them reads a project.
-pub fn discovery(tool: &str) -> Value {
-    match tool {
+pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
+    Ok(match tool {
+        "guide" if args.get("topic") == Some(&json!("playbook")) => {
+            json!({"markdown": eak_intelligence::playbook::PLAYBOOK})
+        }
         "guide" => json!({"markdown": crate::GUIDE}),
         "design_spec_schema" => crate::design::spec_schema(),
         "design_procedure" => crate::design::procedure(),
+        crate::listing::FIND | crate::listing::DESCRIBE | crate::listing::CALL => {
+            return crate::listing::dispatch(tool, args)
+        }
         _ => list_tools_json(),
-    }
+    })
 }
 
 fn design(
@@ -1093,16 +1121,8 @@ fn design(
                 )
                 .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
             };
-            // ADR-0036: PCB synchronisation needs a committed schematic and an ERC run on it.
-            if carries_pcb_sync(&command) {
-                crate::agent_task::pcb_sync_gate(engine).map_err(|why| {
-                    Fail(
-                        ErrorCode::Precondition,
-                        why,
-                        json!({"gate": "pcb_sync", "needs": ["committed schematic symbols", "ERC run since the last schematic change"]}),
-                    )
-                })?;
-            }
+            // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
+            crate::stage::guard(engine, ctx, &command)?;
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             engine.execute(CommandRequest {
                 expected_revision: expected,
@@ -1133,14 +1153,19 @@ fn design(
     Ok(v)
 }
 
-/// Whether a command is, or (in a batch) contains, the PCB synchronisation the ERC gate guards.
-pub(crate) fn carries_pcb_sync(c: &eak_runtime::Command) -> bool {
-    match c {
-        eak_runtime::Command::SyncSchematicToPcb
-        | eak_runtime::Command::SyncSchematicToPcbSelected { .. } => true,
-        eak_runtime::Command::Batch { commands, .. } => commands.iter().any(carries_pcb_sync),
-        _ => false,
+/// `save_checkpoint`: a named snapshot. Restoring one stays with the person.
+fn save_checkpoint(engine: &mut Engine, ctx: &CallContext, args: &Value) -> Result<Value, Fail> {
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+    let name = name.trim();
+    if name.is_empty() || name.len() > 60 {
+        let msg = "name is required, at most 60 characters";
+        return Err(fail(ErrorCode::InvalidArguments, msg));
     }
+    let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let id = engine
+        .create_checkpoint_as(name, &actor)
+        .map_err(|e| fail(ErrorCode::Storage, e))?;
+    Ok(json!({"checkpoint": id, "revision": engine.project().revision}))
 }
 
 fn report_json(r: &eak_validation::Report, evidence: Option<&Path>) -> Value {
@@ -1244,6 +1269,14 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
                 expected,
                 actual,
             }));
+        }
+    }
+    match args.get("draft") {
+        None | Some(Value::Null | Value::Bool(true)) => {}
+        Some(Value::Bool(false)) => crate::stage::release_guard(engine.project())?,
+        Some(_) => {
+            let msg = "draft must be true or false";
+            return Err(fail(ErrorCode::InvalidArguments, msg));
         }
     }
     let dir = engine
@@ -1355,6 +1388,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             },
             "units": UNITS,
         })),
+        crate::stage::TOOL => Ok(crate::stage::status(engine)),
         "list_symbols" => Ok(list_symbols(p)),
         "get_component" => {
             let id = args

@@ -14,6 +14,8 @@
 //!   and approvals.
 //! * `knowledge` – local BM25 retrieval with chunk provenance; advisory only, never validation.
 //! * `mock`     – scripted provider for tests (no network).
+//! * `playbook` – the engineering playbook every agent receives at launch (ADR-0083).
+//! * `stage`    – the stage gates an agent cannot pass without a person (ADR-0083).
 //! * `systems`  – multi-domain engineering model: domains, requirements, constraint graph,
 //!   interactions, risks and mental models (ADR-0027).
 
@@ -23,7 +25,9 @@ pub mod knowledge;
 pub mod mental;
 pub mod message;
 pub mod mock;
+pub mod playbook;
 pub mod provider;
+pub mod stage;
 pub mod systems;
 pub mod tools;
 
