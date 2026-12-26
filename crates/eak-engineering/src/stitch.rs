@@ -9,7 +9,9 @@
 //!    (`stitch_orphans.py:55-61`, "pole of inaccessibility");
 //! 3. (EAK, not DESK) puts vias in exposed pads of power parts, and beside the pads their current leaves
 //!    through, as many as the current needs;
-//! 4. refills, dropping islands no copper of the net touches (`copper::fill_zone`).
+//! 4. (EAK, not DESK) gives every other SMD pad that copper joins to a far via only one of its own,
+//!    also where the net is poured on a single layer, a plane (DRC-042);
+//! 5. refills, dropping islands no copper of the net touches (`copper::fill_zone`).
 //!
 //! EAK differences, all toward safety: a via is only placed where it lands in a fill island of
 //! the same net on another layer (a via into nothing would only keep dead copper alive), a
@@ -24,6 +26,7 @@ use crate::copper::{
 };
 use crate::current::solid_pads;
 use crate::ipc;
+use crate::pad_via;
 use crate::route_rules::{BoardRules, Obstacles};
 use crate::router::{RoutedTrack, RoutedVia};
 use crate::routing_intel::net_spec;
@@ -208,6 +211,47 @@ fn escaped(copper: &[CopperItem], pad: &CopperItem) -> bool {
     })
 }
 
+/// Farthest a pad may be from a via before it gets one of its own (DRC-042 warns above it).
+const PAD_REACH_NM: f64 = 1_500_000.0;
+
+/// Whether a via of its net, or a pad through the board, is joined to `pad` within
+/// [`PAD_REACH_NM`]: by tracks or by a pour on its layer. `through` tells such pads.
+fn tapped(
+    copper: &[CopperItem],
+    fills: &[ZoneFill],
+    pad: &CopperItem,
+    through: impl Fn(&CopperItem) -> bool,
+) -> bool {
+    let near: Vec<&CopperItem> = copper
+        .iter()
+        .filter(|i| i.net == pad.net && i.layer == pad.layer)
+        .filter(|i| distance(&i.shape, &pad.shape) <= PAD_REACH_NM)
+        .collect();
+    let (mut joined, mut tracks) = (vec![&pad.shape], vec![]);
+    tracks.extend(near.iter().filter(|i| i.kind == ItemKind::Track));
+    loop {
+        let touches = |t: &&&CopperItem| joined.iter().any(|s| distance(s, &t.shape) <= 0.0);
+        let (new, rest): (Vec<_>, Vec<_>) = tracks.into_iter().partition(touches);
+        if new.is_empty() {
+            break;
+        }
+        joined.extend(new.iter().map(|t| &t.shape));
+        tracks = rest;
+    }
+    let taps = near
+        .iter()
+        .filter(|i| i.kind == ItemKind::Via || (i.kind == ItemKind::Pad && through(i)));
+    let pours: Vec<&ZoneFill> = fills.iter().filter(|f| f.layer == pad.layer).collect();
+    taps.into_iter().any(|tap| {
+        joined.iter().any(|s| distance(s, &tap.shape) <= 0.0)
+            || pours.iter().any(|f| {
+                let own = f.islands_touching(&pad.shape);
+                let there = f.islands_touching(&tap.shape);
+                own.iter().any(|k| there.contains(k))
+            })
+    })
+}
+
 /// Spacing of the vias in an exposed pad, and the most vias one pad gets.
 const ARRAY_PITCH_MM: f64 = 1.2;
 const MAX_POWER_VIAS: u32 = 16;
@@ -363,13 +407,6 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             .filter_map(|z| fill_zone_raw(p, &z.id, &copper))
             .collect();
         let layers: BTreeSet<CopperLayer> = fills.iter().map(|f| f.layer).collect();
-        if layers.len() < 2 {
-            out.notes.push(format!(
-                "{net} is poured on {} layer(s) only: escape and stitching vias need a {net} zone on another layer to land in (DESK pours ground on every copper layer; add one with AddZone)",
-                layers.len()
-            ));
-            continue;
-        }
         let spec = net_spec(p, net);
         let cl = spec.clearance.max(p.constraints.min_clearance) as f64;
         let r = spec.via_diameter as f64 / 2.0;
@@ -406,7 +443,67 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             });
         };
 
+        // A via of its own for each SMD pad that has none near by. `skip`: pads that just got one.
+        let near_pads = |ctx: &mut Ctx, out: &mut StitchPlan, skip: &BTreeSet<(String, String)>| {
+            let mut lands: Vec<(&ZoneFill, BTreeSet<u32>)> = vec![];
+            for (f, s) in fills.iter().zip(&sizes) {
+                let mut islands = live_islands(f, &copper, &ctx.placed);
+                islands.extend((1..=f.islands).max_by_key(|&k| s[k as usize]));
+                lands.push((f, islands));
+            }
+            for pad in surface.iter().map(|s| s.item).filter(|i| i.net == *net) {
+                let key = (pad.object_id.clone(), pad.sub.clone());
+                let through = |i: &CopperItem| layers_of(i) > 1;
+                if layers_of(pad) > 1
+                    || skip.contains(&key)
+                    || lands.iter().all(|(f, _)| f.layer == pad.layer)
+                    || tapped(&ctx.board.copper, &fills, pad, through)
+                {
+                    continue;
+                }
+                let found = pad_via::place(p, &ctx.board, &ctx.board.copper, pad, |c| {
+                    let mut others = lands.iter().filter(|(f, _)| f.layer != pad.layer);
+                    others.any(|(f, live)| live.contains(&cell_value(f, c)))
+                        && ctx.keeps_pours_whole(net, c, r + cl)
+                });
+                // Without room the pad stays as it is, and DRC-042 says so.
+                let Some(v) = found else {
+                    continue;
+                };
+                ctx.board.add_track(net, pad.layer, (v.from, v.at), v.width);
+                ctx.placed.push((
+                    net.clone(),
+                    Some(pad.layer),
+                    Shape {
+                        core: Core::Segment(v.from, v.at),
+                        radius: v.width as f64 / 2.0,
+                    },
+                ));
+                out.tracks.push(RoutedTrack {
+                    layer: pad.layer,
+                    a: v.from,
+                    b: v.at,
+                    width: v.width,
+                    net: net.clone(),
+                });
+                via_at(ctx, out, v.at);
+                out.pads_stitched += 1;
+            }
+        };
+        if layers.len() < 2 {
+            let before = out.pads_stitched;
+            near_pads(&mut ctx, &mut out, &BTreeSet::new());
+            if out.pads_stitched == before {
+                out.notes.push(format!(
+                    "{net} is poured on {} layer(s) only: escape and stitching vias need a {net} zone on another layer to land in (DESK pours ground on every copper layer; add one with AddZone)",
+                    layers.len()
+                ));
+            }
+            continue;
+        }
+
         // 1. Escape vias for SMD pads the fill of their own layer does not reach.
+        let mut stitched: BTreeSet<(String, String)> = BTreeSet::new();
         let pads: Vec<&CopperItem> = copper
             .iter()
             .filter(|it| &it.net == net && it.kind == ItemKind::Pad && layers_of(it) == 1)
@@ -471,6 +568,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                         net: net.clone(),
                     });
                     via_at(&mut ctx, &mut out, c);
+                    stitched.insert((pad.object_id.clone(), pad.sub.clone()));
                     out.pads_stitched += 1;
                 }
                 None => out.notes.push(format!(
@@ -561,7 +659,10 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             }
         }
 
-        // 3. Stitching vias for islands with no cross-layer conductor of the net.
+        // 3. The other pads whose way to a via is long.
+        near_pads(&mut ctx, &mut out, &stitched);
+
+        // 4. Stitching vias for islands with no cross-layer conductor of the net.
         for (fi, f) in fills.iter().enumerate() {
             let mut anchored = BTreeSet::new();
             for it in copper.iter().filter(|it| {
@@ -735,6 +836,61 @@ mod tests {
             );
         }
         q
+    }
+
+    /// A top pour that reaches both pads of R1 is no reason to leave them without a via, nor is a
+    /// plane on one layer only; a second run adds nothing.
+    #[test]
+    fn a_pad_far_from_any_via_gets_one_of_its_own() {
+        for plane_only in [false, true] {
+            let mut p = board();
+            p.pcb.tracks.clear();
+            match plane_only {
+                true => drop(p.pcb.zones.remove("zt")),
+                false => {
+                    let all = rect(Point::mm(1.0, 1.0), Point::mm(29.0, 19.0));
+                    p.pcb.zones.get_mut("zt").unwrap().outline = all;
+                }
+            }
+            let first = plan(&p, None);
+            // In one pour the pads may share a via that is near both.
+            let least = if plane_only { 2 } else { 1 };
+            let notes = &first.notes;
+            assert!(first.pads_stitched >= least, "{plane_only}: {notes:?}");
+            let done = apply(&p, &first);
+            assert!(analyse(&done).shorts.is_empty());
+            let copper = crate::copper::obstacles(&done);
+            let zones = done.pcb.zones.keys();
+            let fills: Vec<ZoneFill> = zones
+                .filter_map(|id| fill_zone_raw(&done, id, &copper))
+                .collect();
+            for pad in copper.iter().filter(|i| i.kind == ItemKind::Pad) {
+                assert!(tapped(&copper, &fills, pad, |_| false), "{}", pad.sub);
+            }
+            assert!(plan(&done, None).vias.is_empty(), "{plane_only}");
+        }
+    }
+
+    /// The via would go through the pour of a net that carries the load: it is not placed.
+    #[test]
+    fn a_pad_via_does_not_cut_a_strong_pour() {
+        let mut p = board();
+        p.pcb.tracks.clear();
+        p.pcb.zones.remove("zt");
+        let load = Zone {
+            id: "load".into(),
+            layer: CopperLayer::Inner(1),
+            net: "VBAT".into(),
+            outline: rect(Point::mm(1.0, 1.0), Point::mm(29.0, 19.0)),
+            clearance: 300_000,
+        };
+        p.pcb.board.stackup =
+            eak_core::Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR-4", eak_core::FR4_ER);
+        p.pcb.zones.insert("load".into(), load);
+        assert_eq!(plan(&p, Some("GND")).pads_stitched, 2);
+        p.pcb.zones.get_mut("load").unwrap().layer = CopperLayer::Top;
+        p.constraints.net_currents_a.insert("VBAT".into(), 20.0);
+        assert_eq!(plan(&p, Some("GND")).pads_stitched, 0);
     }
 
     fn rect(a: Point, b: Point) -> Vec<Point> {
