@@ -3,7 +3,7 @@
 //! test point. A layer change adds the depth between the two layers; planes add no length.
 
 use crate::copper::{distance, CopperItem, Core, ItemKind, Shape};
-use eak_core::{Nm, Point, Project, Stackup, Via};
+use eak_core::{LengthGroupRule, Nm, Point, Project, Stackup, Via};
 use std::collections::BTreeSet;
 
 /// Copper that meets within this is joined.
@@ -401,6 +401,16 @@ pub fn lengths(nets: &[NetPaths]) -> Vec<Option<Length>> {
         Some(n.way(i, j))
     };
     nets.iter().map(measure).collect()
+}
+
+/// How far apart in length the nets of `g` may be, from its tolerance and its timing budget; `None`
+/// when it declares neither.
+pub fn group_tolerance(p: &Project, g: &LengthGroupRule) -> Option<Nm> {
+    // The slowest layer turns the least length into the allowed delay.
+    let slow = track_delays(&p.pcb.board.stackup);
+    let slow = slow.into_iter().fold(1.0, f64::max);
+    let timed = g.max_skew_ps.map(|ps| (ps / slow * 1e6) as Nm);
+    g.tolerance.into_iter().chain(timed).min()
 }
 
 /// Lengths of the members of a pair on the board, or `None` while one is not complete.

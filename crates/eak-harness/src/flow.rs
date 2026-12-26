@@ -811,6 +811,7 @@ fn routes(c: &Command) -> Option<Option<Vec<String>>> {
         // A dry run writes nothing: it may be asked for at any time.
         c if c.is_dry_run() => None,
         Command::AutoRoute { nets, .. } => Some(nets.clone().filter(|n| !n.is_empty())),
+        Command::RouteDiffPair { pair, .. } => Some(Some(vec![pair.clone()])),
         Command::Batch { commands, .. } => commands.iter().find_map(routes),
         _ => None,
     }
@@ -840,9 +841,18 @@ pub(crate) fn routing_holds(p: &Project, only: Option<&[String]>) -> Vec<Step> {
 
 /// Hold `AutoRoute` until every part has its place and the router knows what the nets carry.
 pub(crate) fn routing_guard(p: &Project, command: &Command) -> Result<(), Fail> {
-    let Some(only) = routes(command) else {
+    let Some(mut only) = routes(command) else {
         return Ok(());
     };
+    // A pair is routed whole, whichever member the call names.
+    if let Some(nets) = &mut only {
+        let named = p.constraints.diff_pairs.iter();
+        let named = named.filter(|d| nets.iter().any(|n| d.has(n)));
+        let both: Vec<String> = named
+            .flat_map(|d| [d.positive.clone(), d.negative.clone()])
+            .collect();
+        nets.extend(both);
+    }
     let holds = routing_holds(p, only.as_deref());
     let Some(first) = holds.first() else {
         return Ok(());
@@ -1360,6 +1370,8 @@ mod tests {
             b.call("Batch", batch)["error"]["details"]["gate"],
             "routing"
         );
+        let pair = b.call("RouteDiffPair", json!({"pair": "VIN"}));
+        assert_eq!(pair["error"]["details"]["gate"], "routing", "{pair}");
         // Asking what a run would do, or why nets are open, needs no open gate and writes nothing.
         let dry = b.ok("AutoRoute", json!({"dry_run": true}));
         assert_eq!(dry["route"]["dry_run"], true, "{dry}");

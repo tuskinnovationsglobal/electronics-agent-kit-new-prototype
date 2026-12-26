@@ -437,6 +437,10 @@ pub(super) fn attempt(
         },
         Err(why) => why,
     };
+    // With its vias placed by the caller the pair has one way only.
+    if steered(env) {
+        return Err((PairFail::NoCorridor, why));
+    }
     let both = |x: String| format!("{why}; {x}");
     let (layers, off_band) = in_band(env, rule).map_err(|e| (PairFail::NoLayerInBand, e))?;
     let (na, nb) = partner_ends(cp, cn);
@@ -484,6 +488,81 @@ pub(super) fn attempt(
         note,
         escaped: true,
     })
+}
+
+/// Whether the caller says where the pair changes layer.
+fn steered(env: &Env) -> bool {
+    let pair = env.opts.pair.as_ref();
+    pair.is_some_and(|x| !x.via_points.is_empty())
+}
+
+type Cells = Vec<(usize, usize, usize)>;
+
+/// The centreline through the via points the caller gave: it leaves the pads on their layer, and
+/// every second stretch runs on the layer asked for.
+fn through(
+    env: &Env,
+    (grid, id): (&Grid, u32),
+    (from, la): (Point, &[usize]),
+    (to, lb): (Point, &[usize]),
+    layers: &[usize],
+    costs: &Costs,
+) -> Result<Cells, String> {
+    let ask = env.opts.pair.clone().unwrap_or_default();
+    let away = ask
+        .layer
+        .and_then(|l| env.layers.iter().position(|x| *x == l))
+        .ok_or("via_points need `layer`, the layer to change to")?;
+    let name = |l: usize| env.layers[l].name();
+    if !layers.contains(&away) {
+        return Err(format!(
+            "NO_LAYER: the pair cannot run on {} with the same width and gap as at its pads",
+            name(away)
+        ));
+    }
+    let home = la.iter().copied().find(|l| *l != away);
+    let home = home.ok_or_else(|| format!("the pads are on {} already", name(away)))?;
+    let mut path: Cells = vec![];
+    let mut at = from;
+    for (k, &next) in ask.via_points.iter().chain([&to]).enumerate() {
+        let l = if k % 2 == 0 { home } else { away };
+        let last = k == ask.via_points.len();
+        if last && !lb.contains(&l) {
+            return Err(format!(
+                "with {k} via point(s) the pair arrives on {}, where its pads are not: give one more or one less",
+                name(l)
+            ));
+        }
+        let on = [l];
+        let leg = astar(grid, id, (at, &on), (next, &on), &on, env.opts, costs);
+        let leg = leg.ok_or_else(|| {
+            format!(
+                "NO_LEGAL_PATH: no corridor on {} wide enough for both members from {} to {}",
+                name(l),
+                super::at(env, l, at),
+                super::at(env, l, next)
+            )
+        })?;
+        path.extend(leg);
+        at = next;
+    }
+    Ok(path)
+}
+
+/// The centreline with `extra` nm of rectangular bumps, in the forms to try: few high ones first.
+/// `wide`: both members and their gap; `air`: least distance between two legs of a bump.
+fn meanders(centre: &[Seg], extra: f64, wide: f64, air: f64) -> impl Iterator<Item = Vec<Seg>> {
+    let pitch = wide + air;
+    // The stretches at the pads stay as they are.
+    let inner: Vec<usize> = (1..centre.len().saturating_sub(1)).collect();
+    let fewest = (extra / (12.0 * pitch)).ceil().max(1.0) as usize;
+    let centre = centre.to_vec();
+    (fewest..fewest + 12)
+        .flat_map(|n| [(n, 1.0), (n, -1.0)])
+        .filter_map(move |(n, side)| {
+            let high = extra / (2 * n) as f64;
+            serpentine(&centre, &inner, side, extra, high, pitch)
+        })
 }
 
 /// The ends of the negative connection nearest to the positive one's `a` and `b`.
@@ -696,19 +775,23 @@ fn side_by_side(
     if la.is_empty() || lb.is_empty() {
         return Err("the members' pads share no routable layer at one end".into());
     }
-    let path = astar(
-        &grid,
-        idp,
-        (ba, &la),
-        (bb, &lb),
-        &layers,
-        env.opts,
-        costs,
-    )
-    .ok_or_else(|| match off_band.is_empty() {
-        true => "NO_LEGAL_PATH: no corridor wide enough for both members".to_string(),
-        false => format!("NO_LEGAL_PATH: no corridor wide enough for both members on the layers within the impedance band (not used: {})", off_band.join(", ")),
-    })?;
+    let path = if steered(env) {
+        through(env, (&grid, idp), (ba, &la), (bb, &lb), &layers, costs)?
+    } else {
+        astar(
+            &grid,
+            idp,
+            (ba, &la),
+            (bb, &lb),
+            &layers,
+            env.opts,
+            costs,
+        )
+        .ok_or_else(|| match off_band.is_empty() {
+            true => "NO_LEGAL_PATH: no corridor wide enough for both members".to_string(),
+            false => format!("NO_LEGAL_PATH: no corridor wide enough for both members on the layers within the impedance band (not used: {})", off_band.join(", ")),
+        })?
+    };
     let (mut centre, cvias) = path_to_segments(&grid, &path, ba, bb);
     let (l0, l1) = (path[0].0, path[path.len() - 1].0);
     centre.insert(0, (l0, ca, ba));
@@ -721,14 +804,8 @@ fn side_by_side(
     let n0 = left(unit(centre[0].1, centre[0].2));
     let toward = (cp.a.x - ca.x) as f64 * n0.0 + (cp.a.y - ca.y) as f64 * n0.1;
     let side_p = if toward >= 0.0 { 1.0 } else { -1.0 };
-    let mut m = members(
-        &centre,
-        &cvias,
-        [[cp.a, cp.b], [na, nb]],
-        o,
-        via_half,
-        side_p,
-    )?;
+    let ends = [[cp.a, cp.b], [na, nb]];
+    let mut m = members(&centre, &cvias, ends, o, via_half, side_p)?;
     let nl = env.layers.len();
     let widths = vec![rule.width; nl];
     let shapes = |m: &Members, k: usize| {
@@ -736,6 +813,24 @@ fn side_by_side(
     };
     let both = |m: &Members| [shapes(m, 0), shapes(m, 1)];
     check(env, rule, &both(&m), &m.vias, placed)?;
+    let mut bumps = String::new();
+    let extra = env.opts.pair.as_ref().map_or(0.0, |x| x.extra);
+    if extra >= 1.0 {
+        let gap = rule.gap as f64;
+        let air = 3.0 * gap.max(w);
+        let longer = meanders(&centre, extra, 2.0 * w + gap, air).find_map(|c| {
+            let m = members(&c, &cvias, ends, o, via_half, side_p).ok()?;
+            let ok = check(env, rule, &both(&m), &m.vias, placed);
+            ok.ok().map(|()| m)
+        });
+        bumps = match longer {
+            Some(longer) => {
+                m = longer;
+                format!("; both members {:.3} mm longer with bumps", extra / 1e6)
+            }
+            None => "; no coupled bumps fit".into(),
+        };
+    }
 
     // Length matching on the shorter member: a serpentine on its outer side, larger bumps first.
     let (lp, ln) = (length(&m.segs[0]), length(&m.segs[1]));
@@ -744,6 +839,7 @@ fn side_by_side(
         rule.width as f64 / 1e6,
         rule.gap as f64 / 1e6
     );
+    note.push_str(&bumps);
     if !off_band.is_empty() {
         note.push_str(&format!(
             "; layers outside the impedance band not used: {}",
@@ -828,11 +924,16 @@ fn side_by_side(
 /// outside the band is left out. A layer whose estimate is UNKNOWN stays in, and `impedance_on`
 /// reports it UNKNOWN. Without a target and tolerance every routing layer is used.
 fn in_band(env: &Env, rule: &Coupled) -> Result<(Vec<usize>, Vec<String>), String> {
+    // The layer the caller wants the pair on.
+    let only = env.opts.pair.as_ref().and_then(|x| x.layer);
+    let only = only.filter(|_| !steered(env));
+    let mut routable = env.routable.to_vec();
+    routable.retain(|&l| only.is_none_or(|o| env.layers[l] == o));
     let (Some(t), Some(tol)) = (rule.target_zdiff_ohm, rule.zdiff_tolerance_pct) else {
-        return Ok((env.routable.to_vec(), vec![]));
+        return Ok((routable, vec![]));
     };
     let (mut ok, mut off) = (vec![], vec![]);
-    for &l in env.routable {
+    for l in routable {
         let layer = env.layers[l];
         let z = impedance::geometry(&env.p.pcb.board.stackup, layer)
             .ok()
@@ -919,6 +1020,28 @@ mod tests {
         assert_eq!(out.last().unwrap().2, Point::new(10_000_000, 0));
         // More than the segment can take.
         assert!(serpentine(&segs, &[0], 1.0, 1e9, 400_000.0, 300_000.0).is_none());
+    }
+
+    #[test]
+    fn bumps_in_the_centreline_make_both_members_longer_alike() {
+        let at = |x: i64| Point::new(x * 1_000_000, 0);
+        let centre = [(0, at(0), at(1)), (0, at(1), at(19)), (0, at(19), at(20))];
+        let ends = [
+            [Point::new(0, 150_000), Point::new(20_000_000, 150_000)],
+            [Point::new(0, -150_000), Point::new(20_000_000, -150_000)],
+        ];
+        let plain = members(&centre, &[], ends, 150_000.0, 0.0, 1.0).unwrap();
+        let mut forms = meanders(&centre, 5_000_000.0, 450_000.0, 450_000.0);
+        let bent = forms.next().expect("room on 18 mm");
+        let bent = members(&bent, &[], ends, 150_000.0, 0.0, 1.0).unwrap();
+        for m in 0..2 {
+            let added = length(&bent.segs[m]) - length(&plain.segs[m]);
+            assert!((added - 5_000_000.0).abs() < 100.0, "{m}: {added}");
+        }
+        // More than there is room for.
+        assert!(meanders(&centre, 5e9, 450_000.0, 450_000.0)
+            .next()
+            .is_none());
     }
 
     #[test]

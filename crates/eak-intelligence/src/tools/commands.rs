@@ -956,6 +956,32 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Lay the fan-out of a ball grid as one edit: for every ball that needs one and has room, a via beside it (or in it when vias are declared filled and capped) and the short track to it. Balls that cannot escape are listed in the warnings with what is in the way. plan_fanout shows the same plan first, without writing. Do it before AutoRoute, once the parts under the grid stand.",
             obj(&fanout_fields(), &["footprint_id"]),
         ),
+        RouteDiffPair { .. } => (
+            D::Pcb,
+            "Route one declared differential pair (SetDiffPair) coupled at its width and gap, on the layer you name, or refuse with the reason and write nothing; it is never split into two single nets. With via_points the pair leaves its pads on their layer, changes to `layer` at the first point, back at the second, and so on. match_to names a routed net or pair whose length it should have: both members get coupled bumps. The warnings say how far skew, impedance and length are from their limits. Route such pairs before AutoRoute, which keeps them.",
+            obj(
+                &[
+                    ("pair", string("either net of the pair")),
+                    ("layer", nullable(copper_layer())),
+                    ("via_points", nullable(points("where the pair changes layer, in order; the nearest point of a 0.25 mm grid is used"))),
+                    ("match_to", nullable(string("routed net whose length the pair should have"))),
+                ],
+                &["pair"],
+            ),
+        ),
+        TuneLength { .. } => (
+            D::Pcb,
+            "Make routed nets longer with bumps in their own tracks, clear of all other copper: one `net` to a `target` length, or the short nets of a length `group` to its longest one or to `target`. Lengths are measured from driver to receiver as DRC-040 does. Nets that stay outside the tolerance are listed with how far off they are and why. Nothing is shortened, and members of a differential pair are left alone (RouteDiffPair with match_to).",
+            obj(
+                &[
+                    ("net", nullable(string("one net"))),
+                    ("group", nullable(string("length group, instead of net"))),
+                    ("target", nullable(nm("length to reach; omit for a group: its longest net"))),
+                    ("tolerance", nullable(nm("how far off it may be; omit for a group that declares one"))),
+                ],
+                &[],
+            ),
+        ),
         ClearRouting { .. } => (
             D::Pcb,
             "Remove all tracks and vias, or those of one net. DESTRUCTIVE.",
@@ -1650,6 +1676,18 @@ pub fn command_samples() -> Vec<Command> {
             }),
             priority_nets: vec!["CLK".into()],
         },
+        RouteDiffPair {
+            pair: "D_P".into(),
+            layer: Some(CopperLayer::Inner(2)),
+            via_points: Some(vec![Point::mm(1.0, 1.0), Point::mm(9.0, 1.0)]),
+            match_to: Some("CLK".into()),
+        },
+        TuneLength {
+            net: Some("CLK".into()),
+            group: None,
+            target: Some(20_000_000),
+            tolerance: Some(100_000),
+        },
         ClearRouting { net: None },
         SetDesignRules {
             min_track_width: Some(1),
@@ -1897,8 +1935,8 @@ mod tests {
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
         // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        // ApplyFanout of ADR-0126.
-        assert_eq!(tools.len(), 114);
+        // ApplyFanout, RouteDiffPair and TuneLength of ADR-0126.
+        assert_eq!(tools.len(), 116);
         for t in &tools {
             assert!(t
                 .spec
