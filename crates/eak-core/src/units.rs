@@ -291,6 +291,58 @@ impl std::fmt::Display for PhysicalQuantity {
     }
 }
 
+/// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`, `0R`, `R005`,
+/// `0.5mR` or `10 mOhm`.
+pub fn parse_value(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let cut = ["ohms", "ohm"].iter().find(|w| lower.ends_with(*w));
+    let s = &s[..s.len() - cut.map_or(0, |w| w.len())];
+    let s = s.trim().trim_end_matches(['Ω', 'F', 'H', 'V', 'A']).trim();
+    // The R of `0.5mR` and `10kR` is the unit; in `0R` and `2R2` it is the decimal point.
+    let s = match s.strip_suffix(['R', 'r']) {
+        Some(rest) if rest.ends_with(['m', 'k', 'K', 'M']) => rest,
+        _ => s,
+    };
+    if !s.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mult = |c: char| -> Option<f64> {
+        Some(match c {
+            'p' => 1e-12,
+            'n' => 1e-9,
+            'u' | 'µ' => 1e-6,
+            'm' => 1e-3,
+            'R' | 'r' => 1.0,
+            'k' | 'K' => 1e3,
+            'M' => 1e6,
+            'G' => 1e9,
+            _ => return None,
+        })
+    };
+    if let Ok(v) = s.parse::<f64>() {
+        return Some(v);
+    }
+    // Letter used as decimal point (4k7) or as suffix (10k).
+    let idx = s
+        .char_indices()
+        .find(|(_, c)| c.is_alphabetic() || *c == 'µ')?;
+    let m = mult(idx.1)?;
+    let (head, tail) = (&s[..idx.0], &s[idx.0 + idx.1.len_utf8()..]);
+    let head = head.trim_end();
+    let num = if tail.is_empty() {
+        head.to_string()
+    } else {
+        format!("{head}.{tail}")
+    };
+    let v: f64 = if num.is_empty() || num.starts_with('.') {
+        format!("0{num}").parse().ok()?
+    } else {
+        num.parse().ok()?
+    };
+    Some(v * m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

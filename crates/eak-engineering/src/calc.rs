@@ -13,46 +13,9 @@ fn pos(name: &str, v: f64) -> Result<f64, CalcError> {
     }
 }
 
-/// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`.
-pub fn parse_value(s: &str) -> Option<f64> {
-    let s = s.trim().trim_end_matches(['Ω', 'F', 'H', 'V', 'A']).trim();
-    if s.is_empty() {
-        return None;
-    }
-    let mult = |c: char| -> Option<f64> {
-        Some(match c {
-            'p' => 1e-12,
-            'n' => 1e-9,
-            'u' | 'µ' => 1e-6,
-            'm' => 1e-3,
-            'R' | 'r' => 1.0,
-            'k' | 'K' => 1e3,
-            'M' => 1e6,
-            'G' => 1e9,
-            _ => return None,
-        })
-    };
-    if let Ok(v) = s.parse::<f64>() {
-        return Some(v);
-    }
-    // Letter used as decimal point (4k7) or as suffix (10k).
-    let idx = s
-        .char_indices()
-        .find(|(_, c)| c.is_alphabetic() || *c == 'µ')?;
-    let m = mult(idx.1)?;
-    let (head, tail) = (&s[..idx.0], &s[idx.0 + idx.1.len_utf8()..]);
-    let num = if tail.is_empty() {
-        head.to_string()
-    } else {
-        format!("{head}.{tail}")
-    };
-    let v: f64 = if num.is_empty() || num.starts_with('.') {
-        format!("0{num}").parse().ok()?
-    } else {
-        num.parse().ok()?
-    };
-    Some(v * m)
-}
+/// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`, `0R`, `R005`,
+/// `0.5mR` or `10 mOhm`. `eak_core::land_check` reads capacitor values with it too.
+pub use eak_core::units::parse_value;
 
 /// Series resistor for an LED: R = (Vs − Vf) / If.
 pub fn led_resistor_ohm(supply_v: f64, forward_v: f64, current_a: f64) -> Result<f64, CalcError> {
@@ -205,6 +168,25 @@ mod tests {
         assert!((parse_value("4.7u").unwrap() - 4.7e-6).abs() < 1e-18);
         assert_eq!(parse_value("1M"), Some(1e6));
         assert_eq!(parse_value("330"), Some(330.0));
+        assert_eq!(parse_value("0R"), Some(0.0));
+        for (text, ohm) in [
+            ("0.5mR", 0.0005),
+            ("R005", 0.005),
+            ("R0005", 0.0005),
+            ("0m5", 0.0005),
+            ("10 mOhm", 0.01),
+            ("2mΩ", 0.002),
+            ("4k7Ω", 4700.0),
+            ("10kR", 10e3),
+            ("47 ohms", 47.0),
+        ] {
+            let got = parse_value(text).unwrap_or(f64::NAN);
+            assert!((got / ohm - 1.0).abs() < 1e-9, "{text}: {got}");
+        }
+        assert!((parse_value("2u2").unwrap() - 2.2e-6).abs() < 1e-18);
+        assert!((parse_value("100nF").unwrap() - 1e-7).abs() < 1e-18);
+        assert_eq!(parse_value("mR"), None);
+        assert_eq!(parse_value("ohm"), None);
         assert_eq!(parse_value("abc"), None);
         assert_eq!(parse_value(""), None);
     }

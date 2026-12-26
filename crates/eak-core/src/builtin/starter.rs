@@ -1578,7 +1578,7 @@ fn connectors() -> Vec<ComponentDef> {
         let pads = (1..=n)
             .map(|i| {
                 let x = 2.0 * (i as f64 - (n + 1) as f64 / 2.0);
-                let mut p = tht(&i.to_string(), x, 0.55, 1.2, 0.75, i == 1);
+                let mut p = tht(&i.to_string(), x, 0.55, 1.25, 0.75, i == 1);
                 p.size_y = mm(1.75);
                 if i > 1 {
                     p.shape = PadShape::Oval;

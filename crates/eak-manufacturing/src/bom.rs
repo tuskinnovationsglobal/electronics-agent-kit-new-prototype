@@ -23,6 +23,9 @@ pub struct BomLine {
     pub distributor: Option<String>,
     pub manufacturer: Option<String>,
     pub mpn: Option<String>,
+    /// Ratings the part was chosen by (`voltage 50 V, X7R`); empty when the library has none.
+    #[serde(default)]
+    pub rating: String,
     /// Every pad of the footprint is surface mount.
     pub smd: bool,
     /// Designators that have a footprint placed on the PCB.
@@ -82,6 +85,7 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
                 distributor: None,
                 manufacturer: None,
                 mpn: None,
+                rating: String::new(),
                 smd: false,
                 stock: None,
                 unit_price_usd: None,
@@ -102,6 +106,12 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
                 issues.push(format!("{c:?} is not an Distributor part number"))
             }
             _ => {}
+        }
+        if def.category == "Connector" && def.mpn.is_none() {
+            issues.push(
+                "not purchasable: a connector or terminal without a manufacturer part number is only holes and pads"
+                    .to_string(),
+            );
         }
         let record = distributor.as_ref().and_then(|c| {
             records.iter().find(|r| {
@@ -147,6 +157,7 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
             distributor,
             manufacturer: def.manufacturer.clone(),
             mpn: def.mpn.clone(),
+            rating: def.rating_text(),
             smd,
             stock,
             unit_price_usd,
@@ -187,17 +198,18 @@ pub fn fabricator_csv(lines: &[BomLine]) -> String {
 /// snapshot and issues. Not for upload.
 pub fn detail_csv(lines: &[BomLine]) -> String {
     let mut out = String::from(
-        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity,Assembled by Fabricator,Stock (stored record),Unit price USD (stored record),Issues\n",
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity,Assembled by Fabricator,Stock (stored record),Unit price USD (stored record),Issues\n",
     );
     for l in lines {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{}\n",
             q(&l.value),
             q(&l.designators.join(",")),
             q(&l.footprint),
             q(l.distributor.as_deref().unwrap_or("")),
             q(l.manufacturer.as_deref().unwrap_or("")),
             q(l.mpn.as_deref().unwrap_or("")),
+            q(&l.rating),
             l.quantity,
             if l.assembled() {
                 "yes"

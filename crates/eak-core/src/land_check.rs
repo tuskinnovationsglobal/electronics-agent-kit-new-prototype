@@ -112,6 +112,7 @@ pub fn check(def: &ComponentDef) -> LandReport {
         package_rules(&mut c, def, package.as_ref(), &shape);
         pitch(&mut c, &def.footprint, &shape);
     }
+    ceramic(&mut c, def);
     let any = |l: Level| c.0.iter().any(|x| x.level == l);
     let verdict = if any(Level::Error) {
         Verdict::Rejected
@@ -777,6 +778,93 @@ fn grid(c: &mut Checks, fp: &FootprintDef, p: &Package) {
     }
 }
 
+// ---- capacitor plausibility
+
+/// Rated voltages of the columns in [`CERAMIC_X5R`] and [`CERAMIC_X7R`].
+const CERAMIC_VOLTS: [f64; 6] = [6.3, 10.0, 16.0, 25.0, 50.0, 100.0];
+/// Largest capacitance (µF) of a ceramic capacitor by case size and rated voltage: X5R and similar.
+/// EAK estimates of what is on the market, on the generous side and not taken from a catalogue; they
+/// exist to catch parts that nobody makes.
+const CERAMIC_X5R: [(&str, [f64; 6]); 6] = [
+    ("0201", [10.0, 4.7, 2.2, 2.2, 0.47, 0.1]),
+    ("0402", [47.0, 22.0, 10.0, 4.7, 2.2, 0.47]),
+    ("0603", [100.0, 47.0, 22.0, 10.0, 4.7, 1.0]),
+    ("0805", [100.0, 100.0, 47.0, 22.0, 10.0, 4.7]),
+    ("1206", [220.0, 220.0, 100.0, 47.0, 22.0, 10.0]),
+    ("1210", [330.0, 330.0, 220.0, 100.0, 47.0, 22.0]),
+];
+/// The same for X7R, X7S and X7T.
+const CERAMIC_X7R: [(&str, [f64; 6]); 6] = [
+    ("0201", [1.0, 0.47, 0.1, 0.1, 0.047, 0.01]),
+    ("0402", [4.7, 2.2, 2.2, 1.0, 0.47, 0.1]),
+    ("0603", [22.0, 10.0, 10.0, 4.7, 2.2, 1.0]),
+    ("0805", [47.0, 47.0, 22.0, 22.0, 10.0, 4.7]),
+    ("1206", [100.0, 47.0, 47.0, 22.0, 10.0, 4.7]),
+    ("1210", [220.0, 100.0, 100.0, 47.0, 22.0, 10.0]),
+];
+
+/// Why no ceramic capacitor of `farad` and `volts` fits the case, or `None` when one may exist or
+/// the case is not in the table.
+pub fn ceramic_problem(
+    case: &str,
+    farad: f64,
+    volts: f64,
+    dielectric: Option<&str>,
+) -> Option<String> {
+    let table = match dielectric {
+        Some("X7R" | "X7S" | "X7T") => &CERAMIC_X7R,
+        _ => &CERAMIC_X5R,
+    };
+    let row = table.iter().find(|(c, _)| *c == case)?;
+    let microfarad = farad * 1e6;
+    let column = CERAMIC_VOLTS.iter().position(|v| volts <= *v * 1.001);
+    // Above 100 V the 100 V figure is already generous.
+    let most = row.1[column.unwrap_or(CERAMIC_VOLTS.len() - 1)];
+    (microfarad > most * 1.001).then(|| {
+        format!(
+            "no ceramic capacitor of {microfarad} µF at {volts} V{} is made in {case}; the most is about {most} µF: use a larger case, a lower voltage or several in parallel",
+            dielectric.map(|d| format!(" {d}")).unwrap_or_default()
+        )
+    })
+}
+
+/// The chip size in a footprint name or id: `C_0603`, `C_0805_50V_X7R`.
+pub fn chip_case(name: &str) -> Option<&'static str> {
+    let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    words.find_map(|w| CERAMIC_X5R.iter().map(|(c, _)| *c).find(|c| *c == w))
+}
+
+fn ceramic(c: &mut Checks, def: &ComponentDef) {
+    let polarised = def.symbol.pins.iter().any(|p| p.name == "+");
+    if def.category != "Capacitor" || polarised {
+        return;
+    }
+    let Some(case) = chip_case(&def.footprint.name).or_else(|| chip_case(&def.id)) else {
+        return;
+    };
+    let volts = def
+        .ratings
+        .iter()
+        .find(|r| r.name == "voltage" && r.unit == "V")
+        .map(|r| r.value);
+    let farad = crate::units::parse_value(&def.default_value);
+    let (Some(volts), Some(farad)) = (volts, farad) else {
+        return c.add(
+            "CERAMIC",
+            Level::NotChecked,
+            "without a voltage rating and a capacitance in default_value nobody can tell whether this capacitor exists",
+        );
+    };
+    match ceramic_problem(case, farad, volts, def.dielectric()) {
+        Some(why) => c.add("CERAMIC", Level::Error, why),
+        None => c.add(
+            "CERAMIC",
+            Level::Pass,
+            "capacitance and voltage are plausible for the case",
+        ),
+    }
+}
+
 // ---- connectors and packages without a known name
 
 /// `values` in at most two groups that lie within `tolerance`, or `None`.
@@ -1293,6 +1381,23 @@ mod tests {
         assert_eq!(check(&d).valid(), Some(true), "{:?}", check(&d));
         mirror(&mut d);
         rejects(&d, "PAD-ORDER", "mirrored");
+    }
+
+    #[test]
+    fn capacitors_nobody_makes_are_rejected() {
+        let cap = |id: &str, value: &str, volts: f64| {
+            let mut d = part("C_0603");
+            d.id = id.into();
+            d.default_value = value.into();
+            d.ratings[0].value = volts;
+            d
+        };
+        rejects(&cap("C_0603_50V_X7R", "4.7u", 50.0), "CERAMIC", "larger case");
+        rejects(&cap("C_0603", "10uF", 50.0), "CERAMIC", "0603");
+        // 10 µF 25 V X5R in 0603 is an ordinary part.
+        assert_eq!(check(&cap("C_0603_25V_X5R", "10u", 25.0)).valid(), Some(true));
+        assert_eq!(check(&cap("C_0603", "10 parrots", 25.0)).valid(), None);
+        assert_eq!(ceramic_problem("2220", 1.0, 100.0, None), None);
     }
 
     #[test]
