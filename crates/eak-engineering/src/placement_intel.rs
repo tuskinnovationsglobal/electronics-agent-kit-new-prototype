@@ -170,7 +170,8 @@ pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
     }
 }
 
-/// Whether a part can be soldered the wrong way round, so its legend needs a pin-1 mark: ICs, connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors.
+/// Whether a part can be soldered the wrong way round, so its legend needs a pin-1 mark: ICs,
+/// connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors.
 pub fn oriented(refdes: &str, def: &ComponentDef) -> bool {
     let pads = def.footprint.pads.len();
     match classify(refdes, Some(def)) {
