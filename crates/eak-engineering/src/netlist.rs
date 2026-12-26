@@ -196,13 +196,33 @@ pub fn build(p: &Project) -> Netlist {
             }
         }
     }
-    // Any node lying in the interior of a wire joins it (T-junctions, pins on wires).
+    // Any node lying in the interior of a wire joins it (T-junctions, pins on wires). A wire looks
+    // only at the nodes over its span: every wire against every node takes seconds on a large
+    // schematic. They are taken in node order, which decides how nets of one name are numbered.
+    let mut by_x: BTreeMap<&Id, Vec<(i64, usize)>> = BTreeMap::new();
+    for (i, (sheet, pos, _)) in nodes.iter().enumerate() {
+        by_x.entry(sheet).or_default().push((pos.x, i));
+    }
+    for row in by_x.values_mut() {
+        row.sort_unstable();
+    }
+    let reach = ON_SEGMENT_TOL_NM.ceil() as i64;
     for (wi, w) in wires.iter().enumerate() {
-        for (i, (sheet, pos, _)) in nodes.iter().enumerate() {
-            if *sheet != w.sheet_id || i == wire_base + 2 * wi || i == wire_base + 2 * wi + 1 {
+        let row = by_x.get(&w.sheet_id).map_or(&[][..], Vec::as_slice);
+        let (x0, x1) = (w.a.x.min(w.b.x) - reach, w.a.x.max(w.b.x) + reach);
+        let (y0, y1) = (w.a.y.min(w.b.y) - reach, w.a.y.max(w.b.y) + reach);
+        let start = row.partition_point(|(x, _)| *x < x0);
+        let over = row[start..].iter().take_while(|(x, _)| *x <= x1);
+        let mut near: Vec<usize> = over
+            .map(|(_, i)| *i)
+            .filter(|i| (y0..=y1).contains(&nodes[*i].1.y))
+            .collect();
+        near.sort_unstable();
+        for i in near {
+            if i == wire_base + 2 * wi || i == wire_base + 2 * wi + 1 {
                 continue;
             }
-            if point_segment_distance(*pos, w.a, w.b) <= ON_SEGMENT_TOL_NM {
+            if point_segment_distance(nodes[i].1, w.a, w.b) <= ON_SEGMENT_TOL_NM {
                 dsu.union(i, wire_base + 2 * wi);
                 touches[i] += 1;
                 touches[wire_base + 2 * wi] += 1;
@@ -373,6 +393,36 @@ pub fn build(p: &Project) -> Netlist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The index over x must find what a comparison of every wire with every node finds: a pin in
+    /// the middle of a horizontal, a vertical and a sloping wire, and none beside them.
+    #[test]
+    fn a_node_on_the_middle_of_a_wire_joins_it_whatever_its_direction() {
+        for (a, b, on, off) in [
+            ((0, 0), (20, 0), (10, 0), (10, 1)),
+            ((20, 0), (0, 0), (10, 0), (21, 0)),
+            ((0, 20), (0, 0), (0, 5), (1, 5)),
+            ((0, 0), (20, 20), (15, 15), (15, 14)),
+        ] {
+            let at = |(x, y): (i32, i32)| Point::mm(x as f64, y as f64);
+            let mut p = Project::new("wires");
+            sheet(&mut p, "s1", "One");
+            label(&mut p, "s1", "l1", "END", at(a), NetScope::Global);
+            label(&mut p, "s1", "l2", "ON", at(on), NetScope::Global);
+            label(&mut p, "s1", "l3", "OFF", at(off), NetScope::Global);
+            let wire = Wire {
+                id: "w1".into(),
+                sheet_id: "s1".into(),
+                a: at(a),
+                b: at(b),
+            };
+            p.schematic.wires.insert(wire.id.clone(), wire);
+            let nl = build(&p);
+            let joined = nl.nets.values().find(|n| n.label_names.len() == 2);
+            assert_eq!(joined.unwrap().label_names, ["END", "ON"], "{a:?} {b:?}");
+            assert!(nl.nets.contains_key("OFF"), "{a:?} {b:?}");
+        }
+    }
     use eak_core::{Bus, BusEntry, NetLabel, NetScope, Rotation, Sheet, SymbolInstance, Wire};
 
     fn sheet(p: &mut Project, id: &str, name: &str) {
