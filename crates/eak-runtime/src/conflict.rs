@@ -685,8 +685,8 @@ impl Names {
             Value::Object(m) => m.iter().for_each(|(k, x)| self.read(x, k)),
             Value::Array(a) => a.iter().for_each(|x| self.read(x, key)),
             Value::String(s) => match key {
-                "net" | "net_a" | "net_b" | "nets" | "positive" | "negative" | "ground" | "pair"
-                | "match_to" | "priority_nets" => {
+                "net" | "net_a" | "net_b" | "nets" | "positive" | "negative" | "ground"
+                | "pair" | "match_to" | "priority_nets" => {
                     self.nets.insert(s.clone());
                 }
                 "pin" | "a_pin" | "b_pin" | "no_connects" => {
