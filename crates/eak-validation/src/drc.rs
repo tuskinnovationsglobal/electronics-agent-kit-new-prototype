@@ -1008,6 +1008,19 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                 );
             }
         }
+        let ground = |z: &&eak_core::Zone| eak_engineering::power::is_reference_net(&z.net);
+        let routed = !p.pcb.tracks.is_empty();
+        if routed && st.copper_layers() > 2 && !p.pcb.zones.values().any(|z| ground(&z)) {
+            let message = format!(
+                "{} copper layers and no ground plane: no signal has a reference and no return path is defined",
+                st.copper_layers()
+            );
+            f.push(
+                finding("DRC-017", Warning, message, vec![], None)
+                    .key("no ground plane")
+                    .fix("Give one inner layer to ground: SetStackup kind plane, then AddZone for GND over the board outline."),
+            );
+        }
     }
 
     // DRC-018 / DRC-019 / DRC-020: holes and silkscreen-to-edge.
@@ -1057,7 +1070,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-014", "Thermal-relief spokes", format!("4 axis spokes per same-net pad; gap = zone clearance; spoke = net-class track width (≥ {}); ≥ {MIN_SPOKES} must land in fill; a spoke that cannot be min track width wide is left out of the fill; connected spoke width vs the current of the part, for pads in the current path; pads of parts carrying 2 A or more join solidly", mm(c.min_track_width as f64)), "EAK relief geometry; current sizing IPC-2221 (via DESK audit; verified_against_standard = false)"),
         rule("DRC-015", "Silkscreen over soldermask openings", format!("legend ink ≥ {} from pad openings (mask expansion {})", mm(silk::MASK_CLEARANCE as f64), mm(p.manufacturing.mask_expansion as f64)), "EAK default (common fabricator practice, not an IPC value; unverified)"),
         rule("DRC-016", "Copper on layers of the stackup", "tracks, zones and via spans must use layers the stackup has", "EAK"),
-        rule("DRC-017", "Plane layers carry a zone", "every plane layer needs at least one zone", "EAK"),
+        rule("DRC-017", "Plane layers carry a zone", "every plane layer needs at least one zone, and a routed board of more than two layers at least one ground zone", "EAK"),
         rule("DRC-018", "Copper-to-hole clearance", format!("round plated holes: other-net copper ≥ {} (min clearance) from drill edges, on the layers each hole spans", mm(c.min_clearance as f64)), "Project constraints"),
         rule("DRC-019", "Hole-to-hole spacing", format!("drill edges ≥ {} apart", mm(HOLE_TO_HOLE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),
         rule("DRC-020", "Silkscreen-to-board-edge clearance", format!("legend ink ≥ {} inside the outline", mm(SILK_TO_EDGE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),

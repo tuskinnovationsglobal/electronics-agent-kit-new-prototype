@@ -3,7 +3,7 @@
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::{PinType, Project};
-use eak_engineering::{calc::parse_value, netlist, power::net_voltage};
+use eak_engineering::{calc::parse_value, netlist, power::{is_reference_net, net_voltage}};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn is_ground_net(name: &str) -> bool {
@@ -375,10 +375,13 @@ pub fn run(p: &Project) -> Report {
             );
         }
         if net.label_names.len() > 1 {
+            // Two grounds, or a ground and something else: whatever kept them apart is gone.
+            let grounds = net.label_names.iter().filter(|n| is_reference_net(n)).count();
+            let severity = if grounds > 0 { Error } else { Warning };
             f.push(
                 finding(
                     "ERC-005",
-                    Warning,
+                    severity,
                     format!(
                         "one net carries several names: {}",
                         net.label_names.join(", ")
@@ -604,7 +607,7 @@ pub fn run(p: &Project) -> Report {
             "more than one Output/PowerOut on a net",
             "EAK",
         ),
-        rule("ERC-005", "Multiple net names", "", "EAK"),
+        rule("ERC-005", "Multiple net names", "a warning; an error when one of the names is a ground", "EAK"),
         rule("ERC-006", "Duplicate reference designator", "", "EAK"),
         rule("ERC-007", "Unannotated symbol", "", "EAK"),
         rule("ERC-008", "Dangling wire", "", "EAK"),

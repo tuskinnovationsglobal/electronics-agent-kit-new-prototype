@@ -129,13 +129,30 @@ pub fn eak_multilayer() -> FabProfile {
         .expect("built-in fabrication profile is valid JSON")
 }
 
+/// EAK's default limits for 7-16 layer boards (`data/fab-eak-high-layer.json`): common practice,
+/// not the figures of any fabricator.
+pub fn eak_high_layer() -> FabProfile {
+    serde_json::from_str(include_str!("../data/fab-eak-high-layer.json"))
+        .expect("built-in fabrication profile is valid JSON")
+}
+
+/// Narrowest track and gap (mm) etched in copper of this weight, whatever the profile says for
+/// 1 oz: thick copper is undercut. EAK defaults from common practice.
+fn etch_limit_mm(oz: f64) -> f64 {
+    match oz {
+        oz if oz > 2.5 => 0.3,
+        oz if oz > 1.5 => 0.2,
+        _ => 0.0,
+    }
+}
+
 /// The built-in profile for the board's layer count, used when nobody named one. A board with
 /// more layers than any profile covers fails DFM-008.
 pub fn default_profile(p: &Project) -> FabProfile {
-    if p.pcb.board.stackup.layers.len() > 2 {
-        eak_multilayer()
-    } else {
-        fabricator_standard()
+    match p.pcb.board.stackup.layers.len() {
+        0..=2 => fabricator_standard(),
+        3..=6 => eak_multilayer(),
+        _ => eak_high_layer(),
     }
 }
 
@@ -183,36 +200,39 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
 
     // DFM-001: track widths as drawn.
     for t in p.pcb.tracks.values() {
-        if to_mm(t.width) + 1e-9 < fab.min_track_width_mm {
+        let oz = p.pcb.board.stackup.copper_oz(t.layer).unwrap_or(1.0);
+        let least = fab.min_track_width_mm.max(etch_limit_mm(oz));
+        if to_mm(t.width) + 1e-9 < least {
             f.push(
                 finding(
                     "DFM-001",
                     Error,
                     format!(
-                        "track {} is {:.3} mm wide; {} minimum is {:.3} mm",
+                        "track {} is {:.3} mm wide; {} minimum is {least:.3} mm in {oz} oz copper",
                         t.id,
                         to_mm(t.width),
                         fab.name,
-                        fab.min_track_width_mm
                     ),
                     vec![t.id.clone()],
                     Some(t.a),
                 )
-                .mm_min(to_mm(t.width), fab.min_track_width_mm)
+                .mm_min(to_mm(t.width), least)
                 .fix(format!(
-                    "Widen track {} to at least {:.3} mm.",
-                    t.id, fab.min_track_width_mm
+                    "Widen track {} to at least {least:.3} mm.",
+                    t.id
                 )),
             );
         }
     }
     // DFM-002: clearance rules (DRC enforces geometry against these rules).
+    let copper = p.pcb.board.stackup.layers.iter().map(|l| l.copper_oz);
+    let least_gap = fab.min_clearance_mm.max(etch_limit_mm(copper.fold(0.0, f64::max)));
     rule_below(
         &mut f,
         "DFM-002",
         "minimum clearance",
         c.min_clearance,
-        fab.min_clearance_mm,
+        least_gap,
         "Raise the project minimum clearance to the fabricator minimum and re-run DRC.",
     );
     for nc in std::iter::once(&c.default_class).chain(&c.net_classes) {
@@ -221,7 +241,7 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
             "DFM-002",
             &format!("net class {} clearance", nc.name),
             nc.clearance,
-            fab.min_clearance_mm,
+            least_gap,
             "Raise the net class clearance to the fabricator minimum and re-run DRC.",
         );
     }

@@ -379,6 +379,7 @@ pub fn antenna_keepout(
 ///
 /// * Module: no track, via or pour in the antenna area of the module itself, and no pour within
 ///   [`ANTENNA_MARGIN_MM`] of it.
+/// * Mounting hole without a net: no pour under the screw head (its radius plus 0.5 mm).
 /// * Antenna as a part of its own: no pour inside its courtyard; its feed runs there.
 pub fn part_keepouts(p: &Project) -> Vec<Region> {
     use RegionObject::{Tracks, Vias, Zones};
@@ -408,6 +409,9 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
                 add("antenna", "antenna area", own, &[Tracks, Vias, Zones]);
             }
             add("antenna-margin", "antenna margin", wide, &[Zones]);
+        } else if let Some(r) = bare_screw_head(fp, def) {
+            let square = Rect::centered(fp.position, 2 * r, 2 * r);
+            add("screw", "screw head area", square, &[Zones]);
         } else if chip_antenna(def) {
             let f = &def.footprint;
             let half = Point::new(f.courtyard_half_w, f.courtyard_half_h);
@@ -419,6 +423,17 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
         }
     }
     out
+}
+
+/// Radius to keep free of pours round a mounting hole whose pads carry no net: a head 1.75 times
+/// as wide as the hole (5.6 mm for a 3.2 mm hole), plus 0.5 mm.
+fn bare_screw_head(fp: &FootprintInstance, def: &ComponentDef) -> Option<Nm> {
+    if classify(&fp.refdes, Some(def)) != Role::MountingHole || !fp.pad_nets.is_empty() {
+        return None;
+    }
+    let drills = def.footprint.pads.iter().filter_map(|pad| pad.drill);
+    let drill = drills.max().filter(|d| *d > 0)?;
+    Some(drill * 7 / 8 + mm(0.5))
 }
 
 /// An antenna that is a part of its own, not a socket for one.
