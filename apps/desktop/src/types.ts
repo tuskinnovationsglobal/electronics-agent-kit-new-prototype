@@ -34,7 +34,7 @@ export interface ManufacturingConfig {
   surface_finish: string;
   solder_mask_color: string;
   mask_expansion: Nm;
-  /** The fabricator fills and caps the vias, so they may stand in SMD pads (schema v13). */
+  /** The fabricator fills and caps the vias, so they may stand in SMD pads (schema v14). */
   vias_filled_capped?: boolean;
 }
 
@@ -1528,7 +1528,7 @@ export interface Constraints {
   via_spans?: ViaSpanRule[];
   /** Declared differential pairs (schema v8, ADR-0055). */
   diff_pairs?: DiffPairRule[];
-  /** Nets whose track lengths have to match (schema v13, ADR-0099). */
+  /** Nets whose track lengths have to match (schema v14, ADR-0099). */
   length_groups?: LengthGroupRule[];
 }
 

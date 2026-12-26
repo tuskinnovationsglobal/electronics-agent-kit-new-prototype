@@ -729,7 +729,7 @@ pub enum Command {
     DeleteDiffPair {
         net: String,
     },
-    /// Declare nets whose track lengths have to match (schema v13, ADR-0099); replaces the group of
+    /// Declare nets whose track lengths have to match (schema v14, ADR-0099); replaces the group of
     /// the same name.
     SetLengthGroup {
         rule: LengthGroupRule,

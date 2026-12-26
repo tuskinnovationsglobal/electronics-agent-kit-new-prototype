@@ -1388,7 +1388,7 @@ pub struct Constraints {
     /// Declared differential pairs (schema v8, ADR-0055).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_pairs: Vec<DiffPairRule>,
-    /// Nets whose tracks have to be equally long, such as a memory bus (schema v13, ADR-0099).
+    /// Nets whose tracks have to be equally long, such as a memory bus (schema v14, ADR-0099).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub length_groups: Vec<LengthGroupRule>,
     /// Via layer spans allowed besides through vias (schema v8, ADR-0055); empty = through vias
@@ -1564,7 +1564,7 @@ impl DiffPairRule {
     }
 }
 
-/// Nets whose track lengths have to match (schema v13, ADR-0099): AutoRoute lengthens the short ones,
+/// Nets whose track lengths have to match (schema v14, ADR-0099): AutoRoute lengthens the short ones,
 /// DRC-040 checks them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LengthGroupRule {
@@ -1742,7 +1742,7 @@ pub struct ManufacturingConfig {
     /// Solder mask expansion around pads.
     pub mask_expansion: Nm,
     /// The fabricator fills and caps the vias (IPC-4761 type VII), so they may stand in SMD pads
-    /// (schema v13).
+    /// (schema v14).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vias_filled_capped: bool,
 }
