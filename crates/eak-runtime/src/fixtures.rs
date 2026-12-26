@@ -63,7 +63,7 @@ impl Builder<'_> {
 
 impl Builder<'_> {
     /// A via with a short track beside every surface-mount ground pad of the ICs and capacitors:
-    /// the autorouter leaves them up to 6 mm of track from the pour (DRC-039).
+    /// the autorouter leaves them up to 6 mm of track from the pour (DRC-042).
     fn ground_vias(&mut self) -> Result<(), String> {
         let p = self.engine.project();
         let smd = |i: &CopperItem| {

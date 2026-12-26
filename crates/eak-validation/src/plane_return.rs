@@ -1,4 +1,4 @@
-//! DRC-039: how far the pads of capacitors and the ground and supply pads of ICs are from the via
+//! DRC-042: how far the pads of capacitors and the ground and supply pads of ICs are from the via
 //! that joins them to the plane of their net, and pours that carry no share of a pad's current.
 //!
 //! Connectivity is satisfied by any copper: a ground pad that reaches its plane through 25 mm of
@@ -20,7 +20,7 @@ use eak_engineering::placement_intel::{capacitance, classify, is_ground, Role};
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const RULE: &str = "DRC-039";
+pub(crate) const RULE: &str = "DRC-042";
 
 /// Pads of ICs and of capacitors up to 1 µF: a warning from the first, an error above the second.
 const PIN_WARN_MM: f64 = 1.5;

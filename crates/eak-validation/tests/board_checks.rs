@@ -1,7 +1,7 @@
 //! Boards modelled on senior design audits, which every check passed: bulk capacitors 25 mm from
-//! their ground via (DRC-039), a plane slotted by a row of vias (DRC-040), a screw head on a
-//! switching node (DRC-041), a regulator tab without thermal vias (DRC-042), mains terminals
-//! without a warning (DRC-043) and buses without a test point (DFM-012).
+//! their ground via (DRC-042), a plane slotted by a row of vias (DRC-043), a screw head on a
+//! switching node (DRC-044), a regulator tab without thermal vias (DRC-045), mains terminals
+//! without a warning (DRC-046) and buses without a test point (DFM-012).
 
 use eak_core::geom::mm;
 use eak_core::{
@@ -118,7 +118,7 @@ fn a_bulk_capacitor_far_from_its_ground_via_is_an_error() {
         rect(16.0, 10.0, 55.0, 30.0),
     );
     via(&mut p, "mcu", "GND", 46.7, 20.0);
-    let f = found(&p, "DRC-039");
+    let f = found(&p, "DRC-042");
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].severity, Severity::Error);
     assert!(f[0].message.starts_with("C3.2 (GND)"), "{}", f[0].message);
@@ -129,11 +129,11 @@ fn a_bulk_capacitor_far_from_its_ground_via_is_an_error() {
     );
     // One via beside the pad is not enough for a case of this size, two are.
     via(&mut p, "a", "GND", 19.35, 21.6);
-    let f = found(&p, "DRC-039");
+    let f = found(&p, "DRC-042");
     assert_eq!((f.len(), f[0].severity), (1, Severity::Warning), "{f:?}");
     assert!(f[0].message.contains("through one via"), "{}", f[0].message);
     via(&mut p, "b", "GND", 20.35, 21.6);
-    assert!(found(&p, "DRC-039").is_empty());
+    assert!(found(&p, "DRC-042").is_empty());
 }
 
 /// Audit p05, D2: ground pads of 100 nF capacitors with 2 to 15 mm of copper to their via.
@@ -154,7 +154,7 @@ fn the_way_from_a_small_capacitor_is_measured_along_the_copper() {
         via(&mut p, "v1", "GND", x, 20.0 - down);
         p
     };
-    let severity = |p: &Project| found(p, "DRC-039").first().map(|f| f.severity);
+    let severity = |p: &Project| found(p, "DRC-042").first().map(|f| f.severity);
     assert_eq!(severity(&at(1.5)), None);
     assert_eq!(severity(&at(2.8)), Some(Severity::Warning));
     assert_eq!(severity(&at(5.0)), Some(Severity::Error));
@@ -176,9 +176,9 @@ fn the_way_from_a_small_capacitor_is_measured_along_the_copper() {
     p.properties
         .insert("check.pin_via_max_mm".into(), "wide".into());
     let mut near = at(1.5);
-    assert_eq!(drc::run(&near).state_of("DRC-039"), CheckState::Pass);
+    assert_eq!(drc::run(&near).state_of("DRC-042"), CheckState::Pass);
     near.properties = p.properties;
-    assert_eq!(drc::run(&near).state_of("DRC-039"), CheckState::Unknown);
+    assert_eq!(drc::run(&near).state_of("DRC-042"), CheckState::Unknown);
 }
 
 /// Audit p05, D1: a memory whose ground pins reached the plane through a cut-up top pour only.
@@ -195,13 +195,13 @@ fn ic_ground_and_supply_pins_need_a_via_and_no_plane_is_unknown() {
         rect(20.0, 10.0, 50.0, 30.0),
     );
     via(&mut p, "far", "GND", 45.0, 28.0);
-    let f = found(&p, "DRC-039");
+    let f = found(&p, "DRC-042");
     // Pin 8 has no plane of its own net, pin 5 is a signal.
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].message.starts_with("U1.4 (GND)"), "{}", f[0].message);
     p.pcb.zones.clear();
-    assert!(found(&p, "DRC-039").is_empty());
-    assert_eq!(drc::run(&p).state_of("DRC-039"), CheckState::Unknown);
+    assert!(found(&p, "DRC-042").is_empty());
+    assert_eq!(drc::run(&p).state_of("DRC-042"), CheckState::Unknown);
 }
 
 /// The suggested fix is two commands that can be run as they stand, and they clear the finding.
@@ -221,16 +221,25 @@ fn the_suggested_commands_join_the_pad_to_its_plane() {
     let mut e = eak_runtime::Engine::in_memory(Project::new("fix"));
     let outline = rect(0.0, 0.0, 40.0, 30.0);
     run(&mut e, json!({"type": "SetLayerCount", "count": 4}));
-    run(&mut e, json!({"type": "SetBoardOutline", "points": outline}));
+    run(
+        &mut e,
+        json!({"type": "SetBoardOutline", "points": outline}),
+    );
     let place = json!({"type": "PlaceSymbol", "component_id": "ATTINY85_SOIC-8", "position": Point::mm(50.0, 50.0)});
     let symbol = run(&mut e, place)[0].clone();
     for (pin, name) in [("4", "GND"), ("8", "+3V3")] {
-        run(&mut e, json!({"type": "LabelPin", "symbol_id": symbol, "pin": pin, "name": name, "kind": "power"}));
+        run(
+            &mut e,
+            json!({"type": "LabelPin", "symbol_id": symbol, "pin": pin, "name": name, "kind": "power"}),
+        );
     }
     run(&mut e, json!({"type": "SyncSchematicToPcb"}));
     run(&mut e, json!({"type": "AutoPlace"}));
-    run(&mut e, json!({"type": "AddZone", "layer": IN1, "net": "GND", "outline": outline}));
-    let f = found(e.project(), "DRC-039");
+    run(
+        &mut e,
+        json!({"type": "AddZone", "layer": IN1, "net": "GND", "outline": outline}),
+    );
+    let f = found(e.project(), "DRC-042");
     assert_eq!(f.len(), 1, "{f:?}");
     let fix = f[0].suggested_fix.clone().unwrap();
     let mut count = 0;
@@ -242,7 +251,7 @@ fn the_suggested_commands_join_the_pad_to_its_plane() {
     }
     assert_eq!(count, 2, "{fix}");
     let r = drc::run(e.project());
-    for rule in ["DRC-039", "DRC-002", "DRC-018", "DRC-019"] {
+    for rule in ["DRC-042", "DRC-002", "DRC-018", "DRC-019"] {
         assert!(of(&r, rule).is_empty(), "{:?}", of(&r, rule));
     }
 }
@@ -263,7 +272,7 @@ fn a_pour_no_via_joins_near_a_power_pad_is_a_dead_end() {
     );
     zone(&mut p, "in2_out", IN2, "OUT", rect(10.0, 10.0, 50.0, 30.0));
     via(&mut p, "array", "OUT", 40.0, 20.0);
-    let f = found(&p, "DRC-039");
+    let f = found(&p, "DRC-042");
     assert_eq!((f.len(), f[0].severity), (1, Severity::Warning), "{f:?}");
     assert!(
         f[0].message.contains("in2_out") && f[0].message.contains("Q1.2"),
@@ -271,7 +280,7 @@ fn a_pour_no_via_joins_near_a_power_pad_is_a_dead_end() {
         f[0].message
     );
     via(&mut p, "near", "OUT", 30.0, 17.0);
-    assert!(found(&p, "DRC-039").is_empty());
+    assert!(found(&p, "DRC-042").is_empty());
 }
 
 /// Audit p02, D20: 18 vias at 1.24 mm pitch, 0.24 mm webs, made a 21 mm slot in the ground plane.
@@ -290,7 +299,7 @@ fn a_row_of_vias_slots_the_plane_and_a_full_row_cuts_it() {
         }
         via(&mut p, "g1", "GND", 30.0, 10.0);
         via(&mut p, "g2", "GND", 30.0, 30.0);
-        found(&p, "DRC-040")
+        found(&p, "DRC-043")
     };
     let f = row(18, 15.0, 1.24);
     assert_eq!((f.len(), f[0].severity), (1, Severity::Warning), "{f:?}");
@@ -331,7 +340,7 @@ fn a_via_on_the_edge_of_its_pour_is_reported() {
             rect(10.0, 8.0, 50.0, 15.0),
         );
         via(&mut p, "v", "5V", 30.0, y);
-        found(&p, "DRC-044")
+        found(&p, "DRC-047")
     };
     let f = at(8.0, 1.9);
     assert_eq!((f.len(), f[0].severity), (1, Severity::Error), "{f:?}");
@@ -452,7 +461,7 @@ fn foreign_copper_under_a_screw_head_is_an_error() {
     };
     let mut p = hole(Some("GND"), "MountingHole_M3");
     track(&mut p, "phase", "PHASE_C", (33.55, 10.0), (33.55, 30.0));
-    let f = found(&p, "DRC-041");
+    let f = found(&p, "DRC-044");
     assert_eq!((f.len(), f[0].severity), (1, Severity::Error), "{f:?}");
     assert!(
         f[0].message
@@ -462,10 +471,10 @@ fn foreign_copper_under_a_screw_head_is_an_error() {
     );
     // Copper of its own net may lie there, and other copper outside the washer.
     p.pcb.tracks.get_mut("phase").unwrap().net = "GND".into();
-    assert!(found(&p, "DRC-041").is_empty());
+    assert!(found(&p, "DRC-044").is_empty());
     p.pcb.tracks.clear();
     track(&mut p, "phase", "PHASE_C", (33.7, 10.0), (33.7, 30.0));
-    assert!(found(&p, "DRC-041").is_empty());
+    assert!(found(&p, "DRC-044").is_empty());
     // A stated diameter replaces the default.
     let def = p.library.get_mut("MountingHole_M3").unwrap();
     def.ratings.push(Rating {
@@ -475,11 +484,11 @@ fn foreign_copper_under_a_screw_head_is_an_error() {
         source: "M3 spacer".into(),
         verified: false,
     });
-    assert_eq!(found(&p, "DRC-041").len(), 1);
+    assert_eq!(found(&p, "DRC-044").len(), 1);
     // A bare hole: a via of any net.
     let mut p = hole(None, "MountingHole_M3_NPTH");
     via(&mut p, "v", "GND", 32.5, 20.0);
-    assert_eq!(found(&p, "DRC-041").len(), 1);
+    assert_eq!(found(&p, "DRC-044").len(), 1);
 }
 
 /// The pour of another net leaves the washer free, the pour of the hole's net still reaches it.
@@ -508,7 +517,7 @@ fn pours_keep_out_of_the_washer_of_a_netted_hole() {
         "GND",
         rect(5.0, 5.0, 55.0, 35.0),
     );
-    assert!(found(&p, "DRC-041").is_empty());
+    assert!(found(&p, "DRC-044").is_empty());
     let geo = BoardGeometry::build(&p);
     let nearest = |id: &str| {
         let fill = geo.fill(id).unwrap();
@@ -538,10 +547,10 @@ fn a_hot_tab_needs_vias_and_an_undeclared_one_is_unknown() {
         "3V3",
         rect(20.0, 10.0, 40.0, 30.0),
     );
-    assert!(found(&p, "DRC-042").is_empty());
-    assert_eq!(drc::run(&p).state_of("DRC-042"), CheckState::Unknown);
+    assert!(found(&p, "DRC-045").is_empty());
+    assert_eq!(drc::run(&p).state_of("DRC-045"), CheckState::Unknown);
     p.constraints.part_dissipation_w.insert("U2".into(), 1.7);
-    let f = found(&p, "DRC-042");
+    let f = found(&p, "DRC-045");
     assert_eq!((f.len(), f[0].severity), (1, Severity::Error), "{f:?}");
     assert!(f[0].message.contains("0 thermal vias"), "{}", f[0].message);
     let mut cooled = p.clone();
@@ -557,19 +566,19 @@ fn a_hot_tab_needs_vias_and_an_undeclared_one_is_unknown() {
             source: "heatsink data sheet".into(),
             verified: false,
         });
-    assert_eq!(drc::run(&cooled).state_of("DRC-042"), CheckState::Pass);
+    assert_eq!(drc::run(&cooled).state_of("DRC-045"), CheckState::Pass);
     for (i, (x, y)) in [(29.0, 22.7), (31.0, 22.7), (29.0, 23.7), (31.0, 23.7)]
         .iter()
         .enumerate()
     {
-        assert_eq!(found(&p, "DRC-042").len(), 1, "{i} vias");
+        assert_eq!(found(&p, "DRC-045").len(), 1, "{i} vias");
         via(&mut p, &format!("t{i}"), "3V3", *x, *y);
     }
-    assert_eq!(drc::run(&p).state_of("DRC-042"), CheckState::Pass);
+    assert_eq!(drc::run(&p).state_of("DRC-045"), CheckState::Pass);
     // Little heat needs no vias.
     p.pcb.vias.clear();
     p.constraints.part_dissipation_w.insert("U2".into(), 0.4);
-    assert_eq!(drc::run(&p).state_of("DRC-042"), CheckState::Pass);
+    assert_eq!(drc::run(&p).state_of("DRC-045"), CheckState::Pass);
 }
 
 /// Audit p08, D11: 250 V relay terminals and not one word on the silkscreen.
@@ -584,9 +593,9 @@ fn a_mains_connector_needs_a_warning_and_terminal_text() {
         &[("1", "L"), ("2", "N")],
     );
     p.constraints.net_voltages_v.insert("L".into(), 230.0);
-    assert_eq!(drc::run(&p).state_of("DRC-043"), CheckState::Unknown);
+    assert_eq!(drc::run(&p).state_of("DRC-046"), CheckState::Unknown);
     p.constraints.net_voltages_v.insert("N".into(), 0.0);
-    let f = found(&p, "DRC-043");
+    let f = found(&p, "DRC-046");
     assert_eq!(f.len(), 2, "{f:?}");
     assert!(f.iter().all(|x| x.severity == Severity::Warning));
     let mut label = |id: &str, text: &str| {
@@ -600,7 +609,7 @@ fn a_mains_connector_needs_a_warning_and_terminal_text() {
             rotation: Rotation::R0,
         };
         p.pcb.texts.insert(id.into(), text);
-        found(&p, "DRC-043")
+        found(&p, "DRC-046")
     };
     let f = label("a", "L  N");
     assert_eq!(f.len(), 1, "{f:?}");

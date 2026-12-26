@@ -1,4 +1,4 @@
-//! DRC-043: silkscreen text a person needs at a connector: what its terminals are, and a warning
+//! DRC-046: silkscreen text a person needs at a connector: what its terminals are, and a warning
 //! where they carry a hazardous voltage.
 
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::Warning};
@@ -8,7 +8,7 @@ use eak_engineering::placement_intel::{classify, Role};
 use eak_engineering::power::net_voltage;
 use eak_engineering::silk;
 
-pub(crate) const RULE: &str = "DRC-043";
+pub(crate) const RULE: &str = "DRC-046";
 
 /// Limit of a hazardous DC voltage in common safety practice.
 const HAZARD_V: f64 = 60.0;

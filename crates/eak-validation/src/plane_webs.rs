@@ -1,4 +1,4 @@
-//! DRC-040: rows of vias that perforate a plane. The clearance holes of neighbouring vias of other
+//! DRC-043: rows of vias that perforate a plane. The clearance holes of neighbouring vias of other
 //! nets leave a web of plane copper between them. Where a row of webs is narrow, return current
 //! goes around the row as it would around a slot; where the webs are gone, the plane is cut.
 
@@ -11,7 +11,7 @@ use eak_engineering::copper::{distance, CopperItem, ItemKind, Shape, ZoneFill};
 use eak_engineering::placement_intel::is_ground;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const RULE: &str = "DRC-040";
+pub(crate) const RULE: &str = "DRC-043";
 
 const MIN_WEB_MM: f64 = 0.3;
 const MAX_RUN_MM: f64 = 5.0;

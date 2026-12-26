@@ -1,4 +1,4 @@
-//! Where a via and a short track can join a surface-mount pad to the plane of its net. DRC-039
+//! Where a via and a short track can join a surface-mount pad to the plane of its net. DRC-042
 //! names the place in its suggested fix.
 
 use crate::copper::{core_center, distance, CopperItem, Core, ItemKind, Shape};

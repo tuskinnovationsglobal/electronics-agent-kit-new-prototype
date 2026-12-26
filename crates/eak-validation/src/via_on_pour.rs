@@ -1,4 +1,4 @@
-//! DRC-044: vias at the edge of the pour they are meant to join. A via that lies half on its pour
+//! DRC-047: vias at the edge of the pour they are meant to join. A via that lies half on its pour
 //! connects on paper; the part of its ring that carries the current is a sliver.
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
@@ -7,7 +7,7 @@ use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{distance, CopperItem, ItemKind, ZoneFill};
 use std::collections::BTreeMap;
 
-pub(crate) const RULE: &str = "DRC-044";
+pub(crate) const RULE: &str = "DRC-047";
 
 const MIN_SHARE: f64 = 0.9;
 /// A net with more declared current than this (A) makes it an error.

@@ -1,4 +1,4 @@
-//! DRC-042: vias under the exposed pads of parts that dissipate more than 1 W.
+//! DRC-045: vias under the exposed pads of parts that dissipate more than 1 W.
 
 use crate::plane_return::Taps;
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::Error};
@@ -10,7 +10,7 @@ use eak_engineering::placement_intel::is_regulator;
 use eak_engineering::via_in_pad::{smd_pads, PadUse, SmdPad};
 use std::collections::BTreeMap;
 
-pub(crate) const RULE: &str = "DRC-042";
+pub(crate) const RULE: &str = "DRC-045";
 
 const FROM_W: f64 = 1.0;
 const MIN_VIAS: usize = 4;

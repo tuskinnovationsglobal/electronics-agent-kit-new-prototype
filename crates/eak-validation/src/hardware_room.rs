@@ -1,4 +1,4 @@
-//! DRC-041: copper of other nets under the screw head or washer of a mounting hole or a bolted
+//! DRC-044: copper of other nets under the screw head or washer of a mounting hole or a bolted
 //! lug. Solder mask is not insulation: tightening the screw cuts through it and joins the two.
 //! The diameter comes from `eak_engineering::hardware`, which the pours and the autorouter use too.
 
@@ -10,7 +10,7 @@ use eak_engineering::copper::{distance, Core, Shape};
 use eak_engineering::hardware::{self, KEEPOUT_RATING};
 use std::collections::BTreeMap;
 
-pub(crate) const RULE: &str = "DRC-041";
+pub(crate) const RULE: &str = "DRC-044";
 
 pub(crate) fn rule_info() -> RuleInfo {
     rule(
