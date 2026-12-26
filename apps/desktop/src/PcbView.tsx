@@ -49,7 +49,7 @@ import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
 import { pcbRenderer } from "./render/flag";
-import { buildPcbScene, copperDrawOrder, drawnFill, fillPath, INACTIVE_ALPHA, ZONE_DIM_ALPHA } from "./render/pcbScene";
+import { buildPcbScene, copperDrawOrder, drawnFill, fillPath, INACTIVE_ALPHA } from "./render/pcbScene";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
 import { netMarks, netObjects, NET_VEIL_ALPHA } from "./render/netHighlight";
@@ -1618,7 +1618,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
                 key={z.id}
                 data-zone-id={z.id}
                 className={`zone ${layerKey(z.layer)}${fill ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${off}`}
-                style={{ stroke: layerColour(z.layer), strokeOpacity: layerKey(z.layer) === activeKey ? undefined : ZONE_DIM_ALPHA }}
+                style={{ stroke: layerColour(z.layer), strokeOpacity: layerKey(z.layer) === activeKey ? undefined : INACTIVE_ALPHA }}
                 points={poly(z.outline)}
               >
                 <title>{`zone ${z.net} (${layerName(z.layer)})`}</title>
