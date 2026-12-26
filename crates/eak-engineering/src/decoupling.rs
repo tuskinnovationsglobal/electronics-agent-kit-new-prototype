@@ -33,6 +33,9 @@ pub struct Served {
     pub basis: Basis,
 }
 
+/// Whether a supply pin (symbol, pin) belongs to a capacitor in one of the ways above.
+type Joined<'a> = &'a dyn Fn(&Id, &str) -> bool;
+
 /// Whether a symbol is a capacitor with two pins.
 pub fn is_capacitor(p: &Project, s: &SymbolInstance) -> bool {
     p.library.get(&s.component_id).is_some_and(|d| {
@@ -119,8 +122,7 @@ pub fn served_pins(p: &Project, nl: &Netlist) -> BTreeMap<Id, Served> {
         let group = sch.group_of(&cap.id);
         let wired = |id: &Id, pin: &str| mine.is_some() && piece(id, pin) == mine;
         let grouped = |id: &Id, _: &str| group.is_some_and(|g| g.members.contains(id));
-        let ways: [(Basis, &dyn Fn(&Id, &str) -> bool); 2] =
-            [(Basis::Wired, &wired), (Basis::Grouped, &grouped)];
+        let ways: [(Basis, Joined); 2] = [(Basis::Wired, &wired), (Basis::Grouped, &grouped)];
         for (basis, joined) in ways {
             let pins: Vec<_> = supply.iter().filter(|(id, pin)| joined(id, pin)).collect();
             let parts: BTreeSet<&Id> = pins.iter().map(|(id, _)| *id).collect();
@@ -129,11 +131,11 @@ pub fn served_pins(p: &Project, nl: &Netlist) -> BTreeMap<Id, Served> {
             }
             // The pin with the fewest capacitors.
             let key = |q: &(&Id, &str)| (q.0.clone(), q.1.to_string());
-            let fewest = |q: &&&(&Id, &str)| load.get(&key(**q)).copied().unwrap_or(0);
+            let fewest = |q: &&&(&Id, &str)| load.get(&key(q)).copied().unwrap_or(0);
             let Some(best) = pins.iter().min_by_key(fewest) else {
                 continue;
             };
-            let (symbol_id, pin) = key(*best);
+            let (symbol_id, pin) = key(best);
             *load.entry((symbol_id.clone(), pin.clone())).or_default() += 1;
             let served = Served {
                 symbol_id,

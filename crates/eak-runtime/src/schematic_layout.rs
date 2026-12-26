@@ -1369,6 +1369,14 @@ impl<'a> Ctx<'a> {
             }
             v
         };
+        // What protects a supply stands where the supply comes in.
+        if !self.parts[cap].category.contains("capacitor") {
+            let mut plugs = pins(false);
+            plugs.retain(|&(b, _)| self.parts[blocks[b].anchor].connector);
+            if !plugs.is_empty() {
+                return plugs;
+            }
+        }
         let mut supply = pins(true);
         for (_, b, k, out) in self.chokes(blocks) {
             if out == rail && self.may_join(cap, &blocks[b]) {
@@ -1443,8 +1451,8 @@ impl<'a> Ctx<'a> {
         })
     }
 
-    /// The block of each decoupling capacitor. One with a known pin goes there. One of a group stays in it, one drawn beside an IC
-    /// stays there, one that was only wired to an IC does too. Any other goes first to an IC that
+    /// The block of each decoupling capacitor. One with a known pin goes there. One of a
+    /// group stays in it, one drawn beside an IC stays there, one that was only wired to an IC does too. Any other goes first to an IC that
     /// has none on the rail, then to a supply pin without one, then where there are the fewest per
     /// pin of the part. At last an IC still without one gets a wired one from an IC that has more
     /// than it has supply pins.

@@ -383,6 +383,44 @@ fn two_sheets() -> Agent {
     a
 }
 
+/// Three supplies from one input: every converter with its own parts, the input ones at the input.
+fn three_bucks() -> Agent {
+    let mut a = Agent::new("three-bucks");
+    a.two("J1", "TERM_1x02_P5.08", "", "12V", "GND");
+    a.two("D1", "SMAJ24A_SMA", "", "12V", "GND");
+    for (n, out) in [(1, "5V"), (2, "3V3"), (3, "1V8")] {
+        let net = |s: &str| format!("{s}_{out}");
+        let (en, fb, vcc, boot, sw) = (net("EN"), net("FB"), net("VCC"), net("BOOT"), net("SW"));
+        a.part(
+            &format!("U{n}"),
+            "LMR33630_HSOIC-8",
+            "",
+            &[
+                ("1", "GND"),
+                ("2", "12V"),
+                ("3", &en),
+                ("5", &fb),
+                ("6", &vcc),
+                ("7", &boot),
+                ("8", &sw),
+                ("9", "GND"),
+            ],
+        );
+        a.two(&format!("C{n}1"), "C_1210", "10u", "12V", "GND");
+        a.two(&format!("C{n}2"), "C_0603", "100n", "12V", "GND");
+        a.two(&format!("C{n}3"), "C_0603", "1u", &vcc, "GND");
+        a.two(&format!("C{n}4"), "C_0603", "100n", &boot, &sw);
+        a.two(&format!("L{n}"), "L_SRP1038A", "6.8u", &sw, out);
+        a.two(&format!("C{n}5"), "C_1210", "22u", out, "GND");
+        a.two(&format!("C{n}6"), "C_1210", "22u", out, "GND");
+        a.two(&format!("R{n}1"), "R_0603", "100k", out, &fb);
+        a.two(&format!("R{n}2"), "R_0603", "24.9k", &fb, "GND");
+        a.two(&format!("R{n}3"), "R_0603", "100k", "12V", &en);
+        a.two(&format!("C{n}7"), "C_0603", "10n", &en, "GND");
+    }
+    a
+}
+
 /// The switched low side of a battery pack: every part carries the current.
 fn power_path() -> Agent {
     let mut a = Agent::new("power-path");
@@ -515,4 +553,9 @@ fn every_part_stands_in_the_frame_of_its_function() {
         assert!(!r.accepted, "the second layout changed the sheet");
     }
     assert_eq!(a.e.project().schematic, p.schematic);
+}
+
+#[test]
+fn three_converters_from_one_input() {
+    drawn_as_expected("three-bucks", three_bucks());
 }
