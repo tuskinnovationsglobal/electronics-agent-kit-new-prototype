@@ -614,6 +614,11 @@ impl ComponentDef {
         }
     }
 
+    /// A person has compared the definition with the datasheet and signed it off.
+    pub fn is_reviewed(&self) -> bool {
+        self.provenance.contains("engineer-verified")
+    }
+
     pub fn pin(&self, number: &str) -> Option<&SymbolPin> {
         self.symbol.pins.iter().find(|p| p.number == number)
     }

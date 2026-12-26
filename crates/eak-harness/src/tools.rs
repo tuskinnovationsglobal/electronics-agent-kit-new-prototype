@@ -206,7 +206,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         spec(
             "validate_component_definition",
             Read,
-            "Validate a proposed component definition JSON: verifies structural rules, pin numbers, footprint pads, pin-to-pad mapping and maturity claims. Returns validity status, blocking errors, and warnings without modifying the project.",
+            "Check a proposed ComponentDef JSON without changing the project: record structure, pin-to-pad map, and whether the land pattern can be right (overlapping pads, courtyard, mirrored or wrongly numbered package, lead count and pitch against the footprint name, exposed pad, solder-mask web). valid is true, false, or null when something could not be checked; null is not valid. land_pattern_checks says what and why. Nothing is compared with a datasheet.",
             props(
                 json!({
                     "definition": {"type": "object", "description": "Candidate ComponentDef JSON"}
@@ -1435,14 +1435,22 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             })?;
             let structural_problems = def.validate();
             let pinmap_report = eak_core::pinmap::check_component(&def);
-            let valid = structural_problems.is_empty() && !pinmap_report.blocking();
+            let land = eak_core::land_check::check(&def);
+            // null when nothing is wrong but something could not be checked: unknown is not valid.
+            let valid = if structural_problems.is_empty() && !pinmap_report.blocking() {
+                land.valid()
+            } else {
+                Some(false)
+            };
             Ok(json!({
                 "valid": valid,
+                "verdict": land.verdict,
+                "land_pattern_checks": land.checks,
                 "component_id": def.id,
                 "structural_problems": structural_problems,
                 "pinmap_blocking": pinmap_report.blocking(),
                 "pinmap_messages": pinmap_report.messages(),
-                "requires_review": !def.provenance.contains("engineer-verified"),
+                "requires_review": !def.is_reviewed(),
             }))
         }
         "list_footprints" => Ok(list_footprints(p)),
