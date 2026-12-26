@@ -395,6 +395,34 @@ pub fn zone_clearance(c: &Constraints, a: &Zone, b: &Zone) -> f64 {
     clearance::required(c, &a.net, &b.net, a.layer).max(own.max(cell) as f64)
 }
 
+/// Clearance-matrix class of a copper item (Phase 1 C5): pads are SMD or TH by their footprint
+/// pad; a pad whose footprint or pad definition is missing counts as SMD.
+pub fn object_class(p: &Project, it: &CopperItem) -> ObjectClass {
+    match it.kind {
+        ItemKind::Track => ObjectClass::Track,
+        ItemKind::Via => ObjectClass::Via,
+        ItemKind::Zone => ObjectClass::Zone,
+        ItemKind::Pad => {
+            let fp = p.pcb.footprints.get(&it.object_id);
+            let def = fp.and_then(|fp| p.library.get(&fp.component_id));
+            let pad = def.and_then(|d| d.footprint.pads.iter().find(|x| x.number == it.sub));
+            if pad.is_some_and(|x| x.kind == PadKind::Tht) {
+                ObjectClass::ThPad
+            } else {
+                ObjectClass::SmdPad
+            }
+        }
+    }
+}
+
+/// The clearance (nm) between the fill of `z` and copper of another net: the larger of the
+/// DRC-002 rule (net classes, net-pair rule, voltage and insulation, clearance-matrix cell) and
+/// the zone's own clearance. The fill keeps it and DRC-002 checks it.
+pub fn item_clearance(c: &Constraints, z: &Zone, net: &str, class: ObjectClass) -> f64 {
+    clearance::between(c, (z.net.as_str(), ObjectClass::Zone), (net, class), z.layer)
+        .max(z.clearance as f64)
+}
+
 /// The smallest gap (nm) between the filled copper of two fills on one layer and the middle of
 /// that gap, or `None` when it is more than `limit`. 0 = the copper touches or overlaps. Measured
 /// between the filled cells themselves, which are what the Gerber writer emits.
@@ -695,18 +723,17 @@ pub fn fill_zone_raw_with_relief(
             allowed[r * grid.cols + c] = true;
         }
     }
-    // The voltage and isolation rule between the nets counts where it asks for more (ADR-0110).
+    // Everything DRC-002 asks for between the nets counts, not only the zone's own clearance.
     let rules = crate::isolation::effective(p);
-    let mut gaps: BTreeMap<&str, f64> = BTreeMap::new();
+    let mut gaps: BTreeMap<(&str, ObjectClass), f64> = BTreeMap::new();
     for it in copper
         .iter()
         .filter(|i| i.layer == z.layer && i.net != z.net)
     {
-        let gap = *gaps.entry(&it.net).or_insert_with(|| {
-            crate::insulation::between(&rules, &z.net, &it.net, z.layer)
-                .map_or(0.0, |s| s.straight_mm() * 1e6)
-                .max(z.clearance.max(0) as f64)
-        });
+        let class = object_class(p, it);
+        let gap = *gaps
+            .entry((it.net.as_str(), class))
+            .or_insert_with(|| item_clearance(&rules, z, &it.net, class));
         let keepout = Shape {
             core: it.shape.core.clone(),
             radius: it.shape.radius + gap + halo,

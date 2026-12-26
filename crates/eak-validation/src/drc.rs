@@ -415,6 +415,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    crate::zone_clearance::check(p, geo, &voltages, &mut f, &mut voltage_open);
+
     // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
     // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
     for (i, a) in geo.fills.iter().enumerate() {
@@ -426,7 +428,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             else {
                 continue;
             };
-            let req = copper::zone_clearance(c, za, zb);
+            let req = copper::zone_clearance(&voltages.c, za, zb);
             let Some((gap, at)) = copper::fill_gap(a, b, (req - 1.0).max(0.0)) else {
                 continue;
             };
@@ -1220,7 +1222,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Pad shapes: rectangle, circle, oval (no rounded-rectangle or custom polygons)".into(),
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
         "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
-        "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep only the zone / zone cell (ADR-0046)".into(),
+        "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep those of zones to pads, tracks, vias and zones, not to holes, the outline or silkscreen (ADR-0046)".into(),
         "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
         "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
     ];
@@ -1414,7 +1416,7 @@ fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
     (!why.is_empty()).then(|| why.join("; "))
 }
 /// The rule that enforces a clearance-matrix cell, `None` when no rule does (Phase 1 C5,
-/// ADR-0046). Copper pairs are DRC-002 (between different nets), zone to zone DRC-032, copper to
+/// ADR-0046). Copper pairs, zone fills to other copper included, are DRC-002 (between different nets), zone to zone DRC-032, copper to
 /// holes DRC-018 (DRC-034 for slots and non-plated holes), holes to holes DRC-019, copper to the outline DRC-005 and silkscreen to the
 /// outline DRC-020.
 pub fn matrix_cell_rule(a: ObjectClass, b: ObjectClass) -> Option<&'static str> {
@@ -1423,6 +1425,7 @@ pub fn matrix_cell_rule(a: ObjectClass, b: ObjectClass) -> Option<&'static str> 
     let copper = |k: ObjectClass| matches!(k, Track | SmdPad | ThPad | Via);
     match (a, b) {
         (x, y) if copper(x) && copper(y) => Some("DRC-002"),
+        (x, Zone) if copper(x) => Some("DRC-002"),
         (Zone, Zone) => Some("DRC-032"),
         (x, Hole) if copper(x) => Some("DRC-018"),
         (Hole, Hole) => Some("DRC-019"),

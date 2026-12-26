@@ -5,6 +5,7 @@
 
 use eak_core::geom::{segment_segment_distance, to_mm};
 use eak_core::*;
+use eak_engineering::board::BoardGeometry;
 use eak_engineering::{copper, isolation, stitch};
 use eak_runtime::{fixtures, Actor, Command as C, CommandRequest, CommandResponse, Engine};
 use eak_validation::{drc, erc, gates, CheckState, Finding, GateState, Report, Severity};
@@ -492,4 +493,90 @@ fn a_mains_rated_connector_with_an_undeclared_net_is_unknown_and_names_the_comma
     assert!(why.contains("OUT1") && why.contains("SetNetVoltage"), "{why}");
     p.constraints.net_voltages_v.insert("OUT1".into(), 24.0);
     assert_ne!(drc::run(&p).state_of("DRC-029"), CheckState::Unknown);
+}
+
+/// Regression: pours came to 0.41 mm from the frame, against the project's own 1.5 mm pair rule, and
+/// DRC-002 said nothing.
+#[test]
+fn a_fill_keeps_the_pair_rule_to_other_copper_and_drc_002_measures_it() {
+    let mut p = board();
+    track(&mut p, "frame", "FRAME", TOP, 10.0);
+    track(&mut p, "own", "RTN", TOP, 25.0);
+    let zone = Zone {
+        id: "z".into(),
+        layer: TOP,
+        net: "RTN".into(),
+        outline: p.pcb.board.outline.clone(),
+        clearance: 400_000,
+    };
+    p.pcb.zones.insert("z".into(), zone);
+    let before = BoardGeometry::build(&p);
+    p.constraints.net_pair_rules.push(NetPairRule {
+        net_a: "FRAME".into(),
+        net_b: "RTN".into(),
+        clearance: 1_500_000,
+    });
+    assert!(errors(&drc::run(&p), "DRC-002").is_empty());
+    // The copper as it was filled without the rule.
+    let r = drc::run_with(&p, &before);
+    let found = errors(&r, "DRC-002");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].message.contains("net pair rule"), "{}", found[0].message);
+    let (have, need) = figures(found[0]);
+    assert!((0.4..0.7).contains(&have) && need == 1.5, "{have} {need}");
+    // A clearance-matrix cell counts the same way.
+    p.constraints.net_pair_rules.clear();
+    p.constraints.clearance_matrix.push(ClearanceCell {
+        a: ObjectClass::Track,
+        b: ObjectClass::Zone,
+        clearance: 2_000_000,
+    });
+    assert!(errors(&drc::run(&p), "DRC-002").is_empty());
+    let r = drc::run_with(&p, &before);
+    assert!(errors(&r, "DRC-002")[0].message.contains("clearance matrix"));
+}
+
+#[test]
+fn parts_across_a_tested_barrier_need_a_rating_or_a_safety_class() {
+    let check = |rating: Option<f64>, plain_capacitor: bool| {
+        let mut e = Engine::in_memory(Project::new("tested"));
+        let mut def = opto();
+        def.ratings.extend(rating.map(|value| Rating {
+            name: "isolation_voltage".into(),
+            value,
+            unit: "V".into(),
+            source: "test".into(),
+            verified: false,
+        }));
+        place(&mut e, &def, 50.0, &["FB", "RTN", "OUT", "GND"]);
+        if plain_capacitor {
+            let c = builtin::get("C_0805").unwrap();
+            place(&mut e, &c, 90.0, &["RTN", "GND"]);
+        }
+        for (name, net, working_v_rms) in [("SEC", "GND", 5.0), ("PRI", "RTN", 57.0)] {
+            let domain = IsolationDomain {
+                name: name.into(),
+                nets: vec![net.into()],
+                working_v_rms,
+                ovc: 1,
+                ground: Some(net.into()),
+            };
+            accept(&mut e, C::SetIsolationDomain { domain });
+        }
+        let barrier = C::SetIsolationBarrier {
+            a: "PRI".into(),
+            b: "SEC".into(),
+            insulation: Some(InsulationKind::Basic),
+            test_v_rms: Some(1500.0),
+        };
+        accept(&mut e, barrier);
+        drc::run(e.project())
+    };
+    assert!(reason(&check(None, false), "DRC-029").contains("isolation_voltage"));
+    let low = check(Some(1000.0), false);
+    assert!(errors(&low, "DRC-029")[0].message.contains("rated for 1000 V"));
+    let good = check(Some(5000.0), false);
+    assert!(errors(&good, "DRC-029").is_empty(), "{:?}", good.findings);
+    assert!(!reason(&good, "DRC-029").contains("isolation_voltage"));
+    assert_eq!(errors(&check(Some(5000.0), true), "DRC-029").len(), 1);
 }

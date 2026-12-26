@@ -127,7 +127,7 @@ fn side(def: &ComponentDef, name: &str, kind: PinType) -> Option<bool> {
 }
 
 /// Whether the part is a capacitor made to bridge insulation (class Y).
-fn is_y_capacitor(def: &ComponentDef) -> bool {
+pub fn is_y_capacitor(def: &ComponentDef) -> bool {
     let text = format!("{} {}", def.name, def.mpn.as_deref().unwrap_or("")).to_ascii_uppercase();
     let mut words = text.split(|x: char| !x.is_ascii_alphanumeric());
     def.category.to_ascii_lowercase().contains("capacitor")

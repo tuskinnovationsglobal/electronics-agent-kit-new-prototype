@@ -227,7 +227,7 @@ fn between(a: &Rect, b: &Rect) -> Point {
 }
 
 /// The smallest distance (nm) from `shape` to the copper `rects` below `limit`, and where.
-fn to_fill(shape: &Shape, rects: &[[i64; 4]], limit: f64) -> Option<(f64, Point)> {
+pub(crate) fn to_fill(shape: &Shape, rects: &[[i64; 4]], limit: f64) -> Option<(f64, Point)> {
     let bb = shape.bbox();
     let near = bb.inflate(limit.ceil() as i64 + 1);
     let mut best: Option<(f64, Point)> = None;
@@ -273,6 +273,74 @@ fn judge<'a>(
     }
 }
 
+/// Whether two items are pads of one part that is no isolation barrier.
+fn place(p: &Project, a: &CopperItem, b: &CopperItem) -> Place {
+    let pads = a.kind == ItemKind::Pad && b.kind == ItemKind::Pad;
+    if !pads || a.object_id != b.object_id {
+        return Place::Apart;
+    }
+    let fp = p.pcb.footprints.get(&a.object_id);
+    let def = fp.and_then(|f| p.library.get(&f.component_id));
+    if def.is_some_and(isolation::is_barrier) {
+        Place::Apart
+    } else {
+        Place::SamePart
+    }
+}
+
+/// Checks the parts across a barrier with a declared test voltage: an isolating part needs a rating
+/// for it and a capacitor a safety class. Returns the parts without a rating.
+fn across_barriers(p: &Project, rules: &Voltages, f: &mut Vec<Finding>) -> Vec<String> {
+    let c = &rules.c;
+    let part = |symbol: &str| {
+        let s = p.schematic.symbols.get(symbol)?;
+        Some((s, p.library.get(&s.component_id)?))
+    };
+    let mut unrated = vec![];
+    for b in &rules.circuit.barriers {
+        let Some((s, def)) = part(&b.symbol) else {
+            continue;
+        };
+        let nets = b.nets.iter().filter_map(|n| c.isolation_domain(n));
+        let domains: BTreeSet<&str> = nets.map(|d| d.name.as_str()).collect();
+        let list: Vec<&str> = domains.into_iter().collect();
+        let mut test: Option<(f64, &str, &str)> = None;
+        for (k, x) in list.iter().enumerate() {
+            for y in &list[k + 1..] {
+                let volts = c.isolation_barrier(x, y).and_then(|b| b.test_v_rms);
+                if let Some(v) = volts.filter(|v| test.is_none_or(|t| *v > t.0)) {
+                    test = Some((v, *x, *y));
+                }
+            }
+        }
+        // A class Y capacitor is made for this place; its class says what it withstands.
+        let Some((need, x, y)) = test.filter(|_| !isolation::is_y_capacitor(def)) else {
+            continue;
+        };
+        let ratings = def.ratings.iter().filter(|r| r.name.starts_with("isolation_voltage"));
+        let volts = ratings.map(|r| match r.unit.to_ascii_lowercase().starts_with("kv") {
+            true => r.value * 1000.0,
+            false => r.value,
+        });
+        match volts.reduce(f64::max) {
+            None => unrated.push(format!("{} ({x} / {y}, {need:.0} V rms)", b.refdes)),
+            Some(have) if have < need => f.push(
+                finding(
+                    "DRC-029",
+                    Severity::Error,
+                    format!("{} separates {x} and {y}, which are tested with {need:.0} V rms, but is rated for {have:.0} V of isolation", b.refdes),
+                    vec![b.symbol.clone()],
+                    Some(s.position),
+                )
+                .key("isolation-rating")
+                .fix(format!("Use a part with an isolation rating of at least {need:.0} V rms in place of {}.", b.refdes)),
+            ),
+            Some(_) => {}
+        }
+    }
+    unrated
+}
+
 /// Measures every judged pair of nets: what breaks the rule, and what breaks it only when an
 /// undeclared net really has the highest voltage it may have.
 fn measure<'a>(
@@ -285,11 +353,6 @@ fn measure<'a>(
     let mut cache = Cache {
         rules,
         seen: BTreeMap::new(),
-    };
-    let isolating = |footprint: &str| {
-        let fp = p.pcb.footprints.get(footprint);
-        let def = fp.and_then(|f| p.library.get(&f.component_id));
-        def.is_some_and(isolation::is_barrier)
     };
     let window = (insulation::largest_mm(&rules.c) * 1e6).ceil() as i64 + 1;
     let items: Vec<(&CopperItem, Rect)> = {
@@ -307,9 +370,8 @@ fn measure<'a>(
             if a.layer != b.layer || a.net == b.net || !reach.intersects(&bbox) {
                 continue;
             }
-            let pads = a.kind == ItemKind::Pad && b.kind == ItemKind::Pad;
-            let same_part = pads && a.object_id == b.object_id && !isolating(&a.object_id);
-            let place = if same_part { Place::SamePart } else { Place::Apart };
+            let place = place(p, a, b);
+            let same_part = place == Place::SamePart;
             let Some(need) = cache.need(&a.net, &b.net, a.layer, place) else {
                 continue;
             };
@@ -589,12 +651,27 @@ pub(crate) fn check(
             ));
         }
     }
+    let unrated = across_barriers(p, rules, f);
+    if !unrated.is_empty() {
+        unknown.push(format!(
+            "no isolation_voltage rating on parts across a tested barrier: {}",
+            some_of(&unrated.into_iter().collect())
+        ));
+    }
     for b in &rules.circuit.bridges {
         let ([x, y], [m, n]) = (&b.nets, &b.domains);
+        let symbol = p.schematic.symbols.get(&b.symbol);
+        let def = symbol.and_then(|s| p.library.get(&s.component_id));
+        let capacitor = def.is_some_and(|d| d.category.to_ascii_lowercase().contains("capacitor"));
+        let barrier = c.isolation_barrier(m, n);
+        let safety = barrier
+            .is_some_and(|b| b.insulation != InsulationKind::Functional || b.test_v_rms.is_some());
+        // An ordinary capacitor may fail short, which joins the circuits.
+        let severity = if capacitor && safety { Severity::Error } else { Severity::Warning };
         f.push(
             finding(
                 "DRC-029",
-                Severity::Warning,
+                severity,
                 format!("{} joins the isolation domains {m} ({x}) and {n} ({y}) and is no isolating part EAK knows", b.refdes),
                 vec![b.symbol.clone()],
                 p.schematic.symbols.get(&b.symbol).map(|s| s.position),

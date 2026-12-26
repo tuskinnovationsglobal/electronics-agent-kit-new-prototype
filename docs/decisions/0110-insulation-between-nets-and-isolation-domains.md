@@ -30,6 +30,11 @@
     pass with that bound; a shortfall that rests on it is UNKNOWN and names `SetNetVoltage`.
   - DRC-029 measures pads, tracks, vias and zone fills and reports the closest two objects of each pair of
     nets and layer. The `clearances` gate reads it.
+  - A zone fill keeps the whole DRC-002 rule (net classes, net-pair rules, matrix cells, voltage and
+    insulation) to pads, tracks and vias as well as its own clearance, and DRC-002 measures the filled
+    copper. Before, it kept only its own clearance and DRC said nothing.
+  - Across a barrier with a test voltage, an isolating part needs an `isolation_voltage` rating: a lower
+    one is an error, none is UNKNOWN. An ordinary capacitor across a declared safety barrier is an error.
   - ERC-012: the declared ground of a domain is a ground; one net on both sides of an isolating part is
     an error. ERC-005: labels of two domains on one net are an error.
 - **Consequences:**
@@ -39,6 +44,9 @@
   - Not evaluated: slots and cut-outs (creepage is the straight distance, so a slot never helps), paths
     round the board edge or between sides, solid insulation, part bodies, bonded inner layers,
     recurring peak voltages, copper without a net. Creepage for pollution degrees 3 and 4 is UNKNOWN.
+  - A net has one voltage. Two nets that swing against each other but are declared alike count as 0 V
+    apart; minimum and maximum voltages per net are still to be added. The smallest distance across a
+    barrier is reported only where it is too small.
   - No table is verified against the standard text. The IEC clearance tables and the printed-wiring
     column are from general knowledge; every cell is PROVISIONAL (ADR-0090).
   - The KiCad export writes the distances pair by pair and lists the domains as a loss.
