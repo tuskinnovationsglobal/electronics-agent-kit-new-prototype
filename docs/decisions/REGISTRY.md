@@ -9,7 +9,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
 | DRC rule | DRC-038 | From DRC-040: open stacks | **DRC-039** |
-| ERC rule | ERC-033 | From ERC-040: open stacks | **ERC-034** (to 039) |
+| ERC rule | ERC-035 | From ERC-040: open stacks | **ERC-036** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-016 | none | **SCH-017** |
 | ADR | 0098 | From 0099: open stacks | **0089** |
@@ -27,9 +27,12 @@ gap in the numbers needs a change to that check first.
 - **Schema version 12:** #237.
 - **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0075 (#231), 0076 (#234), 0077 (#241), 0078 (#242), 0079 (#237),
   0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0084 (#236), 0085 (#235),
-  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232).
+  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232), 0103 (branch `fable/lib-definition-checks`).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
+- **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
+- **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
+- **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

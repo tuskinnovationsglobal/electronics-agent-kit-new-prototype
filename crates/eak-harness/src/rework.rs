@@ -921,7 +921,7 @@ fn plan(engine: &Engine, ctx: &CallContext, root: &Path, args: &Value) -> Result
         "repairs": repairs_out,
         "allowed": allowed,
         "max_class": max_class,
-        "needs_destructive_opt_in": max_class > ctx.max_class,
+        "needs_destructive_opt_in": max_class == OperationClass::Destructive,
         "protected_count": protected.len(),
     });
     let doc = json!({"body": body, "fingerprint": fingerprint(&body)});
@@ -1157,13 +1157,14 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         let before = engine.project().revision;
         // ADR-0083: rework repairs obey the same stage gate before PCB synchronisation.
         crate::stage::guard(engine, ctx, &command)?;
+        let max_class = crate::approval::class(engine, ctx, &command);
         let resp = engine.execute(CommandRequest {
             expected_revision: before,
             actor: Actor::agent_in_session(&ctx.agent, &ctx.session_id),
             command,
             approval: Some(Approval {
                 approved_by: format!("harness-session:{}", ctx.session_id),
-                max_class: ctx.max_class,
+                max_class,
                 note: format!("rework plan {plan_id} approved by a human via eak rework approve"),
             }),
         });

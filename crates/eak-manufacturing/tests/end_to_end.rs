@@ -107,13 +107,13 @@ fn reference_design_end_to_end() {
     let _ = std::fs::remove_dir_all(&dir);
     let m = compile(e.project(), &[&erc_r, &drc_r, &mech_r, &dfm_r], &dir).expect("compile");
     // ADR-0054: every other gate passes; only the unverified footprints (no land-pattern table
-    // on record) keep the package DRAFT.
+    // on record) and the generic parts without a part number keep the package DRAFT.
     assert_eq!(m.status, PackageStatus::Draft);
     assert!(!m.blocking_reasons.is_empty());
     assert!(
         m.blocking_reasons
             .iter()
-            .all(|b| b.starts_with("footprint ")),
+            .all(|b| b.starts_with("footprint ") || b.contains("cannot be ordered")),
         "{:?}",
         m.blocking_reasons
     );
@@ -278,18 +278,18 @@ fn bom_groups_by_value_footprint_and_mpn_and_cpl_lists_every_part() {
     let mut lines = bom.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity"
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity"
     );
     let mut keys = std::collections::BTreeSet::new();
     let mut total = 0;
     for l in lines {
-        // Quoted fields: Comment, Designator, Footprint, Distributor, Manufacturer, MPN; then qty.
+        // Quoted fields: Comment, Designator, Footprint, Distributor, Manufacturer, MPN, Rating; then qty.
         let f: Vec<&str> = l.split("\",\"").collect();
-        assert_eq!(f.len(), 6, "{l}");
+        assert_eq!(f.len(), 7, "{l}");
         let qty: usize = l.rsplit(',').next().unwrap().parse().unwrap();
         assert_eq!(f[1].split(',').count(), qty, "{l}");
         assert!(
-            keys.insert((f[0], f[2], f[5].rsplit_once("\",").unwrap().0)),
+            keys.insert((f[0], f[2], f[5], f[6].rsplit_once("\",").unwrap().0)),
             "duplicate group {l}"
         );
         total += qty;

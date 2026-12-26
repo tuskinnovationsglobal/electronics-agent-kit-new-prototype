@@ -107,13 +107,14 @@ fn sha(data: &[u8]) -> String {
 /// Distributor and manufacturer come from the first component definition of each group.
 pub fn bom_csv(p: &Project) -> String {
     type Row = (Vec<String>, String, String);
-    let mut groups: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String, String), Row> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         let def = p.library.get(&s.component_id);
         let footprint = def.map(|d| d.footprint.name.clone()).unwrap_or_default();
         let mpn = def.and_then(|d| d.mpn.clone()).unwrap_or_default();
+        let rating = def.map(|d| d.rating_text()).unwrap_or_default();
         let row = groups
-            .entry((s.value.clone(), footprint, mpn))
+            .entry((s.value.clone(), footprint, mpn, rating))
             .or_insert_with(|| {
                 (
                     vec![],
@@ -124,18 +125,20 @@ pub fn bom_csv(p: &Project) -> String {
         row.0.push(s.refdes.clone());
     }
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut out =
-        String::from("Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity\n");
-    for ((value, footprint, mpn), (mut refs, distributor, manufacturer)) in groups {
+    let mut out = String::from(
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity\n",
+    );
+    for ((value, footprint, mpn, rating), (mut refs, distributor, manufacturer)) in groups {
         refs.sort_by_key(|a| natural(a));
         out.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{}\n",
             q(&value),
             q(&refs.join(",")),
             q(&footprint),
             q(&distributor),
             q(&manufacturer),
             q(&mpn),
+            q(&rating),
             refs.len()
         ));
     }
@@ -223,6 +226,61 @@ pub fn release_gates_with_report(
     reports: &[&Report],
 ) -> (Vec<GateResult>, Vec<String>, eak_validation::GateReport) {
     release_gates_with_footprints(p, reports, &FootprintInputs::default())
+}
+
+/// Parts nobody can order, and parts whose pinout nobody compared with a datasheet (ADR-0104).
+pub fn part_blockers(p: &Project) -> Vec<String> {
+    let mut unordered = vec![];
+    let mut unchecked = vec![];
+    for row in eak_validation::sourcing::bom_rows(p) {
+        let Some(def) = p.library.get(&row.component_id) else {
+            continue;
+        };
+        let line = format!("{} ({})", row.refs.join(","), row.component_id);
+        // Copper and holes are on the board, not on the bill of materials.
+        let text = format!("{} {}", def.category, def.name).to_ascii_lowercase();
+        let bare = ["mounting", "test point", "fiducial", "logo"];
+        if bare.iter().any(|w| text.contains(w)) {
+            continue;
+        }
+        let mpn = def.mpn.as_deref().unwrap_or("").trim().to_ascii_uppercase();
+        let placeholder = [
+            "NOT-ORDERABLE",
+            "NOT ORDERABLE",
+            "REPRESENTATIVE",
+            "PLACEHOLDER",
+            "TBD",
+        ];
+        if mpn.is_empty() || placeholder.iter().any(|w| mpn.contains(w)) {
+            unordered.push(line.clone());
+        }
+        let source = def.provenance.to_ascii_lowercase();
+        let guessed = [
+            "from memory",
+            "representative",
+            "not a real",
+            "pinout unverified",
+        ];
+        if guessed.iter().any(|w| source.contains(w)) {
+            unchecked.push(line);
+        }
+    }
+    let mut out = vec![];
+    if !unordered.is_empty() {
+        out.push(format!(
+            "{} BOM line(s) cannot be ordered, they have no manufacturer part number: {}",
+            unordered.len(),
+            unordered.join("; ")
+        ));
+    }
+    if !unchecked.is_empty() {
+        out.push(format!(
+            "{} part(s) have a pinout nobody compared with a datasheet: {}",
+            unchecked.len(),
+            unchecked.join("; ")
+        ));
+    }
+    out
 }
 
 /// Land-pattern tables (by component definition id) and fabrication limits that a caller has on
@@ -316,6 +374,7 @@ pub fn release_gates_with_footprints(
     }
     // ADR-0054: a part whose footprint does not verify blocks release (recomputed here).
     blocking.extend(footprint_blockers_with(p, footprints));
+    blocking.extend(part_blockers(p));
     // Fail-closed engineering gates, evaluated independently on this revision: every required
     // gate must be PASS (FAIL and UNKNOWN both block). Fabricator capability is covered by the
     // supplied, revision-bound DFM report above, so that gate is skipped here.

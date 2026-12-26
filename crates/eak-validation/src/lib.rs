@@ -13,6 +13,7 @@ pub mod footprint;
 pub mod gates;
 pub mod holes;
 pub mod mech;
+mod nets;
 mod pairs;
 pub mod pin_pad;
 mod power_tree;

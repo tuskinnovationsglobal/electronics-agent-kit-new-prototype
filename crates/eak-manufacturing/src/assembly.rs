@@ -395,12 +395,12 @@ mod tests {
             distributor: distributor.map(String::from),
             manufacturer: Some("UNI-ROYAL".into()),
             mpn: None,
+            rating: String::new(),
             smd: true,
             placed: 2,
             stock: None,
             unit_price_usd: None,
             price_as_of_unix_s: Some(1_000),
-            ratings: vec![],
             issues: vec![],
         }
     }
