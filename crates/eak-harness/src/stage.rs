@@ -377,10 +377,7 @@ mod tests {
             json!({"gate": PCB_SYNC, "fingerprint": g.fingerprint, "approved_by": "agent:x"});
         assert!(append_jsonl(&file, &line).is_ok());
         let mut sync = Command::SyncSchematicToPcb;
-        assert!(
-            guard(&e, &ctx, &mut sync).is_err(),
-            "an agent cannot waive"
-        );
+        assert!(guard(&e, &ctx, &mut sync).is_err(), "an agent cannot waive");
         line["approved_by"] = json!("human:reviewer");
         assert!(append_jsonl(&file, &line).is_ok());
         assert!(guard(&e, &ctx, &mut sync).is_ok());

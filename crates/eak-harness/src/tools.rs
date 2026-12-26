@@ -1156,14 +1156,8 @@ fn design(
     let mut extra = Value::Null;
     let mut held = Value::Null;
     let (watch, resp) = match spec.name.as_str() {
-        "Undo" => (
-            Watch::new(engine.project()),
-            engine.undo(expected, &actor),
-        ),
-        "Redo" => (
-            Watch::new(engine.project()),
-            engine.redo(expected, &actor),
-        ),
+        "Undo" => (Watch::new(engine.project()), engine.undo(expected, &actor)),
+        "Redo" => (Watch::new(engine.project()), engine.redo(expected, &actor)),
         name => {
             let mut command = match file_import(engine, name, args)? {
                 Some((command, fields)) => {
@@ -1323,7 +1317,10 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     };
     let mut v = serde_json::to_value(&r).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["evidence_path"] = json!(path);
-    v["routing_waivers"] = json!(crate::stage::routing_waivers(engine.dir(), engine.project()));
+    v["routing_waivers"] = json!(crate::stage::routing_waivers(
+        engine.dir(),
+        engine.project()
+    ));
     Ok(v)
 }
 

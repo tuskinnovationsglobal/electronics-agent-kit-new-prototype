@@ -434,8 +434,10 @@ impl<'a> Gate<'a> {
                 continue;
             }
             // Open ones first: a waived finding must not hide one that still holds.
-            let (waived, open): (Vec<&Defect>, Vec<&Defect>) =
-                all.iter().copied().partition(|d| self.waived.contains_key(&d.id));
+            let (waived, open): (Vec<&Defect>, Vec<&Defect>) = all
+                .iter()
+                .copied()
+                .partition(|d| self.waived.contains_key(&d.id));
             let nets: BTreeSet<&String> = open.iter().flat_map(|d| &d.nets).collect();
             let first: Vec<Value> = open
                 .iter()
@@ -562,11 +564,7 @@ impl<'a> Gate<'a> {
 /// Let an automatic routing run through as far as the gate allows (also inside a batch): refuse
 /// it when nothing it asks for may be routed, otherwise narrow the command to the rest of the
 /// board. Returns what is held back, or null.
-pub(crate) fn admit(
-    p: &Project,
-    dir: Option<&Path>,
-    command: &mut Command,
-) -> Result<Value, Fail> {
+pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> Result<Value, Fail> {
     let (nets, options) = match command {
         Command::Batch { commands, .. } => {
             let mut held = Value::Null;
@@ -964,7 +962,11 @@ mod tests {
         let area = gate.hold().areas;
         assert_eq!(area.len(), 1);
         let area = Rect::from_points(&area[0].outline).unwrap();
-        let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"], "layers": ["top"]}));
+        let r = call(
+            &mut e,
+            "AutoRoute",
+            json!({"nets": ["FAR"], "layers": ["top"]}),
+        );
         assert_eq!(r["ok"], true, "{r}");
         assert!(routed(&e, "FAR"));
         for t in e.project().pcb.tracks.values() {
@@ -1029,7 +1031,10 @@ mod tests {
         assert_eq!(d["try"]["tool"], "describe_part");
         assert_eq!(d["try"]["arguments"]["component_id"], "FRAME");
         let why = d["blocked_by"][0].as_str().unwrap();
-        assert!(why.contains("likely cause is the library courtyard"), "{why}");
+        assert!(
+            why.contains("likely cause is the library courtyard"),
+            "{why}"
+        );
         // The call it offers works as it is, and nets outside the frame are routed.
         let offered = &d["try"]["arguments"];
         let r = call(&mut e, "describe_part", offered.clone());
@@ -1100,7 +1105,11 @@ mod tests {
         assert!(blocked(&p));
         assert_eq!(active(&p), 3);
         // The frame changes: all are void.
-        p.library.get_mut("FRAME").unwrap().footprint.courtyard_half_w -= 100_000;
+        p.library
+            .get_mut("FRAME")
+            .unwrap()
+            .footprint
+            .courtyard_half_w -= 100_000;
         assert_eq!(active(&p), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1108,7 +1117,9 @@ mod tests {
     #[test]
     fn no_tool_records_a_waiver() {
         let tools = crate::tools::tool_specs();
-        assert!(!tools.iter().any(|t| t.name.to_lowercase().contains("waive")));
+        assert!(!tools
+            .iter()
+            .any(|t| t.name.to_lowercase().contains("waive")));
         assert!(names_findings("DRC-007-0123456789ab") && names_findings("part:SH1"));
         assert!(!names_findings("0123456789abcdef"));
     }
@@ -1118,7 +1129,12 @@ mod tests {
     #[test]
     fn a_refusal_on_a_large_board_is_immediate() {
         let names: Vec<(String, [String; 2])> = (0..650)
-            .map(|i| (format!("R{i}"), [format!("SIG{}", i / 2), format!("END{i}")]))
+            .map(|i| {
+                (
+                    format!("R{i}"),
+                    [format!("SIG{}", i / 2), format!("END{i}")],
+                )
+            })
             .collect();
         let parts: Vec<Part> = names
             .iter()
