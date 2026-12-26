@@ -4,10 +4,9 @@
 // tested there (src-tauri/src/export_save.rs).
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import apiSource from "../api.ts?raw";
 import { ExportNotice } from "./ExportNotice";
 import { dismissSaved, saveExport, type Saved } from "./exportSave";
 
@@ -92,10 +91,9 @@ describe("saveExport", () => {
 // The rule itself: Rust commands that save an export are called only through the helper, and none
 // is given a destination.
 it("no export command is called around the helper or takes a path", () => {
-  const src = readFileSync(resolve(process.cwd(), "src/api.ts"), "utf8");
   const commands = ["export_manufacturing", "export_bom", "export_documents", "export_findings", "export_view_image", "user_library_export", "fabricator_prepare", "sync_preview_export", "proposal_export"];
   for (const c of commands) {
-    const line = src.split("\n").find((l) => l.includes(`("${c}"`)) ?? "";
+    const line = apiSource.split("\n").find((l: string) => l.includes(`("${c}"`)) ?? "";
     expect(line, c).toMatch(new RegExp(`save<[A-Za-z]+>\\("${c}"`));
     expect(line, c).not.toMatch(/path|folder|dir/i);
   }
