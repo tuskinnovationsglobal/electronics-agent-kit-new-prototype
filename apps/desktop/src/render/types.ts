@@ -64,6 +64,11 @@ export interface RenderObject {
   selPoly?: Pt[];
   /** Copper layers it can be picked on; through-hole objects list every layer they span. */
   pickLayers?: string[];
+  /**
+   * Footprints: the outer copper layer they sit on. They stay pickable on every layer, but with
+   * another layer active a track or via of that layer under the pointer is picked first.
+   */
+  sideLayer?: string;
   /** Footprint that owns it (pads, courtyard, refdes), for drag previews. */
   owner?: Id;
   ops: DrawOp[];
@@ -75,7 +80,7 @@ export interface RenderLayer {
   key: string;
   /** Draw order, back to front. */
   order: number;
-  /** Layer opacity (the far board side is drawn semi-transparent). */
+  /** Layer opacity (the copper layers that are not active are dimmed). */
   alpha: number;
   /** Annotation layers are drawn live at constant pixel size and never cached. */
   annotation?: boolean;
@@ -126,7 +131,7 @@ export interface PickOptions {
   /**
    * Active-layer-exclusive picking: only objects pickable on this copper layer (`pickLayers`);
    * a miss is a miss and never falls through to other layers. Objects without `pickLayers`
-   * (footprints) stay pickable.
+   * (footprints) stay pickable, below the active layer's tracks when they sit on another layer.
    */
   activeLayer?: string;
 }

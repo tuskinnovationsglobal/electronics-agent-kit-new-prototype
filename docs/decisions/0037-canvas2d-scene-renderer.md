@@ -26,13 +26,17 @@ Option 3, in `apps/desktop/src/render/`:
   (path-hugging outline), `selPoly` (selection box), `pickLayers` (through-hole objects list every
   layer they span), its owning footprint and draw ops. A layer stack orders and dims layers.
 * **PCB draw order** (`pcbScene.ts`), back to front:
-  - bottom side (zone, copper, net names, pad numbers, silk);
-  - inner layers, deepest first;
-  - top side;
-  - multi-layer (through-hole pads, vias);
+  - the inactive copper layers from the bottom of the board up, each at 35 % opacity
+    (`INACTIVE_ALPHA`), then blind and buried vias that do not reach the active layer;
+  - the active copper layer, opaque (zone, copper, net names, pad numbers, silk);
+  - multi-layer (through-hole pads, vias that reach the active layer);
   - outline, ratsnest, drill holes.
 
-  Layers on the far side of the active layer are drawn at 55 % opacity.
+  (Amended 2026-12-26. The first version kept a fixed order, bottom to top, and only changed the
+  opacity, so an active bottom or inner layer stayed buried under the top copper.) Tracks, SMD pads
+  and zones use their layer's colour from the Layers panel; through-hole pads and vias are on every
+  layer and use one multi-layer colour. Net names and pad numbers are drawn for the active layer
+  only (and pad numbers of through-hole pads), because they are painted over the composite.
 * **Constant-pixel annotations:** pad numbers and net names are drawn at a fixed pixel size,
   only where they fit the pad or the track run.
 * **Canvas2D backend** (`canvas2d.ts`):
