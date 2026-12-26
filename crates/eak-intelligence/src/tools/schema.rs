@@ -108,6 +108,62 @@ pub fn fanout_fields() -> Vec<(&'static str, Value)> {
         ),
     ]
 }
+/// Arguments of `ReplicateLayout` and, without `dry_run`, of `plan_replication`.
+pub fn replicate_fields() -> Vec<(&'static str, Value)> {
+    let parts = |desc: &str| {
+        let part = string("designator or footprint id");
+        let mut v = obj(
+            &[
+                ("parts", array(part, "the parts")),
+                ("sheet", string("every part of this sheet, by name or id")),
+                (
+                    "zone",
+                    string("every part of this floorplan zone, by name or id"),
+                ),
+            ],
+            &[],
+        );
+        v["description"] = json!(format!("{desc}: exactly one of parts, sheet, zone"));
+        v
+    };
+    let anchor = obj(
+        &[
+            ("part", string("a target part, designator or footprint id")),
+            (
+                "position",
+                nullable(point("its new origin; omit to leave it where it is")),
+            ),
+        ],
+        &["part"],
+    );
+    let kinds = ["placement", "tracks", "vias", "zones", "silk"];
+    let kind = enumeration(&kinds, "what to copy");
+    vec![
+        ("from", parts("the channel that is laid out")),
+        ("to", parts("the channel to lay out like it")),
+        (
+            "mapping",
+            text_map(
+                "target part",
+                "source part -> target part; omit to find it from the circuit",
+            ),
+        ),
+        (
+            "offset",
+            nullable(point("shift of the channel, or give anchor")),
+        ),
+        ("anchor", nullable(anchor)),
+        ("rotation", nullable(rotation())),
+        (
+            "mirror",
+            boolean("turn the channel over to the other side of the board"),
+        ),
+        (
+            "include",
+            nullable(array(kind, "default: placement, tracks, vias")),
+        ),
+    ]
+}
 pub fn rotation() -> Value {
     enumeration(&["R0", "R90", "R180", "R270"], "quarter-turn rotation")
 }

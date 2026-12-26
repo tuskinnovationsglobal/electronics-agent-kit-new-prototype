@@ -122,6 +122,12 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "plan_replication",
+            "What ReplicateLayout would do; nothing is written. Which part and net of one channel is which of the other, found from the circuit, and what does not match, with the reason. With offset or anchor also the new place of each part, the copper to copy per net, whether the area is free and what is in the way, and what the fast DRC rules find. When nothing is in the way, `call` holds the arguments for ReplicateLayout.",
+            obj(&replicate_fields(), &["from", "to"]),
+            true,
+        ),
+        tool(
             "verify_routing",
             "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (length-matched groups, impedance, return paths, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
             obj(&[], &[]),
@@ -639,6 +645,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         }
         "analyze_unrouted" => analyze_unrouted(p, args),
         "plan_fanout" => plan_fanout(p, args),
+        "plan_replication" => plan_replication(p, args),
         "analyze_length_matching" => {
             let plan = eak_engineering::length_plan::analyze(p);
             serde_json::to_value(&plan)
@@ -761,6 +768,18 @@ fn plan_fanout(p: &Project, args: &Value) -> Result<Value, String> {
     let plan = eak_engineering::fanout::plan(p, &ask)?;
     let mut out = serde_json::to_value(&plan).map_err(bad)?;
     out["revision"] = json!(p.revision);
+    Ok(out)
+}
+
+fn plan_replication(p: &Project, args: &Value) -> Result<Value, String> {
+    use eak_runtime::replicate::{plan, Replicate};
+    let ask: Replicate = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+    let found = plan(p, &ask).map_err(|e| e.to_string())?;
+    let mut out = serde_json::to_value(&found).map_err(|e| e.to_string())?;
+    out["revision"] = json!(p.revision);
+    if found.ready {
+        out["call"] = json!({"tool": "ReplicateLayout", "arguments": args});
+    }
     Ok(out)
 }
 

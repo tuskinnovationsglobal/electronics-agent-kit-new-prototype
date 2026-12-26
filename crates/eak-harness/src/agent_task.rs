@@ -226,6 +226,7 @@ const ROUTING_COMMANDS: &[&str] = &[
     "AutoRoute",
     "ApplyFanout",
     "RouteDiffPair",
+    "ReplicateLayout",
     "TuneLength",
     "AddTrack",
     "DeleteTrack",

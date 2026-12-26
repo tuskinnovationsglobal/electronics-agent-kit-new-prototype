@@ -18,6 +18,7 @@ use eak_core::{CopperLayer, FootprintInstance, Id, Project, Rect, Side};
 use eak_engineering::{courtyards::Standing, netlist};
 use eak_manufacturing::GateWaiver;
 use eak_runtime::command::{HeldArea, RouteHold};
+use eak_runtime::replicate::Replicate;
 use eak_runtime::{store, Command};
 use eak_validation::placement::{self, Enclosed};
 use eak_validation::report::{finding_id, project_hash};
@@ -561,10 +562,51 @@ impl<'a> Gate<'a> {
     }
 }
 
+/// `ReplicateLayout` is judged where its parts will stand, and goes through whole or not at all.
+fn admit_replica(p: &Project, dir: Option<&Path>, ask: &mut Replicate) -> Result<Value, Fail> {
+    ask.hold = None;
+    // No copper to lay, or something of its own is in the way: the command itself says so.
+    let Some((placed, nets)) = eak_runtime::replicate::for_the_gate(p, ask) else {
+        return Ok(Value::Null);
+    };
+    let gate = Gate::of(&placed, dir, Some(&nets));
+    let hold = gate.hold();
+    let all = !gate.wide().is_empty();
+    let held: Vec<String> = nets
+        .into_iter()
+        .filter(|n| all || hold.nets.contains(n))
+        .collect();
+    if !held.is_empty() {
+        return match ask.dry_run {
+            true => Ok(json!({
+                "a_run_now": "refused", "because": gate.blockers(), "waiver": gate.how_to_waive(),
+                "note": "the routing gate would refuse to copy the copper until these are fixed; include [\"placement\"] alone is not held",
+            })),
+            false => Err(gate.refusal(&held)),
+        };
+    }
+    let waived = !gate.waived.is_empty();
+    let answer = match (gate.open().is_empty(), waived) {
+        (true, false) => Value::Null,
+        (true, true) => json!({"nets": [], "waived_by_person": gate.waivers_json()}),
+        _ => json!({
+            "nets": [], "areas_kept_clear": hold.areas.len(), "because": gate.blockers(),
+            "waived_by_person": gate.waivers_json(), "waiver": gate.how_to_waive(),
+        }),
+    };
+    if !hold.areas.is_empty() {
+        ask.hold = Some(hold);
+    }
+    Ok(answer)
+}
+
 /// Let an automatic routing run through as far as the gate allows (also inside a batch): refuse
 /// it when nothing it asks for may be routed, otherwise narrow the command to the rest of the
 /// board. Returns what is held back, or null.
 pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> Result<Value, Fail> {
+    if let Command::ReplicateLayout(ask) = command {
+        return admit_replica(p, dir, ask);
+    }
     // `whole`: all of it or nothing.
     let (nets, slot, dry, whole) = match command {
         Command::Batch { commands, .. } => {
@@ -1003,6 +1045,44 @@ mod tests {
             message
         };
         assert!(kinds(&["SA"]).contains("+5V"), "{}", kinds(&["SA"]));
+    }
+
+    /// A copied channel is judged where its parts will stand, whole or not at all (ADR-0134).
+    #[test]
+    fn a_replicated_channel_passes_the_gate_whole_or_not_at_all() {
+        let mut p = board(&[
+            ("R1", "R_0603", 8.0, 8.0, ["NEAR", "SA"]),
+            ("R2", "R_0603", 8.5, 8.0, ["NEAR", "SB"]),
+            ("R3", "R_0603", 35.0, 25.0, ["FAR", "SC"]),
+            ("R4", "R_0603", 50.0, 25.0, ["SD", "FAR"]),
+            ("R5", "R_0603", 20.0, 30.0, ["NEAR", "SE"]),
+            ("R6", "R_0603", 20.0, 35.0, ["OTHER", "SF"]),
+        ]);
+        let y = 25 * MM;
+        let t = json!({"id": "t1", "layer": "top", "width": 250_000, "net": "FAR",
+            "a": {"x": 34 * MM, "y": y}, "b": {"x": 30 * MM, "y": y}});
+        p.pcb.tracks.insert("t1".into(), serde_json::from_value(t).unwrap());
+        let copy = |to: &str, include: Value, dry: bool| -> Command {
+            let c = json!({"type": "ReplicateLayout", "from": {"parts": ["R3"]},
+                "to": {"parts": [to]}, "anchor": {"part": to}, "include": include, "dry_run": dry});
+            serde_json::from_value(c).unwrap()
+        };
+        // R5 stands clear, but its net has a pad on an overlapping part.
+        let Err(Fail(_, why, _)) = admit(&p, None, &mut copy("R5", Value::Null, false)) else {
+            panic!("copper on a held net");
+        };
+        assert!(why.contains("NEAR has a pad"), "{why}");
+        let held = admit(&p, None, &mut copy("R5", Value::Null, true)).unwrap_or(Value::Null);
+        assert_eq!(held["a_run_now"], "refused", "{held}");
+        // The parts alone are not held.
+        let mut parts = copy("R5", json!(["placement"]), false);
+        assert!(matches!(admit(&p, None, &mut parts), Ok(Value::Null)));
+        // Another net goes through and keeps out of the area of the finding.
+        let mut free = copy("R6", Value::Null, false);
+        let held = admit(&p, None, &mut free).unwrap_or(Value::Null);
+        assert_eq!(held["areas_kept_clear"], 1, "{held}");
+        let sent = serde_json::to_value(&free).unwrap();
+        assert_eq!(sent["hold"]["areas"].as_array().unwrap().len(), 1, "{sent}");
     }
 
     /// A net that has nothing to do with the overlap is routed around it, not through it.

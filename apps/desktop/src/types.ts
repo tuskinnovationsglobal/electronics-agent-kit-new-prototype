@@ -400,6 +400,12 @@ export interface Snapshot {
   geometry: { symbols: SymbolGeom[]; footprints: FootprintGeom[]; texts?: SheetText[]; frames?: SheetFrame[] };
 }
 
+/** Parts of a channel for `ReplicateLayout`: exactly one of the three. */
+export interface ChannelParts {
+  parts?: string[];
+  sheet?: string;
+  zone?: string;
+}
 /** Argument-free engine commands offered by the command palette (eak-runtime `Command`). */
 export type Command =
   | { type: "ImportLibraryComponent"; component_id: string }
@@ -509,6 +515,18 @@ export type Command =
   | { type: "ApplyFanout"; footprint_id: Id; layers?: CopperLayer[] | null; via?: { drill: Nm; diameter: Nm } | null; priority_nets?: string[] }
   | { type: "RouteDiffPair"; pair: string; layer?: CopperLayer | null; via_points?: Point[] | null; match_to?: string | null }
   | { type: "TuneLength"; net?: string | null; group?: string | null; target?: Nm | null; tolerance?: Nm | null }
+  | {
+      type: "ReplicateLayout";
+      from: ChannelParts;
+      to: ChannelParts;
+      mapping?: Record<string, string>;
+      offset?: Point | null;
+      anchor?: { part: string; position?: Point | null } | null;
+      rotation?: Rotation | null;
+      mirror?: boolean;
+      include?: ("placement" | "tracks" | "vias" | "zones" | "silk")[] | null;
+      dry_run?: boolean;
+    }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }
   | { type: "AddSheet"; name: string }

@@ -84,6 +84,7 @@ export function commandLayers(s: Snapshot, c: Command): string[] {
     case "ApplyFanout":
     case "RouteDiffPair":
     case "TuneLength":
+    case "ReplicateLayout":
     case "ClearRouting":
     case "StitchZones":
       return all;

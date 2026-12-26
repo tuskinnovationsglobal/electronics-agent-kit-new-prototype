@@ -1,6 +1,7 @@
 //! Typed design commands. The UI and the AI agent submit exactly these values; there is
 //! no other mutation path into EAK-IR.
 
+use crate::replicate::{self, Replicate, Replication};
 use crate::schematic_wires;
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
@@ -503,6 +504,9 @@ pub enum Command {
         #[serde(default)]
         rotate: Option<Rotation>,
     },
+    /// Lay the placement and routing of one channel again for another one (ADR-0134): the pairing
+    /// comes from the circuit or is given. All of it or nothing.
+    ReplicateLayout(Box<Replicate>),
     SetFootprintLocked {
         footprint_id: Id,
         locked: bool,
@@ -1242,9 +1246,13 @@ pub enum OperationClass {
 }
 
 impl Command {
-    /// A routing run that only says what it would do.
+    /// A run that only says what it would do.
     pub fn is_dry_run(&self) -> bool {
-        matches!(self, Command::AutoRoute { options, .. } if options.dry_run)
+        match self {
+            Command::AutoRoute { options, .. } => options.dry_run,
+            Command::ReplicateLayout(ask) => ask.dry_run,
+            _ => false,
+        }
     }
 
     /// `Annotate` with its default options: number the unannotated symbols across each sheet.
@@ -1379,6 +1387,7 @@ impl Command {
             | ApplyFanout { .. }
             | RouteDiffPair { .. }
             | TuneLength { .. }
+            | ReplicateLayout(_)
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -1541,6 +1550,8 @@ pub struct Applied {
     pub warnings: Vec<String>,
     /// What `AutoRoute` did, per net (in a batch: the last `AutoRoute`).
     pub route: Option<router::RouteReport>,
+    /// What `ReplicateLayout` did (in a batch: the last one).
+    pub replication: Option<Box<Replication>>,
 }
 
 /// Why an agent may not submit `cmd` against project `p`, looking inside batches: only a person
@@ -2626,6 +2637,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     let mut created = vec![];
     let mut warnings = vec![];
     let mut route = None;
+    let mut replication = None;
     match cmd {
         SetProjectName { name } => {
             if name.trim().is_empty() {
@@ -4336,6 +4348,19 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push("existing tracks are not dragged with the footprint; run DRC".into());
             }
         }
+        ReplicateLayout(ask) => {
+            let done = replicate::work_out(p, ask, false)?;
+            if ask.dry_run {
+                warnings.push("dry run, nothing was written".into());
+            } else if done.report.ready {
+                *p = done.next;
+                created = done.created;
+                warnings.extend(replicate::told(&done.report));
+            } else {
+                return Err(replicate::refusal(&done.report));
+            }
+            replication = Some(Box::new(done.report));
+        }
         MoveFootprints {
             footprint_ids,
             by,
@@ -5164,6 +5189,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     created: vec![],
                     warnings,
                     route,
+                    replication,
                 });
             }
             if options.allow_partial == Some(false) && !res.failed_connections.is_empty() {
@@ -5582,6 +5608,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     created,
                     warnings,
                     route,
+                    replication,
                 });
             }
             for n in &class.nets {
@@ -5908,8 +5935,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
                 if c.is_dry_run() {
                     return Err(CommandError::Invalid(format!(
-                        "batch step {}: a dry run writes nothing, so it has no place in a batch; send AutoRoute with dry_run on its own",
-                        i + 1
+                        "batch step {}: a dry run writes nothing, so it has no place in a batch; send {} with dry_run on its own",
+                        i + 1,
+                        c.name()
                     )));
                 }
                 let moved = moved_symbol(c);
@@ -5936,6 +5964,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 })?;
                 created.extend(step.created);
                 route = step.route.or(route);
+                replication = step.replication.or(replication);
                 warnings.extend(
                     step.warnings
                         .into_iter()
@@ -5971,6 +6000,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         created,
         warnings,
         route,
+        replication,
     })
 }
 
