@@ -399,7 +399,7 @@ fn power_path() -> Agent {
         );
         a.two(&format!("R{n}"), "R_0603", "10", gate, &pulled);
     }
-    a.two("R5", "R_2512", "5m", "GND", "SHUNT");
+    a.two("R5", "R_0603", "5m", "GND", "SHUNT");
     a.two("R6", "R_0603", "1M", "DSG", "SHUNT");
     a.two("R7", "R_0603", "1M", "CHG", "PACK-");
     a.two("C1", "C_0603", "100n", "PACK+", "PACK-");

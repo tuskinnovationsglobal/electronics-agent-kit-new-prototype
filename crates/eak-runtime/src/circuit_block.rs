@@ -4,10 +4,11 @@
 
 use crate::command::{apply, sheet_or_first, Applied, Command, CommandError};
 use crate::schematic_layout::{drawn_by_layout, layout_sheet, LARGE_SHEETS, SHEETS};
-use eak_core::{Id, LabelKind, NetScope, Nm, PowerStyle, Project, SheetGraphic};
+use eak_core::{Id, LabelKind, NetScope, Nm, PowerStyle, Project, ServedPin, SheetGraphic};
 use eak_engineering::circuit_blocks::{
     self as blocks, BlockError, BlockPlan, BlockRequest, NetKind,
 };
+use eak_engineering::decoupling;
 use eak_engineering::netlist::{self, Netlist};
 
 fn block_error(e: BlockError) -> CommandError {
@@ -180,7 +181,14 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
     for step in &rest {
         created.extend(apply(p, step)?.created);
     }
-    verify(&plan, &symbols, &before, &netlist::build(p))?;
+    let after = netlist::build(p);
+    verify(&plan, &symbols, &before, &after)?;
+    for (cap, at) in decoupling::served_pins(p, &after) {
+        if symbols.contains(&cap) {
+            let (symbol_id, pin) = (at.symbol_id, at.pin);
+            p.schematic.serves.insert(cap, ServedPin { symbol_id, pin });
+        }
+    }
     if arrange {
         // On a sheet that nobody arranged by hand the block comes out as a finished drawing.
         let mut next = p.clone();

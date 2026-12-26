@@ -148,6 +148,18 @@ pub struct Schematic {
     /// that select and move together. Never part of connectivity.
     #[serde(default)]
     pub groups: BTreeMap<Id, SchematicGroup>,
+    /// The pin each decoupling capacitor serves, by capacitor symbol id (ADR-0089). Drawing and
+    /// placement follow it; it never changes connectivity. Omitted from the file when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub serves: BTreeMap<Id, ServedPin>,
+}
+
+/// A pin that a decoupling capacitor serves (ADR-0089).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServedPin {
+    pub symbol_id: Id,
+    /// Pin number.
+    pub pin: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

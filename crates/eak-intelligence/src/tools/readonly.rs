@@ -9,7 +9,7 @@ use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::Project;
 use eak_engineering::circuit_blocks::{CircuitBlock, CATALOGUE};
-use eak_engineering::{calc, ipc, netlist};
+use eak_engineering::{calc, decoupling, ipc, netlist};
 use eak_runtime::{plan_circuit_block, Command};
 use serde_json::{json, Value};
 
@@ -264,6 +264,7 @@ fn requirements(p: &Project) -> Value {
 }
 
 fn summary(p: &Project) -> Value {
+    let served = decoupling::served_pins(p, &netlist::build(p));
     json!({
         "project_id": p.id,
         "name": p.name,
@@ -288,7 +289,7 @@ fn summary(p: &Project) -> Value {
             json!({
                 "id": s.id, "refdes": s.refdes, "component_id": s.component_id, "value": s.value,
                 "sheet_id": s.sheet_id, "position": s.position, "rotation": s.rotation,
-                "pins": pins,
+                "pins": pins, "serves": served.get(&s.id),
             })
         }).collect::<Vec<_>>(),
         "wires": p.schematic.wires.len(),

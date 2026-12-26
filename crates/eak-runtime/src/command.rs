@@ -6,7 +6,7 @@ use eak_core::geom::{
 };
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
-use eak_engineering::{netlist, placer, route_rules, router, schematic_draw};
+use eak_engineering::{decoupling, netlist, placer, route_rules, router, schematic_draw};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -308,6 +308,14 @@ pub enum Command {
         field: SymbolField,
         #[serde(default)]
         placement: Option<FieldPlacement>,
+    },
+    /// Record the pin a decoupling capacitor serves, or null to forget it (ADR-0089). The pin must
+    /// be on the supply net of the capacitor. Connectivity does not change; `LayoutSchematic`
+    /// draws the capacitor there.
+    SetServedPin {
+        capacitor_id: Id,
+        #[serde(default)]
+        serves: Option<ServedPin>,
     },
     /// Draw a named bus (`D[0..7]`, `{SDA,SCL}`) as a polyline. A bus is not a conductor:
     /// members connect through named wires on bus entries (ADR-0040).
@@ -958,6 +966,7 @@ impl Command {
             | SetPowerPortStyle { .. }
             | SetFieldVisibility { .. }
             | SetFieldPlacement { .. }
+            | SetServedPin { .. }
             | SetNetLabelOrientation { .. }
             | SetSheetSize { .. }
             | AddSheetGraphic { .. }
@@ -2409,6 +2418,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             p.schematic
                 .no_connects
                 .retain(|_, n| &n.symbol_id != symbol_id);
+            p.schematic
+                .serves
+                .retain(|cap, at| cap != symbol_id && &at.symbol_id != symbol_id);
             let fps: Vec<Id> = p
                 .pcb
                 .footprints
@@ -2866,6 +2878,53 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             match placement {
                 Some(f) => s.field_placement.insert(*field, *f),
                 None => s.field_placement.remove(field),
+            };
+        }
+        SetServedPin {
+            capacitor_id,
+            serves,
+        } => {
+            let cap = symbol(p, capacitor_id)?;
+            let refdes = cap.refdes.clone();
+            if !decoupling::is_capacitor(p, cap) {
+                return Err(CommandError::Invalid(format!(
+                    "served pin: {refdes} is not a two-pin capacitor"
+                )));
+            }
+            if p.schematic.serves.get(capacitor_id) == serves.as_ref() {
+                return Err(CommandError::NothingTo(format!(
+                    "served pin: {refdes} is already recorded that way"
+                )));
+            }
+            if let Some(at) = serves {
+                let part = symbol(p, &at.symbol_id)?;
+                let name = format!("{}.{}", part.refdes, at.pin);
+                p.library[&part.component_id]
+                    .pin(&at.pin)
+                    .ok_or_else(|| CommandError::NotFound(format!("pin {name}")))?;
+                if decoupling::is_capacitor(p, part) {
+                    return Err(CommandError::Invalid(format!(
+                        "served pin: {} is a capacitor too; name the pin of the part it decouples",
+                        part.refdes
+                    )));
+                }
+                let nl = netlist::build(p);
+                let Some((_, net)) = decoupling::supply_side(p, &nl, capacitor_id) else {
+                    return Err(CommandError::Precondition(format!(
+                        "served pin: {refdes} is not between a supply and a ground; connect it first"
+                    )));
+                };
+                let other = nl.pin_net.get(&(at.symbol_id.clone(), at.pin.clone()));
+                if other.map(String::as_str) != Some(net) {
+                    return Err(CommandError::Precondition(format!(
+                        "served pin: {name} is on {}, but {refdes} is on {net}; name a pin on {net}",
+                        other.map_or("no net", String::as_str)
+                    )));
+                }
+            }
+            match serves {
+                Some(at) => p.schematic.serves.insert(capacitor_id.clone(), at.clone()),
+                None => p.schematic.serves.remove(capacitor_id),
             };
         }
         SetNetLabelOrientation {

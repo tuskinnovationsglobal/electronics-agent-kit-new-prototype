@@ -192,6 +192,7 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
     "SetPowerPortStyle",
     "SetFieldVisibility",
     "SetFieldPlacement",
+    "SetServedPin",
     "SetNetLabelOrientation",
     "AddBus",
     "MoveBus",

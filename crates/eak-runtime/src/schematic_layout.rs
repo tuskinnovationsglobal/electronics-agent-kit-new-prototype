@@ -24,6 +24,7 @@ use crate::sheet_arrange::{arrange, Cell, HEAD, PAD};
 use crate::tidy::{islands, natural_key, near, prove_unchanged, wires_join};
 use eak_core::geom::{segments_intersect, to_mm};
 use eak_core::*;
+use eak_engineering::decoupling;
 use eak_engineering::netlist::{self, Netlist};
 use eak_engineering::schematic_draw::{self as draw, pos, Bounds, Pos, Role, Shape};
 use eak_validation::{readability, Severity};
@@ -244,6 +245,7 @@ fn draw_again(
     }
 
     let mut next = p.clone();
+    let assumed = ctx.record_served(&blocks, &mut next);
     let old = take_wiring(&mut next, &geometry);
     next.schematic
         .graphics
@@ -365,6 +367,7 @@ fn draw_again(
     };
 
     let mut warnings = joined_supplies(&before);
+    warnings.extend(assumed);
     let crowded: BTreeSet<&str> = canvases
         .iter()
         .flat_map(|c| &c.crowded)
@@ -1281,12 +1284,21 @@ impl<'a> Ctx<'a> {
             blocks.push(self.block(i));
         }
         // A capacitor goes to the pin of its IC that has the fewest.
-        let to = self.allot(&home, &blocks);
+        let known = self.known_pins(&blocks);
+        let to = self.allot(&home, &blocks, &known);
         let mut load: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for at in known.values() {
+            *load.entry(*at).or_default() += 1;
+        }
         for (i, slot) in home.iter_mut().enumerate() {
             let (Some(rail), Some(b)) = (self.decoupled(i), to[i]) else {
                 continue;
             };
+            if let Some(&(_, k)) = known.get(&i) {
+                *slot = Some(b);
+                blocks[b].decaps.push((i, k));
+                continue;
+            }
             let served = self.served(i, rail, &blocks).into_iter();
             let pins = served.filter(|s| s.0 == b);
             let have = |s: &(usize, usize)| (load.get(s).copied().unwrap_or(0), s.1);
@@ -1367,12 +1379,78 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The block of each decoupling capacitor. One of a group stays in it, one drawn beside an IC
+    /// The pin of a block's anchor that a capacitor serves, where that is recorded or its wiring or
+    /// group says so: capacitor -> (block, pin).
+    fn known_pins(&self, blocks: &[Block]) -> BTreeMap<usize, (usize, usize)> {
+        let served = decoupling::served_pins(self.p, &netlist::build(self.p));
+        let mut known = BTreeMap::new();
+        for (i, q) in self.parts.iter().enumerate() {
+            let Some(at) = served.get(&q.s.id).filter(|_| self.decoupled(i).is_some()) else {
+                continue;
+            };
+            let own = |b: &Block| self.parts[b.anchor].s.id == at.symbol_id;
+            let Some(b) = blocks.iter().position(own) else {
+                continue;
+            };
+            let pins = &self.p.library[&self.parts[blocks[b].anchor].s.component_id];
+            let k = pins.symbol.pins.iter().position(|x| x.number == at.pin);
+            if let Some(k) = k.filter(|_| self.may_join(i, &blocks[b])) {
+                known.insert(i, (b, k));
+            }
+        }
+        known
+    }
+
+    /// Record the pin each capacitor is drawn at, so that the next layout and the placement keep it.
+    /// Returns a note on those that could as well serve another part.
+    fn record_served(&self, blocks: &[Block], next: &mut Project) -> Option<String> {
+        let known = self.known_pins(blocks);
+        let mut assumed = vec![];
+        for (b, block) in blocks.iter().enumerate() {
+            let anchor = &self.parts[block.anchor];
+            for &(i, k) in &block.decaps {
+                let cap = &self.parts[i].s;
+                let rail = self.decoupled(i);
+                // An output capacitor behind an inductor has no pin of the IC on its net.
+                if anchor.nets[k] != rail || !decoupling::is_capacitor(self.p, cap) {
+                    continue;
+                }
+                let pin = self.p.library[&anchor.s.component_id].symbol.pins[k]
+                    .number
+                    .clone();
+                if !known.contains_key(&i) {
+                    let others = rail.map(|r| self.served(i, r, blocks)).unwrap_or_default();
+                    if others.iter().any(|(o, _)| *o != b) {
+                        assumed.push(format!("{} at {}.{pin}", cap.refdes, anchor.s.refdes));
+                    }
+                }
+                // A pin recorded in another group stays recorded.
+                let symbol_id = anchor.s.id.clone();
+                let serves = &mut next.schematic.serves;
+                if known.contains_key(&i) || !serves.contains_key(&cap.id) {
+                    serves.insert(cap.id.clone(), ServedPin { symbol_id, pin });
+                }
+            }
+        }
+        (!assumed.is_empty()).then(|| {
+            format!(
+                "layout: nothing says which part these capacitors serve, so this was assumed: {}. SetServedPin records another pin",
+                assumed.join(", ")
+            )
+        })
+    }
+
+    /// The block of each decoupling capacitor. One with a known pin goes there. One of a group stays in it, one drawn beside an IC
     /// stays there, one that was only wired to an IC does too. Any other goes first to an IC that
     /// has none on the rail, then to a supply pin without one, then where there are the fewest per
     /// pin of the part. At last an IC still without one gets a wired one from an IC that has more
     /// than it has supply pins.
-    fn allot(&self, home: &[Option<usize>], blocks: &[Block]) -> Vec<Option<usize>> {
+    fn allot(
+        &self,
+        home: &[Option<usize>],
+        blocks: &[Block],
+        known: &BTreeMap<usize, (usize, usize)>,
+    ) -> Vec<Option<usize>> {
         let mut to = vec![None; self.parts.len()];
         // (how sure its place is, capacitor, rail, the block it was drawn at)
         let mut caps: Vec<(u8, usize, usize, Option<usize>)> = vec![];
@@ -1380,8 +1458,11 @@ impl<'a> Ctx<'a> {
             let Some(rail) = self.decoupled(i).filter(|_| slot.is_none()) else {
                 continue;
             };
-            let drawn = self.drawn_at(i, rail, &self.served(i, rail, blocks), blocks);
+            let known = known.get(&i).map(|(b, _)| (*b, true));
+            let served = self.served(i, rail, blocks);
+            let drawn = known.or_else(|| self.drawn_at(i, rail, &served, blocks));
             let sure = match drawn {
+                _ if known.is_some() => 0,
                 _ if self.parts[i].group.is_some() => 0,
                 Some((_, true)) => 1,
                 Some((_, false)) => WIRED,
