@@ -21,7 +21,7 @@
     `SetBoardOutline` moves parts that waited beside the board out of the way when it would cover them; it says
     so, and one undo reverts both.
   - `render_board` shows the board and the parts on it and lists the others in `unplaced`. New arguments:
-    `region`, `nets`, `layers`, `include_unplaced`.
+    `region`, `nets`, `include_unplaced`; `view` takes several names, separated by commas.
   - `analyze_placement` leaves unplaced parts out of distances, airwire length and findings, and lists them.
   - `eak_engineering::area_budget`: courtyard area for each sheet and in all, against one side of the board. An
     area is full at 70 % (`FILL_LIMIT`), an EAK default from dense designs. Parts count on the top; small

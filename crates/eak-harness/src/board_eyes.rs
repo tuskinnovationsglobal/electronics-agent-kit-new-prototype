@@ -4,7 +4,7 @@
 
 use crate::eyes::{formats, output_dir, png_size, png_size_schema, storage};
 use crate::tools::{fail, props, Category, ErrorCode, Fail, UNITS};
-use eak_core::{Id, Project, Rect};
+use eak_core::{Id, Point, Project, Rect};
 use eak_engineering::board::BoardGeometry;
 use eak_manufacturing::board_render::{self, Marker, Options, View};
 use eak_manufacturing::picture;
@@ -24,29 +24,19 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
         "Draw the board as pictures you can look at (PNG, SVG) under <project>/output/board-rev-N: copper, zone fills, pads with numbers, vias, holes, silkscreen, part names, keep-outs, board edge, unrouted connections, rulers in board mm, scale bar and colour key. Open the PNG after placement (overlaps, long or crossing unrouted lines) and after routing (unrouted, detours, broken pours). Parts not placed yet are left out and listed in unplaced, by sheet. Returns the file paths, the board's bounding box and per view the track, via, zone, hole and unrouted counts. Bottom views are mirrored: seen from below. Not a check: run DRC as well.",
         props(
             json!({
-                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or one layer: layer:F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline, each after layer:. Default: top, bottom and all"},
-                "layers": {"type": "array", "items": {"type": "string"}, "description": "instead of view: one picture per layer named, such as In2.Cu"},
-                "region": region_schema(),
+                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or one layer: layer:F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline, each after layer:. Several: separate with commas. Default: top, bottom and all"},
+                "region": {"type": "array", "items": {"type": "integer"}, "description": "crop to [x0, y0, x1, y1] in nm, y up"},
                 "nets": {"type": "array", "items": {"type": "string"}, "description": "crop to these nets and highlight them"},
                 "include_unplaced": {"type": "boolean", "description": "show the parts parked beside the board too"},
                 "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "png"]}, "description": "default: both"},
-                "highlight_nets": {"type": "array", "items": {"type": "string"}, "description": "net names to draw in magenta with all other copper faded"},
-                "show_ratsnest": {"type": "boolean", "description": "draw unrouted connections as dashed yellow lines (default true)"},
-                "show_drc": {"type": "boolean", "description": "run DRC and mark each finding that has a location with its number and rule (default false)"},
+                "highlight_nets": {"type": "array", "items": {"type": "string"}, "description": "nets drawn in magenta, all other copper faded"},
+                "show_ratsnest": {"type": "boolean", "description": "unrouted connections as dashed yellow lines (default true)"},
+                "show_drc": {"type": "boolean", "description": "run DRC and mark its findings with number and rule (default false)"},
                 "png_size": png_size_schema(),
             }),
             &[],
         ),
     )
-}
-
-fn region_schema() -> Value {
-    let int = json!({"type": "integer"});
-    let corner = props(json!({"x": int, "y": int}), &["x", "y"]);
-    let mut region = props(json!({"min": corner, "max": corner}), &["min", "max"]);
-    region["description"] =
-        json!("crop to this area: lower left (min), upper right (max), nm, y up");
-    region
 }
 
 fn invalid(msg: impl Into<String>) -> Fail {
@@ -62,27 +52,23 @@ fn flag(args: &Value, name: &str, default: bool) -> Result<bool, Fail> {
 }
 
 fn views(p: &Project, args: &Value) -> Result<Vec<View>, Fail> {
-    if let Some(list) = args.get("layers").filter(|v| !v.is_null()) {
-        let list = list.as_array().filter(|l| !l.is_empty());
-        let list = list.ok_or_else(|| invalid("layers must be a list of layer names"))?;
-        if args.get("view").is_some_and(|v| !v.is_null()) {
-            return Err(invalid("give view or layers, not both"));
-        }
-        let mut out = vec![];
-        for name in list {
-            let name = name
-                .as_str()
-                .ok_or_else(|| invalid("layers must be a list of layer names"))?;
-            let name = name.trim_start_matches("layer:");
-            out.extend(views(p, &json!({"view": format!("layer:{name}")}))?);
-        }
-        return Ok(out);
-    }
-    let name = match args.get("view") {
+    let names = match args.get("view") {
         None | Some(Value::Null) => return Ok(vec![View::Top, View::Bottom, View::All]),
         Some(Value::String(s)) => s,
         Some(_) => return Err(invalid("view must be a string")),
     };
+    let mut out: Vec<View> = vec![];
+    for name in names.split(',') {
+        for view in views_named(p, name.trim())? {
+            if !out.contains(&view) {
+                out.push(view);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn views_named(p: &Project, name: &str) -> Result<Vec<View>, Fail> {
     let stackup = &p.pcb.board.stackup;
     let layers = View::layers(stackup);
     if name.trim().eq_ignore_ascii_case("layers") {
@@ -147,14 +133,14 @@ fn region(
     waiting: &BTreeSet<Id>,
 ) -> Result<Option<Rect>, Fail> {
     if let Some(v) = args.get("region").filter(|v| !v.is_null()) {
-        let r: Rect = serde_json::from_value(v.clone())
-            .map_err(|e| invalid(format!("region needs min and max with x and y in nm: {e}")))?;
-        if r.min.x >= r.max.x || r.min.y >= r.max.y {
-            return Err(invalid(
-                "region: min is the lower left corner and max the upper right one, y up",
-            ));
-        }
-        return Ok(Some(r));
+        let four: Result<[i64; 4], _> = serde_json::from_value(v.clone());
+        return match four {
+            Ok([x0, y0, x1, y1]) if x0 != x1 && y0 != y1 => {
+                let ends = [Point::new(x0, y0), Point::new(x1, y1)];
+                Ok(Rect::from_points(&ends))
+            }
+            _ => Err(invalid("region is [x0, y0, x1, y1]: opposite corners in nm")),
+        };
     }
     if nets.is_empty() {
         return Ok(None);
