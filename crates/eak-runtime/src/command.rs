@@ -1832,7 +1832,12 @@ fn connectivity_proof(p: &Project) -> Vec<String> {
 /// Tracks and vias a caller places itself are accepted wherever they are, so that an agent or
 /// script can place and then check; the routing rules they break come back as warnings.
 pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
+    let before = connects(cmd).then(|| netlist::build(p));
     let mut done = apply_step(p, cmd)?;
+    if let Some(before) = before {
+        done.warnings
+            .extend(joined_nets(&before, p, picks_the_place(cmd))?);
+    }
     let places = |c: &Command| matches!(c, Command::AddTrack { .. } | Command::AddVia { .. });
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
@@ -1844,6 +1849,73 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         done.warnings.extend(found);
     }
     Ok(done)
+}
+
+/// Whether a command places something that can touch the pins and wires of the schematic.
+fn connects(cmd: &Command) -> bool {
+    use Command::*;
+    match cmd {
+        AddWire { .. } | AddNetLabel { .. } | MoveSymbol { .. } => true,
+        Batch { commands, .. } => commands.iter().any(connects),
+        _ => picks_the_place(cmd),
+    }
+}
+
+/// Whether EAK or a coordinate decides what a command touches, and no hand on the drawing.
+fn picks_the_place(cmd: &Command) -> bool {
+    use Command::*;
+    match cmd {
+        PlaceSymbol { .. } | LabelPin { .. } | ConnectPins { .. } => true,
+        Batch { commands, .. } => commands.iter().any(picks_the_place),
+        _ => false,
+    }
+}
+
+/// Nets with names of their own that a command made one, usually because a stub or a part landed on
+/// a foreign pin. A supply joined with a ground refuses the command, any other pair is a warning.
+fn joined_nets(
+    before: &netlist::Netlist,
+    p: &Project,
+    refuse: bool,
+) -> Result<Vec<String>, CommandError> {
+    use crate::schematic_layout::named_like_a_supply;
+    use schematic_draw::looks_like_ground;
+    let known: BTreeSet<&String> = before.nets.values().flat_map(|n| &n.label_names).collect();
+    let mut warnings = vec![];
+    for net in netlist::build(p).nets.values() {
+        let old = |n: &&String| known.contains(*n);
+        let names: Vec<&String> = net.label_names.iter().filter(old).collect();
+        let was_one = |n: &netlist::Net| names.iter().all(|x| n.label_names.contains(*x));
+        if net.label_names.len() < 2 || names.len() >= 2 && before.nets.values().any(was_one) {
+            continue;
+        }
+        let base = |n: &String| n.rsplit('/').next().unwrap_or_default().to_string();
+        let all: BTreeSet<String> = net.label_names.iter().map(base).collect();
+        let ground = all.iter().find(|n| looks_like_ground(n));
+        let supply = all
+            .iter()
+            .find(|n| named_like_a_supply(n) && !looks_like_ground(n));
+        let mut at: Vec<String> = net
+            .pins
+            .iter()
+            .map(|q| format!("{}.{}", q.refdes, q.pin))
+            .collect();
+        at.sort();
+        at.truncate(6);
+        let list: Vec<&str> = all.iter().map(String::as_str).collect();
+        let what = format!("{} become ONE net at {}", list.join(" and "), at.join(", "));
+        if refuse && ground.is_some() && supply.is_some() {
+            return Err(CommandError::Precondition(format!(
+                "this shorts a supply to ground: {what}. A label stub, wire or part touches a pin of the other net; place the parts further apart, then repeat. Nothing was changed"
+            )));
+        }
+        if all.len() > 1 {
+            warnings.push(format!(
+                "{what}. If that is not intended, a stub, wire or part touches a foreign pin: Undo, place the parts further apart and repeat"
+            ));
+        }
+    }
+    Ok(warnings)
 }
 
 fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {

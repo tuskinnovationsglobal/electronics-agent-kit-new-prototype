@@ -775,10 +775,15 @@ fn text_over_wires(v: &View, f: &mut Vec<Finding>) {
         let strokes = strokes
             .iter()
             .filter(|(id, ..)| !t.on_pin() && !own(id) && !(is_label && pin(id)));
-        let over: BTreeSet<&Id> = lines
+        // The strokes have a width: a wire along the edge of a reference or value strikes it.
+        let field = !t.on_pin() && pin(t.owner);
+        let near = t.b.inflate(if field { TOUCH } else { -TOUCH });
+        let struck = lines
             .iter()
-            .chain(strokes)
+            .filter(|(_, p, q)| near.length_inside(*p, *q) > 0.0);
+        let over: BTreeSet<&Id> = strokes
             .filter(|(_, p, q)| b.length_inside(*p, *q) > 0.0)
+            .chain(struck)
             .map(|(id, _, _)| *id)
             .collect();
         if over.is_empty() {
@@ -1034,6 +1039,18 @@ fn in_bank(v: &View, cap: &Part, at: Point) -> bool {
     island.is_some_and(|n| n.pins.iter().any(|q| beside(&v.parts[q.0])))
 }
 
+/// Whether the wire at `at` leads to anything but capacitors.
+fn serves_here(v: &View, cap: &Part, at: Point) -> bool {
+    let on = |w: &&Wire| point_segment_distance(at, w.a, w.b) <= ON_SEGMENT_TOL_NM;
+    let island = v.islands.iter().find(|n| n.wires.iter().any(|w| on(w)));
+    let other = |x: &Part| {
+        let kind = v.p.library.get(&x.s.component_id).map(|d| &d.category);
+        let is_cap = kind.is_some_and(|c| c.to_ascii_lowercase().contains("capacitor"));
+        x.s.id != cap.s.id && !is_cap
+    };
+    island.is_some_and(|n| n.pins.iter().any(|q| other(&v.parts[q.0])))
+}
+
 /// SCH-013.
 fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
     for cap in &v.parts {
@@ -1101,6 +1118,9 @@ fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             )
             .measured((d * 1000.0).round() / 1000.0, "mm")
             .required(Bound::Max, DECOUPLING_MM, "mm"),
+            // It serves a part on this sheet that is wired to it, such as the regulator or connector
+            // the supply comes from; the ICs that use the supply elsewhere have their own.
+            (None, _) if serves_here(v, cap, pin.at) => continue,
             (None, Some(q)) => finding(
                 "SCH-013",
                 Warning,
@@ -2095,6 +2115,54 @@ mod tests {
         let x = bank(&[70, 67, 64]);
         assert_eq!(x.found("SCH-019").len(), 1);
         assert_eq!(x.found("SCH-013").len(), 3);
+    }
+
+    #[test]
+    fn sch_013_an_output_capacitor_belongs_to_the_part_it_is_wired_to() {
+        let mut x = Fixture::new();
+        x.part("C1", "C_0603", g(60, 100));
+        x.label("GND", g(64, 100), LabelKind::Power);
+        x.label("3V3", g(50, 100), LabelKind::Net).scope = eak_core::NetScope::Global;
+        x.wire(g(50, 100), g(56, 100));
+        // The IC that uses the supply stands on another sheet.
+        let sheet = x.sheet.clone();
+        let mut other = x.p.schematic.sheets[&sheet].clone();
+        other.id = "s2".into();
+        other.name = "Load".into();
+        other.order = 2;
+        x.p.schematic.sheets.insert("s2".into(), other);
+        x.sheet = "s2".into();
+        x.part("U1", "LMR33630_HSOIC-8", g(40, 100));
+        let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
+        let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
+        x.label("3V3", vin, LabelKind::Net).scope = eak_core::NetScope::Global;
+        x.sheet = sheet;
+        assert_eq!(x.found("SCH-013").len(), 1);
+        // The inductor of its regulator, or any other part it is wired to.
+        x.part("R1", "R_0603", g(46, 100));
+        assert!(x.found("SCH-013").is_empty());
+    }
+
+    #[test]
+    fn sch_008_a_wire_along_the_edge_of_a_value() {
+        let mut x = neat();
+        x.part("U1", "LMR33630_HSOIC-8", g(120, 60));
+        let texts = draw::draw_sheet(&x.p, None);
+        let value = texts
+            .iter()
+            .find_map(|d| match (&d.object, d.role, &d.shape) {
+                (Some(id), Role::Value, s) if id == "U1" => Some(s.bounds()),
+                _ => None,
+            });
+        let b = value.expect("the value of U1");
+        // Fixed where it is, as a placed field would be.
+        let y = b.y1 + 0.05;
+        x.wire(Point::mm(b.x0, y), Point::mm(b.x1, y));
+        let found = x.found("SCH-008");
+        let moved = draw::draw_sheet(&x.p, None).iter().any(|d| {
+            d.object.as_deref() == Some("U1") && d.role == Role::Value && d.shape.bounds() != b
+        });
+        assert!(moved || found.len() == 1, "{found:?}");
     }
 
     #[test]

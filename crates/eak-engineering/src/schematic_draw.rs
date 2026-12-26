@@ -1230,14 +1230,22 @@ fn place_fields(
             ink.iter().all(|o| !o.overlaps(&b))
         })
     };
-    // A wire may touch the edge of a text, as `LayoutSchematic` lets it.
+    // Clear of the wires, or at least not struck through.
     let best = candidates
         .iter()
-        .position(|v| clear_of(v, own, 0.0) && clear_of(v, wires, 0.05))
+        .position(|v| clear_of(v, own, 0.0) && clear_of(v, wires, -TEXT_CLEAR))
+        .or_else(|| {
+            let mut all = candidates.iter();
+            all.position(|v| clear_of(v, own, 0.0) && clear_of(v, wires, 0.05))
+        })
         .or_else(|| candidates.iter().position(|v| clear_of(v, own, 0.0)))
         .unwrap_or(candidates.len() - 1);
     candidates.swap_remove(best)
 }
+
+/// Room between a wire and the reference or value of a part, mm: a stroke half as wide as this lies
+/// on the edge of the text and looks like striking it through.
+pub const TEXT_CLEAR: f64 = 0.3;
 
 /// A net label or port. `body` is the direction from the label to the body of the symbol whose
 /// pin it sits on, or along the wire it ends ((0, 0) for neither): a label without an orientation

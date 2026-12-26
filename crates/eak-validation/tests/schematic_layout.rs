@@ -827,6 +827,80 @@ fn a_ground_shorted_to_a_supply_is_named() {
     );
 }
 
+/// A stub that lands on the pin of a neighbour is refused where it happens, not later in a layout.
+#[test]
+fn a_label_that_shorts_a_supply_to_ground_is_refused() {
+    let mut e = Engine::in_memory(Project::new("short"));
+    let mut run = |command: C| {
+        e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::human(),
+            command,
+            approval: None,
+        })
+    };
+    let mut part = |refdes: &str, x: f64| {
+        let r = run(C::PlaceSymbol {
+            sheet_id: None,
+            component_id: "R_0603".into(),
+            position: Point::mm(x, 101.6),
+            rotation: Rotation::R0,
+            refdes: Some(refdes.into()),
+            value: None,
+            mirror: false,
+            no_connects: vec![],
+        });
+        assert!(r.accepted, "{:?}", r.error);
+        r.created[0].clone()
+    };
+    // Pin 2 of R1 and pin 1 of R2 share a point.
+    let (a, b) = (part("R1", 101.6), part("R2", 111.76));
+    let mut label = |symbol_id: &Id, pin: &str, name: &str| {
+        run(C::LabelPin {
+            symbol_id: symbol_id.clone(),
+            pin: pin.into(),
+            name: name.into(),
+            kind: LabelKind::Net,
+            scope: NetScope::Global,
+            power_style: None,
+        })
+    };
+    let r = label(&a, "2", "GND");
+    assert!(r.accepted, "{:?}", r.error);
+    let r = label(&b, "1", "3V3");
+    let error = format!("{:?}", r.error);
+    assert!(
+        !r.accepted && error.contains("shorts a supply to ground"),
+        "{error}"
+    );
+    // Two signals are joined with a warning.
+    let r = label(&a, "1", "SDA");
+    assert!(r.accepted && r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+/// The pin order of an HDMI connector: a ground between the pairs.
+#[test]
+fn a_connector_with_grounds_between_its_signals_is_laid_out() {
+    let mut d = Draw::new(40.0);
+    d.part("J1", "CONN_1x12_P2.54", "HDMI");
+    for pin in 1..=12 {
+        let at = format!("J1.{pin}");
+        if pin % 3 == 2 {
+            d.power("GND", &[&at]);
+        } else {
+            d.net(&format!("TMDS_{pin}"), &[&at]);
+        }
+    }
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let before = nets(e.project());
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    assert_eq!(before, nets(e.project()));
+    let r = eak_validation::readability::run(e.project(), None).report;
+    assert_eq!(r.errors, 0, "{:?}", r.findings);
+}
+
 #[test]
 fn what_does_not_fit_moves_to_larger_and_more_sheets() {
     let mut d = Draw::new(40.0);

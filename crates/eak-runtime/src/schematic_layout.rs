@@ -848,7 +848,8 @@ struct Ctx<'a> {
     open: BTreeSet<(&'a Id, &'a str)>,
 }
 
-fn named_like_a_supply(base: &str) -> bool {
+/// Whether a net name reads as a positive supply.
+pub(crate) fn named_like_a_supply(base: &str) -> bool {
     let n = base.trim().to_ascii_uppercase();
     let volts = n.starts_with(|c: char| c.is_ascii_digit()) && n.contains('V');
     n.starts_with('+')
@@ -1784,7 +1785,9 @@ impl<'a> Ctx<'a> {
             .push(body.inflate((shortest - 0.1).clamp(-0.05, 0.6)));
         for d in draw::draw_symbol(self.p, &s) {
             if matches!(d.shape, Shape::Text { .. }) {
-                o.boxes.push(d.shape.bounds());
+                let pin = matches!(d.role, Role::PinName | Role::PinNumber);
+                let room = if pin { 0.0 } else { draw::TEXT_CLEAR + 0.05 };
+                o.boxes.push(d.shape.bounds().inflate(room));
             }
         }
         o
