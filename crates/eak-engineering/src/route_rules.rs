@@ -12,6 +12,7 @@
 use crate::board::{self, Hole};
 use crate::clearance;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
+use crate::fill::Filler;
 use crate::interactive::{ClearanceFeedback, RouteSegment};
 use crate::router::coupled_along;
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
@@ -247,14 +248,13 @@ fn cut_pours(p: &Project, ids: &[Id]) -> Vec<String> {
     let after = copper::items(p);
     let old = |it: &&CopperItem| !new(&it.object_id);
     let before: Vec<CopperItem> = after.iter().filter(old).cloned().collect();
+    let (before, after) = (Filler::new(p, &before), Filler::new(p, &after));
     let mut out = vec![];
     for (id, z) in &p.pcb.zones {
         if nets.iter().all(|n| *n == z.net) {
             continue;
         }
-        let pieces = |copper: &[CopperItem]| {
-            copper::fill_zone(p, id, copper).map_or(0, |f| f.islands + f.removed_islands)
-        };
+        let pieces = |of: &Filler| of.fill(id).map_or(0, |f| f.islands + f.removed_islands);
         let (was, is) = (pieces(&before), pieces(&after));
         if is > was {
             out.push(format!(

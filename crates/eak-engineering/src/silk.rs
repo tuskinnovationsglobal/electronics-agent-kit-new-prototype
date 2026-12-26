@@ -512,6 +512,14 @@ pub fn drawing_strokes(p: &Project, side: Side) -> Vec<Stroke> {
 /// Legend of `side` clipped so no ink comes within `MASK_CLEARANCE` of a mask opening or within
 /// `EDGE_CLEARANCE` of the board edge and cut-outs, and none lies off the board.
 pub fn legend(p: &Project, side: Side) -> Vec<Stroke> {
+    // Parts that wait beside the board print nothing on it.
+    let off = crate::board::not_placed(p);
+    let mut on_board = std::borrow::Cow::Borrowed(p);
+    if !off.is_empty() {
+        let parts = &mut on_board.to_mut().pcb.footprints;
+        parts.retain(|id, _| !off.contains(id));
+    }
+    let p = on_board.as_ref();
     let openings = mask_openings(p, side.copper());
     let edge = BoardEdge::new(p);
     raw_legend(p, side)

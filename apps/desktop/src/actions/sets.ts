@@ -152,8 +152,8 @@ export function commonActions(d: ActionDeps): Action[] {
     // unsaved; Save asks the engine to confirm that (and reports blocked writes). No Save as.
     { id: "save", label: "Save (confirm written)", title: "Save: every change is already written to disk; this confirms that no write is blocked", menu: "File", sep: true, whileTyping: true, enabled: idle, run: d.save },
     // D3 outputs: each runs ERC/DRC/MECH/DFM first and writes a DRAFT-unless-released manifest.
-    { id: "export-bom", label: "Export BOM…", short: "Export BOM", title: "Configurable BOM (columns, sort, grouping, filter rules) as CSV or XLSX; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", sep: true, enabled: idle, run: () => d.dialog("bom") },
-    { id: "export-docs", label: "Export schematic and netlist…", short: "Export schematic and netlist", title: "Schematic PDF/SVG with title block, IPC-D-356 and JSON netlists; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", enabled: idle, run: () => d.dialog("outputs") },
+    { id: "export-bom", label: "Export BOM…", short: "Export BOM", title: "Configurable BOM (columns, sort, grouping, filter rules) as CSV or XLSX; asks where to save; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", sep: true, enabled: idle, run: () => d.dialog("bom") },
+    { id: "export-docs", label: "Export schematic and netlist…", short: "Export schematic and netlist", title: "Schematic PDF/SVG/PNG with title block, IPC-D-356 and JSON netlists; asks where to save; runs ERC/DRC/MECH/DFM", docs: DESIGN, menu: "File", enabled: idle, run: () => d.dialog("outputs") },
     { id: "close", label: "Close project", menu: "File", sep: true, enabled: idle, run: d.close },
 
     { id: "undo", label: "Undo", menu: "Edit", toolbar: "file", icon: "undo", enabled: () => (d.snapshot.can_undo ? idle() : "Nothing to undo"), run: d.undo },
@@ -390,7 +390,7 @@ export function pcbActions(d: ActionDeps): Action[] {
 export function boardActions(d: ActionDeps): Action[] {
   const idle = () => (d.busy ? "Wait for the running command to finish" : true);
   return [
-    { id: "export", label: "Export manufacturing files…", short: "Export manufacturing files", title: "Gerber, Excellon, BOM, CPL, fab-pack ZIP; runs ERC/DRC/MECH/DFM", docs: BOARD, menu: "Manufacturing", toolbar: "mfg", icon: "export", enabled: idle, run: () => d.dialog("export") },
+    { id: "export", label: "Export manufacturing files…", short: "Export manufacturing files", title: "Gerber, Excellon, BOM, CPL, fab-pack ZIP; asks for a folder; runs ERC/DRC/MECH/DFM", docs: BOARD, menu: "Manufacturing", toolbar: "mfg", icon: "export", enabled: idle, run: () => d.dialog("export") },
     // E7: read-only view of the release gate (saved ERC/DRC/MECH/DFM reports and gates.rs); opening it runs nothing.
     { id: "release-check", label: "Release check…", short: "Release check", title: "Every release gate of this revision (pass, fail, unknown, not run or disabled); outputs stay DRAFT unless all required gates pass", docs: BOARD, menu: "Manufacturing", enabled: () => true, run: () => d.dialog("release") },
     { id: "show-mfg-panel", label: "Show manufacturing panel", docs: BOARD, menu: "Manufacturing", enabled: () => true, run: () => d.showSide("manufacturing") },
@@ -420,7 +420,7 @@ export function view3dActions(d: ActionDeps): Action[] {
     { id: "v3d-probe-sch", label: "Show selection in schematic", docs: V3D, menu: "View", enabled: probe("schematic"), run: () => d.probeTo?.("schematic") },
     { id: "v3d-measure", label: "Measure distance", title: "Click two points on the board or a part; the distance is shown in mm", docs: V3D, menu: "Tools", sep: true, toolbar: "edit", icon: "dimension", checked: v?.measuring, enabled: has, run: () => v?.toggleMeasure() },
     { id: "v3d-measure-clear", label: "Clear measurement", docs: V3D, menu: "Tools", enabled: () => (!v ? has() : v.measured ? true : "No measurement on screen"), run: () => v?.clearMeasure() },
-    { id: "v3d-image", label: "Save 3D image", title: "Save this view as a PNG in the project's renders folder", docs: V3D, menu: "Tools", enabled: has, run: () => v?.saveImage() },
+    { id: "v3d-image", label: "Save 3D image", title: "Save this view as a PNG; asks where to save", docs: V3D, menu: "Tools", enabled: has, run: () => v?.saveImage() },
     { id: "v3d-reload", label: "Reload 3D models", title: "Re-read every attached model file (after you replaced one on disk)", docs: V3D, menu: "Tools", enabled: () => (!v ? has() : v.modelCount > 0 ? true : "No part references a 3D model file"), run: () => v?.reloadModels() },
   ];
 }

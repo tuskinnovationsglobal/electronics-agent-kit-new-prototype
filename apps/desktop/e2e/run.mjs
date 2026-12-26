@@ -38,8 +38,13 @@ if (!fs.existsSync(APP)) {
 
 // Isolated per-run app data (recent-project index, WebKit localStorage).
 const appHome = path.join(OUT, "app-data");
+// Exports are accepted into this folder instead of a native dialog (debug build only, ADR-0120).
+const exportAnswer = path.resolve(OUT, "export-dialog.json");
+fs.mkdirSync(path.resolve(OUT, "exports"), { recursive: true });
+fs.writeFileSync(exportAnswer, JSON.stringify({ into: path.resolve(OUT, "exports") }));
 const childEnv = {
   ...process.env,
+  EAK_TEST_EXPORT_DIALOG: exportAnswer,
   XDG_DATA_HOME: path.join(appHome, "data"),
   XDG_CONFIG_HOME: path.join(appHome, "config"),
   XDG_CACHE_HOME: path.join(appHome, "cache"),
@@ -534,8 +539,8 @@ try {
     await dlg.waitForDisplayed({ timeout: 10000 });
     await dlg.$("button=Export").click();
     let msg = "";
-    await waitFor(async () => /Exported \d+ files to/.test((msg = await statusMessage())), "export did not report", 60000);
-    const m = msg.match(/Exported (\d+) files to (.+?) \((DRAFT|INTERNALLY_VERIFIED_RELEASE_CANDIDATE)\)/);
+    await waitFor(async () => /Exported \d+ file\(s\) to/.test((msg = await statusMessage())), "export did not report", 60000);
+    const m = msg.match(/Exported (\d+) file\(s\) to (.+?) \((DRAFT|INTERNALLY_VERIFIED_RELEASE_CANDIDATE)\)/);
     ok(m, `unexpected message: ${msg}`);
     const dir = m[2];
     ok(fs.existsSync(dir), `export folder ${dir} not on disk`);

@@ -23,6 +23,13 @@ The UI provides:
 
 Not in this shell yet: editing tools, 3D viewport, library browser, Terminal Center, Manufacturing Center, Agent Studio, dockable or persisted panel layout, native folder picker, and installers.
 
+## Exports
+
+Every export asks where to save in the operating system's own dialog (ADR-0120). `src-tauri/src/exports.rs`
+runs the gates and makes the files, `export_save.rs` opens the dialog and writes, and `src/shell/exportSave.ts`
+shows the result. A new export is a `Prepared` package passed to `export_save::cmd::run`; do not add a
+command that takes a destination path from the webview.
+
 ## Prerequisites (all OSes)
 - Stable Rust (see the root `Cargo.toml`) and Node.js 22 or newer with npm.
 - **Windows 10/11:** the WebView2 runtime (preinstalled on Windows 11). Either Rust toolchain works. MSVC needs the Visual Studio Build Tools; GNU needs MinGW-w64 (`source scripts/env.sh` in Git Bash).

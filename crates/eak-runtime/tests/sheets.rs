@@ -327,6 +327,7 @@ fn delete_with_contents_is_one_batch_and_one_undo_step() {
         C::Batch {
             commands: steps,
             label: Some("Delete sheet Sheet 2".into()),
+            reject_if_new: vec![],
         },
     );
     let p = e.project();

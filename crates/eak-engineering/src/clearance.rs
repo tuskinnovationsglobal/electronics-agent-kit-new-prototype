@@ -98,6 +98,17 @@ pub fn between(
         .map_or(k, |m| k.max(m as f64))
 }
 
+/// The most (nm) any rule for copper to copper of `c` can ask for, wherever the copper is: how far a
+/// search for neighbours has to look.
+pub fn largest(c: &Constraints) -> Nm {
+    let classes = c.net_classes.iter().map(|x| x.clearance);
+    let cells = c.clearance_matrix.iter().map(|x| x.clearance);
+    let pairs = c.net_pair_rules.iter().map(|x| x.clearance);
+    let own = c.min_clearance.max(c.default_class.clearance);
+    let most = classes.chain(cells).chain(pairs).fold(own, Nm::max);
+    most.max((insulation::largest_mm(c) * 1e6).ceil() as Nm)
+}
+
 /// The distance (nm) DRC-018 and DRC-034 require between copper of `class` and a hole's edge.
 pub fn copper_to_hole(c: &Constraints, class: ObjectClass) -> f64 {
     c.matrix_cell(ObjectClass::Hole, class)
