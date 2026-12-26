@@ -21,14 +21,14 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
     (
         RENDER,
         Category::Read,
-        "Draw the board as pictures you can look at (PNG, SVG) under <project>/output/board-rev-N: copper, zone fills, pads with numbers, vias, holes, silkscreen, part names, keep-outs, board edge, unrouted connections, rulers in board mm, scale bar and colour key. Open the PNG after placement (parts off the board, overlaps, long or crossing unrouted lines) and again after routing (what is still unrouted, detours, broken pours). The picture shows the board; parts that are not placed yet are listed in unplaced, by sheet. Use region, nets or layers to look closer. Returns the file paths, the board's bounding box and per view the track, via, zone, hole and unrouted counts. Bottom views are mirrored: seen from below. Does not change the design and is not a check: run DRC as well.",
+        "Draw the board as pictures you can look at (PNG, SVG) under <project>/output/board-rev-N: copper, zone fills, pads with numbers, vias, holes, silkscreen, part names, keep-outs, board edge, unrouted connections, rulers in board mm, scale bar and colour key. Open the PNG after placement (overlaps, long or crossing unrouted lines) and after routing (unrouted, detours, broken pours). Parts not placed yet are left out and listed in unplaced, by sheet. Returns the file paths, the board's bounding box and per view the track, via, zone, hole and unrouted counts. Bottom views are mirrored: seen from below. Not a check: run DRC as well.",
         props(
             json!({
-                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or one layer: layer:F.Cu, layer:In1.Cu, layer:B.Cu, layer:F.Silkscreen, layer:B.Silkscreen, layer:F.Mask, layer:B.Mask, layer:drills, layer:outline. Default: top, bottom and all"},
-                "layers": {"type": "array", "items": {"type": "string"}, "description": "instead of view: one picture for each of these layers, by name, such as F.Cu, In2.Cu, B.Cu"},
+                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or one layer: layer:F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline, each after layer:. Default: top, bottom and all"},
+                "layers": {"type": "array", "items": {"type": "string"}, "description": "instead of view: one picture per layer named, such as In2.Cu"},
                 "region": region_schema(),
-                "nets": {"type": "array", "items": {"type": "string"}, "description": "crop to the copper of these nets and highlight them"},
-                "include_unplaced": {"type": "boolean", "description": "widen the picture to the parts parked beside the board (default false)"},
+                "nets": {"type": "array", "items": {"type": "string"}, "description": "crop to these nets and highlight them"},
+                "include_unplaced": {"type": "boolean", "description": "show the parts parked beside the board too"},
                 "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "png"]}, "description": "default: both"},
                 "highlight_nets": {"type": "array", "items": {"type": "string"}, "description": "net names to draw in magenta with all other copper faded"},
                 "show_ratsnest": {"type": "boolean", "description": "draw unrouted connections as dashed yellow lines (default true)"},
@@ -41,19 +41,11 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
 }
 
 fn region_schema() -> Value {
-    let corner = json!({
-        "type": "object",
-        "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
-        "required": ["x", "y"],
-        "additionalProperties": false,
-    });
-    json!({
-        "type": "object",
-        "properties": {"min": corner, "max": corner},
-        "required": ["min", "max"],
-        "additionalProperties": false,
-        "description": "crop to this part of the board: its lower left (min) and upper right (max) corner in nm, y up",
-    })
+    let int = json!({"type": "integer"});
+    let corner = props(json!({"x": int, "y": int}), &["x", "y"]);
+    let mut region = props(json!({"min": corner, "max": corner}), &["min", "max"]);
+    region["description"] = json!("crop to this area: lower left (min), upper right (max), nm, y up");
+    region
 }
 
 fn invalid(msg: impl Into<String>) -> Fail {
