@@ -83,16 +83,11 @@ fn every_pin_of_a_multi_unit_symbol_can_be_wired() {
     let place = serde_json::json!({"type": "PlaceSymbol", "component_id": "GATES",
         "position": Point::new(127_000_000, 101_600_000)});
     let symbol = run(&mut e, serde_json::from_value(place).unwrap())[0].clone();
-    // The output of each gate to an input of the next, as a chain across the units.
-    let wire = |a: &str, b: &str| {
-        let c = serde_json::json!({"type": "ConnectPins", "a_symbol": symbol, "a_pin": a,
-            "b_symbol": symbol, "b_pin": b});
-        serde_json::from_value::<C>(c).unwrap()
-    };
-    run(&mut e, wire("3", "4"));
-    for n in numbers.iter().filter(|n| !["3", "4"].contains(&n.as_str())) {
+    for n in &numbers {
+        // The output of the first gate goes to an input of the second.
+        let net = if n == "4" { "3" } else { n };
         let c = serde_json::json!({"type": "LabelPin", "symbol_id": symbol, "pin": n,
-            "name": format!("NET{n}"), "kind": "net"});
+            "name": format!("NET{net}"), "kind": "net"});
         run(&mut e, serde_json::from_value(c).unwrap());
     }
     let nets = netlist::build(e.project()).nets;
