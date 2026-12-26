@@ -51,6 +51,14 @@
     matching of net groups, no layer assignment by impedance for single nets. The router remains a
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
+- **Addition of 2026-12-26, after the stress test of release candidate 10:**
+  - **No via on an SMD pad** unless the caller sets `vias_in_pads`, for boards with filled and capped
+    vias. The runs that allowed them as a last resort are gone; a note names the option when
+    connections stay open. The balls of a grid without room for a via between them are exempt.
+  - **When connections stay open, their nets are routed first** and the others around them, up to two
+    more runs. The run with the fewest open connections is kept.
+  - **`pour_needed`:** a net whose declared current needs more copper than a track from its pad can
+    have is reported with the `AddZone` arguments and the number of vias. The router lays no pours.
 - **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**
   - **Short hops of a pair net are not coupled**: a connection between two pads of one part,
     or under 2 mm, of a net that also goes farther. The two D+ pads of a USB-C receptacle are one. The coupled part may

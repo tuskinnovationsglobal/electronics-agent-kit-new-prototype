@@ -85,10 +85,46 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
         };
         out.extend(found.iter().map(|f| warning(&label, f)));
     }
+    out.extend(cut_pours(p, ids));
     let more = out.len().saturating_sub(MAX_WARNINGS);
     if more > 0 {
         out.truncate(MAX_WARNINGS);
         out.push(format!("{more} more routing rule problem(s); run DRC"));
+    }
+    out
+}
+
+/// Pours of other nets the tracks and vias `ids` cut into more pieces than they had.
+fn cut_pours(p: &Project, ids: &[Id]) -> Vec<String> {
+    let new = |id: &Id| ids.contains(id);
+    let tracks = p.pcb.tracks.values().filter(|t| new(&t.id));
+    let vias = p.pcb.vias.values().filter(|v| new(&v.id));
+    let nets: BTreeSet<&str> = tracks
+        .map(|t| t.net.as_str())
+        .chain(vias.map(|v| v.net.as_str()))
+        .collect();
+    if nets.is_empty() || p.pcb.zones.is_empty() {
+        return vec![];
+    }
+    let after = copper::items(p);
+    let old = |it: &&CopperItem| !new(&it.object_id);
+    let before: Vec<CopperItem> = after.iter().filter(old).cloned().collect();
+    let mut out = vec![];
+    for (id, z) in &p.pcb.zones {
+        if nets.iter().all(|n| *n == z.net) {
+            continue;
+        }
+        let pieces = |copper: &[CopperItem]| {
+            copper::fill_zone(p, id, copper).map_or(0, |f| f.islands + f.removed_islands)
+        };
+        let (was, is) = (pieces(&before), pieces(&after));
+        if is > was {
+            out.push(format!(
+                "the {} pour {id} on {} is cut into {is} pieces, {was} before",
+                z.net,
+                z.layer.name()
+            ));
+        }
     }
     out
 }
