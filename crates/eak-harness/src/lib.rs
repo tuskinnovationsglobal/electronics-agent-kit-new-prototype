@@ -66,6 +66,7 @@ pub mod memory;
 pub(crate) mod ownership;
 pub mod parts;
 pub mod proposal;
+mod quick;
 pub mod rework;
 pub mod route;
 pub mod stage;

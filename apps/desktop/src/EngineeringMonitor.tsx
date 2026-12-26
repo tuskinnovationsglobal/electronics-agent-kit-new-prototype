@@ -107,6 +107,7 @@ export function FindingDetail({ f }: { f: Finding }) {
 const OUTCOME_TEXT = {
   NO_ERRORS_IN_IMPLEMENTED_CHECKS: "No errors in implemented checks (not proof of a correct design)",
   ERRORS: "Errors found",
+  INCOMPLETE: "Only part of the checks ran",
 } as const;
 
 function ReportSection({

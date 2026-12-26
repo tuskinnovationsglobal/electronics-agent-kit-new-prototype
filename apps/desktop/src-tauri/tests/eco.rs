@@ -56,6 +56,7 @@ fn apply_all() -> C {
     C::Batch {
         commands: vec![C::SyncSchematicToPcb],
         label: Some("Update PCB (ECO)".into()),
+        reject_if_new: vec![],
     }
 }
 

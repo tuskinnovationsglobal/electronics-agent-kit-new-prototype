@@ -37,3 +37,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+eak-bench = { path = "../eak-bench" }

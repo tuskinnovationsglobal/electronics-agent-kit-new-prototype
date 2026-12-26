@@ -144,6 +144,13 @@ impl Rect {
     pub fn intersects(&self, o: &Rect) -> bool {
         self.min.x < o.max.x && o.min.x < self.max.x && self.min.y < o.max.y && o.min.y < self.max.y
     }
+    /// Whether the two share a point, edges included ([`Rect::intersects`] leaves the edges out).
+    pub fn touches(&self, o: &Rect) -> bool {
+        self.min.x <= o.max.x
+            && o.min.x <= self.max.x
+            && self.min.y <= o.max.y
+            && o.min.y <= self.max.y
+    }
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
     }

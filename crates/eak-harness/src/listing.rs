@@ -35,7 +35,7 @@ const CORE: &[(&str, &str)] = &[
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
-    ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged."),
+    ("run_check", "Run erc, drc, mech, dfm or all: findings, fixes, and what could not be judged. drc with tier fast takes seconds."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
     ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),
@@ -293,8 +293,7 @@ fn full_entry(t: &ToolSpec) -> Value {
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
-        ("project_dir", "default: this session's project"),
-        ("project_id", "optional check"),
+        ("project_dir", "session default"),
         ("expected_revision", "current revision"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
@@ -303,12 +302,16 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     }
     // The bounds and defaults of these two are in describe_tool, and a call is held to them.
     for (key, text) in [
-        ("max_seconds", "time limit; then a partial result"),
+        ("max_seconds", "stop then, with what is finished"),
         ("wait_s", "then answer with a job_id"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             *p = json!({"type": "integer", "description": text});
         }
+    }
+    // Its name says it; 40 tools carry it.
+    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
+        p.remove("description");
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }

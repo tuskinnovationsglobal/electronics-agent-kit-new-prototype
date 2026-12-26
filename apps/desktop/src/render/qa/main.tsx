@@ -29,6 +29,7 @@ import { view3dControls } from "../../viewer3d/controls";
 import type { FrameStats } from "../../viewer3d/stage";
 import { Board3dPage } from "./board3d";
 import { LayerViewPage } from "./layerView";
+import { GALLERY_PAGES } from "./partsBoard";
 
 const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
@@ -359,7 +360,7 @@ function mount3d(p: URLSearchParams) {
   const host = document.getElementById("root")!;
   host.style.cssText = "width:1600px;height:1000px;display:grid";
   const t0 = performance.now();
-  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} tiles={(p.get("tiles")?.split("x").map(Number) as [number, number] | undefined) ?? null} />);
+  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} parts={p.get("parts")} loose={p.get("loose") === "1"} tiles={(p.get("tiles")?.split("x").map(Number) as [number, number] | undefined) ?? null} />);
   shown3d = (async () => {
     while (!document.querySelector('[data-geometry="engine"]')) await frame();
     // Two frames on: the first one with the board has been drawn.
@@ -417,6 +418,7 @@ const qa = {
   snapshot: async (name: string) => drawBoard(name).toDataURL("image/png"),
   diff,
   bench,
+  gallery: GALLERY_PAGES,
   clientOf,
   pixels,
   execute: async (c: Command) => execute?.(c),

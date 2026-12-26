@@ -9,8 +9,9 @@
 use crate::copper::{self, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use crate::fill_view::{self, FillView};
 use crate::silk::{self, Stroke};
-use eak_core::{Id, Nm, PadKind, Point, Project, Side};
+use eak_core::{Id, Nm, PadKind, Point, Project, Rect, Side};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// One hole: a via barrel or a through-hole pad's round or slotted, plated or bare hole.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -96,6 +97,32 @@ pub fn holes(p: &Project) -> Vec<Hole> {
     out
 }
 
+/// Parts that have a footprint but no place yet: courtyard and pads lie wholly beside the box round
+/// the board outline, as a schematic-to-PCB synchronisation leaves them. None without an outline. A
+/// part that reaches over the edge is placed, and the edge rule judges it.
+pub fn not_placed(p: &Project) -> BTreeSet<Id> {
+    let outline = p.pcb.board.outline_path();
+    let Some(board) = Rect::from_points(&outline).filter(|_| outline.len() >= 3) else {
+        return BTreeSet::new();
+    };
+    let off = p.pcb.footprints.values().filter(|fp| {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            return !board.contains(fp.position);
+        };
+        let d = &def.footprint;
+        let (w, h) = fp
+            .rotation
+            .apply_size(d.courtyard_half_w * 2, d.courtyard_half_h * 2);
+        let mut area = Rect::centered(fp.position, w, h);
+        for pad in &d.pads {
+            let (w, h) = fp.rotation.apply_size(pad.size_x, pad.size_y);
+            area = area.union(&Rect::centered(p.pad_position(fp, pad), w, h));
+        }
+        !area.touches(&board)
+    });
+    off.map(|fp| fp.id.clone()).collect()
+}
+
 /// The silkscreen legend of both sides, as fabricated (`silk::legend`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Legend {
@@ -133,19 +160,30 @@ pub struct BoardGeometry {
 
 impl BoardGeometry {
     pub fn build(p: &Project) -> BoardGeometry {
-        let copper = copper::items(p);
         let openings = |side: Side| -> Vec<Shape> {
             silk::mask_openings(p, side.copper())
                 .into_iter()
                 .map(|o| o.shape)
                 .collect()
         };
-        let fills: Vec<ZoneFill> = p
-            .pcb
-            .zones
-            .keys()
-            .filter_map(|z| copper::fill_zone(p, z, &copper))
-            .collect();
+        BoardGeometry {
+            silk: Legend {
+                top: silk::legend(p, Side::Top),
+                bottom: silk::legend(p, Side::Bottom),
+            },
+            mask: MaskOpenings {
+                top: openings(Side::Top),
+                bottom: openings(Side::Bottom),
+            },
+            ..BoardGeometry::copper_only(p)
+        }
+    }
+
+    /// The geometry without silkscreen and solder mask, which stay empty: all that the rules about
+    /// copper and holes read (ADR-0123).
+    pub fn copper_only(p: &Project) -> BoardGeometry {
+        let copper = copper::items(p);
+        let fills = copper::fill_zones(p, &copper);
         BoardGeometry {
             revision: p.revision,
             outline: p.pcb.board.outline_path(),
@@ -155,15 +193,25 @@ impl BoardGeometry {
             fills,
             holes: holes(p),
             silk: Legend {
-                top: silk::legend(p, Side::Top),
-                bottom: silk::legend(p, Side::Bottom),
+                top: vec![],
+                bottom: vec![],
             },
             mask: MaskOpenings {
-                top: openings(Side::Top),
-                bottom: openings(Side::Bottom),
+                top: vec![],
+                bottom: vec![],
             },
             copper,
         }
+    }
+
+    /// This geometry without the copper and holes of the parts in `off` ([`not_placed`]). The
+    /// legend needs no change: it is clipped to the board.
+    pub fn without(&self, off: &BTreeSet<Id>) -> BoardGeometry {
+        let mut g = self.clone();
+        g.copper
+            .retain(|i| i.kind != ItemKind::Pad || !off.contains(&i.object_id));
+        g.holes.retain(|h| !off.contains(&h.object_id));
+        g
     }
 
     /// The fill of `zone_id`, if the zone has a usable outline.

@@ -40,7 +40,15 @@ rule does not open a gate. Only a person can waive, in an interactive terminal:
 not run; a failing release check cannot be waived.
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
-there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call.
+there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a
+board with more than 1,200 tracks and vias `delta` holds the fast DRC tier near what changed, and
+`coverage` says which rules ran and what did not.
+
+While you place and route, use `run_check {"check":"drc","tier":"fast"}`: shorts, clearance, board edge,
+holes, layers and connectivity in seconds. `rules`, `nets`, `objects`, `region` and `since_revision` narrow
+a DRC. Such a run is not evidence and opens no gate: finish with a whole `run_check drc`.
+Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002","DRC-003"]`: a batch that
+would bring a new clearance violation or short is then refused whole, with the objects, nets and places.
 
 ## Project context
 

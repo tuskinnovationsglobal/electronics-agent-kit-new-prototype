@@ -67,12 +67,15 @@ window under Xvfb, and drives it over the Chrome DevTools Protocol:
   boxes are clicked, and pixels of each screenshot are judged against the Layers panel's own colours
   (`layer-view.mjs`, within 4 per channel), also with the High contrast preset and in the light theme;
 - screenshots of the editor, including the 2,000-footprint benchmark board;
+- the 3D view on a demo board and on the parts gallery (`src/render/qa/partsBoard.ts`): every package kind
+  on labelled boards, from above, and from below without the board;
 - the 2,000-footprint / 20,000-segment pan and zoom benchmark. It is recorded and never fails the
   job: a result below 30 fps is reported as a shortfall.
 
 ```sh
 xvfb-run -a node e2e/render-qa.mjs            # needs npm ci and Chrome/Chromium (or CHROME=...)
 RENDER_QA_UPDATE=1 xvfb-run -a node e2e/render-qa.mjs   # rewrite baselines; review before committing
+RENDER_QA_ONLY=parts xvfb-run -a node e2e/render-qa.mjs   # the 3D parts gallery only, with close-ups
 ```
 
 Output goes to `RENDER_QA_OUT` (`RENDER_QA.md`, `render-qa.json`, `snapshots/`, `diffs/`,
