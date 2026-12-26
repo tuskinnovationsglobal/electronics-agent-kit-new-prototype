@@ -68,6 +68,8 @@ COMMANDS:
                                 project library, unverified; ARGS_JSON holds the other
                                 import_kicad_part arguments (symbol_name, pin_map, ...)
   history [SINCE_REV]           journal, tool calls, evidence
+  job [ID]                      the jobs of the project, or the state and answer of one
+                                (a long tool called with wait_s returns the ID)
   export [REV]                  compile the manufacturing package
   export-kicad                  write a KiCad copy (board, schematic, rules) under output/, and
                                 list what they leave out
@@ -315,6 +317,17 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Some(name) => (crate::listing::DESCRIBE.into(), json!({"tool": name})),
             None => ("list_tools".into(), json!({})),
         },
+        // The worker of a job (`jobs::spawn`), not a command for people.
+        "job-run" => {
+            return match (ctx.project.dir.as_deref(), a(1)) {
+                (Some(dir), Some(id)) => crate::jobs::run(dir, &id),
+                _ => 2,
+            };
+        }
+        "job" => (
+            crate::jobs::STATUS.into(),
+            a(1).map_or(json!({}), |id| json!({"job_id": id})),
+        ),
         "proposals" => ("proposal_list".into(), json!({})),
         "info" => ("project_info".into(), json!({})),
         "requirements" => ("get_requirements".into(), json!({})),

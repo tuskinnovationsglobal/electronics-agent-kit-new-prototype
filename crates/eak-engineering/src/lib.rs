@@ -1,6 +1,7 @@
 //! # eak-engineering — deterministic engineering core
 //!
 //! * `ipc`     – trace ampacity, clearance, creepage, via current (provenance: DESK audit).
+//! * `area_budget` – courtyard area the schematic's parts need against the board (ADR-0132).
 //! * `calc`    – circuit calculations and engineering value parsing.
 //! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
 //!   reset, divider) planned as parts, nets and computed values (ADR-0077).
@@ -43,6 +44,7 @@
 //!   text) that the SVG/PDF export draws and the readability report measures (ADR-0073).
 //! * `verify`  – verification engines: typed inputs to PASS / FAIL / UNKNOWN / BLOCKED with sources.
 
+pub mod area_budget;
 pub mod board;
 pub mod calc;
 pub mod circuit_blocks;

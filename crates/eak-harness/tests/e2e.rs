@@ -497,6 +497,16 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
     let args = r#"{"highlight_nets": ["NOPE"]}"#;
     let (_, v) = eak(&dir, &["call", "render_board", args]);
     assert_eq!(v["error"]["code"], "not_found", "{v}");
+    // Close up: two layers, part of the board.
+    let args = r#"{"view": "layer:F.Cu, layer:B.Cu", "region": [0, 0, 9000000, 9000000]}"#;
+    let (code, v) = eak(&dir, &["call", "render_board", args]);
+    assert_eq!(code, 0, "{v}");
+    let result = &v["result"];
+    assert_eq!(result["views"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(result["drawn_bbox"]["max"]["x"], 9000000);
+    assert!(result["unplaced"]["count"].is_u64(), "{v}");
+    let (_, v) = eak(&dir, &["call", "render_board", r#"{"region": [0, 0, 9]}"#]);
+    assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
     let (_, v) = eak(&dir, &["call", "render_board", r#"{"png_size": 9}"#]);
     assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
 

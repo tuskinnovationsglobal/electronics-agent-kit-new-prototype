@@ -312,10 +312,18 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     for (key, text) in [
         ("project_dir", "session default"),
         ("expected_revision", "current revision"),
-        ("max_seconds", "stop then, with what is finished"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);
+        }
+    }
+    // The bounds and defaults of these two are in describe_tool, and a call is held to them.
+    for (key, text) in [
+        ("max_seconds", "stop then, with what is finished"),
+        ("wait_s", "then answer with a job_id"),
+    ] {
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            *p = json!({"type": "integer", "description": text});
         }
     }
     for (_, key, kind, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {

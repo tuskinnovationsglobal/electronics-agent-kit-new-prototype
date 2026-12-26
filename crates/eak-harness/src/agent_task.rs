@@ -217,6 +217,7 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
 const PLACEMENT_COMMANDS: &[&str] = &[
     "AutoPlace",
     "MoveFootprint",
+    "MoveFootprints",
     "SetFootprintLocked",
     "DeleteFootprint",
 ];

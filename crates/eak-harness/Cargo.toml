@@ -31,6 +31,10 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+# Windows: a job's process must not keep the output pipe of the call that started it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+
 [lints]
 workspace = true
 

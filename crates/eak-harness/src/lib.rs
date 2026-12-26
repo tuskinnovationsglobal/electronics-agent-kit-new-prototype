@@ -35,6 +35,7 @@
 //!   the requests a person decides in the app (ADR-0131).
 //! * `agent_files` – the `AGENTS.md` / `CLAUDE.md` notes in a project folder.
 //! * `cache`    – check results kept by the hash of their input (ADR-0124).
+//! * `jobs`     – long calls that answer with a job id (ADR-0124).
 //! * `cli`      – the `eak` command line.
 
 pub mod activity;
@@ -43,6 +44,8 @@ pub mod agent_task;
 pub(crate) mod approval;
 pub mod approval_request;
 pub mod board_eyes;
+#[cfg(test)]
+mod board_scale;
 pub mod cache;
 pub mod circuit_block;
 pub mod cli;
@@ -55,6 +58,7 @@ pub mod eyes;
 pub(crate) mod flow;
 pub mod intake;
 pub mod intel;
+pub mod jobs;
 pub mod kicad_export;
 pub mod kicad_stock;
 pub mod knowledge;
