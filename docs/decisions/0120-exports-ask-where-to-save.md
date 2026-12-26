@@ -22,6 +22,9 @@
   - **The project keeps its record.** After the person's file is written, the same files with their
     manifest go to `output/rev-N`, and the reports to `evidence/`, as before. If that fails, or the
     project moved on while the dialog was open, the export stands and the confirmation says so.
+  - **Never over the engine's files.** Save As can point anywhere, so a destination that the engine owns in
+    any project folder (the project file, journal, lock, checkpoints, evidence, sourcing) is refused.
+    `scripts/check-engine-boundary.sh` lists `export_save.rs`, the only module that writes exports.
   - **Cancel does nothing:** no file, no evidence, no message.
   - **Whole files.** A file is written beside its destination and renamed. Errors name the path.
   - **The last folder** is kept per kind of export in `export-folders.json` in the app's config folder,

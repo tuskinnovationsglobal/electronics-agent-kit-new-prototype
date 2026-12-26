@@ -226,6 +226,23 @@ fn is_protected(root: &Path, parts: &[String]) -> bool {
             .is_some_and(|f| ENGINE_OWNED.contains(&f.as_str()))
 }
 
+/// Whether `path` is one of the files or folders the engine owns in any project folder. Its folder
+/// must exist; links are followed. Letter case is ignored, as Windows and macOS do.
+pub(crate) fn engine_owned(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let full = dir
+        .canonicalize()
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .join(name);
+    full.ancestors().any(|p| {
+        let name = p.file_name().map(|n| n.to_string_lossy());
+        let owned = name.is_some_and(|n| ENGINE_OWNED.iter().any(|o| o.eq_ignore_ascii_case(&n)));
+        owned && p.parent().is_some_and(engine_root)
+    })
+}
+
 /// Resolve `rel` under `root`. The deepest existing ancestor must canonicalise inside the
 /// canonical root, which rejects symlinks that escape it.
 fn resolve(root: &Path, parts: &[String]) -> Result<PathBuf, String> {

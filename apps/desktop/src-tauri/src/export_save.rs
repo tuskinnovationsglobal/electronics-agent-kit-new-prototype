@@ -229,6 +229,17 @@ impl ExportState {
         let Some(chosen) = ask(&question)? else {
             return Ok(None);
         };
+        let into = match &package.target {
+            Target::File { .. } => chosen.clone(),
+            Target::Folder { name } => chosen.join(name),
+        };
+        // An export is a copy for the person; only the engine writes its own project files.
+        if crate::workspace::engine_owned(&into) {
+            return Err(format!(
+                "Not saved: {}: EAK keeps the project's own data there. Choose another place.",
+                chosen.display()
+            ));
+        }
         let (path, dir, is_folder) = match &package.target {
             Target::File { .. } => {
                 let bytes = &package.files.first().ok_or("nothing to export")?.1;
@@ -378,6 +389,18 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Write `files` under `dir`, making folders as needed. Files of the same name are replaced.
+pub fn write_files(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    for (rel, bytes) in files {
+        let path = dir.join(rel);
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| explain(d, &e))?;
+        }
+        write_file(&path, bytes)?;
+    }
+    Ok(())
+}
+
 /// Write `files` into a new folder `name` inside `parent` (`name-2`, `name-3`, … when it is taken)
 /// and return it. On a failure the new folder is removed again; nothing else is touched.
 pub fn write_folder(
@@ -412,17 +435,7 @@ pub fn write_folder(
             parent.display()
         )
     })?;
-    let write = || -> Result<(), String> {
-        for (rel, bytes) in files {
-            let path = dir.join(rel);
-            if let Some(d) = path.parent() {
-                std::fs::create_dir_all(d).map_err(|e| explain(d, &e))?;
-            }
-            write_file(&path, bytes)?;
-        }
-        Ok(())
-    };
-    if let Err(e) = write() {
+    if let Err(e) = write_files(&dir, files) {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
@@ -846,6 +859,33 @@ mod tests {
         assert!(write_file(&d.0, b"x").unwrap_err().contains("a folder"));
         assert!(write_file(Path::new("x.pdf"), b"x").is_err());
         assert_eq!(d.names(), ["locked.pdf"]);
+    }
+
+    /// Save As can point anywhere, so the files only the engine writes are refused by name.
+    #[test]
+    fn the_engines_own_project_files_are_never_a_destination() {
+        let d = Dir::new("owned");
+        let project = d.sub("project");
+        let ir = project.join(eak_runtime::store::PROJECT_FILE);
+        std::fs::write(&ir, "the design").unwrap();
+        std::fs::create_dir(project.join("evidence")).unwrap();
+        let state = ExportState::load(None);
+        let to = |p: PathBuf| state.save(&pdf(Kind::Report), None, |_| Ok(Some(p)));
+        for owned in [
+            ir.clone(),
+            project.join("evidence").join("ERC-r000001.json"),
+        ] {
+            let e = to(owned).unwrap_err();
+            assert!(e.contains("project's own data"), "{e}");
+        }
+        assert_eq!(std::fs::read(&ir).unwrap(), b"the design");
+        assert!(names(&project.join("evidence")).is_empty());
+        let bundle = Package::folder(Kind::Fabrication, "Save", "x".into(), vec![]);
+        let into = project.join("evidence");
+        assert!(state.save(&bundle, None, |_| Ok(Some(into))).is_err());
+        // Beside them, and in a folder of that name outside a project, is fine.
+        assert!(to(project.join("mine.pdf")).unwrap().is_some());
+        assert!(to(d.sub("evidence").join("mine.pdf")).unwrap().is_some());
     }
 
     /// Another program holds the file open without sharing it, as Excel does.

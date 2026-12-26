@@ -6,7 +6,7 @@
 //! copy with its manifest in `<project>/output/rev-<N>`. It is written after the person's file, so
 //! a cancelled export leaves no trace. The agent harness (`eak`, `eak-mcp`) does not use this module.
 
-use crate::export_save::{safe_name, staged, write_file, Files, Kind, Package, Saved};
+use crate::export_save::{safe_name, staged, write_files, Files, Kind, Package, Saved};
 use crate::{Check, CheckResult, ExportResult, ProjectKey, Session};
 use eak_core::Project;
 use eak_manufacturing::findings_export::{self, FindingsFormat};
@@ -66,14 +66,7 @@ fn save_copy(dir: &Path, files: &Files) -> Result<(), String> {
             dir.display()
         ));
     }
-    for (rel, bytes) in files {
-        let path = dir.join(rel);
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        }
-        write_file(&path, bytes)?;
-    }
-    Ok(())
+    write_files(dir, files)
 }
 
 /// Keep the project's record of a saved export. The person's file is already written, so a problem
