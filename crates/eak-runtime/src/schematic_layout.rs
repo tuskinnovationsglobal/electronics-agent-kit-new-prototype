@@ -9,7 +9,7 @@
 //!    router draws the wires; nets that leave the block get a label on a short stub, supplies and
 //!    grounds a power port.
 //!    Two or more capacitors of one supply stand in a row between a supply and a ground line.
-//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0087): power entry and
+//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0110): power entry and
 //!    regulators left, the main IC in the middle, outputs right. Blocks meet only through labels,
 //!    so this cannot touch a connection. What does not fit gets a larger sheet, then more sheets.
 //! 4. **Prove** that the netlist is the one before. Any difference refuses the command. All work
@@ -53,6 +53,12 @@ const BACKWARDS: Nm = 12;
 const PATH_PINS: usize = 8;
 /// Longest wire of a supply on a current path.
 const PATH_LIMIT: u32 = 90;
+/// A chain of larger parts: most parts, most pins of the part that follows and of the one it
+/// follows, and most parts on a net that joins them.
+const CHAIN_PARTS: usize = 6;
+const CHAIN_SMALL: usize = 10;
+const CHAIN_PINS: usize = 24;
+const CHAIN_NET: usize = 3;
 /// Landscape sheets a crowded layout may move to: A4 and A3, and A2 and A1 when it cannot be
 /// split over several sheets.
 const SHEETS: [(Nm, Nm); 2] = [A4_LANDSCAPE, (420_000_000, 297_000_000)];
@@ -164,12 +170,16 @@ fn draw_again(p: &mut Project, sheet: &Id, may_split: bool) -> Result<Applied, C
     let before = netlist::build(p);
     let geometry = islands(p, sheet);
     let ctx = Ctx::new(p, sheet, &before, &geometry)?;
-    let blocks = ctx.cluster();
-    let mut canvases = vec![];
-    let mut named: BTreeSet<usize> = BTreeSet::new();
-    for block in &blocks {
-        canvases.push(ctx.build(block, &mut named)?);
+    // Chains of larger parts are drawn wired; each on its own when that finds no place.
+    let mut drawn = ctx.draw_blocks(true);
+    let failed = |d: &Result<(Vec<Block>, Vec<Canvas>), CommandError>| match d {
+        Ok((_, canvases)) => canvases.iter().any(|c| c.blocked.is_some()),
+        Err(_) => true,
+    };
+    if failed(&drawn) {
+        drawn = ctx.draw_blocks(false);
     }
+    let (blocks, canvases) = drawn?;
     for (canvas, block) in canvases.iter().zip(&blocks) {
         if let Some(net) = canvas.blocked {
             return Err(CommandError::Precondition(format!(
@@ -712,6 +722,8 @@ struct Net {
     common: bool,
     /// Pins on this sheet.
     pins: usize,
+    /// It also has pins on another sheet.
+    leaves: bool,
     /// The different labels the net has on this sheet, the one that is repeated first.
     labels: Vec<NetLabel>,
 }
@@ -735,6 +747,12 @@ struct Part {
 impl Part {
     fn is_anchor(&self) -> bool {
         self.nets.len() > 2 || self.connector
+    }
+
+    /// Mounting holes and fiducials: on the sheet, not in the circuit.
+    fn mechanical(&self) -> bool {
+        let is = |k: &str| self.category.contains(k);
+        is("mechanical") || is("fiducial") || is("mounting")
     }
 
     fn has(&self, t: PinType) -> bool {
@@ -833,6 +851,7 @@ impl<'a> Ctx<'a> {
                 supply: named || (!ground && fed),
                 common: (ground || named) && !labels.is_empty(),
                 pins: pins.len(),
+                leaves: n.pins.len() > pins.len(),
                 labels,
             });
         }
@@ -996,7 +1015,9 @@ impl<'a> Ctx<'a> {
                 let nets: BTreeSet<&usize> = self.parts[*i].nets.iter().flatten().collect();
                 nets.len() == 1
             };
-            if !self.nets[k].common || parts.iter().any(terminal) {
+            let plugs = parts.iter().filter(|i| self.parts[**i].connector).count();
+            let entry = plugs == 1 && parts.len() > 1;
+            if !self.nets[k].common || entry || parts.iter().any(terminal) {
                 for w in parts.windows(2) {
                     join(w[0], w[1]);
                 }
@@ -1006,6 +1027,45 @@ impl<'a> Ctx<'a> {
             if let ([Some(a), Some(b)], true) = (&self.parts[i].nets[..], self.in_series(i)) {
                 if let (Some(&x), Some(&y)) = (on[*a].first(), on[*b].first()) {
                     join(x, y);
+                }
+            }
+        }
+        // A small part follows the IC or connector it shares most of its signals with: a bus
+        // transceiver, its protection and its connector are one chain. Nets that many parts share,
+        // or that go to a big IC, do not make a chain.
+        let pins = |i: usize| self.parts[i].nets.len();
+        let chain = |k: &usize| {
+            let on: Vec<usize> = (0..n)
+                .filter(|&i| self.parts[i].is_anchor() && self.parts[i].nets.contains(&Some(*k)))
+                .collect();
+            on.len() <= CHAIN_NET
+                && on.iter().all(|&i| pins(i) <= CHAIN_PINS)
+                && !self.nets[*k].leaves
+        };
+        let own: Vec<BTreeSet<usize>> = (0..n)
+            .map(|i| self.signals(i).into_iter().filter(chain).collect())
+            .collect();
+        for i in 0..n {
+            let q = &self.parts[i];
+            let all = self.signals(i).len();
+            if !q.is_anchor() || q.crystal || pins(i) > CHAIN_SMALL || all == 0 {
+                continue;
+            }
+            let shared = |j: usize| own[i].intersection(&own[j]).count();
+            let next = (0..n)
+                .filter(|&j| j != i && self.parts[j].is_anchor() && lead[j] != lead[i])
+                .map(|j| (shared(j), Reverse(j)))
+                .max();
+            if let Some((most, Reverse(j))) = next.filter(|(most, _)| 2 * most >= all) {
+                let size = |l: usize| lead.iter().filter(|x| **x == l).count();
+                if most > 0
+                    && size(lead[i]) + size(lead[j]) <= CHAIN_PARTS
+                    && q.group == self.parts[j].group
+                {
+                    let (x, y) = (lead[i], lead[j]);
+                    for l in lead.iter_mut().filter(|l| **l == x) {
+                        *l = y;
+                    }
                 }
             }
         }
@@ -1077,18 +1137,20 @@ impl<'a> Ctx<'a> {
             .get(&q.s.component_id)
             .map_or("Part", |d| d.category.as_str());
         let value = q.s.value.trim();
-        let path = || block.parts().filter(|&i| self.on_path(i));
-        let fets = path().filter(|&i| !self.parts[i].connector).count();
+        let path: Vec<usize> = block.parts().filter(|&i| self.on_path(i)).collect();
+        let plug = path.iter().copied().find(|&i| self.parts[i].connector);
+        let fets = path.len() - path.iter().filter(|i| self.parts[**i].connector).count();
         let fuse = block
             .parts()
             .any(|i| self.parts[i].category.contains("fuse"));
-        let plug = path().find(|&i| self.parts[i].connector);
         let title = match group {
             Some(g) => g.name.clone(),
-            None if path().count() > 1 && (fuse || fets > 1) => "Power path".to_string(),
+            None if q.mechanical() => "Mechanical".to_string(),
+            None if path.len() > 1 && (fuse || fets > 1) => "Power path".to_string(),
             None if fets == 1 && plug.is_some() => {
                 let plug = plug.map_or("", |i| self.parts[i].s.refdes.as_str());
-                format!("Output {plug}")
+                let entry = block.rank == 0;
+                format!("{} {plug}", if entry { "Power input" } else { "Output" })
             }
             None if !q.connector && q.nets.len() > 4 && !value.is_empty() => {
                 format!("{value} {}", q.s.refdes)
@@ -1110,11 +1172,26 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn cluster(&self) -> Vec<Block> {
+    /// The blocks with their drawings; `chained` puts larger parts that follow each other in one.
+    fn draw_blocks(&self, chained: bool) -> Result<(Vec<Block>, Vec<Canvas>), CommandError> {
+        let blocks = self.cluster(chained);
+        let mut named: BTreeSet<usize> = BTreeSet::new();
+        let mut canvases = vec![];
+        for block in &blocks {
+            canvases.push(self.build(block, &mut named)?);
+        }
+        Ok((blocks, canvases))
+    }
+
+    fn cluster(&self, chained: bool) -> Vec<Block> {
         let n = self.parts.len();
         let mut home: Vec<Option<usize>> = vec![None; n];
         let mut blocks: Vec<Block> = vec![];
-        let leads = self.leads();
+        let leads = if chained {
+            self.leads()
+        } else {
+            (0..n).collect()
+        };
         for (i, slot) in home.iter_mut().enumerate() {
             if self.parts[i].is_anchor() && leads[i] == i {
                 *slot = Some(blocks.len());
@@ -1348,7 +1425,11 @@ impl<'a> Ctx<'a> {
     fn units(&self, blocks: &[Block]) -> Vec<Vec<usize>> {
         let mut units: Vec<Vec<usize>> = vec![];
         for (i, b) in blocks.iter().enumerate() {
-            let same = |u: &Vec<usize>| b.group.is_some() && blocks[u[0]].group == b.group;
+            let fixing = |b: &Block| b.group.is_none() && self.parts[b.anchor].mechanical();
+            let same = |u: &Vec<usize>| {
+                let o = &blocks[u[0]];
+                b.group.is_some() && o.group == b.group || fixing(b) && fixing(o)
+            };
             match units.iter().position(same) {
                 Some(u) => units[u].push(i),
                 None => units.push(vec![i]),
@@ -1436,7 +1517,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Columns from left to right: 0 power entry, 1 regulators, 2 crystal and buttons of the main
-    /// IC, 3 the main IC, 4 other ICs, 5 other connectors, indicators and loose parts.
+    /// IC, 3 the main IC, 4 other ICs, 5 other connectors, indicators and loose parts, 6 fixings.
     fn rank(&self, blocks: &mut [Block]) {
         let chokes = self.chokes(blocks);
         let switcher: BTreeSet<usize> = chokes.iter().map(|c| blocks[c.1].anchor).collect();
@@ -1448,6 +1529,31 @@ impl<'a> Ctx<'a> {
             .filter_map(|(n, _)| *n)
             .collect();
         driven.extend(chokes.iter().map(|c| c.3));
+        // A supply made from another one stands to the right of its source.
+        let out: Vec<BTreeSet<usize>> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let q = &self.parts[b.anchor];
+                let own = q.nets.iter().zip(&q.types);
+                let own = own.filter(|(_, t)| **t == PinType::PowerOut);
+                let choked = chokes.iter().filter(|c| c.1 == i).map(|c| c.3);
+                own.filter_map(|(n, _)| *n).chain(choked).collect()
+            })
+            .collect();
+        let fed = |i: usize, j: usize| {
+            let own = &out[j];
+            let nets = self.parts[blocks[j].anchor].nets.iter().flatten();
+            nets.copied()
+                .any(|n| out[i].contains(&n) && !own.contains(&n))
+        };
+        let mut depth = vec![0u8; blocks.len()];
+        for _ in 0..blocks.len().min(8) {
+            for j in 0..blocks.len() {
+                let before = (0..blocks.len()).filter(|&i| i != j && fed(i, j));
+                depth[j] = before.map(|i| depth[i] + 1).max().unwrap_or(0).min(9);
+            }
+        }
         let main = blocks
             .iter()
             .map(|b| b.anchor)
@@ -1457,10 +1563,20 @@ impl<'a> Ctx<'a> {
                 q.is_anchor() && !q.connector && !q.category.contains("switch") && !source
             })
             .max_by_key(|&a| (self.parts[a].nets.len(), Reverse(a)));
-        for b in blocks {
+        for (b, depth) in blocks.iter_mut().zip(depth) {
             let q = &self.parts[b.anchor];
+            let entry = b.parts().any(|i| {
+                let nets = self.parts[i].nets.iter().flatten();
+                let mut nets = nets.filter(|n| self.nets[**n].supply && !driven.contains(n));
+                self.parts[i].connector && nets.next().is_some()
+            });
             let feeds = |n: &usize| self.nets[*n].supply && !driven.contains(n);
-            b.rank = if q.connector {
+            let source = q.has(PinType::PowerOut) || switcher.contains(&b.anchor);
+            let rank = if entry && !q.connector && !source && main != Some(b.anchor) {
+                0
+            } else if q.mechanical() {
+                6
+            } else if q.connector {
                 // A connector on a rail a regulator drives is an output, unless it feeds another.
                 let fed = q.nets.iter().flatten().any(|n| driven.contains(n));
                 if q.nets.iter().flatten().any(feeds) || (main.is_none() && !fed) {
@@ -1479,6 +1595,7 @@ impl<'a> Ctx<'a> {
             } else {
                 5
             };
+            b.rank = 10 * rank + if rank == 1 { depth } else { 0 };
         }
     }
 
@@ -1639,6 +1756,9 @@ impl<'a> Ctx<'a> {
             }
         }
         let leaves = |n: usize| inner[&n] < self.nets[n].pins;
+        // The connector the power comes in on stands on the left.
+        let plug = b.parts().filter(|&i| self.parts[i].connector).min();
+        let source = plug.filter(|_| b.rank == 0);
         let anchor = &self.parts[b.anchor];
         let pose = self.anchor_pose(b);
         let outline = self.outline(b.anchor, pose);
@@ -1676,43 +1796,17 @@ impl<'a> Ctx<'a> {
         for (_, k) in supplies {
             if let Some(n) = anchor.nets[k] {
                 let (at, out) = outline.tips[k];
-                if !c.link(at, out, n, SUPPLY_LIMIT) {
+                // A pin with a row of capacitors is wired to the row, which has the port.
+                let row = b.decaps.iter().filter(|(_, j)| anchor.nets[*j] == Some(n));
+                if !c.link(at, out, n, SUPPLY_LIMIT) && row.count() < 2 {
                     let label = self.label_of(n)?;
                     c.stub(&Comp::pin(at, out), n, &label, 6, false);
-                }
-            }
-        }
-        // A supply pin that no capacitor will be wired to gets its port now, further out, before
-        // parts close it in.
-        let row = |k: usize| {
-            let on = |n: usize| {
-                b.decaps
-                    .iter()
-                    .filter(|(_, j)| anchor.nets[*j] == Some(n))
-                    .count()
-            };
-            anchor.nets[k].is_some_and(|n| on(n) != 1)
-        };
-        // No port may hang in front of its neighbours: a ground above a supply pin turns up first.
-        for h in &mut c.holds {
-            h.seg.b = step(h.seg.a, h.out, STUB_LIMIT / 2);
-        }
-        for (k, (at, out)) in outline.tips.iter().enumerate() {
-            let Some(n) = anchor.nets[k].filter(|n| self.nets[*n].common && row(k)) else {
-                continue;
-            };
-            if !c.is_wired(*at, n) {
-                let label = self.label_of(n)?;
-                let pin = Comp::pin(*at, *out);
-                if !c.stub(&pin, n, &label, STUB_LIMIT / 2, false) {
-                    c.stub(&pin, n, &label, STUB_LIMIT, true);
                 }
             }
         }
         for h in &mut c.holds {
             h.seg.b = step(h.seg.a, h.out, HOLD);
         }
-
         // Capacitors that share a supply and a ground, or follow an inductor, stand in rows.
         let mut rails: BTreeMap<Vec<usize>, Vec<(usize, usize)>> = BTreeMap::new();
         for &(i, k) in &b.decaps {
@@ -1720,18 +1814,60 @@ impl<'a> Ctx<'a> {
             key.sort_unstable();
             rails.entry(key).or_default().push((i, k));
         }
-        let mut rows = vec![];
+        // Supply pins without a capacitor get their port first, before parts close them in, then
+        // the pins with capacitors are wired to them, and the grounds hang down where room is left.
+        self.port_pins(&mut c, b, &outline, |k, n| {
+            !self.nets[n].down
+                && !b
+                    .decaps
+                    .iter()
+                    .any(|(_, j)| anchor.nets[*j] == anchor.nets[k])
+        })?;
+        let mut outputs = vec![];
         for (nets, caps) in rails {
             let direct = caps
                 .iter()
                 .all(|(_, k)| anchor.nets[*k].is_some_and(|n| nets.contains(&n)));
-            if direct && caps.len() == 1 {
-                self.settle(&mut c, caps[0].0, Some(outline.tips[caps[0].1]))?;
+            if !direct {
+                outputs.push(caps);
+            } else if caps.len() == 1 {
+                self.settle(&mut c, caps[0].0, Some(outline.tips[caps[0].1]), source)?;
             } else {
-                rows.push(caps);
+                self.stand_in_rows(&mut c, &caps, &outline, None)?;
+                for (k, (at, out)) in outline.tips.iter().enumerate() {
+                    if let Some(n) = anchor.nets[k].filter(|n| nets.contains(n)) {
+                        if !self.nets[n].ground {
+                            c.link(*at, *out, n, PATH_LIMIT);
+                        }
+                    }
+                }
             }
         }
+        self.port_pins(&mut c, b, &outline, |_, _| true)?;
+        // An inductor and the capacitors behind it come before what surrounds them.
         let mut rest = b.members.clone();
+        for caps in outputs {
+            let (first, k) = caps[0];
+            let rail = self.decoupled(first);
+            let choke = rest.iter().position(|&i| {
+                let nets = &self.parts[i].nets;
+                nets.len() == 2 && nets.contains(&anchor.nets[k]) && nets.contains(&rail)
+            });
+            let choke = choke.map(|j| rest.remove(j));
+            if let Some(i) = choke {
+                self.settle(&mut c, i, None, source)?;
+            }
+            self.stand_in_rows(&mut c, &caps, &outline, anchor.nets[k])?;
+            if let (Some(n), Some(put)) = (rail, c.placed.iter().find(|q| Some(q.part) == choke)) {
+                let tips = self.outline(put.part, put.pose).tips;
+                let nets = &self.parts[put.part].nets;
+                let end = tips.iter().zip(nets).find(|(_, m)| **m == Some(n));
+                if let Some(((at, out), _)) = end {
+                    let at = at.plus(put.at);
+                    c.link(at, *out, n, PATH_LIMIT);
+                }
+            }
+        }
         while !rest.is_empty() {
             // The part with the most pins to connect goes next.
             let ready = |i: usize| {
@@ -1742,26 +1878,11 @@ impl<'a> Ctx<'a> {
             };
             let next = (0..rest.len()).max_by_key(|&j| (ready(rest[j]), Reverse(j)));
             let i = rest.remove(next.unwrap_or_default());
-            self.settle(&mut c, i, None)?;
+            self.settle(&mut c, i, None, source)?;
             // Name a net as soon as its last part is there, while there is room for the label.
             for n in self.signals(i) {
                 if !rest.iter().any(|&j| self.parts[j].nets.contains(&Some(n))) {
                     self.finish(&mut c, n, leaves(n), false)?;
-                }
-            }
-        }
-
-        for caps in rows {
-            let parts = caps.len().div_ceil(ROW);
-            for some in caps.chunks(caps.len().div_ceil(parts)) {
-                let (first, k) = some[0];
-                let near = self.output_of(&c, first, anchor.nets[k]);
-                let near = near.unwrap_or(outline.tips[k].0);
-                let row: Vec<usize> = some.iter().map(|(i, _)| *i).collect();
-                if !self.stand_in_row(&mut c, &row, near)? {
-                    for &(i, k) in some {
-                        self.settle(&mut c, i, Some(outline.tips[k]))?;
-                    }
                 }
             }
         }
@@ -1782,6 +1903,56 @@ impl<'a> Ctx<'a> {
             }
         }
         Ok(c)
+    }
+
+    /// Give the pins of the anchor that `which` (pin, net) picks and no wire reaches their ports.
+    fn port_pins(
+        &self,
+        c: &mut Canvas,
+        b: &Block,
+        outline: &Outline,
+        which: impl Fn(usize, usize) -> bool,
+    ) -> Result<(), CommandError> {
+        let nets = &self.parts[b.anchor].nets;
+        for (k, (at, out)) in outline.tips.iter().enumerate() {
+            let common = |n: &usize| self.nets[*n].common && which(k, *n);
+            let Some(n) = nets[k].filter(common) else {
+                continue;
+            };
+            if c.is_wired(*at, n) {
+                continue;
+            }
+            let label = self.label_of(n)?;
+            let pin = Comp::pin(*at, *out);
+            if !c.stub(&pin, n, &label, STUB_LIMIT / 2, false) {
+                c.stub(&pin, n, &label, STUB_LIMIT, true);
+            }
+        }
+        Ok(())
+    }
+
+    /// Draw capacitors in rows near the pin they serve, or near the output of the inductor on
+    /// `switching`; one by one where a row has no room.
+    fn stand_in_rows(
+        &self,
+        c: &mut Canvas,
+        caps: &[(usize, usize)],
+        outline: &Outline,
+        switching: Option<usize>,
+    ) -> Result<(), CommandError> {
+        let parts = caps.len().div_ceil(ROW);
+        for some in caps.chunks(caps.len().div_ceil(parts)) {
+            let (first, k) = some[0];
+            let near = switching.and_then(|_| self.output_of(c, first, switching));
+            let near = near.unwrap_or(outline.tips[k].0);
+            let row: Vec<usize> = some.iter().map(|(i, _)| *i).collect();
+            if !self.stand_in_row(c, &row, near)? {
+                for &(i, k) in some {
+                    self.settle(c, i, Some(outline.tips[k]), None)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Where the inductor between `switching` and the supply of a capacitor delivers that supply.
@@ -1980,6 +2151,7 @@ impl<'a> Ctx<'a> {
         c: &mut Canvas,
         part: usize,
         serves: Option<(Point, Dir)>,
+        source: Option<usize>,
     ) -> Result<(), CommandError> {
         let nets = &self.parts[part].nets;
         let mut targets: Vec<Vec<Point>> = vec![];
@@ -2004,7 +2176,12 @@ impl<'a> Ctx<'a> {
             .collect();
         for window in [WINDOW, 4 * WINDOW] {
             let mut first: Option<(usize, Point)> = None;
-            let flows = self.in_series(part) || self.parts[part].nets.len() != 2;
+            let large = self.parts[part].nets.len() != 2 && self.on_path(part);
+            let flows = match source {
+                Some(plug) if plug == part => -1.0,
+                _ if self.in_series(part) || large => 1.0,
+                _ => 0.0,
+            };
             let spots = self.spots(c, nets, &targets, &poses, window, flows);
             // All pins wired, else a signal without a way to its net on a label.
             for loose in [false, true] {
@@ -2051,7 +2228,7 @@ impl<'a> Ctx<'a> {
         targets: &[Vec<Point>],
         poses: &[(Pose, Outline)],
         window: Nm,
-        flows: bool,
+        flows: f64,
     ) -> Vec<Spot> {
         let Some(lead) = targets.iter().position(|t| !t.is_empty()) else {
             return vec![];
@@ -2098,7 +2275,7 @@ impl<'a> Ctx<'a> {
                     };
                     let ragged = !lines.is_empty() && !lines.iter().any(in_line);
                     // Current runs from left to right.
-                    let back = flows && cx < 0.0;
+                    let back = flows * cx < 0.0;
                     let extra = if ragged { RAGGED } else { 0 } + if back { BACKWARDS } else { 0 };
                     out.push(Spot {
                         cost: cost + 8 * walled as Nm + extra,
@@ -2618,39 +2795,22 @@ impl Canvas {
             .or_else(|| places.iter().find(clear));
         let good = good.copied();
         let port = label.kind == LabelKind::Power || label.scope == NetScope::OffPage;
-        if good.is_none() && port {
-            self.blocked = Some(net);
+        if good.is_none() && label.kind == LabelKind::Power {
+            // The same net by a plain name, where its port has no room.
+            let plain = NetLabel {
+                kind: LabelKind::Net,
+                scope: NetScope::Global,
+                power_style: None,
+                ..label.clone()
+            };
+            if self.stub(c, net, &plain, STUB_LIMIT, false)
+                || self.stub(c, net, &plain, STUB_LIMIT, true)
+            {
+                return;
+            }
         }
         if good.is_none() && port {
-            // DEBUG
-            let q = |p: Point| (p.x / G, p.y / G);
-            eprintln!(
-                "DBG blocked {} tips {:?} wires {:?}",
-                label.name,
-                c.tips.iter().map(|t| q(t.0)).collect::<Vec<_>>(),
-                c.wires.iter().map(|w| (q(w.a), q(w.b))).collect::<Vec<_>>()
-            );
-            eprintln!(
-                "DBG placed {:?}",
-                self.placed
-                    .iter()
-                    .map(|x| (x.part, q(x.at), x.pose.0))
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "DBG wires {:?}",
-                self.wires
-                    .iter()
-                    .map(|w| (w.net, q(w.a), q(w.b)))
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "DBG labels {:?}",
-                self.labels
-                    .iter()
-                    .map(|(l, _)| (l.name.clone(), q(l.position)))
-                    .collect::<Vec<_>>()
-            );
+            self.blocked = Some(net);
         }
         if let Some(position) = good.or(places.first().copied()) {
             let l = at(position);
@@ -2716,9 +2876,12 @@ impl Canvas {
         let mut tries: Vec<(Nm, usize, Point, Dir, Nm, Nm)> = vec![];
         if c.wires.is_empty() {
             let (at, out) = *c.tips.first()?;
-            let least = if port && out.0 == 0 { 1 } else { 2 };
-            for l in least..=limit {
+            for l in 1..=limit {
                 for turn in -SIDEWAYS..=SIDEWAYS {
+                    // Straight out, a port or a name needs a little wire.
+                    if l == 1 && turn == 0 && !(port && out.0 == 0) || l == 1 && !port {
+                        continue;
+                    }
                     let mut cost = l + turn.abs() + if turn == 0 { 0 } else { 3 };
                     // A bend goes the way the port points.
                     if port && turn != 0 && (turn > 0) != up {
@@ -3186,7 +3349,7 @@ mod tests {
         let (at, whole) = stand_together(&[vec![0, 2], vec![1]], &sizes);
         let apart = to_mm(at[2].x - at[0].x);
         assert!(
-            apart >= 20.0 + UNIT_GAP && apart < 20.0 + UNIT_GAP + G_MM,
+            (20.0 + UNIT_GAP..20.0 + UNIT_GAP + G_MM).contains(&apart),
             "{at:?}"
         );
         assert_eq!((whole[0].0, whole[1].0), (0, 2));

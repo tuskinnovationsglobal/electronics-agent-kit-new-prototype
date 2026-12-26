@@ -489,20 +489,25 @@ fn sized(r: Result<(Nm, Estimate), String>) -> Sizing {
     }
 }
 
+/// Track widths the model of `g` covers.
+fn width_range(g: Geometry) -> (Nm, Nm) {
+    let mm = |x: f64| (x * 1e6) as Nm;
+    match g {
+        Geometry::Microstrip { h_mm: h, .. }
+        | Geometry::EmbeddedMicrostrip { h_mm: h, .. }
+        | Geometry::OffsetStripline { h1_mm: h, .. } => (mm(0.1 * h) + 1_000, mm(2.0 * h)),
+        Geometry::Stripline { b_mm, .. } => (10_000, mm(0.35 * b_mm) - 1_000),
+    }
+}
+
 /// Track width on `layer` for a single-ended `target_ohm`.
 pub fn width_for(st: &Stackup, layer: CopperLayer, target_ohm: f64) -> Sizing {
     let g = match geometry(st, layer) {
         Ok(g) => g,
         Err(missing) => return Sizing::Unknown { missing },
     };
-    let mm = |x: f64| (x * 1e6) as Nm;
     // Search bounds that keep the model valid.
-    let (lo, hi) = match g {
-        Geometry::Microstrip { h_mm: h, .. }
-        | Geometry::EmbeddedMicrostrip { h_mm: h, .. }
-        | Geometry::OffsetStripline { h1_mm: h, .. } => (mm(0.1 * h) + 1_000, mm(2.0 * h)),
-        Geometry::Stripline { b_mm, .. } => (10_000, mm(0.35 * b_mm) - 1_000),
-    };
+    let (lo, hi) = width_range(g);
     // A cross-section outside the model fails for every width: say why, not "search bounds".
     if let Estimate::Unknown { missing } = z0(g, lo) {
         return Sizing::Unknown { missing };
@@ -525,6 +530,111 @@ pub fn gap_for(st: &Stackup, layer: CopperLayer, width_nm: Nm, target_ohm: f64) 
         zdiff(g, width_nm, -neg)
     });
     sized(r.map(|(neg, e)| (-neg, e)))
+}
+
+/// What the size of a pair has to keep to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairLimits {
+    /// Track width that must be used, if one is given.
+    pub width: Option<Nm>,
+    /// Gap that must be used, if one is given.
+    pub gap: Option<Nm>,
+    pub min_width: Nm,
+    pub min_gap: Nm,
+    /// Width the other tracks of the net class have: of all sizes the one nearest to it is taken.
+    pub prefer_width: Nm,
+}
+
+/// Width and gap of a pair on one layer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairSize {
+    pub width: Nm,
+    pub gap: Nm,
+    pub achieved_ohm: f64,
+    pub formula: String,
+}
+
+/// Widest gap a pair is sized with: farther apart the members hardly couple.
+const MAX_SIZED_GAP: Nm = 500_000;
+/// Sizes are rounded to this.
+const SIZE_STEP: Nm = 5_000;
+
+/// Width and gap on `layer` that give `target_ohm` differential. Of the many combinations the one
+/// taken is close together (a gap at most twice the width) and near the class width. The error names
+/// what is missing.
+pub fn pair_for(
+    st: &Stackup,
+    layer: CopperLayer,
+    target_ohm: f64,
+    limits: &PairLimits,
+) -> Result<PairSize, String> {
+    let g = geometry(st, layer)?;
+    if let Some(width) = limits.width {
+        return match gap_for(st, layer, width, target_ohm) {
+            Sizing::Known {
+                value,
+                achieved_ohm,
+                formula,
+                ..
+            } if value >= limits.min_gap => Ok(PairSize {
+                width,
+                gap: value,
+                achieved_ohm,
+                formula,
+            }),
+            Sizing::Known { value, .. } => Err(format!(
+                "a gap of at least {:.3} mm: {target_ohm} ohm needs {:.3} mm with {:.3} mm tracks",
+                limits.min_gap as f64 / 1e6,
+                value as f64 / 1e6,
+                width as f64 / 1e6
+            )),
+            Sizing::Unknown { missing } => Err(missing),
+        };
+    }
+    let (lo, hi) = width_range(g);
+    // A cross-section outside the model fails for every width: say why.
+    if let Estimate::Unknown { missing } = zdiff(g, lo, limits.min_gap.max(1)) {
+        return Err(missing);
+    }
+    let (first, last) = match limits.gap {
+        Some(gap) => (gap, gap),
+        None => (limits.min_gap, MAX_SIZED_GAP.max(limits.min_gap)),
+    };
+    let mut best: Option<(Nm, PairSize)> = None;
+    let mut why = None;
+    let mut gap = first;
+    while gap <= last {
+        match solve(lo, hi, target_ohm, |w| zdiff(g, w, gap)) {
+            Err(missing) => why = Some(missing),
+            Ok((exact, _)) => {
+                let width = (exact + SIZE_STEP / 2) / SIZE_STEP * SIZE_STEP;
+                let close = limits.gap.is_some() || gap <= 2 * width;
+                if let Estimate::Known { ohm, formula, .. } = zdiff(g, width, gap) {
+                    let price = (width - limits.prefer_width).abs() + (gap - first) / 2;
+                    let better = best.as_ref().is_none_or(|(p, _)| price < *p);
+                    if width >= limits.min_width && close && better {
+                        let size = PairSize {
+                            width,
+                            gap,
+                            achieved_ohm: ohm,
+                            formula,
+                        };
+                        best = Some((price, size));
+                    }
+                }
+            }
+        }
+        gap += 2 * SIZE_STEP;
+    }
+    best.map(|(_, size)| size).ok_or_else(|| {
+        why.unwrap_or_else(|| {
+            format!(
+                "a track of at least {:.3} mm that gives {target_ohm} ohm on {}",
+                limits.min_width as f64 / 1e6,
+                layer.name()
+            )
+        })
+    })
 }
 
 /// What to work out for every signal layer of a stack-up.

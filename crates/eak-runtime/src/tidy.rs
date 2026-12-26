@@ -12,7 +12,7 @@
 //!    command. All work happens on a copy, so a refusal leaves the project untouched.
 //!
 //! All this is for sheets `LayoutSchematic` refuses, such as those with buses. On any other sheet
-//! `TidySheet` is that layout (ADR-0087): moving parts and wires as they are cannot draw a sheet
+//! `TidySheet` is that layout (ADR-0110): moving parts and wires as they are cannot draw a sheet
 //! better than laying it out from its netlist, and used to ruin sheets that were laid out. It
 //! never adds a readability error.
 

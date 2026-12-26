@@ -1,4 +1,4 @@
-# ADR-0087: Framed functions, capacitor rows and one layout behind both tidy commands
+# ADR-0110: Framed functions, capacitor rows and one layout behind both tidy commands
 - **Date:** 2026-12-26
 - **Context:** Schematics that scored 99 were still rejected by engineers. Seen in renders of an MCU
   board and a buck converter drawn with default arguments: `TidySheet` after `LayoutSchematic` drew
@@ -22,13 +22,22 @@
     these prefixes and leaves others alone. A capacitor inside the frame of an IC stays with it.
   - Functions stand in columns in signal order: power entry, regulators, clock and buttons, main IC, other
     ICs, outputs. Columns are filled evenly and spread over the sheet, clear of the title block.
+  - Larger parts that follow each other are one function, drawn wired from left to right: a power path
+    (terminals, fuse, shunt, transistors), a transceiver with its protection and connector, a crystal
+    with its IC. Nets that a big IC or more than three larger parts share stay labels. When such a
+    chain finds no place, each part is drawn on its own as before.
+  - A supply made from another one stands to the right of its source. Supply pins are wired to their row
+    of capacitors. Negative supplies (`-12V`, `PACK-`, `VEE`) point down. Mounting holes and fiducials
+    are one function of their own, last.
+  - A port with no room anywhere becomes a net label of the same name instead of a refusal.
+  - A ground and a supply on one net are named in a warning: parts were placed on top of each other.
   - What does not fit moves to A4, then A3; then it continues on new sheets of that size right after the
     first; when local net names forbid that, one A2 or A1 sheet. A warning says what was done.
   - A net label draws a dot only when it touches no wire or pin.
 - **Consequences:**
   - No schema change, no new command. `LayoutSchematic` may change the sheet size and add sheets, all in
     one undo step.
-  - `crates/eak-harness/tests/golden` holds the drawings of four designs; CI job `schematic-renders`
+  - `crates/eak-harness/tests/golden` holds the drawings of five designs; CI job `schematic-renders`
     compares them and uploads PNG files to look at.
   - Not covered: moving a function by hand leaves its frame behind until the next layout; symbols keep the
     pin order of the library, so an IC whose supply pins are at the side is drawn that way.
