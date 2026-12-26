@@ -354,6 +354,8 @@ export interface PadGeom {
   slot?: [Point, Point] | null;
   /** False for a bare hole (NPTH): no copper. Absent = plated. */
   plated?: boolean;
+  /** Board side of an SMD pad on the other side than its part (ADR-0121). Absent = with the part. */
+  side?: Side;
   net: string | null;
 }
 export interface FootprintGeom {
@@ -364,6 +366,8 @@ export interface FootprintGeom {
   position: Point;
   half_w: Nm;
   half_h: Nm;
+  /** Closed lines of the real courtyard, holes too (ADR-0121). Absent = the half_w x half_h rectangle. */
+  courtyard?: Point[][];
   pads: PadGeom[];
 }
 
@@ -1286,13 +1290,26 @@ export interface PadDef {
   mask_expansion?: number | null;
   /** Own paste expansion per side, SMD pads only (schema v5); absent or null = none. */
   paste_expansion?: number | null;
+  /** Copper side of an SMD pad seen from the part (schema v16); absent = front. */
+  side?: "front" | "back";
 }
+/** Closed loop (schema v16): corners, with the edges that are arcs. */
+export interface CourtyardLoop { points: Point[]; arcs?: { edge: number; sweep_deg: number }[] }
+/** Room under a hollow body such as a shield can (schema v16). */
+export interface BodyCavity { outlines?: CourtyardLoop[]; clear_height: number | null; open_top?: boolean }
+export interface FootprintKeepout { outline: Point[]; layers?: ("front" | "back" | "inner")[]; forbid: ("tracks" | "vias" | "components" | "zones")[] }
 export interface FootprintDef {
   name: string;
   pads: PadDef[];
   courtyard_half_w: number;
   courtyard_half_h: number;
   body_height: number | null;
+  /** The height was read from a name, not from a drawing (schema v16). */
+  body_height_assumed?: boolean;
+  /** Real courtyard when it is not the rectangle of the half extents (schema v16). */
+  courtyard?: { outline: CourtyardLoop; holes?: CourtyardLoop[] }[];
+  body_cavity?: BodyCavity | null;
+  keepouts?: FootprintKeepout[];
 }
 export interface Rating { name: string; value: number; unit: string; source: string; verified: boolean }
 export interface SymbolDef {

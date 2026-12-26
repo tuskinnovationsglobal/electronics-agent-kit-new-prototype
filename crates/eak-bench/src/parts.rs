@@ -30,6 +30,7 @@ fn pad(number: &str, shape: PadShape, at: (f64, f64), size: (f64, f64)) -> PadDe
         drill: None,
         slot: None,
         plated: true,
+        side: Default::default(),
         mask_expansion: None,
         paste_expansion: None,
     }
@@ -85,6 +86,7 @@ fn part(id: &str, prefix: &str, height: f64, pads: Vec<PadDef>) -> ComponentDef 
             courtyard_half_w: half_w,
             courtyard_half_h: half_h,
             body_height: Some(mm(height)),
+            ..Default::default()
         },
         ratings: vec![],
         model3d: Model3d {

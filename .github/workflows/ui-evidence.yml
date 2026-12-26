@@ -14,6 +14,10 @@ on:
         description: "Gate self-test: delete this scenario's results file (e.g. e5) before the results gate; the job must then fail"
         required: false
         default: ""
+      only:
+        description: "Run just this scenario file (e.g. l6-layer-view); the others are reported as SKIPPED"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -22,6 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   CARGO_TERM_COLOR: always
+  UI_ONLY: ${{ inputs.only }}
 jobs:
   linux-xvfb:
     # This job takes about 40 minutes and the runner pool is shared. On pull requests it runs
@@ -362,6 +367,16 @@ jobs:
           EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
           UI_OUT: ${{ runner.temp }}/ui-evidence/c1
           UI_SCENARIO: scenarios/c1-layers.json
+          GDK_BACKEND: x11
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # L6 (layer view): a synthetic 6-layer board; sampled window pixels per active / hidden layer.
+      - name: Run L6 PCB layer view scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/l6
+          UI_SCENARIO: scenarios/l6-layer-view.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # E5 (planes and stack-up): engine zone fill, Stitch zones, stack-up edits and their round trip,

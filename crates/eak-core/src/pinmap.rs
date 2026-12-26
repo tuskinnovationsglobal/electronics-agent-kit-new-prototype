@@ -183,6 +183,7 @@ mod tests {
             paste_expansion: None,
             slot: None,
             plated: true,
+            side: Default::default(),
         }
     }
 
@@ -202,6 +203,7 @@ mod tests {
             courtyard_half_w: 2_000_000,
             courtyard_half_h: 2_000_000,
             body_height: None,
+            ..Default::default()
         }
     }
 
@@ -228,6 +230,7 @@ mod tests {
             kind: PadKind::Tht,
             drill: Some(600_000),
             plated,
+            side: Default::default(),
             ..pad(n)
         };
         let s = sym(vec![
