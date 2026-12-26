@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { IDLE, reduceStream } from "./chatStream";
 import type { ChatEventKind } from "./chatTypes";
-import { choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, isChatModel, lastPick, leftOut, modelOf, optionsOf, optionValue, parseOption, rememberPick, setOwnSignIn, usesOwnSignIn, type Backend, type Readiness } from "./readiness";
+import { backendOf, choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, isChatModel, lastPick, leftOut, modelOf, optionsOf, optionValue, parseOption, rememberPick, setOwnSignIn, usesOwnSignIn, type Backend, type Readiness } from "./readiness";
 
 const info = (id: string) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const });
 const backend = (over: Partial<Backend> = {}): Backend => ({ id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: [info("opus")], ...over });
@@ -39,7 +39,12 @@ describe("which agent the composer shows", () => {
     expect(optionsOf(b, "")[0].text).toBe(`Claude Code · ${status}`);
     setOwnSignIn("claude", true);
     expect(optionsOf(b, "")[0].text).toBe("Claude Code · own sign-in, without the API key variable");
+    // Chosen, but signed out: not ready, so the composer offers the sign-in.
+    const out = { ...b, own_sign_in: false };
+    expect(optionsOf(out, "")[0].text).toBe("Claude Code · signed out");
+    expect(fixFor(backendOf(all({ backends: [out] }), "cli:claude")!)?.action).toBe("sign-in");
     setOwnSignIn("claude", false);
+    expect(backendOf(all({ backends: [out] }), "cli:claude")?.ready).toBe(true);
     expect(usesOwnSignIn("claude")).toBe(false);
   });
 

@@ -1069,6 +1069,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const menus = menusFor(allActions, ctx);
   const shownToolbar = toolbarFor(allActions, ctx);
   const noParts = Object.keys(snapshot.project.schematic.symbols).length === 0;
+  // A board with copper on it is not empty, and the hint would lie over the copper.
+  const { tracks, vias, zones } = snapshot.project.pcb;
+  const noCopper = [tracks, vias, zones].every((x) => Object.keys(x).length === 0);
   const shownTask = currentTask(agentTasks);
 
   return (
@@ -1228,7 +1231,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                   </DocIdContext.Provider>
                 );
               })}
-              {noParts && (activeKind === "schematic" || activeKind === "pcb") && (
+              {noParts && (activeKind === "schematic" || (activeKind === "pcb" && noCopper)) && (
                 <div className="canvas-empty" aria-label="Empty design">
                   <strong>An empty design</strong>
                   <span>Open the Library from the left rail to place a part, or use Quick open{quickKey ? ` (${formatShortcut(quickKey)})` : ""} to go anywhere.</span>

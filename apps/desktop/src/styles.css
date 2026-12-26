@@ -426,19 +426,24 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .layer-manager select, .layer-manager input:not([type="checkbox"]):not([type="radio"]) { max-width: 100%; }
 .table-scroll { overflow-x: auto; }
 /* The panel is about 240 px wide: six columns share it, so no column is cut. The fields are that
-   narrow, so they carry no spinner and no drop-down arrow: either would cover the value, and a
-   click on the middle of a field would land on the spinner and change the number. */
+   narrow, so they carry no spinner (it would cover the value, and a click on the middle of a field
+   would change the number) and the drop-downs have a small arrow of their own. */
 .layer-manager .stackup { table-layout: fixed; min-width: 220px; }
-.layer-manager .stackup th, .layer-manager .stackup td { padding: var(--s-half) 1px; vertical-align: bottom; }
-.layer-manager .stackup th { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.layer-manager .stackup th, .layer-manager .stackup td { padding: var(--s-half) 1px; vertical-align: middle; }
+.layer-manager .stackup th { vertical-align: bottom; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .layer-manager .stackup td:first-child { font-size: var(--fs-xs); white-space: nowrap; }
-.layer-manager .stackup th:nth-child(1) { width: 19%; }
+.layer-manager .stackup th:nth-child(1) { width: 18%; }
 .layer-manager .stackup th:nth-child(2) { width: 21%; }
-.layer-manager .stackup th:nth-child(3) { width: 11%; }
+.layer-manager .stackup th:nth-child(3) { width: 13%; }
 .layer-manager .stackup th:nth-child(4) { width: 16%; }
 .layer-manager .stackup th:nth-child(5) { width: 13%; }
-.layer-manager .stackup td select, .layer-manager .stackup td input[type="number"] { width: 100%; min-width: 0; padding: 0 2px; font-size: var(--fs-xs); }
-.layer-manager .stackup td select { appearance: none; -webkit-appearance: none; background-image: none; text-overflow: ellipsis; }
+.layer-manager .stackup td select, .layer-manager .stackup td input[type="number"] { width: 100%; min-width: 0; padding: 0 1px; font-size: var(--fs-xs); }
+/* The native arrow and its padding take about 40 px, which a select in a dock column does not have. */
+.layer-manager .stackup td select, .inspector-fields dd select {
+  appearance: none; -webkit-appearance: none; padding: 0 8px 0 2px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg-dim) 50%), linear-gradient(135deg, var(--fg-dim) 50%, transparent 50%);
+  background-position: right 4px center, right 1px center; background-size: 3px 4px; background-repeat: no-repeat;
+}
 .layer-manager .stackup td input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 .layer-manager .stackup td input[type="number"]::-webkit-inner-spin-button, .layer-manager .stackup td input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .route-blocked { stroke: var(--c-route-blocked); stroke-width: 0.15; stroke-dasharray: 0.3 0.3; pointer-events: none; }
@@ -846,6 +851,8 @@ button.danger { color: var(--err); border-color: var(--err); }
 /* A5 inspector (right dock Properties): editable fields fill their column; unavailable fields
    read as text with the reason. */
 .inspector-fields dd select, .inspector-fields dd input { width: 100%; box-sizing: border-box; min-width: 0; font-family: var(--mono); }
+.inspector-fields > div { grid-template-columns: minmax(0, 7em) minmax(0, 1fr); }
+.inspector-fields dd select { padding: var(--s-half) 12px var(--s-half) var(--s-half); font-family: inherit; font-size: var(--fs-xs); }
 .inspector-fields .unavailable dt { opacity: 0.7; }
 .unavail { color: var(--fg-dim); font-family: inherit; font-size: var(--fs-xs); font-style: italic; }
 .tool-options .unavail, .tool-options .opt-info { color: var(--fg-dim); }
@@ -853,7 +860,8 @@ button.danger { color: var(--err); border-color: var(--err); }
 /* C1 layer UX: panel groups, lock and active marker; canvas layer tab strip; outline view. */
 .layer-group { font-size: var(--fs-sm); color: var(--fg-dim); padding: var(--s-half) var(--s-1) 0; text-transform: uppercase; letter-spacing: 0.04em; }
 .layer-marker { width: 1em; text-align: center; color: var(--accent); }
-.layer-row.locked .grow { opacity: 0.6; }
+.layer-manager .layer-row { gap: 6px; }
+.layer-row.locked .grow { opacity: 0.6; white-space: nowrap; }
 .layer-tabs { display: inline-flex; gap: 2px; align-items: center; }
 .layer-tab { display: inline-flex; align-items: center; gap: var(--s-half); }
 .layer-tab.on { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }

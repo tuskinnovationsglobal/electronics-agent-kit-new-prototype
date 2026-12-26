@@ -521,6 +521,30 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     expect(chip().options[0].textContent).toBe("Claude Code · own sign-in, without the API key variable");
   });
 
+  it("the retry with the CLI's own sign-in asks for that sign-in first when there is none", async () => {
+    const status = "uses an API key variable · its own sign-in is not confirmed";
+    const keyed = { ...claude, status, key_variables: ["ANTHROPIC_API_KEY"], own_sign_in: false };
+    readiness = ready({ backends: [keyed], suggested: "cli:claude" });
+    keyRefused = true;
+    mount();
+    await waitFor(() => expect(shown()).toBe(`Claude Code · ${status}`));
+    // Without a sign-in to use, the composer does not suggest it.
+    expect(screen.queryByRole("button", { name: "Use my sign-in" })).toBeNull();
+    type("What is a via?");
+    fireEvent.click(button("Send"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send without EAK's tools" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry using my Claude Code sign-in" }));
+    expect(await screen.findByText("Claude Code is signed out.")).toBeTruthy();
+    expect(button("Sign in").disabled).toBe(false);
+    expect(sent()).toHaveLength(1);
+    // Signed in meanwhile: the card is still there, and its retry goes out.
+    readiness = ready({ backends: [{ ...keyed, own_sign_in: true }], suggested: "cli:claude" });
+    await waitFor(() => expect(screen.queryByText("Claude Code is signed out.")).toBeNull(), { timeout: 4000 });
+    fireEvent.click(button("Retry using my Claude Code sign-in"));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1].args).toMatchObject({ prompt: "What is a via?", own_sign_in: true });
+  });
+
   it("a chosen agent is preselected again the next time", async () => {
     readiness = ready({ backends: [claude, nim], suggested: "cli:claude" });
     mount();

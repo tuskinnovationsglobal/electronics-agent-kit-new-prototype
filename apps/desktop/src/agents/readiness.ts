@@ -20,6 +20,8 @@ export interface Backend {
   models: ModelInfo[];
   /** Names of the set variables a CLI uses instead of its own sign-in. */
   key_variables?: string[];
+  /** Signed in when those variables are left out; null = the CLI cannot tell. */
+  own_sign_in?: boolean | null;
 }
 
 export interface CliRef {
@@ -49,7 +51,10 @@ const CLI_PREFIX = "cli:";
 /** "cli:claude" → "claude"; null for a model provider. */
 export const cliTool = (backend: string | null | undefined): string | null => (backend?.startsWith(CLI_PREFIX) ? backend.slice(CLI_PREFIX.length) : null);
 
-export const backendOf = (r: Readiness | null, id: string | null | undefined): Backend | null => r?.backends.find((b) => b.id === id) ?? null;
+export const backendOf = (r: Readiness | null, id: string | null | undefined): Backend | null => {
+  const b = r?.backends.find((x) => x.id === id);
+  return b ? inUse(b) : null;
+};
 
 export const anyReady = (r: Readiness): boolean => r.backends.some((b) => b.ready);
 
@@ -117,8 +122,8 @@ export const leftOut = (b: Backend): number => b.models.filter((m) => !isChatMod
 
 /** The choices of one agent: its default first, then its chat models (`all`: every model). `current` is never missing. */
 export function optionsOf(b: Backend, current: string, all = false): PickOption[] {
-  const status = statusOf(b);
-  const state = b.ready && b.kind !== "cli" && !b.failed ? "" : ` · ${status}`;
+  const { ready, status } = inUse(b);
+  const state = ready && b.kind !== "cli" && !b.failed ? "" : ` · ${status}`;
   const first = b.kind === "cli" ? "" : (b.model ?? "");
   const ids = [first, ...b.models.filter((m) => all || isChatModel(m)).map((m) => m.id), current].filter((id, i, ids) => ids.indexOf(id) === i && (id !== "" || i === 0));
   return ids.map((id) => ({
@@ -173,10 +178,11 @@ export function setOwnSignIn(tool: string, on: boolean): void {
   }
 }
 
-/** The state shown beside an agent, after the person's choice between its sign-in and a key variable. */
-export function statusOf(b: Backend): string {
+/** The agent after the person's choice between its sign-in and a key variable: without the variable, only its own sign-in counts. */
+export function inUse(b: Backend): Backend {
   const tool = cliTool(b.id);
-  return tool && b.ready && b.key_variables?.length && usesOwnSignIn(tool) ? "own sign-in, without the API key variable" : b.status;
+  if (!tool || !b.ready || !b.key_variables?.length || !usesOwnSignIn(tool)) return b;
+  return b.own_sign_in === false ? { ...b, ready: false, status: "signed out" } : { ...b, status: "own sign-in, without the API key variable" };
 }
 
 const consentKey = (tool: string) => `eak.agents.connect.${tool}`;
