@@ -271,8 +271,11 @@ fn pin_currents_are_declared_cleared_and_go_with_the_part() {
     refused(&mut e, set(&[], Some(0.1), PinFlow::Sink));
     ok(&mut e, set(&["2"], None, PinFlow::Sink));
     assert_eq!(e.project().constraints.pin_currents[&id].len(), 2);
-    ok(&mut e, C::DeleteSymbol {
+    ok(
+        &mut e,
+        C::DeleteSymbol {
             symbol_id: id.clone(),
-        });
+        },
+    );
     assert!(e.project().constraints.pin_currents.is_empty());
 }
