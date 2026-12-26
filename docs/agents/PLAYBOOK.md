@@ -88,6 +88,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - ERC-011, ERC-022 rating: choose a higher-rated part, or declare the missing voltage.
 - ERC-012 supply and ground crossed: the pin map or label is wrong; read `get_component` again.
 - ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed.
+- ERC-033 current of a power net not declared: `SetNetCurrent` with the continuous current in amps, before you place and route. DRC-008 and DRC-027 then check the copper between the power parts of that net.
 - Any other rule: follow `suggested_fix`. If you disagree, tell the person why.
 
 **Readability**

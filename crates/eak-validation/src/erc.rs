@@ -580,6 +580,7 @@ pub fn run(p: &Project) -> Report {
     let stress_unknown = crate::stress::check(p, &nl, &mut f);
     let tj_unknown = crate::stress::junction(p, &mut f);
     let review_unknown = crate::design_review::check(p, &nl, &mut f);
+    crate::current::undeclared(p, &mut f);
 
     let mut rules = vec![
         rule(
@@ -661,6 +662,7 @@ pub fn run(p: &Project) -> Report {
     ];
     rules.extend(crate::stress::rules());
     rules.extend(crate::design_review::rules());
+    rules.push(crate::current::rule_033());
     let not_implemented = vec![
         "Pin-conflict cells for EasyEDA pin types EAK does not have (open emitter, ground, high impedance, terminator, undefined): OE-OUT, OE-OC, OE-OE, Power-OE, Ground-IN/OUT/BI/Power, HiZ-IN/OUT/Power and every Undefined pairing".into(),
         "Bus contention timing between tri-state/bidirectional drivers".into(),
