@@ -11,7 +11,9 @@ use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{mm, point_in_polygon, to_mm};
 use eak_core::{CopperLayer, Id, ObjectClass, PadKind, PinType, Point, Project};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
+use eak_engineering::copper::{
+    distance, fill_zone_raw, CopperItem, Core, ItemKind, Shape, ZoneFill,
+};
 use eak_engineering::current::{self, NetCurrent};
 use eak_engineering::pad_via::PadVias;
 use eak_engineering::placement_intel::{capacitance, classify, is_ground, Role};
@@ -424,7 +426,12 @@ pub(crate) fn check(
 /// The two commands that join `pad` to its plane, with their arguments, for the nearest place the
 /// routing rules leave.
 fn calls(p: &Project, geo: &BoardGeometry, places: &PadVias, pad: &CopperItem) -> String {
-    let planes = under(p, geo, pad);
+    // The fill drops a plane that no via joins yet: take it as it is before that.
+    let planes = under(p, geo, pad).into_iter().filter_map(|z| match z.islands {
+        0 => fill_zone_raw(p, &z.zone_id, &geo.copper),
+        _ => Some(z.clone()),
+    });
+    let planes: Vec<ZoneFill> = planes.collect();
     let lands = |at: Point| {
         let dot = Shape {
             core: Core::Segment(at, at),
