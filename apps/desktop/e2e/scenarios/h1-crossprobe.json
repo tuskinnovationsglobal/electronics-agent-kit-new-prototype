@@ -1,0 +1,28 @@
+{
+  "name": "H1: select, inspect and cross-probe between schematic and PCB",
+  "description": "Real X clicks. Two resistors wired by Connect pins and synchronised to the PCB (SETUP through the engine). A click on a resistor shows its details in Properties, a click on the wire lights its net and lists its pins, Show on PCB and Show in schematic open the other editor with the same part selected.",
+  "steps": [
+    {"id":"home","do":"wait","title":"Project Home visible","selector":"main.home h1","timeout":60000},
+    {"id":"fixture","do":"fixture-project","title":"Create fixture project","name":"H1 Cross-probe Fixture","folder":"h1-crossprobe-fixture"},
+    {"id":"open","do":"click","title":"Open fixture from Recent projects","selector":"button.home-row","text":"H1 Cross-probe Fixture","expect":"nav[aria-label=\"Application menu\"]"},
+    {"id":"sch","do":"menu","title":"Open schematic","menu":"View","item":"Go to Schematic editor","expect":"section[aria-label=\"Schematic view\"]"},
+    {"id":"h1-setup","do":"fixture-commands","title":"H1: two resistors (engine commands)","commands":[{"type":"PlaceSymbol","sheet_id":null,"component_id":"R_0603","position":{"x":100000000,"y":120000000},"rotation":"R0","refdes":null,"value":null},{"type":"PlaceSymbol","sheet_id":null,"component_id":"R_0603","position":{"x":180000000,"y":60000000},"rotation":"R0","refdes":null,"value":null}],"expect":"section[aria-label=\"Schematic view\"] g[data-symbol-id] circle.pin-end"},
+    {"id":"h1-connect","do":"key","keys":"4","title":"H1: Connect pins tool","expect":"section[aria-label=\"Schematic view\"][data-tool=\"connect\"]","shot":false},
+    {"id":"h1-pin-a","do":"click","title":"H1: pin 2 of the first part","selector":"section[aria-label=\"Schematic view\"] g[data-symbol-id] g[data-pin=\"2\"] circle.pin-end","shot":false},
+    {"id":"h1-pin-b","do":"click","title":"H1: pin 2 of the second part: wired","selector":"section[aria-label=\"Schematic view\"] g.symbol ~ g.symbol g[data-pin=\"2\"] circle.pin-end","expect":"footer.status span.msg","expectText":"Connect pins → revision"},
+    {"id":"h1-sync","do":"fixture-commands","title":"H1: footprints on the PCB (engine command)","commands":[{"type":"SyncSchematicToPcb"}],"expect":"section[aria-label=\"Schematic view\"] g[data-wire-id]","shot":false},
+    {"id":"h1-select","do":"key","keys":"Escape","title":"H1: Select tool","expect":"section[aria-label=\"Schematic view\"][data-tool=\"select\"]","shot":false},
+    {"id":"h1-part","do":"click","title":"H1: a click on R1 opens Properties with its designator","selector":"section[aria-label=\"Schematic view\"] g[data-refdes=\"R1\"] rect.sym-hit","expect":"section[aria-label=\"Properties\"] h3.side-h","expectText":"R1"},
+    {"id":"h1-value","do":"wait","title":"H1: value row","selector":"section[aria-label=\"Properties\"] [data-field=\"value\"]","shot":false},
+    {"id":"h1-footprint","do":"wait","title":"H1: footprint name","selector":"section[aria-label=\"Properties\"] [data-field=\"footprint\"]","text":"0603","shot":false},
+    {"id":"h1-pins","do":"count","title":"H1: pin table lists both pins","selector":"section[aria-label=\"Properties\"] tr[data-pin-row]","equals":2},
+    {"id":"h1-wire","do":"click","title":"H1: a click on the wire highlights its net and shows its details","selector":"section[aria-label=\"Schematic view\"] g[data-wire-id] line.hit","expect":"section[aria-label=\"Properties\"] section[aria-label=\"Net\"] [data-field=\"net-name\"]"},
+    {"id":"h1-both","do":"count","title":"H1: both connected pins are lit","selector":"section[aria-label=\"Schematic view\"] circle.pin-end.net-hi","equals":2,"shot":false},
+    {"id":"h1-net-pins","do":"count","title":"H1: both connected pins are listed","selector":"section[aria-label=\"Properties\"] ul.net-pins button","equals":2},
+    {"id":"h1-part2","do":"click","title":"H1: select R1 again","selector":"section[aria-label=\"Schematic view\"] g[data-refdes=\"R1\"] rect.sym-hit","expect":"section[aria-label=\"Schematic view\"] g[data-refdes=\"R1\"].selected","shot":false},
+    {"id":"h1-to-pcb","do":"click","title":"H1: Show on PCB opens the PCB with R1 selected","selector":"section[aria-label=\"Properties\"] .probe-row button","text":"Show on PCB","expect":"footer.status span.msg","expectText":"R1: selected and zoomed on the PCB"},
+    {"id":"h1-pcb-part","do":"wait","title":"H1: the PCB is shown and its Properties name R1","selector":"section[aria-label=\"Properties\"] h3.side-h","text":"R1"},
+    {"id":"h1-pcb-click","do":"click","title":"H1: a click on the footprint (view centre) keeps R1 selected","selector":"section[aria-label=\"PCB view\"] svg[aria-label=\"PCB canvas\"]","expect":"section[aria-label=\"Properties\"] h3.side-h","expectText":"R1","shot":false},
+    {"id":"h1-back","do":"click","title":"H1: Show in schematic goes back to the symbol","selector":"section[aria-label=\"Properties\"] .probe-row button","text":"Show in schematic","expect":"section[aria-label=\"Schematic view\"] g[data-refdes=\"R1\"].selected"}
+  ]
+}
