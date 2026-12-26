@@ -207,7 +207,7 @@ describe("rule tables", () => {
     expect(matrixCellRule("zone", "track")).toBe("DRC-002");
     expect(matrixCellRule("zone", "hole")).toBeNull();
     open();
-    expect(screen.getByLabelText("Track to Zone clearance (mm)").getAttribute("title")).toContain("UNKNOWN");
+    expect(screen.getByLabelText("Zone to Hole clearance (mm)").getAttribute("title")).toContain("UNKNOWN");
   });
 
   it("applies a net-to-net clearance", () => {
