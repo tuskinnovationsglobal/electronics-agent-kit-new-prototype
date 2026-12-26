@@ -534,6 +534,7 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
         );
     }
     fine_pitch(p, &mut f);
+    crate::test_access::check(p, &mut f);
     // DFM-010: generated legend line width and text height.
     rule_below(
         &mut f,
@@ -669,6 +670,7 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
             ),
             "EAK default (common assembly practice; unverified)",
         ),
+        crate::test_access::rule_info(),
     ];
     let not_implemented = vec![
         "Copper-to-copper gaps measured against the fabricator minimum (only the project rule is compared; DRC-002 measures geometry against the project rule)".into(),
@@ -679,11 +681,12 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
         "Controlled-impedance stackup matching".into(),
         "Assembly DFM (component spacing for pick-and-place, tooling holes)".into(),
     ];
-    let limitations = vec![
+    let mut limitations = vec![
         format!("Fabrication profile: {}. {}", src, fab.note),
         "A clean DFM report does not replace the fabricator's own DFM review of the generated files".into(),
         format!("Fabrication profile {} sha256 {}", fab.id, fab.sha256()),
     ];
+    limitations.extend(crate::test_access::limitations(p));
     let mut report = Report::new("DFM", p, rules, f, not_implemented, limitations);
     // A malformed profile checks nothing: every rule is UNKNOWN, never a pass (ADR-0093).
     let problems = fab.problems();

@@ -1437,8 +1437,8 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 33),
-    ("DRC", 38),
-    ("DFM", 11),
+    ("DRC", 44),
+    ("DFM", 12),
     ("MECH", 5),
     ("SRC", 12),
 ];

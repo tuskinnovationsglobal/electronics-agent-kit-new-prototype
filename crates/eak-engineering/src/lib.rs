@@ -18,6 +18,7 @@
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
 //! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
 //!   shared by the route tool and zone stitching.
+//! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
@@ -40,6 +41,7 @@ pub mod copper;
 pub mod current;
 pub mod domain;
 pub mod fill_view;
+pub mod hardware;
 pub mod impedance;
 pub mod interactive;
 pub mod ipc;

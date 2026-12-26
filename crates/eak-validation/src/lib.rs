@@ -4,6 +4,7 @@
 //! Every report is bound to a project revision and input hash and lists the checks
 //! that are not implemented (unknown is never reported as pass).
 
+mod connector_text;
 mod current;
 mod design_review;
 pub mod dfm;
@@ -11,10 +12,13 @@ pub mod drc;
 pub mod erc;
 pub mod footprint;
 pub mod gates;
+mod hardware_room;
 pub mod holes;
 pub mod mech;
 mod pairs;
 pub mod pin_pad;
+mod plane_return;
+mod plane_webs;
 mod power_tree;
 pub mod readability;
 pub mod report;
@@ -24,7 +28,10 @@ pub mod sourcing;
 pub mod state;
 pub mod stress;
 pub mod tables;
+mod test_access;
 pub mod thermal;
+mod thermal_pads;
+mod via_on_pour;
 
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};

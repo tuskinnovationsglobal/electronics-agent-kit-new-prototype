@@ -180,8 +180,9 @@ pub fn pad_shape(center: Point, rot: Rotation, shape: PadShape, sx: Nm, sy: Nm) 
     }
 }
 
-/// The bare (non-plated) holes as netless obstacles, one per hole and copper layer. They are not
-/// copper: only code that places copper or vias uses them (ADR-0079).
+/// The bare (non-plated) holes as netless obstacles, one per hole and copper layer, and the screw
+/// heads on holes without a net, on the outer layers. They are not copper: only code that places
+/// copper or vias uses them (ADR-0079).
 pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
     let layers = p.pcb.board.stackup.layer_ids();
     let mut out = Vec::new();
@@ -194,6 +195,24 @@ pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
                 layer,
                 net: String::new(),
                 shape: h.shape(),
+            });
+        }
+    }
+    for h in crate::hardware::on_board(p).iter().filter(|h| h.net.is_empty()) {
+        let Some(d) = h.keepout else { continue };
+        // New copper keeps at least the minimum clearance to an obstacle: together the keep-out.
+        let radius = (d / 2 - p.constraints.min_clearance) as f64;
+        for layer in [CopperLayer::Top, CopperLayer::Bottom] {
+            out.push(CopperItem {
+                kind: ItemKind::Pad,
+                object_id: h.footprint_id.clone(),
+                sub: "screw head".into(),
+                layer,
+                net: String::new(),
+                shape: Shape {
+                    core: Core::Segment(h.center, h.center),
+                    radius: radius.max(0.0),
+                },
             });
         }
     }
@@ -651,12 +670,8 @@ pub fn fill_zone_raw_with_relief(
     // Cut-outs are board edge too; keep-outs that forbid zones on this layer stay empty
     // (schema v4, ADR-0042).
     let cutouts: Vec<&Vec<Point>> = p.pcb.cutouts.values().map(|c| &c.outline).collect();
-    let regions = crate::placement_intel::regions(p);
-    let keepouts: Vec<&Vec<Point>> = regions
-        .iter()
-        .filter(|r| r.forbids(eak_core::RegionObject::Zones) && r.applies_to(z.layer))
-        .map(|r| &r.outline)
-        .collect();
+    let regions = crate::placement_intel::pour_keepouts(p, &z.net, z.layer);
+    let keepouts: Vec<&Vec<Point>> = regions.iter().map(|r| &r.outline).collect();
     // `allowed`: inside the zone and board-edge rule, clear of other-net copper.
     let mut allowed = vec![false; n];
     for r in 0..grid.rows {
