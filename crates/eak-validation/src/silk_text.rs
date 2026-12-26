@@ -1,11 +1,13 @@
 //! DRC-038: silkscreen text that will not read on the board. The legend is clipped off mask
 //! openings and to the board (`eak_engineering::silk`), so text that crosses one of them loses
-//! ink; text over other ink is a blot; a designator without a free slot is not printed at all.
+//! ink; text over other ink is a blot; a designator without a free slot is not printed at all. A
+//! part that can be soldered the wrong way round needs its pin-1 dot.
 
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::Warning};
-use eak_core::geom::to_mm;
+use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::{Project, Side};
 use eak_engineering::copper::distance;
+use eak_engineering::placement_intel::oriented;
 use eak_engineering::silk::{self, BoardEdge, Stroke};
 
 const RULE: &str = "DRC-038";
@@ -15,7 +17,7 @@ pub(crate) fn rule_info() -> RuleInfo {
         RULE,
         "Silkscreen over pad or exposed copper, overlapping silkscreen, or silkscreen off board",
         format!(
-            "every reference designator has a free slot around its part at a height of at least {} mm; PCB text keeps {} mm to mask openings and {} mm to the board edge and crosses no part outline, pin-1 dot or other PCB text",
+            "every reference designator has a free slot around its part at a height of at least {} mm; PCB text keeps {} mm to mask openings and {} mm to the board edge and crosses no part outline, pin-1 dot or other PCB text; ICs, connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors have a pin-1 mark",
             to_mm(silk::MIN_TEXT_HEIGHT),
             to_mm(silk::MASK_CLEARANCE),
             to_mm(silk::EDGE_CLEARANCE)
@@ -27,7 +29,34 @@ pub(crate) fn rule_info() -> RuleInfo {
 pub(crate) fn check(p: &Project) -> Vec<Finding> {
     let mut f = vec![];
     let edge = BoardEdge::new(p);
+    let outline = p.pcb.board.outline_path();
     for side in [Side::Top, Side::Bottom] {
+        let dots = silk::pin1_dots(p, side);
+        for fp in p.pcb.footprints.values().filter(|x| x.side == side) {
+            let on_board = outline.len() < 3 || point_in_polygon(fp.position, &outline);
+            let def = p.library.get(&fp.component_id);
+            let needed = def.is_some_and(|d| oriented(&fp.refdes, d));
+            if !on_board || !needed || dots.iter().any(|(id, _)| *id == fp.id) {
+                continue;
+            }
+            f.push(
+                finding(
+                    RULE,
+                    Warning,
+                    format!(
+                        "{} has no pin-1 mark on the {side:?} silkscreen: its footprint has no single pad 1 (or A1), or no place near that pad is free of pads, other parts and the board edge",
+                        fp.refdes
+                    ),
+                    vec![fp.id.clone()],
+                    Some(fp.position),
+                )
+                .key("pin1")
+                .fix(format!(
+                    "Leave about 0.6 mm free beside pad 1 of {}, or number its first pad 1.",
+                    fp.refdes
+                )),
+            );
+        }
         for id in silk::labels(p, side).lost {
             let fp = &p.pcb.footprints[&id];
             f.push(
@@ -168,6 +197,33 @@ mod tests {
         assert!(has("(edge)", "past the board edge"), "{m:?}");
         assert!(has("(ok)", "overlaps the text"), "{m:?}");
         assert!(check(&p).iter().all(|f| f.rule_id == RULE));
+    }
+
+    #[test]
+    fn an_oriented_part_without_a_pin_1_mark_is_reported() {
+        let mut p = board();
+        let def = eak_core::builtin::get("LED_0603").unwrap();
+        let fp = p.pcb.footprints.get_mut("fp_1").unwrap();
+        (fp.component_id, fp.refdes) = (def.id.clone(), "D1".into());
+        let id = def.id.clone();
+        p.library.insert(id.clone(), def);
+        assert!(messages(&p).is_empty(), "{:?}", messages(&p));
+
+        // Neither pad is pin 1: no dot is drawn, and the part is named.
+        for (pad, name) in [(0, "K"), (1, "A")] {
+            let def = p.library.get_mut(&id).unwrap();
+            def.footprint.pads[pad].number = name.into();
+        }
+        let f = check(&p);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.starts_with("D1 has no pin-1 mark"), "{f:?}");
+
+        // A resistor fits either way round.
+        let def = p.library.get_mut("R_0603").unwrap();
+        def.footprint.pads[0].number = "X".into();
+        let fp = p.pcb.footprints.get_mut("fp_1").unwrap();
+        (fp.component_id, fp.refdes) = ("R_0603".into(), "R1".into());
+        assert!(messages(&p).is_empty(), "{:?}", messages(&p));
     }
 
     #[test]
