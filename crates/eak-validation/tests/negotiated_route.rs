@@ -673,11 +673,76 @@ fn a_usb_c_pair_stays_coupled_through_its_esd_array() {
             let seen = format!("{name} {limit:?}: {share:.3} {vias:?} {pair:?}");
             assert!(limit.is_some() || share >= 0.8, "{seen}");
             assert!(vias.0 <= 2 && vias.1 <= 2, "{seen}");
-            assert!(pair.fully_routed && pair.unmet.is_empty(), "{seen}");
-            assert!(!pair.layers.is_empty());
-            assert_eq!(count(&commit(&p, &res), "DRC-024"), 0);
+            assert!(pair.fully_routed && !pair.layers.is_empty(), "{seen}");
+            // The report says of the coupled length what DRC-037 says, and nothing else is unmet.
+            let done = commit(&p, &res);
+            let apart = vec![router::PairUnmet::Coupling; count(&done, "DRC-037")];
+            assert_eq!(pair.unmet, apart, "{seen}");
+            assert_eq!(count(&done, "DRC-024"), 0);
         }
     }
+}
+
+/// A wall keeps the members apart from end to end: routed, matched, and still not a pair.
+#[test]
+fn a_pair_that_could_not_run_coupled_says_so() {
+    let mut p = empty("apart", 30.0, 20.0, layers(2, &[]));
+    let ends = [
+        (5.0, 5.0, "SER_P"),
+        (5.0, 15.0, "SER_N"),
+        (25.0, 5.0, "SER_P"),
+        (25.0, 15.0, "SER_N"),
+    ];
+    pads(&mut p, "J1", Side::Top, (0.6, 0.6), &ends);
+    declare(&mut p, Some(150_000));
+    let both = [CopperLayer::Top, CopperLayer::Bottom];
+    wall(&mut p, "middle", (0.05, 29.95), (9.0, 11.0), &both);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let pair = &res.report().pairs[0];
+    assert!(pair.fully_routed, "{pair:?}");
+    assert_eq!(pair.unmet, [router::PairUnmet::Coupling]);
+    // First of the notes, of which `AutoRoute` passes on ten.
+    assert!(res.notes[0].contains("DRC-037"), "{:?}", res.notes);
+    assert_eq!(count(&commit(&p, &res), "DRC-037"), 1);
+}
+
+/// A pair laid before the run is reported too, and a limit nobody can judge is not a met one.
+#[test]
+fn a_pair_the_run_did_not_touch_is_still_judged() {
+    let laid = |y: f64, end: f64| {
+        let mut p = empty("laid", 30.0, 20.0, layers(2, &[]));
+        declare(&mut p, Some(150_000));
+        for (net, y, end) in [("SER_P", 5.0, 25.0), ("SER_N", y, end)] {
+            let track = Track {
+                id: net.into(),
+                layer: CopperLayer::Top,
+                width: 125_000,
+                a: Point::mm(5.0, y),
+                b: Point::mm(end, y),
+                net: net.into(),
+                arc_deg: None,
+            };
+            p.pcb.tracks.insert(track.id.clone(), track);
+        }
+        let sig = [(5.0, 18.0, "SIG"), (12.0, 18.0, "SIG")];
+        pads(&mut p, "J1", Side::Top, (0.6, 0.6), &sig);
+        p
+    };
+    use router::PairUnmet::{Coupling, Impedance, Skew};
+    let res = default_route(&laid(12.0, 15.0));
+    let pair = &res.report().pairs[0];
+    assert_eq!(pair.unmet, [Skew, Coupling], "{pair:?}");
+    assert!(pair.not_evaluated.is_empty(), "{pair:?}");
+
+    // No reference plane, so the impedance has no estimate.
+    let mut p = laid(5.275, 25.0);
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(90.0);
+    p.constraints.diff_pairs[0].zdiff_tolerance_pct = Some(10.0);
+    let res = default_route(&p);
+    let pair = &res.report().pairs[0];
+    assert!(pair.unmet.is_empty(), "{pair:?}");
+    assert_eq!(pair.not_evaluated, [Impedance], "{pair:?}");
 }
 
 /// Between two walls there is no room for a serpentine, so the skew is reported as not met.

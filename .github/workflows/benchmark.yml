@@ -18,6 +18,7 @@ on:
       - "crates/eak-library/src/kicad_rules.rs"
       - "crates/eak-library/src/kicad_schematic.rs"
       - "scripts/kicad-netlist-check.mjs"
+      - "scripts/bench-kicad-*.sh"
       - ".github/workflows/benchmark.yml"
 permissions:
   contents: read
@@ -59,15 +60,14 @@ jobs:
           path: bench-out/export
           if-no-files-found: warn
 
-  # Independent referee, informational only: KiCad's own DRC on EAK's .kicad_pcb export. EAK's
-  # exporter still loses data (listed in the docs page), so a violation here is a lead to look
-  # into, not a verdict on the router.
+  # Independent referee: KiCad's own DRC on EAK's .kicad_pcb export. EAK's exporter still loses data
+  # (listed in the docs page), so a violation here is a lead to look into, not a verdict on the
+  # router, and does not fail the job. The control does: KiCad must apply the exported rule file.
   kicad-cross-check:
     needs: benchmark
     if: always()
-    continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -82,6 +82,8 @@ jobs:
           kicad-cli version
       - name: KiCad DRC on every exported board
         run: bash scripts/bench-kicad-drc.sh boards kicad-drc
+      - name: Control - KiCad applies the exported design rules
+        run: bash scripts/bench-kicad-control.sh boards/tuning/usb_mem_pairs_4l-given kicad-drc
       - name: Table in the job summary
         if: always()
         run: cat kicad-drc/summary.md >> "$GITHUB_STEP_SUMMARY" || true

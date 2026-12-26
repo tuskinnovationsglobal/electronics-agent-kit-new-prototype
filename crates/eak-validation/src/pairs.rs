@@ -6,11 +6,8 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
-use eak_engineering::router::coupled_share;
+use eak_engineering::router::{coupled_share, MIN_COUPLED_PCT};
 use std::collections::BTreeMap;
-
-/// DRC-037: least share of a declared pair's length that runs coupled, in percent.
-const MIN_COUPLED_PCT: f64 = 60.0;
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     let src = "Project differential-pair declarations (ADR-0055)";
