@@ -25,6 +25,7 @@
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
+//! * `power_path` – the parts and nets the load current runs through, and the switching nodes.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
 //! * `protected` – pours and gaps under parts that tracks of other nets keep out of (DRC-041).
 //! * `reference` – reference planes and return paths of controlled nets, return vias (DRC-039).
@@ -51,6 +52,7 @@ pub mod pathres;
 pub mod placement_intel;
 pub mod placer;
 pub mod power;
+pub mod power_path;
 pub mod priority;
 pub mod protected;
 pub mod rating;

@@ -749,6 +749,7 @@ export type BomField =
   | "component_id"
   | "manufacturer"
   | "mpn"
+  | "rating"
   | "distributor_part"
   | "smd"
   | "placed"
@@ -895,6 +896,8 @@ export interface BomLine {
   distributor: string | null;
   manufacturer: string | null;
   mpn: string | null;
+  /** Ratings the part was chosen by; absent in older reports. */
+  rating?: string;
   smd: boolean;
   placed: number;
   stock: number | null;
