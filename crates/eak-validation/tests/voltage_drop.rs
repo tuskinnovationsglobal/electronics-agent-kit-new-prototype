@@ -3,7 +3,8 @@
 
 use eak_core::geom::mm;
 use eak_core::{
-    CopperLayer, FootprintInstance, PinType, Point, Project, Rotation, Side, Stackup, Track,
+    CopperLayer, FootprintInstance, PinCurrent, PinFlow, PinType, Point, Project, Rotation, Side,
+    Stackup, Track,
 };
 use eak_validation::{drc, gates, CheckState, GateState, Report};
 
@@ -91,6 +92,69 @@ fn drop_passes_and_fails_against_the_allowed_drop() {
     assert!((v - 0.2099).abs() < 1e-3, "{v}");
     assert!(f.message.contains("J1.1 to J2.1"), "{}", f.message);
     assert_eq!(gate(&p), GateState::Fail);
+}
+
+/// J1 feeds J2 at 20 mm and J3 at 40 mm along one track, 0.0210 Ω each way, 4 A in all.
+fn two_loads(allowed: f64) -> Project {
+    let mut p = rail(true);
+    let mut far = p.pcb.footprints["J2"].clone();
+    (far.id, far.symbol_id, far.refdes) = ("J3".into(), "sJ3".into(), "J3".into());
+    far.position = Point::mm(40.0, 0.0);
+    p.pcb.footprints.insert("J3".into(), far);
+    let mut on = p.pcb.tracks["t"].clone();
+    (on.id, on.a) = ("t2".into(), on.b);
+    on.b = Point::new(on.a.x + mm(20.0), on.a.y);
+    p.pcb.tracks.insert("t2".into(), on);
+    p.constraints.net_currents_a.insert("PWR".into(), 4.0);
+    p.constraints.net_max_drop_v.insert("PWR".into(), allowed);
+    p
+}
+
+fn declare(p: &mut Project, symbol: &str, amps: f64) {
+    let flow = PinFlow::Sink;
+    let pins = p.constraints.pin_currents.entry(symbol.into());
+    pins.or_default()
+        .insert("1".into(), PinCurrent { amps, flow });
+}
+
+/// Regression: every load was charged the whole current of its net (ADR-0127).
+#[test]
+fn each_load_is_charged_its_own_current() {
+    // All 4 A to the far end would drop 0.168 V. With 3 A drawn half way it is
+    // 4 A × 0.021 Ω + 1 A × 0.021 Ω = 0.105 V.
+    let mut p = two_loads(0.12);
+    declare(&mut p, "sJ2", 3.0);
+    declare(&mut p, "sJ3", 1.0);
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-028"), CheckState::Pass, "{}", reason(&r));
+    p.constraints.net_max_drop_v.insert("PWR".into(), 0.1);
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-028"), CheckState::Fail);
+    let f = r.findings.iter().find(|f| f.rule_id == "DRC-028").unwrap();
+    let v = f.measured.as_ref().unwrap().value;
+    assert!((v - 0.105).abs() < 1e-3, "{v}");
+    assert!(f.message.contains("J1.1 to J3.1"), "{}", f.message);
+    // One declared load settles the other: what is left of the net.
+    let mut p = two_loads(0.12);
+    declare(&mut p, "sJ2", 3.0);
+    assert_eq!(drc::run(&p).state_of("DRC-028"), CheckState::Pass);
+}
+
+#[test]
+fn undeclared_loads_leave_the_drop_unknown_unless_no_split_helps() {
+    // Between 0.084 V (all at J2) and 0.168 V (all at J3).
+    let r = drc::run(&two_loads(0.12));
+    assert_eq!(r.state_of("DRC-028"), CheckState::Unknown);
+    assert!(!r.findings.iter().any(|f| f.rule_id == "DRC-028"));
+    let why = reason(&r);
+    assert!(
+        why.contains("J2, J3") && why.contains("SetPinCurrent"),
+        "{why}"
+    );
+    // Too much however they share it, and enough however they share it.
+    let state = |allowed| drc::run(&two_loads(allowed)).state_of("DRC-028");
+    assert_eq!(state(0.08), CheckState::Fail);
+    assert_eq!(state(0.17), CheckState::Pass);
 }
 
 #[test]

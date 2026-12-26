@@ -15,7 +15,7 @@
 //! Costs are integers and parts are ordered by reference designator, so the same board always
 //! places the same way: there is no random step.
 
-use crate::courtyards::{meeting, Standing};
+use crate::courtyards::{meeting, Clash, Standing};
 use crate::placement_intel::{self as intel, Facing, Role};
 use crate::silk;
 use eak_core::geom::{
@@ -370,6 +370,7 @@ fn straight_edges(outline: &[Point]) -> Vec<Edge> {
 impl<'a> Model<'a> {
     fn new(p: &'a Project, opt: &'a Options, outline: Vec<Point>, bb: Rect) -> Model<'a> {
         let plan = intel::plan(p);
+        let waiting = p.unplaced();
         let mut fps: Vec<_> = p.pcb.footprints.values().collect();
         fps.sort_by(|a, b| (&a.refdes, &a.id).cmp(&(&b.refdes, &b.id)));
         let mut net_ids: BTreeMap<&str, usize> = BTreeMap::new();
@@ -422,7 +423,8 @@ impl<'a> Model<'a> {
             }
             mine.sort_unstable();
             mine.dedup();
-            let on_board = point_in_polygon(fp.position, &outline);
+            // A connector over the edge has its place (ADR-0132).
+            let on_board = !waiting.contains(&fp.id);
             parts.push(Part {
                 id: &fp.id,
                 refdes: &fp.refdes,
@@ -692,7 +694,9 @@ impl<'a> Model<'a> {
                 if hit && (part.shaped || other.shaped) {
                     let (a, b) = (part.standing(s, gap), other.standing(o, gap));
                     hit = if s.side == o.side {
-                        meeting(&a, &b).is_some()
+                        // An assumed height is good enough for a proposal; DRC-007 names it.
+                        let met = meeting(&a, &b);
+                        met.is_some_and(|m| !matches!(m.clash, Clash::Assumed { .. }))
                     } else {
                         a.area.meets(&b.area)
                     };

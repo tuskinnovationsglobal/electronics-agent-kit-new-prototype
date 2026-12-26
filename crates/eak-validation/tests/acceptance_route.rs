@@ -362,7 +362,12 @@ fn constrained_usb_device_is_auto_routed_complete_coupled_and_drc_clean() {
     }
 
     // The planes came after the tracks: StitchZones joins the pads to them (DRC-042).
-    run(&mut e, C::StitchZones { net: None });
+    let stitch = C::StitchZones {
+        net: None,
+        region: None,
+        dry_run: false,
+    };
+    run(&mut e, stitch);
     let p = e.project();
     let errors: Vec<String> = drc::run(p)
         .findings

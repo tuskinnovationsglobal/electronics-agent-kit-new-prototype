@@ -18,6 +18,7 @@
 //! * `integrity`– structural validation of a whole project (dangling references etc.).
 //! * `migrate`  – schema version handling; unknown/newer schemas fail safely.
 //! * `builtin`  – the built-in, provenance-tagged starter component library.
+//! * `symbol_units` – the units of a multi-unit symbol side by side in one symbol.
 //! * `units`    – typed physical quantities (from the earlier EAK prototype; not IR fields).
 //! * `datasheet` – datasheet-aware values, supplier refs, fact labels (not IR fields; ADR-0024).
 //! * `budget`   – time limit and stop signal for long computations (ADR-0124).
@@ -43,6 +44,7 @@ pub mod placed;
 pub mod rating_names;
 pub mod requirements;
 pub mod sexpr;
+pub mod symbol_units;
 pub mod units;
 pub mod version;
 

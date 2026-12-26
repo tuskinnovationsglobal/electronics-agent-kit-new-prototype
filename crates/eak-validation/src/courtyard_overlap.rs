@@ -9,7 +9,7 @@ use eak_engineering::courtyards::{
 };
 use std::collections::BTreeSet;
 
-pub(crate) const PARAMETERS: &str = "true courtyard shapes (arcs flattened, chord error ≤ 10 µm), else the rectangle of the half extents; a part inside a hollow one must be lower than its clear height, and an unknown height leaves the rule UNKNOWN";
+pub(crate) const PARAMETERS: &str = "true courtyard shapes (arcs flattened, chord error ≤ 10 µm), else the rectangle of the half extents; a part inside a hollow one must be lower than its clear height, and an unknown height, or one only read from a name or description, leaves the rule UNKNOWN";
 
 /// A conflict and its finding.
 pub(crate) struct Conflict {

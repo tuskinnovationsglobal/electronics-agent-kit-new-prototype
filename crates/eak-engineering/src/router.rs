@@ -67,6 +67,7 @@ mod negotiate;
 mod scope;
 mod single;
 
+pub(crate) use scope::holds as ring_holds;
 pub use scope::{hooks, with_hooks, Checkpoint, Clock, Hooks, RouteRegion};
 pub use single::{route_pair, tune, PairAsk, PairPath, TuneAsk, TunedNet};
 

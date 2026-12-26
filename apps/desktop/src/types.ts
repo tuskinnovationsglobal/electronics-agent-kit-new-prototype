@@ -510,7 +510,12 @@ export type Command =
   | { type: "RouteDiffPair"; pair: string; layer?: CopperLayer | null; via_points?: Point[] | null; match_to?: string | null }
   | { type: "TuneLength"; net?: string | null; group?: string | null; target?: Nm | null; tolerance?: Nm | null }
   | { type: "ClearRouting"; net: string | null }
-  | { type: "StitchZones"; net: string | null }
+  | {
+      type: "StitchZones";
+      net: string | null;
+      region?: { rect?: { min: Point; max: Point }; outline?: Point[]; layers?: CopperLayer[] };
+      dry_run?: boolean;
+    }
   | { type: "AddSheet"; name: string }
   | { type: "RenameSheet"; sheet_id: Id; name: string }
   | { type: "DeleteSheet"; sheet_id: Id }
