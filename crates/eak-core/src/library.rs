@@ -343,7 +343,7 @@ pub struct Rating {
     pub verified: bool,
 }
 
-/// What stands behind a rating (ADR-0102). A check that rests on an [`RatingBasis::Asserted`]
+/// What stands behind a rating (ADR-0103). A check that rests on an [`RatingBasis::Asserted`]
 /// rating has nothing to go on: its result is UNKNOWN, never a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

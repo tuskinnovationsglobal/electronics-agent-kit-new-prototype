@@ -274,6 +274,7 @@ fn regulators() -> Vec<ComponentDef> {
                 datasheet_rating("input_voltage_max", 15.0, "V", src),
                 unverified("output_current_max", iout, "A"),
                 unverified("dropout_voltage", 1.3, "V"),
+                unverified("output_voltage", if id.contains("5.0") { 5.0 } else { 3.3 }, "V"),
             ],
         );
         let with_tab = ["2", "4"].map(String::from).to_vec();
@@ -328,6 +329,7 @@ fn regulators() -> Vec<ComponentDef> {
             vec![
                 datasheet_rating("input_voltage_abs_max", abs_max, "V", src),
                 unverified("output_current_max", iout, "A"),
+                unverified("output_voltage", 3.3, "V"),
             ],
         );
         v.push(made_by(c, maker, mpn, ds));

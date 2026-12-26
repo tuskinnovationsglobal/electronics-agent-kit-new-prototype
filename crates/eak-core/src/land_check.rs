@@ -1,4 +1,4 @@
-//! Land-pattern plausibility of a component definition (ADR-0102).
+//! Land-pattern plausibility of a component definition (ADR-0103).
 //!
 //! [`ComponentDef::validate`] answers "is this record well formed"; it also runs when a project is
 //! opened, so it cannot get stricter without locking people out of their files. This module asks

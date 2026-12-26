@@ -113,6 +113,23 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
                     .to_string(),
             );
         }
+        if value.trim().eq_ignore_ascii_case("DNP") {
+            issues.push("DNP is written as the value: the part's real value is lost".to_string());
+        }
+        // Resistors, capacitors and inductors can be bought by value and rating.
+        let generic = matches!(def.category.as_str(), "Resistor" | "Capacitor" | "Inductor");
+        let no_dielectric = def.category == "Capacitor" && def.dielectric().is_none();
+        if def.mpn.is_none() && generic && (def.ratings.is_empty() || no_dielectric) {
+            issues.push(format!(
+                "not orderable by value: no part number, and {} is not stated",
+                if def.ratings.is_empty() { "a rating" } else { "the dielectric or type" }
+            ));
+        } else if def.mpn.is_none()
+            && !generic
+            && !matches!(def.category.as_str(), "Connector" | "Mechanical" | "Test point")
+        {
+            issues.push("not orderable: no manufacturer part number".to_string());
+        }
         let record = distributor.as_ref().and_then(|c| {
             records.iter().find(|r| {
                 r.distributor_part

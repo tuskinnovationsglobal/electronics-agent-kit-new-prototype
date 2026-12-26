@@ -1,5 +1,5 @@
 //! A new land pattern that cannot work is refused by the engine; what is suspect or unknown is
-//! said in the result (ADR-0102).
+//! said in the result (ADR-0103).
 
 use eak_core::{builtin, ComponentDef, Project, Rating};
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine};

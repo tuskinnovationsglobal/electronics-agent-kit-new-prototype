@@ -1653,7 +1653,7 @@ fn next_group_name(p: &Project) -> String {
 }
 
 /// Refuses a new land pattern that cannot work; what is suspect or could not be checked becomes a
-/// warning of the command (ADR-0102).
+/// warning of the command (ADR-0103).
 fn check_land_pattern(
     def: &ComponentDef,
     warnings: &mut Vec<String>,

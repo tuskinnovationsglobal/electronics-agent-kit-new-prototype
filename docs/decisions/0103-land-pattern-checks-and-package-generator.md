@@ -1,4 +1,4 @@
-# ADR-0102: Land-pattern checks on new definitions
+# ADR-0103: Land-pattern checks on new definitions
 - **Date:** 2026-12-26
 - **Context:** Agents draw parts the library lacks. Stress projects stored definitions with
   overlapping pads, a courtyard inside the pads, a mirrored QFN-48 and a mirrored battery connector;

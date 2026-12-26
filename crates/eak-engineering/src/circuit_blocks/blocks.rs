@@ -134,13 +134,53 @@ fn is_esd_array(def: &ComponentDef) -> bool {
         && !roles.contains(&None)
 }
 
+/// One Rd to ground on each CC pin.
+fn rd_resistors(b: &mut Builder, cc: [usize; 2], gnd: usize, rd: f64) -> Result<(), BlockError> {
+    b.value(
+        "Rd",
+        rd,
+        "Ω",
+        "fixed by the USB Type-C specification for a sink: Rd = 5.1 kΩ on each CC pin",
+        &[],
+    );
+    // Strongest advertisement (3 A) sources 330 µA into Rd.
+    let watts = calc::resistor_power_w(330e-6, rd)?;
+    for (n, net) in ["CC1", "CC2"].into_iter().zip(cc) {
+        let r = b.resistor(&format!("Rd on {n}"), rd, watts)?;
+        b.chain(net, vec![r], &[], gnd);
+    }
+    b.cite("USB Type-C specification: a sink presents Rd = 5.1 kΩ to ground on CC1 and on CC2, each with its own resistor");
+    b.note("Do not connect a USB PD controller that has Rd inside to these CC nets: the two pull-downs in parallel are no valid Rd. Use pd_controller: true instead.");
+    Ok(())
+}
+
 fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
-    const VBUS: f64 = 5.0;
     const RD: f64 = 5100.0;
-    let current = positive_or("current_a", q.current_a, 0.5)?;
-    if current > 3.0 {
+    let pd = q.pd_controller.unwrap_or(false);
+    if q.vbus_max_v.is_some() && !pd {
+        return Err(BlockError::Invalid(
+            "vbus_max_v needs pd_controller: true; without Power Delivery VBUS is 5 V".into(),
+        ));
+    }
+    let vbus_v = if pd {
+        positive_or("vbus_max_v", q.vbus_max_v, 20.0)?
+    } else {
+        5.0
+    };
+    if !(5.0..=48.0).contains(&vbus_v) {
         return Err(BlockError::Invalid(format!(
-            "current_a {current} A is above the 3 A a Type-C sink may draw at 5 V without USB Power Delivery"
+            "vbus_max_v {vbus_v} V is outside the 5 V to 48 V USB Power Delivery offers"
+        )));
+    }
+    let current = positive_or("current_a", q.current_a, 0.5)?;
+    if current > 3.0 && !pd {
+        return Err(BlockError::Invalid(format!(
+            "current_a {current} A is above the 3 A a Type-C sink may draw at 5 V without USB Power Delivery; with a PD controller set pd_controller: true"
+        )));
+    }
+    if current > 5.0 {
+        return Err(BlockError::Invalid(format!(
+            "current_a {current} A is above the 5 A limit of USB Type-C"
         )));
     }
     let bulk = positive_or("vbus_capacitance_f", q.vbus_capacitance_f, 4.7e-6)?;
@@ -180,10 +220,29 @@ fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
         return Err(unsupported(&d.id, why));
     }
 
+    match ["current_max", "contact_current_max"]
+        .iter()
+        .find_map(|n| rating(&def, n, "A"))
+    {
+        Some(max) if current > max => {
+            let why = format!("{current} A is above its rating of {max} A");
+            return Err(unsupported(&def.id, why));
+        }
+        None if current > 3.0 => b.warn(format!(
+            "{} has no current_max rating; confirm that its VBUS and GND contacts carry {current} A",
+            def.id
+        )),
+        _ => {}
+    }
+
     let j = b.add_main(def.clone(), "USB-C receptacle", None);
-    let vbus = b.port("vbus", Some(VBUS))?;
+    let vbus = b.port("vbus", Some(vbus_v))?;
     let gnd = b.port("gnd", None)?;
-    let cc = [b.internal("CC1")?, b.internal("CC2")?];
+    let cc = if pd {
+        [b.port("cc1", None)?, b.port("cc2", None)?]
+    } else {
+        [b.internal("CC1")?, b.internal("CC2")?]
+    };
     let pair = if data {
         Some([b.port("dp", None)?, b.port("dm", None)?])
     } else {
@@ -236,26 +295,22 @@ fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
         b.cite("IEC 61000-4-2 practice: protect user-accessible connector lines at the connector");
     }
 
-    b.value(
-        "Rd",
-        RD,
-        "Ω",
-        "fixed by the USB Type-C specification for a sink: Rd = 5.1 kΩ on each CC pin",
-        &[],
-    );
-    // Strongest advertisement (3 A) sources 330 µA into Rd.
-    let watts = calc::resistor_power_w(330e-6, RD)?;
-    for (n, net) in ["CC1", "CC2"].into_iter().zip(cc) {
-        let rd = b.resistor(&format!("Rd on {n}"), RD, watts)?;
-        b.chain(net, vec![rd], &[], gnd);
+    if pd {
+        b.note("Connect USB_CC1 and USB_CC2 to the PD controller. It must present Rd itself, dead battery included: if its datasheet asks for external 5.1 kΩ resistors, add them; if it has them inside, a second pair halves Rd and the source sees no valid sink.");
+        b.cite("USB Type-C specification: exactly one Rd of 5.1 kΩ to ground on each CC pin of a sink");
+    } else {
+        rd_resistors(b, cc, gnd, RD)?;
     }
-    b.cite("USB Type-C specification: a sink presents Rd = 5.1 kΩ to ground on CC1 and on CC2, each with its own resistor");
 
-    let c = b.capacitor("VBUS capacitor", bulk, VBUS)?;
+    let c = b.capacitor("VBUS capacitor", bulk, vbus_v)?;
     b.chain(vbus, vec![c], &[], gnd);
     b.cite("USB 2.0 / Type-C: 1 µF to 10 µF directly on VBUS of a device, to bound the inrush at attach");
-    b.note("Cable hot-plug can ring VBUS well above 5 V: check the input rating of whatever VBUS feeds, or add a TVS.");
-    if current > 0.5 {
+    b.note("Cable hot-plug can ring VBUS well above its nominal voltage: check the input rating of whatever VBUS feeds, or add a TVS.");
+    if pd {
+        b.warn(format!(
+            "VBUS is declared at {vbus_v} V, the highest contract; everything on it must stand that voltage, and the load must stay off until the contract is made"
+        ));
+    } else if current > 0.5 {
         b.warn(format!(
             "{current} A is above the 500 mA default USB 2.0 current: the design must read the CC voltage and stay within what the source advertises (default, 1.5 A or 3 A)"
         ));
@@ -275,7 +330,7 @@ fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
         }
         let r = b.resistor("shield bleed", 1e6, 0.0)?;
         b.chain(net, vec![r], &[], gnd);
-        let c = b.capacitor("shield RF bypass", 4.7e-9, VBUS)?;
+        let c = b.capacitor("shield RF bypass", 4.7e-9, vbus_v)?;
         b.chain(net, vec![c], &[], gnd);
         b.assume("Shield network 1 MΩ in parallel with 4.7 nF: common practice, not a USB requirement; choose the capacitor voltage for the ESD level the product must pass.");
     }
@@ -283,23 +338,6 @@ fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
 }
 
 // ---- LDO
-
-/// The fixed output voltage a regulator's value or name states (`AMS1117-3.3`, `LDO_3.3V`).
-fn stated_output(def: &ComponentDef) -> Option<f64> {
-    if let Some(v) = rating(def, "output_voltage", "V") {
-        return Some(v);
-    }
-    let in_value = def
-        .default_value
-        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .filter(|t| t.contains('.') && !t.starts_with('.') && !t.ends_with('.'))
-        .find_map(|t| t.parse().ok());
-    // `LD1117S33 LDO regulator 3.3 V (SOT-223)`.
-    let words: Vec<&str> = def.name.split_whitespace().collect();
-    let stated = |w: &&[&str]| w[1] == "V" && w[0].parse::<f64>().is_ok();
-    let in_name = || words.windows(2).find(stated)?[0].parse::<f64>().ok();
-    in_value.or_else(in_name)
-}
 
 fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
     let vin = positive("vin_v", q.vin_v)?;
@@ -323,7 +361,8 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
             "a regulator needs pins named VIN, VOUT and GND",
         ));
     }
-    let stated = stated_output(&def);
+    // Only the rating counts: a name such as "30 V 150 mA 3.3 V LDO" holds other voltages too.
+    let stated = rating(&def, "output_voltage", "V");
     match stated {
         Some(v) if (v - vout).abs() > 0.02 * vout => {
             return Err(unsupported(
@@ -333,7 +372,7 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
         }
         Some(_) => {}
         None => b.warn(format!(
-            "{id} does not state its output voltage in the library; confirm it is a {vout} V version"
+            "{id} has no output_voltage rating in the library; confirm it is a {vout} V version"
         )),
     }
     let limit = |name: &str, unit: &str, value: f64, what: &str| match rating(&def, name, unit) {
