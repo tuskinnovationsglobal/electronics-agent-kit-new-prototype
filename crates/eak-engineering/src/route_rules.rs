@@ -13,11 +13,147 @@ use crate::board::{self, Hole};
 use crate::clearance;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
 use crate::interactive::{ClearanceFeedback, RouteSegment};
+use crate::router::coupled_along;
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
 use eak_core::{Constraints, CopperLayer, Id, Nm, ObjectClass, Point, Project, Rect};
-use eak_core::{Region, RegionObject};
+use eak_core::{Region, RegionObject, Track};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How far from a pad of its net a track still counts as the pad's fan-out: there it may be narrower
+/// than its class, and neither pair nor track impedance is judged (EAK default).
+pub const FAN_OUT_NM: f64 = 1_800_000.0;
+
+/// Pieces a track is cut into to tell its fan-out from the rest.
+const CUT_NM: f64 = 200_000.0;
+/// A pair with less than this beyond the fan-out, both members together, has no coupled run to judge.
+const SHORT_NM: f64 = 2_000_000.0;
+
+/// The pads of a board by net, to tell which tracks are fan-out.
+pub struct FanOut<'a> {
+    pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
+}
+
+impl<'a> FanOut<'a> {
+    pub fn new(copper: &'a [CopperItem]) -> FanOut<'a> {
+        let mut pads: BTreeMap<&str, Vec<&CopperItem>> = BTreeMap::new();
+        for it in copper.iter().filter(|it| it.kind == ItemKind::Pad) {
+            pads.entry(it.net.as_str()).or_default().push(it);
+        }
+        FanOut { pads }
+    }
+
+    /// Whether the whole track lies within [`FAN_OUT_NM`] of one pad of its net on its layer.
+    pub fn holds(&self, t: &Track) -> bool {
+        self.near(&t.net, t.layer, (t.a, t.b))
+    }
+
+    fn near(&self, net: &str, layer: CopperLayer, (a, b): (Point, Point)) -> bool {
+        let mut pads = self.pads.get(net).into_iter().flatten();
+        pads.any(|pad| {
+            pad.layer == layer
+                && [a, b]
+                    .iter()
+                    .all(|p| distance(&round(*p, 0), &pad.shape) <= FAN_OUT_NM)
+        })
+    }
+
+    /// Share of the length of the members' tracks beyond the fan-out that has the other member
+    /// beside it (`router::coupled_share`), and the longest stretch of a member that does not; 1 and
+    /// 0 when hardly anything lies beyond it. The router's report and DRC-037 both use it.
+    pub fn coupled_beyond(&self, pos: &[&Track], neg: &[&Track], gap: Nm) -> (f64, f64) {
+        let cut = |ts: &[&Track], all: bool| -> Vec<(CopperLayer, Point, Point, Nm)> {
+            let mut out = vec![];
+            for t in ts {
+                for w in t.path().windows(2) {
+                    let n = (w[0].dist(w[1]) / CUT_NM).ceil().max(1.0) as Nm;
+                    let at = |k: Nm| {
+                        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+                        Point::new(w[0].x + dx * k / n, w[0].y + dy * k / n)
+                    };
+                    let bits = (0..n).map(|k| (at(k), at(k + 1)));
+                    let kept = bits.filter(|&ends| all || !self.near(&t.net, t.layer, ends));
+                    out.extend(kept.map(|(a, b)| (t.layer, a, b, t.width)));
+                }
+            }
+            out
+        };
+        let (far_p, far_n) = (cut(pos, false), cut(neg, false));
+        let length: f64 = far_p.iter().chain(&far_n).map(|x| x.1.dist(x.2)).sum();
+        if length < SHORT_NM {
+            return (1.0, 0.0);
+        }
+        let beside = [(&far_p, cut(neg, true)), (&far_n, cut(pos, true))];
+        let near = beside.iter().map(|(own, other)| {
+            let sum: f64 = own.iter().map(|x| x.1.dist(x.2)).sum();
+            sum * coupled_along(own, other, gap).0
+        });
+        let share = near.sum::<f64>() / length;
+        let alone = beside.iter().map(|(own, other)| {
+            let lone =
+                |x: &&(CopperLayer, Point, Point, Nm)| coupled_along(&[**x], other, gap).0 < 0.5;
+            longest_chain(own.iter().filter(lone).map(|x| (x.0, x.1, x.2)).collect())
+        });
+        (share, alone.fold(0.0, f64::max))
+    }
+}
+
+impl FanOut<'_> {
+    /// Length (nm) of `own` beyond the fan-out at its pads that has a track of `others` on its layer
+    /// nearer than `apart`, edge to edge.
+    pub fn beside(&self, own: &[&Track], others: &[&Track], apart: Nm) -> f64 {
+        let other: Vec<(CopperLayer, Point, Point, Nm)> = others
+            .iter()
+            .flat_map(|t| {
+                let path = t.path();
+                let legs: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
+                legs.into_iter().map(|(a, b)| (t.layer, a, b, t.width))
+            })
+            .collect();
+        let mut sum = 0.0;
+        for t in own {
+            for w in t.path().windows(2) {
+                let n = (w[0].dist(w[1]) / CUT_NM).ceil().max(1.0) as Nm;
+                let at = |k: Nm| {
+                    let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+                    Point::new(w[0].x + dx * k / n, w[0].y + dy * k / n)
+                };
+                for k in 0..n {
+                    let (a, b) = (at(k), at(k + 1));
+                    if self.near(&t.net, t.layer, (a, b)) {
+                        continue;
+                    }
+                    // The coupling test reaches one and a half times its gap.
+                    let piece = [(t.layer, a, b, t.width)];
+                    sum += a.dist(b) * coupled_along(&piece, &other, apart * 2 / 3).0;
+                }
+            }
+        }
+        sum
+    }
+}
+
+/// Length of the longest run of pieces that meet end to end.
+fn longest_chain(mut left: Vec<(CopperLayer, Point, Point)>) -> f64 {
+    let mut most: f64 = 0.0;
+    while let Some(first) = left.pop() {
+        let mut chain = vec![first];
+        let mut k = 0;
+        while k < chain.len() {
+            let (l, a, b) = chain[k];
+            let meets = |x: &(CopperLayer, Point, Point)| {
+                let ends = [(a, x.1), (a, x.2), (b, x.1), (b, x.2)];
+                x.0 == l && ends.iter().any(|(p, q)| p.dist(*q) <= 1_000.0)
+            };
+            let (more, rest) = left.into_iter().partition(meets);
+            chain.extend::<Vec<_>>(more);
+            left = rest;
+            k += 1;
+        }
+        most = most.max(chain.iter().map(|x| x.1.dist(x.2)).sum());
+    }
+    most
+}
 
 /// The rule that refuses a piece of copper.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,10 +223,46 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
         };
         out.extend(found.iter().map(|f| warning(&label, f)));
     }
+    out.extend(cut_pours(p, ids));
     let more = out.len().saturating_sub(MAX_WARNINGS);
     if more > 0 {
         out.truncate(MAX_WARNINGS);
         out.push(format!("{more} more routing rule problem(s); run DRC"));
+    }
+    out
+}
+
+/// Pours of other nets the tracks and vias `ids` cut into more pieces than they had.
+fn cut_pours(p: &Project, ids: &[Id]) -> Vec<String> {
+    let new = |id: &Id| ids.contains(id);
+    let tracks = p.pcb.tracks.values().filter(|t| new(&t.id));
+    let vias = p.pcb.vias.values().filter(|v| new(&v.id));
+    let nets: BTreeSet<&str> = tracks
+        .map(|t| t.net.as_str())
+        .chain(vias.map(|v| v.net.as_str()))
+        .collect();
+    if nets.is_empty() || p.pcb.zones.is_empty() {
+        return vec![];
+    }
+    let after = copper::items(p);
+    let old = |it: &&CopperItem| !new(&it.object_id);
+    let before: Vec<CopperItem> = after.iter().filter(old).cloned().collect();
+    let mut out = vec![];
+    for (id, z) in &p.pcb.zones {
+        if nets.iter().all(|n| *n == z.net) {
+            continue;
+        }
+        let pieces = |copper: &[CopperItem]| {
+            copper::fill_zone(p, id, copper).map_or(0, |f| f.islands + f.removed_islands)
+        };
+        let (was, is) = (pieces(&before), pieces(&after));
+        if is > was {
+            out.push(format!(
+                "the {} pour {id} on {} is cut into {is} pieces, {was} before",
+                z.net,
+                z.layer.name()
+            ));
+        }
     }
     out
 }

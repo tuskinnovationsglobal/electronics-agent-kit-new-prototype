@@ -366,6 +366,70 @@ fn every_open_connection_has_a_typed_reason() {
     assert!(f.at.is_some(), "{f:?}");
 }
 
+/// Two rows of 0.2 mm pads at 0.4 mm pitch, nets N0 to N5 straight across.
+fn fine_rows(stackup: Stackup) -> Project {
+    let mut p = empty("fine", 30.0, 16.0, stackup);
+    let nets = ["N0", "N1", "N2", "N3", "N4", "N5"];
+    let row = |x: f64| [0, 1, 2, 3, 4, 5].map(|k| (x, 6.0 + 0.4 * k as f64, nets[k]));
+    pads(&mut p, "U1", Side::Top, (0.8, 0.2), &row(5.0));
+    pads(&mut p, "U2", Side::Top, (0.8, 0.2), &row(25.0));
+    p
+}
+
+/// Pads of 0.4 mm pitch that no grid line meets are left straight, all of them.
+#[test]
+fn off_grid_pads_at_0_4_mm_pitch_are_escaped() {
+    let mut p = fine_rows(layers(2, &[]));
+    for f in p.pcb.footprints.values_mut() {
+        f.position = Point::new(f.position.x + 37_000, f.position.y + 53_000);
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
+}
+
+/// A track wider than the pads let out leaves them narrow and is wide everywhere else.
+#[test]
+fn a_wide_track_necks_down_at_fine_pitch_pads_only() {
+    let mut p = fine_rows(layers(2, &[]));
+    p.constraints.default_class.track_width = 300_000;
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let narrow: Vec<_> = res.tracks.iter().filter(|t| t.width < 300_000).collect();
+    assert!(!narrow.is_empty());
+    assert!(narrow.iter().all(|t| t.width == 150_000), "{narrow:?}");
+    let length = |ts: &[&router::RoutedTrack]| ts.iter().map(|t| t.a.dist(t.b)).sum::<f64>();
+    let all: Vec<_> = res.tracks.iter().collect();
+    assert!(length(&narrow) < 0.25 * length(&all));
+    assert_eq!(count(&commit(&p, &res), "DRC-001"), 0);
+
+    // Also with a declared current that needs more than the pads let out: they are branches.
+    for k in 0..6 {
+        p.constraints.net_currents_a.insert(format!("N{k}"), 1.5);
+    }
+    let res = default_route(&p);
+    assert!(res.tracks.iter().any(|t| t.width == 150_000));
+    assert!(res.tracks.iter().any(|t| t.width > 300_000));
+}
+
+/// "50 ohm" on a net class is enough: the tracks get the width the stack-up asks for.
+#[test]
+fn a_class_with_a_target_impedance_is_routed_to_it() {
+    let mut p = fine_rows(Stackup::template(4, 1_600_000, "FR-4", FR4_ER));
+    let mut class = p.constraints.default_class.clone();
+    class.name = "RF".into();
+    class.nets = (0..6).map(|k| format!("N{k}")).collect();
+    class.target_z0_ohm = Some(50.0);
+    p.constraints.net_classes.push(class);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-031"), 0, "{:?}", drc::run(&done).findings);
+    assert_eq!(count(&done, "DRC-001"), 0);
+    let wide = res.tracks.iter().map(|t| t.width).max().unwrap();
+    assert!(wide > p.constraints.default_class.track_width, "{wide}");
+}
+
 #[test]
 fn auto_route_commands_written_before_the_options_still_decode() {
     let old: Command = serde_json::from_str(r#"{"type":"AutoRoute","nets":["A"]}"#).unwrap();
@@ -510,7 +574,7 @@ fn vias_keep_off_smd_pads_and_one_placed_there_is_reported() {
 
 /// Walls on Top close in one pad, so a via on it is the only way out.
 #[test]
-fn a_via_goes_on_a_pad_when_the_connection_stays_open_without() {
+fn a_via_goes_on_a_pad_only_when_vias_are_filled() {
     let mut p = empty("boxed", 20.0, 10.0, layers(2, &[]));
     let ends = [(5.0, 5.0, "SIG"), (15.0, 5.0, "SIG")];
     pads(&mut p, "J1", Side::Top, (1.2, 1.2), &ends);
@@ -519,10 +583,20 @@ fn a_via_goes_on_a_pad_when_the_connection_stays_open_without() {
     wall(&mut p, "east", (5.8, 6.2), (3.8, 6.2), &top);
     wall(&mut p, "south", (3.8, 6.2), (3.8, 4.2), &top);
     wall(&mut p, "north", (3.8, 6.2), (5.8, 6.2), &top);
+    // Not without being told so.
+    let res = default_route(&p);
+    assert_eq!(res.failed_connections.len(), 1);
+    assert!(res.vias.is_empty());
+    let told = |n: &String| n.contains("vias_filled_capped");
+    assert!(res.notes.iter().any(told), "{:?}", res.notes);
+    p.manufacturing.vias_filled_capped = true;
     let res = default_route(&p);
     assert_complete(&p, &res);
     assert!(res.notes.iter().any(|n| n.contains("DRC-036")));
-    assert!(count(&commit(&p, &res), "DRC-036") >= 1);
+    let mut done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-036"), 0);
+    done.manufacturing.vias_filled_capped = false;
+    assert!(count(&done, "DRC-036") >= 1);
 }
 
 /// A pair on an otherwise empty board whose gap is below the clearance of its net class.
@@ -676,7 +750,9 @@ fn a_usb_c_pair_stays_coupled_through_its_esd_array() {
             assert!(pair.fully_routed && !pair.layers.is_empty(), "{seen}");
             // The report says of the coupled length what DRC-037 says, and nothing else is unmet.
             let done = commit(&p, &res);
-            let apart = vec![router::PairUnmet::Coupling; count(&done, "DRC-037")];
+            let found = drc::run(&done).findings.into_iter();
+            let apart = found.filter(|f| f.rule_id == "DRC-037" && f.message.contains("coupled"));
+            let apart = vec![router::PairUnmet::Coupling; apart.count()];
             assert_eq!(pair.unmet, apart, "{seen}");
             assert_eq!(count(&done, "DRC-024"), 0);
         }
@@ -765,4 +841,476 @@ fn a_pair_that_misses_its_skew_limit_says_so() {
     let pair = &res.report().pairs[0];
     assert_eq!(pair.unmet, [router::PairUnmet::Skew]);
     assert_eq!(count(&commit(&p, &res), "DRC-024"), 1);
+}
+
+/// A hole inside a tab is a thermal via; one that cuts the tab's edge is a defect.
+#[test]
+fn a_hole_that_cuts_the_edge_of_a_tab_is_reported() {
+    let mut p = empty("tab", 20.0, 10.0, layers(2, &[]));
+    pads(&mut p, "U1", Side::Top, (3.0, 3.0), &[(10.0, 5.0, "GND")]);
+    let mut via = |id: &str, x: f64| {
+        let via = eak_core::Via {
+            id: id.into(),
+            position: Point::mm(x, 5.0),
+            drill: 300_000,
+            diameter: 600_000,
+            net: "GND".into(),
+            from: CopperLayer::Top,
+            to: CopperLayer::Bottom,
+        };
+        p.pcb.vias.insert(id.into(), via);
+    };
+    via("inside", 10.0);
+    via("cut", 11.5);
+    let report = drc::run(&p);
+    let mut found = report.findings.iter().filter(|f| f.rule_id == "DRC-036");
+    assert_eq!(found.next().unwrap().objects[0], "cut");
+    assert!(found.next().is_none());
+}
+
+/// Four nets of one bus, each 2 mm longer than the last: matched after AutoRoute, and an error
+/// where there is no room for it.
+#[test]
+fn a_length_group_is_matched_or_reported() {
+    let nets = ["D0", "D1", "D2", "D3"];
+    let bus = |walls: bool| {
+        let mut p = empty("bus", 40.0, 30.0, layers(2, &[]));
+        let row = |x: f64, step: f64| {
+            [0, 1, 2, 3].map(|k| (x + step * k as f64, 5.0 + 5.0 * k as f64, nets[k]))
+        };
+        pads(&mut p, "U1", Side::Top, (0.6, 0.6), &row(5.0, 0.0));
+        pads(&mut p, "U2", Side::Top, (0.6, 0.6), &row(25.0, 2.0));
+        p.constraints.length_groups.push(eak_core::LengthGroupRule {
+            name: "DATA".into(),
+            nets: nets.map(String::from).to_vec(),
+            tolerance: Some(500_000),
+            ..Default::default()
+        });
+        if walls {
+            let both = [CopperLayer::Top, CopperLayer::Bottom];
+            wall(&mut p, "below", (3.0, 27.0), (4.0, 4.6), &both);
+            wall(&mut p, "above", (3.0, 27.0), (5.4, 6.0), &both);
+        }
+        p
+    };
+    let p = bus(false);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-040"), 0, "{:?}", res.notes);
+    let state = |p: &Project| drc::run(p).state_of("DRC-040");
+    assert_eq!(state(&done), eak_validation::CheckState::Pass);
+    assert!(res.notes.iter().any(|n| n.contains("serpentines added")));
+    // Nothing routed: nobody can say.
+    assert_eq!(state(&p), eak_validation::CheckState::Unknown);
+
+    let p = bus(true);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-040"), 1);
+    let told = |n: &String| n.contains("D0 is") && n.contains("DRC-040");
+    assert!(res.notes.iter().any(told), "{:?}", res.notes);
+}
+
+/// Nobody declared the USB pair: DRC and AutoRoute both ask for it, until it is declared.
+#[test]
+fn a_fast_pair_nobody_declared_is_named() {
+    let mut p = empty("usb", 30.0, 20.0, layers(2, &[]));
+    let row = |x: f64| [(x, 8.0, "USB_DP"), (x, 9.0, "USB_DN"), (x, 12.0, "LED_P")];
+    pads(&mut p, "J1", Side::Top, (0.6, 0.4), &row(5.0));
+    pads(&mut p, "U1", Side::Top, (0.6, 0.4), &row(25.0));
+    let res = default_route(&p);
+    assert!(res.notes[0].contains("SetDiffPair"), "{:?}", res.notes);
+    let done = commit(&p, &res);
+    let report = drc::run(&done);
+    let found = report.findings.iter().find(|f| f.rule_id == "DRC-037");
+    assert!(found.unwrap().message.contains("USB_DP and USB_DN"));
+    p.constraints.diff_pairs.push(DiffPairRule {
+        positive: "USB_DP".into(),
+        negative: "USB_DN".into(),
+        width: None,
+        gap: Some(200_000),
+        target_zdiff_ohm: None,
+        zdiff_tolerance_pct: None,
+        max_skew: None,
+    });
+    let res = default_route(&p);
+    assert!(!res.notes.iter().any(|n| n.contains("not declared: routed")));
+}
+
+/// At 0.8 mm pitch a via fits between four balls: none touches a ball.
+#[test]
+fn balls_with_room_between_them_fan_out_beside_the_ball() {
+    let balls: Vec<Balls> = vec![
+        ("A", (2, 2), (3, 3)),
+        ("B", (3, 2), (2, 3)),
+        ("C", (2, 3), (3, 2)),
+        ("D", (3, 3), (2, 2)),
+    ];
+    let mut p = ball_grids(&balls);
+    for def in p.library.values_mut() {
+        for pad in &mut def.footprint.pads {
+            pad.shape = eak_core::library::PadShape::Circle;
+        }
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert!(!res.vias.is_empty());
+    assert_eq!(count(&commit(&p, &res), "DRC-036"), 0);
+}
+
+/// 5 A along a strip too narrow for the 2.8 mm track it needs: the report asks for a copper area.
+#[test]
+fn a_current_no_track_can_carry_asks_for_a_pour() {
+    let mut p = empty("bms", 60.0, 3.0, layers(2, &[]));
+    let ends = [(10.0, 1.5, "BAT"), (50.0, 1.5, "BAT")];
+    pads(&mut p, "J1", Side::Top, (1.5, 1.5), &ends);
+    p.constraints.temp_rise_c = 10.0;
+    p.constraints.net_currents_a.insert("BAT".into(), 5.0);
+    let res = default_route(&p);
+    let f = &res
+        .outcomes
+        .iter()
+        .find(|o| o.net == "BAT")
+        .unwrap()
+        .failures[0];
+    assert_eq!(f.reason, FailReason::PourNeeded, "{f:?}");
+    let pour = f.pour.as_ref().unwrap();
+    assert!(pour.width > 2_500_000 && pour.vias > 1, "{pour:?}");
+    let area = eak_core::Rect::from_points(&pour.outline).unwrap();
+    assert!(area.contains(Point::mm(10.0, 1.5)) && area.contains(Point::mm(50.0, 1.5)));
+    // The zone it asks for joins the net.
+    let zone = eak_core::Zone {
+        id: "z".into(),
+        layer: pour.layer,
+        net: pour.net.clone(),
+        outline: pour.outline.clone(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("z".into(), zone);
+    assert!(copper::analyse(&p).ratsnest.is_empty());
+}
+
+/// A 10 A pour from edge to edge between two signal pads: the signal goes under it, or stays open
+/// when it may not. A track laid across it is an error.
+#[test]
+fn a_signal_does_not_cut_a_pour_that_carries_a_load() {
+    let mut p = empty("bus", 40.0, 20.0, layers(2, &[]));
+    let ends = [(5.0, 10.0, "SIG"), (35.0, 10.0, "SIG")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &ends);
+    let load = [(20.0, 3.0, "24V"), (20.0, 17.0, "24V")];
+    pads(&mut p, "J2", Side::Top, (2.0, 2.0), &load);
+    p.constraints.net_currents_a.insert("24V".into(), 10.0);
+    let zone = eak_core::Zone {
+        id: "bus".into(),
+        layer: CopperLayer::Top,
+        net: "24V".into(),
+        outline: [(15.0, 0.0), (25.0, 0.0), (25.0, 20.0), (15.0, 20.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .to_vec(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("bus".into(), zone);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-041"), 0);
+
+    let top_only = RouterOptions {
+        layers: Some(vec![CopperLayer::Top]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &top_only);
+    assert_eq!(res.failed_connections.len(), 1);
+    assert!(res.failed_connections[0].3.contains("24V pour"), "{res:?}");
+
+    let track = Track {
+        id: "cut".into(),
+        layer: CopperLayer::Top,
+        width: 200_000,
+        a: Point::mm(5.0, 10.0),
+        b: Point::mm(35.0, 10.0),
+        net: "SIG".into(),
+        arc_deg: None,
+    };
+    p.pcb.tracks.insert("cut".into(), track);
+    assert_eq!(count(&p, "DRC-041"), 1);
+}
+
+/// The straight way of a slow net leads between the pads of a coupling capacitor of a pair.
+#[test]
+fn a_slow_net_keeps_out_from_under_the_coupling_capacitors_of_a_pair() {
+    let mut p = empty("caps", 30.0, 20.0, layers(2, &[]));
+    declare(&mut p, Some(150_000));
+    let cap = [(14.0, 10.0, "SER_P"), (16.0, 10.0, "OUT_P")];
+    pads(&mut p, "C1", Side::Top, (0.6, 0.6), &cap);
+    let slow = [(15.0, 3.0, "SLOW"), (15.0, 17.0, "SLOW")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &slow);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-041"), 0);
+    let track = Track {
+        id: "under".into(),
+        layer: CopperLayer::Top,
+        width: 200_000,
+        a: Point::mm(15.0, 3.0),
+        b: Point::mm(15.0, 17.0),
+        net: "SLOW".into(),
+        arc_deg: None,
+    };
+    p.pcb.tracks.insert("under".into(), track);
+    assert_eq!(count(&p, "DRC-041"), 1);
+}
+
+/// A memory bus nobody declared is asked for, until it is a length group.
+#[test]
+fn a_bus_named_like_a_memory_interface_is_asked_for() {
+    let mut p = empty("sdram", 40.0, 30.0, layers(2, &[]));
+    let nets = ["SDRAM_D0", "SDRAM_D1", "SDRAM_D2", "SDRAM_D3"];
+    let row = |x: f64| [0, 1, 2, 3].map(|k| (x, 5.0 + 5.0 * k as f64, nets[k]));
+    pads(&mut p, "U1", Side::Top, (0.6, 0.6), &row(5.0));
+    pads(&mut p, "U2", Side::Top, (0.6, 0.6), &row(25.0));
+    let asked = |p: &Project| {
+        let report = drc::run(p);
+        let mut found = report.findings.iter().filter(|f| f.rule_id == "DRC-040");
+        found.any(|f| f.message.contains("SDRAM_D*"))
+    };
+    assert!(asked(&p));
+    p.constraints.length_groups.push(eak_core::LengthGroupRule {
+        name: "DATA".into(),
+        nets: nets.map(String::from).to_vec(),
+        ..Default::default()
+    });
+    assert!(!asked(&p));
+}
+
+/// Without time to negotiate every net still gets its one try, and nothing breaks a rule.
+#[test]
+fn a_run_without_time_returns_what_it_has() {
+    let p = fine_rows(layers(2, &[]));
+    let hurried = RouterOptions {
+        max_seconds: Some(0),
+        ..Default::default()
+    };
+    let res = router::route(&p, &hurried);
+    assert!(res.effort_exhausted);
+    assert!(!res.tracks.is_empty());
+    assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
+}
+
+/// A net of 18.8 mm wide tracks that has no way out, among a hundred tracks from an earlier run: every try to push
+/// them aside went over the whole board for every cell, which took more than ten minutes.
+#[test]
+fn a_wide_net_among_old_tracks_does_not_hang() {
+    let mut p = empty("buck", 100.0, 80.0, layers(4, &[]));
+    let names: Vec<String> = (0..100).map(|k| format!("S{k}")).collect();
+    for (k, net) in names.iter().enumerate() {
+        let (x, y) = (5.0 + 45.0 * (k % 2) as f64, 5.0 + 0.7 * k as f64);
+        let track = Track {
+            id: format!("old{k}"),
+            layer: if k % 3 == 0 {
+                CopperLayer::Bottom
+            } else {
+                CopperLayer::Top
+            },
+            width: 250_000,
+            a: Point::mm(x, y),
+            b: Point::mm(x + 40.0, y),
+            net: net.clone(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(track.id.clone(), track);
+    }
+    let load: Vec<(f64, f64, &str)> = (0..12)
+        .map(|k| (8.0 + 7.5 * k as f64, 40.0, "VOUT"))
+        .collect();
+    pads(&mut p, "J1", Side::Top, (1.0, 0.3), &load);
+    let mut wide = p.constraints.default_class.clone();
+    (wide.name, wide.nets, wide.track_width) = ("load".into(), vec!["VOUT".into()], 18_800_000);
+    p.constraints.net_classes.push(wide);
+    let begun = std::time::Instant::now();
+    let res = default_route(&p);
+    assert!(!res.failed_connections.is_empty());
+    let took = begun.elapsed().as_secs();
+    assert!(took < 60, "{took} s");
+}
+
+fn piece(id: &str, layer: CopperLayer, net: &str, y: f64, (x0, x1): (f64, f64)) -> Track {
+    Track {
+        id: id.into(),
+        layer,
+        width: 125_000,
+        a: Point::mm(x0, y),
+        b: Point::mm(x1, y),
+        net: net.into(),
+        arc_deg: None,
+    }
+}
+
+/// One member goes down and up again and the other stays on Top: an error, although the tracks are
+/// equally long, and the depth of the vias counts as skew. Together they may.
+#[test]
+fn a_pair_changes_layer_with_both_members_or_not_at_all() {
+    let laid = |down: &[&str]| {
+        let mut p = empty("legs", 30.0, 10.0, layers(2, &[]));
+        declare(&mut p, Some(150_000));
+        p.constraints.diff_pairs[0].target_zdiff_ohm = Some(90.0);
+        for (part, x) in [("U1", 5.0), ("J1", 25.0)] {
+            let ends = [(x, 5.0, "SER_P"), (x, 5.275, "SER_N")];
+            pads(&mut p, part, Side::Top, (0.3, 0.12), &ends);
+        }
+        for (net, y) in [("SER_P", 5.0), ("SER_N", 5.275)] {
+            let under = down.contains(&net);
+            let ways = [(5.0, 12.0), (12.0, 18.0), (18.0, 25.0)];
+            for (k, way) in ways.into_iter().enumerate() {
+                let layer = if under && k == 1 {
+                    CopperLayer::Bottom
+                } else {
+                    CopperLayer::Top
+                };
+                let track = piece(&format!("{net}{k}"), layer, net, y, way);
+                p.pcb.tracks.insert(track.id.clone(), track);
+            }
+            for x in [12.0, 18.0].into_iter().filter(|_| under) {
+                let via = Via {
+                    id: format!("{net}{x}"),
+                    position: Point::mm(x, y),
+                    drill: 200_000,
+                    diameter: 400_000,
+                    net: net.into(),
+                    from: CopperLayer::Top,
+                    to: CopperLayer::Bottom,
+                };
+                p.pcb.vias.insert(via.id.clone(), via);
+            }
+        }
+        p
+    };
+    let split = |p: &Project| {
+        let found = drc::run(p).findings;
+        let told = |f: &&eak_validation::Finding| {
+            f.rule_id == "DRC-037" && f.message.contains("changes layer")
+        };
+        found.iter().filter(told).count()
+    };
+    let one = laid(&["SER_P"]);
+    assert_eq!((split(&one), count(&one, "DRC-024")), (1, 1));
+    let both = laid(&["SER_P", "SER_N"]);
+    assert_eq!((split(&both), count(&both, "DRC-024")), (0, 0));
+}
+
+/// A group is judged by its timing budget: 10 mm more track is about 55 ps.
+#[test]
+fn a_length_group_is_judged_by_its_timing_budget() {
+    let mut p = empty("timing", 50.0, 20.0, layers(2, &[]));
+    for (net, y, end) in [("CLK", 5.0, 25.0), ("D0", 10.0, 35.0)] {
+        pads(
+            &mut p,
+            &format!("U_{net}"),
+            Side::Top,
+            (0.6, 0.6),
+            &[(5.0, y, net)],
+        );
+        pads(
+            &mut p,
+            &format!("J_{net}"),
+            Side::Top,
+            (0.6, 0.6),
+            &[(end, y, net)],
+        );
+        let track = piece(net, CopperLayer::Top, net, y, (5.0, end));
+        p.pcb.tracks.insert(net.into(), track);
+    }
+    let mut state = |max_skew_ps: Option<f64>| {
+        p.constraints.length_groups = vec![eak_core::LengthGroupRule {
+            name: "BUS".into(),
+            nets: vec!["CLK".into(), "D0".into()],
+            clock_net: Some("CLK".into()),
+            max_skew_ps,
+            ..Default::default()
+        }];
+        drc::run(&p).state_of("DRC-040")
+    };
+    use eak_validation::CheckState::{Fail, Pass, Unknown};
+    assert_eq!(state(None), Unknown);
+    assert_eq!(state(Some(70.0)), Pass);
+    assert_eq!(state(Some(40.0)), Fail);
+}
+
+/// GND has a plane inside and a pour around its pads on Top: each pad still gets its own via.
+#[test]
+fn every_pad_of_a_plane_net_gets_a_via() {
+    let mut p = empty("fanout", 40.0, 20.0, layers(4, &[1, 2]));
+    let at = [(5.0, 5.0), (15.0, 5.0), (25.0, 15.0), (35.0, 15.0)].map(|(x, y)| (x, y, "GND"));
+    pads(&mut p, "C1", Side::Top, (1.0, 1.0), &at);
+    for (id, layer) in [("plane", CopperLayer::Inner(1)), ("top", CopperLayer::Top)] {
+        let corners = [(0.5, 0.5), (39.5, 0.5), (39.5, 19.5), (0.5, 19.5)];
+        let zone = Zone {
+            id: id.into(),
+            layer,
+            net: "GND".into(),
+            outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+            clearance: 200_000,
+        };
+        p.pcb.zones.insert(id.into(), zone);
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(res.vias.len(), 4, "{:?}", res.vias);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-036"), 0);
+    // Nothing is left to do for a second run.
+    assert!(default_route(&done).vias.is_empty());
+}
+
+/// Two pads of a plane net 1.5 mm apart: a track between them would be shorter than a second via.
+#[test]
+fn pads_side_by_side_do_not_share_one_via() {
+    let mut p = empty("pins", 20.0, 10.0, layers(4, &[1, 2]));
+    let at = [(8.0, 5.0, "GND"), (9.5, 5.0, "GND"), (8.75, 8.0, "GND")];
+    pads(&mut p, "U1", Side::Top, (0.6, 1.0), &at);
+    let corners = [(0.5, 0.5), (19.5, 0.5), (19.5, 9.5), (0.5, 9.5)];
+    let zone = Zone {
+        id: "plane".into(),
+        layer: CopperLayer::Inner(1),
+        net: "GND".into(),
+        outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("plane".into(), zone);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    for (x, y, _) in at {
+        let near = |v: &&router::RoutedVia| v.position.dist(Point::mm(x, y)) <= 1.5e6;
+        assert!(res.vias.iter().any(|v| near(&v)), "{x}: {:?}", res.vias);
+    }
+    assert_eq!(res.vias.len(), 3);
+}
+
+/// A via as wide as a 0.3 mm land does not fit on it, filled or not.
+#[test]
+fn a_filled_via_on_a_land_narrower_than_itself_is_an_error() {
+    let mut p = empty("lands", 20.0, 10.0, layers(2, &[]));
+    pads(&mut p, "J1", Side::Top, (0.3, 1.5), &[(5.0, 5.0, "A")]);
+    pads(&mut p, "J2", Side::Top, (1.2, 1.2), &[(15.0, 5.0, "A")]);
+    p.manufacturing.vias_filled_capped = true;
+    for (id, x) in [("narrow", 5.0), ("wide", 15.0)] {
+        let via = Via {
+            id: id.into(),
+            position: Point::mm(x, 5.0),
+            drill: 300_000,
+            diameter: 600_000,
+            net: "A".into(),
+            from: CopperLayer::Top,
+            to: CopperLayer::Bottom,
+        };
+        p.pcb.vias.insert(id.into(), via);
+    }
+    let report = drc::run(&p);
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "DRC-036")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].objects[0], "narrow");
 }

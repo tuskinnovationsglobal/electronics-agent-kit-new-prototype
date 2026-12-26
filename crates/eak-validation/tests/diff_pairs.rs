@@ -2,7 +2,7 @@
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
-use eak_core::{CopperLayer, DiffPairRule, Point, Project, Stackup, Track, FR4_ER};
+use eak_core::{CopperLayer, DiffPairRule, Point, Project, Stackup, Track, Zone, FR4_ER};
 use eak_engineering::impedance;
 use eak_validation::{drc, CheckState, Report};
 
@@ -29,6 +29,15 @@ fn board(n_len: f64, rule: DiffPairRule) -> Project {
         .tracks
         .insert("tn".into(), track("tn", "N", 0.3, n_len));
     p.constraints.diff_pairs = vec![rule];
+    let corners = [(-5.0, -5.0), (30.0, -5.0), (30.0, 10.0), (-5.0, 10.0)];
+    let zone = Zone {
+        id: "gnd".into(),
+        layer: CopperLayer::Inner(1),
+        net: "GND".into(),
+        outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+        clearance: mm(0.2),
+    };
+    p.pcb.zones.insert("gnd".into(), zone);
     p
 }
 
@@ -148,4 +157,47 @@ fn impedance_without_a_reference_plane_is_unknown() {
     assert_eq!(r.state_of("DRC-026"), CheckState::Unknown);
     let why = reason(&r, "DRC-026");
     assert!(why.contains("track tp needs"), "{why}");
+}
+
+/// The estimate assumes a plane: without copper on the layer below there is none.
+#[test]
+fn impedance_over_an_empty_plane_layer_is_unknown() {
+    let mut rule = pair();
+    rule.target_zdiff_ohm = Some(90.0);
+    let mut p = board(20.0, rule);
+    p.pcb.zones.clear();
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-026"), CheckState::Unknown);
+    assert!(reason(&r, "DRC-026").contains("no reference plane"));
+}
+
+/// The plane is about 0.5 mm away: a signal 1 mm beside the pair for 20 mm couples into it, one
+/// 4 mm away does not.
+#[test]
+fn a_signal_along_a_pair_is_reported() {
+    let near = |y: f64, net: &str| {
+        let mut rule = pair();
+        (rule.gap, rule.target_zdiff_ohm) = (Some(mm(0.15)), Some(90.0));
+        let mut p = board(20.0, rule);
+        p.pcb.tracks.insert("x".into(), track("x", net, y, 20.0));
+        let found = drc::run(&p).findings;
+        let told = found.iter().filter(|f| f.message.contains("crosstalk"));
+        told.count()
+    };
+    assert_eq!(near(1.3, "SIG"), 1);
+    assert_eq!(near(4.3, "SIG"), 0);
+    assert_eq!(near(1.3, "GND"), 0);
+}
+
+/// A pair that is parallel for only a small part of its way is two single tracks.
+#[test]
+fn a_mostly_uncoupled_pair_with_a_target_is_an_error() {
+    let mut rule = pair();
+    (rule.gap, rule.target_zdiff_ohm) = (Some(mm(0.15)), Some(90.0));
+    let mut p = board(20.0, rule);
+    p.pcb
+        .tracks
+        .insert("tn".into(), track("tn", "N", 3.0, 20.0));
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-037"), CheckState::Fail);
 }

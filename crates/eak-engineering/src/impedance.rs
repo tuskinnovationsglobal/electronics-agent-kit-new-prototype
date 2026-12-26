@@ -187,6 +187,17 @@ fn mixed(layer: CopperLayer, a: f64, b: f64) -> String {
     )
 }
 
+impl Geometry {
+    /// Distance to the nearest reference plane (mm).
+    pub fn plane_mm(&self) -> f64 {
+        match *self {
+            Geometry::Microstrip { h_mm, .. } | Geometry::EmbeddedMicrostrip { h_mm, .. } => h_mm,
+            Geometry::Stripline { b_mm, t_mm, .. } => (b_mm - t_mm) / 2.0,
+            Geometry::OffsetStripline { h1_mm, .. } => h1_mm,
+        }
+    }
+}
+
 /// The cross-section of `layer`: microstrip on an outer layer whose neighbour is a plane; on an
 /// inner layer next to a plane, stripline (symmetric when the two planes are within 10 % of equal
 /// distance, else offset) or, with a plane on one side only, embedded microstrip.

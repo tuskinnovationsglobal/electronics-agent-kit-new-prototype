@@ -27,6 +27,8 @@ pub(super) struct Coupled {
     pub positive: String,
     pub negative: String,
     pub width: Nm,
+    /// Width on each router layer: `width`, or the one that meets the target there at `gap`.
+    pub widths: Vec<Nm>,
     pub gap: Nm,
     pub max_skew: Option<Nm>,
     pub target_zdiff_ohm: Option<f64>,
@@ -51,9 +53,13 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
             rule.negative
         ));
     }
+    let sized = |layer: CopperLayer| crate::pair_rules::width_on(p, rule, layer);
+    let layers = p.pcb.board.stackup.layer_ids().into_iter();
+    let widths = layers.map(|l| sized(l).unwrap_or(width).max(c.min_track_width));
     Ok(Coupled {
         positive: rule.positive.clone(),
         negative: rule.negative.clone(),
+        widths: widths.collect(),
         width,
         gap,
         max_skew: rule.max_skew,
@@ -437,10 +443,13 @@ pub(super) fn attempt(
     let ends = [[cp.a, na], [cp.b, nb]];
     let (mut pair, share) = negotiate::couple(env, rule, [ip, inn], ends, &layers, placed)
         .map_err(|(reason, e)| (reason, both(e)))?;
+    let on = |(l, a, b): &Seg| (a.dist(*b), rule.widths[*l]);
+    let main = pair[0].segs.iter().map(on);
+    let width = main.max_by(|a, b| a.0.total_cmp(&b.0));
     let mut note = format!(
         "coupled over {:.0} % of its length: width {:.3} mm, gap {:.3} mm, each member leaves its pads alone",
         share * 100.0,
-        rule.width as f64 / 1e6,
+        width.map_or(rule.width, |x| x.1) as f64 / 1e6,
         rule.gap as f64 / 1e6
     );
     if !off_band.is_empty() {
@@ -451,13 +460,13 @@ pub(super) fn attempt(
     }
     // Match this connection now, while there is room beside it.
     if let Some(max) = rule.max_skew {
-        let len = |pl: &Placed| length(&pl.segs);
-        let skew = len(&pair[0]) - len(&pair[1]);
+        let skew = pair[0].length() - pair[1].length();
         if skew.abs() > max as f64 {
             let short = usize::from(skew > 0.0);
             let mut all = placed.to_vec();
             all.extend(pair.iter().cloned());
-            let net = &pair[short].net;
+            // One connection: all of it is on the way.
+            let net = (pair[short].net.as_str(), &(None, vec![]));
             if let Some(added) = lengthen(env, &mut all, net, rule.gap, skew.abs(), max as f64) {
                 let own = all.split_off(placed.len());
                 if let Ok(own) = <[Placed; 2]>::try_from(own) {
@@ -486,37 +495,34 @@ pub(super) fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
     }
 }
 
-/// Give the shorter of two complete nets of a declared pair the length it lacks, over the whole
-/// net: DRC-024 sums every track, also the parts that are not coupled. Returns the length added.
+/// Give the shorter of two complete nets of a declared pair the length it lacks on the way from
+/// driver to receiver, as DRC-024 measures it. Returns the length added.
 pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed]) -> Option<f64> {
     let max = rule.max_skew? as f64;
-    let total = |net: &str| -> f64 {
-        let old = env.p.pcb.tracks.values().filter(|t| t.net == net);
-        let new = placed.iter().filter(|pl| pl.net == net);
-        old.map(|t| t.length()).sum::<f64>() + new.map(|pl| length(&pl.segs)).sum::<f64>()
-    };
-    let skew = total(&rule.positive) - total(&rule.negative);
+    let both = ways(env, placed, &[&rule.positive, &rule.negative]);
+    let of = |k: usize| both[k].0.as_ref().map(|x| x.nm);
+    let skew = of(0)? - of(1)?;
     if skew.abs() <= max {
         return None;
     }
-    let short = if skew > 0.0 {
-        &rule.negative
+    let (short, way) = if skew > 0.0 {
+        (&rule.negative, &both[1])
     } else {
-        &rule.positive
+        (&rule.positive, &both[0])
     };
     // To the middle of the tolerance: every bump takes the members apart.
     let extra = skew.abs() - max / 2.0;
     let gap = rule.gap.unwrap_or(0);
-    lengthen(env, placed, short, gap, extra, max / 2.0)
+    lengthen(env, placed, (short, way), gap, extra, max / 2.0)
 }
 
-/// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly
-/// and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
+/// Add `extra` nm to the tracks of `net` in `placed` on its `way` with rectangular bumps, each
+/// checked exactly and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
 /// `spare` is missing in the end. Returns the length added.
-fn lengthen(
+pub(super) fn lengthen(
     env: &Env,
     placed: &mut [Placed],
-    net: &str,
+    (net, way): (&str, &Way),
     gap: Nm,
     extra: f64,
     spare: f64,
@@ -545,6 +551,17 @@ fn lengthen(
             ((k, i), bar(l, a, b, placed[k].widths[l]))
         })
         .collect();
+    for &k in &mine {
+        let necks = placed[k].necks.iter();
+        own.extend(necks.map(|&(l, a, b, w)| ((k, usize::MAX), bar(l, a, b, w))));
+    }
+    // Bumps on a branch beside the way would change nothing.
+    let (measured, origin) = way;
+    let on: BTreeSet<(usize, usize)> = match measured {
+        Some(x) if !x.pieces.is_empty() => x.pieces.iter().filter_map(|&i| origin[i]).collect(),
+        _ => order.iter().copied().collect(),
+    };
+    order.retain(|x| on.contains(x));
     let mut rest = extra;
     let mut bumps: BTreeMap<(usize, usize), Vec<[Point; 4]>> = BTreeMap::new();
     for &(k, i) in &order {
@@ -574,8 +591,8 @@ fn lengthen(
                 let three = [bar(l, p0, u0, w), bar(l, u0, u1, w), bar(l, u1, p1, w)];
                 let blocked = violation(env, &three, &[], 0, net, placed).is_some()
                     || placed.iter().filter(|o| o.net != net).any(|o| {
-                        let tracks = o.segs.iter().filter(|s| s.0 == l);
-                        tracks.map(|s| bar(l, s.1, s.2, o.widths[l])).any(|t| {
+                        let tracks = o.tracks().filter(|s| s.0 == l);
+                        tracks.map(|(l, a, b, w)| bar(l, a, b, w)).any(|t| {
                             three
                                 .iter()
                                 .any(|x| distance(&x.1, &t.1) < gap as f64 - 1.0)
@@ -668,7 +685,9 @@ fn side_by_side(
             .collect()
     };
     // Pair-aware layers: only layers where the pair's width and gap give the declared impedance.
-    let (layers, off_band) = in_band(env, rule)?;
+    let (mut layers, off_band) = in_band(env, rule)?;
+    // One offset serves the whole centreline: only the layers with the declared width.
+    layers.retain(|l| rule.widths[*l] == rule.width);
     let (la, lb) = (common(cp.a, na), common(cp.b, nb));
     let (la, lb): (Vec<usize>, Vec<usize>) = (
         la.into_iter().filter(|l| layers.contains(l)).collect(),
@@ -790,6 +809,7 @@ fn side_by_side(
         via_drill: specs[k].via_drill,
         via_diameter: specs[k].via_diameter,
         segs: m.segs[k].clone(),
+        necks: vec![],
         vias: m.vias[k].clone(),
         blind: vec![],
         shapes,
@@ -816,7 +836,7 @@ fn in_band(env: &Env, rule: &Coupled) -> Result<(Vec<usize>, Vec<String>), Strin
         let layer = env.layers[l];
         let z = impedance::geometry(&env.p.pcb.board.stackup, layer)
             .ok()
-            .and_then(|g| impedance::zdiff(g, rule.width, rule.gap).ohm());
+            .and_then(|g| impedance::zdiff(g, rule.widths[l], rule.gap).ohm());
         match z {
             Some(z) if (z - t).abs() > t * tol / 100.0 => {
                 off.push(format!("{} about {z:.1} ohm", layer.name()))
@@ -848,7 +868,7 @@ pub(super) fn impedance_on(
         .map(|&l| {
             let layer = env.layers[l];
             let e = match impedance::geometry(&env.p.pcb.board.stackup, layer) {
-                Ok(g) => impedance::zdiff(g, rule.width, rule.gap),
+                Ok(g) => impedance::zdiff(g, rule.widths[l], rule.gap),
                 Err(missing) => Estimate::Unknown { missing },
             };
             (layer.name(), e)

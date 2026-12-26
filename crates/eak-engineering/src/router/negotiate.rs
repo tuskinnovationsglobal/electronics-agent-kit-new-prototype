@@ -150,10 +150,10 @@ struct Profile {
     group: usize,
     /// Track width per stack-up plane.
     widths: Vec<Nm>,
+    /// Narrower track that may leave an outer pad the full width does not fit out of (0: none).
+    neck: Nm,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
-    /// The vias may touch SMD pads.
-    on_pads: bool,
 }
 
 /// The search grid.
@@ -315,6 +315,8 @@ struct Port {
     cost: u32,
     /// Off-grid stub: from the pad centre to (not including) the grid point.
     stub: Vec<Point>,
+    /// The stub is as narrow as `Profile::neck`.
+    neck: bool,
 }
 
 /// A port of a cluster: piece and index of its port, or `NONE` for a point of an earlier leg.
@@ -332,11 +334,23 @@ struct Leg {
     /// Group the leg started from.
     group: usize,
     segs: Vec<(usize, Point, Point)>,
+    /// Tracks as narrow as `Profile::neck`.
+    necks: Vec<(usize, Point, Point)>,
     /// Via point and index into the profile's spans.
     vias: Vec<(Point, usize)>,
     /// Grid states later connections of the net may start from or end at.
     states: Vec<u32>,
 }
+
+impl Leg {
+    fn necks_as(&self, width: Nm) -> Vec<(usize, Point, Point, Nm)> {
+        let necks = self.necks.iter();
+        necks.map(|&(l, a, b)| (l, a, b, width)).collect()
+    }
+}
+
+/// The off-grid points of a port, and whether the way over them is a neck.
+type Stub = (Vec<Point>, bool);
 
 /// One track or via, for exact conflict checks and for the maps.
 #[derive(Clone)]
@@ -406,6 +420,8 @@ struct Scratch {
     goal: Vec<u32>,
     goal_cost: Vec<u32>,
     epoch: u32,
+    /// The last search left out a via because of another via of its net.
+    own_hole: bool,
 }
 
 impl Scratch {
@@ -420,6 +436,7 @@ impl Scratch {
             goal: vec![0; n],
             goal_cost: vec![0; n],
             epoch: 0,
+            own_hole: false,
         }
     }
 }
@@ -595,6 +612,9 @@ struct GoalBox {
 
 const MAX_BOXES: usize = 8;
 
+/// Farthest a pad's own via to the plane may be before a track to the next pad is as good.
+const OWN_VIA_NM: Nm = 1_500_000;
+
 /// A few boxes around the goal cells. One box around a net's scattered pads would say nothing
 /// about the distance left inside it, and the search would flood the whole box.
 fn goal_boxes(
@@ -631,6 +651,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     let (cols, rows) = (w.field.cols, w.field.rows);
     let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
     s.epoch += 1;
+    s.own_hole = false;
     let epoch = s.epoch;
     for p in q.to {
         let st = p.state as usize;
@@ -759,6 +780,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
             }
         }
         // Layer change, or a via onto a pour.
+        s.own_hole |= has_vias && w.own_drill[i] == w.serial;
         if !has_vias || came == DIR_VIA || w.own_drill[i] == w.serial {
             continue;
         }
@@ -914,7 +936,7 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
     if pitch < QUICK_PITCH {
         // Most small boards do not need the finest grid, which has four times the points.
         let quick = start_at(env, nets, fixed, QUICK_PITCH, MAX_BOXES);
-        if quick.open() == 0 {
+        if quick.open() == 0 || env.opts.late() {
             return quick;
         }
         // A second opinion: one box is slower, but takes other routes among equally long ones.
@@ -1007,8 +1029,8 @@ impl<'a> Router<'a> {
             let p = Profile {
                 group: env.rules.of(net),
                 widths: env.widths(net),
+                neck: s.neck_or_none(),
                 spans: spans_of(env, s),
-                on_pads: env.on_pads.allows(net),
             };
             let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
@@ -1226,22 +1248,29 @@ impl<'a> Router<'a> {
         let Some(slot) = self.slot_of[q.plane] else {
             return vec![];
         };
-        let width = self.profiles[job.profile].widths[q.plane];
+        let profile = &self.profiles[job.profile];
+        let widths = (profile.widths[q.plane], profile.neck);
         ports_of(
             (self.env, self.fixed, &self.world),
             (slot, q),
-            (job.id, &job.net, width),
+            (job.id, &job.net, widths),
             &track[slot],
         )
     }
 
     /// Whether a stub of job `j` on plane `l` (from a pad to grid point `end`) is too close to a
     /// route of this run. The maps only answer that for grid points.
-    fn stub_clash(&self, j: usize, l: usize, stub: &[Point], end: Point) -> bool {
+    fn stub_clash(&self, j: usize, l: usize, port: &Port, end: Point) -> bool {
         let job = &self.jobs[j];
         let profile = &self.profiles[job.profile];
-        let half = profile.widths[l] as f64 / 2.0;
+        let width = if port.neck {
+            profile.neck
+        } else {
+            profile.widths[l]
+        };
+        let half = width as f64 / 2.0;
         let reach = self.env.max_clear.ceil() as Nm + 1;
+        let stub = &port.stub;
         stub.iter().enumerate().any(|(k, &a)| {
             let b = stub.get(k + 1).copied().unwrap_or(end);
             let p = Prim {
@@ -1289,7 +1318,7 @@ impl<'a> Router<'a> {
                 for (index, p) in self.ports[piece].iter().flatten().enumerate() {
                     let end = self.world.field.center(p.state as usize % self.world.n);
                     let mut cost = p.cost;
-                    if self.stub_clash(j, self.pieces[piece].plane, &p.stub, end) {
+                    if self.stub_clash(j, self.pieces[piece].plane, p, end) {
                         if mode.hard {
                             continue;
                         }
@@ -1367,8 +1396,7 @@ impl<'a> Router<'a> {
                     }
                     Err(_) => {
                         // Vias of this net can also be what is in the way (hole spacing).
-                        let own_vias = legs.iter().any(|l| !l.vias.is_empty());
-                        if !mode.hard && !own_vias {
+                        if !mode.hard && !self.scratch.own_hole {
                             self.jobs[j].dead[e] = true;
                         }
                         break;
@@ -1428,10 +1456,35 @@ impl<'a> Router<'a> {
             to: &dst,
             pours: &pours,
             mode,
-            limit: (self.world.slots.len() * self.world.n) as u64,
+            limit: self.reach(),
         };
-        let (end, steps) = search(&self.world, &query, &mut self.scratch);
-        self.work += steps;
+        // A pad of a net with a plane gets a via of its own, not a track to the next pad's, unless
+        // the nearest place for one is far. The balls of a grid share vias, which leaves room for
+        // the tracks out of it.
+        let mut groups = job.groups.iter().enumerate();
+        let ball = groups.any(|(g, x)| {
+            let on = |a: &Point| self.env.balls.iter().any(|b| a.dist(*b) < 1_000.0);
+            find(uf, g) == from && x.pads.iter().any(on)
+        });
+        let stack = &self.env.p.pcb.board.stackup;
+        let layer = |g: &PourGoal| stack.kind_of(self.env.layers[g.plane]);
+        let own = if !ball && pours.iter().any(|g| layer(g) == Some(LayerKind::Plane)) {
+            let direct = Query { to: &[], ..query };
+            let (end, steps) = search(&self.world, &direct, &mut self.scratch);
+            self.work += steps;
+            let far = (OWN_VIA_NM / self.world.field.pitch) as usize;
+            Some(end).filter(|end| matches!(end, End::Found(f) if f.states.len() <= far))
+        } else {
+            None
+        };
+        let end = match own {
+            Some(end) => end,
+            None => {
+                let (end, steps) = search(&self.world, &query, &mut self.scratch);
+                self.work += steps;
+                end
+            }
+        };
         let found = match end {
             End::Found(f) => f,
             other => return Err(other),
@@ -1456,14 +1509,14 @@ impl<'a> Router<'a> {
     /// Geometry of a found path, with the stubs at its ends.
     fn leg(&self, j: usize, group: usize, f: &Found, src: &[PortRef], dst: &[PortRef]) -> Leg {
         let profile = &self.profiles[self.jobs[j].profile];
-        let stub = |ports: &[PortRef], state: u32| -> Vec<Point> {
+        let stub = |ports: &[PortRef], state: u32| -> Stub {
             ports
                 .iter()
                 .filter(|p| p.state == state)
                 .min_by_key(|p| p.cost)
                 .filter(|p| p.piece != NONE)
                 .and_then(|p| self.ports[p.piece as usize].as_ref()?.get(p.index as usize))
-                .map_or_else(Vec::new, |p| p.stub.clone())
+                .map_or_else(Stub::default, |p| (p.stub.clone(), p.neck))
         };
         let (head, tail) = (
             stub(src, f.states[0]),
@@ -1480,8 +1533,10 @@ impl<'a> Router<'a> {
         let mut prims = vec![];
         let mut cost = 0.0;
         for leg in &legs {
-            for &(l, a, b) in &leg.segs {
-                let half = profile.widths[l] as f64 / 2.0;
+            let full = leg.segs.iter().map(|&s| (s, profile.widths[s.0]));
+            let necks = leg.necks.iter().map(|&s| (s, profile.neck));
+            for ((l, a, b), width) in full.chain(necks) {
+                let half = width as f64 / 2.0;
                 cost += a.dist(b) * f64::from(STEP) / self.world.field.pitch as f64;
                 prims.push(Prim {
                     via: false,
@@ -1657,7 +1712,7 @@ impl<'a> Router<'a> {
                 }
                 let route = self.build(j, mode);
                 self.put(j, route);
-                if self.work > self.budget {
+                if self.spent(self.budget) {
                     break;
                 }
             }
@@ -1671,8 +1726,15 @@ impl<'a> Router<'a> {
                 wire_length_nm: (s.wire_length_mm * 1e6) as i64,
                 vias: s.vias,
             };
+            if let Some(tell) = super::PROGRESS.get() {
+                tell(&format!(
+                    "AutoRoute: {} nets on a {:.3} mm grid, pass {pass}: {conflicts} in conflict",
+                    self.jobs.len(),
+                    self.world.field.pitch as f64 / 1e6
+                ));
+            }
             passes.push(s);
-            if conflicts == 0 || self.work > self.budget {
+            if conflicts == 0 || self.spent(self.budget) {
                 break;
             }
             if !stagnation.record(record) {
@@ -1681,6 +1743,22 @@ impl<'a> Router<'a> {
             pressure = (pressure * PRESSURE_GROWTH).min(PRESSURE_MAX);
         }
         (passes, false)
+    }
+
+    /// Most steps of one search: the whole grid, or a short way once the run has spent twice its
+    /// effort or its time. A net can have dozens of connections that each flood the board.
+    fn reach(&self) -> u64 {
+        const LAST_TRY: u64 = 200_000;
+        let all = (self.world.slots.len() * self.world.n) as u64;
+        match self.spent(self.budget.saturating_mul(2)) {
+            true => all.min(LAST_TRY),
+            false => all,
+        }
+    }
+
+    /// Whether `limit` grid steps or the time of the run are used up.
+    fn spent(&self, limit: u64) -> bool {
+        self.work > limit || self.env.opts.late()
     }
 
     /// Raise the history cost of the places where `old`, a route of job `j` that is no longer in
@@ -1747,7 +1825,7 @@ impl<'a> Router<'a> {
                 if job.route.open.iter().all(|&e| job.dead[e]) {
                     continue;
                 }
-                if self.work > limit {
+                if self.spent(limit) {
                     return;
                 }
                 let old = self.take(j);
@@ -1803,7 +1881,7 @@ impl<'a> Router<'a> {
         for _ in 0..CLEANUP_ROUNDS {
             let mut gone: Vec<Rect> = vec![];
             for j in 0..self.jobs.len() {
-                if self.work > limit {
+                if self.spent(limit) {
                     return;
                 }
                 let route = &self.jobs[j].route;
@@ -1857,6 +1935,7 @@ impl<'a> Router<'a> {
                     via_drill: spec.via_drill,
                     via_diameter: spec.via_diameter,
                     segs: leg.segs.clone(),
+                    necks: leg.necks_as(profile.neck),
                     vias: through,
                     blind,
                     shapes: vec![],
@@ -1884,6 +1963,7 @@ impl<'a> Router<'a> {
                             blocked_by: vec![],
                             at: Some(a),
                             layer: leg.segs.first().map(|s| env.layers[s.0]),
+                            pour: None,
                             detail: format!("CLEARANCE_CONFLICT: {why}"),
                         },
                     });
@@ -1897,6 +1977,7 @@ impl<'a> Router<'a> {
         for j in 0..self.jobs.len() {
             for e in self.jobs[j].route.open.clone() {
                 let failure = self.explain(j, e, &placed, &mut other_maps, &mut scratch);
+                let failure = self.or_pour(j, e, failure);
                 open.push(Open {
                     net: self.jobs[j].net.clone(),
                     failure,
@@ -1911,7 +1992,7 @@ impl<'a> Router<'a> {
             ripups: self.ripups,
             stagnated,
             pitch: self.world.field.pitch,
-            exhausted: self.work > self.budget,
+            exhausted: self.spent(self.budget),
         }
     }
 
@@ -1934,6 +2015,7 @@ impl<'a> Router<'a> {
             blocked_by: vec![],
             at: None,
             layer: None,
+            pour: None,
             detail,
         };
         let soft = Mode {
@@ -1967,10 +2049,11 @@ impl<'a> Router<'a> {
                 let mut f = fail(
                     FailReason::PadNotEscapable,
                     format!(
-                        "PAD_NOT_ESCAPABLE: no {} track can leave the pad {}: {}",
+                        "PAD_NOT_ESCAPABLE: no {} track can leave the pad {}: {}{}",
                         mm(env.widths(&net)[l] as f64),
                         super::at(env, l, at),
-                        blocker(env, l, at, &net, placed)
+                        blocker(env, l, at, &net, placed),
+                        self.class_that_fits(j, g)
                     ),
                 );
                 f.at = Some(at);
@@ -1983,6 +2066,13 @@ impl<'a> Router<'a> {
             return fail(
                 FailReason::BudgetExhausted,
                 "BUDGET_EXHAUSTED: the search limit was reached before a path was found".into(),
+            );
+        }
+        if self.env.opts.late() {
+            return fail(
+                FailReason::BudgetExhausted,
+                "BUDGET_EXHAUSTED: no path was found, and the time limit left none to find out why"
+                    .into(),
             );
         }
         let k = self.jobs[j].profile;
@@ -2132,6 +2222,61 @@ impl<'a> Router<'a> {
         )
     }
 
+    /// `f`, or the copper area to add where the declared current of job `j` is too much for a track.
+    fn or_pour(&self, j: usize, e: usize, mut f: RouteFailure) -> RouteFailure {
+        /// Tracks wider than this are laid as areas.
+        const WIDEST_TRACK: Nm = 1_000_000;
+        let (env, job) = (self.env, &self.jobs[j]);
+        let pieces = &job.groups[job.edges[e].0].pieces;
+        let l = pieces.first().map_or(0, |&p| self.pieces[p].plane);
+        let pour = pour_request(env, &job.net, l).filter(|x| x.width >= WIDEST_TRACK);
+        let track = matches!(
+            f.reason,
+            FailReason::PadNotEscapable | FailReason::NoPath | FailReason::BlockedByRoutes
+        );
+        let Some(pour) = pour.filter(|_| track) else {
+            return f;
+        };
+        f.reason = FailReason::PourNeeded;
+        f.detail = format!(
+            "POUR_NEEDED: {:.1} A needs {} of copper, and no track that wide joins the pads. Use a copper area: AddZone on {} with the outline in `pour`, shaped around other nets, on more layers if it is too narrow, with at least {} via(s) wherever the current changes layer ({})",
+            pour.amps,
+            mm(pour.width as f64),
+            pour.layer.name(),
+            pour.vias,
+            f.detail
+        );
+        f.pour = Some(pour);
+        f
+    }
+
+    /// For a pad closer to its neighbours than the clearance: the net class it needs.
+    fn class_that_fits(&self, j: usize, group: usize) -> String {
+        let (env, job) = (self.env, &self.jobs[j]);
+        let pads = job.groups[group].pieces.iter().map(|&p| &self.pieces[p]);
+        let Some(q) = pads.clone().find(|q| q.pad) else {
+            return String::new();
+        };
+        let layer = env.layers[q.plane];
+        let other =
+            |it: &&CopperItem| it.kind == ItemKind::Pad && it.layer == layer && it.net != job.net;
+        let copper = env.geo.copper.iter().filter(other);
+        let gap = copper
+            .map(|it| distance(&it.shape, &q.shape))
+            .fold(f64::INFINITY, f64::min);
+        let class = env.p.constraints.class_for(&job.net);
+        let bb = q.shape.bbox();
+        let least = env.p.constraints.min_clearance as f64;
+        if gap >= class.clearance as f64 || gap < least {
+            return String::new();
+        }
+        format!(
+            "; the next pad is {} away: a net class for these nets with a clearance of at most that and tracks of at most {} fits (UpsertNetClass)",
+            mm(gap),
+            mm(bb.width().min(bb.height()).min(class.track_width) as f64)
+        )
+    }
+
     /// Whether fixed obstacles leave a route only a pocket around the end `ports`.
     fn shut_in(&self, j: usize, ports: &[PortRef], scratch: &mut Scratch) -> bool {
         let job = &self.jobs[j];
@@ -2217,11 +2362,12 @@ fn clear(
 
 /// Where a track of net `id` may meet piece `q` on routing slot `slot` (`map`: the closed cells
 /// there): the open grid points on it and, for a pad with hardly any, stubs that leave its
-/// centre straight along an axis.
+/// centre straight along an axis. If a track of full width has no way out of an outer pad, the stubs
+/// are as narrow as `neck` until the full width fits.
 fn ports_of(
     (env, fixed, w): (&Env, &[Placed], &World),
     (slot, q): (usize, &Piece),
-    (id, net, width): (u16, &str, Nm),
+    (id, net, (width, neck)): (u16, &str, (Nm, Nm)),
     map: &[u16],
 ) -> Vec<Port> {
     let field = &w.field;
@@ -2241,18 +2387,64 @@ fn ports_of(
                 state: (base + i) as u32,
                 cost,
                 stub: vec![],
+                neck: false,
             });
         }
     });
     if !q.pad || out.len() >= 3 {
         return out;
     }
+    leave_straight(
+        (env, fixed, w),
+        (slot, q),
+        (id, net, width),
+        (map, &[0], 2),
+        &mut out,
+    );
+    let outer = q.plane == 0 || q.plane + 1 == env.layers.len();
+    if out.is_empty() && outer && neck > 0 && neck < width {
+        // Neighbours at fine pitch have to spread before they widen: offer every length, and
+        // ends to either side.
+        const ASIDE: [Nm; 7] = [0, 200_000, -200_000, 400_000, -400_000, 600_000, -600_000];
+        leave_straight(
+            (env, fixed, w),
+            (slot, q),
+            (id, net, neck),
+            (map, &ASIDE, usize::MAX),
+            &mut out,
+        );
+        out.iter_mut().for_each(|p| p.neck = true);
+    }
+    out
+}
+
+/// Stubs of `width` from the centre of pad `q` straight along an axis, with a 45-degree end where
+/// the grid point lies beside it: each way to the nearest `most` open grid points, once for every
+/// distance to the side in `asides`.
+fn leave_straight(
+    (env, fixed, w): (&Env, &[Placed], &World),
+    (slot, q): (usize, &Piece),
+    (id, net, width): (u16, &str, Nm),
+    (map, asides, most): (&[u16], &[Nm], usize),
+    out: &mut Vec<Port>,
+) {
+    let field = &w.field;
+    let base = slot * w.n;
+    let center = core_center(&q.shape.core);
+    let units = f64::from(STEP) / field.pitch as f64;
     let bb = q.shape.bbox();
-    for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+    let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let ways = ways
+        .into_iter()
+        .flat_map(|u| asides.iter().map(move |s| (u, *s)));
+    for ((ux, uy), s) in ways {
         let size = if ux != 0 { bb.width() } else { bb.height() };
         let (mut t, mut found, mut last) = (0, 0, None);
-        while t <= size / 2 + 1_500_000 && found < 2 {
-            let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
+        while t <= size / 2 + 1_500_000 && found < most {
+            let at = field.nearest(Point::new(
+                center.x + ux * t + uy * s,
+                center.y + uy * t + ux * s,
+            ));
             t += field.pitch;
             let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], id)) else {
                 continue;
@@ -2277,23 +2469,33 @@ fn ports_of(
                     state: (base + i) as u32,
                     cost: ((along as f64 + 0.4 * aside as f64) * units) as u32,
                     stub: vec![center, bend],
+                    neck: false,
                 });
                 found += 1;
             }
         }
     }
-    out
 }
 
 /// Geometry of a found path between a stub at each end: `head` from the start pad to the first
 /// grid point, `tail` from the last one, both given outwards from their pad.
-fn trace(w: &World, profile: &Profile, f: &Found, head: Vec<Point>, tail: Vec<Point>) -> Leg {
+fn trace(w: &World, profile: &Profile, f: &Found, head: Stub, tail: Stub) -> Leg {
     let n = w.n;
     let mut leg = Leg::default();
     let first = f.states[0];
     let last = f.states[f.states.len() - 1];
-    let mut run: Vec<Point> = head;
     let mut slot = first as usize / n;
+    // A neck is a track of its own up to the grid point.
+    let neck = |leg: &mut Leg, (mut way, narrow): Stub, state: u32| -> Vec<Point> {
+        if !narrow {
+            return way;
+        }
+        let (k, i) = (state as usize / n, state as usize % n);
+        way.push(w.field.center(i));
+        push_run(&mut leg.necks, w.slots[k], &way);
+        vec![]
+    };
+    let mut run: Vec<Point> = neck(&mut leg, head, first);
     let mut spans = f.vias.iter();
     let reuse = |leg: &mut Leg, i: usize, span: usize| {
         let s = profile.spans[span];
@@ -2324,7 +2526,7 @@ fn trace(w: &World, profile: &Profile, f: &Found, head: Vec<Point>, tail: Vec<Po
             leg.vias.push((w.field.center(i), span));
             reuse(&mut leg, i, span);
         }
-        None => run.extend(tail.into_iter().rev()),
+        None => run.extend(neck(&mut leg, tail, last).into_iter().rev()),
     }
     push_run(&mut leg.segs, w.slots[slot], &run);
     leg.states.sort_unstable();
@@ -2514,9 +2716,26 @@ fn fixed_maps(
         }
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    // Areas tracks of other nets keep out of (DRC-041), but for the surroundings of pads.
+    for g in env.guards {
+        let Some(k) = slots.iter().position(|&s| env.layers[s] == g.layer) else {
+            continue;
+        };
+        let id = match &g.nets[..] {
+            [net] => map_id(env, net),
+            _ => CLOSED,
+        };
+        let half = half(slots[k]);
+        let grow = if g.pour { 0.0 } else { half };
+        let map = &mut track[k];
+        field.cells(&g.shape.core, g.shape.radius + grow, |i| {
+            if map[i] == 0 && g.holds(field.center(i), half) {
+                map[i] = id;
+            }
+        });
+    }
     // No via on an SMD pad, also not on one of its own net (DRC-036).
-    let off_pads = env.no_via_pads.iter().filter(|_| !profile.on_pads);
-    for (l, s) in off_pads {
+    for (l, s) in env.no_via_pads {
         for (map, sp) in via.iter_mut().zip(&profile.spans) {
             if (sp.lo..=sp.hi).contains(l) {
                 close(map, &s.core, s.radius + sp.diameter as f64 / 2.0, CLOSED);

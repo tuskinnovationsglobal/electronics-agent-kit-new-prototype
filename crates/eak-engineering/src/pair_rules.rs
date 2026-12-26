@@ -7,7 +7,7 @@
 
 use crate::clearance;
 use crate::impedance::{self, PairLimits, PairSize};
-use crate::routing_intel::net_spec;
+use crate::routing_intel::{fast_pairs, net_spec};
 use eak_core::{Constraints, CopperLayer, DiffPairRule, LayerKind, Nm, Project};
 
 /// Tolerance of a declared target impedance without one, in percent (EAK default; the usual
@@ -42,6 +42,36 @@ pub fn tolerance_pct(d: &DiffPairRule) -> Option<f64> {
 pub fn max_skew(d: &DiffPairRule) -> Option<Nm> {
     let default = d.target_zdiff_ohm.map(|_| DEFAULT_MAX_SKEW);
     d.max_skew.or(default)
+}
+
+/// Longest stretch a fast pair may run uncoupled beyond the fan-out at its pads (EAK default).
+pub const MAX_UNCOUPLED: Nm = 2_500_000;
+/// The same for the data lines of USB 2.0, whose edges take 500 ps or more (EAK default).
+pub const MAX_UNCOUPLED_USB2: Nm = 10_000_000;
+/// Less of its length coupled than this, in percent, is an error for a pair with a target impedance.
+pub const LEAST_COUPLED_PCT: f64 = 85.0;
+
+/// How a pair misses the coupling it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apart {
+    Somewhat,
+    /// As good as two single tracks where it matters.
+    Badly,
+}
+
+/// Judge the coupled share of a pair and its longest uncoupled stretch (`FanOut::coupled_beyond`).
+/// USB 2.0 is judged by the stretch alone: its rise time makes a longer breakout harmless.
+pub fn apart(d: &DiffPairRule, (share, stretch): (f64, f64)) -> Option<Apart> {
+    let up = d.positive.to_ascii_uppercase();
+    let fast = ["SS", "TX", "RX"].iter().any(|w| up.contains(w));
+    let usb = up.contains("USB") || matches!(up.as_str(), "D+" | "DP");
+    if usb && !fast {
+        return (stretch > MAX_UNCOUPLED_USB2 as f64).then_some(Apart::Badly);
+    }
+    if share * 100.0 < LEAST_COUPLED_PCT || stretch > MAX_UNCOUPLED as f64 {
+        return Some(Apart::Badly);
+    }
+    (share * 100.0 < crate::router::MIN_COUPLED_PCT).then_some(Apart::Somewhat)
 }
 
 /// Signal layers, top to bottom.
@@ -98,6 +128,35 @@ fn mm(v: Nm) -> f64 {
     v as f64 / 1e6
 }
 
+/// The usual impedance of a pair with these names (`routing_intel::fast_pairs`).
+fn named_target(positive: &str, negative: &str) -> Option<f64> {
+    let nets = [positive, negative].map(String::from).into();
+    let (_, _, ohm) = fast_pairs(&nets).pop()?;
+    ohm.trim_end_matches(" ohm").parse().ok()
+}
+
+/// The width that meets the target of `d` on `layer` at its declared gap: the declared one where it
+/// is in the band. `None` without a target, a width, a gap or a model for the layer.
+pub fn width_on(p: &Project, d: &DiffPairRule, layer: CopperLayer) -> Option<Nm> {
+    let (width, gap, target) = (d.width?, d.gap?, d.target_zdiff_ohm?);
+    let band = target * tolerance_pct(d)? / 100.0;
+    let stack = &p.pcb.board.stackup;
+    let g = impedance::geometry(stack, layer).ok()?;
+    let now = impedance::zdiff(g, width, gap).ohm();
+    if now.is_some_and(|z| (z - target).abs() <= band) {
+        return Some(width);
+    }
+    let limits = PairLimits {
+        width: None,
+        gap: Some(gap),
+        min_width: p.constraints.min_track_width,
+        min_gap: gap,
+        prefer_width: width,
+    };
+    let found = impedance::pair_for(stack, layer, target, &limits).ok()?;
+    Some(found.width)
+}
+
 /// Width and gap that meet the target of `d` on this stack-up, whatever it declares.
 pub fn suggestion(p: &Project, d: &DiffPairRule) -> Option<String> {
     let (layer, s) = size(p, d, d.target_zdiff_ohm?, (None, None)).ok()?;
@@ -142,6 +201,12 @@ pub fn out_of_band(p: &Project, d: &DiffPairRule) -> Option<String> {
 
 /// `d` with the figures it leaves out.
 pub fn complete(p: &Project, d: &DiffPairRule) -> Completed {
+    let mut named = d.clone();
+    let bare = d.target_zdiff_ohm.is_none() && d.width.is_none() && d.gap.is_none();
+    if bare {
+        named.target_zdiff_ohm = named_target(&d.positive, &d.negative);
+    }
+    let d = &named;
     let mut rule = d.clone();
     rule.zdiff_tolerance_pct = tolerance_pct(d);
     rule.max_skew = max_skew(d);
@@ -151,6 +216,11 @@ pub fn complete(p: &Project, d: &DiffPairRule) -> Completed {
         derived: false,
         unreachable: None,
     };
+    if let Some(ohm) = d.target_zdiff_ohm.filter(|_| bare) {
+        out.notes.push(format!(
+            "no figure declared: {ohm} ohm is used, usual for a pair with this name; check it against the interface standard"
+        ));
+    }
     if d.max_skew.is_none() && d.target_zdiff_ohm.is_some() {
         out.notes.push(format!(
             "skew limit undeclared: EAK's default {:.3} mm is used",
@@ -257,6 +327,37 @@ mod tests {
                 assert_eq!(complete(&p, &done.rule).rule, done.rule);
             }
         }
+    }
+
+    /// The distance to the plane differs from layer to layer: so does the width at one gap.
+    #[test]
+    fn every_layer_with_a_model_has_a_width_that_meets_the_target() {
+        let p = board(Stackup::template(8, 1_600_000, "FR-4", FR4_ER));
+        let stack = &p.pcb.board.stackup;
+        for target in [90.0, 100.0] {
+            let d = complete(&p, &pair(Some(target))).rule;
+            let sized: Vec<f64> = signal_layers(&p)
+                .filter_map(|l| {
+                    let g = impedance::geometry(stack, l).unwrap();
+                    impedance::zdiff(g, width_on(&p, &d, l)?, d.gap?).ohm()
+                })
+                .collect();
+            assert!(sized.len() >= 2, "{target}: {sized:?}");
+            let met = |z: &f64| (z - target).abs() <= target * 0.1;
+            assert!(sized.iter().all(met), "{target}: {sized:?}");
+        }
+    }
+
+    #[test]
+    fn a_pair_with_a_known_name_and_no_figure_gets_the_usual_impedance() {
+        let p = board(Stackup::template(4, 1_600_000, "FR-4", FR4_ER));
+        let mut d = pair(None);
+        (d.positive, d.negative) = ("USB_DP".into(), "USB_DM".into());
+        let done = complete(&p, &d);
+        assert_eq!(done.rule.target_zdiff_ohm, Some(90.0));
+        assert!(done.derived, "{done:?}");
+        d.gap = Some(200_000);
+        assert_eq!(complete(&p, &d).rule.target_zdiff_ohm, None);
     }
 
     #[test]

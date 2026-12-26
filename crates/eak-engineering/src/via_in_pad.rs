@@ -51,6 +51,27 @@ impl SmdPad<'_> {
     }
 }
 
+impl SmdPad<'_> {
+    /// Whether a via of `diameter` never fits on the pad, filled or not: a land narrower than it.
+    /// Balls are left out: filled vias in small balls are usual.
+    pub fn too_small_for(&self, diameter: Nm) -> bool {
+        let bb = self.shape().bbox();
+        self.usage == PadUse::Ordinary && bb.width().min(bb.height()) < diameter
+    }
+
+    /// Whether a hole of `drill` at `at` lies wholly inside the pad.
+    pub fn encloses(&self, at: Point, drill: Nm) -> bool {
+        const AROUND: u32 = 32;
+        let r = drill as f64 / 2.0 - 2.0;
+        (0..AROUND).all(|k| {
+            let angle = f64::from(k) * std::f64::consts::TAU / f64::from(AROUND);
+            let (x, y) = (r * angle.cos(), r * angle.sin());
+            self.shape()
+                .contains(Point::new(at.x + x as Nm, at.y + y as Nm))
+        })
+    }
+}
+
 fn usage(def: &FootprintDef, pad: &PadDef) -> PadUse {
     let smd = def.pads.iter().filter(|x| x.kind == PadKind::Smd);
     let round = smd.filter(|x| x.shape == PadShape::Circle).count();

@@ -91,3 +91,32 @@ fn the_clear_flag_round_trips_and_older_command_json_still_decodes() {
     assert_eq!(v["clear_max_component_height"], true);
     assert_eq!(serde_json::from_value::<C>(v).unwrap(), clear);
 }
+
+/// A class named Default is the default class, not a second one beside it.
+#[test]
+fn a_net_class_named_default_changes_the_default_class() {
+    let mut e = Engine::in_memory(Project::new("rules"));
+    let class = |name: &str, nets: &[&str], via: i64| C::UpsertNetClass {
+        class: eak_core::NetClass {
+            name: name.into(),
+            nets: nets.iter().map(|n| n.to_string()).collect(),
+            track_width: 100_000,
+            via_drill: via / 2,
+            via_diameter: via,
+            ..e_default()
+        },
+        clear_target_z0: false,
+    };
+    assert!(run(&mut e, class("Fine", &["A", "B"], 500_000)).accepted);
+    assert!(run(&mut e, class("default", &["A"], 400_000)).accepted);
+    let c = &e.project().constraints;
+    assert_eq!(c.net_classes.len(), 1);
+    assert_eq!(c.default_class.name, "Default");
+    assert_eq!(c.class_for("A").via_diameter, 400_000);
+    assert_eq!(c.class_for("ANY").via_diameter, 400_000);
+    assert_eq!(c.class_for("B").via_diameter, 500_000);
+}
+
+fn e_default() -> eak_core::NetClass {
+    Project::new("defaults").constraints.default_class
+}
