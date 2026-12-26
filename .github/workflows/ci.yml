@@ -6,11 +6,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Every commit on main gets its own run (the release workflow needs a green run for the
-  # exact commit); a pull request keeps one run per branch.
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # A newer push to a pull request supersedes the run before it; runs on main always finish.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # One run per branch, main included: a newer push supersedes the run before it. During a
+  # merge sprint only the newest commit on main needs a full run, and the release workflow
+  # still refuses a commit without a green run of its own.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -143,6 +143,8 @@ jobs:
   # The one-line installers against fake packages: which release they pick, that an older install is replaced
   # and nothing else is deleted. About a minute; builds nothing. macOS on main only, as below.
   installers:
+    # Pull requests run the Linux and Windows test jobs only; this job runs on main.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +170,8 @@ jobs:
   # release.yml runs only for tags, so prove its bundle configuration here: an unoptimised .deb built the same
   # way must carry eak and eak-mcp beside the app, and they must report the version they were built with.
   packaging:
+    # Runs on main only, like the installers job.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       EAK_RELEASE_VERSION: 0.0.0-ci.1
