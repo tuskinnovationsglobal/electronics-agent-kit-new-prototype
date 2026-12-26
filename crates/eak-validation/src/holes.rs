@@ -9,6 +9,7 @@ use eak_core::{CopperLayer, Nm, ObjectClass, PadKind, Point, Project, Rect, Side
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind, Shape};
 use eak_engineering::fill_view::rects_of;
+use eak_engineering::via_in_pad::{smd_pads, PadUse};
 use std::collections::BTreeSet;
 
 /// Clearance-matrix class of a copper item (Phase 1 C5): pads are SMD or TH by their footprint
@@ -251,6 +252,40 @@ pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
                     "Move {} so its hole is at least {} inside the board edge.",
                     h.label,
                     mm(min as f64)
+                )),
+            );
+        }
+    }
+    f
+}
+
+/// DRC-036: vias that touch an SMD pad, of any net, once for each pad and via. Exposed pads and
+/// tabs are left out: their vias are there on purpose.
+pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
+    let stack = &p.pcb.board.stackup;
+    let pads = smd_pads(p, &g.copper);
+    let mut f = Vec::new();
+    for v in p.pcb.vias.values() {
+        let span = (v.from, v.to);
+        for pad in pads.iter().filter(|x| x.usage != PadUse::Thermal) {
+            if !pad.under(stack, (v.position, v.diameter), span) {
+                continue;
+            }
+            let drilled = pad.under(stack, (v.position, v.drill), span);
+            let what = if drilled { "drills into" } else { "overlaps" };
+            let label = pad.item.label();
+            f.push(
+                finding(
+                    "DRC-036",
+                    Warning,
+                    format!("via {} ({}) {what} SMD {label}", v.id, v.net),
+                    vec![v.id.clone(), pad.footprint().clone()],
+                    Some(v.position),
+                )
+                .key(&label)
+                .fix(format!(
+                    "Move via {} off the pad and join it with a short track, or have it filled and capped.",
+                    v.id
                 )),
             );
         }

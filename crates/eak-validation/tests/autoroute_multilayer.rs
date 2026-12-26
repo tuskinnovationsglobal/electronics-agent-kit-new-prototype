@@ -309,9 +309,9 @@ fn the_same_board_routes_to_the_same_copper_every_run() {
     // updates these values (and says so in its commit). route_ref4 is placed by AutoPlace, so a
     // deliberate placement change updates it too (last: small boards try the 0.1 mm grid first).
     let pinned: [(&str, (usize, usize, u64)); 3] = [
-        ("route_inner_keepout", (7, 4, 0x155f_c5aa_f2bf_aae9)),
-        ("route_ref4", (25, 8, 0xdaa9_33e0_51e8_200c)),
-        ("route_constrained4", (16, 5, 0x3bba_4cb4_f34e_b1f7)),
+        ("route_inner_keepout", (7, 4, 0xe76c_bc91_8a0b_9d17)),
+        ("route_ref4", (25, 8, 0x0835_f600_471a_4c5a)),
+        ("route_constrained4", (16, 5, 0xf3d2_e604_a8b8_84ff)),
     ];
     let mut mismatches = Vec::new();
     for (board, want) in pinned {

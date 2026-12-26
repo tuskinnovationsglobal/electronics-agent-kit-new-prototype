@@ -51,6 +51,22 @@
     matching of net groups, no layer assignment by impedance for single nets. The router remains a
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
+- **Addition of 2026-12-25, after the engineer test of release candidate 8:**
+  - **No via on an SMD pad**, of its own net either. If connections stay open that way, the
+    board is routed again with such vias allowed, first for the nets left open, then for all nets,
+    and a run that leaves fewer connections open is kept: the strict rule alone lost connections on
+    two benchmark boards. A board that cannot be completed therefore takes up to three runs.
+    Two kinds of pad are left out: balls of a ball grid, where a via on the ball stays possible at
+    a high price, and exposed pads and tabs, which need thermal vias. **DRC-036** (warning) reports
+    every other via on an SMD pad, balls included, whoever placed it. There is no setting per net
+    class or fabricator yet; the rule can be re-graded or switched off in the project (ADR-0046).
+  - **The gap of a declared pair replaces the net-class clearance between its members.** Before, a
+    pair with a gap below that clearance was refused and routed as two nets. The board minimum,
+    voltage, net-pair and matrix rules still apply between them.
+  - **DRC-037** (warning) reports a declared pair with less than 60 % of its length coupled, by the
+    measure of `coupled_fraction`.
+  - **A net that new routes cut apart is reported as failed**, also when it was whole before the run.
+    Only nets with an open connection before the run were looked at.
 - **Addition of 2026-12-25, quick grid:** a board small enough for the 0.05 mm pitch is first routed
   at 0.1 mm. If that leaves something open, the board is also routed at 0.05 mm, and the result with
   fewer open connections is used. A pitch given by the caller is used as it is.

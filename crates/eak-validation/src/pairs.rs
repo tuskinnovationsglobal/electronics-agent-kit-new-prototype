@@ -4,9 +4,13 @@
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{segment_segment_distance, to_mm};
-use eak_core::{DiffPairRule, Nm, Project, Track};
+use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::impedance::{self, Estimate};
+use eak_engineering::router::coupled_share;
 use std::collections::BTreeMap;
+
+/// DRC-037: least share of a declared pair's length that runs coupled, in percent.
+const MIN_COUPLED_PCT: f64 = 60.0;
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     let src = "Project differential-pair declarations (ADR-0055)";
@@ -28,6 +32,12 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
             "Differential pair impedance",
             "each coupled positive-member track (a negative track on its layer within twice the declared gap, else twice its width): Zdiff from its width, that gap and the stack-up, within the declared target ± tolerance",
             "IPC-2141A eq. 4-9 / 4-10 estimates via eak_engineering::impedance (typically within ±10 % of a field solver); the fabricator's controlled-impedance stack-up is authoritative",
+        ),
+        rule(
+            "DRC-037",
+            "Differential pair coupled length",
+            format!("≥ {MIN_COUPLED_PCT} % of the members' track length has the other member beside it on the same layer, at most 1.5 x the declared gap away"),
+            "EAK default (engineering judgement, not a standard value)",
         ),
     ]
 }
@@ -70,7 +80,7 @@ fn check_pair(
     let name = format!("{}/{}", pair.positive, pair.negative);
     let (pos, neg) = (tracks(p, &pair.positive), tracks(p, &pair.negative));
     if pos.is_empty() || neg.is_empty() {
-        for rule in ["DRC-024", "DRC-025", "DRC-026"] {
+        for rule in ["DRC-024", "DRC-025", "DRC-026", "DRC-037"] {
             note(rule, format!("{name}: a member has no tracks"));
         }
         return;
@@ -125,6 +135,33 @@ fn check_pair(
             )
         }
         (Some(_), Some(_)) => {}
+    }
+    // DRC-037: how much of the pair runs coupled.
+    if let Some(want) = pair.gap {
+        let pieces = |ts: &[&Track]| -> Vec<(CopperLayer, Point, Point, Nm)> {
+            let mut out = vec![];
+            for t in ts {
+                let path = t.path();
+                out.extend(path.windows(2).map(|w| (t.layer, w[0], w[1], t.width)));
+            }
+            out
+        };
+        let pct = coupled_share(&pieces(&pos), &pieces(&neg), want).0 * 100.0;
+        if pct < MIN_COUPLED_PCT {
+            let msg = format!("pair {name}: only {pct:.0} % of its length runs coupled");
+            let objs = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
+            f.push(
+                finding("DRC-037", Warning, msg, objs, Some(pos[0].a))
+                    .key(&name)
+                    .measured(pct, "%")
+                    .required(Bound::Min, MIN_COUPLED_PCT, "%")
+                    .fix(format!(
+                        "Place the parts so the pads of {name} face each other, or route the members side by side at the pair gap."
+                    )),
+            );
+        }
+    } else {
+        note("DRC-037", format!("{name}: no gap declared"));
     }
     // DRC-026: differential impedance of each coupled positive track.
     let (Some(target), Some(tol)) = (pair.target_zdiff_ohm, pair.zdiff_tolerance_pct) else {

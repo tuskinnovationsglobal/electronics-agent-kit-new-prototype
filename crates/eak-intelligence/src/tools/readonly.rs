@@ -58,7 +58,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_routing",
-            "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs (declared ones are routed coupled and length matched), per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
+            "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs (declared ones are routed coupled where they fit, and length matched), per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
             obj(
                 &[(
                     "preview",
@@ -564,7 +564,7 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "net_specs": specs,
         "shorts": conn.shorts.len(),
         "limitations": [
-            "only pairs declared with SetDiffPair (with a gap, or a target impedance it can be derived from) are routed coupled and length matched to max_skew; a pair listed here by net name alone is routed as two nets",
+            "only pairs declared with SetDiffPair (with a gap, or a target impedance it can be derived from) are routed coupled where both members fit, and length matched to max_skew (DRC-037 reports a mostly uncoupled one); a pair listed here by net name alone is routed as two nets",
             "the router routes on every signal layer with through vias, and blind/buried vias only of a span the board allows (SetViaSpans); plane layers are not routed on, pads of a plane's net are joined to it with a via; differential pairs change layers with through vias only",
             "widths are IPC-2221 current sizing only; length matching covers the two members of a declared pair, not groups of nets; no return-path analysis",
             "a dry run is not applied: run AutoRoute, then verify_routing",

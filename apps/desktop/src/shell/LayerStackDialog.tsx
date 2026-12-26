@@ -333,7 +333,7 @@ function PairsTab({ snapshot, busy, edit }: TabProps) {
   );
   return (
     <section aria-label="Differential pairs">
-      <p className="muted hint">The router keeps a declared pair coupled, and DRC checks its gap, skew and impedance. A figure left empty is undeclared, so its check says unknown.</p>
+      <p className="muted hint">The router couples a declared pair where both members fit side by side, and routes the rest as single tracks. DRC checks its gap, skew and impedance, and warns when less than 60 % of it runs coupled. A figure left empty is undeclared, so its check says unknown.</p>
       {error && <p role="alert" className="error">{error}</p>}
       {pairs.length === 0 ? (
         <p className="empty-state">No differential pairs declared.</p>

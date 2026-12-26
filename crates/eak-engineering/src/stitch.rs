@@ -628,6 +628,14 @@ mod tests {
         for v in &plan.vias {
             assert!((v.position.x - Point::mm(20.0, 0.0).x).abs() > 300_000);
         }
+        // No via on an SMD pad (DRC-036).
+        let copper = crate::copper::obstacles(&q);
+        for pad in crate::via_in_pad::smd_pads(&q, &copper) {
+            for v in &plan.vias {
+                let at = (v.position, v.diameter);
+                assert!(!pad.under(&q.pcb.board.stackup, at, (v.from, v.to)));
+            }
+        }
         // Nothing left to do on a second run.
         let again = super::plan(&q, Some("GND"));
         assert!(again.vias.is_empty(), "{:?}", again.vias);

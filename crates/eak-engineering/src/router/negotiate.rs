@@ -81,11 +81,14 @@ impl Rules {
                 .net_pair_rules
                 .iter()
                 .any(|r| r.net_a == net || r.net_b == net);
+            // So does a pair gap below the class clearance.
+            let mut pairs = c.diff_pairs.iter().filter(|d| d.has(net));
+            let close_pair = pairs.any(|d| d.gap.is_some_and(|g| g < class.clearance));
             (
                 class.name.clone(),
                 class.clearance,
                 c.net_voltages_v.get(net).map(|v| v.to_bits()),
-                if in_pair_rule {
+                if in_pair_rule || close_pair {
                     net.to_string()
                 } else {
                     String::new()
@@ -148,6 +151,8 @@ struct Profile {
     widths: Vec<Nm>,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
+    /// The vias may touch SMD pads.
+    on_pads: bool,
 }
 
 /// The search grid.
@@ -1002,6 +1007,7 @@ impl<'a> Router<'a> {
                 group: env.rules.of(net),
                 widths: env.widths(net),
                 spans: spans_of(env, s),
+                on_pads: env.on_pads.allows(net),
             };
             let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
@@ -2507,6 +2513,15 @@ fn fixed_maps(
         }
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    // No via on an SMD pad, also not on one of its own net (DRC-036).
+    let off_pads = env.no_via_pads.iter().filter(|_| !profile.on_pads);
+    for (l, s) in off_pads {
+        for (map, sp) in via.iter_mut().zip(&profile.spans) {
+            if (sp.lo..=sp.hi).contains(l) {
+                close(map, &s.core, s.radius + sp.diameter as f64 / 2.0, CLOSED);
+            }
+        }
+    }
 
     // Holes: copper to hole (DRC-018) and hole to hole (DRC-019, also within a net).
     let hole_gap = |k: ObjectClass| {

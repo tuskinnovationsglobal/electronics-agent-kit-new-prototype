@@ -96,6 +96,7 @@ pub(in crate::router) fn couple(
             group: env.rules.of(nets[m]),
             widths: vec![rule.width; nl],
             spans: spans_of(env, spec),
+            on_pads: env.on_pads.allows(nets[m]),
         };
         Some(Member {
             net: nets[m],
@@ -113,6 +114,7 @@ pub(in crate::router) fn couple(
         group: p.profile.group,
         widths: vec![2 * rule.width + rule.gap; nl],
         spans: vec![],
+        on_pads: false,
     };
     let core = fixed_maps(env, &field, &slots, &wide, placed, ALL_PARTS).0;
     let drill = p.profile.spans.iter().chain(&n.profile.spans);
