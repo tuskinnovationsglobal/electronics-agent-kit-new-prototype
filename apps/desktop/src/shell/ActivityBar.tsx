@@ -35,6 +35,8 @@ export interface ShellArea extends RailEntry {
   label: string;
   icon: ReactNode;
   shortcut?: string;
+  /** Requests of agents that wait for the person's approval; shown as a count. */
+  waiting?: number;
 }
 
 /** Registry id of the Agents workspace (workspaces/agents.workspace.tsx). */
@@ -47,7 +49,7 @@ interface Props {
   settings: RailEntry;
 }
 
-function RailButton({ id, label, icon, shortcut, current = false, title, unavailable, run }: ShellArea) {
+function RailButton({ id, label, icon, shortcut, current = false, title, unavailable, waiting = 0, run }: ShellArea) {
   return (
     <button
       type="button"
@@ -60,6 +62,11 @@ function RailButton({ id, label, icon, shortcut, current = false, title, unavail
       onClick={run}
     >
       {icon}
+      {waiting > 0 && (
+        <span className="ab-count" title={`${waiting} waiting for your approval`}>
+          {waiting}
+        </span>
+      )}
     </button>
   );
 }
