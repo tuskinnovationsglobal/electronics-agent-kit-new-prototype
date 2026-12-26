@@ -6,8 +6,8 @@
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
-use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
 use eak_engineering::copper::CopperItem;
+use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
 use eak_engineering::pair_rules;
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::{coupled_share, MIN_COUPLED_PCT};

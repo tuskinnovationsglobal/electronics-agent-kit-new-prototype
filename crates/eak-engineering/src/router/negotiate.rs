@@ -2279,18 +2279,19 @@ fn ports_of(
         (env, fixed, w),
         (slot, q),
         (id, net, width),
-        (map, 2),
+        (map, &[0], 2),
         &mut out,
     );
     let outer = q.plane == 0 || q.plane + 1 == env.layers.len();
     if out.is_empty() && outer && neck > 0 && neck < width {
-        // Neighbours at fine pitch have to widen one behind the other: offer every length.
-        let every = usize::MAX;
+        // Neighbours at fine pitch have to spread before they widen: offer every length, and
+        // ends to either side.
+        const ASIDE: [Nm; 7] = [0, 200_000, -200_000, 400_000, -400_000, 600_000, -600_000];
         leave_straight(
             (env, fixed, w),
             (slot, q),
             (id, net, neck),
-            (map, every),
+            (map, &ASIDE, usize::MAX),
             &mut out,
         );
         out.iter_mut().for_each(|p| p.neck = true);
@@ -2298,13 +2299,14 @@ fn ports_of(
     out
 }
 
-/// Stubs of `width` from the centre of pad `q` straight along an axis, each way to the nearest
-/// `most` open grid points.
+/// Stubs of `width` from the centre of pad `q` straight along an axis, with a 45-degree end where
+/// the grid point lies beside it: each way to the nearest `most` open grid points, once for every
+/// distance to the side in `asides`.
 fn leave_straight(
     (env, fixed, w): (&Env, &[Placed], &World),
     (slot, q): (usize, &Piece),
     (id, net, width): (u16, &str, Nm),
-    (map, most): (&[u16], usize),
+    (map, asides, most): (&[u16], &[Nm], usize),
     out: &mut Vec<Port>,
 ) {
     let field = &w.field;
@@ -2312,11 +2314,16 @@ fn leave_straight(
     let center = core_center(&q.shape.core);
     let units = f64::from(STEP) / field.pitch as f64;
     let bb = q.shape.bbox();
-    for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+    let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let ways = ways.into_iter().flat_map(|u| asides.iter().map(move |s| (u, *s)));
+    for ((ux, uy), s) in ways {
         let size = if ux != 0 { bb.width() } else { bb.height() };
         let (mut t, mut found, mut last) = (0, 0, None);
         while t <= size / 2 + 1_500_000 && found < most {
-            let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
+            let at = field.nearest(Point::new(
+                center.x + ux * t + uy * s,
+                center.y + uy * t + ux * s,
+            ));
             t += field.pitch;
             let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], id)) else {
                 continue;

@@ -328,8 +328,8 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
             return class_width;
         };
         let mut layers = stack.layers.iter();
-        let Some(l) = layers
-            .find(|l| l.layer.is_outer() == outer && l.kind == eak_core::LayerKind::Signal)
+        let Some(l) =
+            layers.find(|l| l.layer.is_outer() == outer && l.kind == eak_core::LayerKind::Signal)
         else {
             return class_width;
         };
