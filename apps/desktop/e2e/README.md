@@ -63,6 +63,9 @@ window under Xvfb, and drives it over the Chrome DevTools Protocol:
   board fails above 0.2 % changed pixels or when its baseline is missing;
 - the PCB editor on a reference board with each renderer: which renderer is in use, and whether
   a real mouse click on R2's pad selects R2;
+- the layer view of the synthetic 6-layer board (`src/render/sixLayerScope.json`): layer tabs and eye
+  boxes are clicked, and pixels of each screenshot are judged against the Layers panel's own colours
+  (`layer-view.mjs`);
 - screenshots of the editor, including the 2,000-footprint benchmark board;
 - the 2,000-footprint / 20,000-segment pan and zoom benchmark. It is recorded and never fails the
   job: a result below 30 fps is reported as a shortfall.

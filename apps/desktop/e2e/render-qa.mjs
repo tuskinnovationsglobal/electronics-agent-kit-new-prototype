@@ -8,6 +8,9 @@
 //   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
 //   5. the 3D board view on a populated demo board: it draws, a real click picks the right part from
 //      above (the view is not mirrored), and screenshots for people to look at.
+//   6. the PCB layer view on the synthetic 6-layer board: real clicks on the layer tabs and the Layers
+//      panel's eye boxes, then pixels of each screenshot are judged against the panel's own colours
+//      (`layer-view.mjs`).
 // Results go to $RENDER_QA_OUT (RENDER_QA.md, render-qa.json, snapshots/, diffs/, screens/).
 // Exit code 1 when a snapshot differs or has no baseline, a picking check fails, or a benchmark
 // correctness check fails (the fast pan/zoom paths must end on the same pixels as a fresh render).
@@ -20,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { judgeState, median, pageLayerState, SPEC } from "./layer-view.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(here, "..");
@@ -97,7 +101,7 @@ class Cdp {
 }
 
 const procs = [];
-const results = { environment: {}, snapshots: [], picking: [], view3d: [], screens: [], bench: null, errors: [] };
+const results = { environment: {}, snapshots: [], picking: [], layers: [], view3d: [], screens: [], bench: null, errors: [] };
 let failed = false;
 
 async function main() {
@@ -166,6 +170,7 @@ async function main() {
     const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
     fs.writeFileSync(path.join(OUT, "screens", file), Buffer.from(data, "base64"));
     results.screens.push(file);
+    return data;
   };
   const click = async (x, y) => {
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -227,7 +232,52 @@ async function main() {
     await shot(`pcb-${board}-${renderer}.png`);
   }
 
-  // 5. The 3D view. Pictures are for people to look at; drawing and picking are checked.
+  // 5. The layer view of a 6-layer board: what is drawn per active / hidden layer, by pixel.
+  const press = async (selector) => {
+    const at = await cdp.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    if (!at) throw new Error(`not on the page: ${selector}`);
+    await click(...at);
+  };
+  const tab = (key) => press(`[aria-label="Active copper layer"] [data-layer="${key}"]`);
+  const eye = (name) => press(`input[aria-label="Show ${name}"]`);
+  const layerState = () => cdp.eval(`(${pageLayerState})(${JSON.stringify(SPEC.probes)})`);
+  const checkLayers = async (state, file) => {
+    // The canvas counts its frames: wait until it has painted and then stayed still.
+    let page = await waitFor("the PCB canvas", async () => ((await layerState())?.draw === "drawn" ? layerState() : null));
+    for (let still = 0; still < 3; ) {
+      await sleep(150);
+      const next = await layerState();
+      still = next.frames === page.frames ? still + 1 : 0;
+      page = next;
+    }
+    const png = await shot(file);
+    const raw = await cdp.eval(`window.__qa.pixels("data:image/png;base64,${png}", ${JSON.stringify(page.at)})`);
+    const got = judgeState(state, Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, median(v, 4)])), page);
+    if (!got.ok) failed = true;
+    results.layers.push({ state, status: got.ok ? "PASS" : "FAIL", detail: got.text, file });
+  };
+  await open("?view=layers&stage=placement");
+  await checkLayers("placement", "layers-h-placement-no-fills.png");
+  await open("?view=layers&stage=routed");
+  await checkLayers("F.Cu-active", "layers-a-FCu-active.png");
+  await tab("in2");
+  await checkLayers("In2.Cu-active", "layers-b-In2Cu-active.png");
+  await tab("bottom");
+  await checkLayers("B.Cu-active", "layers-c-BCu-active.png");
+  await tab("in1");
+  await checkLayers("In1.Cu-active", "layers-d-In1Cu-plane-active.png");
+  await tab("top");
+  await eye("F.Cu");
+  await checkLayers("F.Cu-eye-off", "layers-e-FCu-eye-off.png");
+  await eye("F.Cu");
+  await eye("In2.Cu");
+  await checkLayers("In2.Cu-hidden", "layers-f1-In2Cu-hidden.png");
+  await eye("In2.Cu");
+  await checkLayers("F.Cu-active", "layers-f2-In2Cu-shown-again.png");
+  await cdp.eval('window.__qa.execute({ type: "DeleteZone", zone_id: "pour-top" })');
+  await checkLayers("F.Cu-pour-deleted", "layers-g-FCu-pour-deleted.png");
+
+  // 6. The 3D view. Pictures are for people to look at; drawing and picking are checked.
   const press3d = (label) =>
     cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
   const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
@@ -288,7 +338,7 @@ async function main() {
     await shot("3d-slow-gpu-blue.png");
   }
 
-  // 6. Benchmark (recorded; not a gate).
+  // 7. Benchmark (recorded; not a gate).
   await open("");
   log("benchmark running (about 20 s)");
   results.bench = await cdp.eval("window.__qa.bench()");
@@ -317,6 +367,12 @@ function report() {
     "| Board | Renderer asked | Result | Detail |",
     "|---|---|---|---|",
     ...results.picking.map((p) => `| ${p.board} | ${p.renderer} | ${p.status} | ${p.detail} |`),
+    "",
+    "## Layer view of the synthetic 6-layer board (sampled pixels)",
+    "",
+    "| State | Result | Screenshot | Pixels |",
+    "|---|---|---|---|",
+    ...results.layers.map((l) => `| ${l.state} | ${l.status} | ${l.file} | ${l.detail} |`),
     "",
     "## 3D board view (software rendering)",
     "",
