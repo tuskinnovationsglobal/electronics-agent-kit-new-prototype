@@ -119,5 +119,28 @@ export function smoothLoop(loop: number[], pitch: number): number[] {
     for (let i = 0; i < m; i++) next[i] = walk[i] / 2 + (walk[(i + m - 2) % m] + walk[(i + 2) % m]) / 4;
     walk = next;
   }
-  return walk;
+  return thin(walk, pitch * 0.04);
+}
+
+/**
+ * Keeps only the points a closed loop needs to stay within `tolerance` of itself: the walk has one every
+ * half cell, far more than a canvas path should carry for a big pour.
+ */
+function thin(loop: number[], tolerance: number): number[] {
+  const n = loop.length / 2;
+  const out: number[] = [];
+  const near = (a: number, b: number) => {
+    const [ax, ay] = [loop[2 * a], loop[2 * a + 1]];
+    const [dx, dy] = [loop[2 * (b % n)] - ax, loop[2 * (b % n) + 1] - ay];
+    const d = Math.hypot(dx, dy) || 1;
+    for (let i = a + 1; i < b; i++) if (Math.abs((loop[2 * i] - ax) * dy - (loop[2 * i + 1] - ay) * dx) / d > tolerance) return false;
+    return true;
+  };
+  for (let i = 0; i < n; ) {
+    out.push(loop[2 * i], loop[2 * i + 1]);
+    let j = i + 1;
+    while (j < n && j - i < 64 && near(i, j + 1)) j++;
+    i = j;
+  }
+  return out;
 }

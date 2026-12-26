@@ -108,6 +108,8 @@ describe("zone fill contours", () => {
     };
     const [raw] = fillContours(rows, 1)!;
     expect(spread(smoothLoop(raw, 1))).toBeLessThan(spread(raw) * 0.7);
+    // No more points than the shape needs.
+    expect(smoothLoop(raw, 1).length / 2).toBeLessThan(125);
     const flat = smoothLoop(fillContours([[0, 0, 40, 30]], 1)![0], 1);
     expect(Math.min(...flat)).toBeCloseTo(0, 6);
     expect(Math.max(...flat)).toBeCloseTo(40, 6);

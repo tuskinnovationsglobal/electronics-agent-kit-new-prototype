@@ -200,7 +200,8 @@ export function edgeGeometry(edges: readonly Edge[], bounds: Bounds | null, h: n
   const normal: number[] = [];
   const uv: number[] = [];
   for (const { loop, width, lean, far: other } of edges) {
-    const l = wound(loop, true);
+    // Cleaning the loop would drop points that `far` still has.
+    const l = other ? loop : wound(loop, true);
     const n = l.length;
     const out = l.map(([x, y], i) => {
       const [p, q] = [l[(i + n - 1) % n], l[(i + 1) % n]];
@@ -229,7 +230,7 @@ export function edgeGeometry(edges: readonly Edge[], bounds: Bounds | null, h: n
 /** Solder-mask openings of one side at their true (fabricated) size, with every drill open. */
 export function openingGeometry(openings: readonly Omit<ScenePad, "layer">[], voids: readonly Loop[], bounds: Bounds, surface: number, up: boolean): THREE.BufferGeometry | null {
   if (openings.length === 0) return null;
-  const tris = triangulate(cutPlates(openings.map(padLoop), voids));
+  const tris = triangulate(cutPlates(openings.map((o) => padLoop(o)), voids));
   return tris.length ? flatGeometry(tris, bounds, surface + (up ? OPEN_RISE : -OPEN_RISE), up) : null;
 }
 
@@ -251,7 +252,7 @@ export function padGeometry(pads: readonly ScenePad[], holes: readonly SceneHole
   // An unplated hole has eaten its pad.
   const eaten = new Set(holes.filter((h) => !h.plated).map((h) => `${h.x.toFixed(3)},${h.y.toFixed(3)}`));
   const kept = pads.filter((p) => !eaten.has(`${p.x.toFixed(3)},${p.y.toFixed(3)}`));
-  const plates = cutPlates(kept.map(padLoop), [...holes.map(holeLoop), ...cutouts]);
+  const plates = cutPlates(kept.map((p) => padLoop(p)), [...holes.map(holeLoop), ...cutouts]);
   if (plates.length === 0) return null;
   const h = surface + (up ? PAD_RISE : -PAD_RISE);
   const face = flatGeometry(triangulate(plates), null, h, up);
