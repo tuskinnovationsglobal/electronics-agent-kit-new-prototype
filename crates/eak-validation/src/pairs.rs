@@ -1,11 +1,13 @@
 //! Declared differential pairs (`Constraints::diff_pairs`, ADR-0055): DRC-024 length skew,
-//! DRC-025 gap and DRC-026 differential impedance from the stack-up. A figure the pair does not
-//! declare, or a member without tracks, leaves the rule UNKNOWN naming it, never PASS.
+//! DRC-025 gap and DRC-026 differential impedance from the stack-up. A pair with a target impedance
+//! but no tolerance or skew limit is judged with EAK's defaults (`pair_rules`). Any other figure the
+//! pair does not declare, or a member without tracks, leaves the rule UNKNOWN naming it, never PASS.
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
+use eak_engineering::pair_rules;
 use eak_engineering::router::{coupled_share, MIN_COUPLED_PCT};
 use std::collections::BTreeMap;
 
@@ -15,7 +17,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-024",
             "Differential pair length skew",
-            "difference of the members' summed track lengths (vias not counted) ≤ the declared max skew",
+            "difference of the members' summed track lengths (vias not counted) ≤ the declared max skew; 0.25 mm (EAK default) for a pair with a target impedance and no declared limit",
             src,
         ),
         rule(
@@ -27,7 +29,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-026",
             "Differential pair impedance",
-            "each coupled positive-member track (a negative track on its layer within twice the declared gap, else twice its width): Zdiff from its width, that gap and the stack-up, within the declared target ± tolerance",
+            "each coupled positive-member track (a negative track on its layer within twice the declared gap, else twice its width): Zdiff from its width, that gap and the stack-up, within the declared target ± tolerance (±10 % when undeclared); and a declared width and gap that meet the target on at least one signal layer",
             "IPC-2141A eq. 4-9 / 4-10 estimates via eak_engineering::impedance (typically within ±10 % of a field solver); the fabricator's controlled-impedance stack-up is authoritative",
         ),
         rule(
@@ -63,6 +65,24 @@ fn check_pair(
     note: &mut impl FnMut(&'static str, String),
 ) {
     let name = format!("{}/{}", pair.positive, pair.negative);
+    // DRC-026: the declaration itself, before any track is laid.
+    if let (Some(why), Some(target)) = (pair_rules::out_of_band(p, pair), pair.target_zdiff_ohm) {
+        let msg =
+            format!("pair {name}: the declared size cannot meet {target:.1} Ω differential: {why}");
+        let fix = match pair_rules::suggestion(p, pair) {
+            Some(size) => format!(
+                "Declare {name} with {size}, or leave width and gap out: AutoRoute then works them out. Route the pair again afterwards."
+            ),
+            None => format!(
+                "No width and gap give {target:.1} Ω on this stack-up: change the distance between the signal layer and its plane."
+            ),
+        };
+        f.push(
+            finding("DRC-026", Error, msg, vec![], None)
+                .key(&format!("{name}-declared"))
+                .fix(fix),
+        );
+    }
     let (pos, neg) = (tracks(p, &pair.positive), tracks(p, &pair.negative));
     if pos.is_empty() || neg.is_empty() {
         for rule in ["DRC-024", "DRC-025", "DRC-026", "DRC-037"] {
@@ -75,7 +95,7 @@ fn check_pair(
     let skew = (length(&pos) - length(&neg)).abs();
     let skew_mm = to_mm(skew as Nm);
     let ids: Vec<String> = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
-    match pair.max_skew {
+    match pair_rules::max_skew(pair) {
         None => note("DRC-024", format!("{name}: no max skew declared")),
         Some(max) if skew > max as f64 => {
             let msg = format!("pair {name}: members differ in length by {skew_mm:.3} mm");
@@ -149,12 +169,8 @@ fn check_pair(
         note("DRC-037", format!("{name}: no gap declared"));
     }
     // DRC-026: differential impedance of each coupled positive track.
-    let (Some(target), Some(tol)) = (pair.target_zdiff_ohm, pair.zdiff_tolerance_pct) else {
-        let missing = match pair.target_zdiff_ohm {
-            None => "no target impedance declared",
-            Some(_) => "no impedance tolerance declared",
-        };
-        note("DRC-026", format!("{name}: {missing}"));
+    let (Some(target), Some(tol)) = (pair.target_zdiff_ohm, pair_rules::tolerance_pct(pair)) else {
+        note("DRC-026", format!("{name}: no target impedance declared"));
         return;
     };
     let coupled = coupled_tracks(&p.pcb.board.stackup, pair.gap, &pos, &neg);

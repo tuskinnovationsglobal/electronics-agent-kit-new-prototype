@@ -99,6 +99,38 @@ fn skew_gap_and_impedance_pass_and_fail() {
     assert!((zf.measured.as_ref().unwrap().value - z).abs() < 1e-6);
 }
 
+/// A target impedance without tolerance or skew limit is judged with EAK's defaults.
+#[test]
+fn a_target_alone_is_judged_with_the_defaults() {
+    let mut rule = pair();
+    rule.gap = Some(mm(0.15));
+    let mut p = board(20.2, rule);
+    let z = estimate(&p);
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z * 1.05);
+    assert_eq!(states(&drc::run(&p)), [CheckState::Pass; 3]);
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z * 1.2);
+    p.pcb.tracks.insert("tn".into(), track("tn", "N", 0.3, 20.3));
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-024"), CheckState::Fail);
+    assert_eq!(r.state_of("DRC-026"), CheckState::Fail);
+}
+
+/// A declared size that misses the target on every layer is an error also when the tracks give
+/// DRC-026 nothing to measure, and the fix names a size that meets it.
+#[test]
+fn a_declared_size_that_cannot_meet_the_target_is_an_error() {
+    let mut rule = pair();
+    (rule.width, rule.gap) = (Some(mm(0.15)), Some(mm(0.15)));
+    rule.target_zdiff_ohm = Some(90.0);
+    let mut p = board(20.0, rule);
+    p.pcb.tracks.clear();
+    let r = drc::run(&p);
+    let found: Vec<_> = r.findings.iter().filter(|f| f.rule_id == "DRC-026").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let fix = found[0].suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("width") && fix.contains("AutoRoute"), "{fix}");
+}
+
 #[test]
 fn impedance_without_a_reference_plane_is_unknown() {
     let mut rule = pair();
