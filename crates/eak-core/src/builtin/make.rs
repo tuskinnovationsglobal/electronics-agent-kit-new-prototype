@@ -54,9 +54,23 @@ pub struct PartSpec {
     pub pins: Vec<PinSpec>,
     #[serde(default)]
     pub ratings: Vec<RatingSpec>,
+    /// Where the pin table was read.
+    #[serde(default)]
+    pub pin_source: Option<String>,
     /// Drawing of a transistor or diode: `n`, `p`, `npn`, `pnp`, `schottky`, `zener`, `tvs`.
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+/// The parts of `parts.json`: the same facts a caller of `make_part` gives.
+pub(super) fn table() -> Vec<ComponentDef> {
+    let specs: Vec<PartSpec> =
+        serde_json::from_str(include_str!("parts.json")).expect("parts.json is valid");
+    let made = specs.iter().map(|s| match part(s) {
+        Ok(m) => m.def,
+        Err(e) => panic!("{}: {e}", s.component_id),
+    });
+    made.collect()
 }
 
 /// A drawn part and what the caller must know about it.
@@ -277,7 +291,15 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
     if spec.manufacturer.is_some() != spec.mpn.is_some() {
         return Err("give manufacturer and mpn together, or neither for a generic part".into());
     }
-    let package = generate(&spec.package)?;
+    let mut package = generate(&spec.package)?;
+    let prefix = match &spec.refdes_prefix {
+        Some(p) => p.clone(),
+        None => prefix_of(&spec.category).to_string(),
+    };
+    // R_0603 and C_0603 are the names people look for; the land is the same.
+    if let Some(size) = package.footprint.name.strip_prefix("CHIP_") {
+        package.footprint.name = format!("{prefix}_{size}");
+    }
     let copper: Vec<&str> = package
         .footprint
         .pads
@@ -346,6 +368,9 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
         verified: false,
     });
     let mut notes = vec![format!("land pattern drawn by EAK from the package name {:?}", spec.package.name)];
+    if let Some(source) = &spec.pin_source {
+        notes.push(format!("pins from {source}"));
+    }
     if let Some(v) = &package.thermal_vias {
         notes.push(format!(
             "thermal vias for pad {}: {} x {} of {} mm holes on a {} mm grid",
@@ -356,10 +381,7 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
         id: id.into(),
         name,
         category: spec.category.clone(),
-        refdes_prefix: match &spec.refdes_prefix {
-            Some(p) => p.clone(),
-            None => prefix_of(&spec.category).into(),
-        },
+        refdes_prefix: prefix,
         default_value: value.unwrap_or_else(|| id.to_string()),
         manufacturer: spec.manufacturer.clone(),
         mpn: spec.mpn.clone(),
@@ -414,7 +436,18 @@ mod tests {
     #[test]
     fn every_listed_package_is_consistent() {
         let extra = [
+            "0201",
+            "0402",
+            "0603",
+            "0805",
+            "1206",
+            "1210",
+            "1812",
+            "2010",
+            "2512",
             "TSSOP-20",
+            "LGA-14 border 2.5x3 P0.5",
+            "TSOP-54",
             "HTSSOP-20 EP3x4.2",
             "TQFP-32 7x7 P0.8",
             "BGA-324 15x15 P0.8",
@@ -423,15 +456,18 @@ mod tests {
         ];
         let listed = FAMILIES
             .iter()
-            .flat_map(|(_, names)| names.split(|c| c == ',' || c == '('))
+            .flat_map(|(_, names)| names.split([',', '(']))
             .map(str::trim)
             .filter(|n| n.contains('-') || n.ends_with("PAK") || n.len() == 3 || n.contains("LFPAK"))
-            .filter(|n| !n.contains("rows") && !n.contains("pins") && !n.contains("columns"));
+            .filter(|n| !n.contains("rows") && !n.contains("pins") && !n.contains("columns") && !n.contains("pad_mm"));
         let mut seen = 0;
         for name in listed.chain(extra) {
             let mut package = json!({ "name": name });
             if name.starts_with("LGA") {
                 package["pad_mm"] = json!(0.3);
+            }
+            if name.contains("border") {
+                (package["rows"], package["columns"]) = (json!(4), json!(3));
             }
             let spec: PackageSpec = serde_json::from_value(package.clone()).unwrap();
             let p = generate(&spec).unwrap_or_else(|e| panic!("{name}: {e}"));

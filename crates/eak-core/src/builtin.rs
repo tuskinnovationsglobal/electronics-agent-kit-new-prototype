@@ -615,6 +615,16 @@ fn draw_symbol(c: &mut ComponentDef) {
 }
 
 pub fn components() -> Vec<ComponentDef> {
+    all().to_vec()
+}
+
+/// Drawn once: the library is read on every search and every placement.
+fn all() -> &'static [ComponentDef] {
+    static ALL: std::sync::OnceLock<Vec<ComponentDef>> = std::sync::OnceLock::new();
+    ALL.get_or_init(draw)
+}
+
+fn draw() -> Vec<ComponentDef> {
     let mut v = vec![chip("R", "0603"), chip("C", "0603"), chip("C", "0805")];
 
     v.push(led("0603"));
@@ -1066,6 +1076,7 @@ pub fn components() -> Vec<ComponentDef> {
 
     v.extend(board_parts());
     v.extend(starter::parts());
+    v.extend(make::table());
 
     // Schema v3 (ADR-0040): every part gets its drawing (slice B2); the rest keep their box.
     // Parts whose value is a part number bring their own drawing.
@@ -1612,7 +1623,7 @@ fn board_parts() -> Vec<ComponentDef> {
 }
 
 pub fn get(id: &str) -> Option<ComponentDef> {
-    components().into_iter().find(|c| c.id == id)
+    all().iter().find(|c| c.id == id).cloned()
 }
 
 #[cfg(test)]

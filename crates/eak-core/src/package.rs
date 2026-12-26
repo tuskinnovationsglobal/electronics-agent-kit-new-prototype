@@ -26,7 +26,8 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("four rows of leads", "LQFP-64 10x10 P0.5"),
     ("leadless", "QFN-32 5x5 P0.5 EP3.45x3.45, DFN-8 3x3 P0.65 EP1.6x2.4"),
     ("ball grid", "BGA-256 14x14 P0.8 (rows, columns, omit for a depopulated grid)"),
-    ("land grid", "LGA-16 P0.5 with rows, columns, pad_mm"),
+    ("land grid", "LGA-16 P0.5 with rows, columns, pad_mm; pads along the edge only: LGA-14 border 2.5x3 P0.5 with rows 4, columns 3"),
+    ("dual in line", "DIP-8"),
     ("power transistor", "DPAK, D2PAK, D2PAK-7, TO-220-2, TO-220-3, TO-247-3, TDSON-8, LFPAK56, TSDSON-8"),
     ("diode", "SMA, SMB, SMC, SOD-123, SOD-323, SOD-523"),
     ("four-terminal shunt", "SHUNT4-2512, SHUNT4-1206"),
@@ -324,7 +325,8 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
         ("FIDUCIAL", _) => fiducial(ask.number(1).unwrap_or(1.0)),
         ("TESTPAD", _) => test_pad(ask.number(1).unwrap_or(1.5)),
         ("POGO", _) => pogo(&ask),
-        ("SOIC" | "SO" | "SOP" | "SSOP" | "TSSOP" | "MSOP" | "VSSOP" | "HSOIC" | "HTSSOP"
+        ("DIP" | "PDIP", _) => dip(&ask),
+        ("TSOP" | "SOIC" | "SO" | "SOP" | "SSOP" | "TSSOP" | "MSOP" | "VSSOP" | "HSOIC" | "HTSSOP"
         | "HVSSOP" | "HMSOP", _) => gull_dual(&ask, first),
         ("QFP" | "LQFP" | "TQFP" | "HTQFP", _) => gull_quad(&ask, first),
         ("QFN" | "VQFN" | "WQFN" | "UQFN" | "TQFN" | "HVQFN" | "LFCSP", _) => {
@@ -334,6 +336,7 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
             leadless(&ask, first, false)
         }
         _ if first.ends_with("BGA") || first == "WLCSP" => grid(&ask, first, true),
+        ("LGA", _) if words.contains(&"BORDER") => leadless(&ask, first, true),
         ("LGA", _) => grid(&ask, first, false),
         _ => Err(unknown(&spec.name)),
     }?;
@@ -766,21 +769,22 @@ fn dual(rows: usize, pitch: f64, centre: f64, len: f64, width: f64) -> Vec<PadDe
 }
 
 /// Four rows, pad 1 at the top of the left side, counter-clockwise. `at` holds the row distance
-/// of the left/right and of the top/bottom rows.
-fn quad(n: usize, pitch: f64, at: (f64, f64), len: f64, width: f64) -> Vec<PadDef> {
-    let side = n / 4;
-    let first = pitch * (side - 1) as f64 / 2.0;
-    (0..n)
-        .map(|i| {
-            let along = first - pitch * (i % side) as f64;
-            match i / side {
-                0 => pad(i + 1, -at.0, along, len, width),
-                1 => pad(i + 1, -along, -at.1, width, len),
-                2 => pad(i + 1, at.0, -along, len, width),
-                _ => pad(i + 1, along, at.1, width, len),
-            }
-        })
-        .collect()
+/// of the left/right and of the top/bottom rows, `n` their lead counts.
+fn quad(n: (usize, usize), pitch: f64, at: (f64, f64), len: f64, width: f64) -> Vec<PadDef> {
+    let mut pads = vec![];
+    for (side, count) in [n.0, n.1, n.0, n.1].into_iter().enumerate() {
+        for i in 0..count {
+            let along = pitch * ((count as f64 - 1.0) / 2.0 - i as f64);
+            let number = pads.len() + 1;
+            pads.push(match side {
+                0 => pad(number, -at.0, along, len, width),
+                1 => pad(number, -along, -at.1, width, len),
+                2 => pad(number, at.0, -along, len, width),
+                _ => pad(number, along, at.1, width, len),
+            });
+        }
+    }
+    pads
 }
 
 /// Pad width for a lead pitch.
@@ -838,6 +842,7 @@ fn gull_dual(ask: &Ask, family: &str) -> Result<Package, String> {
         "SOIC" | "SO" | "SOP" | "HSOIC" => (1.27, 3.9, 6.0, 0.84, 1.75),
         "SSOP" => (0.65, 5.3, 7.8, 0.75, 2.0),
         "TSSOP" | "HTSSOP" => (0.65, 4.4, 6.4, 0.6, 1.2),
+        "TSOP" => (0.8, 10.16, 11.76, 0.5, 1.2),
         _ => (if n > 8 { 0.5 } else { 0.65 }, 3.0, 4.9, 0.6, 1.1),
     };
     let pitch = ask.pitch(Some(pitch))?;
@@ -913,7 +918,8 @@ fn gull_quad(ask: &Ask, family: &str) -> Result<Package, String> {
     if ep.is_none() && family.starts_with('H') {
         return Err(ask.missing("the exposed pad", "ep_x_mm and ep_y_mm, or EP5x5 in the name"));
     }
-    let pads = quad(n, pitch, (centre(bx), centre(by)), len, lead_width(pitch));
+    let side = (n / 4, n / 4);
+    let pads = quad(side, pitch, (centre(bx), centre(by)), len, lead_width(pitch));
     let (tag, tail) = ep_name(ep);
     let name = format!("{family}-{n}{tag}_{bx}x{by}mm_P{pitch}mm{tail}");
     let mut p = plain(
@@ -929,10 +935,15 @@ fn gull_quad(ask: &Ask, family: &str) -> Result<Package, String> {
 
 fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
     let n = ask.pins(1)?;
-    let sides = if four { 4 } else { 2 };
-    if n % sides != 0 {
+    // Leads on the left (and right) and on the bottom (and top) side.
+    let side = match (four, ask.spec.rows, ask.spec.columns) {
+        (true, Some(r), Some(c)) => (r, c),
+        (true, ..) => (n / 4, n / 4),
+        _ => (n / 2, 0),
+    };
+    if 2 * (side.0 + side.1) != n || side.0 == 0 {
         return Err(format!(
-            "{family} with {n} leads has unequal sides; this generator draws equal ones, import the footprint instead"
+            "{family} with {n} leads: give rows (leads on the left side) and columns (leads on the bottom side); twice their sum must be {n}"
         ));
     }
     let (bx, by) = ask.body(None)?;
@@ -946,21 +957,25 @@ fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
         p => 0.5 * p,
     };
     let centre = |body: f64| body / 2.0 + 0.35 - len / 2.0;
-    let reach = pitch * (n / sides - 1) as f64 / 2.0 + width / 2.0;
-    let limit = if four {
-        // Neighbouring pads at a corner stay clear of each other.
-        centre(bx.min(by)) - len / 2.0 - 0.1
+    let reach = |count: usize| pitch * count.saturating_sub(1) as f64 / 2.0 + width / 2.0;
+    // Neighbouring pads at a corner stay clear of each other: one row must end before the other
+    // begins, seen along either axis.
+    let inner = |body: f64| centre(body) - len / 2.0;
+    let fits = if side.1 == 0 {
+        reach(side.0) <= by / 2.0 + 1e-6
     } else {
-        by / 2.0
+        let gap = (inner(bx) - reach(side.1)).max(inner(by) - reach(side.0));
+        let inside = reach(side.0) <= by / 2.0 && reach(side.1) <= bx / 2.0;
+        inside && gap >= 0.1 - 1e-6
     };
-    if reach > limit + 1e-6 {
+    if !fits {
         return Err(format!(
             "{} leads at {pitch} mm do not fit on a side of a {bx} x {by} mm body with leads of {lead} mm; check pitch, body and lead_length_mm",
-            n / sides
+            side.0.max(side.1)
         ));
     }
     let ep = ask.exposed()?;
-    let none = ask.name.words.iter().any(|w| w == "NOEP");
+    let none = family == "LGA" || ask.name.words.iter().any(|w| w == "NOEP");
     if ep.is_none() && !none {
         return Err(ask.missing(
             "the exposed pad",
@@ -968,7 +983,7 @@ fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
         ));
     }
     let pads = if four {
-        quad(n, pitch, (centre(bx), centre(by)), len, width)
+        quad(side, pitch, (centre(bx), centre(by)), len, width)
     } else {
         dual(n / 2, pitch, centre(bx), len, width)
     };
@@ -1098,6 +1113,28 @@ fn grid(ask: &Ask, family: &str, balls: bool) -> Result<Package, String> {
     });
     p.basis.push(format!("pads of {size} mm for a pitch of {pitch} mm, not solder-mask defined"));
     Ok(p)
+}
+
+// ---- through-hole
+
+fn dip(ask: &Ask) -> Result<Package, String> {
+    let n = ask.pins(1)?;
+    if n % 2 != 0 || n < 4 {
+        return Err(format!("a DIP has an even number of leads, not {n}"));
+    }
+    let row = if n > 22 { 15.24 } else { 7.62 };
+    let row = ask.positive("span_mm", ask.spec.span_mm)?.unwrap_or(row);
+    let mut pads = dual(n / 2, 2.54, row / 2.0, 2.4, 1.6);
+    for (i, p) in pads.iter_mut().enumerate() {
+        p.kind = PadKind::Tht;
+        p.drill = Some(mm(0.8));
+        p.shape = if i == 0 { PadShape::Rect } else { PadShape::Oval };
+    }
+    let body = (row, 1.27 * n as f64);
+    Ok(plain(
+        finish(format!("DIP-{n}_W{row}mm"), pads, body, 4.5),
+        &["2.54 mm pitch, 7.62 mm between the rows up to 22 leads and 15.24 mm above; give span_mm for another"],
+    ))
 }
 
 // ---- connectors and mechanical

@@ -46,6 +46,7 @@ pub mod kicad_export;
 pub mod kicad_stock;
 pub mod knowledge;
 pub mod listing;
+pub mod make_part;
 pub mod mcp;
 pub mod memory;
 pub mod parts;

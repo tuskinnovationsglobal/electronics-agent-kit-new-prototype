@@ -363,6 +363,14 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         class: Some(OperationClass::EngineeringImpacting),
         rerun_checks: vec!["erc".into(), "drc".into()],
     });
+    v.push(ToolSpec {
+        name: crate::make_part::MAKE.into(),
+        category: Category::Design,
+        description: crate::make_part::description(),
+        input_schema: crate::make_part::schema(),
+        class: Some(OperationClass::EngineeringImpacting),
+        rerun_checks: vec!["erc".into(), "drc".into()],
+    });
     // Advisory knowledge retrieval (ADR-0024, `knowledge` module).
     v.push(spec(
         "knowledge_search",
@@ -1023,6 +1031,10 @@ fn file_import(
     if name == crate::parts::IMPORT {
         let (command, notes) = crate::parts::build(args, engine.project(), engine.dir())?;
         return Ok(Some((command, json!({"import": notes}))));
+    }
+    if name == crate::make_part::MAKE {
+        let (command, notes) = crate::make_part::build(args, engine.project())?;
+        return Ok(Some((command, json!({"part": notes}))));
     }
     if name == "import_ses" {
         let (command, unmapped) = build_ses_batch_command(args)?;

@@ -31,12 +31,12 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 | Placement | `AutoPlace` by function: connectors and antennas at the edge, ICs by signal flow, supporting parts at their pins, room around dense ICs |
 | Checks | ERC, DRC, MECH, DFM, sourcing, footprint, pin-to-pad and readability rules (below). New: design review (ERC-026 to 032), zone shorts (DRC-032), via spans (DRC-033), slots and non-plated holes (DRC-034, 035) |
 | Requirements | Structured record with status, source and conflicts; DRC-031 compares the values with the design and warns about unconfirmed ones |
-| Library | 121 built-in parts, **all unverified**; project, personal and imported libraries; part search; symbol and footprint editors; KiCad symbol and footprint import |
+| Library | 251 built-in parts, **all unverified**; project, personal and imported libraries; part search; symbol and footprint editors; KiCad symbol and footprint import |
 | 3D | Board drawn from the engine's layer data, with generated bodies for parts without a model. The bodies show a package class and must not be used to judge fit |
 | Outputs | Gerber, Excellon, BOM, CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG. Bound to a revision and labelled DRAFT while any gate blocks |
 | Exchange | KiCad board and schematic export (`eak export-kicad`), which lists what it leaves out; Specctra `.dsn` export and `.ses` import |
 | Simulation | ngspice `.op` and `.tran`, if installed; generic models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
-| Agent tools | `eak` CLI and `eak-mcp`: 203 tools, 37 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
+| Agent tools | `eak` CLI and `eak-mcp`: 204 tools, 38 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
 | Agent workflow | Built-in [playbook](docs/agents/PLAYBOOK.md). Agents cannot update the PCB while ERC or readability has errors, nor export a non-draft package without clean ERC and DRC. Only a person can waive the PCB gate |
 | Desktop app | Simplified shell with 5 navigation entries; proposals to review; embedded terminal. The Agents panel picks a ready agent, and Claude Code and Codex answer in the chat; OpenCode, Gemini CLI and Kimi Code open in a terminal. It reads check results made by the CLI. 126 IPC commands |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
