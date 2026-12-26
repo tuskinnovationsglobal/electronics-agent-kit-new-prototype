@@ -1920,6 +1920,7 @@ fn list_footprints(p: &Project) -> Value {
                                 "position": p.pad_position(f, pad),
                                 "size_x": pad.size_x, "size_y": pad.size_y, "drill": pad.drill,
                                 "slot": pad.slot, "plated": pad.plated,
+                                "side": (pad.kind == eak_core::PadKind::Smd).then(|| pad.side_on(f.side)),
                                 "net": f.pad_nets.get(&pad.number),
                             })
                         })

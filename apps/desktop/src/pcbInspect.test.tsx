@@ -262,6 +262,10 @@ describe("inspector", () => {
     expect(values(selectionModel(s, { ...NO_SELECTION, vias: ["bus_via"] }))).toMatchObject({ net: "BUS", span: "F.Cu – In1.Cu", diameter: "0.600", drill: "0.300" });
     expect(values(selectionModel(s, { ...NO_SELECTION, tracks: ["bus_top"] }))).toMatchObject({ net: "BUS", layer: "top", width: "0.200", length: "5.000 mm" });
     expect(selectionNet(s, pad)).toBe("BUS");
+    // A pad on the other side than its part (ADR-0121) is named by its own side.
+    const far = s.geometry.footprints.find((f) => f.id === "fp_j1")!.pads[1];
+    far.side = "bottom";
+    expect(values(selectionModel(s, { ...NO_SELECTION, pads: ["fp_j1:2"] })).layers).toBe("B.Cu");
     expect(selectionNet(s, { ...NO_SELECTION, footprints: ["fp_j1"] })).toBeNull();
     // Without a library definition nothing is made up.
     delete s.project.library;
