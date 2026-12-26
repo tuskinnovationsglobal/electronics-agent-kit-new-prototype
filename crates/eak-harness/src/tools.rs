@@ -59,6 +59,8 @@ pub enum Category {
     /// WEFT agent-to-agent orchestration (ADR-0053): registry, delegated tasks, typed messages,
     /// review requests and verdicts, proposal conflicts. Never changes the design.
     Weft,
+    /// Coding agents in the desktop app's terminal (ADR-0129). Never changes the design.
+    Agent,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -499,6 +501,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     // WEFT orchestration (ADR-0053, `weft` module): one typed journal, never the design.
     let weft = Category::Weft;
     let ids = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
+    let wait = || json!({"type": "integer", "minimum": 0, "maximum": crate::weft::LONGEST_WAIT_S, "description": "wait at most this long (default 0). Stay below your client's own tool time limit"});
     v.push(spec(
         "weft_register",
         weft,
@@ -517,7 +520,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "Send one typed message, recorded in the WEFT journal. kind: delegate (creates a task owned by `to`; needs title, optional depends_on and task_id as parent), context_share or finding (body), status (task_id and status; only the owner; in_progress/done wait for depends_on), blocker (marks task_id blocked), review_request (proposal_id; `to` is an agent or engineer, never the author), review_verdict (proposal_id and verdict approve|request_changes|reject, only when asked). A verdict is advice: only the engineer applies a proposal.",
         props(json!({
             "kind": {"type": "string", "enum": ["delegate", "context_share", "status", "finding", "review_request", "review_verdict", "blocker"]},
-            "to": str_schema("agent id (see weft_agents), engineer, or * for every agent (default)"),
+            "to": str_schema("agent name or id (see weft_agents), engineer, or * for every agent (default)"),
             "body": str_schema("message text"),
             "title": str_schema("delegate: the task title"),
             "task_id": str_schema("task the message is about (delegate: parent task)"),
@@ -530,8 +533,19 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "weft_inbox",
         weft,
-        "Messages sent to this agent or to every agent, after journal sequence `since` (pass the previous next_since). Read-only.",
-        props(json!({"since": {"type": "integer", "minimum": 0}}), &[]),
+        "Messages sent to this agent or to every agent, after journal sequence `since` (pass the previous next_since). With wait_s it waits for one instead of returning empty: use that, not sleep. Marks them as read.",
+        props(json!({"since": {"type": "integer", "minimum": 0}, "wait_s": wait()}), &[]),
+    ));
+    v.push(spec(
+        "weft_milestone",
+        weft,
+        "A named point other agents can wait for, such as schematic-verified. action: set (once; note says what holds), wait (until somebody set it, at most wait_s) or list. It is what an agent said, not a check by EAK.",
+        props(json!({
+            "action": {"type": "string", "enum": ["set", "wait", "list"]},
+            "name": str_schema("set and wait: the milestone, e.g. schematic-verified"),
+            "note": str_schema("set: what was reached, with the evidence"),
+            "wait_s": wait()
+        }), &["action"]),
     ));
     v.push(spec(
         "weft_tasks",
@@ -551,6 +565,10 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "The WEFT journal: every registration, task, status and message with its agent, task, proposal and project revision, oldest first. Read-only.",
         props(json!({"limit": {"type": "integer", "minimum": 1}}), &[]),
     ));
+    // Agents in the app's terminal (ADR-0129, `agents` module).
+    for (name, about, schema) in crate::agents::tools() {
+        v.push(spec(name, Category::Agent, about, schema));
+    }
     // Autonomous design flow (ADR-0020, `design` module).
     let flow = Category::Flow;
     v.push(plain(
@@ -1010,6 +1028,9 @@ pub fn handle_queued(
     };
     // Echo the project state *after* the call (a design tool moved the revision).
     out["project"] = project_echo(engine);
+    if let Some(n) = engine.dir().and_then(|d| crate::weft::unread(d, ctx)) {
+        out["unread_messages"] = json!(n);
+    }
     // What others decided or did about this agent's work reaches it with whatever it calls next.
     if let Some(dir) = engine.dir() {
         let mut notices = crate::approval_request::untold(dir, ctx);
@@ -1170,6 +1191,14 @@ fn dispatch(
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),
+        // `route` answers these; here the project is held, and a wait would hold it too.
+        Category::Agent => Err(fail(
+            ErrorCode::Precondition,
+            format!(
+                "{} does not run against a project: call it with `eak` or through eak-mcp",
+                spec.name
+            ),
+        )),
         // Discovery needs no project, but a client that sends its project context (the MCP
         // server, any app-endpoint client) must still get an answer rather than a refusal.
         Category::Discovery => discovery(&spec.name, args),

@@ -295,6 +295,17 @@ jobs:
           UI_SCENARIO: scenarios/f3-edit-integrity.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # H1 (cross-probe): a part click fills Properties, a wire click lights and describes its net,
+      # Show on PCB / Show in schematic jump to the same part and net in the other editor.
+      - name: Run H1 cross-probe scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/h1
+          UI_SCENARIO: scenarios/h1-crossprobe.json
+          GDK_BACKEND: x11
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # B6 (sheet management): Pages-tab Add, Rename, Move up and Delete (asks first when the
       # sheet is not empty; one Batch), then one undo restores the sheet and its part.
       - name: Run B6 sheets scenario under Xvfb

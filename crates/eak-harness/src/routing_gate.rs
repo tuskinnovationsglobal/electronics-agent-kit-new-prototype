@@ -751,7 +751,7 @@ pub(crate) fn waive_cli(ctx: &CallContext, dir: &Path, what: &str, reason: &str)
         println!("  {}: {}", d.id, d.message);
     }
     println!("This records YOUR decision that the router may go on in spite of them. DRC and the release gate still report them. The waiver ends when one of the parts moves or changes.");
-    let who = match crate::approval::confirmed("gate waive", &format!("waive {what}")) {
+    let who = match crate::person::confirmed("gate waive", &format!("waive {what}")) {
         Ok(who) => who,
         Err(code) => return code,
     };

@@ -11,7 +11,11 @@
 //! - chat (ADR-0075, `claude --help` of 2.1.358 and code.claude.com/docs/en/headless): `claude -p`
 //!   with the message on stdin, `--include-partial-messages` for text as it is written,
 //!   `--resume <session id>` for the next turn, `--tools` and `--permission-mode dontAsk` to keep
-//!   the shell and file writes off. The init event lists the MCP servers and their status.
+//!   the shell and file writes off. The init event lists the MCP servers and their status;
+//! - hooks (ADR-0129, code.claude.com/docs/en/hooks and cli-reference): `--settings <file>` adds
+//!   settings for one session and its hooks merge with the person's own; with `args` a hook
+//!   program is started directly, without a shell. `Interrupt` is left out on purpose: versions
+//!   before 2.1.335 greet an event they do not know with a warning dialog.
 
 use super::{check_prompt, line_value};
 use crate::chat::{
@@ -23,10 +27,24 @@ use crate::{
     clip, identity_env, server_command, AgentEvent, AgentTool, Auth, Parser, Registration, Surface,
     MCP_SERVER_NAME,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 pub struct Claude;
+
+/// The events that say what the session is doing.
+const HOOK_EVENTS: [&str; 8] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionRequest",
+    "Notification",
+    "Stop",
+    "StopFailure",
+];
+/// Seconds a hook may take before Claude Code goes on without it.
+const HOOK_TIMEOUT: u32 = 10;
 
 impl AgentTool for Claude {
     fn id(&self) -> &'static str {
@@ -40,6 +58,17 @@ impl AgentTool for Claude {
     }
     fn program(&self) -> &'static str {
         "claude"
+    }
+    fn model_args(&self, model: &str) -> Result<Vec<String>, String> {
+        Ok(vec!["--model".into(), model.into()])
+    }
+    fn hook_settings(&self, cli: &Path) -> Option<Value> {
+        let run = json!([{"hooks": [{
+            "type": "command", "command": cli.display().to_string(),
+            "args": ["agent", "hook"], "timeout": HOOK_TIMEOUT,
+        }]}]);
+        let events = HOOK_EVENTS.iter().map(|e| (e.to_string(), run.clone()));
+        Some(json!({"hooks": events.collect::<serde_json::Map<_, _>>()}))
     }
     fn install_url(&self) -> &'static str {
         "https://code.claude.com/docs/en/setup"

@@ -63,7 +63,10 @@ fn is_agent(label: &str) -> bool {
 /// Whether the journal label `actor` is the calling agent.
 pub(crate) fn is_caller(ctx: &CallContext, actor: &str, age_ms: u128) -> bool {
     let me = Actor::agent_in_session(&ctx.agent, &ctx.session_id).label();
-    same_actor(actor, &me, age_ms)
+    // An agent EAK launched under a name could be recorded under its tool's name (ADR-0129).
+    let before = ctx.launched.iter();
+    let mut before = before.map(|t| Actor::agent_in_session(t, &ctx.session_id).label());
+    same_actor(actor, &me, age_ms) || before.any(|b| b == actor)
 }
 
 /// Fields of an object whose change is arrangement or a copy, not substance.

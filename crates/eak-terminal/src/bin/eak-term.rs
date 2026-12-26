@@ -18,6 +18,7 @@ const USAGE: &str = "usage: eak-term [--api-file PATH] <command> [args]
 
 commands:
   methods                                   list API methods
+  describe [METHOD]                         every method with its parameters
   shells                                    list installed shells
   list                                      tabs, panes and every session with status
   new [--cwd DIR] [--name N] [--shell S] [-- PROGRAM ARGS...]
@@ -116,6 +117,10 @@ fn run(argv: Vec<String>) -> Result<(Value, u8), String> {
     };
     match cmd.as_str() {
         "methods" => call("methods", json!({})),
+        "describe" => {
+            let method = a.rest.first().cloned();
+            call("describe", json!({"method": method}))
+        }
         "shells" => call("shells.list", json!({})),
         "list" => call("session.list", json!({})),
         "new" => {

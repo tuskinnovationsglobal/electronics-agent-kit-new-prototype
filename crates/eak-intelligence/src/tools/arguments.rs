@@ -57,6 +57,18 @@ const ALIASES: &[(&str, &str)] = &[
     ("name", "tool"),
     ("block", "kind"),
     ("steps", "commands"),
+    ("message", "body"),
+    ("message", "text"),
+    ("msg", "body"),
+    ("content", "body"),
+    ("text", "body"),
+    ("body", "text"),
+    ("summary", "body"),
+    ("subject", "title"),
+    ("recipient", "to"),
+    ("type", "kind"),
+    ("timeout", "wait_s"),
+    ("timeout", "timeout_s"),
 ];
 
 /// One thing wrong with the arguments: the field path and what to send instead.

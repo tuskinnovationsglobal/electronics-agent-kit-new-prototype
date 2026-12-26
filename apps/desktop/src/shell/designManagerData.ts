@@ -126,16 +126,13 @@ const padded = (b: Bounds | null): Bounds | null => {
 
 /**
  * Where a target sits in the schematic: its sheet and its view-space box. A net's box covers the
- * pins the engine's netlist puts on it ("R1.2") and its labels, on the first sheet it appears on.
+ * pins the engine's netlist puts on it ("R1.2") and its labels, on sheet `prefer` when it is there,
+ * else on the first sheet it appears on.
  */
-export function schematicPlace(s: Snapshot, t: Target, netlist: NetRow[] | null): { sheetId: Id; bounds: Bounds } | null {
+export function schematicPlace(s: Snapshot, t: Target, netlist: NetRow[] | null, prefer: Id | null = null): { sheetId: Id; bounds: Bounds } | null {
   const { schematic: sch } = s.project;
-  const pts: [number, number][] = [];
-  const on: { sheet: Id | null } = { sheet: null };
-  const take = (sheetId: Id, p: [number, number][]) => {
-    if (on.sheet === null) on.sheet = sheetId;
-    if (sheetId === on.sheet) pts.push(...p);
-  };
+  const found = new Map<Id, [number, number][]>();
+  const take = (sheetId: Id, p: [number, number][]) => void found.set(sheetId, [...(found.get(sheetId) ?? []), ...p]);
   if (t.kind === "component") {
     const g = s.geometry.symbols.find((x) => x.id === t.symbolId);
     const y = sch.symbols[t.symbolId];
@@ -154,6 +151,8 @@ export function schematicPlace(s: Snapshot, t: Target, netlist: NetRow[] | null)
       const pin = g?.pins.find((p) => p.number === ref.slice(dot + 1));
       if (g && pin) take(g.sheet_id, [toView(pin.position)]);
     }
+    // A label of that name proves the net less than a pin does (a local net may share the name).
+    if (prefer !== null && found.size > 0 && !found.has(prefer)) prefer = null;
     for (const l of Object.values(sch.labels)) if (l.name === t.name) take(l.sheet_id, [toView(l.position)]);
   } else if (t.kind === "object") {
     const w = sch.wires[t.id];
@@ -172,8 +171,9 @@ export function schematicPlace(s: Snapshot, t: Target, netlist: NetRow[] | null)
       if (g && pin) take(g.sheet_id, [toView(pin.position)]);
     }
   }
-  const b = padded(boundsOf(pts));
-  return on.sheet !== null && b ? { sheetId: on.sheet, bounds: b } : null;
+  const sheetId = prefer !== null && found.has(prefer) ? prefer : [...found.keys()][0];
+  const b = sheetId === undefined ? null : padded(boundsOf(found.get(sheetId) ?? []));
+  return sheetId !== undefined && b ? { sheetId, bounds: b } : null;
 }
 
 /**

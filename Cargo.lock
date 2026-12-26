@@ -1017,6 +1017,7 @@ dependencies = [
  "eak-manufacturing",
  "eak-runtime",
  "eak-simulation",
+ "eak-terminal",
  "eak-validation",
  "serde",
  "serde_json",

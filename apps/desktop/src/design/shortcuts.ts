@@ -17,6 +17,8 @@ export const SHORTCUTS = {
   undo: "Mod+Z",
   redo: "Mod+Shift+Z",
   save: "Mod+S",
+  /** Show the selected part or net in the other editor (schematic to PCB and back). */
+  crossProbe: "Mod+Shift+X",
 } as const;
 
 /** Project Home only (not listed in the workspace shortcut help, where they do nothing). */
@@ -69,6 +71,8 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, readonly string[]>> = {
   "ws-pcb": [SHORTCUTS.showPcb],
   "show-project": [SHORTCUTS.showExplorer],
   preferences: ["Mod+,"],
+  "show-on-pcb": [SHORTCUTS.crossProbe],
+  "show-in-schematic": [SHORTCUTS.crossProbe],
   save: [SHORTCUTS.save],
   undo: [SHORTCUTS.undo],
   redo: [SHORTCUTS.redo, "Mod+Y"],

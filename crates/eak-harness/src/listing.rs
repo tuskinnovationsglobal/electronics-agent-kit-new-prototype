@@ -18,7 +18,7 @@ const FOUND: usize = 15;
 
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
-    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision, and the revision you planned on, if older, as planned_at_revision. Omit project_dir for the session's project."),
+    ("project_info", "Id, revision, counts. Call it first. expected_revision is `revision`; planned_at_revision the one you planned on."),
     ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),

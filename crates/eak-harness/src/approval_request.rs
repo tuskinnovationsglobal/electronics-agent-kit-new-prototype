@@ -523,7 +523,7 @@ pub(crate) fn cli(ctx: &CallContext, verb: Option<&str>, id: Option<&str>, note:
             1
         }
         (Some("deny"), Some(id)) => {
-            let by = match crate::approval::confirmed("approvals deny", &format!("deny {id}")) {
+            let by = match crate::person::confirmed("approvals deny", &format!("deny {id}")) {
                 Ok(by) => by,
                 Err(code) => return code,
             };

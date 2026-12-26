@@ -446,7 +446,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   useEffect(() => {
     const was = lastProbe.current;
     lastProbe.current = probeNet;
-    if (probeNet === was || probeNet === hiNet) return;
+    if (probeNet === was || probeNet === (hiNet ?? selZone?.net ?? null)) return;
     if (probeNet === null) {
       if (netSel === was) setNetSel(null);
       return;
