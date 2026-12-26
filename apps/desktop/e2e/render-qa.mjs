@@ -2,7 +2,7 @@
 //
 // Starts the Vite dev server for apps/desktop, opens `render-qa.html` in a real Chrome window and
 // drives it over the Chrome DevTools Protocol (Node's built-in WebSocket; no extra packages):
-//   1. pixel-diff snapshots of the three reference boards against `render-baselines/*.png`;
+//   1. pixel-diff snapshots of the reference boards (the four-layer one on three active layers) against `render-baselines/*.png`;
 //   2. real-input picking: a mouse click on a footprint pad in the PCB editor selects it;
 //   3. screenshots of the PCB editor (Canvas2D and the SVG fallback, and the benchmark board);
 //   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
@@ -226,6 +226,13 @@ async function main() {
     if (check.status !== "PASS") failed = true;
     results.picking.push(check);
     await shot(`pcb-${board}-${renderer}.png`);
+    // The other active layers, chosen on the tab strip: that layer on top in its colour, the rest dimmed.
+    if (board !== "benchmark")
+      for (const k of ["in2", "bottom"]) {
+        await cdp.eval(`document.querySelector('.layer-tab[data-layer="${k}"]').click()`);
+        await sleep(400);
+        await shot(`pcb-${board}-${renderer}-${k}.png`);
+      }
   }
 
   // 5. The 3D view. Pictures are for people to look at; drawing and picking are checked.
