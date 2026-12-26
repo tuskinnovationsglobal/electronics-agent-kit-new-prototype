@@ -204,11 +204,13 @@ fn all_or_nothing_is_a_choice() {
     wall(&mut p, (28.0, 30.0), (0.0, 20.0));
     let strict = autoroute(serde_json::json!({"allow_partial": false}));
     let why = apply(&mut p.clone(), &strict).err().unwrap().to_string();
-    assert!(why.contains("OUT") && why.contains("nothing was written"), "{why}");
+    assert!(why.contains("OUT"), "{why}");
+    assert!(why.contains("nothing was written"), "{why}");
     let mut kept = p.clone();
     let done = apply(&mut kept, &autoroute(serde_json::json!({}))).unwrap();
     let report = done.route.unwrap();
-    assert!(report.routed_connections > 0 && report.failed_connections > 0);
+    assert!(report.routed_connections > 0);
+    assert!(report.failed_connections > 0);
     assert!(!kept.pcb.tracks.is_empty());
 }
 

@@ -156,7 +156,7 @@ fn bga(pitch: f64, ball: f64, via: (f64, f64), clearance: f64, caps: usize) -> P
             layer: CopperLayer::Inner(layer),
             net: net.into(),
             outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
-            clearance: None,
+            clearance: 200_000,
         };
         p.pcb.zones.insert(id.into(), zone);
     }
@@ -199,7 +199,8 @@ fn capacitors_on_the_via_grid_block_balls_and_a_better_pattern_frees_them() {
         plan.fit_plain_grid,
         plan.blocked.len()
     );
-    assert_eq!((plan.balls, plan.connected, plan.pitch), (256, 256, 1_000_000));
+    assert_eq!((plan.balls, plan.connected), (256, 256));
+    assert_eq!(plan.pitch, 1_000_000);
     assert!(plan.fit_plain_grid < plan.connected);
     assert!(!plan.blocked.is_empty());
     for b in &plan.blocked {

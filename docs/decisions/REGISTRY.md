@@ -32,10 +32,12 @@ gap in the numbers needs a change to that check first.
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0115:** sign-in without a key (#269).
 - **ADR 0126:** what a routing run may touch and how long it takes (branch `fable/r6-autoroute-regions`).
+- **ADR 0130:** impedance between two dielectrics, declared pin use (engine stream R10).
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

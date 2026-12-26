@@ -1850,10 +1850,7 @@ impl<'a> Router<'a> {
         let nets: BTreeSet<&String> = placed.iter().map(|pl| &pl.net).collect();
         let nets = nets.into_iter().cloned().collect();
         let (tracks, vias) = super::copper_of(placed.iter(), self.env.layers);
-        self.env
-            .opts
-            .hooks
-            .save(&Checkpoint { nets, tracks, vias });
+        self.env.opts.hooks.save(&Checkpoint { nets, tracks, vias });
     }
 
     /// One leg of job `j` as copper.
@@ -2358,12 +2355,7 @@ impl<'a> Router<'a> {
     }
 
     /// The maps of profile `k` with only the obstacles in `parts`.
-    fn maps_without<'m>(
-        &self,
-        k: usize,
-        parts: Parts,
-        other_maps: &'m mut OtherMaps,
-    ) -> &'m Maps {
+    fn maps_without<'m>(&self, k: usize, parts: Parts, other_maps: &'m mut OtherMaps) -> &'m Maps {
         other_maps.entry((k, parts)).or_insert_with(|| {
             let (field, slots) = (&self.world.field, &self.world.slots);
             let (track, via) =

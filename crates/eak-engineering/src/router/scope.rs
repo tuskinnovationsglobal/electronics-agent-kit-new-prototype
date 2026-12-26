@@ -135,7 +135,8 @@ pub struct Hooks {
     /// Nets a run that was killed had completed: taken over where they still fit.
     pub seed: Option<Arc<Checkpoint>>,
     /// Time of the last save and the number of nets in it.
-    last: Arc<Mutex<(Option<Instant>, usize)>>,
+    #[doc(hidden)]
+    pub last: Arc<Mutex<(Option<Instant>, usize)>>,
 }
 
 impl std::fmt::Debug for Hooks {

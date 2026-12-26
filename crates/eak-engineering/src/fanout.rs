@@ -666,9 +666,8 @@ fn suggest(
             continue;
         }
         let then = plan_once(&q, ask)?;
-        let better = |(b, _, _): &(FanoutPlan, Vec<PartMove>, bool)| {
-            then.blocked.len() < b.blocked.len()
-        };
+        let better =
+            |(b, _, _): &(FanoutPlan, Vec<PartMove>, bool)| then.blocked.len() < b.blocked.len();
         if best.as_ref().is_none_or(better) {
             best = Some((then, moves, along_x));
         }
@@ -710,11 +709,14 @@ fn in_a_row(
     used: &mut Vec<(usize, Nm, Nm)>,
 ) -> Option<PartMove> {
     let def = &p.library.get(&f.component_id)?.footprint;
+    let places = |f: &eak_core::FootprintInstance| -> Vec<Point> {
+        def.pads.iter().map(|x| p.pad_position(f, x)).collect()
+    };
     let mut turned = f.clone();
     let mut half = 0;
     for rotation in [f.rotation, Rotation::R0, Rotation::R90] {
         turned.rotation = rotation;
-        let at: Vec<Point> = def.pads.iter().map(|x| p.pad_position(&turned, x)).collect();
+        let at = places(&turned);
         let d = at[1].minus(at[0]);
         let (long, across) = if along_x { (d.x, d.y) } else { (d.y, d.x) };
         if long.abs() > across.abs() {
@@ -726,7 +728,7 @@ fn in_a_row(
     if half == 0 {
         return None;
     }
-    let at: Vec<Point> = def.pads.iter().map(|x| p.pad_position(&turned, x)).collect();
+    let at = places(&turned);
     let middle = Point::new((at[0].x + at[1].x) / 2, (at[0].y + at[1].y) / 2);
     let (first, last) = (*run.first()?, *run.last()?);
     let mut best: Option<(i128, usize, Nm, Point)> = None;

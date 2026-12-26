@@ -145,6 +145,21 @@ pub enum FailReason {
     PourNeeded,
 }
 
+impl FailReason {
+    /// The name it has in JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            FailReason::NoPath => "no_path",
+            FailReason::BlockedByRoutes => "blocked_by_routes",
+            FailReason::PadNotEscapable => "pad_not_escapable",
+            FailReason::LayerNotAllowed => "layer_not_allowed",
+            FailReason::BudgetExhausted => "budget_exhausted",
+            FailReason::PourSplit => "pour_split",
+            FailReason::PourNeeded => "pour_needed",
+        }
+    }
+}
+
 /// Copper area that carries a net no track can: the arguments of `AddZone`, and the vias.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PourRequest {
@@ -837,9 +852,8 @@ pub fn diagnose(p: &Project, opts: &RouterOptions) -> RouteDiagnosis {
     let nets = run.result.outcomes;
     let mut blocked_by_reason: BTreeMap<String, usize> = BTreeMap::new();
     for f in nets.iter().flat_map(|o| &o.failures) {
-        let name = serde_json::to_value(f.reason).ok();
-        let name = name.and_then(|v| v.as_str().map(String::from));
-        *blocked_by_reason.entry(name.unwrap_or_default()).or_default() += 1;
+        let name = f.reason.name().to_string();
+        *blocked_by_reason.entry(name).or_default() += 1;
     }
     let tried: usize = nets.iter().map(|o| o.connections).sum();
     let blocked: usize = blocked_by_reason.values().sum();
@@ -899,7 +913,9 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         }
         progress(|| {
             let (left, took) = (open.len(), took.as_secs_f64());
-            format!("AutoRoute: {left} connection(s) open after {took:.1} s, their nets go first now")
+            format!(
+                "AutoRoute: {left} connection(s) open after {took:.1} s, their nets go first now"
+            )
         });
         let (next, left) = settle(p, &opts, &first);
         if left.len() < open.len() {
@@ -3208,7 +3224,10 @@ fn violation_hiding(
                 mm(edge)
             ));
         }
-        if env.region.is_some_and(|r| !scope::holds(r, (a, b), s.radius)) {
+        if env
+            .region
+            .is_some_and(|r| !scope::holds(r, (a, b), s.radius))
+        {
             return Some(format!(
                 "{} on {} would leave the region of this run",
                 me.label(),

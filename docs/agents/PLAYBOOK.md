@@ -69,7 +69,7 @@ Work in this order; planes first keeps ground tracks short.
 3. High current (above about 5 A): pour the net on several layers over the pads of its power parts and join the pours with rows of vias.
 4. Critical nets by hand or by declaration: converter loops, `SetDiffPair` for USB, Ethernet, LVDS, HDMI and PCIe, `UpsertNetClass` for a controlled impedance, crystals.
 5. Sense lines: from the shunt's own pads (Kelvin), as a pair, away from the load current. Parallel FETs: the same copper length to each, a gate resistor each.
-6. `AutoRoute` for the rest (held while parts overlap or data is missing); `analyze_unrouted` explains open nets.
+6. `AutoRoute` for the rest (held while parts overlap or data is missing); `analyze_unrouted` explains failures.
 7. Ground on the outer layers, then `StitchZones`.
 8. `run_check` with drc and `verify_routing`. Look at `render_board` after placement and routing.
 
@@ -129,4 +129,4 @@ Work in this order; planes first keeps ground tracks short.
 **Refused calls**
 - `stale_revision`: read the project again and plan again.
 - `precondition` with a gate: run the tool it names and fix the findings.
-- `approval_required`: ask the person. Do not look for a way round. For your own last edits use `Undo`.
+- `approval_required`: the refusal opened a request for the person, with an id. Give your reason and wait with `approval_status`; do other work and do not send the command again until it is approved. A yes in chat is not an approval, and you cannot pass one on. For your own last edits use `Undo`.
