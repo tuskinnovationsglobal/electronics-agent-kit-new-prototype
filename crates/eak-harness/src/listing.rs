@@ -315,14 +315,6 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
-<<<<<<< HEAD
-    if let Some(p) = schema.pointer_mut("/properties/expected_revision") {
-        *p = json!({"type": "integer", "description": "current revision"});
-=======
-    if let Some(p) = schema.pointer_mut("/properties/project_dir") {
-        p["description"] = json!("session default");
->>>>>>> origin/main
-    }
     // An empty list says nothing; without it the schema means the same.
     if schema["required"].as_array().is_some_and(Vec::is_empty) {
         schema.as_object_mut().map(|o| o.remove("required"));
