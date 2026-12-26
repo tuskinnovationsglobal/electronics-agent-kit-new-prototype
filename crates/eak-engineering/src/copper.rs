@@ -180,8 +180,9 @@ pub fn pad_shape(center: Point, rot: Rotation, shape: PadShape, sx: Nm, sy: Nm) 
     }
 }
 
-/// The bare (non-plated) holes as netless obstacles, one per hole and copper layer. They are not
-/// copper: only code that places copper or vias uses them (ADR-0079).
+/// The bare (non-plated) holes as netless obstacles, one per hole and copper layer, and the screw
+/// heads on holes without a net, on the outer layers. They are not copper: only code that places
+/// copper or vias uses them (ADR-0079).
 pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
     let layers = p.pcb.board.stackup.layer_ids();
     let mut out = Vec::new();
@@ -194,6 +195,27 @@ pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
                 layer,
                 net: String::new(),
                 shape: h.shape(),
+            });
+        }
+    }
+    for h in crate::hardware::on_board(p)
+        .iter()
+        .filter(|h| h.net.is_empty())
+    {
+        let Some(d) = h.keepout else { continue };
+        // New copper keeps at least the minimum clearance to an obstacle: together the keep-out.
+        let radius = (d / 2 - p.constraints.min_clearance) as f64;
+        for layer in [CopperLayer::Top, CopperLayer::Bottom] {
+            out.push(CopperItem {
+                kind: ItemKind::Pad,
+                object_id: h.footprint_id.clone(),
+                sub: "screw head".into(),
+                layer,
+                net: String::new(),
+                shape: Shape {
+                    core: Core::Segment(h.center, h.center),
+                    radius: radius.max(0.0),
+                },
             });
         }
     }
@@ -697,12 +719,8 @@ pub fn fill_zone_raw_with_relief(
     // Cut-outs are board edge too; keep-outs that forbid zones on this layer stay empty
     // (schema v4, ADR-0042).
     let cutouts: Vec<&Vec<Point>> = p.pcb.cutouts.values().map(|c| &c.outline).collect();
-    let regions = crate::placement_intel::regions(p);
-    let keepouts: Vec<&Vec<Point>> = regions
-        .iter()
-        .filter(|r| r.forbids(eak_core::RegionObject::Zones) && r.applies_to(z.layer))
-        .map(|r| &r.outline)
-        .collect();
+    let regions = crate::placement_intel::pour_keepouts(p, &z.net, z.layer);
+    let keepouts: Vec<&Vec<Point>> = regions.iter().map(|r| &r.outline).collect();
     // `allowed`: inside the zone and board-edge rule, clear of other-net copper.
     let mut allowed = vec![false; n];
     for r in 0..grid.rows {
@@ -891,9 +909,10 @@ pub fn fill_zone_raw_with_relief(
         .iter()
         .map(|&f| if f { u32::MAX } else { 0 })
         .collect();
-    // Label islands (4-connectivity flood fill).
     let cols = grid.cols;
     let rows = grid.rows;
+    drop_slivers(&mut cells, cols, rows, p.constraints.min_track_width, pitch);
+    // Label islands (4-connectivity flood fill).
     let mut islands = 0u32;
     let mut stack = Vec::new();
     for start in 0..cells.len() {
@@ -939,6 +958,31 @@ pub fn fill_zone_raw_with_relief(
         reliefs,
     };
     Some(fill)
+}
+
+/// Empty the cells of a fill that lie in copper narrower than `min_width`, the narrowest track the
+/// board may have: a fab may etch such a sliver away, so it neither connects nor is drawn. A cell
+/// stays when a filled square of that width covers it. Widths count in whole cells, as
+/// `trace_spoke` measures the spokes; a raster coarser than `min_width` keeps everything.
+fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitch: Nm) {
+    let k = ((min_width + pitch - 1) / pitch).max(1) as usize;
+    if k == 1 {
+        return;
+    }
+    let mut keep = vec![false; cells.len()];
+    for r in 0..(rows + 1).saturating_sub(k) {
+        for c in 0..(cols + 1).saturating_sub(k) {
+            let square = || (r..r + k).flat_map(move |y| (c..c + k).map(move |x| y * cols + x));
+            if square().all(|i| cells[i] != 0) {
+                square().for_each(|i| keep[i] = true);
+            }
+        }
+    }
+    for (cell, keep) in cells.iter_mut().zip(keep) {
+        if !keep {
+            *cell = 0;
+        }
+    }
 }
 
 /// Drop islands that touch no copper (pad, track or via) of the zone net on the zone layer and

@@ -1444,14 +1444,15 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 35),
-    ("DRC", 38),
-    ("DFM", 11),
+    ("DRC", 47),
+    ("DFM", 12),
     ("MECH", 5),
     ("SRC", 12),
 ];
 
-/// Numbers inside a family that no check declares yet.
-pub const RESERVED_RULES: [&str; 0] = [];
+/// Numbers inside a family that no check declares yet: DRC-039 to 041 belong to the checks
+/// of high-speed nets (#290).
+pub const RESERVED_RULES: [&str; 3] = ["DRC-039", "DRC-040", "DRC-041"];
 
 /// Whether some check declares `id` (see [`RULE_FAMILIES`]).
 pub fn known_rule_id(id: &str) -> bool {
