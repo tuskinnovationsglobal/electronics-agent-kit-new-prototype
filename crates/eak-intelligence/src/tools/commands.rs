@@ -242,7 +242,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AddCircuitBlock { .. } => (
             D::Schematic,
-            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button or divider as one step: EAK computes the values, places the parts and connects them. Get the kind's parameters from describe_circuit_block.",
+            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button or divider as one step: EAK computes the values, places the parts and connects them. The result's ports name the net of each port (an MCU's reset is NRST when that name is free): label other pins with exactly those names, or bind a port to an existing net with net_bindings. Get the kind's parameters from describe_circuit_block.",
             obj(
                 &[
                     ("sheet_id", sheet()),

@@ -14,7 +14,11 @@
 //! * a symbol without graphics is a rectangle of its body half-extents with pin stubs;
 //! * a power port is a ground, chassis or rail glyph, by its style or else by its name;
 //! * an off-page label is a pentagon around its name;
-//! * junction dots are derived from the wires and pins that meet at a point.
+//! * junction dots are derived from the wires and pins that meet at a point;
+//! * `~{RESET}` in a text (KiCad's mark for active low) is drawn as RESET with a bar over it;
+//! * pins of one symbol at one point share one name and one list of numbers;
+//! * a net label whose net goes on on other sheets is followed by their numbers, `[2,4]`, where
+//!   nothing else is drawn, so the reference never needs room of its own.
 //!
 //! Text positions are decided here for the canvas too (ADR-0084): the desktop snapshot carries the
 //! texts of [`draw_sheet`]. A symbol field sits where a person put it (`field_placement`), else
@@ -172,7 +176,7 @@ impl Shape {
                 rotation,
                 ..
             } => {
-                let w = text_width(text, *size, *bold);
+                let w = text_width(&plain(text).0, *size, *bold);
                 let x = match anchor {
                     Anchor::Start => 0.0,
                     Anchor::Middle => -w / 2.0,
@@ -209,6 +213,8 @@ pub enum Role {
     /// Anchor dot of a net label.
     LabelAnchor,
     LabelText,
+    /// Numbers of the other sheets a labelled net is on.
+    SheetRef,
     /// Off-page connector outline.
     PortShape,
     /// Ground, chassis or rail glyph.
@@ -242,6 +248,7 @@ impl Role {
             Role::Junction => "junction",
             Role::LabelAnchor => "label-anchor",
             Role::LabelText => "label",
+            Role::SheetRef => "sheet-ref",
             Role::PortShape => "port-shape",
             Role::PowerPort => "power-port",
             Role::NoConnect => "no-connect",
@@ -373,6 +380,23 @@ pub fn text_width(text: &str, size: f64, bold: bool) -> f64 {
     em * size / 1000.0 * if bold { 1.06 } else { 1.0 }
 }
 
+/// A text without its overbar marks, and the byte ranges of it that get a bar.
+fn plain(text: &str) -> (String, Vec<(usize, usize)>) {
+    let (mut out, mut bars) = (String::new(), vec![]);
+    let mut rest = text;
+    while let Some((before, marked)) = rest.split_once("~{") {
+        let Some((inside, after)) = marked.split_once('}') else {
+            break;
+        };
+        out.push_str(before);
+        bars.push((out.len(), out.len() + inside.len()));
+        out.push_str(inside);
+        rest = after;
+    }
+    out.push_str(rest);
+    (out, bars)
+}
+
 fn turn(r: Rotation, (x, y): Pos) -> Pos {
     match r {
         Rotation::R0 => (x, y),
@@ -394,7 +418,14 @@ const PIN: f64 = 0.2;
 const DRAWING: f64 = 0.2;
 const PIN_TEXT: f64 = 1.0;
 const NAME_GAP: f64 = 0.5;
+/// Distances of a pin name from the body edge, the first that clears the symbol's own graphics.
+const NAME_GAPS: [f64; 4] = [NAME_GAP, 1.1, 1.8, 2.6];
 const NUMBER_LIFT: f64 = 0.35;
+/// Half the size of the cross on an unconnected pin; the pin number stays beyond it.
+const CROSS: f64 = 0.6;
+/// Size of the sheet numbers after a label, and how many are written out.
+const SHEET_REF_TEXT: f64 = 1.1;
+const SHEET_REFS: usize = 4;
 const REFDES_TEXT: f64 = 1.8;
 const TEXT: f64 = 1.6;
 /// Distance between the lines of a symbol's stacked fields.
@@ -578,12 +609,43 @@ struct Sink {
 }
 
 impl Sink {
-    fn push(&mut self, object: Option<&Id>, role: Role, shape: Shape) {
+    /// Add a shape; the overbar marks of a text become lines.
+    fn push(&mut self, object: Option<&Id>, role: Role, mut shape: Shape) {
+        let mut lines = vec![];
+        if let Shape::Text {
+            at,
+            size,
+            text,
+            anchor,
+            bold,
+            rotation,
+            ..
+        } = &mut shape
+        {
+            let (shown, bars) = plain(text);
+            let wide = |s: &str| text_width(s, *size, *bold);
+            let left = match anchor {
+                Anchor::Start => 0.0,
+                Anchor::Middle => -wide(&shown) / 2.0,
+                Anchor::End => -wide(&shown),
+            };
+            for (from, to) in bars {
+                let end = |i: usize| {
+                    let (dx, dy) = turn(*rotation, (left + wide(&shown[..i]), 0.84 * *size));
+                    (at.0 + dx, at.1 + dy)
+                };
+                lines.push(Shape::line(end(from), end(to), 0.08 * *size));
+            }
+            *text = shown;
+        }
         self.out.push(Drawn {
             object: object.cloned(),
             role,
             shape,
         });
+        for line in lines {
+            self.push(object, role, line);
+        }
     }
 }
 
@@ -651,13 +713,138 @@ pub fn draw_sheet(p: &Project, sheet: Option<&str>) -> Vec<Drawn> {
         }
         if let Some(at) = p.pin_position(s, &nc.pin) {
             let (x, y) = pos(at);
-            for dy in [1.0, -1.0] {
-                let line = Shape::line((x - 1.0, y - dy), (x + 1.0, y + dy), WIRE);
+            for dy in [CROSS, -CROSS] {
+                let line = Shape::line((x - CROSS, y - dy), (x + CROSS, y + dy), WIRE);
                 sink.push(Some(&nc.id), Role::NoConnect, line);
             }
         }
     }
+    if let Some(sheet) = sheet {
+        sheet_references(p, sheet, &mut sink);
+    }
     sink.out
+}
+
+/// Whether the ink of `shape` runs through `b`. An outline around it does not.
+fn strikes(shape: &Shape, b: &Bounds) -> bool {
+    let along = |points: &[Pos], closed: bool| {
+        let last = points.last().zip(points.first()).filter(|_| closed);
+        points
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .chain(last.map(|(a, z)| (*a, *z)))
+            .any(|(a, z)| b.length_inside(a, z) > 0.0)
+    };
+    match shape {
+        Shape::Line { a, b: z, .. } => along(&[*a, *z], false),
+        Shape::Path {
+            points,
+            closed,
+            filled: false,
+            ..
+        } => along(points, *closed),
+        Shape::Rect {
+            at: (x, y),
+            w,
+            h,
+            filled: false,
+            ..
+        } => along(&[(*x, *y), (x + w, *y), (x + w, y + h), (*x, y + h)], true),
+        Shape::Circle { filled: false, .. } => {
+            let c = shape.bounds();
+            c.overlaps(b) && !b.inside(&c)
+        }
+        _ => shape.bounds().overlaps(b),
+    }
+}
+
+/// After each net label that reaches other sheets, their numbers, unless something is in the way.
+fn sheet_references(p: &Project, sheet: &str, sink: &mut Sink) {
+    let sch = &p.schematic;
+    let order: Vec<&Id> = p.sheets_in_order().into_iter().map(|s| &s.id).collect();
+    if order.len() < 2 {
+        return;
+    }
+    let joins = |l: &&NetLabel| l.kind == LabelKind::Net && l.connects_globally();
+    let mut on: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for l in sch.labels.values().filter(joins) {
+        if let Some(n) = order.iter().position(|id| **id == l.sheet_id) {
+            on.entry(l.name.trim()).or_default().push(n + 1);
+        }
+    }
+    let own = order.iter().position(|id| *id == sheet).map(|n| n + 1);
+    let page = sch.sheets.get(sheet).map(|s| {
+        let rows = title_rows(s.format.as_ref()).len();
+        (border(page_size(s)), title_block(page_size(s), rows).0)
+    });
+    let bodies: Vec<Bounds> = sch
+        .symbols
+        .values()
+        .filter(|s| s.sheet_id == sheet)
+        .filter_map(|s| Some(symbol_body(&p.library.get(&s.component_id)?.symbol, s)))
+        .collect();
+    for l in sch.labels.values().filter(joins) {
+        if l.sheet_id != sheet {
+            continue;
+        }
+        let mut others = on[l.name.trim()].clone();
+        others.sort_unstable();
+        others.dedup();
+        others.retain(|n| Some(*n) != own);
+        if others.is_empty() {
+            continue;
+        }
+        let mut numbers: Vec<String> = others.iter().map(usize::to_string).collect();
+        if numbers.len() > SHEET_REFS {
+            let more = numbers.split_off(SHEET_REFS - 1).len();
+            numbers.push(format!("+{more}"));
+        }
+        let mine = |d: &&Drawn| d.object.as_ref() == Some(&l.id);
+        let name = sink.out.iter().filter(mine).find_map(|d| match &d.shape {
+            Shape::Text {
+                at,
+                text,
+                size,
+                anchor,
+                rotation,
+                ..
+            } => {
+                let wide = text_width(text, *size, false);
+                Some((*at, wide, *anchor, *rotation, d.shape.bounds()))
+            }
+            _ => None,
+        });
+        let Some((at, wide, anchor, rotation, name)) = name else {
+            continue;
+        };
+        // On from the end of the name, past the point of an off-page port.
+        let port = l.scope == NetScope::OffPage;
+        let far = wide + if port { 2.1 } else { 0.5 };
+        let far = if anchor == Anchor::End { -far } else { far };
+        let (dx, dy) = turn(rotation, (far, 0.0));
+        let shape = Shape::Text {
+            at: (at.0 + dx, at.1 + dy),
+            size: SHEET_REF_TEXT,
+            text: format!("[{}]", numbers.join(",")),
+            anchor,
+            bold: false,
+            italic: false,
+            rotation,
+        };
+        // Nothing in or next to it, and no wire between it and the name.
+        let room = shape.bounds().inflate(0.4);
+        let whole = shape.bounds().union(name);
+        let mut rest = sink.out.iter().filter(|d| !mine(d));
+        let taken = bodies.iter().any(|b| b.overlaps(&room))
+            || page.is_some_and(|(b, title)| !room.inside(&b) || title.overlaps(&room))
+            || rest.any(|d| {
+                let between = d.role == Role::Wire && strikes(&d.shape, &whole);
+                between || strikes(&d.shape, &room)
+            });
+        if !taken {
+            sink.push(Some(&l.id), Role::SheetRef, shape);
+        }
+    }
 }
 
 fn sheet_graphic(id: &Id, g: &Graphic, sink: &mut Sink) {
@@ -794,9 +981,38 @@ fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut 
     if sym.graphics.is_empty() && sym.body_half_w > 0 && sym.body_half_h > 0 {
         sink.push(id, Role::Body, Shape::frame(body_box(sym, s), BODY));
     }
-    for (pin, d) in pins.iter().zip(&sym.pins) {
-        let name = d.name_visible.then_some(&d.name);
-        pin_texts(pin, name, d.number_visible, id, sink);
+    let shapes = sink.out[start..].iter();
+    let ink: Vec<Shape> = shapes
+        .filter(|d| d.role == Role::Body)
+        .map(|d| d.shape.clone())
+        .collect();
+    let crossed: Vec<&str> = p
+        .schematic
+        .no_connects
+        .values()
+        .filter(|n| n.symbol_id == s.id)
+        .map(|n| n.pin.as_str())
+        .collect();
+    let same = |a: &PlacedPin, b: &PlacedPin| a.at == b.at && a.inner == b.inner;
+    for (i, pin) in pins.iter().enumerate() {
+        if pins[..i].iter().any(|q| same(q, pin)) {
+            continue; // Drawn with the first pin at this point.
+        }
+        let stack = pins.iter().zip(&sym.pins).filter(|(q, _)| same(q, pin));
+        let (mut names, mut numbers): (Vec<&str>, Vec<&str>) = (vec![], vec![]);
+        let mut cross = false;
+        for (_, d) in stack {
+            cross |= crossed.contains(&d.number.as_str());
+            // "~" and an empty name mean unnamed.
+            let name = d.name.trim();
+            if d.name_visible && !name.is_empty() && name != "~" && !names.contains(&name) {
+                names.push(name);
+            }
+            if d.number_visible {
+                numbers.push(&d.number);
+            }
+        }
+        pin_texts(pin, &names.join("/"), &numbers, cross, &ink, id, sink);
     }
     let mut own: Vec<Bounds> = sink.out[start..].iter().map(|d| d.shape.bounds()).collect();
     let attached: Vec<Bounds> = wires
@@ -850,7 +1066,29 @@ fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut 
     }
 }
 
-fn pin_texts(pin: &PlacedPin, name: Option<&String>, number: bool, id: Option<&Id>, k: &mut Sink) {
+/// Numbers of the pins at one point: all of them where they fit over the pin line, else the first
+/// and how many more there are.
+fn number_list(numbers: &[&str], length: f64) -> String {
+    let all = numbers.join(",");
+    match numbers {
+        [first, _, ..] if text_width(&all, PIN_TEXT, false) > length => {
+            format!("{first} +{}", numbers.len() - 1)
+        }
+        _ => all,
+    }
+}
+
+/// Name and numbers of the pins at one point. `ink` is the drawing of the body; `cross` marks a
+/// pin with a no-connect cross on its end.
+fn pin_texts(
+    pin: &PlacedPin,
+    name: &str,
+    numbers: &[&str],
+    cross: bool,
+    ink: &[Shape],
+    id: Option<&Id>,
+    k: &mut Sink,
+) {
     let (ux, uy) = pin.direction();
     if (ux, uy) == (0.0, 0.0) {
         return;
@@ -872,28 +1110,39 @@ fn pin_texts(pin: &PlacedPin, name: Option<&String>, number: bool, id: Option<&I
         italic: false,
         rotation,
     };
-    // "~" and an empty name mean unnamed.
-    if let Some(name) = name.filter(|n| !n.trim().is_empty() && *n != "~") {
+    if !name.is_empty() {
         // Inside the body, reading away from the pin, centred on the pin line.
-        let (x, y) = (ix + ux * NAME_GAP, iy + uy * NAME_GAP);
         let shift = PIN_TEXT * 0.35;
-        let (at, forward) = if horizontal {
-            ((x, y - shift), ux > 0.0)
-        } else {
-            ((x + shift, y), uy > 0.0)
+        let inside = |gap: f64| {
+            let (x, y) = (ix + ux * gap, iy + uy * gap);
+            let (at, forward) = if horizontal {
+                ((x, y - shift), ux > 0.0)
+            } else {
+                ((x + shift, y), uy > 0.0)
+            };
+            text(at, name, if forward { Anchor::Start } else { Anchor::End })
         };
-        let anchor = if forward { Anchor::Start } else { Anchor::End };
-        k.push(id, Role::PinName, text(at, name, anchor));
+        let clear = |s: &Shape| {
+            let b = s.bounds().inflate(-0.05);
+            !ink.iter().any(|o| strikes(o, &b))
+        };
+        let best = NAME_GAPS.into_iter().map(inside).find(clear);
+        k.push(id, Role::PinName, best.unwrap_or_else(|| inside(NAME_GAP)));
     }
-    if number {
-        // Above (or left of) the middle of the pin line.
-        let (mx, my) = ((ax + ix) / 2.0, (ay + iy) / 2.0);
+    if !numbers.is_empty() {
+        // Above (or left of) the middle of the pin line; past a cross, but not into the body.
+        let length = ((ix - ax).powi(2) + (iy - ay).powi(2)).sqrt();
+        let list = number_list(numbers, length);
+        let half = text_width(&list, PIN_TEXT, false) / 2.0;
+        let beyond = if cross { CROSS + 0.1 + half } else { 0.0 };
+        let along = beyond.min(length - half).max(length / 2.0);
+        let (mx, my) = (ax + ux * along, ay + uy * along);
         let at = if horizontal {
             (mx, my + NUMBER_LIFT)
         } else {
             (mx - NUMBER_LIFT, my)
         };
-        k.push(id, Role::PinNumber, text(at, &pin.number, Anchor::Middle));
+        k.push(id, Role::PinNumber, text(at, &list, Anchor::Middle));
     }
 }
 
@@ -1005,7 +1254,7 @@ fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
         rotation,
     };
     if l.scope == NetScope::OffPage {
-        let w = (text_width(&l.name, TEXT, false) + 1.2).max(2.0);
+        let w = (text_width(&plain(&l.name).0, TEXT, false) + 1.2).max(2.0);
         let points = [
             (0.0, 0.0),
             (1.0, 1.2),
@@ -1234,6 +1483,165 @@ mod tests {
         assert_eq!(power_style(&p.schematic.labels["l2"]), PowerStyle::Ground);
         assert!(["AGND", "0V", "GND_PWR"].into_iter().all(looks_like_ground));
         assert!(!["+3V3", "SDA"].into_iter().any(looks_like_ground));
+    }
+
+    fn texts(shapes: &[Shape]) -> Vec<&str> {
+        let of_text = shapes.iter().filter_map(|s| match s {
+            Shape::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        of_text.collect()
+    }
+
+    #[test]
+    fn an_active_low_name_gets_a_bar_and_no_marks() {
+        assert_eq!(plain("~{FLT}/OC"), ("FLT/OC".into(), vec![(0, 3)]));
+        assert_eq!(plain("A~{B}C~{D}"), ("ABCD".into(), vec![(1, 2), (3, 4)]));
+        assert_eq!(plain("~{open"), ("~{open".into(), vec![]));
+        let mut p = Project::new("t");
+        add_label(&mut p, "l1", "~{FLT}", (50.0, 50.0), LabelKind::Net);
+        add_label(&mut p, "l2", "FLT", (90.0, 50.0), LabelKind::Net);
+        place(&mut p, "u1", "LMR33630_HSOIC-8", 150.0, 100.0, Rotation::R0);
+        let def = p.library.get_mut("LMR33630_HSOIC-8").expect("in library");
+        def.symbol.pins[3].name = "~{PG}".into();
+        let d = draw(&p);
+        let (marked, simple) = (of(&d, "l1", Role::LabelText), of(&d, "l2", Role::LabelText));
+        assert_eq!((texts(&marked), marked.len()), (vec!["FLT"], 2));
+        let (text, bar) = (marked[0].bounds(), marked[1].bounds());
+        let same = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let wide = |b: Bounds| b.x1 - b.x0;
+        assert!(same(wide(text), wide(simple[0].bounds())));
+        assert!(same(bar.x0, text.x0) && same(bar.x1, text.x1) && bar.y0 > text.y1);
+        assert!(texts(&of(&d, "u1", Role::PinName)).contains(&"PG"));
+        assert_eq!(
+            p.schematic.labels["l1"].name, "~{FLT}",
+            "the net keeps its name"
+        );
+    }
+
+    #[test]
+    fn pins_at_one_point_are_named_once_and_names_clear_the_graphics() {
+        let mut p = Project::new("t");
+        place(&mut p, "u1", "LMR33630_HSOIC-8", 100.0, 100.0, Rotation::R0);
+        let def = p.library.get_mut("LMR33630_HSOIC-8").expect("in library");
+        let first = def.symbol.pins[0].clone();
+        for n in 20..28 {
+            let number = n.to_string();
+            def.symbol.pins.push(eak_core::SymbolPin {
+                number,
+                ..first.clone()
+            });
+        }
+        let d = draw(&p);
+        let (names, numbers) = (of(&d, "u1", Role::PinName), of(&d, "u1", Role::PinNumber));
+        let named = texts(&names);
+        assert_eq!(named.iter().filter(|n| **n == first.name).count(), 1);
+        assert!(texts(&numbers).contains(&"1 +8"), "{numbers:?}");
+        assert_eq!(number_list(&["1", "3"], 2.54), "1,3");
+        for all in [&names, &numbers] {
+            for (i, a) in all.iter().enumerate() {
+                let hit = all[i + 1..]
+                    .iter()
+                    .any(|b| b.bounds().overlaps(&a.bounds()));
+                assert!(!hit, "{a:?}");
+            }
+        }
+
+        // A contact drawn at the end of the pin pushes the name further in.
+        let pin = PlacedPin {
+            number: "1".into(),
+            at: Point::mm(0.0, 0.0),
+            inner: (2.54, 0.0),
+        };
+        let contact = Shape::frame(Bounds::new(2.54, -0.25, 3.4, 0.25), BODY);
+        let mut k = Sink { out: vec![] };
+        pin_texts(
+            &pin,
+            "D+",
+            &["1"],
+            false,
+            std::slice::from_ref(&contact),
+            None,
+            &mut k,
+        );
+        assert!(!strikes(&contact, &k.out[0].shape.bounds()));
+    }
+
+    #[test]
+    fn the_cross_of_an_unconnected_pin_leaves_its_number_free() {
+        let mut p = Project::new("t");
+        place(&mut p, "u1", "LMR33630_HSOIC-8", 100.0, 100.0, Rotation::R0);
+        let def = p.library.get_mut("LMR33630_HSOIC-8").expect("in library");
+        def.symbol.pins[1].number = "102".into();
+        for pin in ["1", "102"] {
+            let nc = NoConnect {
+                id: format!("n{pin}"),
+                symbol_id: "u1".into(),
+                pin: pin.into(),
+            };
+            p.schematic.no_connects.insert(nc.id.clone(), nc);
+        }
+        let d = draw(&p);
+        for number in of(&d, "u1", Role::PinNumber) {
+            for id in ["n1", "n102"] {
+                let cross = of(&d, id, Role::NoConnect);
+                assert_eq!(cross.len(), 2);
+                assert!(!cross.iter().any(|c| strikes(c, &number.bounds())));
+            }
+        }
+    }
+
+    #[test]
+    fn a_label_names_the_other_sheets_of_its_net() {
+        let mut p = Project::new("t");
+        let first = p.first_sheet_id().cloned().expect("a sheet");
+        for n in 1..3 {
+            let mut s = p.schematic.sheets[&first].clone();
+            (s.id, s.order) = (format!("s{n}"), s.order + n);
+            p.schematic.sheets.insert(s.id.clone(), s);
+        }
+        add_label(&mut p, "l1", "SDA", (50.0, 50.0), LabelKind::Net);
+        add_label(&mut p, "l2", "ONLY", (50.0, 60.0), LabelKind::Net);
+        add_label(&mut p, "l3", "3V3", (50.0, 70.0), LabelKind::Power);
+        for (id, name, kind, sheet) in [
+            ("m1", "SDA", LabelKind::Net, "s1"),
+            ("m2", "SDA", LabelKind::Net, "s2"),
+            ("m3", "3V3", LabelKind::Power, "s1"),
+        ] {
+            add_label(&mut p, id, name, (50.0, 50.0), kind);
+            let l = p.schematic.labels.get_mut(id).expect("label");
+            l.sheet_id = sheet.into();
+        }
+        let refs = |p: &Project, id: &str| of(&draw(p), id, Role::SheetRef);
+        assert_eq!(texts(&refs(&p, "l1")), ["[2,3]"]);
+        assert!(refs(&p, "l2").is_empty() && refs(&p, "l3").is_empty());
+        let name = of(&draw(&p), "l1", Role::LabelText)[0].bounds();
+        assert!(refs(&p, "l1")[0].bounds().x0 > name.x1);
+        let l = p.schematic.labels.get_mut("l1").expect("label");
+        l.scope = NetScope::OffPage;
+        let port = of(&draw(&p), "l1", Role::PortShape)[0].bounds();
+        assert!(refs(&p, "l1")[0].bounds().x0 > port.x1);
+        let l = p.schematic.labels.get_mut("l1").expect("label");
+        l.scope = NetScope::Local;
+        assert!(
+            refs(&p, "l1").is_empty(),
+            "a local label stays on its sheet"
+        );
+        // A wire under the name does not matter; anything where the numbers go does.
+        let l = p.schematic.labels.get_mut("l1").expect("label");
+        (l.scope, l.orientation) = (NetScope::Global, Some(LabelOrientation::Right));
+        let wire = Wire {
+            id: "w1".into(),
+            sheet_id: first,
+            a: Point::mm(50.0, 50.0),
+            b: Point::mm(80.0, 50.0),
+        };
+        p.schematic.wires.insert(wire.id.clone(), wire);
+        assert_eq!(texts(&refs(&p, "l1")), ["[2,3]"]);
+        add_label(&mut p, "l4", "OTHER", (55.0, 50.0), LabelKind::Net);
+        let l = p.schematic.labels.get_mut("l4").expect("label");
+        l.orientation = Some(LabelOrientation::Right);
+        assert!(refs(&p, "l1").is_empty());
     }
 
     /// ADR-0084: a label's own orientation decides which way its name grows; without one it reads
