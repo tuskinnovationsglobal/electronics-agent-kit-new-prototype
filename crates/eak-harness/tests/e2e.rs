@@ -168,7 +168,7 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
         ],
     );
     assert_eq!(v["error"]["code"], "approval_required", "{v}");
-    // A copper pour weighs as much (the class is checked before the id is looked up).
+    let refused = v;
     let (_, v) = eak(
         &dir,
         &[
@@ -177,7 +177,35 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
             r#"{"type":"DeleteZone","zone_id":"zon_none"}"#,
         ],
     );
-    assert_eq!(v["error"]["code"], "approval_required", "{v}");
+    // Nobody is asked about an object that does not exist.
+    assert_eq!(v["error"]["code"], "not_found", "{v}");
+    // The request is on file, and no command an agent can run approves it (ADR-0131).
+    let apr = refused["error"]["details"]["request"]["id"]
+        .as_str()
+        .unwrap();
+    let cli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_eak"))
+            .arg("--project")
+            .arg(&dir)
+            .args(["approvals"])
+            .args(args)
+            .env_remove("EAK_PROJECT_ID")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        (out.status.success(), text)
+    };
+    let (ok, text) = cli(&["list"]);
+    assert!(ok && text.contains(apr), "{text}");
+    assert!(!cli(&["approve", apr]).0);
+    assert!(!cli(&["deny", apr]).0, "no interactive terminal");
+    // Waiting ends with the answer or with the time, and holds no lock.
+    let args = json!({"id": apr, "wait_s": 1}).to_string();
+    let (_, v) = eak(&dir, &["--session", "other", "call", "approval_status", &args]);
+    assert_eq!(v["result"]["state"], "pending", "{v}");
+    let (_, v) = eak(&dir, &["call", "approval_decide", "{}"]);
+    assert_eq!(v["error"]["code"], "unknown_tool", "{v}");
 
     // PCB: outline, sync, place, route.
     let r = exec(
