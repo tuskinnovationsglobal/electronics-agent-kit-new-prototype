@@ -153,14 +153,14 @@ fn spec(name: &str, category: Category, description: &str, schema: Value) -> Too
 fn check_args(check: Value) -> Value {
     json!({
         "check": check,
-        "cause": str_schema("list every finding of this cause (its id, C-...)"),
-        "rules": {"type": "array", "items": str_schema("rule id, like DRC-007"), "description": "only findings of these rules"},
-        "net": str_schema("only findings on this net"),
-        "owner": str_schema("only findings on this author's objects: an agent name or the whole journal label"),
-        "zone": str_schema("only findings of parts and drawings of this schematic sheet, by name"),
-        "introduced_since": {"type": "integer", "minimum": 0, "description": "only findings that came at or after this revision"},
-        "not_evaluated": str_schema("a rule id: print in full what that rule could not judge"),
-        "full": {"type": "boolean", "description": "print every finding and every list; large on a large board"},
+        "cause": str_schema("all findings of this cause (C-...)"),
+        "rules": {"type": "array", "items": {"type": "string"}, "description": "only these rule ids"},
+        "net": str_schema("only this net"),
+        "owner": str_schema("only this author's objects: agent name or journal label"),
+        "zone": str_schema("only this schematic sheet, by name"),
+        "introduced_since": {"type": "integer", "minimum": 0, "description": "only findings new since this revision"},
+        "not_evaluated": str_schema("a rule id: all that it could not judge"),
+        "full": {"type": "boolean", "description": "every finding and list; can be large"},
     })
 }
 
@@ -224,7 +224,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", props(json!({"full": {"type": "boolean", "description": "print every reason and every finding that holds a gate, not the first 20"}}), &[])),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", props(json!({"full": {"type": "boolean", "description": "every reason and finding, not the first 20"}}), &[])),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -272,7 +272,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "run_check",
         Validation,
         "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. No errors does not prove the design correct.",
-        props(check_args(json!({"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"})), &["check"]),
+        props(check_args(json!({"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"]})), &["check"]),
     ));
     v.push(spec(
         "run_gates",
@@ -1962,6 +1962,7 @@ fn list_footprints(p: &Project) -> Value {
                                 "position": p.pad_position(f, pad),
                                 "size_x": pad.size_x, "size_y": pad.size_y, "drill": pad.drill,
                                 "slot": pad.slot, "plated": pad.plated,
+                                "side": (pad.kind == eak_core::PadKind::Smd).then(|| pad.side_on(f.side)),
                                 "net": f.pad_nets.get(&pad.number),
                             })
                         })

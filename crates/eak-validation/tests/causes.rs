@@ -1,7 +1,10 @@
 //! Causes, filters and size of a report (ADR-0128), on made-up boards that reproduce each family.
 
 use eak_core::geom::mm;
-use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Zone};
+use eak_core::{
+    CopperLayer, FootprintInstance, PinCurrent, PinFlow, Point, Project, Rotation, Side, Track,
+    Zone,
+};
 use eak_validation::digest::{self, Query};
 use eak_validation::report::finding_id;
 use eak_validation::{drc, gates, Cause, Finding, FixKind, Report, Severity, Trace};
@@ -126,6 +129,7 @@ fn a_hollow_frame_around_many_parts_is_one_library_cause() {
     assert_eq!((c.fix_kind, c.findings), (FixKind::Library, 16), "{c:?}");
     assert_eq!(c.objects, ["f1"]);
     assert!(c.title.contains("F1"), "{}", c.title);
+    assert!(c.fix.contains("body_cavity"), "{}", c.fix);
     assert!(c.blocks.contains(&"routing".to_string()), "{:?}", c.blocks);
 }
 
@@ -329,7 +333,12 @@ fn every_thermal_relief_finding_says_what_to_do() {
     pour("z1", "GND", at(weak, -6.0, -0.3), at(weak, 0.05, 0.3));
     pour("z2", "PWR", at(hot, -4.0, -4.0), at(hot, 0.4, 4.0));
     // Below 2 A a pad keeps its relief. Foil this thin heats, and foil of no weight cannot be judged.
-    p.constraints.net_currents_a.insert("PWR".into(), 1.9);
+    let amps = PinCurrent {
+        amps: 1.9,
+        flow: PinFlow::Sink,
+    };
+    let pins = p.constraints.pin_currents.entry("sym_r2".into());
+    pins.or_default().insert("1".into(), amps);
     let mut said = String::new();
     for oz in [1.0, 0.005, 0.0] {
         p.pcb.board.stackup.layers[0].copper_oz = oz;

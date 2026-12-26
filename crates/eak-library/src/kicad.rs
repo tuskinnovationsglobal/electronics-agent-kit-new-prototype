@@ -15,7 +15,11 @@
 use eak_core::geom::{Nm, Point};
 use eak_core::graphic::{Graphic, LineStyle, Stroke};
 use eak_core::kicad_import::{FootprintImport, SymbolImport};
-use eak_core::library::{PadDef, PadKind, PadShape, PinOrientation, PinType};
+use eak_core::library::{
+    FootprintDef, PadDef, PadKind, PadShape, PadSide, PinOrientation, PinType,
+};
+use eak_core::pcb_objects::arc_mid;
+use eak_core::{CourtyardLoop, FootprintKeepout, KeepoutLayer, RegionObject};
 use std::fmt::Write as _;
 
 pub use eak_core::kicad_import::{import_footprint, import_symbol_lib};
@@ -336,6 +340,75 @@ pub(crate) fn pad_shape_text(s: PadShape) -> &'static str {
     }
 }
 
+/// The real courtyard of `d` on `layer`, `mirror`ed for a part on the bottom; `None` when it is
+/// the rectangle of its half extents.
+pub(crate) fn courtyard_text(d: &FootprintDef, layer: &str, mirror: bool) -> Option<String> {
+    let stroke = "(stroke (width 0.05) (type solid))";
+    let tail = format!("{stroke} (fill none) (layer \"{layer}\"))");
+    let line_tail = format!("{stroke} (layer \"{layer}\"))");
+    let flip = |q: Point| if mirror { Point::new(-q.x, q.y) } else { q };
+    let mut t = String::new();
+    let mut write = |l: &CourtyardLoop| {
+        if let Some((c, r)) = l.as_circle() {
+            let c = flip(c);
+            let rim = xy_down(Point::new(c.x + r, c.y));
+            let _ = writeln!(t, "  (fp_circle (center {}) (end {rim}) {tail}", xy_down(c));
+            return;
+        }
+        for (i, a) in l.points.iter().enumerate() {
+            let b = l.points[(i + 1) % l.points.len()];
+            let (from, to) = (xy_down(flip(*a)), xy_down(flip(b)));
+            let _ = match l.arcs.iter().find(|arc| arc.edge == i) {
+                Some(arc) => {
+                    let mid = xy_down(flip(arc_mid(*a, b, arc.sweep_deg)));
+                    writeln!(
+                        t,
+                        "  (fp_arc (start {from}) (mid {mid}) (end {to}) {line_tail}"
+                    )
+                }
+                None => writeln!(t, "  (fp_line (start {from}) (end {to}) {line_tail}"),
+            };
+        }
+    };
+    for r in &d.courtyard {
+        write(&r.outline);
+        r.holes.iter().for_each(&mut write);
+    }
+    (!d.courtyard.is_empty()).then_some(t)
+}
+
+fn keepout_text(k: &FootprintKeepout) -> String {
+    let layers: Vec<&str> = match &k.layers[..] {
+        [] => vec!["\"*.Cu\""],
+        some => some
+            .iter()
+            .map(|l| match l {
+                KeepoutLayer::Front => "\"F.Cu\"",
+                KeepoutLayer::Back => "\"B.Cu\"",
+                KeepoutLayer::Inner => "\"In1.Cu\" \"In2.Cu\"",
+            })
+            .collect(),
+    };
+    let rule = |o: RegionObject| match k.forbid.contains(&o) {
+        true => "not_allowed",
+        false => "allowed",
+    };
+    let parts = rule(RegionObject::Components);
+    let points: Vec<String> = k
+        .outline
+        .iter()
+        .map(|q| format!("(xy {})", xy_down(*q)))
+        .collect();
+    format!(
+        "  (zone (net 0) (net_name \"\") (layers {}) (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks {}) (vias {}) (pads {parts}) (copperpour {}) (footprints {parts})) (polygon (pts {})))\n",
+        layers.join(" "),
+        rule(RegionObject::Tracks),
+        rule(RegionObject::Vias),
+        rule(RegionObject::Zones),
+        points.join(" ")
+    )
+}
+
 /// Write one footprint file.
 pub fn export_footprint(fp: &FootprintImport) -> Export {
     let mut losses = Vec::new();
@@ -355,16 +428,26 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
         "through_hole"
     };
     let _ = writeln!(t, "  (attr {attr})");
-    let (cw, ch) = (d.courtyard_half_w, d.courtyard_half_h);
-    let _ = write!(
-        t,
-        "  (fp_rect (start {} {}) (end {} {})",
-        mm_text(-cw),
-        mm_text(-ch),
-        mm_text(cw),
-        mm_text(ch)
-    );
-    t.push_str(" (stroke (width 0.05) (type solid)) (fill none) (layer \"F.CrtYd\"))\n");
+    match courtyard_text(d, "F.CrtYd", false) {
+        Some(shape) => t.push_str(&shape),
+        None => {
+            let (cw, ch) = (d.courtyard_half_w, d.courtyard_half_h);
+            let _ = write!(
+                t,
+                "  (fp_rect (start {} {}) (end {} {})",
+                mm_text(-cw),
+                mm_text(-ch),
+                mm_text(cw),
+                mm_text(ch)
+            );
+            t.push_str(" (stroke (width 0.05) (type solid)) (fill none) (layer \"F.CrtYd\"))\n");
+        }
+    }
+    if d.body_cavity.is_some() {
+        losses.push(format!(
+            "{name}: the room inside the body has no place in a footprint file; not written"
+        ));
+    }
     if d.body_height.is_some() {
         losses.push(format!(
             "{name}: body height has no place in a footprint file; not written"
@@ -378,6 +461,7 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             ));
         }
         let (kind, layers) = match p.kind {
+            PadKind::Smd if p.side == PadSide::Back => ("smd", "\"B.Cu\" \"B.Paste\" \"B.Mask\""),
             PadKind::Smd => ("smd", "\"F.Cu\" \"F.Paste\" \"F.Mask\""),
             PadKind::Tht if p.plated => ("thru_hole", "\"*.Cu\" \"*.Mask\""),
             PadKind::Tht => ("np_thru_hole", "\"*.Cu\" \"*.Mask\""),
@@ -405,6 +489,9 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             mm_text(p.size_x),
             mm_text(p.size_y)
         );
+    }
+    for k in &d.keepouts {
+        t.push_str(&keepout_text(k));
     }
     if let Some(m) = &fp.model_path {
         let _ = writeln!(t, "  (model {})", quote(m));

@@ -301,6 +301,10 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
             p["description"] = json!(text);
         }
     }
+    // An empty list says nothing; without it the schema means the same.
+    if schema["required"].as_array().is_some_and(Vec::is_empty) {
+        schema.as_object_mut().map(|o| o.remove("required"));
+    }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }
 

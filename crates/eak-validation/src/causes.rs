@@ -10,7 +10,7 @@ use crate::report::{finding_id, Finding, NotEvaluated, RuleInfo, Severity};
 use crate::state::{CheckState, RuleResult};
 use eak_core::geom::point_in_polygon;
 use eak_core::{FootprintInstance, Id, Point, Project, Rect, Side};
-use eak_engineering::netlist;
+use eak_engineering::{courtyards, netlist};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -456,7 +456,7 @@ fn kind_of(rule: &str) -> FixKind {
         | "DRC-047" => Pour,
         "DRC-015" | "DRC-020" | "DRC-023" | "DRC-038" | "DRC-046" => Silkscreen,
         "DRC-030" | "DRC-031" | "ERC-033" | "ERC-036" => Declaration,
-        "DRC-035" | "MECH-003" => Library,
+        "DRC-035" | "DRC-048" | "MECH-003" => Library,
         _ if rule.starts_with("DRC-") => Routing,
         _ if rule.starts_with("DFM-") => BoardSetup,
         _ if rule.starts_with("SRC-") => Library,
@@ -657,11 +657,24 @@ fn shared_words(p: &Project, id: &str, group: &[&Finding], c: &mut Cause) {
         let parts = others.iter().filter_map(|x| p.pcb.footprints.get(*x));
         parts.filter(|x| r.contains(x.position)).count()
     });
-    if inside >= SHARED && inside * 2 >= others.len() {
-        c.title = format!("{inside} part(s) stand inside the outline of {who}, which the library stores as a filled body: {names}");
-        c.fix_kind = FixKind::Library;
-        c.fix = format!("If {who} is a frame, a shield or another hollow part, correct its library part (courtyard and body); do not move the parts out of it. Otherwise move {who}.");
+    let hollow = p.library.get(&fp.component_id);
+    if hollow.is_some_and(|d| d.footprint.cavity().is_some()) {
+        c.title = format!(
+            "{} part(s) do not fit in or beside the hollow part {who}: {names}",
+            others.len()
+        );
+        c.fix_kind = FixKind::Placement;
+        c.fix = format!("Move these parts off the wall of {who} or out of it, or choose lower parts or a higher shield. Each finding names what is wrong with its part.");
         return;
+    }
+    if inside >= SHARED && inside * 2 >= others.len() {
+        let frames = courtyards::filled_frames(&courtyards::courtyards(p));
+        if let Some(n) = frames.get(id) {
+            c.title = format!("{n} part(s) stand inside the outline of {who}, which the library draws as a filled body: {names}");
+            c.fix_kind = FixKind::Library;
+            c.fix = courtyards::filled_frame_hint(p, &fp.id, *n);
+            return;
+        }
     }
     c.title = format!("{who} is too close to {} part(s): {names}", others.len());
     c.fix_kind = FixKind::Placement;
