@@ -3,12 +3,13 @@
 //! hole-to-hole (DRC-019 / DFM-005), non-plated hole to board edge (DRC-005), slot dimensions
 //! (DRC-035) and silkscreen-to-board-edge (DRC-020).
 
+use crate::fast::{Board, Focus};
 use crate::report::{finding, Finding, Severity::*};
 use eak_core::geom::{point_in_polygon, to_mm};
-use eak_core::{CopperLayer, Nm, ObjectClass, Point, Project, Rect, Side};
+use eak_core::{CopperLayer, Nm, ObjectClass, Point, Rect, Side};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{distance, Core, Shape};
-use eak_engineering::fill_view::rects_of;
+use eak_engineering::spatial::Grid;
 use eak_engineering::via_in_pad::{smd_pads, PadUse};
 use std::collections::BTreeSet;
 
@@ -49,35 +50,44 @@ fn mm(v: f64) -> String {
 /// of a hole, on the layers the hole's own copper spans; for a non-plated hole any copper, on every
 /// layer. The clearance-matrix cell between
 /// holes and the copper item's class raises `min` for that item (Phase 1 C5, ADR-0046).
-pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
-    let items = &g.copper;
-    let cells = &p.constraints;
+pub(crate) fn copper_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> {
+    let items = &b.geo.copper;
+    let cells = &b.p.constraints;
     let reach_min = ObjectClass::ALL
         .iter()
         .filter_map(|k| cells.matrix_cell(ObjectClass::Hole, *k))
         .fold(min, Nm::max);
     let mut f = Vec::new();
-    for h in &g.holes {
-        let layers: BTreeSet<CopperLayer> = items
-            .iter()
-            .filter(|it| h.is_owner(it))
-            .map(|it| it.layer)
-            .collect();
+    for h in &b.geo.holes {
+        // The layers whose copper has to keep clear: those of the hole's own, or all of them.
+        let own = b.of.get(h.object_id.as_str()).into_iter().flatten();
+        let layers: BTreeSet<CopperLayer> = match h.plated {
+            true => own
+                .map(|i| &items[*i])
+                .filter(|it| h.is_owner(it))
+                .map(|it| it.layer)
+                .collect(),
+            false => b.index.layers().collect(),
+        };
+        let whole = focus.has(&h.object_id);
         let hs = h.shape();
         let reach = hs.bbox().inflate(reach_min);
         let mut seen = BTreeSet::new();
-        for it in items {
-            if h.is_owner(it) || (h.plated && !layers.contains(&it.layer)) {
+        let mut near: Vec<usize> = layers
+            .iter()
+            .flat_map(|l| b.index.near(*l, &reach))
+            .collect();
+        near.sort_unstable();
+        for k in near {
+            let it = &items[k];
+            if h.is_owner(it) || !(whole || focus.has(&it.object_id)) {
                 continue;
             }
             if !h.net.is_empty() && it.net == h.net {
                 continue;
             }
-            if !reach.intersects(&it.shape.bbox()) {
-                continue;
-            }
             let min = cells
-                .matrix_cell(ObjectClass::Hole, object_class(p, it))
+                .matrix_cell(ObjectClass::Hole, b.classes[k])
                 .map_or(min, |m| m.max(min));
             let d = distance(&hs, &it.shape);
             if d < min as f64 - 1.0 && seen.insert(it.label()) {
@@ -116,41 +126,23 @@ pub fn copper_to_hole(p: &Project, g: &BoardGeometry, min: Nm) -> Vec<Finding> {
 /// DRC-034 for zone fills: filled copper closer than `min` to a slot or non-plated hole, measured
 /// to the filled cells the Gerber emits. The fill keeps this distance itself, so a finding means
 /// that it failed to.
-pub fn fill_to_hole(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
+pub(crate) fn fill_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> {
+    let g = b.geo;
     let mut f = Vec::new();
     let special = |h: &&Hole| h.is_slot() || !h.plated;
     if !g.holes.iter().any(|h| special(&h)) {
         return f;
     }
-    for fill in &g.fills {
-        let rects = rects_of(fill);
+    for (fill, rects) in g.fills.iter().zip(&b.rects) {
+        let whole = focus.has(&fill.zone_id);
         for h in g.holes.iter().filter(special) {
             if h.plated && !h.net.is_empty() && h.net == fill.net {
                 continue;
             }
-            let hs = h.shape();
-            let reach = hs.bbox().inflate(min);
-            let d = rects
-                .iter()
-                .map(|r| Rect {
-                    min: Point::new(r[0], r[1]),
-                    max: Point::new(r[2], r[3]),
-                })
-                .filter(|r| reach.intersects(r))
-                .map(|r| {
-                    let cell = Shape {
-                        core: Core::Polygon(vec![
-                            r.min,
-                            Point::new(r.max.x, r.min.y),
-                            r.max,
-                            Point::new(r.min.x, r.max.y),
-                        ]),
-                        radius: 0.0,
-                    };
-                    distance(&hs, &cell)
-                })
-                .fold(f64::INFINITY, f64::min);
-            if d < min as f64 - 1.0 {
+            if !whole && !focus.has(&h.object_id) {
+                continue;
+            }
+            if let Some((d, _)) = rects.nearest(&h.shape(), min as f64 - 1.0) {
                 f.push(
                     finding(
                         "DRC-034",
@@ -185,12 +177,13 @@ pub fn fill_to_hole(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
 
 /// DRC-005 for non-plated holes, which have no copper for the copper-to-edge check to find: the
 /// hole edge must stay `min` inside the outline and away from every cut-out.
-pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
+pub(crate) fn bare_hole_to_edge(g: &BoardGeometry, focus: &Focus, min: Nm) -> Vec<Finding> {
     let mut f = Vec::new();
     if g.outline.len() < 3 {
         return f;
     }
-    for h in g.holes.iter().filter(|h| !h.plated) {
+    let bare = g.holes.iter().filter(|h| !h.plated);
+    for h in bare.filter(|h| focus.has(&h.object_id)) {
         let hs = h.shape();
         let to_ring = |ring: &Vec<Point>| {
             (0..ring.len())
@@ -240,14 +233,21 @@ pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
 /// DRC-036: vias that touch an SMD pad, of any net, once for each pad and via: an error unless the
 /// board's vias are filled and capped. Exposed pads and tabs are left out where the hole lies wholly
 /// inside: those vias are there on purpose.
-pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
+pub(crate) fn via_in_pad(b: &Board, focus: &Focus) -> Vec<Finding> {
+    let p = b.p;
     let filled = p.manufacturing.vias_filled_capped;
     let stack = &p.pcb.board.stackup;
-    let pads = smd_pads(p, &g.copper);
+    let pads = smd_pads(p, &b.geo.copper);
+    let grid = Grid::new(pads.iter().map(|x| x.shape().bbox()).collect());
     let mut f = Vec::new();
     for v in p.pcb.vias.values() {
         let span = (v.from, v.to);
-        for pad in &pads {
+        let whole = focus.has(&v.id);
+        let round = Rect::centered(v.position, v.diameter + 2, v.diameter + 2);
+        for pad in grid.near(&round).into_iter().map(|k| &pads[k]) {
+            if !whole && !focus.has(pad.footprint()) {
+                continue;
+            }
             if !pad.under(stack, (v.position, v.diameter), span)
                 || (filled && !pad.too_small_for(v.diameter))
             {
@@ -293,9 +293,10 @@ pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
 
 /// DRC-035: slots narrower than fabricators route (an error), or shorter than twice their width,
 /// where the tool wanders (a warning).
-pub fn slot_dimensions(hs: &[Hole]) -> Vec<Finding> {
+pub(crate) fn slot_dimensions(hs: &[Hole], focus: &Focus) -> Vec<Finding> {
     let mut f = Vec::new();
-    for h in hs.iter().filter(|h| h.is_slot()) {
+    let slots = hs.iter().filter(|h| h.is_slot());
+    for h in slots.filter(|h| focus.has(&h.object_id)) {
         let min = if h.plated {
             MIN_PLATED_SLOT
         } else {
@@ -355,9 +356,26 @@ pub fn slot_dimensions(hs: &[Hole]) -> Vec<Finding> {
 
 /// Hole-to-hole edge spacing below `min`; `rule_id` lets DRC and DFM share the geometry.
 pub fn hole_to_hole(hs: &[Hole], min: Nm, rule_id: &str, basis: &str) -> Vec<Finding> {
+    hole_pairs(hs, &Focus::all(), min, rule_id, basis)
+}
+
+/// [`hole_to_hole`] for the pairs with a hole in `focus`.
+pub(crate) fn hole_pairs(
+    hs: &[Hole],
+    focus: &Focus,
+    min: Nm,
+    rule_id: &str,
+    basis: &str,
+) -> Vec<Finding> {
     let mut f = Vec::new();
+    let grid = Grid::new(hs.iter().map(|h| h.shape().bbox()).collect());
     for (i, a) in hs.iter().enumerate() {
-        for b in &hs[i + 1..] {
+        let whole = focus.has(&a.object_id);
+        let window = grid.bbox(i).inflate(min.max(0) + 1);
+        for b in grid.near(&window).into_iter().filter(|j| *j > i).map(|j| &hs[j]) {
+            if !whole && !focus.has(&b.object_id) {
+                continue;
+            }
             // Two holes of one net drilled at the same point (stacked vias left by routing) are
             // one physical hole: reported as a duplicate drill, not a spacing violation.
             if a.center == b.center && !a.net.is_empty() && a.net == b.net {

@@ -182,6 +182,7 @@ fn drag_move_batch_keeps_connectivity_and_is_one_undo_step() {
                 },
             ],
             label: Some("Move 1 object".into()),
+            reject_if_new: vec![],
         },
     );
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
@@ -344,6 +345,7 @@ fn a_batch_of_moves_is_followed_once() {
     let c = C::Batch {
         commands: vec![mv(&r1, 0.0, 50.0), mv(&r2, 20.0, 50.0)],
         label: None,
+        reject_if_new: vec![],
     };
     ok(&mut e, c);
     assert_eq!(together(e.project()), nets);
@@ -395,6 +397,7 @@ fn connect_pins_finds_a_way_through_a_full_sheet() {
     let batch = C::Batch {
         commands: vec![c, name],
         label: None,
+        reject_if_new: vec![],
     };
     let r = ok(&mut e, batch);
     assert!(r.warnings[0].contains("already"), "{:?}", r.warnings);
@@ -578,6 +581,7 @@ fn l_shaped_wire_batch_is_one_revision_and_all_or_nothing() {
         C::Batch {
             commands: vec![leg(a, k), leg(k, b)],
             label: Some("Wire".into()),
+            reject_if_new: vec![],
         },
     );
     assert_eq!(e.project().revision, rev + 1);
@@ -590,6 +594,7 @@ fn l_shaped_wire_batch_is_one_revision_and_all_or_nothing() {
         C::Batch {
             commands: vec![leg(a, k), leg(k, k)],
             label: None,
+            reject_if_new: vec![],
         },
     );
     assert!(!bad.accepted);

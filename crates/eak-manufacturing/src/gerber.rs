@@ -172,13 +172,8 @@ pub fn copper_layer(p: &Project, layer: CopperLayer) -> String {
     let mut w = Writer::new();
     // Zones: emit the raster fill (with thermal reliefs) as merged horizontal runs.
     let items = copper::items(p);
-    for zid in p.pcb.zones.keys() {
-        let Some(fill) = copper::fill_zone(p, zid, &items) else {
-            continue;
-        };
-        if fill.layer != layer {
-            continue;
-        }
+    let fills = copper::fill_zones(p, &items);
+    for fill in fills.iter().filter(|f| f.layer == layer) {
         for r in 0..fill.rows {
             let mut c = 0;
             while c < fill.cols {

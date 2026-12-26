@@ -28,7 +28,8 @@ const MM: i64 = 1_000_000;
 const QUOTED: usize = 5;
 /// Reasons quoted in a refusal.
 const REASONS: usize = 6;
-/// Tracks and vias up to which the checks are repeated after every edit.
+/// Tracks and vias up to which every check is repeated after every edit; above, the fast DRC tier
+/// near what changed (ADR-0123).
 const SMALL_BOARD: usize = 1_200;
 /// Share of the board area the courtyards may take in a suggested outline.
 const FILL: f64 = 0.35;
@@ -906,8 +907,9 @@ impl Release {
 
 /// The checks before an edit, to compare with after it.
 pub(crate) struct Watch {
-    /// `None` on a board too large to check twice for every edit.
+    /// Every check, on a small board.
     before: Option<Arc<Facts>>,
+    project: Project,
     rules: Vec<String>,
     /// Sets of names that were on one net already.
     joined: BTreeSet<Vec<String>>,
@@ -965,6 +967,28 @@ fn rules_below_profile(p: &Project) -> Vec<String> {
     below
 }
 
+/// The findings an edit brought and those it removed.
+fn changes_json(p: &Project, brought: &[&Finding], gone: &[&Finding]) -> Value {
+    let count = |all: &[&Finding]| {
+        let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
+        for f in all {
+            *by_rule.entry(f.rule_id.clone()).or_default() += 1;
+        }
+        json!(by_rule)
+    };
+    let mut worst = brought.to_vec();
+    worst.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.id.cmp(&b.id)));
+    let first: Vec<Value> = worst
+        .iter()
+        .take(QUOTED)
+        .map(|f| finding_json(p, f))
+        .collect();
+    json!({
+        "new": {"count": brought.len(), "by_rule": count(brought), "first": first},
+        "fixed": {"count": gone.len(), "by_rule": count(gone)},
+    })
+}
+
 fn small(p: &Project) -> bool {
     p.pcb.tracks.len() + p.pcb.vias.len() <= SMALL_BOARD
 }
@@ -973,6 +997,7 @@ impl Watch {
     pub(crate) fn new(p: &Project) -> Watch {
         Watch {
             before: small(p).then(|| Facts::of(p)),
+            project: p.clone(),
             rules: rules_below_profile(p),
             joined: joined(&netlist::build(p)),
         }
@@ -1005,47 +1030,41 @@ impl Watch {
     /// Findings the edit brought and removed, the state of the checks, and the next call.
     pub(crate) fn delta(&self, engine: &Engine) -> Value {
         let p = engine.project();
-        let Some(before) = self.before.as_ref().filter(|_| small(p)) else {
-            return json!({"not_computed": "this board is too large to check again after every edit; call run_check when the step is finished"});
-        };
-        let after = Facts::of(p);
-        let (old, new) = (before.findings(), after.findings());
-        let brought: Vec<&Finding> = new
-            .iter()
-            .filter(|(id, _)| !old.contains_key(*id))
-            .map(|(_, f)| *f)
-            .collect();
-        let gone: Vec<&Finding> = old
-            .iter()
-            .filter(|(id, _)| !new.contains_key(*id))
-            .map(|(_, f)| *f)
-            .collect();
-        let count = |all: &[&Finding]| {
-            let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
-            for f in all {
-                *by_rule.entry(f.rule_id.clone()).or_default() += 1;
+        let mut v = match self.before.as_ref().filter(|_| small(p)) {
+            None => {
+                let d = crate::quick::delta(&crate::quick::state(&self.project), p);
+                let (new, fixed): (Vec<_>, Vec<_>) = (d.new.iter().collect(), d.fixed.iter().collect());
+                let mut v = changes_json(p, &new, &fixed);
+                for (k, x) in d.rest.as_object().into_iter().flatten() {
+                    v[k] = x.clone();
+                }
+                v
             }
-            json!(by_rule)
+            Some(before) => {
+                let after = Facts::of(p);
+                let (old, new) = (before.findings(), after.findings());
+                let only = |a: &BTreeMap<&str, &Finding>, b: &BTreeMap<&str, &Finding>| {
+                    let left = a.iter().filter(|(id, _)| !b.contains_key(*id));
+                    left.map(|(id, _)| id.to_string()).collect::<Vec<_>>()
+                };
+                let of = |all: &BTreeMap<&str, &Finding>, ids: Vec<String>| -> Vec<Finding> {
+                    ids.iter().map(|id| all[id.as_str()].clone()).collect()
+                };
+                let brought = of(&new, only(&new, &old));
+                let gone = of(&old, only(&old, &new));
+                let (brought, gone): (Vec<_>, Vec<_>) = (brought.iter().collect(), gone.iter().collect());
+                let mut v = changes_json(p, &brought, &gone);
+                let now: BTreeMap<String, String> = after
+                    .reports()
+                    .map(|r| {
+                        let line = headline(r.errors, r.warnings, not_checked(r).len());
+                        (r.check.to_lowercase(), line)
+                    })
+                    .collect();
+                v["now"] = json!(now);
+                v
+            }
         };
-        let mut worst = brought.clone();
-        worst.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.id.cmp(&b.id)));
-        let first: Vec<Value> = worst
-            .iter()
-            .take(QUOTED)
-            .map(|f| finding_json(p, f))
-            .collect();
-        let now: BTreeMap<String, String> = after
-            .reports()
-            .map(|r| {
-                let line = headline(r.errors, r.warnings, not_checked(r).len());
-                (r.check.to_lowercase(), line)
-            })
-            .collect();
-        let mut v = json!({
-            "new": {"count": brought.len(), "by_rule": count(&brought), "first": first},
-            "fixed": {"count": gone.len(), "by_rule": count(&gone)},
-            "now": now,
-        });
         let mut below = rules_below_profile(p);
         below.retain(|m| !self.rules.contains(m));
         if !below.is_empty() {
@@ -1374,5 +1393,65 @@ mod tests {
         assert!(n > 0);
         let s = r["summary"].as_str().unwrap();
         assert!(s.contains(&format!("{n} rule(s) NOT CHECKED")), "{s}");
+    }
+
+    /// Regression: above 1,200 tracks and vias every edit answered `not_computed`, and an agent
+    /// routed shorts for hours without a word.
+    #[test]
+    fn an_edit_on_a_large_board_says_what_it_broke() {
+        let mut b = Bench::new();
+        b.e = Engine::in_memory(eak_bench::big_board::build(0));
+        assert!(!small(b.e.project()));
+        let t = b.e.project().pcb.tracks.values().next().unwrap().clone();
+        let short = json!({"layer": "bottom", "a": t.a, "b": {"x": t.a.x + 4_000_000, "y": t.a.y}, "net": "SHORTED"});
+        let r = b.ok("AddTrack", short.clone());
+        let d = &r["delta"];
+        assert!(d["not_computed"].is_null(), "{d}");
+        assert!(d["new"]["by_rule"]["DRC-003"].as_u64() > Some(0), "{d}");
+        assert_eq!(d["coverage"]["tier"], "fast");
+        let ran = d["coverage"]["rules_run"].as_array().unwrap();
+        assert!(ran.len() == eak_validation::fast::RULES.len(), "{d}");
+        assert!(d["coverage"]["not_run"].as_str().unwrap().contains("run_check"));
+        let r = b.ok("DeleteTrack", json!({"track_id": r["created"][0]}));
+        assert!(r["delta"]["fixed"]["by_rule"]["DRC-003"].as_u64() > Some(0), "{r}");
+
+        // The same track in a batch that may not bring a short is refused, and nothing changes.
+        let revision = b.e.project().revision;
+        let mut step = short;
+        step["type"] = json!("AddTrack");
+        let batch = json!({"commands": [step], "reject_if_new": ["DRC-002", "DRC-003"]});
+        let r = b.call("Batch", batch);
+        assert_eq!(r["error"]["details"]["gate"], "reject_if_new", "{r}");
+        let first = &r["error"]["details"]["findings"][0];
+        assert!(first["nets"].as_array().unwrap().contains(&json!("SHORTED")), "{r}");
+        assert_eq!(b.e.project().revision, revision);
+        let offered = r["error"]["details"]["try"]["arguments"].clone();
+        let r = b.ok("run_check", offered);
+        assert_eq!(r["partial"], true, "{r}");
+        assert_eq!(r["reports"][0]["check"], "DRC-PARTIAL");
+        assert!(r["summary"].as_str().unwrap().contains("NOT RUN"), "{r}");
+    }
+
+    #[test]
+    fn a_partial_check_is_no_evidence_and_refuses_what_it_does_not_know() {
+        let mut b = Bench::new();
+        let before = b.e.project().revision;
+        b.ok("SetProjectName", json!({"name": "Other"}));
+        let since = json!({"check": "drc", "tier": "fast", "since_revision": before});
+        b.ok("run_check", since);
+        let stored = b.root.join("f.eak").join("evidence");
+        let any = std::fs::read_dir(stored).is_ok_and(|d| d.count() > 0);
+        assert!(!any, "a partial run was stored as evidence");
+        for wrong in [
+            json!({"check": "erc", "tier": "fast"}),
+            json!({"check": "drc", "tier": "quick"}),
+            json!({"check": "drc", "rules": ["DRC-999"]}),
+            json!({"check": "drc", "nets": ["NOPE"]}),
+            json!({"check": "drc", "since_revision": 99}),
+            json!({"check": "drc", "speed": "fast"}),
+        ] {
+            let r = b.call("run_check", wrong.clone());
+            assert_eq!(r["error"]["code"], "invalid_arguments", "{wrong}: {r}");
+        }
     }
 }

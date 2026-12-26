@@ -256,6 +256,56 @@ fn load_baseline(path: &Path) -> Option<Results> {
 }
 
 /// Time of every DRC stage on the measured board, all parts placed and with 150 of them parked.
+/// What the fast tier takes on `p` whole, and after edits (ADR-0123).
+fn fast_tier(p: &eak_core::Project) -> String {
+    use eak_core::geom::mm;
+    use eak_core::CopperLayer;
+    use eak_validation::fast::{changes, Focus, State, RULES};
+    use std::time::Instant;
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let mut out = String::from("\n| fast tier | ms | |\n|---|---|---|\n");
+    let start = Instant::now();
+    let mut before = State::new(p);
+    let found = before.check(&Focus::all(), &RULES);
+    out += &format!("| whole board | {:.1} | {} findings |\n", ms(start), found.findings.len());
+    let mut p = p.clone();
+    for name in ["add a track", "move a part", "move a pour", "change the clearance"] {
+        match name {
+            "add a track" => {
+                if let Some(t) = p.pcb.tracks.values().next().cloned() {
+                    let mut t = t;
+                    t.id = "trk_new".into();
+                    t.layer = CopperLayer::Bottom;
+                    t.b.x = t.a.x + mm(4.0);
+                    p.pcb.tracks.insert(t.id.clone(), t);
+                }
+            }
+            "move a part" => {
+                if let Some(fp) = p.pcb.footprints.values_mut().nth(1) {
+                    fp.position.x += mm(0.5);
+                }
+            }
+            "move a pour" => {
+                if let Some(z) = p.pcb.zones.values_mut().last() {
+                    z.outline.iter_mut().for_each(|q| q.x += mm(0.3));
+                }
+            }
+            _ => p.constraints.min_clearance += mm(0.01),
+        }
+        let start = Instant::now();
+        let after = State::new(&p);
+        let c = changes(&before, &after, &RULES, None);
+        out += &format!(
+            "| edit: {name} | {:.1} | {} new, {} fixed |\n",
+            ms(start),
+            c.new.len(),
+            c.fixed.len()
+        );
+        before = after;
+    }
+    out
+}
+
 fn drc_speed(file: Option<&Path>) -> Result<(), String> {
     use eak_engineering::board::BoardGeometry;
     use eak_validation::{clock::Clock, drc};
@@ -287,6 +337,7 @@ fn drc_speed(file: Option<&Path>) -> Result<(), String> {
             *by_rule.entry(&f.rule_id).or_default() += 1;
         }
         out += &format!("\nfindings: {by_rule:?}\n");
+        out += &fast_tier(&p);
     }
     println!("{out}");
     match file {

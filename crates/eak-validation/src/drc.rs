@@ -2,51 +2,24 @@
 //! thermal-relief spokes, silkscreen over soldermask openings and schematic/PCB consistency.
 
 use crate::clock::Clock;
+use crate::fast::{self, Focus};
 use crate::holes;
 use crate::insulation::Voltages;
-use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
+use crate::report::{finding, rule, Bound, Finding, Report, RuleInfo, Severity::*};
 use crate::state::CheckState;
-use eak_core::geom::{
-    point_in_polygon, point_segment_distance, polygon_self_intersects, segment_segment_distance,
-    to_mm,
-};
-use eak_core::{Nm, ObjectClass, PadKind, Point, Project, Rect, RegionObject, Side};
-use eak_engineering::board::BoardGeometry;
+use eak_core::geom::{point_in_polygon, segment_segment_distance, to_mm};
+use eak_core::{Id, Nm, ObjectClass, Project, Rect, RegionObject, Side};
+use eak_engineering::board::{not_placed, BoardGeometry};
 use eak_engineering::copper::{self, distance, Core, ItemKind};
-use eak_engineering::insulation::Place;
 use eak_engineering::ipc;
 use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn mm(v: f64) -> String {
     format!("{:.3} mm", v / 1e6)
-}
-
-/// Order-independent id key for a pair of copper items.
-fn pair_key(a: &str, b: &str) -> String {
-    if a <= b {
-        format!("{a}|{b}")
-    } else {
-        format!("{b}|{a}")
-    }
-}
-
-/// Approximate point of a gap or contact between two items: the centre of the overlap of
-/// their bounding boxes, each grown by half the gap. Falls back to the midpoint of the
-/// box centres when the grown boxes do not overlap.
-fn gap_point(a: &Rect, b: &Rect, gap: f64) -> Point {
-    let half = (gap.max(0.0) / 2.0).ceil() as i64;
-    let (a, b) = (a.inflate(half), b.inflate(half));
-    let (x0, y0) = (a.min.x.max(b.min.x), a.min.y.max(b.min.y));
-    let (x1, y1) = (a.max.x.min(b.max.x), a.max.y.min(b.max.y));
-    if x0 <= x1 && y0 <= y1 {
-        Point::new((x0 + x1) / 2, (y0 + y1) / 2)
-    } else {
-        let (ca, cb) = (a.center(), b.center());
-        Point::new((ca.x + cb.x) / 2, (ca.y + cb.y) / 2)
-    }
 }
 
 pub fn run(p: &Project) -> Report {
@@ -65,21 +38,8 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     let mut f: Vec<Finding> = Vec::new();
     // Arc edges (schema v4) are checked on the flattened outline (chord error ≤ 10 µm).
     let outline = &geo.outline;
-    let has_outline = outline.len() >= 3 && !polygon_self_intersects(outline);
-    if !has_outline {
-        f.push(
-            finding(
-                "DRC-009",
-                Error,
-                "board outline is missing or not a simple closed polygon",
-                vec![],
-                None,
-            )
-            .fix("Draw a closed board outline with at least three vertices whose edges do not cross."),
-        );
-    }
-
     clock.lap("outline");
+    let off = not_placed(p);
     // DRC-008 / DRC-027: what has to flow between the power parts of each net.
     let path = power_path::of_board(p);
     let currents = current::net_currents(p, &path);
@@ -186,413 +146,33 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     }
 
     clock.lap("DRC-001/008 tracks");
-    // DRC-006: drills and annular rings.
-    for v in p.pcb.vias.values() {
-        if v.drill < c.min_drill {
-            f.push(
-                finding(
-                    "DRC-006",
-                    Error,
-                    format!(
-                        "via drill {} below minimum {}",
-                        mm(v.drill as f64),
-                        mm(c.min_drill as f64)
-                    ),
-                    vec![v.id.clone()],
-                    Some(v.position),
-                )
-                .key("drill")
-                .mm_min(to_mm(v.drill), to_mm(c.min_drill))
-                .fix(format!(
-                    "Increase the drill of via {} to at least {} and grow its diameter to keep the annular ring.",
-                    v.id,
-                    mm(c.min_drill as f64)
-                )),
-            );
-        }
-        let ring = (v.diameter - v.drill) / 2;
-        if ring < c.min_annular_ring {
-            f.push(
-                finding(
-                    "DRC-006",
-                    Error,
-                    format!(
-                        "via annular ring {} below minimum {}",
-                        mm(ring as f64),
-                        mm(c.min_annular_ring as f64)
-                    ),
-                    vec![v.id.clone()],
-                    Some(v.position),
-                )
-                .key("ring")
-                .mm_min(to_mm(ring), to_mm(c.min_annular_ring))
-                .fix(format!(
-                    "Increase the diameter of via {} to at least {} (drill + 2 x minimum ring), or reduce its drill if the drill rule allows.",
-                    v.id,
-                    mm((v.drill + 2 * c.min_annular_ring) as f64)
-                )),
-            );
-        }
-    }
-    for fp in p.pcb.footprints.values() {
-        let Some(def) = p.library.get(&fp.component_id) else {
-            continue;
-        };
-        for pad in def.footprint.pads.iter().filter(|p| p.kind == PadKind::Tht) {
-            let Some(d) = pad.drill else { continue };
-            let pos = p.pad_position(fp, pad);
-            if d < c.min_drill {
-                f.push(
-                    finding(
-                        "DRC-006",
-                        Error,
-                        format!(
-                            "{} pad {} drill {} below minimum",
-                            fp.refdes,
-                            pad.number,
-                            mm(d as f64)
-                        ),
-                        vec![fp.id.clone()],
-                        Some(pos),
-                    )
-                    .key(&format!("pad:{}:drill", pad.number))
-                    .mm_min(to_mm(d), to_mm(c.min_drill))
-                    .fix(format!(
-                        "Pad drills come from the footprint: use a footprint for {} whose pad {} drill is at least {}, or confirm the fabricator can drill {} and lower the rule.",
-                        fp.refdes,
-                        pad.number,
-                        mm(c.min_drill as f64),
-                        mm(d as f64)
-                    )),
-                );
-            }
-            // A non-plated hole has no ring to check.
-            let Some(ring) = pad.annular_ring() else {
-                continue;
-            };
-            if ring < c.min_annular_ring {
-                f.push(
-                    finding(
-                        "DRC-006",
-                        Error,
-                        format!(
-                            "{} pad {} annular ring {} below minimum",
-                            fp.refdes,
-                            pad.number,
-                            mm(ring as f64)
-                        ),
-                        vec![fp.id.clone()],
-                        Some(pos),
-                    )
-                    .key(&format!("pad:{}:ring", pad.number))
-                    .mm_min(to_mm(ring), to_mm(c.min_annular_ring))
-                    .fix(format!(
-                        "Pad sizes come from the footprint: use a footprint for {} whose pad {} leaves at least {} of copper on every side of its hole.",
-                        fp.refdes,
-                        pad.number,
-                        mm(c.min_annular_ring as f64)
-                    )),
-                );
-            }
-        }
-    }
-
-    clock.lap("DRC-006");
-    // Copper items and pairwise clearance (DRC-002) — sweep on x for efficiency.
-    let voltages = Voltages::new(p);
-    let mut voltage_open: Vec<String> = vec![];
-    let items = &geo.copper;
-    let boxes: Vec<Rect> = items.iter().map(|i| i.shape.bbox()).collect();
-    let classes: Vec<ObjectClass> = items.iter().map(|i| holes::object_class(p, i)).collect();
-    let max_req = {
-        let mut m = c.min_clearance.max(c.default_class.clearance);
-        for nc in &c.net_classes {
-            m = m.max(nc.clearance);
-        }
-        // Clearance-matrix cells and net-pair rules (Phase 1 C5, ADR-0046).
-        for cell in &c.clearance_matrix {
-            m = m.max(cell.clearance);
-        }
-        for r in &c.net_pair_rules {
-            m = m.max(r.clearance);
-        }
-        // Broad-phase bound of the voltage and isolation part.
-        m.max((eak_engineering::insulation::largest_mm(&voltages.c) * 1e6).ceil() as i64)
+    // The geometry rules look at the parts on the board. What is about nets, currents and the
+    // schematic reads all of them (ADR-0123).
+    let (every, all_copper) = (p, geo);
+    let on_board = fast::placed(p, &off);
+    let copper_on_board = match off.is_empty() {
+        true => Cow::Borrowed(geo),
+        false => Cow::Owned(geo.without(&off)),
     };
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by_key(|&i| boxes[i].min.x);
-    let mut reported: BTreeSet<(String, String)> = BTreeSet::new();
-    for (oi, &i) in order.iter().enumerate() {
-        for &j in &order[oi + 1..] {
-            if boxes[j].min.x > boxes[i].max.x + max_req {
-                break;
-            }
-            let (a, b) = (&items[i], &items[j]);
-            if a.layer != b.layer || a.net == b.net && !a.net.is_empty() {
-                continue;
-            }
-            if a.kind == b.kind && a.object_id == b.object_id {
-                continue;
-            }
-            if !boxes[i].inflate(max_req).intersects(&boxes[j]) {
-                continue;
-            }
-            let class = eak_engineering::clearance::class_clearance(c, &a.net, &b.net);
-            let mut req = c.min_clearance.max(class) as f64;
-            let mut basis = "net class".to_string();
-            // The same rule the interactive router keeps (ADR-0044).
-            let need = voltages.need(&a.net, &b.net, a.layer, Place::Apart);
-            if let Some(s) = &need.firm {
-                if s.straight_mm() * 1e6 > req {
-                    req = s.straight_mm() * 1e6;
-                    let (kind, volts) = (s.kind.label(), s.peak_v);
-                    basis = format!(
-                        "{}, {kind} insulation for {volts:.0} V (unverified table)",
-                        s.basis()
-                    );
-                }
-            }
-            // Phase 1 C5 (ADR-0046): the clearance-matrix cell of the two object classes and
-            // the net-pair rule of the two nets raise the requirement; the largest rule wins.
-            if let Some(m) = c.matrix_cell(classes[i], classes[j]) {
-                if m as f64 > req {
-                    req = m as f64;
-                    basis = format!(
-                        "clearance matrix {} / {}",
-                        classes[i].label(),
-                        classes[j].label()
-                    );
-                }
-            }
-            if let Some(m) = c.net_pair_clearance(&a.net, &b.net) {
-                if m as f64 > req {
-                    req = m as f64;
-                    basis = format!("net pair rule {} / {}", a.net, b.net);
-                }
-            }
-            let d = distance(&a.shape, &b.shape);
-            let (la, lb) = (a.label(), b.label());
-            let id_key = pair_key(&la, &lb);
-            let key = (la.clone(), lb.clone());
-            if d <= 0.0 && !a.net.is_empty() && !b.net.is_empty() {
-                if reported.insert(key) {
-                    f.push(
-                        finding(
-                            "DRC-003",
-                            Error,
-                            format!(
-                                "short: {} ({}) touches {} ({}) on {}",
-                                la, a.net, lb, b.net, a.layer.name()
-                            ),
-                            vec![a.object_id.clone(), b.object_id.clone()],
-                            Some(gap_point(&boxes[i], &boxes[j], 0.0)),
-                        )
-                        .key(&id_key)
-                        .fix(format!(
-                            "Move or reroute {la} or {lb} so that {} and {} no longer touch on {}, keeping at least {} between them; if they are meant to be one net, join them in the schematic.",
-                            a.net,
-                            b.net,
-                            a.layer.name(),
-                            mm(req)
-                        )),
-                    );
-                }
-            } else if d < req - 1.0 && reported.insert(key) {
-                f.push(
-                    finding(
-                        "DRC-002",
-                        Error,
-                        format!(
-                            "clearance {} between {} ({}) and {} ({}) on {} is below {} [{basis}]",
-                            mm(d.max(0.0)),
-                            la,
-                            a.net,
-                            lb,
-                            b.net,
-                            a.layer.name(),
-                            mm(req)
-                        ),
-                        vec![a.object_id.clone(), b.object_id.clone()],
-                        Some(gap_point(&boxes[i], &boxes[j], d)),
-                    )
-                    .key(&id_key)
-                    .mm_min(d.max(0.0) / 1e6, req / 1e6)
-                    .fix(format!(
-                        "Move or reroute {la} or {lb} to open the gap to at least {} (requirement from {basis}), or narrow a track where its width rules allow.",
-                        mm(req)
-                    )),
-                );
-            } else if let Some(s) = need.bound.filter(|s| d < s.straight_mm() * 1e6 - 1.0) {
-                // Too close only if an undeclared net has the highest voltage its supplies allow.
-                let nets = voltages.undeclared([&a.net, &b.net]).join(" and ");
-                voltage_open.push(format!(
-                    "{la} ({}) and {lb} ({}) are {} apart, less than the {} for up to {:.0} V: declare the voltage of {nets}",
-                    a.net,
-                    b.net,
-                    mm(d),
-                    mm(s.straight_mm() * 1e6),
-                    s.peak_v
-                ));
-            }
-        }
-    }
-
+    let (p, geo) = (on_board.as_ref(), copper_on_board.as_ref());
+    let items = &geo.copper;
+    let voltages = Voltages::new(every);
+    let mut voltage_open: Vec<String> = vec![];
+    let everything = Focus::all();
+    let board = fast::Board::new(p, geo, &voltages);
+    clock.lap("index");
+    fast::outline(&board, &mut f);
+    fast::drills(&board, &everything, &mut f);
+    clock.lap("DRC-006");
+    fast::copper_pairs(&board, &everything, &mut f, &mut voltage_open);
     clock.lap("DRC-002/003 pairs");
-    crate::zone_clearance::check(p, geo, &voltages, &mut f, &mut voltage_open);
-
+    crate::zone_clearance::check(&board, &everything, &mut f, &mut voltage_open);
     clock.lap("DRC-002 zones");
-    // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
-    // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
-    for (i, a) in geo.fills.iter().enumerate() {
-        for b in &geo.fills[i + 1..] {
-            if a.layer != b.layer || a.net == b.net {
-                continue;
-            }
-            let (Some(za), Some(zb)) = (p.pcb.zones.get(&a.zone_id), p.pcb.zones.get(&b.zone_id))
-            else {
-                continue;
-            };
-            let req = copper::zone_clearance(&voltages.c, za, zb);
-            let Some((gap, at)) = copper::fill_gap(a, b, (req - 1.0).max(0.0)) else {
-                continue;
-            };
-            let what = if gap <= 0.0 {
-                "touches".to_string()
-            } else {
-                format!("is {} from", mm(gap))
-            };
-            f.push(
-                finding(
-                    "DRC-032",
-                    Error,
-                    format!(
-                        "copper of zone {} ({}) {what} zone {} ({}) on {}; {} is required",
-                        a.zone_id,
-                        a.net,
-                        b.zone_id,
-                        b.net,
-                        a.layer.name(),
-                        mm(req)
-                    ),
-                    vec![a.zone_id.clone(), b.zone_id.clone()],
-                    Some(at),
-                )
-                .mm_min(gap / 1e6, req / 1e6)
-                .fix(format!(
-                    "Redraw zone {} or {} so their outlines are at least {} apart on {}.",
-                    a.zone_id,
-                    b.zone_id,
-                    mm(req),
-                    a.layer.name()
-                )),
-            );
-        }
-    }
-
+    fast::fill_pairs(&board, &everything, &mut f);
     clock.lap("DRC-032");
-    // DRC-005: copper inside board with edge clearance.
-    if has_outline {
-        let edge = c.board_edge_clearance as f64;
-        let mut seen = BTreeSet::new();
-        for (it, class) in items.iter().zip(&classes) {
-            // The clearance-matrix cell between this item's class and the outline raises the
-            // edge clearance for it (Phase 1 C5, ADR-0046).
-            let edge = c
-                .matrix_cell(*class, ObjectClass::Outline)
-                .map_or(edge, |m| edge.max(m as f64));
-            let pts: Vec<_> = match &it.shape.core {
-                Core::Segment(a, b) => vec![*a, *b],
-                Core::Polygon(poly) => poly.clone(),
-            };
-            // Worst point: outside the board, else the smallest copper-to-edge distance.
-            let mut outside: Option<Point> = None;
-            let mut nearest: Option<(f64, Point)> = None;
-            for pt in &pts {
-                if !point_in_polygon(*pt, outline) {
-                    outside.get_or_insert(*pt);
-                    continue;
-                }
-                let gap = (0..outline.len())
-                    .map(|k| {
-                        point_segment_distance(*pt, outline[k], outline[(k + 1) % outline.len()])
-                    })
-                    .fold(f64::INFINITY, f64::min)
-                    - it.shape.radius;
-                if nearest.is_none_or(|(g, _)| gap < g) {
-                    nearest = Some((gap, *pt));
-                }
-            }
-            let near_edge = nearest.filter(|(g, _)| *g < edge - 1.0);
-            if (outside.is_some() || near_edge.is_some()) && seen.insert(it.label()) {
-                let label = it.label();
-                let mut fd = finding(
-                    "DRC-005",
-                    Error,
-                    format!(
-                        "{} is outside the board or within {} of the edge",
-                        label,
-                        mm(edge)
-                    ),
-                    vec![it.object_id.clone()],
-                    outside.or(near_edge.map(|(_, pt)| pt)),
-                )
-                .key(&label);
-                // A distance to the edge is only meaningful while the item is inside the board.
-                if let (None, Some((g, _))) = (outside, near_edge) {
-                    fd = fd.mm_min(g.max(0.0) / 1e6, edge / 1e6);
-                }
-                f.push(fd.fix(format!(
-                    "Move {label} inward so its copper stays at least {} inside the board outline.",
-                    mm(edge)
-                )));
-            }
-        }
-        for z in p.pcb.zones.values() {
-            if let Some(q) = z.outline.iter().find(|q| !point_in_polygon(**q, outline)) {
-                f.push(
-                    finding("DRC-005", Warning, format!("zone {} extends beyond the board outline (fill is clipped to the board edge clearance)", z.id), vec![z.id.clone()], Some(*q))
-                        .key("zone")
-                        .fix(format!("Pull the outline of zone {} inside the board outline; the fill is clipped at the edge clearance either way.", z.id)),
-                );
-            }
-        }
-    }
-
-    // DRC-005 (schema v4): copper inside a board cut-out or within the edge clearance of its edge.
-    {
-        let edge = c.board_edge_clearance as f64;
-        for cut in p.pcb.cutouts.values() {
-            let mut seen = BTreeSet::new();
-            for it in items {
-                let (d, at) = core_to_ring(&it.shape.core, &cut.outline);
-                let gap = d - it.shape.radius;
-                let label = it.label();
-                if gap < edge - 1.0 && seen.insert(label.clone()) {
-                    let mut fd = finding(
-                        "DRC-005",
-                        Error,
-                        format!(
-                            "{label} is inside cut-out {} or within {} of its edge",
-                            cut.id,
-                            mm(edge)
-                        ),
-                        vec![it.object_id.clone(), cut.id.clone()],
-                        Some(at),
-                    )
-                    .key(&format!("{label}|{}", cut.id));
-                    if gap.is_finite() {
-                        fd = fd.mm_min(gap.max(0.0) / 1e6, edge / 1e6);
-                    }
-                    f.push(fd.fix(format!(
-                        "Move {label} so its copper stays at least {} from the edge of cut-out {}, or move the cut-out.",
-                        mm(edge),
-                        cut.id
-                    )));
-                }
-            }
-        }
-    }
-
+    fast::board_edge(&board, &everything, &mut f);
+    fast::waiting(every, &off, &mut f);
+    f.extend(holes::bare_hole_to_edge(geo, &everything, c.board_edge_clearance));
     clock.lap("DRC-005");
     // DRC-021 keep-out regions and DRC-022 constraint-region track widths (schema v4, ADR-0042).
     for r in &placement_intel::regions(p) {
@@ -732,70 +312,49 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
 
     clock.lap("DRC-023");
     // DRC-004: unrouted connections; DRC-013 zone islands.
-    let conn = geo.connectivity();
-    for (net, groups) in &conn.net_groups {
-        if *groups > 1 {
-            let n = conn.ratsnest.iter().filter(|r| &r.0 == net).count();
-            f.push(
-                finding(
-                    "DRC-004",
-                    Error,
-                    format!(
-                        "net {net} has {n} unrouted connection(s) ({groups} separate copper groups)"
-                    ),
-                    vec![],
-                    conn.ratsnest.iter().find(|r| &r.0 == net).map(|r| r.1),
-                )
-                .key(&format!("net:{net}"))
-                .fix(format!(
-                    "Route the remaining {n} connection(s) of {net} along the ratsnest with tracks and vias, or join the copper groups with a {net} zone."
-                )),
-            );
-        }
-    }
+    fast::unrouted(&all_copper.connectivity(), &mut f);
     clock.lap("DRC-004");
+    let power = current::power_pads(every);
     for (z, zone) in &p.pcb.zones {
         let at = zone.outline.first().copied();
         if let Some(fill) = geo.fill(z) {
             let mut touched = BTreeSet::new();
-            for it in items
-                .iter()
-                .filter(|i| i.kind == ItemKind::Pad && i.layer == fill.layer && i.net == fill.net)
-            {
-                touched.extend(fill.islands_touching(&it.shape));
-            }
-            // An island also belongs to the net through a track, or through a via that meets
-            // other copper of the net on another layer.
-            for it in items
-                .iter()
-                .filter(|i| i.layer == fill.layer && i.net == fill.net)
-            {
+            // An island belongs to the net through a pad, a track, or a via that meets other
+            // copper of the net on another layer.
+            let near = board.index.near(fill.layer, &fill.bbox().inflate(fill.pitch));
+            for it in near.into_iter().map(|i| &items[i]).filter(|i| i.net == fill.net) {
+                let islands = fill.islands_touching(&it.shape);
+                if islands.iter().all(|k| touched.contains(k)) {
+                    continue;
+                }
                 let joined = match it.kind {
-                    ItemKind::Track => true,
+                    ItemKind::Track | ItemKind::Pad => true,
                     ItemKind::Via => {
-                        geo.fills.iter().any(|o| {
-                            let barrel = |i: &&copper::CopperItem| {
-                                i.kind == ItemKind::Via
-                                    && i.object_id == it.object_id
-                                    && i.layer == o.layer
+                        let own = board.of.get(it.object_id.as_str()).into_iter().flatten();
+                        let barrel = own.map(|i| &items[*i]).filter(|i| i.kind == ItemKind::Via);
+                        let mut others = barrel.filter(|i| i.layer != fill.layer);
+                        others.any(|i| {
+                            geo.fills.iter().any(|o| {
+                                o.net == fill.net
+                                    && o.layer == i.layer
+                                    && !o.islands_touching(&i.shape).is_empty()
+                            })
+                        }) || board.index.layers().any(|layer| {
+                            let near = match layer == fill.layer {
+                                true => vec![],
+                                false => board.index.near(layer, &it.shape.bbox().inflate(1)),
                             };
-                            o.net == fill.net
-                                && o.layer != fill.layer
-                                && items
-                                    .iter()
-                                    .find(barrel)
-                                    .is_some_and(|i| !o.islands_touching(&i.shape).is_empty())
-                        }) || items.iter().any(|i| {
-                            i.net == fill.net
-                                && i.layer != fill.layer
-                                && matches!(i.kind, ItemKind::Track | ItemKind::Pad)
-                                && distance(&i.shape, &it.shape) <= 0.0
+                            near.into_iter().map(|i| &items[i]).any(|i| {
+                                i.net == fill.net
+                                    && matches!(i.kind, ItemKind::Track | ItemKind::Pad)
+                                    && distance(&i.shape, &it.shape) <= 0.0
+                            })
                         })
                     }
                     _ => false,
                 };
                 if joined {
-                    touched.extend(fill.islands_touching(&it.shape));
+                    touched.extend(islands);
                 }
             }
             let isolated = (1..=fill.islands).filter(|k| !touched.contains(k)).count();
@@ -831,7 +390,10 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
                         .fix(format!("Reshape zone {z} so the isolated island(s) are not created, or so they reach a {} pad; an island counts as connected when it touches a pad or track of the net, or a via that reaches other copper of it.", fill.net)),
                 );
             }
-            f.extend(thermal_reliefs(p, fill));
+            // With the power parts of the net known, only their pads carry the load: a capacitor or
+            // a gate resistor on the same net does not.
+            let known = !path.trunk_terminals(&fill.net).is_empty();
+            f.extend(thermal_reliefs(p, fill, known, &power));
         }
     }
 
@@ -891,8 +453,8 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
 
     clock.lap("DRC-007");
     // DRC-010 / DRC-011: schematic ↔ PCB consistency.
-    let nl = netlist::build(p);
-    let realised: BTreeSet<&str> = p
+    let nl = netlist::build(every);
+    let realised: BTreeSet<&str> = every
         .pcb
         .footprints
         .values()
@@ -964,10 +526,10 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
                 core: Core::Segment(end, end),
                 radius: t.width as f64 / 2.0,
             };
+            let near = board.index.near(t.layer, &probe.bbox().inflate(1));
             let touches =
-                items.iter().any(|it| {
-                    it.layer == t.layer
-                        && it.net == t.net
+                near.into_iter().map(|i| &items[i]).any(|it| {
+                    it.net == t.net
                         && !(it.kind == ItemKind::Track && it.object_id == t.id)
                         && distance(&probe, &it.shape) <= 0.0
                 }) || p.pcb.zones.values().any(|z| {
@@ -993,80 +555,9 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     }
 
     clock.lap("DRC-012");
-    // DRC-016: copper on a layer the stackup does not have (tracks, zones, via barrels).
     // DRC-017: an inner plane layer that has no zone.
     {
         let st = &p.pcb.board.stackup;
-        for t in p.pcb.tracks.values().filter(|t| !st.contains(t.layer)) {
-            f.push(
-                finding(
-                    "DRC-016",
-                    Error,
-                    format!("track {} is on {}, which the {}-layer stackup does not have", t.id, t.layer.name(), st.copper_layers()),
-                    vec![t.id.clone()],
-                    Some(t.a),
-                )
-                .fix(format!("Move track {} to a layer in the stackup, or add the layer with SetStackup/SetLayerCount.", t.id)),
-            );
-        }
-        for z in p.pcb.zones.values().filter(|z| !st.contains(z.layer)) {
-            f.push(
-                finding(
-                    "DRC-016",
-                    Error,
-                    format!(
-                        "zone {} is on {}, which the {}-layer stackup does not have",
-                        z.id,
-                        z.layer.name(),
-                        st.copper_layers()
-                    ),
-                    vec![z.id.clone()],
-                    z.outline.first().copied(),
-                )
-                .fix(format!(
-                    "Move zone {} to a layer in the stackup, or add the layer.",
-                    z.id
-                )),
-            );
-        }
-        for v in p.pcb.vias.values() {
-            let reach = v.layers(st);
-            if !st.contains(v.from) || !st.contains(v.to) || v.from == v.to || reach.len() < 2 {
-                f.push(
-                    finding(
-                        "DRC-016",
-                        Error,
-                        format!("via {} spans {}→{}, which is not a valid span of at least two layers in this stackup", v.id, v.from.name(), v.to.name()),
-                        vec![v.id.clone()],
-                        Some(v.position),
-                    )
-                    .fix(format!("Replace via {} with one whose start and end are different layers of the stackup.", v.id)),
-                );
-            } else if !c.via_span_allowed(st, v.from, v.to) {
-                // DRC-033: a blind or buried via nobody declared (ADR-0070).
-                f.push(
-                    finding(
-                        "DRC-033",
-                        Error,
-                        format!(
-                            "via {} spans {}-{}, which this board does not allow; allowed: {}",
-                            v.id,
-                            v.from.name(),
-                            v.to.name(),
-                            c.allowed_via_spans()
-                        ),
-                        vec![v.id.clone()],
-                        Some(v.position),
-                    )
-                    .fix(format!(
-                        "Replace via {} with a through via, or declare the {}-{} span with SetViaSpans if the fabricator offers it.",
-                        v.id,
-                        v.from.name(),
-                        v.to.name()
-                    )),
-                );
-            }
-        }
         for l in st
             .layers
             .iter()
@@ -1100,53 +591,39 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
         }
     }
 
+    fast::layers(&board, &everything, &mut f);
     clock.lap("DRC-016/017/033");
-    // DRC-018 / DRC-019 / DRC-020: holes and silkscreen-to-edge.
-    f.extend(holes::copper_to_hole(p, geo, c.min_clearance));
-    // DRC-034 / DRC-035 and the DRC-005 part for holes without copper (ADR-0079).
-    f.extend(holes::fill_to_hole(geo, c.min_clearance));
-    f.extend(holes::bare_hole_to_edge(geo, c.board_edge_clearance));
-    f.extend(holes::slot_dimensions(&geo.holes));
-    clock.lap("DRC-018/034/035");
-    f.extend(holes::via_in_pad(p, geo));
-    clock.lap("DRC-036");
-    // The hole/hole and silk/outline matrix cells raise these minimums (Phase 1 C5, ADR-0046).
-    let (hole_min, hole_basis) = match c.matrix_cell(ObjectClass::Hole, ObjectClass::Hole) {
-        Some(m) if m > HOLE_TO_HOLE_MIN => (m, "clearance matrix hole / hole"),
-        _ => (HOLE_TO_HOLE_MIN, "EAK default"),
-    };
-    f.extend(holes::hole_to_hole(
-        &geo.holes, hole_min, "DRC-019", hole_basis,
-    ));
-    clock.lap("DRC-019");
+    fast::hole_rules(&board, &everything, &mut f);
+    clock.lap("DRC-018/019/034-036");
+    // DRC-020: silkscreen to the board edge.
     let silk_min = c
         .matrix_cell(ObjectClass::Silk, ObjectClass::Outline)
         .map_or(SILK_TO_EDGE_MIN, |m| m.max(SILK_TO_EDGE_MIN));
     f.extend(holes::silk_to_edge(geo, silk_min));
     clock.lap("DRC-020");
     // DRC-024..026: declared differential pairs.
-    let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
+    let pair_unknown = crate::pairs::check(every, &all_copper.copper, &mut f);
     clock.lap("DRC-024-026/037");
     // DRC-040: length groups.
-    let group_unknown = crate::pairs::check_groups(p, &geo.copper, &mut f);
+    let group_unknown = crate::pairs::check_groups(every, &all_copper.copper, &mut f);
     clock.lap("DRC-040");
     // DRC-041: pours that carry a load, and the gaps under series parts of controlled nets.
-    crate::protected::check(p, geo, &mut f);
+    crate::protected::check(every, all_copper, &mut f);
     clock.lap("DRC-041");
     // DRC-039: reference planes and return paths of controlled nets.
-    let plane_unknown = crate::reference::check(p, geo, &mut f);
+    let plane_unknown = crate::reference::check(every, all_copper, &mut f);
     clock.lap("DRC-039");
     // DRC-027: via barrel current.
-    let via_unknown = via_current(p, &carried.checked, &mut f);
+    let via_unknown = via_current(every, &carried.checked, &mut f);
     clock.lap("DRC-027");
     // DRC-028: DC voltage drop along the routed copper.
-    let drop_unknown = voltage_drop(p, &mut f);
+    let drop_unknown = voltage_drop(every, &mut f);
     clock.lap("DRC-028");
     // DRC-029..031: insulation distances, thermal power density, and requirements traceability.
     let insulation_unknown = crate::insulation::check(p, geo, &voltages, &mut f);
     clock.lap("DRC-029");
-    let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
-    let req_trace = crate::requirements::trace_requirements(p, &mut f);
+    let thermal_unknown = crate::requirements::thermal_power_density(every, &mut f);
+    let req_trace = crate::requirements::trace_requirements(every, &mut f);
     clock.lap("DRC-030/031");
     // DRC-042..047: planes, screw heads, thermal vias, connector marking and pour edges (ADR-0111).
     let taps = crate::plane_return::Taps::new(p, geo);
@@ -1163,6 +640,158 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     crate::via_on_pour::check(p, geo, &mut f);
     clock.lap("DRC-047");
 
+    let p = every;
+    let items = &all_copper.copper;
+    let rules = rule_table(p);
+    let not_implemented = vec![
+        "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
+        "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
+        "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
+        "Creepage paths longer than the straight distance (slots, cut-outs, board edges); DRC-029 uses the straight distance"
+            .into(),
+        "Solder-mask sliver and paste checks".into(),
+        "Acid traps and copper slivers".into(),
+        "Region clearance rules, keep-outs on silkscreen or mask layers, and priority between overlapping regions".into(),
+        format!(
+            "Clearance-matrix cells not enforced by this build: {}",
+            unenforced_cells().join(", ")
+        ),
+    ];
+    let mut limitations: Vec<String> = vec![
+        "Zone fill is a 0.1 mm raster: a neck narrower than the minimum track width does not connect, and its width is known to within one raster step".into(),
+        "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet; pads of power parts carrying 2 A or more connect solidly); vias and tracks connect solidly".into(),
+        "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
+        "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
+        "The autorouter routes every signal layer with through vias, and blind/buried vias of an allowed span (SetViaSpans) only where a through via does not fit. Via aspect ratio and drill-to-layer-span limits are not checked".into(),
+        "Pad shapes: rectangle, circle, oval (no rounded-rectangle or custom polygons)".into(),
+        "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
+        "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
+        "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep those of zones to pads, tracks, vias and zones, not to holes, the outline or silkscreen (ADR-0046)".into(),
+        "Differential pairs: skew counts tracks and the depth between layers at a layer change, not delays; the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
+        "Impedance estimates (DRC-026, DRC-031) leave out solder mask, plating and etch taper, which lower the impedance of outer tracks by some percent: a value near the upper limit may be in the band on the finished board, one near the lower limit may be out of it".into(),
+        "DRC-039 judges only nets declared as a pair or in a net class with a target impedance: a fast net declared as neither is not checked (DRC-037 names those whose names say so)".into(),
+        "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; whether vias are filled is what SetManufacturing declares".into(),
+    ];
+    limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
+    limitations.extend(crate::insulation::LIMITATIONS.iter().map(|l| l.to_string()));
+    let nets: BTreeSet<String> = items.iter().map(|i| i.net.clone()).collect();
+    limitations.extend(voltages.derivation(&nets));
+    limitations.extend(undeclared_nets_not_evaluated(p));
+    limitations.extend(crate::plane_return::limitations());
+    limitations.push(crate::plane_webs::limitation());
+    limitations.push(crate::hardware_room::limitation());
+    limitations.push(crate::thermal_pads::limitation());
+    limitations.push(crate::connector_text::limitation());
+    limitations.extend(crate::current::limitations(&currents, &carried));
+    let (no_current, no_voltage) = undeclared_nets(p, items, &voltages);
+    let mut report = Report::new("DRC", p, rules, f, not_implemented, limitations);
+    // Fail-closed: a current/voltage rule over nets with no declared value checked nothing for
+    // those nets, so it is UNKNOWN (never PASS) until the value is declared (EVALUATION C1).
+    if !no_current.is_empty() {
+        let why = format!("no declared current for: {}", no_current.join(", "));
+        report = report
+            .degrade("DRC-008", CheckState::Unknown, &why)
+            .degrade("DRC-014", CheckState::Unknown, &why)
+            .degrade("DRC-027", CheckState::Unknown, &why);
+    }
+    for why in clearance_open(p, no_voltage, voltage_open) {
+        report = report.degrade("DRC-002", CheckState::Unknown, &why);
+    }
+    if let Some(why) = group_unknown {
+        report = report.degrade("DRC-040", CheckState::Unknown, &why);
+    }
+    if let Some(why) = plane_unknown {
+        report = report.degrade("DRC-039", CheckState::Unknown, &why);
+    }
+    for (rule, why) in pair_unknown {
+        report = report.degrade(rule, CheckState::Unknown, &why);
+    }
+    if let Some(why) = via_unknown {
+        report = report.degrade("DRC-027", CheckState::Unknown, &why);
+    }
+    if let Some(why) = drop_unknown {
+        report = report.degrade("DRC-028", CheckState::Unknown, &why);
+    }
+    if let Some(why) = insulation_unknown {
+        report = report.degrade("DRC-029", CheckState::Unknown, &why);
+    }
+    for (rule, why) in [
+        (crate::plane_return::RULE, return_unknown),
+        (crate::hardware_room::RULE, hardware_unknown),
+        (crate::thermal_pads::RULE, pads_unknown),
+        (crate::connector_text::RULE, marking_unknown),
+    ] {
+        if let Some(why) = why {
+            report = report.degrade(rule, CheckState::Unknown, &why);
+        }
+    }
+    if let Some(why) = thermal_unknown {
+        report = report.degrade("DRC-030", CheckState::Unknown, &why);
+    }
+    if !req_trace.unknown_reasons.is_empty() {
+        report = report.degrade(
+            "DRC-031",
+            CheckState::Unknown,
+            &req_trace.unknown_reasons.join("; "),
+        );
+    }
+    clock.lap("report");
+    report
+}
+
+/// [`clearance_open`] for a run of the fast rules alone.
+pub(crate) fn clearance_doubts(p: &Project, state: &fast::State, places: Vec<String>) -> Vec<String> {
+    let copper = &state.geometry().copper;
+    let (_, no_voltage) = undeclared_nets(p, copper, state.voltages());
+    clearance_open(p, no_voltage, places)
+}
+
+/// Why DRC-002 could not judge every clearance: nets without a voltage, places too close only at the
+/// highest voltage a net may have, and configured rules this build does not check.
+fn clearance_open(p: &Project, no_voltage: Vec<String>, mut places: Vec<String>) -> Vec<String> {
+    let c = &p.constraints;
+    let mut out = vec![];
+    if !no_voltage.is_empty() {
+        out.push(format!(
+            "no declared voltage for: {} (net-class clearance was checked; voltage-based clearance was not)",
+            no_voltage.join(", ")
+        ));
+    }
+    if !places.is_empty() {
+        let more = places.len() - 1;
+        let mut why = places.swap_remove(0);
+        if more > 0 {
+            why += &format!(" (and {more} more places)");
+        }
+        out.push(why);
+    }
+    out.extend(eak_engineering::clearance::spacing_unknown(c));
+    // A configured clearance-matrix cell no rule enforces is reported, never assumed met.
+    let unchecked: Vec<String> = c
+        .clearance_matrix
+        .iter()
+        .filter(|cell| matrix_cell_rule(cell.a, cell.b).is_none())
+        .map(|cell| {
+            format!(
+                "{} / {} ({})",
+                cell.a.label(),
+                cell.b.label(),
+                mm(cell.clearance as f64)
+            )
+        })
+        .collect();
+    if !unchecked.is_empty() {
+        out.push(format!(
+            "configured clearance-matrix cells this build does not check: {}",
+            unchecked.join(", ")
+        ));
+    }
+    out
+}
+
+/// Every rule of the DRC with the parameters it takes from `p`.
+pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
+    let c = &p.constraints;
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
         rule("DRC-002", "Copper clearance", format!("min {}, net classes, net voltages and insulation (declared, or bounded by the supplies of the parts on a net), clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 and IEC 60664-1 for voltages (tables unverified against standard text)"),
@@ -1276,136 +905,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     rules.push(crate::thermal_pads::rule_info());
     rules.push(crate::connector_text::rule_info());
     rules.push(crate::via_on_pour::rule_info());
-    let not_implemented = vec![
-        "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
-        "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
-        "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
-        "Creepage paths longer than the straight distance (slots, cut-outs, board edges); DRC-029 uses the straight distance"
-            .into(),
-        "Solder-mask sliver and paste checks".into(),
-        "Acid traps and copper slivers".into(),
-        "Region clearance rules, keep-outs on silkscreen or mask layers, and priority between overlapping regions".into(),
-        format!(
-            "Clearance-matrix cells not enforced by this build: {}",
-            unenforced_cells().join(", ")
-        ),
-    ];
-    let mut limitations: Vec<String> = vec![
-        "Zone fill is a 0.1 mm raster: a neck narrower than the minimum track width does not connect, and its width is known to within one raster step".into(),
-        "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet; pads of power parts carrying 2 A or more connect solidly); vias and tracks connect solidly".into(),
-        "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
-        "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
-        "The autorouter routes every signal layer with through vias, and blind/buried vias of an allowed span (SetViaSpans) only where a through via does not fit. Via aspect ratio and drill-to-layer-span limits are not checked".into(),
-        "Pad shapes: rectangle, circle, oval (no rounded-rectangle or custom polygons)".into(),
-        "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
-        "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
-        "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep those of zones to pads, tracks, vias and zones, not to holes, the outline or silkscreen (ADR-0046)".into(),
-        "Differential pairs: skew counts tracks and the depth between layers at a layer change, not delays; the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
-        "Impedance estimates (DRC-026, DRC-031) leave out solder mask, plating and etch taper, which lower the impedance of outer tracks by some percent: a value near the upper limit may be in the band on the finished board, one near the lower limit may be out of it".into(),
-        "DRC-039 judges only nets declared as a pair or in a net class with a target impedance: a fast net declared as neither is not checked (DRC-037 names those whose names say so)".into(),
-        "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; whether vias are filled is what SetManufacturing declares".into(),
-    ];
-    limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
-    limitations.extend(crate::insulation::LIMITATIONS.iter().map(|l| l.to_string()));
-    let nets: BTreeSet<String> = items.iter().map(|i| i.net.clone()).collect();
-    limitations.extend(voltages.derivation(&nets));
-    limitations.extend(undeclared_nets_not_evaluated(p));
-    limitations.extend(crate::plane_return::limitations());
-    limitations.push(crate::plane_webs::limitation());
-    limitations.push(crate::hardware_room::limitation());
-    limitations.push(crate::thermal_pads::limitation());
-    limitations.push(crate::connector_text::limitation());
-    limitations.extend(crate::current::limitations(&currents, &carried));
-    let (no_current, no_voltage) = undeclared_nets(p, items, &voltages);
-    let mut report = Report::new("DRC", p, rules, f, not_implemented, limitations);
-    // Fail-closed: a current/voltage rule over nets with no declared value checked nothing for
-    // those nets, so it is UNKNOWN (never PASS) until the value is declared (EVALUATION C1).
-    if !no_current.is_empty() {
-        let why = format!("no declared current for: {}", no_current.join(", "));
-        report = report
-            .degrade("DRC-008", CheckState::Unknown, &why)
-            .degrade("DRC-014", CheckState::Unknown, &why)
-            .degrade("DRC-027", CheckState::Unknown, &why);
-    }
-    if !no_voltage.is_empty() {
-        let why = format!(
-            "no declared voltage for: {} (net-class clearance was checked; voltage-based clearance was not)",
-            no_voltage.join(", ")
-        );
-        report = report.degrade("DRC-002", CheckState::Unknown, &why);
-    }
-    if let Some(why) = group_unknown {
-        report = report.degrade("DRC-040", CheckState::Unknown, &why);
-    }
-    if let Some(why) = plane_unknown {
-        report = report.degrade("DRC-039", CheckState::Unknown, &why);
-    }
-    if !voltage_open.is_empty() {
-        let more = voltage_open.len() - 1;
-        let mut why = voltage_open.swap_remove(0);
-        if more > 0 {
-            why += &format!(" (and {more} more places)");
-        }
-        report = report.degrade("DRC-002", CheckState::Unknown, &why);
-    }
-    for (rule, why) in pair_unknown {
-        report = report.degrade(rule, CheckState::Unknown, &why);
-    }
-    if let Some(why) = via_unknown {
-        report = report.degrade("DRC-027", CheckState::Unknown, &why);
-    }
-    if let Some(why) = drop_unknown {
-        report = report.degrade("DRC-028", CheckState::Unknown, &why);
-    }
-    if let Some(why) = insulation_unknown {
-        report = report.degrade("DRC-029", CheckState::Unknown, &why);
-    }
-    for (rule, why) in [
-        (crate::plane_return::RULE, return_unknown),
-        (crate::hardware_room::RULE, hardware_unknown),
-        (crate::thermal_pads::RULE, pads_unknown),
-        (crate::connector_text::RULE, marking_unknown),
-    ] {
-        if let Some(why) = why {
-            report = report.degrade(rule, CheckState::Unknown, &why);
-        }
-    }
-    if let Some(why) = thermal_unknown {
-        report = report.degrade("DRC-030", CheckState::Unknown, &why);
-    }
-    if !req_trace.unknown_reasons.is_empty() {
-        report = report.degrade(
-            "DRC-031",
-            CheckState::Unknown,
-            &req_trace.unknown_reasons.join("; "),
-        );
-    }
-    if let Some(why) = eak_engineering::clearance::spacing_unknown(c) {
-        report = report.degrade("DRC-002", CheckState::Unknown, &why);
-    }
-    // A configured clearance-matrix cell no rule enforces is reported, never assumed met.
-    let unchecked: Vec<String> = c
-        .clearance_matrix
-        .iter()
-        .filter(|cell| matrix_cell_rule(cell.a, cell.b).is_none())
-        .map(|cell| {
-            format!(
-                "{} / {} ({})",
-                cell.a.label(),
-                cell.b.label(),
-                mm(cell.clearance as f64)
-            )
-        })
-        .collect();
-    if !unchecked.is_empty() {
-        let why = format!(
-            "configured clearance-matrix cells this build does not check: {}",
-            unchecked.join(", ")
-        );
-        report = report.degrade("DRC-002", CheckState::Unknown, &why);
-    }
-    clock.lap("report");
-    report
+    rules
 }
 
 /// DRC-027: each via on a net with a declared current against its IPC-2221 barrel capacity, with
@@ -1634,7 +1134,7 @@ fn region_width_range(r: &eak_core::Region) -> String {
 /// Distance from a copper core to the boundary of the closed `ring`, with a point to report it
 /// at; minus infinity when the core reaches inside the ring (or the ring lies inside a polygon
 /// core).
-fn core_to_ring(core: &Core, ring: &[Point]) -> (f64, Point) {
+pub(crate) fn core_to_ring(core: &Core, ring: &[Point]) -> (f64, Point) {
     let segs: Vec<(Point, Point)> = match core {
         Core::Segment(a, b) => vec![(*a, *b)],
         Core::Polygon(poly) => (0..poly.len())
@@ -1690,15 +1190,14 @@ fn neck_rise_c(amps: f64, width_mm: f64, oz: f64, length_mm: f64) -> Option<f64>
 }
 
 /// DRC-014 for one zone fill: spoke count, spoke width and current capacity per relief.
-fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
+fn thermal_reliefs(
+    p: &Project,
+    fill: &copper::ZoneFill,
+    known: bool,
+    power: &BTreeMap<(Id, String), f64>,
+) -> Vec<Finding> {
     let c = &p.constraints;
     let mut f = Vec::new();
-    // With the power parts of the net known, only their pads carry the load: a capacitor or a gate
-    // resistor on the same net does not.
-    let known = !power_path::of_board(p)
-        .trunk_terminals(&fill.net)
-        .is_empty();
-    let power = current::power_pads(p);
     for rel in &fill.reliefs {
         let name = p
             .pcb

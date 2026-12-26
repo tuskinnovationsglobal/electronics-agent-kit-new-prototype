@@ -35,7 +35,7 @@ const CORE: &[(&str, &str)] = &[
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
-    ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged."),
+    ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged. drc with tier fast takes seconds."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
     ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),

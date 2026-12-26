@@ -489,6 +489,16 @@ pub fn area_keepouts(p: &Project) -> Vec<Region> {
 /// The regions a pour of `net` on `layer` stays out of. A screw may stand on the copper of its own
 /// hole.
 pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> {
+    pour_keepouts_of(p, &regions(p), net, layer)
+}
+
+/// [`pour_keepouts`] among `all`, the regions in force ([`regions`]) of `p`.
+pub fn pour_keepouts_of(
+    p: &Project,
+    all: &[Region],
+    net: &str,
+    layer: CopperLayer,
+) -> Vec<Region> {
     let own = |r: &Region| {
         let part =
             r.id.strip_prefix(SCREW)
@@ -499,9 +509,8 @@ pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> 
             !net.is_empty() && hole.is_some_and(|h| h.net == net)
         })
     };
-    let mut out = regions(p);
-    out.retain(|r| r.forbids(RegionObject::Zones) && r.applies_to(layer) && !own(r));
-    out
+    let here = |r: &&Region| r.forbids(RegionObject::Zones) && r.applies_to(layer) && !own(r);
+    all.iter().filter(here).cloned().collect()
 }
 
 /// An antenna that is a part of its own, not a socket for one.

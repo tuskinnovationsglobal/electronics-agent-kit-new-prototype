@@ -464,7 +464,7 @@ fn add_to_project_of_a_personal_part_copies_it_instead_of_failing() {
         component_id: "MY_ADD_R".into(),
     };
     let (cmd, notes) = resolve_scoped_parts(&st, &e.project().library, import).unwrap();
-    let C::Batch { commands, label } = &cmd else {
+    let C::Batch { commands, label, .. } = &cmd else {
         panic!("expected a Batch, got {cmd:?}")
     };
     assert_eq!(commands.len(), 1, "{commands:?}");

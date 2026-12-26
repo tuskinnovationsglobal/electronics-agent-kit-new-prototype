@@ -46,6 +46,7 @@ fn batch(commands: Vec<C>) -> C {
     C::Batch {
         commands,
         label: Some("test".into()),
+        reject_if_new: vec![],
     }
 }
 
@@ -233,7 +234,8 @@ fn batch_round_trips_through_json_with_the_type_tag() {
         bare,
         C::Batch {
             commands: vec![C::annotate()],
-            label: None
+            label: None,
+            reject_if_new: vec![],
         }
     );
 }

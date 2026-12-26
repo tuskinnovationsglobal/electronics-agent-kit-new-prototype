@@ -1339,6 +1339,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
                 "{plan_id}: {}",
                 plan["title"].as_str().unwrap_or("")
             )),
+            reject_if_new: vec![],
         }
     };
     // ADR-0083: the autonomous flow obeys the same stage gate before PCB synchronisation.
