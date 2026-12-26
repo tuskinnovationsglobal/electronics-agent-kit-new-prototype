@@ -15,16 +15,16 @@ export const SPEC = JSON.parse(fs.readFileSync(path.join(here, "../src/render/si
  * solid pour of X.
  */
 export const STATES = {
-  "placement": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg" },
+  "placement": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", padTop: "full:F.Cu" },
   // Real engine: the F.Cu pour may already be filled from its part pads, so it is not sampled.
-  "placement-engine": { interior: "bg", unfilled: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "bg", trackBottom: "bg" },
-  "F.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "fill:F.Cu", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu" },
-  "In2.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "dim:F.Cu", trackIn2: "full:In2.Cu", trackBottom: "dim:B.Cu" },
-  "B.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "fill:B.Cu", trackTop: "dim:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "full:B.Cu" },
+  "placement-engine": { interior: "bg", unfilled: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "bg", trackBottom: "bg", padTop: "full:F.Cu" },
+  "F.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "fill:F.Cu", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu" },
+  "In2.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "dim:F.Cu", trackIn2: "full:In2.Cu", trackBottom: "dim:B.Cu", padTop: "dim:F.Cu", padBottom: "dim:B.Cu" },
+  "B.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "fill:B.Cu", trackTop: "dim:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "full:B.Cu", padTop: "dim:F.Cu", padBottom: "full:B.Cu" },
   "In1.Cu-active": { interior: "fill:In1.Cu", unfilled: "fill:In1.Cu", pourTop: "fill:In1.Cu", pourBottom: "fill:In1.Cu" },
-  "F.Cu-eye-off": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "dim:In2.Cu" },
-  "In2.Cu-hidden": { interior: "bg", pourTop: "fill:F.Cu", trackTop: "full:F.Cu", trackIn2: "bg", trackBottom: "dim:B.Cu" },
-  "F.Cu-pour-deleted": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu" },
+  "F.Cu-eye-off": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "dim:In2.Cu", padTop: "bg", padBottom: "dim:B.Cu" },
+  "In2.Cu-hidden": { interior: "bg", pourTop: "fill:F.Cu", trackTop: "full:F.Cu", trackIn2: "bg", trackBottom: "dim:B.Cu", padTop: "full:F.Cu" },
+  "F.Cu-pour-deleted": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu", padBottom: "dim:B.Cu" },
 };
 
 /** Runs in the page: colours, canvas draw state and the client position of board points (mm, Y up). */

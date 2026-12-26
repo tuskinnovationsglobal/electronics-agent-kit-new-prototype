@@ -2,7 +2,7 @@
   "about": "Synthetic 6-layer oscilloscope-style board for the PCB layer-view evidence. Millimetres, Y up; a route point is [x, y] or \"REF.pad\". Read by src/render/sixLayer.ts (render QA) and e2e/six-layer.mjs (real engine). Not a design to build.",
   "size": [100,70],
   "stack": [["top","signal"],[{"inner":1},"plane"],[{"inner":2},"signal"],[{"inner":3},"plane"],[{"inner":4},"plane"],["bottom","signal"]],
-  "probes": {"interior":[36.3,63.3],"unfilled":[67.3,60.7],"pourTop":[26.3,7.7],"pourBottom":[75.3,8.3],"trackTop":[30.3,57],"trackIn2":[30.3,53],"trackBottom":[30.3,49]},
+  "probes": {"interior":[36.3,63.3],"unfilled":[67.3,60.7],"pourTop":[26.3,7.7],"pourBottom":[75.3,8.3],"trackTop":[30.3,57],"trackIn2":[30.3,53],"trackBottom":[30.3,49],"padTop":[23,39.9],"padBottom":[27.3,13.9]},
   "parts": [
     {"ref":"U1","component":"STM32F103CB_LQFP-48","shape":"lqfp48","x":48,"y":34,"side":"top","nets":{"1":"+3V3","7":"NRST","8":"GND","9":"+3V3","10":"CH1_ADC","11":"CH2_ADC","12":"TRIG","21":"SCL","22":"SDA","23":"GND","24":"+3V3","25":"SD_D0","26":"SD_D1","27":"SD_D2","28":"SD_D3","29":"SD_D4","30":"SD_D5","31":"SD_D6","32":"SD_D7","33":"SD_CS","34":"SD_WE","35":"GND","36":"+3V3","37":"SWDIO","38":"SWCLK","39":"SWO","47":"GND","48":"+3V3"}},
     {"ref":"U2","component":"IS42S16400J_TSOP-54","shape":"tsop54","x":74,"y":36,"side":"top","nets":{"1":"+3V3","3":"+3V3","6":"GND","8":"SD_WE","10":"SD_CS","11":"SD_D7","13":"SD_D6","15":"SD_D5","16":"SD_D4","17":"SD_D3","18":"SD_D2","19":"SD_D1","20":"SD_D0","28":"GND"}},
