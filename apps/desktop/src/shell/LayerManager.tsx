@@ -127,7 +127,9 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
                   data-islands={f ? f.islands : undefined}
                   data-removed={f ? f.removed_islands : undefined}
                 >
-                  <span className="grow">{`${z.net} · ${layerName(z.layer)}`}</span>
+                  <button type="button" className="grow" title="Select this zone in the PCB editor and make its layer active" onClick={() => view.pickZone(z.id, z.layer)}>
+                    {`${z.net} · ${layerName(z.layer)}`}
+                  </button>
                   <span className="muted">
                     {fills === null
                       ? "fill not computed yet"
