@@ -1,21 +1,34 @@
-name: tmp-viewer-footprints
+name: tmp-viewer
 on:
   push:
     branches: [fable/3d-component-models]
-    paths: ["crates/eak-core/**", ".github/workflows/tmp-viewer-footprints.yml"]
 permissions:
   contents: read
+concurrency:
+  group: tmp-viewer
+  cancel-in-progress: true
 jobs:
-  list:
+  viewer:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - run: cargo fmt -p eak-core -- --check || (cargo fmt -p eak-core && git diff)
-      - run: UPDATE_VIEWER_FOOTPRINTS=1 cargo test -p eak-core --test viewer_footprints --locked
-      - uses: actions/upload-artifact@v4
+      - run: cargo fmt -p eak-core -- --check || (cargo fmt -p eak-core && git diff > rust.patch)
+      - uses: actions/setup-node@v4
         with:
-          name: footprints
-          path: apps/desktop/src/viewer3d/fixtures/footprints.json
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - working-directory: apps/desktop
+        run: |
+          npm ci
+          npx tsc --noEmit || true
+          npx vitest run src/viewer3d
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: patch
+          path: rust.patch
+          if-no-files-found: ignore
