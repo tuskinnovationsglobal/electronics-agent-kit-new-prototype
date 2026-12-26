@@ -297,7 +297,7 @@ fn remembered(inputs: FillInputs) -> Arc<ZoneFill> {
     if let Some(fill) = known {
         return fill;
     }
-    let mut fill = raster(&inputs);
+    let mut fill = raster(&inputs, BLOCK);
     if inputs.finished {
         remove_dead_islands(&mut fill, inputs.own.iter().map(|o| &o.shape));
     }
@@ -319,6 +319,8 @@ struct Grid {
     pitch: Nm,
     cols: usize,
     rows: usize,
+    /// Cells of a block along one side.
+    block: usize,
 }
 
 /// Whether every point within `reach` of `at` lies in `s`, or none does; `None` when it depends.
@@ -359,9 +361,9 @@ impl Grid {
         (r0, r1): (usize, usize),
         mut f: impl FnMut(Point, f64, std::ops::Range<usize>, std::ops::Range<usize>),
     ) {
-        for r in (r0..r1).step_by(BLOCK) {
-            for c in (c0..c1).step_by(BLOCK) {
-                let (ce, re) = ((c + BLOCK).min(c1), (r + BLOCK).min(r1));
+        for r in (r0..r1).step_by(self.block) {
+            for c in (c0..c1).step_by(self.block) {
+                let (ce, re) = ((c + self.block).min(c1), (r + self.block).min(r1));
                 let (a, b) = (self.center(c, r), self.center(ce - 1, re - 1));
                 let middle = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
                 let reach = middle.dist(a).max(middle.dist(b));
@@ -453,7 +455,7 @@ impl Grid {
 }
 
 /// The raster of `x` before dead islands are removed (`removed_islands` is 0).
-fn raster(x: &FillInputs) -> ZoneFill {
+fn raster(x: &FillInputs, block: usize) -> ZoneFill {
     let bb = Rect::from_points(&x.outline).unwrap_or(Rect {
         min: Point::default(),
         max: Point::default(),
@@ -465,6 +467,7 @@ fn raster(x: &FillInputs) -> ZoneFill {
         pitch,
         cols: (bb.width() / pitch) as usize + 1,
         rows: (bb.height() / pitch) as usize + 1,
+        block,
     };
     let n = grid.cols * grid.rows;
     let halo = halo(pitch);
@@ -669,5 +672,63 @@ fn raster(x: &FillInputs) -> ZoneFill {
         islands,
         removed_islands: 0,
         reliefs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deciding blocks of cells at once gives the raster that deciding each cell gives.
+    #[test]
+    fn a_fill_in_blocks_is_the_fill_cell_by_cell() {
+        let ring = |c: &[(f64, f64)]| c.iter().map(|&(x, y)| Point::mm(x, y)).collect::<Vec<_>>();
+        let mut seed = 7u64;
+        let mut next = |limit: f64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005) ^ 0x5bd1_e995;
+            (seed >> 40) as f64 / (1u64 << 24) as f64 * limit
+        };
+        for round in 0..6 {
+            let mut shape = |round: usize| {
+                let a = Point::mm(next(30.0) - 2.0, next(24.0) - 2.0);
+                let b = Point::new(a.x + next(6e6) as Nm, a.y + next(6e6) as Nm);
+                let core = match round % 2 {
+                    0 => Core::Segment(a, b),
+                    _ => Core::Polygon(vec![a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)]),
+                };
+                let radius = next(900_000.0);
+                Shape { core, radius }
+            };
+            let blocked: Vec<Shape> = (0..25).map(&mut shape).collect();
+            let own = (0..8).map(|k| Own {
+                kind: ItemKind::Pad,
+                solid: k == 0,
+                object_id: format!("fp_{k}"),
+                sub: "1".into(),
+                shape: shape(k),
+            });
+            let x = FillInputs {
+                zone_id: "z".into(),
+                finished: false,
+                layer: CopperLayer::Top,
+                net: "GND".into(),
+                outline: ring(&[(0.0, 0.0), (27.0, 1.0), (24.0, 19.0), (9.0, 12.0)]),
+                rule: ReliefRule {
+                    gap: 250_000,
+                    spoke_width: 300_000,
+                    mode: [ReliefMode::Thermal, ReliefMode::Solid][round / 5],
+                },
+                min_track_width: 150_000,
+                board: ring(&[(0.5, 0.5), (25.0, 0.5), (25.0, 20.0), (0.5, 20.0)]),
+                edge: 300_000.0,
+                cutouts: vec![ring(&[(15.0, 5.0), (18.0, 5.0), (16.0, 9.0)])],
+                keepouts: vec![ring(&[(3.0, 3.0), (7.0, 3.5), (6.0, 6.0)])],
+                own: own.collect(),
+                blocked,
+            };
+            let quick = raster(&x, BLOCK);
+            assert!(quick.cells.iter().any(|&c| c > 0));
+            assert!(quick == raster(&x, 1), "round {round}");
+        }
     }
 }
