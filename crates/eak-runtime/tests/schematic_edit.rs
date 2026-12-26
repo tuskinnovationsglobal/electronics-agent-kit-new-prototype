@@ -729,6 +729,7 @@ fn a_converter_output_is_a_persons_declaration() {
     let batch = C::Batch {
         commands: vec![set("VOUT")],
         label: None,
+        reject_if_new: vec![],
     };
     for command in [set("VOUT"), batch] {
         let r = by_agent(&mut e, command);
