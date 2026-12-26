@@ -15,7 +15,7 @@
 use crate::ipc;
 use eak_core::{CopperLayer, Nm, Point, Project};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------- congestion
 
@@ -245,6 +245,63 @@ pub fn diff_pairs(nets: &BTreeSet<String>) -> Vec<(String, String)> {
         }
     }
     out.sort();
+    out
+}
+
+/// Differential interfaces by a word in the net name, and the differential impedance usual for them.
+const FAST_WORDS: [(&str, &str); 14] = [
+    ("USB", "90 ohm"),
+    ("HDMI", "100 ohm"),
+    ("TMDS", "100 ohm"),
+    ("LVDS", "100 ohm"),
+    ("PCIE", "85 or 100 ohm"),
+    ("SATA", "100 ohm"),
+    ("MIPI", "100 ohm"),
+    ("CSI", "100 ohm"),
+    ("DSI", "100 ohm"),
+    ("ETH", "100 ohm"),
+    ("MDI", "100 ohm"),
+    ("TRD", "100 ohm"),
+    ("SGMII", "100 ohm"),
+    ("SERDES", "100 ohm"),
+];
+
+/// Pairs among `nets` whose names say a fast differential interface: positive net, negative net and
+/// the usual impedance. Names prove nothing, so this only prompts a declaration.
+pub fn fast_pairs(nets: &BTreeSet<String>) -> Vec<(String, String, &'static str)> {
+    let usual = |net: &str| -> Option<&'static str> {
+        let up = net.to_ascii_uppercase();
+        // The bare names of the USB data lines.
+        if matches!(up.as_str(), "D+" | "DP") {
+            return Some("90 ohm");
+        }
+        let mut words = up.split(|c: char| !c.is_ascii_alphabetic());
+        words.find_map(|w| {
+            let known = FAST_WORDS.iter().find(|(name, _)| w.starts_with(name));
+            known.map(|(_, ohm)| *ohm)
+        })
+    };
+    let mut pairs = diff_pairs(nets);
+    if let (Some(p), Some(n)) = (nets.get("DP"), nets.get("DM").or(nets.get("DN"))) {
+        pairs.push((p.clone(), n.clone()));
+    }
+    let known = pairs.into_iter();
+    known
+        .filter_map(|(p, n)| usual(&p).map(|ohm| (p, n, ohm)))
+        .collect()
+}
+
+/// Fast pairs by name ([`fast_pairs`]) among the nets of the board that no declaration covers.
+pub fn undeclared_pairs(p: &Project) -> Vec<(String, String, &'static str)> {
+    let mut pads: BTreeMap<&String, usize> = BTreeMap::new();
+    for net in p.pcb.footprints.values().flat_map(|f| f.pad_nets.values()) {
+        *pads.entry(net).or_default() += 1;
+    }
+    let joined = pads.into_iter().filter(|(_, n)| *n >= 2);
+    let nets = joined.map(|(net, _)| net.clone()).collect();
+    let declared = |net: &str| p.constraints.diff_pairs.iter().any(|d| d.has(net));
+    let mut out = fast_pairs(&nets);
+    out.retain(|(a, b, _)| !declared(a) && !declared(b));
     out
 }
 

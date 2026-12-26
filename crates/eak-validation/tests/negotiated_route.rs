@@ -886,3 +886,29 @@ fn a_length_group_is_matched_or_reported() {
     let told = |n: &String| n.contains("D0 is") && n.contains("DRC-040");
     assert!(res.notes.iter().any(told), "{:?}", res.notes);
 }
+
+/// Nobody declared the USB pair: DRC and AutoRoute both ask for it, until it is declared.
+#[test]
+fn a_fast_pair_nobody_declared_is_named() {
+    let mut p = empty("usb", 30.0, 20.0, layers(2, &[]));
+    let row = |x: f64| [(x, 8.0, "USB_DP"), (x, 9.0, "USB_DN"), (x, 12.0, "LED_P")];
+    pads(&mut p, "J1", Side::Top, (0.6, 0.4), &row(5.0));
+    pads(&mut p, "U1", Side::Top, (0.6, 0.4), &row(25.0));
+    let res = default_route(&p);
+    assert!(res.notes[0].contains("SetDiffPair"), "{:?}", res.notes);
+    let done = commit(&p, &res);
+    let report = drc::run(&done);
+    let found = report.findings.iter().find(|f| f.rule_id == "DRC-037");
+    assert!(found.unwrap().message.contains("USB_DP and USB_DN"));
+    p.constraints.diff_pairs.push(DiffPairRule {
+        positive: "USB_DP".into(),
+        negative: "USB_DN".into(),
+        width: None,
+        gap: Some(200_000),
+        target_zdiff_ohm: None,
+        zdiff_tolerance_pct: None,
+        max_skew: None,
+    });
+    let res = default_route(&p);
+    assert!(!res.notes.iter().any(|n| n.contains("not declared: routed")));
+}

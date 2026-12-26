@@ -21,6 +21,8 @@ pub struct NetPaths<'a> {
     parts: Vec<&'a str>,
     /// From each pad: distance to every node and the edge it is reached by.
     trees: Vec<Tree>,
+    /// Layer of each piece.
+    layers: Vec<usize>,
     /// All tracks together.
     total: f64,
 }
@@ -171,6 +173,7 @@ impl<'a> NetPaths<'a> {
         NetPaths {
             trees: (0..pads.len()).map(|i| tree(&edges, i)).collect(),
             parts: pads.iter().map(|x| x.0 .0).collect(),
+            layers: pieces.iter().map(|x| x.0).collect(),
             total: pieces.iter().map(|x| x.1.dist(x.2)).sum(),
         }
     }
@@ -204,16 +207,20 @@ impl<'a> NetPaths<'a> {
         self.parts.iter().copied().collect()
     }
 
-    /// The pieces on the way from pad `i` to pad `j`.
-    fn way(&self, i: usize, j: usize) -> BTreeSet<usize> {
+    /// The pieces on the way from pad `i` to pad `j`, and how often it changes layer.
+    fn way(&self, i: usize, j: usize) -> (BTreeSet<usize>, usize) {
         let (mut at, mut out) = (j, BTreeSet::new());
+        let (mut layer, mut changes) = (None, 0);
         while let Some((before, piece)) = self.trees[i].prev[at] {
             if piece != usize::MAX {
                 out.insert(piece);
+                let on = self.layers[piece];
+                changes += usize::from(layer.is_some_and(|l| l != on));
+                layer = Some(on);
             }
             at = before;
         }
-        out
+        (out, changes)
     }
 }
 
@@ -264,6 +271,8 @@ pub fn laid(p: &Project, net: &str, skip: impl Fn(&str) -> bool) -> (Vec<Piece>,
 pub struct Length {
     pub nm: f64,
     pub pieces: BTreeSet<usize>,
+    /// How often the way changes layer.
+    pub changes: usize,
 }
 
 /// Lengths of nets that have to match, on the same way for all of them: between the two parts they
@@ -295,6 +304,7 @@ pub fn lengths(nets: &[NetPaths]) -> Vec<Option<Length>> {
             return Some(Length {
                 nm: n.total,
                 pieces: BTreeSet::new(),
+                changes: 0,
             });
         }
         let way = match ends {
@@ -309,21 +319,26 @@ pub fn lengths(nets: &[NetPaths]) -> Vec<Option<Length>> {
             }
         };
         let (nm, i, j) = way?;
+        let (pieces, changes) = n.way(i, j);
         Some(Length {
             nm,
-            pieces: n.way(i, j),
+            pieces,
+            changes,
         })
     };
     nets.iter().map(measure).collect()
 }
 
-/// Difference in length of the members of a pair on the board, or `None` while one is not complete.
-pub fn pair_skew(p: &Project, copper: &[CopperItem], a: &str, b: &str) -> Option<f64> {
+/// Lengths of the members of a pair on the board, or `None` while one is not complete.
+pub fn pair_lengths(p: &Project, copper: &[CopperItem], a: &str, b: &str) -> Option<[Length; 2]> {
     let both = [NetPaths::of(p, copper, a), NetPaths::of(p, copper, b)];
-    match &lengths(&both)[..] {
-        [Some(a), Some(b)] => Some((a.nm - b.nm).abs()),
-        _ => None,
-    }
+    let mut found = lengths(&both).into_iter();
+    Some([found.next()??, found.next()??])
+}
+
+/// Difference in length of the members of a pair on the board.
+pub fn pair_skew(p: &Project, copper: &[CopperItem], a: &str, b: &str) -> Option<f64> {
+    pair_lengths(p, copper, a, b).map(|[a, b]| (a.nm - b.nm).abs())
 }
 
 #[cfg(test)]
@@ -384,6 +399,8 @@ mod tests {
         let vias = [(a, 600_000, 0, last), (b, 600_000, 0, last)];
         let n = NetPaths::new(&stack, "N", &copper, &pieces, &vias);
         assert!((n.between("U1", "J1").unwrap().0 - 10e6).abs() < 1.0);
+        let got = lengths(std::slice::from_ref(&n))[0].clone().unwrap();
+        assert_eq!(got.changes, 2);
         let n = NetPaths::new(&stack, "N", &copper, &pieces, &vias[..1]);
         assert_eq!(n.between("U1", "J1"), None);
     }

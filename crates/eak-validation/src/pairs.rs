@@ -8,10 +8,11 @@ use eak_core::geom::to_mm;
 use eak_core::{DiffPairRule, Nm, Project, Track};
 use eak_engineering::copper::CopperItem;
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
-use eak_engineering::netlen::{lengths, pair_skew, NetPaths};
+use eak_engineering::netlen::{lengths, pair_lengths, NetPaths};
 use eak_engineering::pair_rules;
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::MIN_COUPLED_PCT;
+use eak_engineering::routing_intel::undeclared_pairs;
 use std::collections::BTreeMap;
 
 /// Below this a pair with a target impedance is two single tracks: an error.
@@ -41,7 +42,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-037",
             "Differential pair coupled length",
-            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away; below {UNCOUPLED_PCT} % an error for a pair with a target impedance"),
+            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away; below {UNCOUPLED_PCT} % an error for a pair with a target impedance. Both members change layer equally often. Nets named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS) are declared as one"),
             "EAK default (engineering judgement, not a standard value)",
         ),
     ]
@@ -116,6 +117,18 @@ pub(crate) fn check(
         let mut note = |r: &'static str, w: String| unknown.entry(r).or_default().push(w);
         check_pair(p, (copper, &fan_out), pair, f, &mut note);
     }
+    for (a, b, ohm) in undeclared_pairs(p) {
+        let msg = format!(
+            "{a} and {b} are named like a fast differential pair and are not declared as one: spacing, impedance and length are not controlled"
+        );
+        f.push(
+            finding("DRC-037", Warning, msg, vec![], None)
+                .key(&format!("{a}/{b}-undeclared"))
+                .fix(format!(
+                    "Declare {a}/{b} with SetDiffPair and its target_zdiff_ohm (usually {ohm}), then clear the two nets and run AutoRoute again."
+                )),
+        );
+    }
     unknown
         .into_iter()
         .map(|(rule, why)| (rule, why.join("; ")))
@@ -157,7 +170,22 @@ fn check_pair(
     }
     // DRC-024: length skew.
     let ids: Vec<String> = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
-    let skew = pair_skew(p, copper, &pair.positive, &pair.negative);
+    let ways = pair_lengths(p, copper, &pair.positive, &pair.negative);
+    let skew = ways.as_ref().map(|[a, b]| (a.nm - b.nm).abs());
+    // DRC-037: a member that changes layers more often than the other leaves it there.
+    if let Some([a, b]) = ways.filter(|[a, b]| a.changes != b.changes) {
+        let msg = format!(
+            "pair {name}: {} changes layer {} times on its way and {} {} times",
+            pair.positive, a.changes, pair.negative, b.changes
+        );
+        f.push(
+            finding("DRC-037", Warning, msg, ids.clone(), None)
+                .key(&format!("{name}-layers"))
+                .fix(format!(
+                    "Route both members of {name} on the same layers, with their vias side by side."
+                )),
+        );
+    }
     match (pair_rules::max_skew(pair), skew) {
         (None, _) => note("DRC-024", format!("{name}: no max skew declared")),
         (_, None) => note(

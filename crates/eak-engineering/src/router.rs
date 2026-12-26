@@ -47,7 +47,7 @@ use crate::netlen;
 use crate::pair_rules;
 use crate::route_rules::FanOut;
 use crate::routing_intel::{
-    self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
+    self as intel, undeclared_pairs, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
 use crate::via_in_pad::{smd_pads, PadUse, SmdPad};
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
@@ -758,7 +758,16 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut told: Vec<&PairOutcome> = res.pair_outcomes.iter().collect();
     told.retain(|o| touched(&o.positive) || touched(&o.negative));
     told.sort_by_key(|o| o.unmet.is_empty());
-    let mut notes: Vec<String> = told.into_iter().map(pair_note).collect();
+    let mut notes: Vec<String> = undeclared_pairs(p)
+        .into_iter()
+        .filter(|(a, b, _)| touched(a) || touched(b))
+        .map(|(a, b, ohm)| {
+            format!(
+                "{a} / {b} look like a fast differential pair and are not declared: routed as two single nets. Declare them with SetDiffPair and target_zdiff_ohm (usually {ohm}), clear both and route again [DRC-037]"
+            )
+        })
+        .collect();
+    notes.extend(told.into_iter().map(pair_note));
     notes.append(&mut res.notes);
     res.notes = notes;
     res

@@ -12,6 +12,10 @@
   - The router tunes and reports with the same function, and puts bumps only on that way.
   - **DRC-037** looks at the length farther than 1.8 mm from the net's pads and wants 90 %. Below
     50 % it is an error for a pair with a target impedance.
+  - **DRC-037** also warns when one member changes layer more often than the other, and when two nets
+    are named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS and others) and nobody declared
+    them. `AutoRoute` says the latter first in its notes. Names prove nothing, so nothing is declared
+    from them.
   - **DRC-036:** on a tab or an exposed pad a hole that cuts the pad's edge is reported.
 - **Consequences:**
   - The way through copper pours is not followed.
