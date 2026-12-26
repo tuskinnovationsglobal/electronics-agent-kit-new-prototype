@@ -98,7 +98,7 @@ export function packageKey(p: PackageInput, board: number): string {
   // Kinds that look different by reference prefix, or read a size or a type out of the part's name.
   const prefix = kind === "axial" || kind === "melf" ? p.refdes[0] : "";
   const text = kind === "power-inductor" || kind === "relay" || kind === "sd" || kind === "battery" ? p.component : kind === "testpoint" ? p.value : "";
-  return JSON.stringify([kind, p.footprint, prefix, text, chipSize(p), p.height, p.halfW, p.halfH, board, lens, p.openTop ?? false, p.pads]);
+  return JSON.stringify([kind, p.footprint, prefix, text, chipSize(p), p.height, p.halfW, p.halfH, board, lens, p.openTop ?? false, p.cavity ?? null, p.pads]);
 }
 
 /** The model of a part, or null for footprints without a body (mounting holes, fiducials, test pads). */
