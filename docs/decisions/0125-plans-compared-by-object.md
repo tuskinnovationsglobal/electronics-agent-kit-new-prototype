@@ -38,7 +38,8 @@
   are refused with `conflict` when a later change of somebody else rests on it. In a section stored
   as a whole, such as the constraints, only the caller's own entries go back. The editor's buttons
   still take the latest change of anybody (`Engine::undo`). The journal names the actor and the
-  operation that was turned back.
+  operation that was turned back. A check report never offers `Undo` as the call to run: it names the
+  actor who can take the edit back.
 - **Library parts** (`import_kicad_part`, `make_part`, `ImportLibraryComponent`,
   `UpsertComponentDefinition`, and a `Batch` of only those) merge at any older `expected_revision`. A
   part name that was taken since is a `conflict`.

@@ -183,12 +183,20 @@ fn copper_of_one_edit_is_one_cause_with_its_revision() {
         f.trace.introduced_at_revision = Some(7);
         f.trace.introduced_by = Some("agent:router@s1".into());
     }
-    let r = report(&p, found);
+    let r = report(&p, found.clone());
     let c = &r.causes[0];
     assert_eq!((c.fix_kind, c.findings), (FixKind::Edit, 4), "{c:?}");
     assert_eq!(c.introduced_at_revision, Some(7));
     assert!(c.title.contains("agent:router@s1"), "{}", c.title);
-    assert!(c.run.is_none(), "revision 7 is no longer the last edit");
+    assert!(!c.fix.contains("Undo"), "revision 7 is no longer the last");
+    // Only its author can take the last edit back: the report says who, and offers no call that
+    // would undo the work of another reader.
+    p.revision = 7;
+    let r = report(&p, found);
+    let c = &r.causes[0];
+    assert!(c.run.is_none(), "{c:?}");
+    let who = "agent:router@s1 can take it back with Undo";
+    assert!(c.fix.contains(who), "{}", c.fix);
 }
 
 #[test]

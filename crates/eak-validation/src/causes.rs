@@ -600,8 +600,9 @@ fn describe(
             };
             c.fix_kind = FixKind::Edit;
             c.fix = format!("Correct what revision {revision} drew: it was planned against a board that looked different, or without the clearances.");
-            if *revision == p.revision {
-                c.run = Some(json!({"tool": "Undo", "arguments": {}}));
+            // Not a call to run: `Undo` takes back the latest change of whoever calls it (ADR-0125).
+            if let Some(by) = by.as_ref().filter(|_| *revision == p.revision) {
+                c.fix += &format!(" {by} can take it back with Undo.");
             }
             c.introduced_at_revision = Some(*revision);
             c.introduced_by = by;
