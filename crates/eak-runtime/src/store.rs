@@ -9,7 +9,7 @@
 //!   checkpoints/       named full snapshots
 //!   evidence/          verification reports bound to revisions
 //!   outputs/           manufacturing packages
-//!   .lock              project write lock (pid, host); see `inspect_lock`
+//!   .lock              project write lock (pid, host, program, work); see `inspect_lock`
 //!   recovery.blocked   present while an UNKNOWN_OUTCOME recovery awaits acknowledgement
 //! ```
 
@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 pub const PROJECT_FILE: &str = "project.eak.json";
 pub const JOURNAL_FILE: &str = "journal.jsonl";
@@ -324,22 +326,148 @@ pub fn acquire_lock(dir: &Path, take_over: bool) -> Result<ProjectLock, String> 
     }
 }
 
-/// Write file contents atomically: temp file + fsync + rename.
-pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
-        let mut f = File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
+/// First line-prefix of the lock file's note on what its holder is doing.
+const WORK: &str = "work: ";
+
+impl ProjectLock {
+    /// Say in the lock file what the holder is doing, for whoever waits for it (ADR-0124). A note
+    /// only: it plays no part in judging the lock.
+    pub fn describe(&self, work: &str) {
+        let known = fs::read_to_string(&self.path).unwrap_or_default();
+        // The first three lines say who holds it, by position.
+        let who: Vec<&str> = known.lines().take(3).collect();
+        if who.len() < 3 {
+            return;
+        }
+        let work: String = work.chars().filter(|c| !c.is_control()).collect();
+        if let Ok(mut f) = OpenOptions::new().append(true).open(&self.path) {
+            let _ = f.write_all(format!("\n{WORK}{work}").as_bytes());
+        }
     }
-    fs::rename(&tmp, path)
+}
+
+/// What the holder of the project's lock says it is doing, if it says anything.
+pub fn lock_work(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join(".lock")).ok()?;
+    let work = text.lines().rev().find_map(|l| l.strip_prefix(WORK))?;
+    Some(work.to_string())
+}
+
+/// Waits between the attempts of [`with_retry`]: about 2.5 seconds in all.
+const RETRY_MS: [u64; 8] = [10, 20, 40, 80, 160, 320, 640, 1280];
+
+/// Whether another program holding a file for a moment (a sync client, a virus scanner, an
+/// indexer) causes this error. On Windows such a hold also shows as "access is denied", which a
+/// folder that may not be written gives too: that one fails after the last attempt.
+fn transient(e: &std::io::Error) -> bool {
+    let code = e.raw_os_error();
+    if cfg!(windows) {
+        // ACCESS_DENIED, SHARING_VIOLATION, LOCK_VIOLATION, USER_MAPPED_FILE
+        matches!(code, Some(5 | 32 | 33 | 1224))
+    } else {
+        e.kind() == std::io::ErrorKind::Interrupted
+    }
+}
+
+fn retry_while<T>(
+    passing: impl Fn(&std::io::Error) -> bool,
+    mut attempt: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    for ms in RETRY_MS {
+        match attempt() {
+            Err(e) if passing(&e) => std::thread::sleep(Duration::from_millis(ms)),
+            done => return done,
+        }
+    }
+    attempt()
+}
+
+/// Run a file operation again, with growing pauses, while another program is in its way.
+pub fn with_retry<T>(attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_while(transient, attempt)
+}
+
+fn replace(tmp: &Path, path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let written = with_retry(|| {
+        let mut f = File::create(tmp)?;
+        f.write_all(data)?;
+        f.sync_all()
+    });
+    let done = written.and_then(|()| with_retry(|| fs::rename(tmp, path)));
+    if done.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    done
+}
+
+/// Write file contents atomically: temp file + fsync + rename. Two threads or processes may write
+/// the same file at once: each has its own temp file, and the last one stands.
+pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let own = format!("{}-{n}.tmp", std::process::id());
+    replace(&path.with_extension(own), path, data)
+}
+
+/// Append one line in a single write, so lines of several processes do not mix.
+pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    let line = format!("{line}\n");
+    with_retry(|| {
+        let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+        f.write_all(line.as_bytes())
+    })
+}
+
+/// Hold the small lock file `name` in `dir` while `work` reads, changes and writes back a record
+/// that several processes keep together. The hold is short, so a file older than ten seconds is
+/// from a process that died. Goes ahead without the lock after two seconds: these records are
+/// never design data.
+pub fn briefly_locked<T>(dir: &Path, name: &str, work: impl FnOnce() -> T) -> T {
+    struct Held(Option<PathBuf>);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if let Some(path) = &self.0 {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    let path = dir.join(name);
+    let mut held = Held(None);
+    // A folder that may not be written refuses every time; a file that is just being deleted
+    // refuses once or twice on Windows.
+    let mut refused = 0;
+    for _ in 0..200 {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {
+                held.0 = Some(path);
+                break;
+            }
+            Err(e) => {
+                match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => refused = 0,
+                    _ => refused += 1,
+                }
+                if refused > 20 {
+                    break;
+                }
+                let age = fs::metadata(&path).and_then(|m| m.modified()).ok();
+                let age = age.and_then(|t| t.elapsed().ok());
+                if age.is_some_and(|a| a > Duration::from_secs(10)) {
+                    let _ = fs::remove_file(&path);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    let result = work();
+    drop(held);
+    result
 }
 
 pub fn append_journal(dir: &Path, e: &JournalEntry) -> std::io::Result<()> {
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(JOURNAL_FILE))?;
+    let path = dir.join(JOURNAL_FILE);
+    // Only opening is tried again: a repeated write could leave the entry in the journal twice.
+    let mut f = with_retry(|| OpenOptions::new().create(true).append(true).open(&path))?;
     let line = serde_json::to_string(e).expect("journal entry serialisable");
     writeln!(f, "{line}")?;
     f.sync_all()
@@ -357,12 +485,50 @@ pub fn read_journal(dir: &Path) -> Vec<JournalEntry> {
         .collect()
 }
 
+/// Whether there is something to undo and to redo after the operations in the journal, at most
+/// `most` of them undoable: what a read-only copy needs to know, without reading every change.
+pub fn undo_state(dir: &Path, most: usize) -> (bool, bool) {
+    #[derive(Deserialize)]
+    struct Step {
+        op_id: String,
+        state: EntryState,
+        kind: EntryKind,
+    }
+    let text = fs::read_to_string(dir.join(JOURNAL_FILE)).unwrap_or_default();
+    let steps: Vec<Step> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let committed: std::collections::BTreeSet<&str> = steps
+        .iter()
+        .filter(|s| s.state == EntryState::Committed)
+        .map(|s| s.op_id.as_str())
+        .collect();
+    let (mut undo, mut redo) = (0usize, 0usize);
+    let done = |s: &&Step| s.state == EntryState::Pending && committed.contains(s.op_id.as_str());
+    for s in steps.iter().filter(done) {
+        match s.kind {
+            EntryKind::Do | EntryKind::Restore => (undo, redo) = (undo + 1, 0),
+            EntryKind::Undo if undo > 0 => (undo, redo) = (undo - 1, redo + 1),
+            EntryKind::Redo if redo > 0 => (undo, redo) = (undo + 1, redo - 1),
+            _ => {}
+        }
+    }
+    (undo.min(most) > 0, redo > 0)
+}
+
+/// The one writer of a project keeps the name of its temp file, so `recover` finds it.
 pub fn write_project(dir: &Path, p: &Project) -> std::io::Result<()> {
-    atomic_write(&dir.join(PROJECT_FILE), eak_core::to_json(p).as_bytes())
+    let path = dir.join(PROJECT_FILE);
+    replace(
+        &path.with_extension("tmp"),
+        &path,
+        eak_core::to_json(p).as_bytes(),
+    )
 }
 
 pub fn read_project(dir: &Path) -> Result<Project, String> {
-    let s = fs::read_to_string(dir.join(PROJECT_FILE))
+    let s = with_retry(|| fs::read_to_string(dir.join(PROJECT_FILE)))
         .map_err(|e| format!("cannot read project file: {e}"))?;
     eak_core::from_json(&s).map_err(|e| e.to_string())
 }
@@ -406,4 +572,142 @@ pub fn recover(dir: &Path, project: &Project) -> std::io::Result<RecoveryReport>
         rep.reconciled.push((e.op_id.clone(), state));
     }
     Ok(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("eak-store-{name}-{}", eak_core::new_id("t")));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_short_hold_is_waited_out_and_a_lasting_error_is_reported() {
+        let busy = || std::io::Error::from(std::io::ErrorKind::WouldBlock);
+        let passing = |e: &std::io::Error| e.kind() == std::io::ErrorKind::WouldBlock;
+        let mut tries = 0;
+        let r = retry_while(passing, || {
+            tries += 1;
+            if tries < 4 {
+                Err(busy())
+            } else {
+                Ok(tries)
+            }
+        });
+        assert_eq!(r.unwrap(), 4);
+        let mut tries = 0;
+        let r: std::io::Result<()> = retry_while(passing, || {
+            tries += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(tries, 1, "an error that will not pass is not tried again");
+    }
+
+    /// Regression: "Access is denied" on one write of a project in a synchronised folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_write_waits_for_a_program_that_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = folder("held");
+        let path = d.join("a.json");
+        fs::write(&path, "old").unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&path);
+        let held = held.unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        atomic_write(&path, b"new").unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    /// A hold that does not end is reported after a bounded time, and the old file stays whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_write_gives_up_on_a_file_that_stays_held() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = folder("kept");
+        let path = d.join("a.json");
+        fs::write(&path, "old").unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&path);
+        let held = held.unwrap();
+        let start = std::time::Instant::now();
+        let e = atomic_write(&path, b"new").unwrap_err();
+        let took = start.elapsed();
+        assert!(transient(&e), "{e}");
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        drop(held);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "no temp file stays");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn writers_of_one_file_do_not_disturb_each_other() {
+        let d = folder("race");
+        let path = d.join("report.json");
+        std::thread::scope(|s| {
+            for n in 0..8u8 {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..10 {
+                        atomic_write(path, &[b'a' + n; 4000]).unwrap();
+                    }
+                });
+            }
+        });
+        let text = fs::read(&path).unwrap();
+        assert_eq!(text.len(), 4000);
+        assert!(text.iter().all(|b| *b == text[0]), "one whole version");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "no temp file stays");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_shared_record_loses_no_update() {
+        let d = folder("record");
+        let file = d.join("n");
+        fs::write(&file, "0").unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                let (d, file) = (&d, &file);
+                s.spawn(move || {
+                    for _ in 0..5 {
+                        briefly_locked(d, ".n.lock", || {
+                            let n: u32 = fs::read_to_string(file).unwrap().parse().unwrap();
+                            std::thread::sleep(Duration::from_millis(1));
+                            fs::write(file, (n + 1).to_string()).unwrap();
+                        });
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_to_string(&file).unwrap(), "20");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_lock_says_what_its_holder_is_doing() {
+        let d = folder("work");
+        let lock = acquire_lock(&d, false).unwrap();
+        assert_eq!(lock_work(&d), None);
+        lock.describe("AutoRoute by agent-a");
+        if fs::read_to_string(d.join(".lock")).unwrap().lines().count() > 3 {
+            assert_eq!(lock_work(&d).as_deref(), Some("AutoRoute by agent-a"));
+        }
+        assert_eq!(
+            inspect_lock(&d),
+            LockState::OpenElsewhere { this_app: true },
+            "the note does not change what the lock means"
+        );
+        drop(lock);
+        let _ = fs::remove_dir_all(d);
+    }
 }
