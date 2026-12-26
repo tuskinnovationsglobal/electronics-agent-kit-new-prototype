@@ -731,6 +731,8 @@ fn step_touches(step: &Value, idx: &Index) -> Result<Touches, String> {
         | "SetRuleConfig"
         | "SetClearanceCell"
         | "SetNetPairClearance"
+        | "SetIsolationDomain"
+        | "SetIsolationBarrier"
         | "SetDiffPair"
         | "DeleteDiffPair"
         | "SetLengthGroup"

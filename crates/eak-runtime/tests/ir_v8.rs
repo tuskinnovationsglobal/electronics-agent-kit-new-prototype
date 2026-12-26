@@ -216,7 +216,7 @@ fn via_spans_and_engineering_inputs_are_validated_and_survive_save() {
     }
 }
 
-/// Length groups (schema v13, ADR-0099): declare, replace by name, refuse, delete.
+/// Length groups (schema v14, ADR-0099): declare, replace by name, refuse, delete.
 #[test]
 fn length_groups_are_declared_replaced_and_deleted() {
     let mut e = Engine::in_memory(Project::new("groups"));

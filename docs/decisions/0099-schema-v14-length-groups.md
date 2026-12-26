@@ -1,4 +1,4 @@
-# ADR-0099: Length groups, schema v13
+# ADR-0099: Length groups, schema v14
 - **Date:** 2026-12-26
 - **Status:** Accepted
 - **Context:** Only the two members of a declared pair could be matched in length. A memory bus or
@@ -22,7 +22,7 @@
   - **DRC-040** compares lengths and delays, measured as for pairs (ADR-0089). A miss is an error; a
     group with neither limit, or a net that is not routed end to end, makes it UNKNOWN.
 - **Consequences:**
-  - Schema v13. A v12 project loads unchanged; v12 builds refuse v13 files.
+  - Schema v14. A v13 project loads unchanged; v13 builds refuse v14 files.
   - A net of a declared pair is not lengthened for its group. The note says so.
   - KiCad exports do not carry the groups, and the export says so.
 - **Source requirement:** product-owner instruction of 2026-12-26 (high-speed boards from default

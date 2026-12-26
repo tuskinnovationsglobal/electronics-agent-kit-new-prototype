@@ -53,7 +53,7 @@
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
 - **Addition of 2026-12-26, after the stress test of release candidate 10:**
   - **No via on an SMD pad** unless the project declares filled and capped vias
-    (`SetManufacturing`, `vias_filled_capped`, schema v13). DRC-036 is an error then too, not a warning. The runs that allowed them as a last resort are gone; a note names the option when
+    (`SetManufacturing`, `vias_filled_capped`, schema v14). DRC-036 is an error then too, not a warning. The runs that allowed them as a last resort are gone; a note names the option when
     connections stay open. The balls of a grid without room for a via between them are exempt.
   - **When connections stay open, their nets are routed first** and the others around them, up to two
     more runs with a quarter of the effort each, unless the first used its effort up. The run with the fewest open connections is kept.

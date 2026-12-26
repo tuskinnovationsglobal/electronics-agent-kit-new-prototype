@@ -67,6 +67,8 @@ pub fn classify_command(command_type: &str) -> Option<Change> {
         | "SetRuleConfig"
         | "SetClearanceCell"
         | "SetNetPairClearance"
+        | "SetIsolationDomain"
+        | "SetIsolationBarrier"
         | "SetDiffPair"
         | "DeleteDiffPair"
         | "SetLengthGroup"

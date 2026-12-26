@@ -120,6 +120,12 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
             volts: Some(net.voltage_v?),
         })
     }));
+    rest.extend(plan.nets.iter().filter_map(|net| {
+        Some(Command::SetNetCurrent {
+            net: net.name.clone(),
+            amps: Some(net.current_a?),
+        })
+    }));
     for step in &rest {
         created.extend(apply(p, step)?.created);
     }

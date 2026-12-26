@@ -24,6 +24,12 @@
   - The JST rule (pin 1 end from the solder tabs) covers single-row horizontal and vertical parts
     except ACH and AUH, which are drawn the other way. Every other connector is `not_checked`: its
     geometry does not show the pin 1 end.
+  - `eak_core::package` draws a land pattern from a package name and dimensions; `builtin::make` adds
+    symbol and pin map; the tool `make_part` offers both. Dimensions that differ between parts of one
+    package name are asked for, never guessed. The generated parts of the library are the rows of
+    `builtin/parts.json`, in the format the tool takes. Pin tables of named ICs were read from the
+    KiCad 10 symbols (CC-BY-SA 4.0 with the library exception), which `provenance` says.
+  - A rating whose name no rule reads is a warning with the right name (`eak_core::rating_names`).
 - **Consequences:**
   - A clean result means the definition agrees with itself and its name. It is no datasheet check;
     the part stays unverified.

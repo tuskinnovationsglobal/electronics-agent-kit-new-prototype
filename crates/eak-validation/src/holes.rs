@@ -5,36 +5,14 @@
 
 use crate::report::{finding, Finding, Severity::*};
 use eak_core::geom::{point_in_polygon, to_mm};
-use eak_core::{CopperLayer, Nm, ObjectClass, PadKind, Point, Project, Rect, Side};
+use eak_core::{CopperLayer, Nm, ObjectClass, Point, Project, Rect, Side};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{self, distance, Core, ItemKind, Shape};
+use eak_engineering::copper::{distance, Core, Shape};
 use eak_engineering::fill_view::rects_of;
 use eak_engineering::via_in_pad::{smd_pads, PadUse};
 use std::collections::BTreeSet;
 
-/// Clearance-matrix class of a copper item (Phase 1 C5): pads are SMD or TH by their footprint
-/// pad; a pad whose footprint or pad definition is missing counts as SMD.
-pub fn object_class(p: &Project, it: &copper::CopperItem) -> ObjectClass {
-    match it.kind {
-        ItemKind::Track => ObjectClass::Track,
-        ItemKind::Via => ObjectClass::Via,
-        ItemKind::Zone => ObjectClass::Zone,
-        ItemKind::Pad => {
-            let th = p
-                .pcb
-                .footprints
-                .get(&it.object_id)
-                .and_then(|fp| p.library.get(&fp.component_id))
-                .and_then(|def| def.footprint.pads.iter().find(|pd| pd.number == it.sub))
-                .is_some_and(|pd| pd.kind == PadKind::Tht);
-            if th {
-                ObjectClass::ThPad
-            } else {
-                ObjectClass::SmdPad
-            }
-        }
-    }
-}
+pub use eak_engineering::copper::object_class;
 
 // The hole list is part of the one board geometry (ADR-0052); re-exported for DFM and tests.
 pub use eak_engineering::board::{holes, Hole};

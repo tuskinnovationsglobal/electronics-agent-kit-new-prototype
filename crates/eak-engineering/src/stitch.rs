@@ -363,6 +363,8 @@ fn lattice(area: &Rect, step: i64) -> Vec<Point> {
 
 /// Plan escape and stitching vias for the zones of `net` (every zoned net when `None`).
 pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
+    let rules = crate::isolation::effective_project(p);
+    let p = rules.as_ref();
     let copper = crate::copper::obstacles(p);
     let mut out = StitchPlan::default();
     let nets: BTreeSet<String> = p
