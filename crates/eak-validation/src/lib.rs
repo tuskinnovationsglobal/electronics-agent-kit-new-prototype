@@ -18,6 +18,7 @@ mod hardware_room;
 pub mod holes;
 mod insulation;
 pub mod mech;
+pub mod memo;
 mod nets;
 mod pairs;
 pub mod pin_pad;
@@ -41,6 +42,7 @@ mod via_on_pour;
 mod zone_clearance;
 
 pub use causes::{Cause, FixKind};
+pub use current::suggested_current;
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, NotEvaluated, Outcome, Quantity, Report, Severity, Trace};
 pub use state::{CheckState, Currency, RiskRecord, RuleResult};

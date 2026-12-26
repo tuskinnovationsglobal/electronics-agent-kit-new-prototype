@@ -455,7 +455,7 @@ fn kind_of(rule: &str) -> FixKind {
         "DRC-013" | "DRC-014" | "DRC-032" | "DRC-041" | "DRC-042" | "DRC-043" | "DRC-045"
         | "DRC-047" => Pour,
         "DRC-015" | "DRC-020" | "DRC-023" | "DRC-038" | "DRC-046" => Silkscreen,
-        "DRC-030" | "DRC-031" | "ERC-033" => Declaration,
+        "DRC-030" | "DRC-031" | "ERC-033" | "ERC-036" => Declaration,
         "DRC-035" | "MECH-003" => Library,
         _ if rule.starts_with("DRC-") => Routing,
         _ if rule.starts_with("DFM-") => BoardSetup,
@@ -616,7 +616,7 @@ fn describe(
                 let amps = p.constraints.net_currents_a.get(&net);
                 let amps = amps.map_or(String::new(), |a| format!(" for {a} A"));
                 c.title = format!("{net}: {n} piece(s) of copper too small{amps} ({rule})");
-                c.fix = format!("Pour {net} over the pads of its power parts (AddZone) or widen the copper. If this copper does not carry that current, correct the declared current (SetNetCurrent).");
+                c.fix = format!("Pour {net} over the pads of its power parts (AddZone) or widen the copper. If this copper does not carry that current, correct what its loads draw (SetPinCurrent) or the net carries (SetNetCurrent).");
             }
             c.run = call_of(rule, &nets);
         }

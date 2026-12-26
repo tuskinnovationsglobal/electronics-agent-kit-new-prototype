@@ -33,6 +33,7 @@
 //! * `ownership`, `approval`, `approval_request` – whose an object is, what an agent may delete, and
 //!   the requests a person decides in the app (ADR-0131).
 //! * `agent_files` – the `AGENTS.md` / `CLAUDE.md` notes in a project folder.
+//! * `cache`    – check results kept by the hash of their input (ADR-0124).
 //! * `cli`      – the `eak` command line.
 
 pub mod activity;
@@ -41,6 +42,7 @@ pub mod agent_task;
 pub(crate) mod approval;
 pub mod approval_request;
 pub mod board_eyes;
+pub mod cache;
 pub mod circuit_block;
 pub mod cli;
 pub mod context;
@@ -75,7 +77,9 @@ pub mod tools;
 pub mod weft;
 
 pub use context::{CallContext, ProjectRef};
-pub use tools::{envelope_error, handle, tool_specs, ErrorCode, ToolSpec};
+pub use tools::{
+    envelope_error, handle, handle_queued, reads_only, tool_specs, ErrorCode, Queued, ToolSpec,
+};
 
 /// Agent-facing guide, embedded so `eak guide` and the MCP `guide` tool work from any folder.
 pub const GUIDE: &str = include_str!("../../../docs/AGENT_HARNESS.md");

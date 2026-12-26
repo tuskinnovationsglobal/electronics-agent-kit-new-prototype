@@ -14,11 +14,12 @@ use eak_core::pcb_objects::RegionObject;
 use eak_core::{CopperLayer, LayerKind, Point, Project};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
-use eak_engineering::{netlist, power, routing_intel};
+use eak_engineering::{netlist, power, power_path, routing_intel, sinks};
 use eak_runtime::{store, Command, Engine};
 use eak_validation::report::project_hash;
 use eak_validation::{
-    dfm, drc, erc, gates, readability, CheckState, Finding, FixKind, GateState, Report, Severity,
+    dfm, drc, erc, gates, readability, suggested_current, CheckState, Finding, FixKind, GateState,
+    Report, Severity,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,10 +195,39 @@ pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
         ),
         "DRC-010" | "DRC-011" => step("SyncSchematicToPcb", json!({})),
         "DRC-013" => step("StitchZones", json!({})),
+        "DRC-008" | "DRC-027" => pin_currents(p, &object).and_then(|a| step("Batch", a)),
+        "ERC-033" | "ERC-036" => suggested_current(p, f).and_then(|(net, amps)| {
+            let amps = amps.map_or(json!("<amps>"), |a| json!(a));
+            step("SetNetCurrent", json!({"net": net, "amps": amps}))
+        }),
         rule if rule.starts_with("SCH-") => step("LayoutSchematic", json!({})),
         _ => None,
     }?;
     Some(s.call(p))
+}
+
+/// The loads of the net of a track, via or pour whose current nobody declared, as one batch. A
+/// figure is filled in only where the library knows what the part draws.
+fn pin_currents(p: &Project, object: &str) -> Option<Value> {
+    let track = p.pcb.tracks.get(object).map(|t| &t.net);
+    let via = p.pcb.vias.get(object).map(|v| &v.net);
+    let zone = p.pcb.zones.get(object).map(|z| &z.net);
+    let net = track.or(via).or(zone)?;
+    let path = power_path::of_board(p);
+    let open = sinks::ends(p, &path, net).into_iter();
+    let open = open.filter(|e| e.amps.is_none() && e.feeds != sinks::Feeds::Surely);
+    let commands: Vec<Value> = open
+        .map(|e| {
+            let load = e.feeds == sinks::Feeds::Never;
+            let each = e.limit_a.filter(|_| load);
+            let each = each.map(|a| a / e.pins.len().max(1) as f64);
+            json!({"type": "SetPinCurrent", "symbol_id": e.symbol_id, "pins": e.pins,
+                   "amps": each.map_or(json!("<amps>"), |a| json!(a)),
+                   "flow": if load { "sink" } else { "<sink or source>" }})
+        })
+        .collect();
+    let label = format!("Currents of the pins on {net}");
+    (!commands.is_empty()).then(|| json!({"commands": commands, "label": label}))
 }
 
 /// A finding with its call. The edit behind a short is looked up here, after any fingerprint was

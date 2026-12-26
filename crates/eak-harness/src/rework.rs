@@ -728,6 +728,7 @@ fn step_touches(step: &Value, idx: &Index) -> Result<Touches, String> {
         | "UpsertNetClass"
         | "SetNetCurrent"
         | "SetNetVoltage"
+        | "SetPinCurrent"
         | "SetRuleConfig"
         | "SetClearanceCell"
         | "SetNetPairClearance"
