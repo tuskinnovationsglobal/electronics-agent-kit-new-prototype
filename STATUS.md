@@ -1,7 +1,7 @@
 # EAK status
 
 The only status document. Checked against the code on `main` at `289118d0` on 2026-12-25 (after #241); the CI,
-checks, routing, agent and count entries again on 2026-12-27 (after #344).
+checks, routing, agent and count entries again on 2026-12-27 (after #345).
 Direction: [ROADMAP.md](ROADMAP.md). Older records: [docs/archive](docs/archive/README.md).
 
 **EAK is a pre-release. No board made with it is on record as fabricated, no independent engineer has

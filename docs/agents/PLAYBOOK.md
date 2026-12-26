@@ -110,7 +110,7 @@ Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002",
 - SCH-006 to SCH-010 slanted wires, text collisions, stacked labels: run the layout tool, then nudge.
 - SCH-011 label-only: replace labels inside a block with wires.
 - SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves. A capacitor drawn at the wrong IC: `SetServedPin`, then `LayoutSchematic`.
-- SCH-017 lopsided sheet, SCH-018 no titles, SCH-019 ragged row, SCH-020 detour, SCH-021 crystal on labels: run `LayoutSchematic` on that sheet.
+- SCH-017 lopsided sheet, SCH-018 no titles, SCH-019 ragged row, SCH-020 detour, SCH-021 crystal on labels: run `LayoutSchematic` on that sheet; `keep` names symbols that stay where they are.
 - SCH-015 crowded: one function per sheet.
 - SCH-016 a pin, port or label touches another net: the drawing shows a connection that does not exist. Move it one grid step away; run `LayoutSchematic` when there are several.
 
@@ -127,7 +127,7 @@ Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002",
 - DRC-004 unrouted: use the list above.
 - Width for current: pour the net over its power pads (`AddZone`), or widen the track. Never delete the declared current: the check turns UNKNOWN and holds the release.
 - Drill or annular ring: use a larger via from the net class.
-- DRC-007 with a shield can: correct the library part, not the placement. Import it again with `import_kicad_part`, the same `component_id`, `"replace": true` (refused without it), `wall_mm` (width of the wall land, when the courtyard is drawn filled) and `clear_height_mm` (free height under the lid). UNKNOWN means a height is missing: also give the parts inside their `body_height_mm`. A part taller than the clear height has to move or change.
+- DRC-007 with a shield can: correct the library part, not the placement. Import it again with `import_kicad_part`, the same `component_id`, `"replace": true` (refused without it), `wall_mm` (width of the wall land, when the courtyard is drawn filled) and `clear_height_mm` (free height under the lid). UNKNOWN means a height is missing or only assumed: also give the parts inside their `body_height_mm`. A part taller than the clear height has to move or change.
 - DRC-048 pads on each other: an edge connector imported by an older EAK has its far pads on the near side. Import it again with `"replace": true`; in a part you define, give the far pad `"side": "back"`.
 - Parts imported before EAK knew shields and edge connectors stay wrong until they are imported again.
 - Edge, hole or keep-out: move the copper; change the outline only if the person agrees.

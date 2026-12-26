@@ -76,7 +76,8 @@ with `neat`, `score` and `sheets[]` metrics added; a run on one sheet stores no 
 blocking reasons, files with hashes). A package with failing gates is a draft.
 
 **Long calls** (ADR-0124): the checks, gates, `design_stage`, `render_board`, `verify_routing`, `analyze_routing`,
-`analyze_placement`, `get_connectivity`, `power_analysis` and `schematic_readability` take `max_seconds`. At the
+`analyze_placement`, `analyze_length_matching`, `plan_fanout`, `get_connectivity`, `power_analysis`,
+`thermal_analysis`, `render_schematic`, `design_validate` and `schematic_readability` take `max_seconds`. At the
 limit they answer `partial: true` with `errors: null`: not a pass. They and `AutoRoute` take `wait_s` and then
 answer with a `job_id` for `job_status` and `job_cancel`.
 
