@@ -259,7 +259,8 @@ before you sync to the PCB and fix the findings; a schematic that only connects 
 | ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
 | ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
 | ERC-032 | a series resistance for every LED | warning; error straight across a supply |
-| ERC-033 | a declared current (`SetNetCurrent`) on every net a power transistor (5 A or more), a shunt or a converter switches or feeds. Without one EAK works with what a requirement rail, fuse, connector value or converter rating says, and names it | warning; error when nothing says how much current flows |
+| ERC-033 | a declared current (`SetNetCurrent`) on every net a power transistor (5 A or more), a shunt or a converter switches or feeds. Without one the current is unknown and DRC-008, DRC-014 and DRC-027 stay UNKNOWN; the finding lists what a requirement rail, fuse, connector or converter rating says | warning; error at a shunt or a transistor of 10 A or more |
+| ERC-036 | a declared current that the design does not contradict: not below a requirement, not below the sum of the declared loads (`SetPinCurrent`), not far below the ratings of the fuse, terminals, transistors or converter on the net | error for a requirement or a sum; else a warning, and the rule stays UNKNOWN until the figure is corrected or a person accepts it |
 
 - `UNKNOWN` means not checked: the rule's `reason` and the report's `limitations` name the part and
   why (an IC without a supply pin in its library definition, a crystal without a
