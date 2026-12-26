@@ -1192,7 +1192,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const powerPortList = usePowerPorts();
   const allActions = workspaceActions({
     editorOp,
-    crossProbe: jump,
+    crossProbe: jump.run,
+    canCrossProbe: jump.enabled,
     netShown: probeNet !== null,
     snapshot, busy, powerPorts: powerPortList, selected, selectedSymbol, fpOfSelected, theme, sideOpen, bottomOpen, rightOpen, split, recent, library, docs, openIds, projects,
     sideViews: SIDE_VIEWS,

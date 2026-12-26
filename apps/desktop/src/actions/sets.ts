@@ -93,7 +93,9 @@ export interface ActionDeps {
   /** The open 3D document's published controls (slice C6); absent or null while none is drawing. */
   view3d?: View3dControls | null;
   /** The jump from the active editor to the other one, for the part or net selected in it. */
-  crossProbe?: { enabled: () => true | string; run: () => void };
+  crossProbe?: () => void;
+  /** Whether that jump can run now, or why not. */
+  canCrossProbe?: () => true | string;
   /** Cross-probe the selected part into the PCB or the schematic editor (3D document). */
   probeTo?: (kind: "pcb" | "schematic") => void;
   /**
@@ -174,8 +176,8 @@ export function commonActions(d: ActionDeps): Action[] {
         docs: [ed],
         menu: "View",
         ...(ed === "schematic" ? { context: ["symbol", "wire", "label"] as const, contextSep: true } : {}),
-        enabled: () => d.crossProbe?.enabled() ?? "Cross-probing is not available here",
-        run: () => d.crossProbe?.run(),
+        enabled: () => d.canCrossProbe?.() ?? "Nothing is selected in this editor",
+        run: () => d.crossProbe?.(),
       }),
     ),
     ...gridActions(d),

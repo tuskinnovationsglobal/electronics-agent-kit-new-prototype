@@ -103,6 +103,7 @@ describe("in the app", () => {
   beforeEach(() => {
     localStorage.clear();
     forgetViewports();
+    Element.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}) }) as DOMRect;
     mockIPC((cmd) => {
       if (!(IPC_COMMANDS as readonly string[]).includes(cmd)) throw new Error(`unknown ${cmd}`);
       switch (cmd) {
