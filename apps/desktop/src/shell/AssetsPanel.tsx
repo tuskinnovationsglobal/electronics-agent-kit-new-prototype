@@ -132,7 +132,7 @@ function Outputs({ snapshot, onOpenFile, outputsKey }: Pick<Props, "snapshot" | 
       ) : revs === null ? (
         <p className="empty-state">Listing output/…</p>
       ) : revs.length === 0 ? (
-        <p className="empty-state">Nothing exported yet. Exports (manufacturing, BOM, documents) go to output/rev-&lt;N&gt;.</p>
+        <p className="empty-state">Nothing exported yet. The project keeps a copy of each export (manufacturing, BOM, documents) in output/rev-&lt;N&gt;.</p>
       ) : (
         <ul className="asset-list" aria-label="Output revisions">
           {revs.map((r) => (
