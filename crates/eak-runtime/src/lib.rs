@@ -37,5 +37,5 @@ pub use command::{
 pub use conflict::Conflict;
 pub use engine::{
     same_actor, Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine, Event, Plan,
-    SAME_WORK_MS,
+    Reader, SAME_WORK_MS,
 };

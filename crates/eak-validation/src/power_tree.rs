@@ -264,7 +264,8 @@ pub(crate) fn heat(p: &Project, power: Option<&BoardPower>) -> Heat {
     for e in &path.elements {
         let amps = [&e.a, &e.b]
             .into_iter()
-            .filter_map(|x| currents.get(&x.net));
+            .filter_map(|x| currents.get(&x.net))
+            .filter(|c| c.basis != current::Basis::ConverterRating);
         let amps = amps.map(|c| c.amps).reduce(f64::min);
         let ohms = p
             .schematic

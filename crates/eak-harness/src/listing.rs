@@ -40,6 +40,7 @@ const CORE: &[(&str, &str)] = &[
     ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
     ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),
     ("SetNetCurrent", "Declare a net's highest current. Track width and via count follow from it."),
+    ("SetPinCurrent", "Declare what the pins of a part draw or deliver, so a thin branch is not held to the whole net."),
     ("SetDiffPair", "Declare a differential pair and its impedance before routing."),
     ("UpsertNetClass", "Width, clearance, via and impedance for a group of nets."),
     ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),

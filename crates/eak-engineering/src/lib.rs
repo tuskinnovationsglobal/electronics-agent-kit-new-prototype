@@ -14,6 +14,8 @@
 //! * `domain`  – domain classification (archetypes and overlays) from the structured requirement
 //!   record, with the evidence for and against each class (ADR-0060).
 //! * `stitch`  – zone stitching: escape vias for orphan SMD pads, stitching vias for pour islands (DESK).
+//! * `sinks`   – who draws and who delivers the current of a net, and what each track and via of it
+//!   carries (ADR-0127).
 //! * `silk`    – silkscreen legend: stroke-font reference designators, mask-opening clip.
 //! * `router`  – EAK's native multilayer grid router (signal layers, through vias, passes, rip-up,
 //!   congestion, pairs, per-layer widths, failure explanations; declared differential pairs
@@ -74,6 +76,7 @@ pub mod routing_intel;
 pub mod scene3d;
 pub mod schematic_draw;
 pub mod silk;
+pub mod sinks;
 pub mod specctra;
 pub mod stitch;
 pub mod verify;
