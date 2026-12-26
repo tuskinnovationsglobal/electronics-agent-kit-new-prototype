@@ -116,7 +116,14 @@ export interface SymbolInstance {
   field_visibility?: Partial<Record<SymbolField, boolean>>;
   /** Field texts moved by hand; the others are placed automatically. */
   field_placement?: Partial<Record<SymbolField, FieldPlacement>>;
+  /** Tolerance of the value in percent (ADR-0130); absent when not stated. */
+  tolerance_pct?: number;
+  /** How this circuit uses pins that can work more than one way, by pin number (ADR-0130). */
+  pin_uses?: Record<string, PinUse>;
+  /** The converter output net a person declared (ADR-0130). */
+  converter_output?: string;
 }
+export type PinUse = "input" | "output" | "bidirectional" | "open_drain";
 /** Sheet axis of a symbol flip (ADR-0016). */
 export type FlipAxis = "horizontal" | "vertical";
 export interface Wire {
@@ -399,7 +406,8 @@ export type Command =
   | { type: "MoveSymbol"; symbol_id: Id; position: Point }
   | { type: "RotateSymbol"; symbol_id: Id; rotation: Rotation }
   | { type: "FlipSymbol"; symbol_id: Id; axis: FlipAxis }
-  | { type: "SetSymbolValue"; symbol_id: Id; value: string }
+  | { type: "SetSymbolValue"; symbol_id: Id; value: string; tolerance_pct?: number }
+  | { type: "SetPinUse"; symbol_id: Id; pin: string; use: PinUse | null }
   | { type: "SetRefdes"; symbol_id: Id; refdes: string }
   | { type: "DeleteSymbol"; symbol_id: Id }
   | { type: "AddWire"; sheet_id: Id | null; a: Point; b: Point }

@@ -114,7 +114,7 @@ pub fn bom_csv(p: &Project) -> String {
         let mpn = def.and_then(|d| d.mpn.clone()).unwrap_or_default();
         let rating = def.map(|d| d.rating_text()).unwrap_or_default();
         let row = groups
-            .entry((s.value.clone(), footprint, mpn, rating))
+            .entry((s.value_text(), footprint, mpn, rating))
             .or_insert_with(|| {
                 (
                     vec![],
