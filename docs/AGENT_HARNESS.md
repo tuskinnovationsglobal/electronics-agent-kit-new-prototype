@@ -53,7 +53,6 @@ Inside an EAK terminal session these are exported; flags and tool arguments over
 | `EAK_SESSION_ID` | your session id, recorded in the journal (`--session`) |
 | `EAK_AGENT_NAME` | your agent name, recorded in the journal (`--agent`) |
 | `EAK_HARNESS_SOCKET`, `EAK_HARNESS_TOKEN_FILE` | the desktop app's harness endpoint (informational; the CLI finds it from `<project>/.harness.json`) |
-| `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` | user opt-in for destructive commands (`--allow-destructive`): `DeleteSymbol`, `DeleteSheet`, `DeleteFootprint`, `DeleteZone`, `DeleteRegion`, `DeleteBoardCutout`, `DeleteRequirementItem`, `ClearRouting`, and a `Batch` containing one. Deleting a single wire, label, track, via, text or dimension needs no opt-in |
 | `EAK_HARNESS_APPLY_MODE=propose` | propose mode (`--propose`, ADR-0051): design tools build a proposal the user reviews and applies in EAK; the project does not change |
 
 There is no global "active project": every call names its project, and every response echoes
@@ -291,8 +290,8 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (re-read, re-plan, retry), `approval_required` (destructive command without the
-user's opt-in), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
+`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what you did not draw;
+a person runs `eak allow-destructive`), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
 `internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision.
 

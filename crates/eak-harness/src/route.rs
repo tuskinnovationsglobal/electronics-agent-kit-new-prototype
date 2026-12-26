@@ -5,6 +5,7 @@
 use crate::context::CallContext;
 use crate::endpoint::{self, ClientError};
 use crate::tools::{self, envelope_error, Category, ErrorCode};
+use eak_runtime::store::{self, EntryState, LockState};
 use eak_runtime::Engine;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -56,7 +57,7 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
             Value::Null,
         );
     }
-    if !dir.join(eak_runtime::store::PROJECT_FILE).exists() {
+    if !dir.join(store::PROJECT_FILE).exists() {
         return envelope_error(
             tool,
             &ctx,
@@ -86,8 +87,17 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
     // 2. Direct engine under the project lock.
     let start = Instant::now();
     loop {
-        match Engine::open(&dir, false) {
-            Ok(mut engine) => return tools::handle(&mut engine, &ctx, "direct", tool, args),
+        // A lock whose holder is provably gone is taken over (ADR-0104); every other lock holds.
+        let abandoned = matches!(store::inspect_lock(&dir), LockState::Interrupted { .. });
+        match Engine::open(&dir, abandoned) {
+            Ok(mut engine) => {
+                let note = abandoned.then(|| recovered(&engine));
+                let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);
+                if let Some(note) = note {
+                    v["recovered"] = note;
+                }
+                return v;
+            }
             Err(e) if e.contains("locked") => {
                 if start.elapsed() > LOCK_WAIT {
                     return envelope_error(
@@ -95,7 +105,7 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
                         &ctx,
                         ErrorCode::ProjectLocked,
                         &e,
-                        json!({"hint": "another process holds the project lock and serves no harness endpoint; if the EAK app is open on it, update the app; if it crashed, reopen the project in the app (recovery) to take over the lock"}),
+                        json!({"next": "another EAK process is working on this project, probably a long call (AutoRoute): wait, then call design_stage {}. If nothing is running, a person runs `eak recover` in a terminal"}),
                     );
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -103,6 +113,20 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
             Err(e) => return envelope_error(tool, &ctx, ErrorCode::Storage, &e, Value::Null),
         }
     }
+}
+
+/// What an abandoned lock meant for the caller.
+fn recovered(engine: &Engine) -> Value {
+    let edits = &engine.recovery.reconciled;
+    let saved = edits.iter().any(|(_, s)| *s == EntryState::Committed);
+    json!({
+        "message": match saved {
+            true => "the previous EAK process ended without closing the project. Its last edit was saved; read the design before you repeat it",
+            false => "the previous EAK process ended without closing the project. The call it was running saved nothing: send it again if you still need it",
+        },
+        "interrupted_edits": edits,
+        "blocked": engine.blocked_reason(),
+    })
 }
 
 /// The tool and arguments inside a `call_tool` call, checked like any other call.

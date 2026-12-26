@@ -119,7 +119,7 @@ fn release_waiver(dir: Option<&Path>, r: &Release) -> Option<Value> {
 /// fails, or could not run. A person can accept the second kind, never the first.
 pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
     let p = engine.project();
-    let r = flow::release(p);
+    let r = flow::release(engine);
     if r.clear || release_waiver(engine.dir(), &r).is_some() {
         return Ok(());
     }
@@ -142,11 +142,34 @@ pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
     ))
 }
 
+/// A call this long outlives many clients: the next `design_stage` repeats how it ended.
+const LONG_CALL_MS: u64 = 60_000;
+
+/// The last call of the project if it was a long one, for a caller that stopped waiting for it.
+fn long_call(engine: &Engine) -> Value {
+    let Some(dir) = engine.dir() else {
+        return Value::Null;
+    };
+    let calls = read_jsonl(&dir.join(crate::tools::CALL_LOG));
+    let last = calls.iter().rev().find(|c| c["tool"] != json!(TOOL));
+    let Some(c) = last.filter(|c| c["ms"].as_u64().is_some_and(|ms| ms >= LONG_CALL_MS)) else {
+        return Value::Null;
+    };
+    json!({
+        "tool": c["tool"],
+        "seconds": c["ms"].as_u64().unwrap_or(0) / 1000,
+        "ok": c["ok"],
+        "error": c["error"],
+        "revision": c["revision"],
+        "note": "this call ran to its end, also if the program that sent it stopped waiting; do not send it again without a reason",
+    })
+}
+
 /// `design_stage`: the furthest stage the project's own state supports, what holds each gate, and
 /// the one call to make next.
 pub(crate) fn status(engine: &Engine) -> Value {
     let p = engine.project();
-    let (sync, rel) = (pcb_sync(p), flow::release(p));
+    let (sync, rel) = (pcb_sync(p), flow::release(engine));
     let evidence = crate::agent_task::pcb_sync_gate(engine).err();
     let waived = waiver(engine.dir(), PCB_SYNC, &sync.fingerprint);
     let accepted = release_waiver(engine.dir(), &rel);
@@ -182,6 +205,7 @@ pub(crate) fn status(engine: &Engine) -> Value {
     json!({
         "revision": p.revision,
         "stage": stage,
+        "last_long_call": long_call(engine),
         "next": next.json(p),
         "gates": {
             "pcb_sync": sync,

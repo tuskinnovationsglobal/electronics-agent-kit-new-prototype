@@ -34,6 +34,7 @@
 
 pub mod activity;
 pub mod agent_task;
+pub(crate) mod approval;
 pub mod board_eyes;
 pub mod circuit_block;
 pub mod cli;

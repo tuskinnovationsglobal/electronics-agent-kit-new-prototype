@@ -756,10 +756,53 @@ pub(crate) struct Release {
     pub(crate) fingerprint: String,
 }
 
-pub(crate) fn release(p: &Project) -> Release {
+/// Nets whose declared current or voltage somebody took away again. A check that used the figure
+/// failed or passed because of it, so its silence afterwards says nothing (ADR-0104).
+pub(crate) fn withdrawn(engine: &Engine) -> Vec<String> {
+    let Some(dir) = engine.dir() else {
+        return vec![];
+    };
+    let p = engine.project();
+    let journal = store::read_journal(dir);
+    let done: BTreeSet<&str> = journal
+        .iter()
+        .filter(|e| e.state == store::EntryState::Committed)
+        .map(|e| e.op_id.as_str())
+        .collect();
+    let edits = journal.iter().filter(|e| {
+        e.state == store::EntryState::Pending
+            && e.kind == store::EntryKind::Do
+            && done.contains(e.op_id.as_str())
+    });
+    let here = nets(p);
+    let mut out = BTreeSet::new();
+    for c in edits.flat_map(|e| &e.changes) {
+        let (Some(before), Some(after)) = (&c.before, &c.after) else {
+            continue;
+        };
+        for (field, what, now) in [
+            ("net_currents_a", "current", &p.constraints.net_currents_a),
+            ("net_voltages_v", "voltage", &p.constraints.net_voltages_v),
+        ] {
+            for net in before[field].as_object().into_iter().flat_map(|m| m.keys()) {
+                let gone = after[field].get(net).is_none();
+                if gone && here.contains(net) && !now.contains_key(net) {
+                    out.insert(format!(
+                        "the {what} of {net} was declared and then removed: declare it again, the checks that use it cannot judge the net without it"
+                    ));
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+pub(crate) fn release(engine: &Engine) -> Release {
+    let p = engine.project();
     let reports = crate::tools::all_reports(p);
     let refs: Vec<&Report> = reports.iter().collect();
-    let (_, reasons, gate_report) = eak_manufacturing::release_gates_with_report(p, &refs);
+    let (_, mut reasons, gate_report) = eak_manufacturing::release_gates_with_report(p, &refs);
+    reasons.extend(withdrawn(engine));
     let failed = |s: GateState| matches!(s, GateState::Fail | GateState::NotRun);
     let failing = reports.iter().any(|r| {
         r.errors > 0
@@ -1140,7 +1183,7 @@ mod tests {
         let mut b = Bench::new();
         draw(&mut b);
         let p = b.e.project().clone();
-        let rel = release(&p);
+        let rel = release(&b.e);
         let reports = crate::tools::all_reports(&p);
         let refs: Vec<&Report> = reports.iter().collect();
         assert_eq!(rel.reasons, eak_manufacturing::release_gates(&p, &refs).1);
@@ -1149,6 +1192,21 @@ mod tests {
         let s = b.ok("design_stage", json!({}));
         let total = s["gates"]["release"]["blocked_by_total"].as_u64().unwrap();
         assert_eq!(total as usize, rel.reasons.len());
+    }
+
+    /// Regression (stress test p07): taking the currents away turned 204 errors into none and the
+    /// release export went through.
+    #[test]
+    fn a_declaration_that_is_taken_away_again_keeps_the_release_held() {
+        let mut b = Bench::new();
+        draw(&mut b);
+        let mut set = |amps: Value| b.ok("SetNetCurrent", json!({"net": "VIN", "amps": amps}));
+        set(json!(2.0));
+        set(Value::Null);
+        let about = |r: Release| r.reasons.iter().any(|w| w.contains("current of VIN was declared"));
+        assert!(about(release(&b.e)));
+        b.ok("SetNetCurrent", json!({"net": "VIN", "amps": 2.0}));
+        assert!(!about(release(&b.e)));
     }
 
     #[test]

@@ -6,7 +6,6 @@
 use crate::context::CallContext;
 use crate::listing::Listing;
 use crate::route;
-use eak_runtime::OperationClass;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -19,7 +18,6 @@ OPTIONS (default from the EAK terminal session environment):
   --project-id <ID>     refuse any other project  [$EAK_PROJECT_ID]
   --session <ID>        session id for the journal [$EAK_SESSION_ID]
   --agent <NAME>        agent name for the journal [$EAK_AGENT_NAME]
-  --allow-destructive   allow destructive commands [$EAK_HARNESS_ALLOW_DESTRUCTIVE=1]
   --propose             design tools build a proposal the user applies in EAK; the
                         project does not change   [$EAK_HARNESS_APPLY_MODE=propose]
   --json                print one JSON object
@@ -34,6 +32,10 @@ COMMANDS:
   stage                         the design stage, what holds each gate, what to do next
   gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
                                 interactive terminal only)
+  allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
+                                (a person, in an interactive terminal only)
+  recover                       release the lock of an EAK process that is gone and say
+                                what became of its last edit
   new <DIR> <NAME>              create a project
   info                          project id, revision, counts
   requirements                  requirement record, completeness, blocked operations,
@@ -139,6 +141,27 @@ fn write_line(w: &mut impl std::io::Write, s: &str) -> std::io::Result<()> {
     }
 }
 
+/// Say on stderr that a long call is alive: a caller that sees nothing for minutes stops it.
+fn with_progress<T>(tool: &str, work: impl FnOnce() -> T) -> T {
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let start = std::time::Instant::now();
+            let quiet = std::sync::mpsc::RecvTimeoutError::Timeout;
+            while wait.recv_timeout(EVERY) == Err(quiet) {
+                eprintln!(
+                    "eak: {tool} is still working ({} s); its result is saved when it ends, do not stop it",
+                    start.elapsed().as_secs()
+                );
+            }
+        });
+        let result = work();
+        drop(done);
+        result
+    })
+}
+
 fn print_version() {
     out(&format!("eak {}", eak_core::version::build_version()));
 }
@@ -193,10 +216,9 @@ pub fn main_with(args: Vec<String>) -> i32 {
             "--project-id" => val("--project-id").map(|v| ctx.project.id = Some(v)),
             "--session" => val("--session").map(|v| ctx.session_id = v),
             "--agent" => val("--agent").map(|v| ctx.agent = v),
-            "--allow-destructive" => {
-                ctx.max_class = OperationClass::Destructive;
-                Ok(())
-            }
+            "--allow-destructive" => Err(
+                "--allow-destructive is gone: a person runs `eak allow-destructive` in a terminal".into(),
+            ),
             "--propose" => {
                 ctx.apply_mode = crate::proposal::ApplyMode::Propose;
                 Ok(())
@@ -262,6 +284,8 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 _ => usage("gate waive <FINGERPRINT> <REASON>"),
             };
         }
+        "allow-destructive" => return crate::approval::allow_cli(&ctx, a(1).as_deref()),
+        "recover" => return crate::approval::recover_cli(&ctx),
         "tools" => match a(1) {
             Some(name) => (crate::listing::DESCRIBE.into(), json!({"tool": name})),
             None => ("list_tools".into(), json!({})),
@@ -494,7 +518,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
             return usage(&format!("unknown command {other}{hint}"));
         }
     };
-    let env = route::invoke(&ctx, &tool, &args);
+    let env = with_progress(&tool, || route::invoke(&ctx, &tool, &args));
     if json_out {
         out(&env.to_string());
     } else {

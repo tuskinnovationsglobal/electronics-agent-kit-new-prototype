@@ -151,10 +151,12 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     assert_eq!(v["error"]["code"], "missing_expected_revision");
     let (_, v) = eak(&dir, &["--project-id", "prj_other", "info"]);
     assert_eq!(v["error"]["code"], "project_mismatch");
-    // Destructive commands need the user's opt-in.
+    // Deleting what somebody else drew needs a person (ADR-0104).
     let (_, v) = eak(
         &dir,
         &[
+            "--session",
+            "other",
             "exec",
             &rev(&r).to_string(),
             &json!({"type": "DeleteSymbol", "symbol_id": c1}).to_string(),
@@ -598,6 +600,23 @@ fn cli_routes_through_the_app_endpoint_when_the_project_is_open() {
     let (code, v) = eak(&dir, &["info"]);
     assert_eq!(code, 1);
     assert_eq!(v["error"]["code"], "project_locked", "{v}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Regression (stress test p07): AutoRoute was killed, and every later call answered
+/// `project_locked` because the lock named a process that no longer existed.
+#[test]
+fn the_lock_of_a_killed_process_is_taken_over() {
+    let root = temp_dir("killed");
+    let dir = root.join("k.eak");
+    drop(eak_runtime::Engine::create(&dir, "Killed").unwrap());
+    std::fs::write(dir.join(".lock"), "4000000000").unwrap();
+    let (code, v) = eak(&dir, &["info"]);
+    assert_eq!(code, 0, "{v}");
+    let said = v["recovered"]["message"].as_str().unwrap();
+    assert!(said.contains("saved nothing"), "{v}");
+    let (_, v) = eak(&dir, &["info"]);
+    assert!(v["recovered"].is_null(), "{v}");
     let _ = std::fs::remove_dir_all(root);
 }
 

@@ -728,7 +728,7 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
-            json!({"hint": "destructive commands (deleting a symbol, sheet, footprint, zone, region, cut-out or requirement item, and ClearRouting) need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
+            json!({"next": "delete only what you drew yourself, or change the object in place (Undo, MoveSymbol, SetSymbolValue, EditTrack, EditZone, ClearRouting on a net you routed). If it has to go, ask the person to run `eak allow-destructive` in a terminal; you cannot do that for them"}),
         ),
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
@@ -770,6 +770,7 @@ pub fn handle(
     tool: &str,
     args: &Value,
 ) -> Value {
+    let start = std::time::Instant::now();
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let result = match &spec {
@@ -814,7 +815,8 @@ pub fn handle(
     // Echo the project state *after* the call (a design tool moved the revision).
     out["project"] = project_echo(engine);
     crate::agent_task::record(engine, ctx, tool, args, &out, call_rev);
-    log_call(engine, ctx, tool, ok, code, &out);
+    let took = start.elapsed();
+    log_call(engine, ctx, tool, ok, code, &out, took);
     out
 }
 
@@ -838,6 +840,7 @@ fn log_call(
     ok: bool,
     code: Option<ErrorCode>,
     out: &Value,
+    took: std::time::Duration,
 ) {
     let Some(dir) = engine.dir() else { return };
     let checks = out
@@ -860,6 +863,7 @@ fn log_call(
         "revision_before": out.pointer("/result/revision_before"),
         "revision_after": out.pointer("/result/revision_after"),
         "checks": checks,
+        "ms": took.as_millis() as u64,
     });
     let res = std::fs::OpenOptions::new()
         .create(true)
@@ -1151,6 +1155,7 @@ fn design(
             };
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
             crate::stage::guard(engine, ctx, &command)?;
+            let max_class = crate::approval::class(engine, ctx, &command);
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             engine.execute(CommandRequest {
                 expected_revision: expected,
@@ -1158,7 +1163,7 @@ fn design(
                 command,
                 approval: Some(Approval {
                     approved_by: format!("harness-session:{}", ctx.session_id),
-                    max_class: ctx.max_class,
+                    max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
             })
