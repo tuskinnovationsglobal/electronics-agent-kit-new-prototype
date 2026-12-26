@@ -189,6 +189,15 @@ export interface OutlineArc {
   sweep_deg: number;
 }
 /** Keep-out (forbids objects) and/or constraint region (track width limits). */
+/** A part of the board planned for the parts of some sheets (schema v15, ADR-0132). */
+export interface FloorZone {
+  id: Id;
+  name: string;
+  outline: Point[];
+  owner?: string | null;
+  sheets?: Id[];
+}
+
 export interface Region {
   id: Id;
   name?: string;
@@ -269,6 +278,8 @@ export interface Project {
     vias: Record<Id, Via>;
     zones: Record<Id, Zone>;
     regions?: Record<Id, Region>;
+    /** The floorplan: which sheets' parts go where (schema v15, ADR-0132). */
+    floor_zones?: Record<Id, FloorZone>;
     texts?: Record<Id, PcbText>;
     dimensions?: Record<Id, PcbDimension>;
     cutouts?: Record<Id, Cutout>;
@@ -454,7 +465,12 @@ export type Command =
   | { type: "DeleteFootprint"; footprint_id: Id }
   | { type: "AddRegion"; name?: string | null; outline: Point[]; layers?: CopperLayer[]; forbid?: RegionObject[]; min_track_width?: Nm | null; max_track_width?: Nm | null }
   | { type: "DeleteRegion"; region_id: Id }
+  | { type: "UpsertFloorZone"; name: string; outline: Point[]; owner?: string | null; sheets?: string[] }
+  | { type: "DeleteFloorZone"; zone: string }
+  | { type: "SetCourtyardFillLimit"; percent: number | null }
   | { type: "AddPcbText"; layer: DrawLayer; position: Point; text: string; size?: Nm | null; stroke_width?: Nm | null; rotation?: Rotation | null }
+  | { type: "MoveFootprints"; footprint_ids: Id[]; by: Point; rotate?: Rotation | null }
+  | { type: "EditPcbText"; text_id: Id; text?: string | null; size?: Nm | null; stroke_width?: Nm | null; layer?: DrawLayer | null }
   | { type: "MovePcbText"; text_id: Id; position: Point; rotation?: Rotation | null }
   | { type: "DeletePcbText"; text_id: Id }
   | { type: "AddDimension"; layer?: DrawLayer | null; a: Point; b: Point; offset?: Nm | null; unit?: DimensionUnit | null; precision?: number | null; text_size?: Nm | null }

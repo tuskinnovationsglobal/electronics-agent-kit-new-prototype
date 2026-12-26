@@ -27,7 +27,9 @@ How to engineer with these tools, and what to do about each kind of finding, is 
 `next` the one call to make now: `tool`, `arguments` and `why`. Send it as it is. When `fill_in` is
 present, first replace the values in `<>`: they are figures only the designer knows, and EAK does not
 make them up. Until every part has a place, `area_budget` compares the courtyard area of each sheet with
-the board (full at 70 %); settle a size in `warnings` **before** you synchronise and place (ADR-0132). Three gates are enforced for agents:
+the board (full at 70 %); settle a size in `warnings` **before** you synchronise and place (ADR-0132).
+`UpsertFloorZone` plans a part of the board for the parts of some sheets; the budget and
+`analyze_placement` then follow the floorplan. Three gates are enforced for agents:
 
 | Gate | Holds | Clear when |
 |---|---|---|

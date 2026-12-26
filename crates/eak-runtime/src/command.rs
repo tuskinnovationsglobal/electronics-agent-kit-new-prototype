@@ -474,6 +474,14 @@ pub enum Command {
         #[serde(default)]
         side: Option<Side>,
     },
+    /// Move several footprints as one, keeping their arrangement (ADR-0132): turned by `rotate`
+    /// about the middle of the box around them, then shifted by `by`. All of them or none.
+    MoveFootprints {
+        footprint_ids: Vec<Id>,
+        by: Point,
+        #[serde(default)]
+        rotate: Option<Rotation>,
+    },
     SetFootprintLocked {
         footprint_id: Id,
         locked: bool,
@@ -584,6 +592,26 @@ pub enum Command {
     DeleteRegion {
         region_id: Id,
     },
+    /// Plan a part of the board for the parts of some sheets (ADR-0132); replaces the floorplan
+    /// zone of the same name. `sheets` are sheet ids or names. The area budget and the placement
+    /// analysis follow the floorplan; it restricts nothing.
+    UpsertFloorZone {
+        name: String,
+        outline: Vec<Point>,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        sheets: Vec<String>,
+    },
+    /// Remove a floorplan zone, by name or id (ADR-0132).
+    DeleteFloorZone {
+        zone: String,
+    },
+    /// How full of courtyards an area may be in the area budget, in percent; null = EAK's default
+    /// (ADR-0132).
+    SetCourtyardFillLimit {
+        percent: Option<f64>,
+    },
     /// Add text on a silk or documentation layer (ADR-0042).
     AddPcbText {
         layer: DrawLayer,
@@ -603,6 +631,18 @@ pub enum Command {
         position: Point,
         #[serde(default)]
         rotation: Option<Rotation>,
+    },
+    /// Change a board text; omitted fields keep their value (ADR-0132).
+    EditPcbText {
+        text_id: Id,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        size: Option<Nm>,
+        #[serde(default)]
+        stroke_width: Option<Nm>,
+        #[serde(default)]
+        layer: Option<DrawLayer>,
     },
     DeletePcbText {
         text_id: Id,
@@ -993,6 +1033,7 @@ impl Command {
             | FlipSymbol { .. }
             | AddNetLabel { .. }
             | MoveFootprint { .. }
+            | MoveFootprints { .. }
             | SetFootprintLocked { .. }
             | Annotate { .. }
             | SetSymbolValue { .. }
@@ -1010,6 +1051,7 @@ impl Command {
             | SetSheetFormat { .. }
             | AddPcbText { .. }
             | MovePcbText { .. }
+            | EditPcbText { .. }
             | DeletePcbText { .. }
             | AddDimension { .. }
             | DeleteDimension { .. }
@@ -1056,6 +1098,9 @@ impl Command {
             | MoveVia { .. }
             | EditZone { .. }
             | AddRegion { .. }
+            | UpsertFloorZone { .. }
+            | DeleteFloorZone { .. }
+            | SetCourtyardFillLimit { .. }
             | AddBoardCutout { .. }
             | SetOutlineArc { .. }
             | AutoPlace { .. }
@@ -2430,6 +2475,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 )));
             }
             p.schematic.sheets.remove(sheet_id);
+            for z in p.pcb.floor_zones.values_mut() {
+                z.sheets.retain(|s| s != sheet_id);
+            }
         }
         ReorderSheets { sheet_ids } => {
             let mut given: Vec<&Id> = sheet_ids.iter().collect();
@@ -3740,6 +3788,51 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push("existing tracks are not dragged with the footprint; run DRC".into());
             }
         }
+        MoveFootprints {
+            footprint_ids,
+            by,
+            rotate,
+        } => {
+            let ids: BTreeSet<&Id> = footprint_ids.iter().collect();
+            let mut around: Option<Rect> = None;
+            for id in &ids {
+                let fp = p.pcb.footprints.get(*id);
+                let fp =
+                    fp.ok_or_else(|| CommandError::NotFound(format!("footprint {id}")))?;
+                if fp.locked {
+                    return Err(CommandError::Precondition(format!(
+                        "{} is locked; nothing was moved",
+                        fp.refdes
+                    )));
+                }
+                let own = p.footprint_box(fp);
+                around = Some(around.map_or(own, |a| a.union(&own)));
+            }
+            let turn = rotate.unwrap_or_default();
+            let Some(around) = around else {
+                return Err(CommandError::Invalid("footprint_ids is empty".into()));
+            };
+            if turn == Rotation::R0 && *by == Point::new(0, 0) {
+                return Err(CommandError::NothingTo(
+                    "move: neither a shift nor a turn is given".into(),
+                ));
+            }
+            let middle = Point::new(
+                (around.min.x + around.max.x) / 2,
+                (around.min.y + around.max.y) / 2,
+            );
+            for id in ids {
+                if let Some(fp) = p.pcb.footprints.get_mut(id) {
+                    let from = fp.position.minus(middle);
+                    fp.position = middle.plus(turn.apply(from)).plus(*by);
+                    let degrees = fp.rotation.degrees() + turn.degrees();
+                    fp.rotation = Rotation::from_degrees(degrees.into()).unwrap_or_default();
+                }
+            }
+            if !p.pcb.tracks.is_empty() {
+                warnings.push("existing tracks are not dragged with the footprints; run DRC".into());
+            }
+        }
         SetFootprintLocked {
             footprint_id,
             locked,
@@ -4108,6 +4201,57 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 .remove(region_id)
                 .ok_or_else(|| CommandError::NotFound(format!("region {region_id}")))?;
         }
+        UpsertFloorZone {
+            name,
+            outline,
+            owner,
+            sheets,
+        } => {
+            let name = name.trim().to_string();
+            let mut ids: Vec<Id> = vec![];
+            for given in sheets {
+                let mut all = p.schematic.sheets.values();
+                let id = match p.schematic.sheets.get(given) {
+                    Some(s) => &s.id,
+                    None => all.find(|s| s.name == *given).map(|s| &s.id).ok_or_else(|| {
+                        CommandError::NotFound(format!("sheet {given} (give an id or a name)"))
+                    })?,
+                };
+                ids.push(id.clone());
+            }
+            let known = p.pcb.floor_zones.values().find(|z| z.name == name);
+            let known = known.map(|z| z.id.clone());
+            let id = known.clone().unwrap_or_else(|| new_id("flz"));
+            let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+            let z = FloorZone {
+                id: id.clone(),
+                name,
+                outline: outline.clone(),
+                owner: owner.map(str::to_string),
+                sheets: ids,
+            };
+            refuse_problems(z.validate())?;
+            p.pcb.floor_zones.insert(id.clone(), z);
+            if known.is_none() {
+                created.push(id);
+            }
+        }
+        DeleteFloorZone { zone } => {
+            let mut all = p.pcb.floor_zones.values();
+            let id = all
+                .find(|z| z.id == *zone || z.name == *zone)
+                .map(|z| z.id.clone())
+                .ok_or_else(|| CommandError::NotFound(format!("floor zone {zone}")))?;
+            p.pcb.floor_zones.remove(&id);
+        }
+        SetCourtyardFillLimit { percent } => {
+            if percent.is_some_and(|v| !(v > 0.0 && v <= 100.0)) {
+                return Err(CommandError::Invalid(
+                    "percent must be above 0 and at most 100".into(),
+                ));
+            }
+            p.constraints.courtyard_fill_limit_pct = *percent;
+        }
         AddPcbText {
             layer,
             position,
@@ -4148,6 +4292,33 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             t.position = *position;
             t.rotation = r;
+        }
+        EditPcbText {
+            text_id,
+            text,
+            size,
+            stroke_width,
+            layer,
+        } => {
+            let t = p
+                .pcb
+                .texts
+                .get_mut(text_id)
+                .ok_or_else(|| CommandError::NotFound(format!("PCB text {text_id}")))?;
+            let mut next = t.clone();
+            if let Some(v) = text {
+                next.text = v.clone();
+            }
+            next.size = size.unwrap_or(next.size);
+            next.stroke_width = stroke_width.unwrap_or(next.stroke_width);
+            next.layer = layer.unwrap_or(next.layer);
+            if next == *t {
+                return Err(CommandError::NothingTo(
+                    "edit: the text already is like this".into(),
+                ));
+            }
+            refuse_problems(next.validate())?;
+            *t = next;
         }
         DeletePcbText { text_id } => {
             p.pcb

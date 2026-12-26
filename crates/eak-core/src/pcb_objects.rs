@@ -290,6 +290,37 @@ impl Region {
     }
 }
 
+/// A floorplan zone (schema v15, ADR-0132): the part of the board meant for the parts of some
+/// sheets, and who looks after it. It plans; it restricts neither copper nor parts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloorZone {
+    pub id: Id,
+    /// Unique among the board's zones.
+    pub name: String,
+    pub outline: Vec<Point>,
+    /// The person or agent responsible, as free text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Ids of the sheets whose parts belong here. A sheet may be in several zones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sheets: Vec<Id>,
+}
+
+impl FloorZone {
+    /// Problems that make this zone unusable; empty when it is valid.
+    pub fn validate(&self) -> Vec<String> {
+        let mut e = polygon_problems("floor zone", &self.outline);
+        if self.name.trim().is_empty() {
+            e.push("a floor zone needs a name".into());
+        }
+        let unique: BTreeSet<&Id> = self.sheets.iter().collect();
+        if unique.len() != self.sheets.len() {
+            e.push("floor zone lists a sheet more than once".into());
+        }
+        e
+    }
+}
+
 /// A hole milled through the board (an inner board edge).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cutout {

@@ -28,10 +28,18 @@
     surface-mount passives may go to the bottom; through-hole parts take both sides. A part without a footprint
     has an unknown area and is named. `design_stage` shows the budget until every part is placed, with a warning
     and the smallest board that would do; the synchronisation repeats the warning.
+  - Schema v15: `pcb.floor_zones` (name, outline, owner, sheets) is the floorplan, set with `UpsertFloorZone`
+    (replaces the zone of that name) and `DeleteFloorZone`; `constraints.courtyard_fill_limit_pct` replaces the
+    70 %, set with `SetCourtyardFillLimit`. The budget compares each zone with its sheets and shares a sheet that
+    has several zones out by their size. `analyze_placement` names parts outside the zones of their sheet
+    (`PLACE-FLOOR-ZONE`). `Project::floor_zone_at(point)` answers which zone a place is in. Zones are not
+    `Region`s: they plan and restrict nothing.
   - The budget warns and holds no gate: it is an estimate, and DRC-007 judges the placement.
   - The pin-1 dot search looks only at what is near the part, and not at all for a part off the board. The
     dots come out the same. This search was what made the checks slow while parts were parked.
+  - `MoveFootprints` moves and turns several parts as one, and `EditPcbText` changes a board text.
 - **Consequences:**
+  - Files of v14 load unchanged. A v15 file is refused by older builds, which would drop the floorplan.
   - Projects synchronised before this keep their column until the parts are placed; pictures leave it out.
   - Parts arranged by hand beside the board move when the outline is drawn over them, unless they are locked.
 - **Source requirement:** field report of 2026-12-26, items P1-5 and P1-6.

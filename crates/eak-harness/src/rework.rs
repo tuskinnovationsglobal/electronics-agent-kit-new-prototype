@@ -738,7 +738,8 @@ fn step_touches(step: &Value, idx: &Index) -> Result<Touches, String> {
         | "SetLengthGroup"
         | "DeleteLengthGroup"
         | "SetViaSpans"
-        | "SetEngineeringInputs" => {
+        | "SetEngineeringInputs"
+        | "SetCourtyardFillLimit" => {
             hit.insert("@constraints".into());
         }
         "SetManufacturing" => {

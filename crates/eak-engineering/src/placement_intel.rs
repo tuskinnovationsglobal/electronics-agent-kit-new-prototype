@@ -17,8 +17,8 @@
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect,
-    Region, RegionObject, Rotation, Side,
+    ComponentDef, CopperLayer, FloorZone, FootprintInstance, Id, Nm, PadKind, PinType, Point,
+    Project, Rect, Region, RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1303,6 +1303,7 @@ pub fn analyze(p: &Project) -> Analysis {
     mounting_holes(p, &pl, &mut a);
     use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
+    outside_zone(p, &mut a);
     // Where a part waits says nothing about where it will stand.
     let off: BTreeSet<&str> = a.unplaced.iter().map(String::as_str).collect();
     a.findings.retain(|f| !off.contains(f.refdes.as_str()));
@@ -1332,6 +1333,34 @@ fn faces_edge(fp: &FootprintInstance, f: Facing, outline: &[Point]) -> bool {
 
 /// The per-part rationale, and the findings on edge facing, antenna keep-outs and capacitors that
 /// stand nearer to another IC than to their own.
+/// Parts that stand outside the floorplan zones of their sheet.
+fn outside_zone(p: &Project, a: &mut Analysis) {
+    for fp in p.pcb.footprints.values() {
+        let Some(sheet) = p.sheet_of(fp) else {
+            continue;
+        };
+        let all = p.pcb.floor_zones.values();
+        let own: Vec<_> = all.filter(|z| z.sheets.contains(&sheet.id)).collect();
+        let inside = |z: &&FloorZone| point_in_polygon(fp.position, &z.outline);
+        if own.is_empty() || own.iter().any(inside) {
+            continue;
+        }
+        let names: Vec<&str> = own.iter().map(|z| z.name.as_str()).collect();
+        let there = p.floor_zone_at(fp.position);
+        let there = there.map_or("in no zone".into(), |z| format!("in zone {}", z.name));
+        a.findings.push(Finding {
+            rule: "PLACE-FLOOR-ZONE".into(),
+            refdes: fp.refdes.clone(),
+            message: format!(
+                "{} of sheet {} stands {there}; the floorplan puts it in {}",
+                fp.refdes,
+                sheet.name,
+                names.join(" or ")
+            ),
+        });
+    }
+}
+
 fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
     let outline = p.pcb.board.outline_path();
     let Some(bb) = Rect::from_points(&outline) else {

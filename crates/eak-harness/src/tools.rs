@@ -220,7 +220,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("list_footprints", Read, "PCB footprints with position, rotation, side, lock state and every pad (absolute position, size, shape, drill, net).", empty()),
-        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones and design-rule constraints (lengths in integer nm).", empty()),
+        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones, floorplan zones and design-rule constraints (lengths in integer nm).", empty()),
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
@@ -1549,6 +1549,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "tracks": p.pcb.tracks.values().collect::<Vec<_>>(),
             "vias": p.pcb.vias.values().collect::<Vec<_>>(),
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
+            "floor_zones": p.pcb.floor_zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
         })),

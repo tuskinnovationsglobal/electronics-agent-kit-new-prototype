@@ -211,6 +211,21 @@ pub fn check(p: &Project) -> Vec<String> {
         }
         e.extend(r.validate().into_iter().map(|m| format!("region {k}: {m}")));
     }
+    let mut zone_names = std::collections::BTreeSet::new();
+    for (k, z) in &p.pcb.floor_zones {
+        if &z.id != k {
+            e.push(format!("floor zone key {k} != id {}", z.id));
+        }
+        if !zone_names.insert(z.name.as_str()) {
+            e.push(format!("two floor zones are named {}", z.name));
+        }
+        e.extend(z.validate().into_iter().map(|m| format!("floor zone {k}: {m}")));
+        for s in &z.sheets {
+            if !p.schematic.sheets.contains_key(s) {
+                e.push(format!("floor zone {k} names a missing sheet {s}"));
+            }
+        }
+    }
     for (k, t) in &p.pcb.texts {
         if &t.id != k {
             e.push(format!("PCB text key {k} != id {}", t.id));
@@ -449,6 +464,11 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
     }
     if c.plane_min_neck_width.is_some_and(|w| w <= 0) {
         e.push("plane neck width must be positive".into());
+    }
+    if c.courtyard_fill_limit_pct
+        .is_some_and(|v| !(v > 0.0 && v <= 100.0))
+    {
+        e.push("the courtyard fill limit must be above 0 and at most 100 percent".into());
     }
     if let Some(enc) = &c.enclosure {
         if enc.max_height_bottom.is_some_and(|h| h <= 0) {

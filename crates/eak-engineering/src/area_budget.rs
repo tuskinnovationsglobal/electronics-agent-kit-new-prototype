@@ -7,14 +7,15 @@
 //! counted as zero.
 
 use crate::placement_intel::{classify, Role};
-use eak_core::geom::to_mm;
+use eak_core::geom::{polygon_area2, to_mm};
 use eak_core::placed::courtyard_area_mm2;
-use eak_core::{ComponentDef, Id, PadKind, Project, Rect, Side};
+use eak_core::{ComponentDef, FloorZone, Id, PadKind, Project, Rect, Side};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Share of an area its courtyards can take in practice, the rest being room for tracks, vias and
 /// the shapes that do not tile. EAK default from dense designs; not a fabricator's figure.
+/// `SetCourtyardFillLimit` replaces it for a project.
 pub const FILL_LIMIT: f64 = 0.70;
 
 /// What a set of parts needs, in courtyard area.
@@ -32,6 +33,15 @@ pub struct Need {
 }
 
 impl Need {
+    /// Add `share` of what another set needs.
+    fn take(&mut self, other: &Need, share: f64) {
+        self.parts += other.parts;
+        self.total_mm2 += other.total_mm2 * share;
+        self.can_go_below_mm2 += other.can_go_below_mm2 * share;
+        self.both_sides_mm2 += other.both_sides_mm2 * share;
+        self.unknown.extend(other.unknown.iter().cloned());
+    }
+
     fn add(&mut self, refdes: &str, def: Option<&ComponentDef>, below: bool) {
         self.parts += 1;
         let Some((def, area)) = def.and_then(|d| Some((d, courtyard_area_mm2(&d.footprint)?)))
@@ -79,6 +89,21 @@ pub struct SheetNeed {
     pub share_of_board_pct: Option<f64>,
 }
 
+/// A floorplan zone against the parts of its sheets.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ZoneNeed {
+    pub zone: String,
+    pub owner: Option<String>,
+    pub fit: Fit,
+    /// One side of the zone.
+    pub zone_mm2: f64,
+    /// The parts of its sheets. The area of a sheet with several zones is shared out by their size.
+    #[serde(flatten)]
+    pub need: Need,
+    pub fill_top_only_pct: f64,
+    pub fill_both_sides_pct: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Budget {
     pub fit: Fit,
@@ -96,6 +121,12 @@ pub struct Budget {
     pub smallest_board_both_sides_mm: (f64, f64),
     pub smallest_board_top_only_mm: (f64, f64),
     pub sheets: Vec<SheetNeed>,
+    /// The floorplan, zone by zone, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<ZoneNeed>,
+    /// Sheets with parts that no zone names, when there is a floorplan.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sheets_without_zone: Vec<String>,
     /// What to settle before placement starts; empty when everything fits.
     pub warnings: Vec<String>,
 }
@@ -108,10 +139,10 @@ fn percent(part: f64, whole: f64) -> f64 {
     tenth(part / whole.max(1e-9) * 100.0)
 }
 
-/// The smallest board for `need_mm2` on one side, in the shape of `shape` (width, height).
-fn smallest(need_mm2: f64, share: f64, shape: (f64, f64)) -> (f64, f64) {
+/// The smallest board with `room_mm2` on one side, in the shape of `shape` (width, height).
+fn smallest(room_mm2: f64, share: f64, shape: (f64, f64)) -> (f64, f64) {
     // `share` of the box around the outline is board: an L-shaped one needs a larger box.
-    let area = need_mm2 / FILL_LIMIT / share;
+    let area = room_mm2 / share;
     let w = (area * shape.0 / shape.1).sqrt();
     (w.ceil(), (w * shape.1 / shape.0).ceil())
 }
@@ -150,13 +181,22 @@ pub fn budget(p: &Project) -> Budget {
     let shape = bounds.map_or((4.0, 3.0), |b| (to_mm(b.width()), to_mm(b.height())));
     let share = board.map_or(1.0, |a| (a / (shape.0 * shape.1)).clamp(0.05, 1.0));
     let (top, both) = (need.total_mm2, need.fuller_side_mm2());
-    let fit = match board {
-        None => Fit::NoOutline,
-        Some(a) if both > a * FILL_LIMIT => Fit::TooSmall,
-        Some(a) if top > a * FILL_LIMIT => Fit::NeedsBothSides,
-        Some(_) if !need.unknown.is_empty() => Fit::Unknown,
-        Some(_) => Fit::Fits,
+    let limit = p
+        .constraints
+        .courtyard_fill_limit_pct
+        .map_or(FILL_LIMIT, |v| v / 100.0);
+    let fit = board.map_or(Fit::NoOutline, |a| fit_in(&need, a, limit));
+    let zones = zones(p, &by_sheet, limit);
+    let planned = |id: &Id| {
+        let mut all = p.pcb.floor_zones.values();
+        all.any(|z| z.sheets.contains(id))
     };
+    let sheets_without_zone: Vec<String> = p
+        .sheets_in_order()
+        .into_iter()
+        .filter(|s| !zones.is_empty() && by_sheet.contains_key(&s.id) && !planned(&s.id))
+        .map(|s| s.name.clone())
+        .collect();
     let sheets: Vec<SheetNeed> = p
         .sheets_in_order()
         .into_iter()
@@ -171,18 +211,64 @@ pub fn budget(p: &Project) -> Budget {
         .collect();
     let mut b = Budget {
         fit,
-        fill_limit_pct: FILL_LIMIT * 100.0,
+        fill_limit_pct: tenth(limit * 100.0),
         board_mm2: board.map(tenth),
         fill_top_only_pct: board.map(|a| percent(top, a)),
         fill_both_sides_pct: board.map(|a| percent(both, a)),
-        smallest_board_both_sides_mm: smallest(both, share, shape),
-        smallest_board_top_only_mm: smallest(top, share, shape),
+        smallest_board_both_sides_mm: smallest(both / limit, share, shape),
+        smallest_board_top_only_mm: smallest(top / limit, share, shape),
         need: rounded(need),
         sheets,
+        zones,
+        sheets_without_zone,
         warnings: vec![],
     };
     b.warnings = warnings(&b);
     b
+}
+
+/// Whether `need` fits an area of `mm2` a side.
+fn fit_in(need: &Need, mm2: f64, limit: f64) -> Fit {
+    if need.fuller_side_mm2() > mm2 * limit {
+        Fit::TooSmall
+    } else if need.total_mm2 > mm2 * limit {
+        Fit::NeedsBothSides
+    } else if !need.unknown.is_empty() {
+        Fit::Unknown
+    } else {
+        Fit::Fits
+    }
+}
+
+fn zones(p: &Project, by_sheet: &BTreeMap<&Id, Need>, limit: f64) -> Vec<ZoneNeed> {
+    let size = |z: &FloorZone| polygon_area2(&z.outline).unsigned_abs() as f64 / 2e12;
+    let mut of_sheet: BTreeMap<&Id, f64> = BTreeMap::new();
+    for z in p.pcb.floor_zones.values() {
+        for s in &z.sheets {
+            *of_sheet.entry(s).or_default() += size(z);
+        }
+    }
+    let one = |z: &FloorZone| {
+        let mm2 = size(z);
+        let mut need = Need::default();
+        for s in &z.sheets {
+            if let Some(n) = by_sheet.get(s) {
+                need.take(n, mm2 / of_sheet[s].max(1e-9));
+            }
+        }
+        ZoneNeed {
+            zone: z.name.clone(),
+            owner: z.owner.clone(),
+            fit: fit_in(&need, mm2, limit),
+            zone_mm2: tenth(mm2),
+            fill_top_only_pct: percent(need.total_mm2, mm2),
+            fill_both_sides_pct: percent(need.fuller_side_mm2(), mm2),
+            need: rounded(need),
+        }
+    };
+    let mut out: Vec<ZoneNeed> = p.pcb.floor_zones.values().map(one).collect();
+    out.sort_by(|a, b| a.zone.cmp(&b.zone));
+    out
 }
 
 fn rounded(mut n: Need) -> Need {
@@ -225,6 +311,27 @@ fn warnings(b: &Budget) -> Vec<String> {
             largest.join(", ")
         )),
         _ => {}
+    }
+    for z in &b.zones {
+        let (name, top, both) = (&z.zone, z.fill_top_only_pct, z.fill_both_sides_pct);
+        // One side of the zone at the limit, against what it has now.
+        let wanted = z.zone_mm2 * both / limit;
+        match z.fit {
+            Fit::TooSmall => out.push(format!(
+                "floorplan zone {name} is too small: the parts of its sheets fill {both:.0} % of its fuller side even with passives on the bottom ({top:.0} % with every part on top), and {limit:.0} % is the practical limit. Enlarge it from {:.0} to at least {wanted:.0} mm2, or give a sheet to another zone",
+                z.zone_mm2
+            )),
+            Fit::NeedsBothSides => out.push(format!(
+                "floorplan zone {name} takes its parts only with passives on the bottom: with every part on top they fill {top:.0} % of it, and {limit:.0} % is the practical limit"
+            )),
+            _ => {}
+        }
+    }
+    if !b.sheets_without_zone.is_empty() {
+        out.push(format!(
+            "no floorplan zone names these sheets: {}",
+            some_of(&b.sheets_without_zone)
+        ));
     }
     if !b.need.unknown.is_empty() {
         out.push(format!(
@@ -314,6 +421,49 @@ mod tests {
         let b = budget(&project(&[("CONN_1x02_P2.54", 20)], side, side));
         assert_eq!(b.fit, Fit::TooSmall, "{b:?}");
         assert_eq!(b.fill_both_sides_pct, b.fill_top_only_pct);
+    }
+
+    #[test]
+    fn a_zone_too_small_for_its_sheets_is_named_and_a_shared_sheet_is_split() {
+        let mut p = project(&[("AO4406A_SO-8", 10)], 200.0, 200.0);
+        let sheet = p.first_sheet_id().unwrap().clone();
+        let need = 10.0 * area("AO4406A_SO-8");
+        let side = (need / 1.08).sqrt();
+        let square = |id: &str, name: &str, at: f64, side: f64| FloorZone {
+            id: id.into(),
+            name: name.into(),
+            outline: vec![
+                Point::mm(at, 0.0),
+                Point::mm(at + side, 0.0),
+                Point::mm(at + side, side),
+                Point::mm(at, side),
+            ],
+            owner: None,
+            sheets: vec![sheet.clone()],
+        };
+        let zone = square("z1", "Power", 0.0, side);
+        p.pcb.floor_zones.insert("z1".into(), zone);
+        let b = budget(&p);
+        assert_eq!((b.fit, b.zones[0].fit), (Fit::Fits, Fit::TooSmall));
+        assert_eq!(b.zones[0].fill_top_only_pct.round(), 108.0);
+        let named = |w: &String| w.contains("Power") && w.contains("108 %");
+        assert!(b.warnings.iter().any(named), "{:?}", b.warnings);
+
+        // A second zone of the same size takes half.
+        let zone = square("z2", "Power 2", 100.0, side);
+        p.pcb.floor_zones.insert("z2".into(), zone);
+        let b = budget(&p);
+        assert_eq!(b.zones[0].fill_top_only_pct.round(), 54.0);
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+        // A stricter limit of the project counts for board and zones.
+        p.constraints.courtyard_fill_limit_pct = Some(50.0);
+        let b = budget(&p);
+        assert_eq!((b.fill_limit_pct, b.zones[1].fit), (50.0, Fit::TooSmall));
+        // A sheet no zone names is said so.
+        for z in p.pcb.floor_zones.values_mut() {
+            z.sheets.clear();
+        }
+        assert_eq!(budget(&p).sheets_without_zone.len(), 1);
     }
 
     #[test]

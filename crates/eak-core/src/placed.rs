@@ -145,6 +145,14 @@ impl Project {
         named.collect()
     }
 
+    /// The floorplan zone `at` lies in (the smallest one where zones overlap).
+    pub fn floor_zone_at(&self, at: Point) -> Option<&crate::pcb_objects::FloorZone> {
+        let zones = self.pcb.floor_zones.values();
+        zones
+            .filter(|z| point_in_polygon(at, &z.outline))
+            .min_by_key(|z| polygon_area2(&z.outline).unsigned_abs())
+    }
+
     /// Board area inside the outline less its cut-outs (mm²); `None` without an outline.
     pub fn board_area_mm2(&self) -> Option<f64> {
         let area = |o: &[Point]| polygon_area2(o).unsigned_abs() as f64 / 2e12;

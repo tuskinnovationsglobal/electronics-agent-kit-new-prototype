@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 pub type Id = String;
 
@@ -1254,6 +1254,9 @@ pub struct Pcb {
     /// Keep-out and constraint regions (schema v4, ADR-0042).
     #[serde(default)]
     pub regions: BTreeMap<Id, crate::pcb_objects::Region>,
+    /// The floorplan: which sheets' parts go where (schema v15, ADR-0132).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floor_zones: BTreeMap<Id, crate::pcb_objects::FloorZone>,
     /// Text on silk or documentation layers (schema v4).
     #[serde(default)]
     pub texts: BTreeMap<Id, crate::pcb_objects::PcbText>,
@@ -1434,6 +1437,10 @@ pub struct Constraints {
     /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
+    /// Share of an area, in percent, that courtyards may take before it counts as full in the area
+    /// budget (schema v15, ADR-0132); absent = EAK's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub courtyard_fill_limit_pct: Option<f64>,
     /// Circuits kept apart by insulation, by name (ADR-0110). Nets named here are assigned; the
     /// checks follow ordinary parts from them to the rest of each circuit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1752,6 +1759,7 @@ impl Default for Constraints {
             enclosure: None,
             return_via_max_distance: None,
             plane_min_neck_width: None,
+            courtyard_fill_limit_pct: None,
             isolation_domains: vec![],
             isolation_barriers: vec![],
         }
