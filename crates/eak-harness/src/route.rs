@@ -114,8 +114,7 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
                     queued.waited = start.elapsed();
                 }
                 engine.describe_work(&format!("{tool} by {}", ctx.agent));
-                let mut v =
-                    tools::handle_queued(&mut engine, &ctx, "direct", tool, args, &queued);
+                let mut v = tools::handle_queued(&mut engine, &ctx, "direct", tool, args, &queued);
                 if let Some(note) = note {
                     v["recovered"] = note;
                 }
