@@ -79,3 +79,18 @@ fn board_scale_sync_and_stage() {
     assert!(whole < LIMIT, "synchronisation: {whole:?}");
     assert!(stage < LIMIT, "design_stage: {stage:?}");
 }
+
+/// Every parked part is named once, under its own sheet.
+#[test]
+fn parked_parts_are_listed_by_sheet() {
+    let e = sync(parts_on_sheets(20, 5, 100.0, 75.0));
+    let listed = crate::board_eyes::unplaced_json(e.project());
+    assert_eq!(listed["count"], 20, "{listed}");
+    let rows = listed["by_sheet"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "{listed}");
+    let named: usize = rows
+        .iter()
+        .map(|r| r["parts"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(named, 20, "{listed}");
+}

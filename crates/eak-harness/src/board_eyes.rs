@@ -139,7 +139,9 @@ fn region(
                 let ends = [Point::new(x0, y0), Point::new(x1, y1)];
                 Ok(Rect::from_points(&ends))
             }
-            _ => Err(invalid("region is [x0, y0, x1, y1]: opposite corners in nm")),
+            _ => Err(invalid(
+                "region is [x0, y0, x1, y1]: opposite corners in nm",
+            )),
         };
     }
     if nets.is_empty() {
