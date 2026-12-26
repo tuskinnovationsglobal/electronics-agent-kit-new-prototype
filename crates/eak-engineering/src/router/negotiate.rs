@@ -151,7 +151,6 @@ struct Profile {
     widths: Vec<Nm>,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
-    /// The vias may touch SMD pads.
 }
 
 /// The search grid.
@@ -1881,6 +1880,7 @@ impl<'a> Router<'a> {
                             blocked_by: vec![],
                             at: Some(a),
                             layer: leg.segs.first().map(|s| env.layers[s.0]),
+                            pour: None,
                             detail: format!("CLEARANCE_CONFLICT: {why}"),
                         },
                     });
