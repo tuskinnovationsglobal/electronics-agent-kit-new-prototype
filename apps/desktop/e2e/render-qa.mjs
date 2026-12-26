@@ -262,6 +262,7 @@ async function main() {
     const got = judgeState(state, Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, median(v, 4)])), page);
     if (!got.ok) failed = true;
     results.layers.push({ state, status: got.ok ? "PASS" : "FAIL", detail: got.text, file });
+    return page;
   };
   await open("?view=layers&stage=placement");
   await checkLayers("placement", "layers-h-placement-no-fills.png");
@@ -279,8 +280,26 @@ async function main() {
   await eye("F.Cu");
   await eye("In2.Cu");
   await checkLayers("In2.Cu-hidden", "layers-f1-In2Cu-hidden.png");
+  await tab("in2");
+  await checkLayers("In2.Cu-active-but-hidden", "layers-f3-In2Cu-active-but-hidden.png");
+  await tab("top");
   await eye("In2.Cu");
-  await checkLayers("F.Cu-active", "layers-f2-In2Cu-shown-again.png");
+  const usual = await checkLayers("F.Cu-active", "layers-f2-In2Cu-shown-again.png");
+  // A colour preset and the light theme: the expected colours are read again from the panel and the tokens.
+  const preset = (id) =>
+    cdp.eval(`(() => { const s = document.querySelector('select[aria-label="Colour preset"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "${id}"); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  const theme = (name) => cdp.eval(`(() => { document.documentElement.dataset.theme = "${name}"; })()`);
+  await preset("contrast");
+  const contrast = await checkLayers("F.Cu-active", "layers-i-high-contrast-preset.png");
+  if (Object.keys(usual.colours).some((k) => String(usual.colours[k]) === String(contrast.colours[k]))) throw new Error("the High contrast preset left a layer colour unchanged");
+  await preset("default");
+  await theme("light");
+  const light = await checkLayers("F.Cu-active", "layers-j-light-theme-FCu-active.png");
+  if (String(light.bg) === String(usual.bg)) throw new Error("the light theme left the canvas background unchanged");
+  await tab("in2");
+  await checkLayers("In2.Cu-active", "layers-k-light-theme-In2Cu-active.png");
+  await theme("dark");
+  await tab("top");
   await cdp.eval('window.__qa.execute({ type: "DeleteZone", zone_id: "pour-top" })');
   await checkLayers("F.Cu-pour-deleted", "layers-g-FCu-pour-deleted.png");
 

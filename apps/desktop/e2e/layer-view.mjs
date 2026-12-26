@@ -12,19 +12,20 @@ export const SPEC = JSON.parse(fs.readFileSync(path.join(here, "../src/render/si
 /**
  * Expected look of each probe, per state. `bg`: the canvas background, no tint. `full:X`: layer X's
  * panel colour at full strength. `dim:X`: X's colour, clearly weaker but still visible. `fill:X`: the
- * solid pour of X.
+ * solid pour of X. `multi`: the grey of vias and through-hole pads, which no layer state changes.
  */
 export const STATES = {
-  "placement": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", padTop: "full:F.Cu" },
+  "placement": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", padTop: "full:F.Cu", holePad: "multi" },
   // Real engine: the F.Cu pour may already be filled from its part pads, so it is not sampled.
-  "placement-engine": { interior: "bg", unfilled: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "bg", trackBottom: "bg", padTop: "full:F.Cu" },
-  "F.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "fill:F.Cu", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu" },
-  "In2.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "dim:F.Cu", trackIn2: "full:In2.Cu", trackBottom: "dim:B.Cu", padTop: "dim:F.Cu", padBottom: "dim:B.Cu" },
-  "B.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "fill:B.Cu", trackTop: "dim:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "full:B.Cu", padTop: "dim:F.Cu", padBottom: "full:B.Cu" },
-  "In1.Cu-active": { interior: "fill:In1.Cu", unfilled: "fill:In1.Cu", pourTop: "fill:In1.Cu", pourBottom: "fill:In1.Cu" },
-  "F.Cu-eye-off": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "dim:In2.Cu", padTop: "bg", padBottom: "dim:B.Cu" },
-  "In2.Cu-hidden": { interior: "bg", pourTop: "fill:F.Cu", trackTop: "full:F.Cu", trackIn2: "bg", trackBottom: "dim:B.Cu", padTop: "full:F.Cu" },
-  "F.Cu-pour-deleted": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu", padBottom: "dim:B.Cu" },
+  "placement-engine": { interior: "bg", unfilled: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "bg", trackBottom: "bg", padTop: "full:F.Cu", holePad: "multi" },
+  "F.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "fill:F.Cu", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu", holePad: "multi" },
+  "In2.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "dim:F.Cu", trackIn2: "full:In2.Cu", trackBottom: "dim:B.Cu", padTop: "dim:F.Cu", padBottom: "dim:B.Cu", holePad: "multi" },
+  "B.Cu-active": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "fill:B.Cu", trackTop: "dim:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "full:B.Cu", padTop: "dim:F.Cu", padBottom: "full:B.Cu", holePad: "multi" },
+  "In1.Cu-active": { interior: "fill:In1.Cu", unfilled: "fill:In1.Cu", pourTop: "fill:In1.Cu", pourBottom: "fill:In1.Cu", holePad: "multi" },
+  "F.Cu-eye-off": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "bg", trackIn2: "dim:In2.Cu", padTop: "bg", padBottom: "dim:B.Cu", holePad: "multi" },
+  "In2.Cu-hidden": { interior: "bg", pourTop: "fill:F.Cu", trackTop: "full:F.Cu", trackIn2: "bg", trackBottom: "dim:B.Cu", padTop: "full:F.Cu", holePad: "multi" },
+  "In2.Cu-active-but-hidden": { interior: "bg", pourTop: "bg", trackTop: "dim:F.Cu", trackIn2: "bg", trackBottom: "dim:B.Cu", padTop: "dim:F.Cu", padBottom: "dim:B.Cu", holePad: "multi" },
+  "F.Cu-pour-deleted": { interior: "bg", unfilled: "bg", pourTop: "bg", pourBottom: "bg", trackTop: "full:F.Cu", trackIn2: "dim:In2.Cu", trackBottom: "dim:B.Cu", padTop: "full:F.Cu", padBottom: "dim:B.Cu", holePad: "multi" },
 };
 
 /** Runs in the page: colours, canvas draw state and the client position of board points (mm, Y up). */
@@ -35,9 +36,13 @@ export function pageLayerState(points) {
     colours[el.getAttribute("aria-label").replace(/^Colour /, "")] = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
   }
   const probe = document.createElement("div");
-  probe.style.background = "var(--bg-canvas)";
   document.body.appendChild(probe);
-  const bg = getComputedStyle(probe).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number);
+  const token = (name) => {
+    probe.style.background = `var(${name})`;
+    return getComputedStyle(probe).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number);
+  };
+  const bg = token("--bg-canvas");
+  const multi = token("--c-via");
   probe.remove();
   const svg = document.querySelector('svg[aria-label="PCB canvas"]');
   const canvas = document.querySelector('canvas[data-renderer="canvas2d"]');
@@ -49,7 +54,7 @@ export function pageLayerState(points) {
   const oy = r.top + (r.height - vb[3] * s) / 2;
   const at = {};
   for (const [k, [x, y]] of Object.entries(points)) at[k] = [ox + (x - vb[0]) * s, oy + (-y - vb[1]) * s];
-  return { colours, bg, at, pxPerMm: s, frames: Number(canvas.dataset.frames ?? 0), draw: canvas.dataset.draw ?? null };
+  return { colours, bg, multi, at, pxPerMm: s, frames: Number(canvas.dataset.frames ?? 0), draw: canvas.dataset.draw ?? null };
 }
 
 /** Per-channel median of raw RGB(A) bytes: a 1 px grid line or airwire across the patch does not count. */
@@ -61,13 +66,22 @@ export function median(bytes, channels) {
   });
 }
 
+/** Largest difference per channel. Flat copper is sampled, so only rounding is left to allow for. */
+const TOLERANCE = 4;
+/** Strength of a layer that is not active: `INACTIVE_ALPHA` in `src/render/pcbScene.ts`. */
+const DIM = 0.35;
+
 const worst = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 
 /** Judge one sampled pixel: `{ ok, detail }`. Strength is the share of the layer colour over the background. */
-export function judge(want, rgb, { colours, bg }) {
+export function judge(want, rgb, { colours, bg, multi }) {
   if (want === "bg") {
     const d = worst(rgb, bg);
-    return { ok: d <= 8, detail: `rgb(${rgb}) against background rgb(${bg}), off by ${d}` };
+    return { ok: d <= TOLERANCE, detail: `rgb(${rgb}) against background rgb(${bg}), off by ${d}` };
+  }
+  if (want === "multi") {
+    const d = worst(rgb, multi);
+    return { ok: d <= TOLERANCE, detail: `rgb(${rgb}) against the via colour rgb(${multi}), off by ${d}` };
   }
   const [kind, name] = want.split(":");
   const c = colours[name];
@@ -76,7 +90,7 @@ export function judge(want, rgb, { colours, bg }) {
   const len2 = axis.reduce((t, v) => t + v * v, 0);
   const t = rgb.reduce((s, v, i) => s + (v - bg[i]) * axis[i], 0) / len2;
   const off = Math.round(worst(rgb, axis.map((v, i) => bg[i] + t * v)));
-  const ok = kind === "dim" ? off <= 16 && t >= 0.12 && t <= 0.7 : worst(rgb, c) <= 10;
+  const ok = kind === "dim" ? off <= TOLERANCE && Math.abs(t - DIM) <= 0.03 : worst(rgb, c) <= TOLERANCE;
   return { ok, detail: `rgb(${rgb}) is ${Math.round(t * 100)} % of ${name} rgb(${c}), off its hue by ${off}` };
 }
 
