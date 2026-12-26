@@ -313,6 +313,7 @@ mod tests {
             let mut p = Engine::create(&dir, "Eyes").unwrap().project().clone();
             let corners = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)];
             p.pcb.board.outline = corners.map(|(x, y)| Point::mm(x, y)).to_vec();
+            let sheet = p.schematic.sheets.keys().next().unwrap().clone();
             let def = eak_core::builtin::get("R_0603").unwrap();
             p.library.insert(def.id.clone(), def.clone());
             for (refdes, x, net) in [
@@ -331,6 +332,11 @@ mod tests {
                     pad_nets: [("1".to_string(), net.to_string())].into(),
                     locked: false,
                 };
+                let symbol = json!({"id": part.symbol_id, "sheet_id": sheet, "component_id": def.id,
+                                    "refdes": refdes, "value": "", "rotation": "R0", "mirror": false,
+                                    "position": Point::mm(100.0 + x, 100.0)});
+                let symbol = serde_json::from_value(symbol).unwrap();
+                p.schematic.symbols.insert(part.symbol_id.clone(), symbol);
                 p.pcb.footprints.insert(part.id.clone(), part);
             }
             edit(&mut p);
