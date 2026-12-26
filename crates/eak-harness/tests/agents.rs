@@ -328,10 +328,10 @@ fn a_tool_without_hooks_is_judged_by_its_screen_and_labelled_a_guess() {
 fn a_brief_file_is_the_first_message() {
     let app = App::start("brief");
     let brief = app.dir.join("brief.md");
-    std::fs::write(&brief, "place the input part\n").unwrap();
+    std::fs::write(&brief, "place C1 & C2 at 50%\n").unwrap();
     app.launch("placer", "stand-in", &["--brief", brief.to_str().unwrap()]);
     let w = app.ok(&["wait", "placer", "--timeout", "30"]);
-    assert_eq!(w["agent"]["last_message"], "did place the input part", "{w}");
+    assert_eq!(w["agent"]["last_message"], "did place C1 & C2 at 50%", "{w}");
 }
 
 #[test]

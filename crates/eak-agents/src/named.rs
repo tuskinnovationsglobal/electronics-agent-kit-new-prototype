@@ -48,6 +48,51 @@ fn is_shim(bin: &Path) -> bool {
     ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
 }
 
+/// What a `.cmd` file made by npm starts: `"%dp0%\...\tool.exe" %*`, or a script for Node.js.
+fn shim_target(text: &str) -> Option<&str> {
+    let line = text.lines().rev().find(|l| l.contains("%*"))?;
+    let quoted = line.split('"').skip(1).step_by(2);
+    let inside = quoted.filter_map(|q| {
+        q.strip_prefix("%dp0%")
+            .or_else(|| q.strip_prefix("%~dp0"))
+            .map(|p| p.trim_start_matches(['\\', '/']))
+    });
+    inside.last()
+}
+
+/// The words that start a tool. An npm `.cmd` file is replaced by the program it starts, so that no
+/// command processor stands between EAK and the tool's arguments.
+pub(crate) fn program_words(bin: &Path) -> Vec<String> {
+    let direct = || {
+        if !is_shim(bin) {
+            return None;
+        }
+        let text = std::fs::read_to_string(bin).ok()?;
+        let dir = bin.parent()?;
+        let parts = shim_target(&text)?.split(['\\', '/']);
+        let target = parts.fold(dir.to_path_buf(), |d, part| d.join(part));
+        if !target.is_file() {
+            return None;
+        }
+        let word = target.display().to_string();
+        let ext = target.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "exe" => Some(vec![word]),
+            "js" | "cjs" | "mjs" => {
+                let beside = dir.join("node.exe");
+                let node = match beside.is_file() {
+                    true => beside,
+                    false => crate::Locator::system().find("node")?,
+                };
+                let node = Some(node).filter(|n| !is_shim(n))?;
+                Some(vec![node.display().to_string(), word])
+            }
+            _ => None,
+        }
+    };
+    direct().unwrap_or_else(|| vec![bin.display().to_string()])
+}
+
 /// Write the hook settings; the file is the same for every session of a tool.
 fn write_hooks(tool: &dyn AgentTool, named: &Named) -> Option<PathBuf> {
     let settings = tool.hook_settings(named.cli?)?;
@@ -72,9 +117,11 @@ fn write_hooks(tool: &dyn AgentTool, named: &Named) -> Option<PathBuf> {
 
 pub fn named_plan(tool: &dyn AgentTool, bin: &Path, named: &Named) -> Result<NamedPlan, String> {
     let hooks = write_hooks(tool, named);
+    let mut argv = program_words(bin);
+    let through_shim = is_shim(Path::new(&argv[0]));
     let brief = named.brief.map(str::trim).filter(|b| !b.is_empty());
     let as_argument =
-        |b: &str| !b.starts_with('-') && b.len() <= LONGEST_ARGUMENT && !is_shim(bin);
+        |b: &str| !b.starts_with('-') && b.len() <= LONGEST_ARGUMENT && !through_shim;
     let type_brief = brief.is_some_and(|b| !as_argument(b));
     if type_brief && hooks.is_none() {
         return Err(format!(
@@ -83,7 +130,6 @@ pub fn named_plan(tool: &dyn AgentTool, bin: &Path, named: &Named) -> Result<Nam
             tool.label()
         ));
     }
-    let mut argv = vec![bin.display().to_string()];
     argv.extend(tool.session_args());
     if let Some(f) = &hooks {
         argv.extend(["--settings".to_string(), f.display().to_string()]);
@@ -174,6 +220,33 @@ mod tests {
         assert_eq!(env("EAK_AGENT_CAPABILITIES"), "pcb, review");
         assert_eq!(env(APPLY_MODE_ENV), "propose");
         assert_eq!(p.plan.cwd, Path::new("/work/board/sub"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_npm_shim_is_replaced_by_what_it_starts() {
+        let node = "@ECHO off\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n)\r\nendLocal & title x & \"%_prog%\"  \"%dp0%\\node_modules\\t\\cli.js\" %*\r\n";
+        assert_eq!(shim_target(node), Some(r"node_modules\t\cli.js"));
+        assert_eq!(shim_target("@echo hello %1"), None);
+
+        let dir = data("shim");
+        let exe = dir.join("node_modules").join("t").join("tool.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let shim = dir.join("claude.cmd");
+        let text = "@ECHO off\r\n\"%dp0%\\node_modules\\t\\tool.exe\"   %*\r\n";
+        std::fs::write(&shim, text).unwrap();
+        assert_eq!(program_words(&shim), [exe.display().to_string()]);
+        // So the first message can go with the start, whatever is in it.
+        let tools = builtin_tools();
+        let claude = find_tool(&tools, "claude").unwrap();
+        let brief = "50% \"x\"\nand y & z";
+        let p = named_plan(claude, &shim, &named(Some(brief), &dir)).unwrap();
+        assert!(!p.type_brief);
+        assert_eq!(p.plan.argv.last().unwrap(), brief);
+        // A target that is not there: the shim itself.
+        std::fs::remove_file(&exe).unwrap();
+        assert_eq!(program_words(&shim), [shim.display().to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

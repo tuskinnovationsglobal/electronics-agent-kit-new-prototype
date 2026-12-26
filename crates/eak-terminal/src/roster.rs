@@ -558,7 +558,8 @@ impl Manager {
             s.is_some_and(|s| s.screen(None).paste)
         };
         let body = match paste {
-            true => format!("\x1b[200~{text}\x1b[201~"),
+            // Terminals send the line ends of a paste as carriage returns, Windows consoles too.
+            true => format!("\x1b[200~{}\x1b[201~", text.replace('\n', "\r")),
             false => text.replace('\n', " "),
         };
         self.write(session, body.as_bytes())?;

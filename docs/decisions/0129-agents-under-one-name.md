@@ -15,6 +15,8 @@ Causes found in the code:
   the terminal view answered, so a session that no view showed stayed dead.
 - Restart: closing a ConPTY waits until its output is read to the end. The reader of the replaced session
   had stopped, so the close never returned.
+- Command line: npm installs a tool on Windows as a `.cmd` file, whose command processor changes quotes,
+  percent signs and line ends in the first message. EAK now starts the program that file points at.
 - Two identities: the MCP registration of a tool passes `--agent <tool>`, which replaced the name of the
   session.
 

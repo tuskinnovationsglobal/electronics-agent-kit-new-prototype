@@ -432,7 +432,7 @@ pub fn launch_plan(
     if surface == Surface::Headless && prompt.is_none() {
         return Err("a headless session needs a first message (the task)".into());
     }
-    let mut argv = vec![bin.display().to_string()];
+    let mut argv = named::program_words(bin);
     argv.extend(tool.session_args());
     argv.extend(tool.launch_args(surface, prompt)?);
     let mut env = session_env(tool, project, task_id);

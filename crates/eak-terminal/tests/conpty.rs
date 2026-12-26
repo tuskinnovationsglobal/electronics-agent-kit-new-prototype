@@ -82,14 +82,27 @@ fn a_shell_nobody_looks_at_comes_up_and_restarts() {
     use eak_terminal::api::dispatch;
     use serde_json::json;
     let m = Manager::new(Arc::new(|_| {}));
-    for shell in ["cmd.exe", "powershell.exe"] {
+    let shells = eak_terminal::available_shells();
+    let has = |name: &str| shells.iter().any(|s| s.to_lowercase().ends_with(name));
+    // The runner has all four; a computer without one of them tests the others.
+    for name in ["powershell.exe", "cmd.exe"] {
+        assert!(has(name), "{shells:?}");
+    }
+    eprintln!("shells: {shells:?}");
+    // `bash.exe` in the Windows folder starts WSL, which needs a Linux installed.
+    let wsl = |s: &str| s.to_lowercase().contains(r"\windows\");
+    for shell in shells.iter().filter(|s| !(s.ends_with("bash.exe") && wsl(s))) {
         let made = json!({"shell": shell, "cols": 120, "wait_ready_ms": 60_000});
         let id = dispatch(&m, "session.create", made).unwrap()["id"].clone();
         for word in ["first", "second"] {
             // Quoted apart, so the typed line does not match what it prints.
-            let command = match shell {
-                "cmd.exe" => format!("echo {word}^-run"),
-                _ => format!("echo ('{word}' + '-run')"),
+            let name = shell.to_lowercase();
+            let command = if name.ends_with("cmd.exe") {
+                format!("echo {word}^-run")
+            } else if name.ends_with("bash.exe") {
+                format!("printf '%s-run\\n' {word}")
+            } else {
+                format!("echo ('{word}' + '-run')")
             };
             let run = json!({"id": id, "command": command, "timeout_ms": 60_000});
             dispatch(&m, "session.run", run).unwrap();
@@ -109,4 +122,29 @@ fn a_shell_nobody_looks_at_comes_up_and_restarts() {
         }
         m.close(id.as_u64().unwrap()).unwrap();
     }
+}
+
+/// A program that shows no prompt is not a shell that came up: nothing is typed into it, and a
+/// create that asked for a ready shell leaves nothing behind.
+#[test]
+fn a_dead_shell_is_reported_and_not_typed_into() {
+    use eak_terminal::api::dispatch;
+    use serde_json::json;
+    let m = Manager::new(Arc::new(|_| {}));
+    // It reads its input to the end and prints nothing before that.
+    let silent = r"C:\Windows\System32\sort.exe";
+    let made = json!({"shell": silent, "wait_ready_ms": 3_000});
+    let e = dispatch(&m, "session.create", made).unwrap_err();
+    assert!(e.contains("no prompt"), "{e}");
+    assert!(m.overview().sessions.is_empty());
+
+    let made = dispatch(&m, "session.create", json!({ "shell": silent })).unwrap();
+    assert_eq!(made["status"]["state"], "running", "not idle: {made}");
+    let run = json!({"id": made["id"], "command": "echo lost", "timeout_ms": 1_000});
+    let e = dispatch(&m, "session.run", run).unwrap_err();
+    assert!(e.contains("not typed"), "{e}");
+    let missing = json!({"command": [r"C:\no\such\program.exe"]});
+    assert!(dispatch(&m, "session.create", missing).is_err());
+    m.close(made["id"].as_u64().unwrap()).unwrap();
+    assert!(m.overview().sessions.is_empty());
 }
