@@ -293,7 +293,7 @@ fn full_entry(t: &ToolSpec) -> Value {
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
-        ("project_dir", "default: this session's project"),
+        ("project_dir", "session default"),
         ("project_id", "optional check"),
         ("expected_revision", "current revision"),
         ("max_seconds", "stop then, with what is finished"),
