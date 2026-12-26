@@ -546,6 +546,10 @@ fn undo_of_a_rule_keeps_the_rules_others_set_since_and_survives_a_restart() {
     assert!(r.accepted, "{:?}", r.error);
     let left = json!(e.project().constraints.net_currents_a);
     assert_eq!(left, json!({"VOUT": 2.0}));
+    // An earlier revision is worked out with the change that was undone, not the latest one.
+    let earlier = |e: &Engine, r: u64| json!(e.project_at(r).unwrap().constraints.net_currents_a);
+    assert_eq!(earlier(&e, 2), json!({"VIN": 1.0, "VOUT": 2.0}));
+    assert_eq!(earlier(&e, 1), json!({"VIN": 1.0}));
     // The journal says who undid what, and a restart reads it the same way.
     let journal = eak_runtime::store::read_journal(&dir);
     let last = journal

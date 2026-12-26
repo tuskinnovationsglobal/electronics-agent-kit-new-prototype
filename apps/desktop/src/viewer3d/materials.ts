@@ -26,6 +26,12 @@ const FINISH = {
   housing: { color: 0xe9e4d6, rough: 0.55 },
   terminal: { color: 0x2c7d46, rough: 0.5 },
   cavity: { color: 0x0a0b0c, rough: 0.9 },
+  white: { color: 0xecebe6, rough: 0.5 },
+  silicon: { color: 0x2b2e35, rough: 0.22, coat: 0.5 },
+  blue: { color: 0x1f4fa0, rough: 0.45 },
+  red: { color: 0xb02a24, rough: 0.5 },
+  glass: { color: 0xdfe8ea, rough: 0.08, coat: 1, opacity: 0.35 },
+  tape: { color: 0xd8b13a, rough: 0.45, coat: 0.2 },
 } satisfies Record<string, Finish>;
 
 export type MaterialKey = keyof typeof FINISH | `lens:${string}`;

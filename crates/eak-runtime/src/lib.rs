@@ -6,6 +6,7 @@
 //! * `delta`   – reversible change sets (undo/redo).
 //! * `engine`  – per-project command engine: revisions, approvals, transactions, events.
 //! * `store`   – project folder persistence, journal, checkpoints, crash reconciliation.
+//! * `route_checkpoint` – finished nets of a running `AutoRoute`, for the run after a kill (ADR-0126).
 //! * `process` – project-scoped process supervisor.
 //! * `tasks`   – small durable engineering task model.
 //! * `tidy`    – connectivity-preserving `TidySheet`.
@@ -22,6 +23,7 @@ pub mod engine;
 pub mod fixtures;
 pub mod index;
 pub mod process;
+pub mod route_checkpoint;
 mod schematic_layout;
 mod schematic_wires;
 mod sheet_arrange;

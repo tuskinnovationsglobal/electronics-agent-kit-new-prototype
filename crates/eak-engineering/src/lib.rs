@@ -23,9 +23,11 @@
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
 //! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
 //!   shared by the route tool and zone stitching.
+//! * `fanout` – fan-out plan of a ball grid: via per ball, layers, blocked balls (ADR-0126).
 //! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
+//! * `length_plan` – swapped pairs and feasible length groups from the placement (ADR-0126).
 //! * `netlen` – track length from driver to receiver (skew, DRC-024).
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
@@ -50,6 +52,8 @@ pub mod courtyards;
 pub mod current;
 pub mod decoupling;
 pub mod domain;
+pub mod fanout;
+pub mod fill;
 pub mod fill_view;
 pub mod hardware;
 pub mod impedance;
@@ -57,6 +61,7 @@ pub mod insulation;
 pub mod interactive;
 pub mod ipc;
 pub mod isolation;
+pub mod length_plan;
 pub mod netlen;
 pub mod netlist;
 pub mod pad_via;
@@ -78,6 +83,7 @@ pub mod scene3d;
 pub mod schematic_draw;
 pub mod silk;
 pub mod sinks;
+pub mod spatial;
 pub mod specctra;
 pub mod stitch;
 pub mod verify;

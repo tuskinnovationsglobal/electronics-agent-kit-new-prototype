@@ -2,7 +2,9 @@
 //! headless (library increment A4). Everything runs in temporary folders.
 
 use eak_core::libmeta::LibraryMaturity;
-use eak_desktop::library_import::{export_file_name, export_to, import_from, import_into, search};
+use eak_desktop::exports;
+use eak_desktop::library_import::{import_from, import_into, search};
+use eak_library::db::portable::export_library;
 use eak_library::db::LibraryDb;
 use std::path::PathBuf;
 
@@ -92,20 +94,25 @@ fn user_library_file_round_trips_between_databases() {
     let mut a = LibraryDb::open(&dir.join("a.sqlite")).unwrap();
     import_into(&mut a, &dir, "CC0-1.0", "eak test fixture").unwrap();
     let out = tmp("roundtrip-out");
-    let path = export_to(&a, "Demo", &out).unwrap();
-    assert!(path.ends_with(&export_file_name("Demo")));
-    assert!(export_to(&a, "Nothing", &out).is_err());
+    let ready = exports::library("Demo", export_library(&a, "Demo", 0).unwrap());
+    let (name, bytes) = &ready.package.files[0];
+    assert_eq!(name, std::path::Path::new("Demo.eak-library.json"));
+    std::fs::create_dir_all(&out).unwrap();
+    let path = out.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    assert!(export_library(&a, "Nothing", 0).is_err());
 
     let mut b = LibraryDb::open(&dir.join("b.sqlite")).unwrap();
-    let r = import_from(&mut b, std::path::Path::new(&path), Some("Copy")).unwrap();
+    let r = import_from(&mut b, &path, Some("Copy")).unwrap();
     assert_eq!((r.library.as_str(), r.imported), ("Copy", 2));
     assert!(r.rejected.is_empty());
     let copy = search(&b, "", None).unwrap();
     assert_eq!(copy.items.len(), 2);
     assert!(copy.items.iter().all(|i| i.library == "Copy"));
+    let odd = exports::library("my lib/../x", String::new());
     assert_eq!(
-        export_file_name("my lib/../x"),
-        "my_lib____x.eak-library.json"
+        odd.package.files[0].0,
+        std::path::Path::new("my lib_.._x.eak-library.json")
     );
     drop((a, b));
     let _ = std::fs::remove_dir_all(&dir);

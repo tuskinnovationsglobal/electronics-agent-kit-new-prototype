@@ -35,7 +35,7 @@ const CORE: &[(&str, &str)] = &[
     ("Batch", "Apply up to 1000 commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
-    ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged."),
+    ("run_check", "Run erc, drc, mech, dfm or all: findings, fixes, and what could not be judged. drc with tier fast takes seconds."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
     ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),
@@ -289,25 +289,47 @@ fn full_entry(t: &ToolSpec) -> Value {
     json!({"name": t.name, "description": text, "inputSchema": t.input_schema})
 }
 
+/// Nested arguments a core entry explains by example: tool, argument, JSON type, text. The whole
+/// schema is in `describe_tool`, and every call is checked against it.
+const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
+    (
+        "AutoRoute",
+        "region",
+        "object",
+        r#"route only inside {"rect":{"min":{"x":0,"y":0},"max":{"x":0,"y":0}}} or {"outline":[{"x":0,"y":0},...]}, in nm; optional "layers""#,
+    ),
+    (
+        "AutoRoute",
+        "directions",
+        "array",
+        r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
+    ),
+];
+
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
-        ("project_dir", "default: current"),
-        ("project_id", ""),
+        ("project_dir", "session default"),
         ("expected_revision", "current revision"),
         (crate::tools::PLANNED_AT, "if older"),
-        ("max_seconds", "then return what is finished"),
+        ("max_seconds", "stop then, with what is finished"),
     ] {
         let shared = schema.pointer_mut(&format!("/properties/{key}"));
         if let Some(p) = shared.and_then(Value::as_object_mut) {
-            p.remove("description");
-            if !text.is_empty() {
-                p.insert("description".into(), json!(text));
-            }
+            p.insert("description".into(), json!(text));
             // `describe_tool` has the range, and a call is checked against it.
             p.remove("minimum");
         }
+    }
+    for (_, key, kind, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            *p = json!({"type": [kind, "null"], "description": text});
+        }
+    }
+    // Its name says it; 40 tools carry it.
+    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
+        p.remove("description");
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }

@@ -223,6 +223,9 @@ const PLACEMENT_COMMANDS: &[&str] = &[
 
 const ROUTING_COMMANDS: &[&str] = &[
     "AutoRoute",
+    "ApplyFanout",
+    "RouteDiffPair",
+    "TuneLength",
     "AddTrack",
     "DeleteTrack",
     "AddVia",

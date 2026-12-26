@@ -18,14 +18,18 @@ export function useTasks() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const seq = useRef(1);
 
-  /** Run `f`, recording it as a task. Rethrows so the caller's own error handling still runs. */
-  const track = useCallback(async <T,>(label: string, f: () => Promise<T>, detail?: (r: T) => string | undefined): Promise<T> => {
+  /** Run `f`, recording it as a task. Null means the person cancelled it: no task is kept. Rethrows so the caller's own error handling still runs. */
+  const track = useCallback(async <T,>(label: string, f: () => Promise<T>, detail?: (r: NonNullable<T>) => string | undefined): Promise<T> => {
     const id = seq.current++;
     const patch = (p: Partial<Task>) => setTasks((old) => old.map((t) => (t.id === id ? { ...t, ...p } : t)));
     setTasks((old) => [...old, { id, label, status: "running" as const, startedAt: Date.now() }].slice(-MAX_TASKS));
     try {
       const r = await f();
-      patch({ status: "done", endedAt: Date.now(), detail: detail?.(r) });
+      if (r === null) {
+        setTasks((old) => old.filter((t) => t.id !== id));
+        return r;
+      }
+      patch({ status: "done", endedAt: Date.now(), detail: detail?.(r as NonNullable<T>) });
       return r;
     } catch (e) {
       patch({ status: "failed", endedAt: Date.now(), detail: String(e).replace(/^Error: /, "") });

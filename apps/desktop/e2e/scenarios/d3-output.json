@@ -187,6 +187,21 @@
       "shot": false
     },
     {
+      "id": "d3-docs-ipc-on",
+      "do": "click",
+      "title": "D3: add IPC-D-356 netlist (ticked)",
+      "selector": "input[aria-label=\"IPC-D-356 netlist\"]",
+      "shot": false,
+      "expect": "input[aria-label=\"IPC-D-356 netlist\"]:checked"
+    },
+    {
+      "id": "d3-docs-away3",
+      "do": "move",
+      "title": "D3: pointer to the dialog heading (no label tooltip over the next control)",
+      "selector": "[role=\"dialog\"][aria-label=\"Export schematic and netlist\"] h2",
+      "shot": false
+    },
+    {
       "id": "d3-docs-json",
       "do": "click",
       "title": "D3: add JSON netlist (ticked)",

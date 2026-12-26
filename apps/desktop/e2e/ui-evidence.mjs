@@ -43,11 +43,20 @@ if (env("UI_ONLY", "") && path.basename(SCENARIO, ".json") !== env("UI_ONLY", ""
   process.exit(0);
 }
 
+// Exports ask in a native dialog, which cannot be answered reliably under Xvfb. The debug build takes
+// the answer from this file while it exists (src-tauri/src/export_save.rs, `scripted`) and logs each
+// question; by default every export is accepted into `exports`. Release builds have no such switch.
+const exportsDir = path.resolve(OUT, "exports");
+const exportAnswer = path.resolve(OUT, "export-dialog.json");
+fs.mkdirSync(exportsDir, { recursive: true });
+fs.writeFileSync(exportAnswer, JSON.stringify({ into: exportsDir }));
+
 // Isolated app data: no recent projects, no saved layout, nothing from a real profile.
 const appHome = path.join(OUT, "app-data");
 const childEnv = {
   ...process.env,
   GDK_BACKEND: "x11",
+  EAK_TEST_EXPORT_DIALOG: exportAnswer,
   XDG_DATA_HOME: path.join(appHome, "data"),
   XDG_CONFIG_HOME: path.join(appHome, "config"),
   XDG_CACHE_HOME: path.join(appHome, "cache"),
@@ -412,6 +421,20 @@ async function run(st, fn) {
 
 const savedRects = new Map();
 let markerOn = false;
+
+/** Files under exports/ (with size) and the questions the export dialog has asked so far. */
+function exportState() {
+  const files = fs
+    .readdirSync(exportsDir, { recursive: true })
+    .map(String)
+    .filter((f) => fs.statSync(path.join(exportsDir, f)).isFile())
+    .map((f) => `${f} (${fs.statSync(path.join(exportsDir, f)).size} B)`)
+    .sort();
+  const log = `${exportAnswer}.asked`;
+  const asked = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { files, asked };
+}
+let exportsBefore = exportState();
 
 /** Step types (docs/qa/UI_EVIDENCE.md). Each returns evidence text or throws. */
 const handlers = {
@@ -850,6 +873,53 @@ const handlers = {
     return `XTest drag ${s.dx ?? 0},${s.dy ?? 0} from ${p.x},${p.y}; ${attr} ${before} → ${after}`;
   },
   // XTest typing into whatever has the keyboard focus, then waits for `expect`.
+  // Sets how the next export dialogs are answered: `into` (a folder under exports/) accepts the
+  // suggested name there, `cancel` cancels, `native` lets the real dialog open. Remembers the files
+  // and questions so far for `export-check`.
+  async "export-answer"(s) {
+    exportsBefore = exportState();
+    if (s.native) {
+      fs.rmSync(exportAnswer, { force: true });
+      return "the next export opens the real native dialog";
+    }
+    const into = s.into ? path.join(exportsDir, s.into) : null;
+    if (into) fs.mkdirSync(into, { recursive: true });
+    fs.writeFileSync(exportAnswer, JSON.stringify(into ? { into } : { cancel: true }));
+    exportsBefore = exportState();
+    return into ? `the export dialog will be answered with exports/${s.into}` : "the export dialog will be cancelled";
+  },
+  // Checks an export since the last `export-answer`. `file` (under exports/) must start with `magic`
+  // (hex) and contain `contains`; `start` is the folder the dialog started in; `unchanged`: no file
+  // was written anywhere under exports/; `asked`: number of dialogs shown.
+  async "export-check"(s) {
+    const out = [];
+    const questions = () => exportState().asked.slice(exportsBefore.asked.length);
+    if (s.asked !== undefined) {
+      const t0 = Date.now();
+      while (questions().length < s.asked && Date.now() - t0 < (s.timeout ?? 60000)) await sleep(250);
+      if (questions().length !== s.asked) throw new Error(`${questions().length} export dialog(s) asked, expected ${s.asked}`);
+      out.push(`${s.asked} dialog(s) asked`);
+    }
+    if (s.start) {
+      const q = questions().at(-1);
+      if (q?.start !== path.join(exportsDir, s.start)) throw new Error(`the dialog started in ${q?.start}, expected exports/${s.start}`);
+      out.push(`"${q.title}" started in exports/${s.start}`);
+    }
+    if (s.file) {
+      const bytes = fs.readFileSync(path.join(exportsDir, s.file));
+      if (bytes.length === 0) throw new Error(`exports/${s.file} is empty`);
+      if (s.magic && !bytes.subarray(0, s.magic.length / 2).equals(Buffer.from(s.magic, "hex"))) throw new Error(`exports/${s.file} starts with ${bytes.subarray(0, 8).toString("hex")}, expected ${s.magic}`);
+      if (s.contains && !bytes.includes(s.contains)) throw new Error(`exports/${s.file} does not contain ${s.contains}`);
+      out.push(`exports/${s.file}: ${bytes.length} bytes${s.magic ? `, starts with ${s.magic}` : ""}${s.contains ? `, contains ${s.contains}` : ""}`);
+    }
+    if (s.unchanged) {
+      await sleep(500);
+      const now = exportState().files;
+      if (JSON.stringify(now) !== JSON.stringify(exportsBefore.files)) throw new Error(`exports/ changed: ${now.join(", ")}`);
+      out.push(`exports/ unchanged (${now.length} file(s), no partial file)`);
+    }
+    return out.join("; ");
+  },
   // File read: a path under the run's Documents folder (where Project Home creates projects by
   // default) must exist, e.g. the project file a UI action created. Nothing is written.
   async "file-exists"(s) {

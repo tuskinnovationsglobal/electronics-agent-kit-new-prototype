@@ -67,6 +67,17 @@ describe("3D document properties", () => {
     expect(reload.title).toBe("No part references a 3D model file");
   });
 
+  it("lists parts whose footprint nothing recognises as generic models, and only those", async () => {
+    // The fixture gives both parts a single pad, which no resistor or LED package has.
+    render(<Viewer3D projectId="prj_1" revision={7} active />);
+    expect((await screen.findByRole("note", { name: "Generic models" })).textContent).toMatch(/: R1, D1\.$/);
+    cleanup();
+    const [r1] = snap.geometry.footprints;
+    r1.pads.push({ ...r1.pads[0], number: "2", position: { x: 10_800_000, y: 10_000_000 } });
+    render(<Viewer3D projectId="prj_1" revision={7} active />);
+    expect((await screen.findByRole("note", { name: "Generic models" })).textContent).toMatch(/: D1\.$/);
+  });
+
   it("W2-K: copper visibility is the PCB layer manager's store; other groups stay local", async () => {
     const toggle = vi.fn();
     render(<Viewer3D projectId="prj_1" revision={7} active layerHidden={new Set(["bottom"])} onToggleLayer={toggle} />);

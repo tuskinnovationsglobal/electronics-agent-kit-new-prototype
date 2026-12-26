@@ -10,6 +10,8 @@ use eak_core::land_check::{self, Level};
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
 use eak_engineering::{decoupling, netlist, placer, route_rules, router, schematic_draw};
+use eak_validation::fast::{self, State};
+use eak_validation::Finding;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -681,6 +683,47 @@ pub enum Command {
         #[serde(flatten)]
         options: AutoRouteOptions,
     },
+    /// Lay the fan-out plan of a ball grid (ADR-0126): a via and a short track for every ball that
+    /// needs and has room for them.
+    ApplyFanout {
+        footprint_id: Id,
+        #[serde(default)]
+        layers: Option<Vec<CopperLayer>>,
+        #[serde(default)]
+        via: Option<eak_engineering::fanout::ViaSize>,
+        #[serde(default)]
+        priority_nets: Vec<String>,
+    },
+    /// Route one declared differential pair coupled (ADR-0126), or refuse with the reason: it is
+    /// never routed as two single nets.
+    RouteDiffPair {
+        /// Either net of the pair.
+        pair: String,
+        /// Layer for the coupled part; with `via_points` the layer between them.
+        #[serde(default)]
+        layer: Option<CopperLayer>,
+        /// Where the pair changes layer, in order.
+        #[serde(default)]
+        via_points: Option<Vec<Point>>,
+        /// A routed net whose length the pair should have.
+        #[serde(default)]
+        match_to: Option<String>,
+    },
+    /// Lengthen the tracks of a routed net, or of the short nets of a length group, with bumps
+    /// (ADR-0126). Nothing is shortened.
+    TuneLength {
+        #[serde(default)]
+        net: Option<String>,
+        /// Name of a length group, instead of `net`.
+        #[serde(default)]
+        group: Option<String>,
+        /// Omit for a group: its longest net.
+        #[serde(default)]
+        target: Option<Nm>,
+        /// Omit for a group: the one it declares.
+        #[serde(default)]
+        tolerance: Option<Nm>,
+    },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
         #[serde(default)]
@@ -844,7 +887,88 @@ pub enum Command {
         /// Human-readable description for the history (e.g. "Move 3 objects").
         #[serde(default)]
         label: Option<String>,
+        /// Refuse the whole batch when it would bring a new finding of one of these rules of the
+        /// fast DRC tier (ADR-0123). Empty: the batch is not judged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reject_if_new: Vec<String>,
     },
+}
+
+/// A finding a batch would bring, with the nets of the objects it names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewFinding {
+    #[serde(flatten)]
+    pub finding: Finding,
+    pub nets: Vec<String>,
+}
+
+/// The nets of the objects `f` names; of a part, those the message names.
+fn nets_of(p: &Project, f: &Finding) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for id in &f.objects {
+        let pcb = &p.pcb;
+        out.extend(pcb.tracks.get(id).map(|t| t.net.clone()));
+        out.extend(pcb.vias.get(id).map(|v| v.net.clone()));
+        out.extend(pcb.zones.get(id).map(|z| z.net.clone()));
+        let pads = pcb
+            .footprints
+            .get(id)
+            .into_iter()
+            .flat_map(|x| x.pad_nets.values());
+        out.extend(
+            pads.filter(|n| f.message.contains(&format!("({n})")))
+                .cloned(),
+        );
+    }
+    out.into_iter().filter(|n| !n.is_empty()).collect()
+}
+
+/// The findings of `rules` that `after` has and `before` had not, as a refusal.
+pub fn reject_new(before: &Project, after: &Project, rules: &[String]) -> Result<(), CommandError> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let wanted = guard_rules(rules)?;
+    let (a, b) = (State::new(before), State::new(after));
+    let findings = fast::changes(&a, &b, &wanted, None).new;
+    if findings.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<&str> = findings
+        .iter()
+        .take(3)
+        .map(|f| f.message.as_str())
+        .collect();
+    let more = match findings.len() - shown.len() {
+        0 => String::new(),
+        n => format!("; and {n} more"),
+    };
+    Err(CommandError::NewFindings {
+        message: format!(
+            "it would bring {} new finding(s) of {}: {}{more}",
+            findings.len(),
+            rules.join(", "),
+            shown.join("; ")
+        ),
+        findings: findings
+            .iter()
+            .map(|f| NewFinding {
+                nets: nets_of(after, f),
+                finding: f.clone(),
+            })
+            .collect(),
+    })
+}
+
+/// The rules a batch can be held to, or what is wrong with them.
+fn guard_rules(rules: &[String]) -> Result<Vec<&str>, CommandError> {
+    match rules.iter().find(|r| !fast::RULES.contains(&r.as_str())) {
+        None => Ok(rules.iter().map(String::as_str).collect()),
+        Some(r) => Err(CommandError::Invalid(format!(
+            "reject_if_new: {r} is not a rule a batch can be held to; those are {}",
+            fast::RULES.join(", ")
+        ))),
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -881,6 +1005,19 @@ pub struct AutoRouteOptions {
     /// Preferred directions; other layers alternate horizontal and vertical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directions: Option<Vec<router::LayerDirection>>,
+    /// Route only between pads whose centres lie inside, and keep new copper inside (ADR-0126).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<router::RouteRegion>,
+    /// Never move copper that is already there (default true). False: tracks of less important
+    /// nets may be pushed aside for a connection that finds no other way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_existing: Option<bool>,
+    /// Keep what was routed when some connections stay open (default true). False: all or nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_partial: Option<bool>,
+    /// Answer with what the run would do and write nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -889,7 +1026,7 @@ const ROUTE_GRID: std::ops::RangeInclusive<Nm> = 25_000..=1_000_000;
 const ROUTE_GRID_CELLS: Nm = 40_000_000;
 
 /// The router's options for an `AutoRoute` command, or why they are refused.
-fn route_options(
+pub fn route_options(
     p: &Project,
     nets: &Option<Vec<String>>,
     o: &AutoRouteOptions,
@@ -918,7 +1055,12 @@ fn route_options(
             "max_passes and effort must be at least 1".into(),
         ));
     }
-    let named = o.layers.iter().flatten().copied();
+    let ring = match &o.region {
+        Some(r) => Some(r.ring().map_err(CommandError::Invalid)?),
+        None => None,
+    };
+    let of_region = o.region.as_ref().and_then(|r| r.layers.as_ref());
+    let named = o.layers.iter().chain(of_region).flatten().copied();
     let named = named.chain(o.directions.iter().flatten().map(|d| d.layer));
     for l in named {
         if stack.index_of(l).is_none() {
@@ -934,6 +1076,15 @@ fn route_options(
             )));
         }
     }
+    let layers = match (&o.layers, of_region) {
+        (Some(a), Some(b)) => Some(a.iter().filter(|l| b.contains(l)).copied().collect()),
+        (a, b) => a.as_ref().or(b).cloned(),
+    };
+    if layers.as_ref().is_some_and(|l: &Vec<_>| l.is_empty()) {
+        return Err(CommandError::Invalid(
+            "layers and region.layers leave no layer to route on".into(),
+        ));
+    }
     let d = router::RouterOptions::default();
     Ok(router::RouterOptions {
         nets: nets.clone(),
@@ -941,8 +1092,10 @@ fn route_options(
         max_passes: o.max_passes.unwrap_or(d.max_passes),
         effort: o.effort.unwrap_or(d.effort),
         max_seconds: o.max_seconds.or(d.max_seconds),
-        layers: o.layers.clone(),
+        layers,
         directions: o.directions.clone().unwrap_or_default(),
+        region: ring,
+        keep_existing: o.keep_existing.unwrap_or(d.keep_existing),
         ..d
     })
 }
@@ -980,6 +1133,11 @@ pub enum OperationClass {
 }
 
 impl Command {
+    /// A routing run that only says what it would do.
+    pub fn is_dry_run(&self) -> bool {
+        matches!(self, Command::AutoRoute { options, .. } if options.dry_run)
+    }
+
     /// `Annotate` with its default options: number the unannotated symbols across each sheet.
     pub fn annotate() -> Command {
         Command::Annotate {
@@ -1047,6 +1205,7 @@ impl Command {
             | SetRoutingOptions { .. }
             | Group { .. }
             | Ungroup { .. } => ReversibleLocal,
+            _ if self.is_dry_run() => ReadOnly,
             // Forcing a smaller stack deletes the copper on the layers it removes.
             SetLayerCount { force: true, .. } => Destructive,
             RenameSheet { .. }
@@ -1093,6 +1252,9 @@ impl Command {
             | SetOutlineArc { .. }
             | AutoPlace { .. }
             | AutoRoute { .. }
+            | ApplyFanout { .. }
+            | RouteDiffPair { .. }
+            | TuneLength { .. }
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -1156,6 +1318,12 @@ pub enum CommandError {
     Storage(String),
     #[error("nothing to {0}")]
     NothingTo(String),
+    /// A batch with `reject_if_new` that breaks one of its rules (ADR-0123).
+    #[error("batch refused, nothing was written: {message}")]
+    NewFindings {
+        message: String,
+        findings: Vec<NewFinding>,
+    },
 }
 
 /// One change `SyncSchematicToPcb` would make, named by the schematic symbol it is about, so a
@@ -1956,8 +2124,13 @@ fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<P
 }
 
 /// Place the return vias controlled nets need at their layer changes (DRC-039); returns their ids.
-fn add_return_vias(p: &mut Project, warnings: &mut Vec<String>) -> Vec<Id> {
-    let (vias, notes) = eak_engineering::reference::return_vias(p);
+fn add_return_vias(
+    p: &mut Project,
+    region: Option<&router::RouteRegion>,
+    warnings: &mut Vec<String>,
+) -> Vec<Id> {
+    let (mut vias, notes) = eak_engineering::reference::return_vias(p);
+    vias.retain(|v| region.is_none_or(|r| r.holds(v.position, v.diameter as f64 / 2.0)));
     if !vias.is_empty() {
         warnings.push(format!(
             "router: {} return via(s) placed beside layer changes of controlled nets",
@@ -1981,6 +2154,178 @@ fn add_return_vias(p: &mut Project, warnings: &mut Vec<String>) -> Vec<Id> {
         ids.push(id);
     }
     ids
+}
+
+/// Put a route result on the board: the figures the run worked out for its pairs, and its tracks
+/// and vias in place of the tracks it replaces. Returns the new ids.
+fn lay_routes(p: &mut Project, res: &router::RouteResult, warnings: &mut Vec<String>) -> Vec<Id> {
+    // The width, gap and limits the run worked out belong to the tracks laid with them:
+    // clearances, DRC and the exports read them from the declaration.
+    for rule in &res.sized_pairs {
+        let mut pairs = p.constraints.diff_pairs.iter_mut();
+        if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
+            *d = rule.clone();
+        }
+        let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
+        warnings.push(format!(
+            "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
+            rule.positive,
+            rule.negative,
+            mm(rule.width),
+            mm(rule.gap),
+            mm(rule.max_skew),
+            rule.target_zdiff_ohm.unwrap_or(0.0)
+        ));
+    }
+    // Their new polylines are among `res.tracks`.
+    for id in &res.replaced_tracks {
+        p.pcb.tracks.remove(id);
+    }
+    let mut created = vec![];
+    for t in &res.tracks {
+        let id = new_id("trk");
+        p.pcb.tracks.insert(
+            id.clone(),
+            Track {
+                id: id.clone(),
+                layer: t.layer,
+                width: t.width,
+                a: t.a,
+                b: t.b,
+                net: t.net.clone(),
+                arc_deg: None,
+            },
+        );
+        created.push(id);
+    }
+    for v in &res.vias {
+        let id = new_id("via");
+        p.pcb.vias.insert(
+            id.clone(),
+            Via {
+                id: id.clone(),
+                position: v.position,
+                drill: v.drill,
+                diameter: v.diameter,
+                net: v.net.clone(),
+                from: v.from,
+                to: v.to,
+            },
+        );
+        created.push(id);
+    }
+    created
+}
+
+/// Length of the routed net `to`, or of the pair it is in, and how far off `pair` may be from it: the
+/// tolerance of a length group with both, else the skew limit of the pair, else 0.1 mm.
+fn length_to_match(p: &Project, pair: &str, to: &str) -> Result<(Nm, Nm), CommandError> {
+    use eak_engineering::netlen;
+    const DEFAULT: Nm = 100_000;
+    let mut pairs = p.constraints.diff_pairs.iter();
+    let rule = pairs.clone().find(|d| d.has(pair));
+    if rule.is_some_and(|d| d.has(to)) {
+        return Err(CommandError::Invalid(format!(
+            "match_to {to} is a net of the pair itself: name another net or pair"
+        )));
+    }
+    let nets: Vec<&str> = match pairs.find(|d| d.has(to)) {
+        Some(d) => vec![d.positive.as_str(), d.negative.as_str()],
+        None => vec![to],
+    };
+    let copper = eak_engineering::copper::items(p);
+    let open = eak_engineering::copper::analyse(p).ratsnest;
+    let paths: Vec<_> = nets
+        .iter()
+        .map(|n| netlen::NetPaths::of(p, &copper, n))
+        .collect();
+    let lengths = netlen::lengths(&paths).into_iter().flatten();
+    let longest = lengths.map(|l| l.nm).fold(0.0, f64::max);
+    if longest <= 0.0 || open.iter().any(|x| nets.contains(&x.0.as_str())) {
+        return Err(CommandError::Precondition(format!(
+            "match_to {to} is not completely routed, so its length is not known: route it first"
+        )));
+    }
+    let mut groups = p.constraints.length_groups.iter();
+    let group = groups.find(|g| {
+        let has = |n: &str| g.members().iter().any(|m| m.as_str() == n);
+        has(pair) && has(to)
+    });
+    let tolerance = group.and_then(|g| netlen::group_tolerance(p, g));
+    let tolerance = tolerance.or(rule.and_then(|d| d.max_skew));
+    Ok((longest.round() as Nm, tolerance.unwrap_or(DEFAULT)))
+}
+
+/// What `TuneLength` asks for, or why it is refused.
+fn tune_request(
+    p: &Project,
+    net: &Option<String>,
+    group: &Option<String>,
+    target: Option<Nm>,
+    tolerance: Option<Nm>,
+) -> Result<router::TuneAsk, CommandError> {
+    let invalid = |why: String| Err(CommandError::Invalid(why));
+    if target.is_some_and(|t| t <= 0) || tolerance.is_some_and(|t| t <= 0) {
+        return invalid("target and tolerance must be above 0".into());
+    }
+    let (nets, declared) = match (net, group) {
+        (Some(net), None) => {
+            if target.is_none() {
+                return invalid("a single net needs a `target` length".into());
+            }
+            (vec![net.clone()], None)
+        }
+        (None, Some(name)) => {
+            let mut groups = p.constraints.length_groups.iter();
+            let Some(g) = groups.find(|g| &g.name == name) else {
+                return Err(CommandError::NotFound(format!("length group {name}")));
+            };
+            let nets = g.members().into_iter().cloned().collect();
+            (nets, eak_engineering::netlen::group_tolerance(p, g))
+        }
+        _ => return invalid("give either `net` or `group`".into()),
+    };
+    let Some(tolerance) = tolerance.or(declared) else {
+        return invalid(
+            "`tolerance` is needed: how far off the target a net may be (a length group can declare one)"
+                .into(),
+        );
+    };
+    Ok(router::TuneAsk {
+        nets,
+        target,
+        tolerance,
+    })
+}
+
+/// What to plan, or why it is refused.
+pub fn fanout_request(
+    p: &Project,
+    footprint: &Id,
+    layers: Option<Vec<CopperLayer>>,
+    via: Option<eak_engineering::fanout::ViaSize>,
+    priority_nets: Vec<String>,
+) -> Result<eak_engineering::fanout::FanoutRequest, CommandError> {
+    if !p.pcb.footprints.contains_key(footprint) {
+        return Err(CommandError::NotFound(format!("footprint {footprint}")));
+    }
+    // The same rules for layers as in a routing run.
+    let options = AutoRouteOptions {
+        layers: layers.clone(),
+        ..Default::default()
+    };
+    route_options(p, &None, &options)?;
+    if via.is_some_and(|v| v.drill <= 0 || v.diameter <= v.drill) {
+        return Err(CommandError::Invalid(
+            "via needs a drill above 0 and a diameter larger than the drill".into(),
+        ));
+    }
+    Ok(eak_engineering::fanout::FanoutRequest {
+        footprint: footprint.clone(),
+        layers,
+        via,
+        priority_nets,
+    })
 }
 
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
@@ -2030,7 +2375,13 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         done.created.extend(created);
         done.warnings.extend(warnings);
     }
-    let places = |c: &Command| matches!(c, Command::AddTrack { .. } | Command::AddVia { .. });
+    let places = |c: &Command| {
+        use Command::*;
+        matches!(
+            c,
+            AddTrack { .. } | AddVia { .. } | ApplyFanout { .. } | RouteDiffPair { .. }
+        )
+    };
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
         c => places(c),
@@ -4465,9 +4816,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "set a board outline before routing".into(),
                 ));
             }
+            let settings = route_options(p, nets, options)?;
             // Areas for the nets that carry the load come first, so that the router works around
-            // them. Only when the whole board is routed: a filtered call touches its nets alone.
-            if nets.is_none() {
+            // them. Only when the whole board is routed: a filtered call touches its nets, or its
+            // region, alone.
+            if nets.is_none() && options.region.is_none() {
                 for pour in eak_engineering::power_pour::plan(p) {
                     let id = new_id("zon");
                     warnings.push(format!(
@@ -4493,8 +4846,24 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             // No track may end up in the antenna area of a part (DRC-021).
             let board = eak_engineering::placement_intel::with_part_keepouts(p);
-            let res = router::route(&board, &route_options(p, nets, options)?);
-            route = Some(res.report());
+            let res = router::route(&board, &settings);
+            let mut report = res.report();
+            report.dry_run = options.dry_run;
+            route = Some(report);
+            if !res.resumed.is_empty() {
+                warnings.push(format!(
+                    "router: {} net(s) taken over from a run that was stopped before it could write them: {}",
+                    res.resumed.len(),
+                    some_of(&res.resumed)
+                ));
+            }
+            if !res.crossing_region.is_empty() {
+                warnings.push(format!(
+                    "router: {} net(s) have pads on both sides of the region; only the connections between pads inside it were attempted: {}",
+                    res.crossing_region.len(),
+                    some_of(&res.crossing_region)
+                ));
+            }
             if res.routed_connections == 0
                 && res.failed_connections.is_empty()
                 && created.is_empty()
@@ -4517,6 +4886,31 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         open.into_iter().collect::<Vec<_>>().join(", ")
                     ),
                 }));
+            }
+            if options.dry_run {
+                warnings.push(format!(
+                    "dry run, nothing was written: {} connection(s) would be routed, {} would stay open",
+                    res.routed_connections,
+                    res.failed_connections.len()
+                ));
+                warnings.extend(res.notes.iter().take(10).map(|n| format!("router: {n}")));
+                return Ok(Applied {
+                    created: vec![],
+                    warnings,
+                    route,
+                });
+            }
+            if options.allow_partial == Some(false) && !res.failed_connections.is_empty() {
+                let open: BTreeSet<String> =
+                    res.failed_connections.iter().map(|f| f.0.clone()).collect();
+                let open: Vec<String> = open.into_iter().collect();
+                return Err(CommandError::Precondition(format!(
+                    "allow_partial is false and {} of {} connection(s) stay open, of {}: nothing was written. The first: {}. AutoRoute with dry_run true, or analyze_unrouted, gives the reason for each",
+                    res.failed_connections.len(),
+                    res.failed_connections.len() + res.routed_connections,
+                    some_of(&open),
+                    res.failed_connections[0].3
+                )));
             }
             if res.tracks.is_empty() && res.vias.is_empty() && created.is_empty() {
                 // Every attempt failed: the empty change would otherwise surface as a bare
@@ -4541,60 +4935,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     why.join("; ")
                 )));
             }
-            // The width, gap and limits the run worked out belong to the tracks laid with them:
-            // clearances, DRC and the exports read them from the declaration.
-            for rule in &res.sized_pairs {
-                let mut pairs = p.constraints.diff_pairs.iter_mut();
-                if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
-                    *d = rule.clone();
-                }
-                let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
-                warnings.push(format!(
-                    "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
-                    rule.positive,
-                    rule.negative,
-                    mm(rule.width),
-                    mm(rule.gap),
-                    mm(rule.max_skew),
-                    rule.target_zdiff_ohm.unwrap_or(0.0)
-                ));
-            }
-            // Push-and-shove moved these aside: their new polylines are among `res.tracks`.
-            for id in &res.replaced_tracks {
-                p.pcb.tracks.remove(id);
-            }
-            for t in res.tracks {
-                let id = new_id("trk");
-                p.pcb.tracks.insert(
-                    id.clone(),
-                    Track {
-                        id: id.clone(),
-                        layer: t.layer,
-                        width: t.width,
-                        a: t.a,
-                        b: t.b,
-                        net: t.net,
-                        arc_deg: None,
-                    },
-                );
-                created.push(id);
-            }
-            for v in res.vias {
-                let id = new_id("via");
-                p.pcb.vias.insert(
-                    id.clone(),
-                    Via {
-                        id: id.clone(),
-                        position: v.position,
-                        drill: v.drill,
-                        diameter: v.diameter,
-                        net: v.net,
-                        from: v.from,
-                        to: v.to,
-                    },
-                );
-                created.push(id);
-            }
+            created.extend(lay_routes(p, &res, &mut warnings));
             warnings.push(format!(
                 "router: {} connection(s) routed, {} failed",
                 res.routed_connections,
@@ -4621,7 +4962,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for note in res.notes.iter().take(10) {
                 warnings.push(format!("router: {note}"));
             }
-            created.extend(add_return_vias(p, &mut warnings));
+            created.extend(add_return_vias(p, options.region.as_ref(), &mut warnings));
             warnings.push(
                 "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
                     .into(),
@@ -4649,7 +4990,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
-            let returns = add_return_vias(p, &mut warnings);
+            let returns = add_return_vias(p, None, &mut warnings);
             let plan = eak_engineering::stitch::plan(p, net.as_deref());
             if plan.vias.is_empty() && returns.is_empty() {
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
@@ -4703,6 +5044,141 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 "stitch: connectivity is not certified here; run run_check drc (DRC-004/013/014)"
                     .into(),
             );
+        }
+        RouteDiffPair {
+            pair,
+            layer,
+            via_points,
+            match_to,
+        } => {
+            if p.pcb.board.outline.len() < 3 {
+                return Err(CommandError::Precondition(
+                    "set a board outline before routing".into(),
+                ));
+            }
+            let options = AutoRouteOptions {
+                layers: layer.map(|l| vec![l]),
+                ..Default::default()
+            };
+            route_options(p, &None, &options)?;
+            let via_points = via_points.clone().unwrap_or_default();
+            if !via_points.is_empty() && layer.is_none() {
+                return Err(CommandError::Invalid(
+                    "via_points need `layer`, the layer to change to".into(),
+                ));
+            }
+            let target = match match_to {
+                Some(net) => Some(length_to_match(p, pair, net)?),
+                None => None,
+            };
+            let ask = router::PairAsk {
+                net: pair.clone(),
+                layer: *layer,
+                via_points,
+                target,
+                max_seconds: None,
+            };
+            // No track may end up in the antenna area of a part (DRC-021).
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::route_pair(&board, &ask).map_err(|why| {
+                CommandError::Precondition(format!(
+                    "the pair of {pair} was not routed, and nothing was written: {why}"
+                ))
+            })?;
+            route = Some(res.report());
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(res.notes.iter().take(10).map(|n| format!("router: {n}")));
+            created.extend(add_return_vias(p, None, &mut warnings));
+            warnings.push(
+                "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
+                    .into(),
+            );
+        }
+        TuneLength {
+            net,
+            group,
+            target,
+            tolerance,
+        } => {
+            let ask = tune_request(p, net, group, *target, *tolerance)?;
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::tune(&board, &ask);
+            let mm = |v: Option<f64>| v.map_or("UNKNOWN".into(), |v| format!("{v:.3} mm"));
+            let told: Vec<String> = res
+                .tuned
+                .iter()
+                .map(|t| {
+                    let end = match &t.problem {
+                        _ if t.within => "within the tolerance".to_string(),
+                        Some(why) => format!("NOT within the tolerance: {why}"),
+                        None => "NOT within the tolerance".to_string(),
+                    };
+                    format!(
+                        "{}: {} before, {} now, {:.3} mm wanted, {end}",
+                        t.net,
+                        mm(t.before_mm),
+                        mm(t.after_mm),
+                        t.target_mm
+                    )
+                })
+                .collect();
+            if res.tracks.is_empty() {
+                let told = told.join("; ");
+                return Err(match res.tuned.iter().all(|t| t.within) {
+                    true => CommandError::NothingTo(format!("tune: {told}")),
+                    false => CommandError::Precondition(format!("nothing was lengthened: {told}")),
+                });
+            }
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(told);
+        }
+        ApplyFanout {
+            footprint_id,
+            layers,
+            via,
+            priority_nets,
+        } => {
+            let ask = fanout_request(p, footprint_id, layers.clone(), *via, priority_nets.clone())?;
+            let plan = eak_engineering::fanout::plan(p, &ask).map_err(CommandError::Invalid)?;
+            let vias: Vec<_> = plan.plan.iter().filter(|b| b.via.is_some()).collect();
+            if vias.is_empty() {
+                return Err(CommandError::NothingTo(format!(
+                    "fan out: no ball of {} needs and has room for a via; plan_fanout gives the reason for each ball",
+                    plan.refdes
+                )));
+            }
+            // The same typed commands a caller would send for each ball.
+            for b in &vias {
+                let track = b.track.iter().map(|t| AddTrack {
+                    layer: t.layer,
+                    a: t.a,
+                    b: t.b,
+                    width: Some(t.width),
+                    net: t.net.clone(),
+                    arc_deg: None,
+                });
+                let via = b.via.iter().map(|v| AddVia {
+                    position: v.position,
+                    net: v.net.clone(),
+                    drill: Some(v.drill),
+                    diameter: Some(v.diameter),
+                    from: None,
+                    to: None,
+                });
+                for step in track.chain(via).collect::<Vec<_>>() {
+                    created.extend(apply_step(p, &step)?.created);
+                }
+            }
+            warnings.push(format!(
+                "fan-out of {}: {} via(s) placed, {} of {} connected ball(s) cannot escape",
+                plan.refdes,
+                vias.len(),
+                plan.blocked.len(),
+                plan.connected
+            ));
+            let stuck = plan.blocked.iter().take(20);
+            warnings.extend(stuck.map(|b| format!("ball {} ({}): {}", b.ball, b.net, b.detail)));
+            warnings.extend(plan.suggestion.map(|s| s.text));
         }
         ClearRouting { net } => {
             let before = p.pcb.tracks.len() + p.pcb.vias.len();
@@ -5128,7 +5604,13 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             *target = next;
         }
-        Batch { commands, label } => {
+        Batch {
+            commands,
+            label,
+            reject_if_new,
+        } => {
+            guard_rules(reject_if_new)?;
+            let unguarded = (!reject_if_new.is_empty()).then(|| p.clone());
             if commands.is_empty() {
                 return Err(CommandError::Invalid("batch has no commands".into()));
             }
@@ -5153,6 +5635,12 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 if matches!(c, Batch { .. }) {
                     return Err(CommandError::Invalid(format!(
                         "batch step {}: batches do not nest",
+                        i + 1
+                    )));
+                }
+                if c.is_dry_run() {
+                    return Err(CommandError::Invalid(format!(
+                        "batch step {}: a dry run writes nothing, so it has no place in a batch; send AutoRoute with dry_run on its own",
                         i + 1
                     )));
                 }
@@ -5196,6 +5684,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 let (new, told) = schematic_wires::follow(p, &before, &ids)?;
                 created.extend(new);
                 warnings.extend(told);
+            }
+            if let Some(before) = unguarded {
+                reject_new(&before, p, reject_if_new)?;
             }
         }
     }

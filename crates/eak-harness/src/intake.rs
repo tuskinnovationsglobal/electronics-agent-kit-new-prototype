@@ -8,8 +8,8 @@
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
 use crate::tools::{
-    command_error, fail, takes_plan, tool_specs, Category, ErrorCode, Fail, ToolSpec, CALL_LOG,
-    PLANNED_AT, TURNS_BACK,
+    command_error, fail, is_dry_run, takes_plan, tool_specs, Category, ErrorCode, Fail, ToolSpec,
+    CALL_LOG, PLANNED_AT, TURNS_BACK,
 };
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
@@ -232,6 +232,11 @@ fn planned(
     args: &mut Value,
 ) -> Result<(), Fail> {
     let now = engine.project().revision;
+    if is_dry_run(&spec.name, args) {
+        // It changes nothing and answers for the board as it is.
+        args["expected_revision"] = json!(now);
+        return Ok(());
+    }
     let expected = args["expected_revision"].as_u64().unwrap_or(now);
     let given = args[PLANNED_AT].as_u64();
     if ctx.apply_mode == ApplyMode::Propose {

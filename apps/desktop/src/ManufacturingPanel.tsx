@@ -1,5 +1,5 @@
 // Fabricator manufacturing preparation: BOM view, DFM rule check against Fabricator's published
-// 2-layer limits, and a bundle written to a folder the user names. Everything shown is
+// 2-layer limits, and a bundle saved in a folder the user picks. Everything shown is
 // "prepared for review"; nothing is uploaded or ordered, and rules this software cannot
 // evaluate are listed as not checked, never as passing.
 import { useCallback, useEffect, useState } from "react";
@@ -15,7 +15,6 @@ const LABEL: Record<DfmStatus, string> = {
 
 export function ManufacturingPanel({ revision, onPrepared }: { revision: number; onPrepared: (m: string) => void }) {
   const [preview, setPreview] = useState<ManufacturingPreview | null>(null);
-  const [outDir, setOutDir] = useState("");
   const [result, setResult] = useState<PrepareResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,9 +39,10 @@ export function ManufacturingPanel({ revision, onPrepared }: { revision: number;
     setBusy(true);
     try {
       setError(null);
-      const r = await api.fabricatorPrepare(outDir);
-      setResult(r);
-      onPrepared(`Fabricator bundle prepared for review in ${r.prep.out_dir}`);
+      const r = await api.fabricatorPrepare();
+      if (!r) return;
+      setResult(r.result);
+      onPrepared(`Fabricator bundle prepared for review in ${r.path}`);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -179,17 +179,16 @@ export function ManufacturingPanel({ revision, onPrepared }: { revision: number;
           </table>
         </>
       )}
-      <label>
-        Output folder (absolute path; empty = inside the project)
-        <input value={outDir} onChange={(e) => setOutDir(e.target.value)} placeholder={preview?.default_out_dir ?? ""} />
-      </label>
+      <p className="muted">
+        Asks for a folder and saves the bundle in a new folder inside it. A board with ERC, DRC or MECH errors gets no bundle.
+      </p>
       <button type="button" onClick={prepare} disabled={busy || !preview}>
         Generate Fabricator bundle
       </button>
       {result && (
         <div aria-label="Prepared bundle">
           <p role="status">{result.prep.manifest.statement}</p>
-          <p className="muted">{result.prep.out_dir}</p>
+          <p className="muted">Project copy: {result.prep.out_dir}</p>
           <ul className="files">
             {result.prep.manifest.files.map((f) => (
               <li key={f.name}>

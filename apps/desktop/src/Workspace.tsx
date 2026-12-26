@@ -26,6 +26,8 @@ import { BottomPanel, type BottomTab } from "./shell/BottomPanel";
 import { ManufacturingPanel } from "./shell/panels";
 import { ProjectOverview } from "./shell/ProjectOverview";
 import { LibraryDock } from "./shell/LibraryDock";
+import { netInfo, netShort } from "./pcbNet";
+import { requestPcbReveal, usePcbSelection } from "./pcbProbe";
 import { StatusBar } from "./shell/StatusBar";
 import { ExportDialog } from "./shell/ExportDialog";
 import { BomExportDialog, DocumentExportDialog } from "./shell/OutputDialogs";
@@ -87,6 +89,7 @@ import { currentTask, taskPhase, taskTitle, useAgentTasks } from "./agentTasks";
 import { requestFindPick, useFindReveal } from "./shell/findResults";
 import type { FindHit } from "./tools/schematic/find";
 import { whenConfirmed } from "./confirm";
+import type { Saved } from "./shell/exportSave";
 import type { OpenProject, RecentProject, Check, CheckResult, Command, ComponentDef, ConnectivityReport, Finding, CommandResponse, CopperLayer, DomainReport, EngineEvent, ExportResult, Id, LibraryEntry, ReleaseCheck, Snapshot, SyncChange } from "./types";
 
 interface Props {
@@ -160,6 +163,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const [busy, setBusy] = useState(false);
   const [baseLibrary, setLibrary] = useState<LibraryEntry[]>([]);
   const [exported, setExported] = useState<ExportResult | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [docState, setDocState] = useState(() => loadDocState(initial));
   // One view at a time by default: Schematic and PCB are separate documents; split is opt-in.
   const [split, setSplit] = useState(false);
@@ -604,11 +608,16 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     });
   const exportGerbers = () =>
     guarded(async () => {
-      const r = await track("Export manufacturing files", () => api.exportManufacturing(), (x) => `${x.manifest.files.length} files, status ${x.manifest.status}`);
-      setExported(r);
-      setOutputsSeq((n) => n + 1);
-      setMessage(`Exported ${r.manifest.files.length} files to ${r.out_dir} (${r.manifest.status}, revision ${r.manifest.revision})`);
-      await syncTo(r.manifest.revision);
+      setExportError(null);
+      const r = await track("Export manufacturing files", () => api.exportManufacturing(), (x) => `${x.files} files, status ${x.result.manifest.status}, saved to ${x.path}`).catch((e) => {
+        setExportError(String(e).replace(/^Error: /, ""));
+        // A refusal saves the reports it names: show them under Check reports.
+        setEvidenceSeq((n) => n + 1);
+        throw e;
+      });
+      if (!r) return;
+      setExported(r.result);
+      outputExported(r);
     });
   // Checks and exports run on the engine's current revision. If a terminal agent moved it past
   // the one on screen, re-render so the editor shows exactly what was evaluated.
@@ -617,10 +626,11 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     else await pullEvents();
   };
   // D3 BOM and document exports (their dialogs run the export and show the manifest).
-  const outputExported = (r: ExportResult) => {
+  const outputExported = (r: Saved<ExportResult>) => {
+    const m = r.result.manifest;
     setOutputsSeq((n) => n + 1);
-    setMessage(`Exported ${r.manifest.files.length} file(s) to ${r.out_dir} (${r.manifest.status}, revision ${r.manifest.revision})`);
-    void syncTo(r.manifest.revision).catch((e) => setMessage(String(e)));
+    setMessage(`Exported ${r.files} file(s) to ${r.path} (${m.status}, revision ${m.revision})`);
+    void syncTo(m.revision).catch((e) => setMessage(String(e)));
   };
   const undo = () => submit(() => api.undo(revision));
   const redo = () => submit(() => api.redo(revision));
@@ -679,6 +689,29 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
 
   const selectedSymbol = selected ? snapshot.project.schematic.symbols[selected] : undefined;
   const selLabel = selectedSymbol ? `${selectedSymbol.refdes} (${selectedSymbol.value})` : null;
+
+  // A net highlighted on the PCB, in one line, while the PCB is the active document.
+  const pcbSel = usePcbSelection();
+  const pcbNet = ctx === "pcb" ? (pcbSel?.net ?? null) : null;
+  const pcbNetText = useMemo(() => {
+    const n = pcbNet ? netInfo(snapshot, pcbNet, conn && conn.revision === revision ? conn.ratsnest : null) : null;
+    return n ? [pcbSel?.pad, netShort(n)].filter(Boolean).join(" · ") : null;
+  }, [snapshot, conn, pcbNet, pcbSel?.pad]);
+  // A pick on the PCB shows its details: Properties replaces the tab in front, and a closed right
+  // panel opens, unless the user closed it with a selection showing (then it stays closed until
+  // they open it again).
+  const keepRightClosed = useRef(false);
+  useEffect(() => {
+    if (rightOpen) keepRightClosed.current = false;
+  }, [rightOpen]);
+  const closeRight = () => {
+    keepRightClosed.current = true;
+    setRightOpen(false);
+  };
+  useEffect(() => {
+    if (!pcbSel || pcbSel.empty || pcbSel.origin === "external" || keepRightClosed.current) return;
+    showRight("properties", "pcb");
+  }, [pcbSel?.seq]);
 
   // "Show <view>" (menus, overview links, the panel's own picker) always shows (E1).
   const showSide = (v: SideView) => docks.patch(ctx, "left", { open: true, tab: v });
@@ -881,8 +914,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const exportFindings = (c: Check, format: "csv" | "json") =>
     guarded(async () => {
       const out = await track(`Export ${c.toUpperCase()} findings (${format.toUpperCase()})`, () => api.exportFindings(c, format), (r) => r.path);
+      if (!out) return;
       setResults((old) => ({ ...old, [c]: out.result }));
-      setMessage(`${out.path.split(/[\\/]/).pop()} written: ${out.result.report.check} report for revision ${out.result.report.revision} (${out.path})`);
+      setMessage(`Saved the ${out.result.report.check} report for revision ${out.result.report.revision}: ${out.path}`);
     });
   // Design manager entry: open the page, or select the object and zoom to it in the editor it
   // belongs to (components and nets follow the active editor; nothing on the board falls back to
@@ -896,7 +930,10 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       const d = docs.find((x) => x.kind === "pcb");
       if (d) open(d.id);
       setActiveFinding(null);
-      setFocus({ n: Date.now(), objects: objs, location: null });
+      if (t.kind === "net" || t.kind === "component") {
+        setFocus(null);
+        requestPcbReveal(t.kind === "net" ? { kind: "net", name: t.name } : { kind: "component", ref: t.symbolId });
+      } else setFocus({ n: Date.now(), objects: objs, location: null });
       if (t.kind === "net") showNet(t.name);
       else setMessage(`${name}: selected and zoomed in the PCB`);
       return;
@@ -1048,7 +1085,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     showSide,
     toggleSide: () => setSideOpen((o) => !o),
     toggleBottom: () => setBottomOpen((o) => !o),
-    toggleRight: () => setRightOpen((o) => !o),
+    toggleRight: () => (rightOpen ? closeRight() : setRightOpen(true)),
     showBottom: (t) => setBottomTab(t),
     showRight: (t) => showRight(t),
     onTheme, resetLayout, onSettings: () => onSettings(),
@@ -1260,7 +1297,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onNavigate={navigateFinding}
               onObject={navigateObject}
               onExport={exportFindings}
-              exportBlocked={!snapshot.dir ? "Save the project to a folder first: exports are written into its output folder" : busy ? "Wait for the running operation to finish" : null}
+              exportBlocked={!snapshot.dir ? "Save the project to a folder first: it keeps a copy of each export" : busy ? "Wait for the running operation to finish" : null}
               realtimeDrc={realtimeDrc}
               onRealtimeDrc={setRealtimeDrc}
               activeFinding={activeFinding}
@@ -1304,13 +1341,13 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
           <div />
         )}
         {rightOpen ? (
-          <RightDock pcb={ctx === "pcb"} tab={rightTab} onTab={(t) => showRight(t)} onClose={() => setRightOpen(false)}>
+          <RightDock pcb={ctx === "pcb"} tab={rightTab} onTab={(t) => showRight(t)} onClose={closeRight}>
             {rightTab === "filter" ? (
               <SelectionFilter />
             ) : rightTab === "layers" ? (
               <LayerManager snapshot={snapshot} view={layerView} unrouted={conn && conn.revision === revision ? conn.ratsnest.length : null} edit={edit.execute} busy={busy} fills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
             ) : (
-              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} />
+              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} />
             )}
           </RightDock>
         ) : (
@@ -1323,7 +1360,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         layer={ctx === "pcb" ? statusLayerName(status.layer) : null}
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
         drc={results.drc}
-        selection={selLabel ? `Selected ${selLabel}` : null}
+        selection={pcbNetText ?? (selLabel ? `Selected ${selLabel}` : null)}
         task={shownTask ? { text: taskPhase(shownTask, revision), title: taskTitle(shownTask) } : undefined}
         busy={busy}
         message={message}
@@ -1332,7 +1369,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         onMessages={() => (bottomOpen ? setBottomOpen(false) : setBottomTab("messages"))}
         rightOpen={rightOpen}
         rightLabel={rightTabs(ctx === "pcb").find((t) => t.id === rightTab)?.label ?? "Properties"}
-        onRight={() => setRightOpen((o) => !o)}
+        onRight={() => (rightOpen ? closeRight() : setRightOpen(true))}
       />
       </div>
       {dialog === "new" && <NewProjectDialog onOpened={onOpened} onLost={onClosed} onClose={() => setDialog(null)} />}
@@ -1412,8 +1449,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
           revision={revision}
           busy={busy}
           blocked={snapshot.project.pcb.board.outline.length === 0 ? "This board has no outline yet: draw one in the PCB editor (Board outline tool) before exporting." : undefined}
+          error={exportError}
           onRun={exportGerbers}
-          onClose={() => setDialog(null)}
+          onClose={() => (setExportError(null), setDialog(null))}
         />
       )}
       {help && <ShortcutHelp actions={visibleIn(allActions, ctx).filter((a) => keysOf(a).length > 0)} editor={editorKeys(ctx)} onClose={() => setHelp(false)} />}

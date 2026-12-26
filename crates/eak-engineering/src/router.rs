@@ -60,10 +60,15 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 mod diffpair;
 mod negotiate;
+mod scope;
+mod single;
+
+pub use scope::{hooks, with_hooks, Checkpoint, Clock, Hooks, RouteRegion};
+pub use single::{route_pair, tune, PairAsk, PairPath, TuneAsk, TunedNet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedTrack {
@@ -126,7 +131,8 @@ pub struct PassSummary {
 pub enum FailReason {
     /// Fixed copper, drills, keep-outs or the board edge close every path.
     NoPath,
-    /// Other routes of this run close the path (`RouteFailure::blocked_by`).
+    /// Other routes of this run, or tracks and vias that were there before, close the path
+    /// (`RouteFailure::blocked_by`).
     BlockedByRoutes,
     /// No track of the net's width can leave the pad.
     PadNotEscapable,
@@ -139,6 +145,21 @@ pub enum FailReason {
     /// The declared current needs more copper than a track from the pad can carry
     /// (`RouteFailure::pour`).
     PourNeeded,
+}
+
+impl FailReason {
+    /// The name it has in JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            FailReason::NoPath => "no_path",
+            FailReason::BlockedByRoutes => "blocked_by_routes",
+            FailReason::PadNotEscapable => "pad_not_escapable",
+            FailReason::LayerNotAllowed => "layer_not_allowed",
+            FailReason::BudgetExhausted => "budget_exhausted",
+            FailReason::PourSplit => "pour_split",
+            FailReason::PourNeeded => "pour_needed",
+        }
+    }
 }
 
 /// Copper area that carries a net no track can: the arguments of `AddZone`, and the vias.
@@ -222,6 +243,34 @@ pub struct RouteReport {
     /// Every declared pair, also one this run had nothing to route for.
     #[serde(default)]
     pub pairs: Vec<PairOutcome>,
+    /// Nets with pads on both sides of `RouterOptions::region`: only what lies inside was routed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossing_region: Vec<String>,
+    /// Nets taken over from a run that was stopped before it could write them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resumed: Vec<String>,
+    /// Nothing was written: this is what the run would do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+}
+
+/// Why each open connection is open, one net at a time on the board as it is: `diagnose`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteDiagnosis {
+    pub open_connections: usize,
+    /// Connections that find a way when their net is routed alone.
+    pub routable_connections: usize,
+    /// How many of the others are open for each reason.
+    pub blocked_by_reason: BTreeMap<String, usize>,
+    /// Per net: `routed` = every connection finds a way alone, with the length and vias it takes.
+    pub nets: Vec<NetOutcome>,
+    /// Nets there was no time for: UNKNOWN, not blocked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_evaluated: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossing_region: Vec<String>,
+    pub grid_pitch: Nm,
+    pub routing_layers: Vec<CopperLayer>,
 }
 
 /// What became of one declared pair, over all its copper on the board.
@@ -274,6 +323,8 @@ pub enum PairFail {
     NoEscape,
     /// Coupled it left more connections open than routed as two nets.
     CostsConnections,
+    /// The time for pairs was used up first.
+    TimeLimit,
 }
 
 /// Routed state of one differential pair: a declared one (`Constraints::diff_pairs`, routed
@@ -367,6 +418,20 @@ pub struct RouteResult {
     /// The search effort limit ended the negotiation early.
     #[serde(default)]
     pub effort_exhausted: bool,
+    /// The time limit ended the search with connections open.
+    #[serde(default)]
+    pub time_limited: bool,
+    /// See `RouteReport`.
+    #[serde(default)]
+    pub crossing_region: Vec<String>,
+    #[serde(default)]
+    pub resumed: Vec<String>,
+    /// Nets `diagnose` had no time for.
+    #[serde(default)]
+    pub not_evaluated: Vec<String>,
+    /// What `tune` did to each net.
+    #[serde(default)]
+    pub tuned: Vec<TunedNet>,
 }
 
 impl RouteResult {
@@ -385,6 +450,9 @@ impl RouteResult {
             grid_pitch: self.grid_pitch,
             routing_layers: self.routing_layers.clone(),
             pairs: self.pair_outcomes.clone(),
+            crossing_region: self.crossing_region.clone(),
+            resumed: self.resumed.clone(),
+            dry_run: false,
         }
     }
 }
@@ -525,18 +593,41 @@ pub struct RouterOptions {
     /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped, and
     /// always when the project declares that (`ManufacturingConfig::vias_filled_capped`).
     pub vias_in_pads: bool,
-    /// Seconds after which the search stops and what is routed is returned. Boards that need less
-    /// route the same on every machine. Unset: 120, or 0.4 for each pad with a net if that is more.
+    /// Seconds after which the run returns with what is routed, the analysis of the result
+    /// included. Boards that need less route the same on every machine. Unset: 120, or 0.4 for each
+    /// pad with a net if that is more.
     pub max_seconds: Option<u64>,
+    /// Polygon new copper stays inside. Only connections between pads whose centres are inside are
+    /// routed; of a net that crosses the boundary that is the part inside.
+    pub region: Option<Vec<Point>>,
+    /// Never move copper that is already there. Otherwise tracks of less important nets may be
+    /// pushed aside for a connection that finds no other way.
+    pub keep_existing: bool,
     /// When `max_seconds` are over; set by `route`.
     #[doc(hidden)]
-    pub deadline: Option<Instant>,
+    pub clock: Clock,
+    /// Set by `route` from `with_hooks`.
+    #[doc(hidden)]
+    pub hooks: Hooks,
+    /// Set by `diagnose`.
+    #[doc(hidden)]
+    pub diagnose: bool,
+    /// Set by `route_pair`.
+    #[doc(hidden)]
+    pub pair: Option<PairPath>,
+    /// Set by `tune`.
+    #[doc(hidden)]
+    pub tune: Option<TuneAsk>,
 }
 
 impl RouterOptions {
     fn late(&self) -> bool {
-        let over = self.deadline.is_some_and(|t| Instant::now() >= t);
-        over || eak_core::budget::stopping().is_some()
+        self.clock.late()
+    }
+
+    fn inside(&self, at: Point) -> bool {
+        let region = self.region.as_ref();
+        region.is_none_or(|r| point_in_polygon(at, r))
     }
 }
 
@@ -545,6 +636,12 @@ static PROGRESS: OnceLock<fn(&str)> = OnceLock::new();
 /// Have `tell` called with a line of text after each pass of every later run in this process.
 pub fn on_progress(tell: fn(&str)) {
     let _ = PROGRESS.set(tell);
+}
+
+fn progress(line: impl FnOnce() -> String) {
+    if let Some(tell) = PROGRESS.get() {
+        tell(&line());
+    }
 }
 
 impl Default for RouterOptions {
@@ -562,7 +659,13 @@ impl Default for RouterOptions {
             effort: 400,
             vias_in_pads: false,
             max_seconds: None,
-            deadline: None,
+            region: None,
+            keep_existing: true,
+            clock: Clock::default(),
+            hooks: Hooks::default(),
+            diagnose: false,
+            pair: None,
+            tune: None,
         }
     }
 }
@@ -650,6 +753,8 @@ struct Env<'a> {
     outside: &'a [bool],
     /// Board edge as segments: the outline and every cut-out.
     edges: &'a [(Point, Point)],
+    /// `RouterOptions::region`.
+    region: Option<&'a [Point]>,
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
     /// Areas tracks of other nets keep out of (DRC-041).
@@ -712,7 +817,9 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .collect();
     let mut board = crate::isolation::effective_project(p).into_owned();
     board.constraints.diff_pairs = sized.iter().map(|s| s.rule.clone()).collect();
-    let mut res = route_board(&board, opts);
+    let mut opts = opts.clone();
+    opts.hooks = hooks();
+    let mut res = route_board(&board, &opts);
     for (d, s) in declared.iter().zip(sized) {
         let how = s.notes.join("; ");
         let mut reports = res.pairs.iter_mut();
@@ -742,18 +849,62 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     res
 }
 
+/// Why connections are open, without routing: every net is tried alone on the board as it is, so
+/// nets that only get in each other's way count as routable. Declared pairs are tried as two nets.
+pub fn diagnose(p: &Project, opts: &RouterOptions) -> RouteDiagnosis {
+    let board = crate::isolation::effective_project(p).into_owned();
+    let opts = RouterOptions {
+        diagnose: true,
+        vias_in_pads: opts.vias_in_pads || p.manufacturing.vias_filled_capped,
+        clock: Clock::new(
+            Instant::now(),
+            opts.max_seconds.unwrap_or(DIAGNOSE_SECONDS),
+            Default::default(),
+            hooks().stop,
+        ),
+        ..opts.clone()
+    };
+    let run = route_once(&board, &opts, false, &BTreeSet::new());
+    let nets = run.result.outcomes;
+    let mut blocked_by_reason: BTreeMap<String, usize> = BTreeMap::new();
+    for f in nets.iter().flat_map(|o| &o.failures) {
+        let name = f.reason.name().to_string();
+        *blocked_by_reason.entry(name).or_default() += 1;
+    }
+    let tried: usize = nets.iter().map(|o| o.connections).sum();
+    let blocked: usize = blocked_by_reason.values().sum();
+    RouteDiagnosis {
+        open_connections: run.nets.values().sum(),
+        routable_connections: tried.saturating_sub(blocked),
+        blocked_by_reason,
+        nets,
+        not_evaluated: run.result.not_evaluated,
+        crossing_region: run.result.crossing_region,
+        grid_pitch: run.result.grid_pitch,
+        routing_layers: run.result.routing_layers,
+    }
+}
+
+/// Seconds `diagnose` takes at most, if the caller says nothing.
+const DIAGNOSE_SECONDS: u64 = 30;
+
 /// Runs with the nets that stayed open routed first, when the first run leaves some open.
 const RETRIES: usize = 2;
+/// Analyses of the whole board that follow the search, here and in the command that asked.
+const ANALYSES: u32 = 6;
 
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut opts = opts.clone();
     opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
+    let start = Instant::now();
     let geo = BoardGeometry::build(p);
+    let analysis = start.elapsed();
     let seconds = opts.max_seconds.unwrap_or_else(|| {
         let joined = |c: &&CopperItem| c.kind == ItemKind::Pad && !c.net.is_empty();
         (geo.copper.iter().filter(joined).count() as u64 * 2 / 5).max(120)
     });
-    opts.deadline = Instant::now().checked_add(Duration::from_secs(seconds));
+    let stop = opts.hooks.stop.clone();
+    opts.clock = Clock::new(start, seconds, analysis * ANALYSES, stop);
     let mut first: BTreeSet<String> = BTreeSet::new();
     let begun = Instant::now();
     let (mut run, mut open) = settle(p, &opts, &first);
@@ -771,17 +922,24 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         first.extend(last.iter().map(|(net, _)| net.clone()));
         // A run that would be cut short is no better, and makes the result depend on the machine.
         let end = Instant::now().checked_add(took);
-        let short = opts.deadline.zip(end).is_some_and(|(d, end)| end > d);
+        let short = opts.clock.soft.zip(end).is_some_and(|(d, end)| end > d);
         let spent = run.result.effort_exhausted || short;
         if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
             break;
         }
+        progress(|| {
+            let (left, took) = (open.len(), took.as_secs_f64());
+            format!(
+                "AutoRoute: {left} connection(s) open after {took:.1} s, their nets go first now"
+            )
+        });
         let (next, left) = settle(p, &opts, &first);
         if left.len() < open.len() {
             (run, open) = (next, left.clone());
         }
         last = left;
     }
+    run.result.time_limited = !open.is_empty() && opts.late();
     if opts.vias_in_pads {
         note_vias_on_pads(p, &pads, &mut run.result);
     } else if !open.is_empty() && guarded(p, &pads).contains(&true) {
@@ -992,7 +1150,7 @@ fn settle(
         return (run, vec![]);
     }
     let mut after = with_routes(p, &run.result);
-    let mut open = open_connections(&after, &mut run);
+    let mut open = open_connections(&after, opts, &mut run);
     // A thin track is no repair for a pour that carries a load: that connection stays failed.
     let guards = protected::guards(p, &crate::copper::items(p));
     let load = |net: &String| guards.iter().any(|g| g.pour && g.nets.contains(net));
@@ -1016,7 +1174,7 @@ fn settle(
         run.result.tracks.extend(more.tracks);
         run.result.vias.extend(more.vias);
         after = with_routes(p, &run.result);
-        open = open_connections(&after, &mut run);
+        open = open_connections(&after, opts, &mut run);
     }
     (run, open)
 }
@@ -1105,13 +1263,23 @@ fn with_routes(p: &Project, res: &RouteResult) -> Project {
 /// The connections of the run's nets that the copper of `after` leaves open, each with the
 /// router's reason for the open connection nearest to it. A net that was whole before the run and
 /// is not any more, because new routes cut its pour, becomes one of the run's nets.
-fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure)> {
-    let ratsnest = crate::copper::analyse(after).ratsnest;
+fn open_connections(
+    after: &Project,
+    opts: &RouterOptions,
+    run: &mut Run,
+) -> Vec<(String, RouteFailure)> {
+    let (mut ratsnest, within) = airwires(&BoardGeometry::build(after), opts);
+    let mut opened: BTreeSet<String> = BTreeSet::new();
     for (net, n) in per_net(&ratsnest) {
         // Whole before the run, or in fewer pieces: the run opened it.
-        if run.before.get(&net).is_none_or(|was| n > *was) {
-            run.nets.entry(net).or_insert(n);
+        if run.before.get(&net).is_none_or(|was| n > *was) && !run.nets.contains_key(&net) {
+            opened.insert(net.clone());
+            run.nets.insert(net, n);
         }
+    }
+    if let Some(within) = within {
+        ratsnest.retain(|(net, _, _)| opened.contains(net));
+        ratsnest.extend(within.into_iter().filter(|x| !opened.contains(&x.0)));
     }
     let run = &*run;
     let apart = |f: &RouteFailure, a: Point, b: Point| {
@@ -1148,6 +1316,19 @@ fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure
             (net, failure)
         })
         .collect()
+}
+
+/// Open connections: from pad to pad, net and ends.
+type Airwires = Vec<(String, Point, Point)>;
+
+/// Every open connection of the board, and with a region those between pads inside it.
+fn airwires(geo: &BoardGeometry, opts: &RouterOptions) -> (Airwires, Option<Airwires>) {
+    let all = geo.connectivity().ratsnest;
+    let within = opts.region.as_ref().map(|_| {
+        let inside = |at: Point| opts.inside(at);
+        crate::copper::analyse_among(&geo.copper, &geo.fills, &inside).ratsnest
+    });
+    (all, within)
 }
 
 /// The copper area net `net` needs, if its declared current asks for more than its class width.
@@ -1199,8 +1380,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         ..Default::default()
     };
     let mut geo = BoardGeometry::build(p);
-    let airwires = geo.connectivity().ratsnest;
-    let before = per_net(&airwires);
+    let (all, within) = airwires(&geo, opts);
+    let before = per_net(&all);
+    let airwires = within.unwrap_or(all);
     // From here on the copper is what routes keep clear of: bare holes block every layer
     // (ADR-0079). They join nothing, so connectivity is taken first.
     geo.copper.extend(hole_obstacles(p));
@@ -1342,7 +1524,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
                 .any(|&(a, b)| point_segment_distance(pt, a, b) < edge);
             let out = !point_in_polygon(pt, outline)
                 || geo.cutouts.iter().any(|cut| point_in_polygon(pt, cut));
-            if out || near {
+            let apart = !opts.inside(pt);
+            if out || near || apart {
                 let i = base.idx(cc, r);
                 for plane in base.owner.iter_mut() {
                     plane[i] = MULTI;
@@ -1433,6 +1616,21 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
     if let Some(only) = &opts.nets {
         todo.retain(|(n, _, _)| only.contains(n));
     }
+    if opts.region.is_some() {
+        // More open connections than the ones inside, or a pad outside that is joined already.
+        let inside = per_net(&todo);
+        let beyond = |net: &String| before.get(net) > inside.get(net);
+        let mut pads = copper.iter().filter(|it| it.kind == ItemKind::Pad);
+        let mut crossing: BTreeSet<String> = BTreeSet::new();
+        let wanted = |net: &String| opts.nets.as_ref().is_none_or(|only| only.contains(net));
+        pads.by_ref()
+            .filter(|it| beyond(&it.net) && wanted(&it.net))
+            .filter(|it| opts.inside(it.shape.bbox().center()))
+            .for_each(|it| {
+                crossing.insert(it.net.clone());
+            });
+        result.crossing_region = crossing.into_iter().collect();
+    }
     crate::priority::order_connections(p, &mut todo);
     let todo_nets: BTreeSet<String> = todo.iter().map(|(n, _, _)| n.clone()).collect();
     // Declared pairs come first; name detection only pairs nets no declared pair names.
@@ -1462,7 +1660,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
             .collect(),
         &pairs,
     );
-    if conns.is_empty() {
+    if conns.is_empty() && opts.tune.is_none() {
         return Run {
             result,
             nets: BTreeMap::new(),
@@ -1505,6 +1703,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         base: &base,
         outside: &outside,
         edges: &edges,
+        region: opts.region.as_deref(),
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
         guards: &guards,
@@ -1515,8 +1714,42 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         via_hole_inflate,
     };
 
-    // Declared pairs first, coupled, around the fixed copper.
-    let mut placed: Vec<Placed> = vec![];
+    if let Some(ask) = &opts.tune {
+        let (changed, tuned) = single::lengthen_nets(&env, ask);
+        (result.tracks, _) = copper_of(changed.iter(), &layers);
+        result.replaced_tracks = moved_ids(changed.iter()).into_iter().collect();
+        result.tuned = tuned;
+        return Run {
+            result,
+            nets: BTreeMap::new(),
+            before,
+            open: vec![],
+        };
+    }
+
+    if opts.diagnose {
+        let mut nets: BTreeMap<String, usize> = BTreeMap::new();
+        for c in &conns {
+            *nets.entry(c.net.clone()).or_insert(0) += 1;
+        }
+        let names: Vec<String> = nets.keys().cloned().collect();
+        let found = negotiate::diagnose(&env, &names);
+        result.outcomes = found.outcomes;
+        result.not_evaluated = found.not_evaluated;
+        result.grid_pitch = found.pitch;
+        return Run {
+            result,
+            nets,
+            before,
+            open: vec![],
+        };
+    }
+
+    // Nets a killed run had finished, then declared pairs, coupled, around the fixed copper.
+    let mut placed: Vec<Placed> = seeded(&env, &todo_nets);
+    let resumed: BTreeSet<String> = placed.iter().map(|pl| pl.net.clone()).collect();
+    result.resumed = resumed.iter().cloned().collect();
+    let pairs_until = opts.clock.pairs_until();
     let mut pair_notes: BTreeMap<usize, String> = BTreeMap::new();
     let mut pair_fails: BTreeMap<usize, PairFail> = BTreeMap::new();
     // Connections of pairs that needed the escape router: given up if they cost connections.
@@ -1535,6 +1768,15 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         let Some(Ok(rule)) = coupled.get(&conns[ip].net) else {
             continue;
         };
+        if resumed.contains(&conns[ip].net) || resumed.contains(&conns[inn].net) {
+            continue;
+        }
+        if opts.late() || pairs_until.is_some_and(|t| Instant::now() >= t) {
+            pair_fails.insert(ip, PairFail::TimeLimit);
+            let why = "one connection routed as two single nets: TIME_LIMIT: the time for pairs was used up; route the pair alone, or give more max_seconds";
+            pair_notes.insert(ip, why.into());
+            continue;
+        }
         let costs = Costs { congestion: &cong };
         let several = |net: &String| conns.iter().filter(|c| &c.net == net).count() > 1;
         let several = several(&conns[ip].net) || several(&conns[inn].net);
@@ -1570,7 +1812,11 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
     // The positive net of a pair that got a serpentine, and the note about it.
     let mut matched: Vec<(String, String)> = vec![];
     // First what is left of the nets of coupled pairs, and their lengths, while there is room.
-    let begun: BTreeSet<&str> = placed.iter().map(|pl| pl.net.as_str()).collect();
+    let begun: BTreeSet<&str> = placed
+        .iter()
+        .map(|pl| pl.net.as_str())
+        .filter(|net| !resumed.contains(*net))
+        .collect();
     let rest: Vec<String> = nets
         .iter()
         .filter(|n| begun.contains(n.as_str()))
@@ -1680,7 +1926,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
                 b: o.failure.to,
             };
             let costs = Costs { congestion: &cong };
-            let pushed = (may_shove && !env.opts.late())
+            let pushed = (may_shove && !opts.keep_existing && !env.opts.late())
                 .then(|| shove(&env, &conn, usize::MAX, &placed, &costs))
                 .flatten()
                 .filter(|(route, _)| via_on_pad(&env, route).is_none());
@@ -1707,36 +1953,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
     }
 
     let mut notes: BTreeSet<String> = matched.into_iter().map(|(_, n)| n).collect();
+    (result.tracks, result.vias) = copper_of(placed.iter(), &layers);
     for pl in &placed {
-        for (l, a, b, width) in pl.tracks() {
-            result.tracks.push(RoutedTrack {
-                layer: layers[l],
-                a,
-                b,
-                width,
-                net: pl.net.clone(),
-            });
-        }
-        for v in &pl.vias {
-            result.vias.push(RoutedVia {
-                position: *v,
-                drill: pl.via_drill,
-                diameter: pl.via_diameter,
-                net: pl.net.clone(),
-                from: layers[0],
-                to: layers[nl - 1],
-            });
-        }
-        for (v, s) in &pl.blind {
-            result.vias.push(RoutedVia {
-                position: *v,
-                drill: s.drill,
-                diameter: s.diameter,
-                net: pl.net.clone(),
-                from: layers[s.lo],
-                to: layers[s.hi],
-            });
-        }
         if let Some(s) = specs.get(&pl.net) {
             for note in &s.notes {
                 if !note.starts_with("no declared current") {
@@ -1794,6 +2012,109 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         before,
         open,
     }
+}
+
+/// `placed` as tracks and vias of the board.
+fn copper_of<'a>(
+    placed: impl Iterator<Item = &'a Placed>,
+    layers: &[CopperLayer],
+) -> (Vec<RoutedTrack>, Vec<RoutedVia>) {
+    let (mut tracks, mut vias) = (vec![], vec![]);
+    for pl in placed {
+        for (l, a, b, width) in pl.tracks() {
+            tracks.push(RoutedTrack {
+                layer: layers[l],
+                a,
+                b,
+                width,
+                net: pl.net.clone(),
+            });
+        }
+        for v in &pl.vias {
+            vias.push(RoutedVia {
+                position: *v,
+                drill: pl.via_drill,
+                diameter: pl.via_diameter,
+                net: pl.net.clone(),
+                from: layers[0],
+                to: layers[layers.len() - 1],
+            });
+        }
+        for (v, s) in &pl.blind {
+            vias.push(RoutedVia {
+                position: *v,
+                drill: s.drill,
+                diameter: s.diameter,
+                net: pl.net.clone(),
+                from: layers[s.lo],
+                to: layers[s.hi],
+            });
+        }
+    }
+    (tracks, vias)
+}
+
+/// The nets of `Hooks::seed` that this run is to route and whose copper still breaks no rule.
+fn seeded(env: &Env, todo: &BTreeSet<String>) -> Vec<Placed> {
+    let Some(seed) = &env.opts.hooks.seed else {
+        return vec![];
+    };
+    let plane = |l: CopperLayer| env.layers.iter().position(|x| *x == l);
+    let last = env.layers.len() - 1;
+    let mut out: Vec<Placed> = vec![];
+    for net in seed.nets.iter().filter(|n| todo.contains(*n)) {
+        let (Some(&id), Some(spec)) = (env.net_ids.get(net), env.specs.get(net)) else {
+            continue;
+        };
+        let mut pl = Placed {
+            conn: usize::MAX,
+            net: net.clone(),
+            id,
+            widths: env.widths(net),
+            via_drill: spec.via_drill,
+            via_diameter: spec.via_diameter,
+            segs: vec![],
+            necks: vec![],
+            vias: vec![],
+            blind: vec![],
+            shapes: vec![],
+            pair: false,
+            moved: None,
+        };
+        let mut known = true;
+        for t in seed.tracks.iter().filter(|t| &t.net == net) {
+            match plane(t.layer).filter(|l| env.routable.contains(l)) {
+                Some(l) if t.width == pl.widths[l] => pl.segs.push((l, t.a, t.b)),
+                Some(l) => pl.necks.push((l, t.a, t.b, t.width)),
+                None => known = false,
+            }
+        }
+        for v in seed.vias.iter().filter(|v| &v.net == net) {
+            let (drill, diameter) = (v.drill, v.diameter);
+            match (plane(v.from), plane(v.to)) {
+                (Some(0), Some(hi)) if hi == last && drill == spec.via_drill => {
+                    known &= diameter == spec.via_diameter;
+                    pl.vias.push(v.position);
+                }
+                (Some(lo), Some(hi)) => {
+                    let span = SpanRule {
+                        lo,
+                        hi,
+                        drill,
+                        diameter,
+                    };
+                    known &= env.base.spans.contains(&span);
+                    pl.blind.push((v.position, span));
+                }
+                _ => known = false,
+            }
+        }
+        pl.shapes = placed_shapes(&pl, env.layers.len());
+        if known && !pl.shapes.is_empty() && conflict(env, &pl, &out).is_none() {
+            out.push(pl);
+        }
+    }
+    out
 }
 
 /// How many of `connections` each net has.
@@ -1872,11 +2193,7 @@ fn match_group(
     let delay = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.ps);
     let last = all.iter().map(delay).fold(0.0, f64::max);
     let first = all.iter().map(delay).fold(f64::INFINITY, f64::min);
-    // The slowest layer turns the least length into the allowed delay.
-    let slow = netlen::track_delays(&env.p.pcb.board.stackup);
-    let slow = slow.into_iter().fold(1.0, f64::max);
-    let timed = g.max_skew_ps.map(|ps| (ps / slow * 1e6) as Nm);
-    let Some(tolerance) = g.tolerance.into_iter().chain(timed).min() else {
+    let Some(tolerance) = netlen::group_tolerance(env.p, g) else {
         return vec![note(format!(
             "about {:.0} ps between the slowest and the fastest net, not evaluated: no max_skew_ps is declared, so nothing was lengthened [DRC-040]",
             last - first
@@ -1944,6 +2261,9 @@ fn finish_pairs(env: &Env, rest: &[String], placed: &[Placed]) -> Option<negotia
     ];
     let mut best: Option<((usize, usize), negotiate::Outcome)> = None;
     for order in orders {
+        if best.is_some() && env.opts.late() {
+            break;
+        }
         let mut all = placed.to_vec();
         let mut last: Option<negotiate::Outcome> = None;
         for nets in order.iter().filter(|nets| !nets.is_empty()) {
@@ -2059,6 +2379,9 @@ fn best_trunk(
     let far = ends(cp.b, nb);
     for (pa, qa) in ends(cp.a, na) {
         for &(pb, qb) in &far {
+            if env.opts.late() && (best.is_some() || why.is_some()) {
+                break;
+            }
             let conn = |c: &Conn, a: Point, b: Point| Conn {
                 net: c.net.clone(),
                 a,
@@ -2770,6 +3093,9 @@ fn blocker(env: &Env, l: usize, pt: Point, net: &str, placed: &[Placed]) -> Stri
             pl.net
         );
     }
+    if env.region.is_some_and(|r| !scope::holds(r, (pt, pt), 0.0)) {
+        return "the boundary of the region of this run".into();
+    }
     "the board edge or a cut-out (edge clearance) [DRC-005]".into()
 }
 
@@ -2879,7 +3205,7 @@ fn violation_hiding(
         }
         for pl in placed.iter().filter(|pl| pl.net != net) {
             for (pl_l, ps) in &pl.shapes {
-                if pl_l != l {
+                if pl_l != l || !near.intersects(&ps.bbox()) {
                     continue;
                 }
                 let d = distance(s, ps);
@@ -2922,6 +3248,16 @@ fn violation_hiding(
                 me.label(),
                 layer.name(),
                 mm(edge)
+            ));
+        }
+        if env
+            .region
+            .is_some_and(|r| !scope::holds(r, (a, b), s.radius))
+        {
+            return Some(format!(
+                "{} on {} would leave the region of this run",
+                me.label(),
+                layer.name()
             ));
         }
         for h in &env.geo.holes {

@@ -20,6 +20,8 @@ pub mod catalogue;
 pub mod cli_chat;
 pub mod conversations;
 pub mod eco;
+pub mod export_save;
+pub mod exports;
 pub mod home;
 pub mod kicad;
 pub mod libcatalog;
@@ -730,7 +732,7 @@ pub fn harness_call(
     let ctx = &req.context;
     let wanted = ctx.project.dir.as_deref();
     let spec = eak_harness::tools::find_spec(&req.tool);
-    let reads = spec.is_some_and(|t| eak_harness::reads_only(&t));
+    let reads = spec.is_some_and(|t| eak_harness::lock_free(&t, &req.args));
     if let Some(mut engine) = wanted.filter(|_| reads).and_then(|dir| s.reading(dir)) {
         return eak_harness::handle(&mut engine, ctx, "app", &req.tool, &req.args);
     }
@@ -943,17 +945,22 @@ pub fn acknowledge_recovery(s: &Session) -> Result<Snapshot, String> {
     })?
 }
 
+/// The report of one check. Nothing is saved.
+fn check_report(p: &Project, check: Check) -> Report {
+    match check {
+        Check::Erc => erc::run(p),
+        Check::Drc => drc::run(p),
+        Check::Dfm => eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
+    }
+}
+
 /// Run ERC, DRC or DFM on the current revision and record the report as evidence.
 pub fn run_check(s: &Session, check: Check) -> Result<CheckResult, String> {
     // The check runs on the shared copy without the engine lock, so edits stay responsive. Its
     // evidence is saved only if the project is still at the revision it checked: a stale result
     // is rejected, never recorded against a newer revision.
     let (key, p) = s.shared_project()?;
-    let report = match check {
-        Check::Erc => erc::run(&p),
-        Check::Drc => drc::run(&p),
-        Check::Dfm => eak_validation::dfm::run(&p, &eak_validation::dfm::default_profile(&p)),
-    };
+    let report = check_report(&p, check);
     let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
     s.with_engine_at(&key, |e| {
         let evidence_path = match e.dir() {
@@ -1384,35 +1391,13 @@ pub fn footprint_candidates(
     }
     Ok(out)
 }
-/// Result of a manufacturing export: the manifest plus the revision-bound check reports.
+/// What an export contains (`exports.rs`): the manifest plus the revision-bound check reports.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExportResult {
+    /// Folder of the copy kept with the project.
     pub out_dir: String,
     pub manifest: eak_manufacturing::Manifest,
     pub reports: Vec<Report>,
-}
-
-/// Run ERC, DRC, MECH and DFM on the current revision (saving each as evidence), then write
-/// Gerber, Excellon, BOM, CPL and the zipped fab pack with its README into `<project>/output/rev-<N>`. The package status is
-/// DRAFT unless every gate passes; it is never called manufacturing-ready.
-pub fn export_manufacturing(s: &Session) -> Result<ExportResult, String> {
-    // Checks and file generation run on the shared copy of one revision, without the engine
-    // lock. The lock is taken once to save the evidence, and only if the project is still at
-    // that revision; the output goes to `rev-<N>` of the revision that was checked.
-    let (key, p) = s.shared_project()?;
-    let dir = key
-        .dir
-        .clone()
-        .ok_or("export needs a saved project folder")?;
-    let reports = release_reports(s, &key, &p)?;
-    let out = dir.join("output").join(format!("rev-{}", p.revision));
-    let refs: Vec<&Report> = reports.iter().collect();
-    let manifest = eak_manufacturing::compile(&p, &refs, &out)?;
-    Ok(ExportResult {
-        out_dir: out.display().to_string(),
-        manifest,
-        reports,
-    })
 }
 
 /// The BOM table a configuration produces for the current revision (the BOM dialog's preview;
@@ -1425,98 +1410,20 @@ pub fn bom_table(
     eak_manufacturing::bom_config::table(&p, &parts::stored_records(s), config)
 }
 
-/// Export a configured BOM (CSV or XLSX, plus its configuration JSON) into
-/// `<project>/output/rev-<N>/bom` with a revision-bound manifest; DRAFT unless the release
-/// gate (ERC, DRC, MECH, DFM on this revision) passes.
-pub fn export_bom(
-    s: &Session,
-    bom: eak_manufacturing::outputs::BomRequest,
-) -> Result<ExportResult, String> {
-    let request = eak_manufacturing::outputs::OutputRequest {
-        bom: Some(bom),
-        ..Default::default()
-    };
-    export_outputs(s, "bom", &request)
-}
-
-/// Export schematic PDF/SVG and IPC-D-356/JSON netlists into
-/// `<project>/output/rev-<N>/documents` with a revision-bound manifest. A BOM in the request
-/// is ignored here (it has its own dialog and folder).
-pub fn export_documents(
-    s: &Session,
-    mut request: eak_manufacturing::outputs::OutputRequest,
-) -> Result<ExportResult, String> {
-    request.bom = None;
-    export_outputs(s, "documents", &request)
-}
-
-/// Result of [`export_findings`]: the file written and the check it wrote, so the Findings
-/// panel shows exactly the report that was exported.
-#[derive(Debug, Clone, Serialize)]
-pub struct FindingsExport {
-    pub path: String,
-    pub result: CheckResult,
-}
-
-/// Phase 1 B5: run `check` on the current revision (saving its evidence, as a check run does) and
-/// write that report as CSV or JSON into `<project>/output/rev-<N>/findings`. The report is the
-/// engine's, recomputed here, never the UI's copy.
-pub fn export_findings(
-    s: &Session,
-    check: Check,
-    format: eak_manufacturing::findings_export::FindingsFormat,
-) -> Result<FindingsExport, String> {
-    let (key, _) = s.shared_project()?;
-    let dir = key.dir.ok_or("export needs a saved project folder")?;
-    let result = run_check(s, check)?;
-    let out = dir
-        .join("output")
-        .join(format!("rev-{}", result.report.revision))
-        .join("findings");
-    let path = eak_manufacturing::findings_export::export_findings(&result.report, &out, format)?;
-    Ok(FindingsExport {
-        path: path.display().to_string(),
-        result,
-    })
-}
-
-fn export_outputs(
-    s: &Session,
-    folder: &str,
-    request: &eak_manufacturing::outputs::OutputRequest,
-) -> Result<ExportResult, String> {
-    if request.is_empty() {
-        return Err("choose at least one output to export".into());
-    }
-    let (key, p) = s.shared_project()?;
-    let dir = key
-        .dir
-        .clone()
-        .ok_or("export needs a saved project folder")?;
-    let reports = release_reports(s, &key, &p)?;
-    let out = dir
-        .join("output")
-        .join(format!("rev-{}", p.revision))
-        .join(folder);
-    let refs: Vec<&Report> = reports.iter().collect();
-    let manifest =
-        eak_manufacturing::outputs::export(&p, &refs, &parts::stored_records(s), &out, request)?;
-    Ok(ExportResult {
-        out_dir: out.display().to_string(),
-        manifest,
-        reports,
-    })
+/// The four reports a release needs. Nothing is saved.
+fn release_reports_of(p: &Project) -> Vec<Report> {
+    vec![
+        erc::run(p),
+        drc::run(p),
+        eak_validation::mech::run(p),
+        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
+    ]
 }
 
 /// ERC, DRC, MECH and DFM on the shared copy of one revision, each saved as evidence (under
 /// the engine lock, only if the project is still at that revision).
 fn release_reports(s: &Session, key: &ProjectKey, p: &Project) -> Result<Vec<Report>, String> {
-    let reports = vec![
-        erc::run(p),
-        drc::run(p),
-        eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
-    ];
+    let reports = release_reports_of(p);
     let mut evidence = Vec::with_capacity(reports.len());
     for r in &reports {
         evidence.push(serde_json::to_string_pretty(r).map_err(|err| err.to_string())?);
@@ -1731,7 +1638,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 132] = [
+pub const IPC_COMMANDS: [&str; 134] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1785,6 +1692,8 @@ pub const IPC_COMMANDS: [&str; 132] = [
     "export_bom",
     "export_documents",
     "export_findings",
+    "export_view_image",
+    "export_open",
     "release_check",
     "run_release_checks",
     "create_project",
@@ -2124,48 +2033,12 @@ pub mod cmd {
     }
 
     #[tauri::command(rename_all = "snake_case")]
-    pub async fn export_manufacturing(app: AppHandle) -> Result<ExportResult, String> {
-        blocking(app, Priority::P3, super::export_manufacturing).await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
     pub async fn bom_table(
         app: AppHandle,
         config: eak_manufacturing::bom_config::BomConfig,
     ) -> Result<eak_manufacturing::bom_config::BomTable, String> {
         // The dialog preview: interactive, never queued behind exports.
         blocking(app, Priority::P0, move |s| super::bom_table(s, &config)).await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn export_bom(
-        app: AppHandle,
-        bom: eak_manufacturing::outputs::BomRequest,
-    ) -> Result<ExportResult, String> {
-        blocking(app, Priority::P3, move |s| super::export_bom(s, bom)).await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn export_documents(
-        app: AppHandle,
-        request: eak_manufacturing::outputs::OutputRequest,
-    ) -> Result<ExportResult, String> {
-        blocking(app, Priority::P3, move |s| {
-            super::export_documents(s, request)
-        })
-        .await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn export_findings(
-        app: AppHandle,
-        check: Check,
-        format: eak_manufacturing::findings_export::FindingsFormat,
-    ) -> Result<FindingsExport, String> {
-        blocking(app, Priority::P2, move |s| {
-            super::export_findings(s, check, format)
-        })
-        .await
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -2191,7 +2064,7 @@ pub mod cmd {
 pub fn run() {
     use tauri::{Emitter, Manager};
     tauri::Builder::default()
-        // Native folder pickers for Project Home (open a project folder, choose a parent directory).
+        // Native folder pickers for Project Home, and the Save As dialog of exports (export_save.rs).
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let index = app
@@ -2265,6 +2138,12 @@ pub fn run() {
                 }
                 Err(e) => eprintln!("eak-desktop: harness endpoint unavailable: {e}"),
             }
+            app.manage(export_save::ExportState::load(
+                app.path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|d| d.join("export-folders.json")),
+            ));
             app.manage(ai::AiState::default());
             app.manage(terminal_state(app));
             // Settings › AI tools: locally installed coding-agent CLIs; headless session logs go to
@@ -2368,11 +2247,13 @@ pub fn run() {
             cmd::simulation_status,
             cmd::run_simulation,
             cmd::route_step,
-            cmd::export_manufacturing,
+            exports::cmd::export_manufacturing,
             cmd::bom_table,
-            cmd::export_bom,
-            cmd::export_documents,
-            cmd::export_findings,
+            exports::cmd::export_bom,
+            exports::cmd::export_documents,
+            exports::cmd::export_findings,
+            exports::cmd::export_view_image,
+            export_save::cmd::export_open,
             cmd::release_check,
             cmd::run_release_checks,
             ai::cmd::ai_propose,
@@ -2400,13 +2281,13 @@ pub fn run() {
             library_import::cmd::kicad_library_scan,
             library_import::cmd::kicad_library_import,
             library_import::cmd::library_db_search,
-            library_import::cmd::user_library_export,
+            exports::cmd::user_library_export,
             library_import::cmd::user_library_import,
             parts::cmd::assembly_attest,
             parts::cmd::assembly_import_parts_file,
             parts::cmd::manufacturing_preview,
             parts::cmd::part_standardisation,
-            parts::cmd::fabricator_prepare,
+            exports::cmd::fabricator_prepare,
             parts::cmd::footprint_verify,
             parts::cmd::pin_pad_verify,
             parts::cmd::component_save,
@@ -2415,12 +2296,12 @@ pub fn run() {
             workspace::cmd::close_project_by_id,
             workspace::cmd::operation_changes,
             eco::cmd::sync_preview,
-            eco::cmd::sync_preview_export,
+            exports::cmd::sync_preview_export,
             proposal::cmd::proposal_list,
             proposal::cmd::proposal_review,
             proposal::cmd::proposal_apply,
             proposal::cmd::proposal_discard,
-            proposal::cmd::proposal_export,
+            exports::cmd::proposal_export,
             proposal::activity_cmd::activity_timeline,
             proposal::weft_cmd::weft_conflicts,
             proposal::weft_cmd::weft_engineer_queue,

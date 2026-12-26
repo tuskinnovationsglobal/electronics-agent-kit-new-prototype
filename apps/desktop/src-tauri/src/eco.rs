@@ -78,38 +78,30 @@ struct EcoReport<'a> {
     note: &'static str,
 }
 
-/// Save the ECO preview at `expected_revision` as `evidence/eco-rNNNNNN.json` and return its
-/// path. The change list is recomputed here, so the report is the engine's, not the UI's.
-pub fn sync_preview_export(
+/// The ECO preview at `expected_revision` as the JSON of the Update PCB report. The change list is
+/// recomputed here, so the report is the engine's, not the UI's. Nothing is written.
+pub fn report_json(
     s: &Session,
     expected_revision: u64,
-    excluded: Vec<String>,
+    excluded: &[String],
 ) -> Result<String, String> {
     if excluded.len() > MAX_EXCLUDED || excluded.iter().any(|x| x.len() > MAX_ROW_ID) {
         return Err("the ECO report's excluded-row list is too long".into());
     }
-    s.with_engine(|e| {
-        let preview = preview_for(e, expected_revision).map_err(|err| err.to_string())?;
-        if e.dir().is_none() {
-            return Err("this project has no folder, so the ECO report cannot be saved".into());
-        }
-        let report = EcoReport {
-            kind: "eco_preview",
-            revision: preview.revision,
-            changes: &preview.changes,
-            warnings: &preview.warnings,
-            excluded: &excluded,
-            note: "preview of SyncSchematicToPcb; nothing was applied by exporting it",
-        };
-        let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
-        e.save_evidence("eco", &json)
-            .map(|p| p.display().to_string())
-            .ok_or_else(|| "the ECO report could not be saved".to_string())
-    })?
+    let preview = sync_preview(s, expected_revision)?;
+    let report = EcoReport {
+        kind: "eco_preview",
+        revision: preview.revision,
+        changes: &preview.changes,
+        warnings: &preview.warnings,
+        excluded,
+        note: "preview of SyncSchematicToPcb; nothing was applied by exporting it",
+    };
+    serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
 }
 
 /// Tauri command wrappers: argument decoding only, no logic. The preview is an interactive read
-/// (P0); exporting writes one evidence file (P1, like an edit, never queued).
+/// (P0); the export command is in `exports.rs`.
 pub mod cmd {
     use crate::cmd::blocking;
     use crate::resources::Priority;
@@ -122,18 +114,6 @@ pub mod cmd {
     ) -> Result<super::SyncPreview, String> {
         blocking(app, Priority::P0, move |s| {
             super::sync_preview(s, expected_revision)
-        })
-        .await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn sync_preview_export(
-        app: AppHandle,
-        expected_revision: u64,
-        excluded: Vec<String>,
-    ) -> Result<String, String> {
-        blocking(app, Priority::P1, move |s| {
-            super::sync_preview_export(s, expected_revision, excluded)
         })
         .await
     }

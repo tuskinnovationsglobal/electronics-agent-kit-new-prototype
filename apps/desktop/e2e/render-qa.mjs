@@ -8,7 +8,8 @@
 //   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
 //   5. the 3D board view on a populated demo board: it draws, a real click picks the right part from
 //      above (the view is not mirrored), its shaders compile, a 700-footprint board stays in few draw
-//      calls, and screenshots for people to look at, each taken after the stage's settled signal.
+//      calls, and screenshots for people to look at, each taken after the stage's settled signal; then
+//      the parts gallery, one labelled board per group of package kinds.
 //   6. the PCB layer view on the synthetic 6-layer board: real clicks on the layer tabs and the Layers
 //      panel's eye boxes, then pixels of each screenshot are judged against the panel's own colours
 //      (`layer-view.mjs`).
@@ -18,7 +19,8 @@
 // Frame rates are recorded, never a pass/fail gate: under 30 fps is reported as a shortfall.
 //
 // Env: RENDER_QA_OUT (default: new temp dir), CHROME (browser binary), RENDER_QA_UPDATE=1 (write
-// the current snapshots as the new baselines; review them before committing).
+// the current snapshots as the new baselines; review them before committing), RENDER_QA_ONLY=parts (only
+// the 3D parts gallery, with a close-up of every six parts).
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -31,6 +33,7 @@ const app = path.resolve(here, "..");
 const OUT = process.env.RENDER_QA_OUT ?? fs.mkdtempSync(path.join(os.tmpdir(), "eak-render-qa-"));
 const BASELINES = path.join(here, "render-baselines");
 const UPDATE = process.env.RENDER_QA_UPDATE === "1";
+const ONLY = process.env.RENDER_QA_ONLY ?? "";
 const PORT = Number(process.env.RENDER_QA_PORT ?? 1431);
 const DEBUG_PORT = Number(process.env.RENDER_QA_DEBUG_PORT ?? 9333);
 /** A snapshot passes when at most this share of its pixels changed. */
@@ -180,6 +183,64 @@ async function main() {
     await sleep(300);
   };
 
+  const press3d = (label) =>
+    cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
+  const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
+  // Waits for the stage's own signal that the final image is drawn and on screen; no fixed sleep.
+  const settle3d = () => cdp.eval("window.__qa.settled3d()");
+  const wheel = async (x, y, ticks) => {
+    for (let i = 0; i < Math.abs(ticks); i++) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
+      await sleep(120);
+    }
+  };
+  const check3d = (name, ok, detail) => {
+    if (!ok) failed = true;
+    results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
+  };
+
+  // The parts gallery: every package kind on labelled boards, from above, from below through the board,
+  // and without the board to see the undersides. `page:from-to` shows part of a page, larger.
+  const gallery = async (full) => {
+    const closer = async (times) => {
+      for (let i = 0; i < times; i++) await press3d("+");
+      await settle3d();
+    };
+    await open("");
+    const pages = await cdp.eval("window.__qa.gallery");
+    for (const { name, count } of pages) {
+      await open(`?view=3d&fast=1&parts=${name}`);
+      await closer(1);
+      const generic = await cdp.eval("document.querySelector('[aria-label=\"Generic models\"]')?.textContent ?? ''");
+      // Only the made-up part on the electromechanical page is unknown on purpose.
+      check3d(`gallery page ${name}: generic models`, (generic !== "") === (name === "electromech"), generic || "none");
+      await shot(`parts-${name}.png`);
+      if (name === "placement" || full) {
+        await press3d("Bottom");
+        await settle3d();
+        await shot(`parts-${name}-bottom.png`);
+        await press3d("Top");
+        await settle3d();
+        await shot(`parts-${name}-top.png`);
+      }
+      if (name === "placement") continue;
+      await open(`?view=3d&fast=1&loose=1&parts=${name}`);
+      await press3d("Bottom");
+      await settle3d();
+      await shot(`parts-${name}-underside.png`);
+      for (let i = 0; full && i < count; i += 6) {
+        await open(`?view=3d&fast=1&parts=${name}:${i}-${i + 6}`);
+        await closer(name === "chips" || name === "ics" ? 2 : 1);
+        await shot(`parts-${name}-close-${i / 6 + 1}.png`);
+      }
+    }
+  };
+  if (ONLY === "parts") {
+    await gallery(true);
+    cdp.close();
+    return;
+  }
+
   // 3. Pixel-diff snapshots of the reference boards.
   await open("");
   const boards = await cdp.eval("window.__qa.boards");
@@ -305,21 +366,6 @@ async function main() {
   await checkLayers("F.Cu-pour-deleted", "layers-g-FCu-pour-deleted.png");
 
   // 6. The 3D view. Pictures are for people to look at; drawing and picking are checked.
-  const press3d = (label) =>
-    cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
-  const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
-  // Waits for the stage's own signal that the final image is drawn and on screen; no fixed sleep.
-  const settle3d = () => cdp.eval("window.__qa.settled3d()");
-  const wheel = async (x, y, ticks) => {
-    for (let i = 0; i < Math.abs(ticks); i++) {
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
-      await sleep(120);
-    }
-  };
-  const check3d = (name, ok, detail) => {
-    if (!ok) failed = true;
-    results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
-  };
   // Shader errors do not throw: three.js logs them and draws nothing.
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__errors = []; const e = console.error; console.error = (...a) => { window.__errors.push(a.map(String).join(' ').slice(0, 1500)); e(...a); };" });
   await open("?view=3d&fast=1");
@@ -411,6 +457,8 @@ async function main() {
     await settle3d();
     await shot("3d-slow-gpu-blue.png");
   }
+
+  if (message === null) await gallery(false);
 
   // 7. Benchmark (recorded; not a gate).
   await open("");

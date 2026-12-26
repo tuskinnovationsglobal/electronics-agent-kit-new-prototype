@@ -529,6 +529,11 @@ pub fn area_keepouts(p: &Project) -> Vec<Region> {
 /// The regions a pour of `net` on `layer` stays out of. A screw may stand on the copper of its own
 /// hole.
 pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> {
+    pour_keepouts_of(p, &regions(p), net, layer)
+}
+
+/// [`pour_keepouts`] among `all`, the regions in force ([`regions`]) of `p`.
+pub fn pour_keepouts_of(p: &Project, all: &[Region], net: &str, layer: CopperLayer) -> Vec<Region> {
     let own = |r: &Region| {
         let part =
             r.id.strip_prefix(SCREW)
@@ -539,9 +544,8 @@ pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> 
             !net.is_empty() && hole.is_some_and(|h| h.net == net)
         })
     };
-    let mut out = regions(p);
-    out.retain(|r| r.forbids(RegionObject::Zones) && r.applies_to(layer) && !own(r));
-    out
+    let here = |r: &&Region| r.forbids(RegionObject::Zones) && r.applies_to(layer) && !own(r);
+    all.iter().filter(here).cloned().collect()
 }
 
 /// An antenna that is a part of its own, not a socket for one.
@@ -1209,7 +1213,7 @@ pub fn analyze(p: &Project) -> Analysis {
             "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
             "mating faces and antenna ends are inferred from the pad pattern and a courtyard symmetric about the origin; state the library rating board_edge_offset (mm) to fix the overhang",
             "antenna areas keep out parts here, and tracks, vias and pours in DRC-021; the 5 mm margin is an EAK default, not the maker's figure",
-            "not evaluated: switching-node separation, analog/digital partitioning, differential pairs, escape feasibility, copper area",
+            "not evaluated: switching-node separation, analog/digital partitioning, differential pairs beyond swapped members, escape feasibility, copper area",
             "a clean result is not a certification; run DRC / MECH / DFM for verification",
         ],
     };
@@ -1327,6 +1331,7 @@ pub fn analyze(p: &Project) -> Analysis {
     a.clusters.sort_by(|x, y| x.ic.cmp(&y.ic));
     thermal(p, &mut a);
     power_stage(p, &mut a);
+    crossed_pairs(p, &mut a);
     mounting_holes(p, &pl, &mut a);
     use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
@@ -1599,6 +1604,24 @@ fn gap_mm(p: &Project, a: (&str, &[String]), b: (&str, &[String])) -> Option<f64
     let (from, to) = (points(a), points(b));
     let all = from.iter().flat_map(|x| to.iter().map(|y| x.dist(*y)));
     all.min_by(f64::total_cmp).map(|d| d / 1e6)
+}
+
+/// Declared pairs whose members would have to cross: cheap to put right now, two vias later.
+fn crossed_pairs(p: &Project, a: &mut Analysis) {
+    for x in crate::length_plan::pairs(p) {
+        if x.swapped != Some(true) {
+            continue;
+        }
+        let message = format!(
+            "{} / {} arrive swapped at {}: between {} and {} the members have to cross, which takes vias in both and costs symmetry. Turn or flip one of the parts (MoveFootprint), or swap the two nets at one end if the interface allows it, before routing",
+            x.positive, x.negative, x.to, x.from, x.to
+        );
+        a.findings.push(Finding {
+            rule: "PLACE-PAIR-SWAPPED".into(),
+            refdes: x.to,
+            message,
+        });
+    }
 }
 
 /// The switching loops and nodes of the power stages, measured.

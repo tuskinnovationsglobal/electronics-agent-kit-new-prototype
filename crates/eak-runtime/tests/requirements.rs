@@ -208,6 +208,7 @@ fn an_agent_proposes_values_but_never_confirms_them() {
         C::Batch {
             commands: vec![set(path, ReqStatus::Confirmed, temp.clone())],
             label: None,
+            reject_if_new: vec![],
         },
     );
     // A person confirms it.
@@ -370,6 +371,7 @@ fn a_different_value_is_a_conflict_until_a_person_resolves_it() {
         C::Batch {
             commands: vec![replace],
             label: None,
+            reject_if_new: vec![],
         },
     ));
     precondition(&refused_as(
