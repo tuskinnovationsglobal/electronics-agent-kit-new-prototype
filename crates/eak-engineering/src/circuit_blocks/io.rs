@@ -81,8 +81,18 @@ pub(super) fn opto_input(b: &mut Builder, q: &OptoInput) -> Result<(), BlockErro
         ));
     }
     let ohm = Series::E24.nearest((volts - forward) / wanted)?;
-    let from = [("Vin", volts, "V"), ("Vf", forward, "V"), ("I", wanted, "A")];
-    b.value("series resistor", ohm, "Ω", "(Vin - Vf) / I, nearest E24 value", &from);
+    let from = [
+        ("Vin", volts, "V"),
+        ("Vf", forward, "V"),
+        ("I", wanted, "A"),
+    ];
+    b.value(
+        "series resistor",
+        ohm,
+        "Ω",
+        "(Vin - Vf) / I, nearest E24 value",
+        &from,
+    );
     let current = (volts - forward) / ohm;
     let from = [("Vin", volts, "V"), ("Vf", forward, "V"), ("R", ohm, "Ω")];
     b.value("LED current", current, "A", "(Vin - Vf) / R", &from);
@@ -93,7 +103,13 @@ pub(super) fn opto_input(b: &mut Builder, q: &OptoInput) -> Result<(), BlockErro
         ("pull-up", pullup, "Ω"),
         ("least CTR", LEAST_CTR, ""),
     ];
-    b.value("LED current needed", need, "A", "2 * Vcc / pull-up / CTR", &from);
+    b.value(
+        "LED current needed",
+        need,
+        "A",
+        "2 * Vcc / pull-up / CTR",
+        &from,
+    );
     if current < need {
         return Err(BlockError::Invalid(format!(
             "{:.2} mA through the LED may not pull the output low: {:.2} mA are needed; raise current_a or pullup_ohm",
@@ -178,7 +194,9 @@ pub(super) fn rs485_port(b: &mut Builder, q: &Rs485Port) -> Result<(), BlockErro
         // The driver can put at most its supply across the line.
         let r = b.resistor("line termination", LINE_OHM, supply * supply / LINE_OHM)?;
         b.chain(a_line, vec![r], &[], b_line);
-        b.note("Terminate only the two ends of the bus; pass terminate: false for a node in between.");
+        b.note(
+            "Terminate only the two ends of the bus; pass terminate: false for a node in between.",
+        );
     }
     if q.bias == Some(true) {
         let line = LINE_OHM / 2.0;
@@ -200,6 +218,8 @@ pub(super) fn rs485_port(b: &mut Builder, q: &Rs485Port) -> Result<(), BlockErro
     }
     b.warn("No surge or ESD clamp is drawn on A and B: the library has none for the -7 to 12 V range of the bus. Add one at the connector for a cable that leaves the enclosure.");
     b.note("transmit high drives the bus, low listens. Route A and B as a pair, and carry a ground with them in the cable.");
-    b.cite("TIA-485 bus: 120 Ω at both ends, 0.2 V across the idle bus with both terminations fitted");
+    b.cite(
+        "TIA-485 bus: 120 Ω at both ends, 0.2 V across the idle bus with both terminations fitted",
+    );
     Ok(())
 }

@@ -216,7 +216,7 @@ pub(crate) fn extend_search(result: &mut Value, args: &Value) {
         return;
     }
     result["nothing_found"] = json!(format!(
-        "no part of the EAK library matches all of {query:?}; the parts listed, if any, match only some of the words. Next: import_kicad_part for a symbol listed under kicad_library, or make_part with a package name and the pin table of the datasheet"
+        "no part of the EAK library matches all of {query:?}; the parts listed, if any, match only some of the words. Next: import_kicad_part for a symbol listed under kicad_library, or make_part (describe_tool, then call_tool) with a package name and the pin table of the datasheet"
     ));
     match Stock::find(None) {
         Some(stock) => result["kicad_library"] = stock.search(query),

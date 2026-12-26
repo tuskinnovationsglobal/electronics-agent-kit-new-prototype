@@ -65,7 +65,6 @@ const IF_PRESENT: &[&str] = &[
     "LayoutSchematic",
     "search_parts",
     "describe_part",
-    "make_part",
 ];
 
 fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
