@@ -293,6 +293,10 @@ fn nm_ceil(mm: f64) -> Nm {
     (mm * 1_000_000.0).ceil() as Nm
 }
 
+/// The widest track (mm) worth asking the router for. Wider copper has to be a pour: such a track
+/// leaves no pad, and the branches of the net to small parts do not need it.
+const TRACK_MAX_MM: f64 = 3.0;
+
 /// Track width and via size for `net`.
 ///
 /// * width = max(net class width, board minimum, IPC-2221 width for the declared current);
@@ -324,8 +328,18 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
             .map(|l| l.copper_oz)
             .reduce(f64::min)
     };
+    let outer = current.zip(thinnest(true)).map(|(a, oz)| (a, oz, ipc::trace_width_mm(a, false, oz, c.temp_rise_c)));
+    let wide = match outer {
+        Some((a, oz, Ok(mm))) if !poured && mm > TRACK_MAX_MM => {
+            notes.push(format!(
+                "{a} A needs {mm:.1} mm of outer copper ({oz} oz): pour {net} between its power parts (AddZone); tracks keep the class width for the branches, and DRC-008 checks the way of the current"
+            ));
+            true
+        }
+        _ => false,
+    };
     let mut sized = |internal: bool, oz: Option<f64>| -> Nm {
-        let (Some(a), Some(oz)) = (current.filter(|_| !poured), oz) else {
+        let (Some(a), Some(oz)) = (current.filter(|_| !poured && !wide), oz) else {
             return class_width;
         };
         let kind = if internal { "internal" } else { "external" };

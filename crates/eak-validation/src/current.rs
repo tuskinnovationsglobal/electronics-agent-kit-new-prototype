@@ -5,7 +5,9 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::Project;
 use eak_engineering::copper::ItemKind;
-use eak_engineering::current::{net_currents, Basis, CopperCheck, NetCurrent};
+use eak_engineering::current::{
+    net_currents, Basis, CopperCheck, NetCurrent, GENEROUS_PLATING_UM,
+};
 use eak_engineering::ipc;
 use eak_engineering::power_path::{self, Kind};
 use std::collections::BTreeMap;
@@ -104,7 +106,7 @@ pub(crate) fn weak_findings(
             );
         } else if let Some(v) = p.pcb.vias.get(id) {
             let each = ipc::MIL_PER_MM * to_mm(v.drill);
-            let plating = p.constraints.via_plating_um.unwrap_or(0.0) / 25.4;
+            let plating = p.constraints.via_plating_um.unwrap_or(GENEROUS_PLATING_UM) / 25.4;
             let count = ipc::vias_required(net.amps, each, plating, rise, 0.8).unwrap_or(1);
             let message = format!(
                 "via {id} on {} can carry {:.2} A but {:.2} A has to pass it: the way between the power parts carries {why}",

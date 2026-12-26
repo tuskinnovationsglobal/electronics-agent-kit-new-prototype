@@ -210,6 +210,10 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
     out
 }
 
+/// Barrel plating (µm) used while `via_plating_um` is not declared. More than most fabricators
+/// guarantee, so a via that fails with it fails anyway; one that passes stays UNKNOWN in DRC-027.
+pub const GENEROUS_PLATING_UM: f64 = 25.0;
+
 /// From this current on a pad joins its pour without thermal relief.
 pub const SOLID_FROM_A: f64 = 2.0;
 
@@ -397,7 +401,7 @@ fn capacity_a(p: &Project, kind: ItemKind, id: &str) -> Option<f64> {
         ItemKind::Via => {
             let v = p.pcb.vias.get(id)?;
             let mil = to_mm(v.drill) * ipc::MIL_PER_MM;
-            ipc::via_current_a(mil, c.via_plating_um? / 25.4, c.temp_rise_c).ok()
+            ipc::via_current_a(mil, c.via_plating_um.unwrap_or(GENEROUS_PLATING_UM) / 25.4, c.temp_rise_c).ok()
         }
         _ => None,
     }
@@ -486,8 +490,29 @@ fn join_pour(
     }
 }
 
+/// Supply pins and connector pads on `net` of the parts other than `source`, as (footprint, pad).
+fn loads(p: &Project, net: &str, source: &Id) -> Vec<(Id, String)> {
+    let mut out = vec![];
+    for fp in p.pcb.footprints.values().filter(|fp| fp.id != *source) {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        let connector = def.category.to_ascii_lowercase().contains("connector");
+        for pin in &def.symbol.pins {
+            use eak_core::PinType::{PowerIn, PowerOut};
+            if !connector && !matches!(pin.electrical_type, PowerIn | PowerOut) {
+                continue;
+            }
+            let pads = def.pin_map.get(&pin.number).into_iter().flatten();
+            let pads = pads.filter(|pad| fp.pad_nets.get(*pad).is_some_and(|n| n == net));
+            out.extend(pads.map(|pad| (fp.id.clone(), pad.clone())));
+        }
+    }
+    out
+}
+
 /// Check the tracks and vias of every net with a known current against what has to flow between
-/// its power parts. A net with fewer than two power parts on its copper is not judged.
+/// its power parts, or between its only power part and all its loads together.
 pub fn weak_copper(
     p: &Project,
     path: &PowerPath,
@@ -498,7 +523,12 @@ pub fn weak_copper(
     let mut out = CopperCheck::default();
     for (net, current) in currents {
         let terminals = path.trunk_terminals(net);
-        if terminals.len() < 2 {
+        // One power part and many small loads: together they take the current.
+        let loads = match terminals.as_slice() {
+            [one] => loads(p, net, &one.part),
+            _ => vec![],
+        };
+        if terminals.len() < 2 && loads.is_empty() {
             continue;
         }
         let mine: Vec<&CopperItem> = items.iter().filter(|i| i.net == *net).collect();
@@ -556,6 +586,15 @@ pub fn weak_copper(
             }
             let limit = t.limit_a.unwrap_or(UNLIMITED).min(current.amps);
             ends.push((hub, limit));
+        }
+        if !loads.is_empty() {
+            let hub = g.node(UNLIMITED, None);
+            for (part, pad) in &loads {
+                if let Some(k) = nodes.get(&(ItemKind::Pad, part.as_str(), pad.as_str())) {
+                    g.join(hub, *k);
+                }
+            }
+            ends.push((hub, current.amps));
         }
         out.checked.insert(net.clone());
         let mut found: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
@@ -671,6 +710,42 @@ mod tests {
         add(&mut p, "C1", "C_0603", 12.0, &[("1", "VIN"), ("2", "GND")]);
         p.constraints.net_currents_a.insert("VIN".into(), 3.0);
         p
+    }
+
+    /// Regression: 5 A through one 0.3 mm via gave no finding, because the plating was not declared.
+    #[test]
+    fn one_via_does_not_carry_five_amps() {
+        let mut p = feed();
+        p.constraints.net_currents_a.insert("VIN".into(), 5.0);
+        let (a, b) = (pad(&p, "fp_J1", "1"), pad(&p, "fp_J2", "1"));
+        let mid = Point::new((a.x + b.x) / 2, a.y);
+        // One half on each side, so that only vias join them.
+        track(&mut p, "t1", CopperLayer::Top, 6.0, a, mid);
+        track(&mut p, "t2", CopperLayer::Bottom, 6.0, mid, b);
+        let via = |p: &mut Project, k: i64, x: i64| {
+            let v = Via {
+                id: format!("v{k}"),
+                position: Point::new(mid.x + x, mid.y),
+                drill: mm(0.3),
+                diameter: mm(0.6),
+                net: "VIN".into(),
+                from: CopperLayer::Top,
+                to: CopperLayer::Bottom,
+            };
+            p.pcb.vias.insert(v.id.clone(), v);
+        };
+        via(&mut p, 0, 0);
+        assert_eq!(check(&p).first().map(|w| w.0.as_str()), Some("v0"));
+        // Eight side by side share it.
+        for k in 1..8i64 {
+            // Within the 3 mm round ends of both tracks.
+            let y = (k - 4) * mm(0.65);
+            let v0 = p.pcb.vias["v0"].clone();
+            let at = Point::new(mid.x + if y == 0 { mm(0.7) } else { 0 }, mid.y + y);
+            let id = format!("v{k}");
+            p.pcb.vias.insert(id.clone(), Via { id, position: at, ..v0 });
+        }
+        assert_eq!(check(&p), vec![]);
     }
 
     #[test]

@@ -1251,8 +1251,12 @@ fn via_current(p: &Project, flow: &BTreeSet<String>, f: &mut Vec<Finding>) -> Op
         let Some(&amps) = c.net_currents_a.get(&v.net) else {
             continue;
         };
-        // Judged together with the vias beside it, once the plating is known.
-        if flow.contains(&v.net) && c.via_plating_um.is_some() {
+        // Judged together with the vias beside it. With the plating not declared that check only
+        // finds what fails with a generous one.
+        if flow.contains(&v.net) {
+            if c.via_plating_um.is_none() {
+                why = Some("via_plating_um is not declared (SetEngineeringInputs)".into());
+            }
             continue;
         }
         let drill = to_mm(v.drill);
