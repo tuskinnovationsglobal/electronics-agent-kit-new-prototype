@@ -10,17 +10,20 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { matches, SHORTCUTS } from "./design/shortcuts";
 import { applyTheme, loadTheme, type Theme } from "./design/theme";
-import { ModelSettings } from "./ModelSettings";
+import { onEnd } from "./agents/signIn";
+import { ModelSettings, type ConnectStart } from "./ModelSettings";
 import type { HomeTarget } from "./home/homeFacts";
 import { ProjectHome, saveSession } from "./ProjectHome";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { ActivityBar, type ShellArea } from "./shell/ActivityBar";
+import { ActivityBar, AGENTS_AREA, type ShellArea } from "./shell/ActivityBar";
 import { Tour } from "./shell/onboarding/Tour";
 import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
 import { modalOpen } from "./shell/viewState";
 import "./shell/workspaces";
 import type { OpenProject, Snapshot } from "./types";
 import { Workspace } from "./Workspace";
+
+const TERMINAL_AREA = "terminal";
 
 export function App() {
   const [opened, setOpenedState] = useState<Snapshot | null>(null);
@@ -34,7 +37,8 @@ export function App() {
   // panel over the workspace.
   const [tour, setTour] = useState<null | "home" | "floating">(null);
   const closeTour = () => setTour(null);
-  const [settings, setSettings] = useState(false);
+  /** Model settings: closed, or what it opens on. */
+  const [settings, setSettings] = useState<{ start?: ConnectStart } | null>(null);
   // Settings opened beside Home, Agents or Terminal; the EDA workspace opens its own (with the hotkeys).
   const [prefs, setPrefs] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
@@ -76,6 +80,17 @@ export function App() {
     setCurrent(id);
     if (id !== "eda" && id !== "home") setVisited((v) => new Set(v).add(id));
   };
+  // An agent's install or sign-in that ended well in the Terminal workspace leads back to the agents;
+  // a person who went elsewhere meanwhile, or whose terminal shows an error, stays there.
+  useEffect(
+    () =>
+      onEnd((p) => {
+        if (p.kind === "provider" || p.phase === "failed") return;
+        setVisited((v) => new Set(v).add(AGENTS_AREA));
+        setCurrent((c) => (c === TERMINAL_AREA ? AGENTS_AREA : c));
+      }),
+    [],
+  );
   // After a project closes the engine may still hold another one: go back to it, else to Home.
   const onClosed = async () => {
     try {
@@ -109,7 +124,7 @@ export function App() {
     revision: opened?.project.revision ?? null,
     openProjects: projects,
     active: isActive,
-    openModelSettings: () => setSettings(true),
+    openModelSettings: () => setSettings({}),
     showWorkspace: show,
   });
 
@@ -141,7 +156,7 @@ export function App() {
             onOpened={setOpened}
             landing={landing}
             onTour={() => setTour("floating")}
-            onSettings={() => setSettings(true)}
+            onSettings={(start) => setSettings({ start })}
             theme={theme}
             onTheme={toggleTheme}
             projects={projects}
@@ -175,8 +190,8 @@ export function App() {
           </div>
         ))}
       {tour === "floating" && opened && active === "eda" && <Tour floating onClose={closeTour} />}
-      {prefs && <SettingsDialog actions={null} theme={theme} onTheme={toggleTheme} onModel={() => (setPrefs(false), setSettings(true))} onClose={() => setPrefs(false)} />}
-      {settings && <ModelSettings onClose={() => setSettings(false)} />}
+      {prefs && <SettingsDialog actions={null} theme={theme} onTheme={toggleTheme} onModel={(start) => (setPrefs(false), setSettings({ start }))} onTerminal={() => (setPrefs(false), show(TERMINAL_AREA))} onClose={() => setPrefs(false)} />}
+      {settings && <ModelSettings start={settings.start} onClose={() => setSettings(null)} />}
     </div>
   );
 }

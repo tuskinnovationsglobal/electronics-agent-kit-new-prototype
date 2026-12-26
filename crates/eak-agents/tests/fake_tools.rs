@@ -293,7 +293,7 @@ fn gemini_and_kimi_are_found_and_versioned_and_their_sign_in_stays_unknown() {
     );
     let loc = Locator::only(vec![bin.clone()]);
     let tools = builtin_tools();
-    for (id, version) in [("gemini", "0.21.3"), ("kimi", "0.52.0")] {
+    for (id, version, login_args) in [("gemini", "0.21.3", ""), ("kimi", "0.52.0", "login")] {
         let tool = find_tool(&tools, id).unwrap();
         let st = probe(tool, &loc, Some(&project));
         assert!(st.binary.is_some(), "{id} found");
@@ -305,10 +305,9 @@ fn gemini_and_kimi_are_found_and_versioned_and_their_sign_in_stays_unknown() {
         );
         assert!(!st.can_connect, "{id}: no confirmed MCP registration");
         let b = loc.find(id).unwrap();
-        assert!(
-            login_plan(tool, &b, &project).is_err(),
-            "{id}: no login command"
-        );
+        // Kimi Code documents `kimi login`; Gemini CLI asks when it starts.
+        let login = login_plan(tool, &b, &project).unwrap();
+        assert_eq!(login.argv[1..].join(" "), login_args, "{id}");
         assert!(launch_plan(tool, &b, &project, Surface::Headless, Some("go"), "x").is_err());
     }
     // Not installed: not found, no version, sign-in unknown.

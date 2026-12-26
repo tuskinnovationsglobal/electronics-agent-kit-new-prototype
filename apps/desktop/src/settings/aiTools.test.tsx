@@ -1,10 +1,12 @@
 // Settings › AI tools rows against a mocked Tauri IPC (remap W2-E): a tool that is not installed
 // reads "Not found" with every action unavailable and a reason; an installed tool shows its
 // version and the sign-in state its own command reported ("unknown" stays "unknown"); Connect
-// and Sign in call exactly the registered agent commands; Model settings opens from here.
+// calls exactly the registered agent command; the ways to sign in come first (ADR-0115); Model
+// settings opens from here.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetSignIns } from "../agents/signIn";
 import { IPC_COMMANDS } from "../api";
 import { AiToolsSettings } from "./AiToolsSettings";
 import { connectedText, foundText, reasonText, signedInText, type ToolStatus } from "./aiTools";
@@ -35,6 +37,7 @@ const claudeFound = row({
   reason: null,
   signed_in: true,
   auth_detail: "signed in with a claude.ai account",
+  own_sign_in: true,
   connected: false,
   connection_detail: "EAK is not registered with Claude Code for this project",
 });
@@ -60,6 +63,7 @@ let calls: Call[];
 
 beforeEach(() => {
   calls = [];
+  resetSignIns();
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, any>;
     calls.push({ cmd, args });
@@ -69,6 +73,8 @@ beforeEach(() => {
         return { project: { id: "p1" } };
       case "agent_tools":
         return [claudeFound, codexMissing, geminiUnknown];
+      case "agent_readiness":
+        return { checked_at_ms: 1, backends: [], suggested: null, signed_out: [], local_detected: [], terminal_only: [], tools: [claudeFound, codexMissing, geminiUnknown] };
       case "agent_tool_connect":
         return { ...claudeFound, connected: true, connection_detail: "registered: Local config" };
       case "agent_tool_login":
@@ -101,7 +107,7 @@ describe("Settings › AI tools", () => {
     render(<AiToolsSettings onModel={vi.fn()} />);
     const codex = await rowOf("Codex");
     expect(codex.getByText("Not found")).toBeTruthy();
-    for (const name of ["Connect", "Disconnect", "Sign in"]) {
+    for (const name of ["Connect", "Disconnect"]) {
       const b = codex.getByRole("button", { name }) as HTMLButtonElement;
       expect(b.disabled, name).toBe(true);
       expect(b.title, name).not.toBe("");
@@ -112,7 +118,6 @@ describe("Settings › AI tools", () => {
     expect(claude.getByText("no")).toBeTruthy();
     const gemini = await rowOf("Gemini CLI");
     expect(gemini.getByText("unknown")).toBeTruthy();
-    expect((gemini.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("Connect registers through the IPC and the row turns connected", async () => {
@@ -125,11 +130,13 @@ describe("Settings › AI tools", () => {
     expect((claude.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("Sign in opens the tool's own login in a terminal tab", async () => {
-    render(<AiToolsSettings onModel={vi.fn()} />);
-    const claude = await rowOf("Claude Code");
-    fireEvent.click(claude.getByRole("button", { name: "Sign in" }));
-    expect((await screen.findByRole("status")).textContent).toContain("Terminal workspace");
+  it("the ways to sign in come first; signing in opens the tool's own login in the Terminal workspace", async () => {
+    const onTerminal = vi.fn();
+    render(<AiToolsSettings onModel={vi.fn()} onTerminal={onTerminal} />);
+    const list = within(await screen.findByRole("group", { name: "Choose how to start" }));
+    expect(list.getByText("Connected")).toBeTruthy();
+    fireEvent.click(list.getByRole("button", { name: "Sign in again" }));
+    await waitFor(() => expect(onTerminal).toHaveBeenCalledTimes(1));
     expect(calls.find((c) => c.cmd === "agent_tool_login")?.args).toEqual({ tool: "claude" });
   });
 
@@ -144,6 +151,7 @@ describe("Settings › AI tools", () => {
   it("an IPC failure is shown, not hidden", async () => {
     mockIPC((cmd) => {
       if (cmd === "agent_tools") throw "probe exploded";
+      if (cmd === "agent_readiness") throw "not checked";
       if (cmd === "current_project") throw "no project is open";
       throw new Error(`unexpected ${cmd}`);
     });

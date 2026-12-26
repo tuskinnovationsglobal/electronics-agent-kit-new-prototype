@@ -12,6 +12,7 @@ import { POWER_STYLES, powerPortProblem, resetPowerPorts, setPowerPorts, usePowe
 import type { PowerStyle } from "../types";
 import { bind, clearAction, effectiveKeys, normalize, PRESETS, presetKeys, resetAction, resetAll, setPreset, specOf, useKeymap, type PresetId } from "./keymap";
 import { AiToolsSettings } from "./AiToolsSettings";
+import type { ConnectStart } from "../ModelSettings";
 
 type Page = "keys" | "colours" | "theme" | "grid-schematic" | "grid-pcb" | "power" | "ai-tools";
 interface Node {
@@ -42,11 +43,13 @@ export interface SettingsProps {
   theme: "dark" | "light";
   onTheme: () => void;
   /** Opens the model provider settings (their own dialog). */
-  onModel: () => void;
+  onModel: (start?: ConnectStart) => void;
+  /** Shows the Terminal workspace, where an agent's sign-in runs. */
+  onTerminal?: () => void;
   onClose: () => void;
 }
 
-export function SettingsDialog({ actions, theme, onTheme, onModel, onClose }: SettingsProps) {
+export function SettingsDialog({ actions, theme, onTheme, onModel, onTerminal, onClose }: SettingsProps) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<Page>(actions ? "keys" : "theme");
   const capturing = useRef(false);
@@ -113,7 +116,7 @@ export function SettingsDialog({ actions, theme, onTheme, onModel, onClose }: Se
             {shown === "colours" && <Colours />}
             {(shown === "grid-schematic" || shown === "grid-pcb") && <GridPage kind={shown === "grid-pcb" ? "pcb" : "schematic"} />}
             {shown === "power" && <PowerPortsPage />}
-            {shown === "ai-tools" && <AiToolsSettings onModel={onModel} />}
+            {shown === "ai-tools" && <AiToolsSettings onModel={onModel} onTerminal={onTerminal} />}
           </section>
         </div>
       </div>

@@ -1,12 +1,12 @@
 // One conversation: its messages, the answer being streamed, and the composer with its one agent
-// chip (ADR-0075). When no agent can answer yet the composer's place to start is `AgentSetup`.
+// chip (ADR-0075). When no agent can answer yet the composer's place to start is `SignInList`.
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { commandLabel } from "../api";
 import { EmptyState, Pill } from "../design/ui";
 import type { ConnectStart } from "../ModelSettings";
 import type { AiProposal, AiStep } from "../types";
 import { AgentPicker } from "./AgentPicker";
-import { AgentSetup } from "./AgentSetup";
+import { SignInList } from "./SignInList";
 import type { StreamingState } from "./chatStream";
 import type { AgentMode, AuthFailure, ChatAttachment, Conversation, ConversationMessage, OrchestratedTaskStatus } from "./chatTypes";
 import { anyReady, backendOf, canSendWithoutTools, cliTool, CONNECT_CHANGES, fixFor, giveConsent, hasConsent, modelOf, setOwnSignIn, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
@@ -247,6 +247,8 @@ interface ConversationPanelProps {
   onSignIn: (cli: CliRef) => void;
   onConnect: (start: ConnectStart) => void;
   onOpenInTerminal: (cli: CliRef) => void;
+  /** Shows the Terminal workspace, when the shell offers it. */
+  showTerminal?: () => void;
   onReviewProposal: (id: string) => void;
   onAttachFiles: (files: FileList | File[]) => Promise<ChatAttachment[]>;
   /** False when nothing was sent: the composer then keeps the text. */
@@ -308,6 +310,7 @@ export function ConversationPanel({
   onSignIn,
   onConnect,
   onOpenInTerminal,
+  showTerminal,
   onReviewProposal,
   onAttachFiles,
   onSend,
@@ -545,7 +548,10 @@ export function ConversationPanel({
         )}
 
         {setup && readiness && (
-          <AgentSetup readiness={readiness} checking={agents.checking} signingIn={signingIn} onSignIn={onSignIn} onConnect={onConnect} onRecheck={() => agents.recheck()} />
+          <div className="ag-setup">
+            <h2>Connect an agent to start</h2>
+            <SignInList readiness={readiness} checking={agents.checking} onRecheck={() => agents.recheck()} onConnect={onConnect} showTerminal={showTerminal} onOpenInTerminal={projectDir ? onOpenInTerminal : undefined} />
+          </div>
         )}
 
         {streaming.active && (

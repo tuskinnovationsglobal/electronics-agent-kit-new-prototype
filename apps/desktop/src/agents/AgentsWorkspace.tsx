@@ -45,6 +45,7 @@ import { ConversationList } from "./ConversationList";
 import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type ChatError, type StepStates } from "./ConversationPanel";
 import type { AgentMode, ChatAttachment, ChatEventPayload, Conversation, ConversationSummary, OrchestratedTask } from "./chatTypes";
 import { MemoryPanel } from "./MemoryPanel";
+import { SignInDialog } from "./SignInDialog";
 import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
 import { useReadiness } from "./useReadiness";
 import type { WeftMessageView, WeftView } from "./weft";
@@ -106,6 +107,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [convProjectOnly, setConvProjectOnly] = useState(true);
   const [picked, setPicked] = useState<AgentPick | null>(null);
   const [connect, setConnect] = useState<ConnectStart | null>(null);
+  /** "Sign in or connect" is open. */
+  const [ways, setWays] = useState(false);
   const [selectedLeadAgent, setSelectedLeadAgent] = useState("lead");
   const [selectedMode, setSelectedMode] = useState<AgentMode>("manual");
   const [chatError, setChatError] = useState<ChatError | null>(null);
@@ -116,9 +119,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [streaming, setStreaming] = useState<StreamingState>(IDLE);
   const [selectedOrchTask, setSelectedOrchTask] = useState<OrchestratedTask | null>(null);
 
-  const agentsReady = useReadiness(active, (cli, ok) =>
-    setNotice(ok ? { ok: true, text: `${cli.label} is signed in and ready.` } : { ok: false, text: `${cli.label} is still signed out. Sign in again, or choose another agent.` }),
-  );
+  const agentsReady = useReadiness(active, (end) => setNotice({ ok: end.phase !== "failed", text: end.kind === "provider" ? `${end.label}: ${end.detail}` : end.detail }));
   const { readiness, recheck } = agentsReady;
   const summary = activeConv?.summary;
   const pick = choosePick(
@@ -770,6 +771,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           onSignIn={(c) => void signIn(c)}
           onConnect={setConnect}
           onOpenInTerminal={(c) => void openInTerminal(c)}
+          showTerminal={showWorkspace && (() => showWorkspace("terminal"))}
           onReviewProposal={setReview}
           onAttachFiles={handleAttachFiles}
           onSend={handleSendChat}
@@ -1190,6 +1192,9 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         <button type="button" disabled={off} title="Read the journals and sessions again now" onClick={() => void refresh()}>
           Refresh
         </button>
+        <button type="button" title="Sign in to another agent or model provider, without an API key" onClick={() => setWays(true)}>
+          Sign in or connect…
+        </button>
         {openModelSettings && (
           <button type="button" title="Model providers and models (Model settings)" onClick={openModelSettings}>
             Model settings
@@ -1382,6 +1387,31 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
             void refresh();
           }}
           onClose={() => setReview(null)}
+        />
+      )}
+      {ways && (
+        <SignInDialog
+          agents={agentsReady}
+          onClose={() => setWays(false)}
+          onConnect={(start) => {
+            setWays(false);
+            setConnect(start);
+          }}
+          showTerminal={
+            showWorkspace &&
+            (() => {
+              setWays(false);
+              showWorkspace("terminal");
+            })
+          }
+          onOpenInTerminal={
+            projectDir
+              ? (c) => {
+                  setWays(false);
+                  void openInTerminal(c);
+                }
+              : undefined
+          }
         />
       )}
       {connect && (

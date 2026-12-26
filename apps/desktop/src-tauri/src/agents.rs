@@ -149,6 +149,132 @@ pub fn login(
     open_tab(manager, &plan, &format!("{} sign-in", tool.label()))
 }
 
+/// Run the vendor's own install command in a terminal tab, where the person can watch it.
+pub fn install(
+    state: &AgentsState,
+    manager: &Arc<Manager>,
+    id: &str,
+) -> Result<SessionInfo, String> {
+    let tool = tool(state, id)?;
+    let cwd = eak_agents::probe::home_dir().ok_or("no folder to run the installer in")?;
+    let plan = eak_agents::install_plan(tool, &cwd)?;
+    open_tab(manager, &plan, &format!("Install {}", tool.label()))
+}
+
+/// What a terminal tab opened for an install or a sign-in is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Running,
+    /// Ended, with its exit code when it has one.
+    Ended(Option<i64>),
+    /// The person closed it.
+    Closed,
+}
+
+impl Tab {
+    pub fn of(manager: &Manager, session: u64) -> Tab {
+        match manager.info(session) {
+            Err(_) => Tab::Closed,
+            Ok(i) if from_terminal(&i.status) == SessionState::Running => Tab::Running,
+            Ok(i) => Tab::Ended(i.status.exit_code),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Waiting,
+    /// Checked: the tool is there, or its own status command says it is signed in.
+    Done,
+    /// The command ended well, but the tool cannot say whether it is signed in.
+    Unverified,
+    Failed,
+}
+
+/// How far an install or a sign-in is, and what to tell the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Step {
+    pub state: StepState,
+    pub detail: String,
+}
+
+fn step(state: StepState, detail: impl Into<String>) -> Step {
+    Step {
+        state,
+        detail: detail.into(),
+    }
+}
+
+const SEE_TAB: &str = "The Terminal workspace shows what it said. Try again.";
+
+/// Judge a sign-in from the tool's own status command and what its tab is doing. `already`: it
+/// was signed in before, so only the end of the command says that the new sign-in is over. Only
+/// `own_sign_in` counts, so a key variable that is set is never taken for a sign-in.
+pub fn sign_in_step(st: &ToolStatus, tab: Tab, already: bool) -> Step {
+    let name = &st.label;
+    match (tab, st.own_sign_in) {
+        (Tab::Running, Some(true)) if !already => {
+            step(StepState::Done, format!("{name} is signed in."))
+        }
+        (Tab::Running, _) => step(
+            StepState::Waiting,
+            "Finish the sign-in in your browser. EAK notices when it is done.",
+        ),
+        // Somebody signed in again may have cancelled: the old sign-in still counts.
+        (_, Some(true)) => step(StepState::Done, format!("{name} is signed in.")),
+        (Tab::Closed, _) => step(
+            StepState::Failed,
+            format!("The {name} sign-in tab was closed before EAK could confirm the sign-in. Try again."),
+        ),
+        (Tab::Ended(Some(0)), None) => step(
+            StepState::Unverified,
+            format!("The {name} sign-in ended without an error. {name} cannot tell EAK whether it is signed in: open it to check."),
+        ),
+        (Tab::Ended(code), _) => step(
+            StepState::Failed,
+            format!("{name} is not signed in{}. {SEE_TAB}", exit_text(code)),
+        ),
+    }
+}
+
+/// Judge an install: done only when EAK finds the program and it answers with its version.
+pub fn install_step(st: &ToolStatus, tab: Tab) -> Step {
+    let name = &st.label;
+    match tab {
+        Tab::Running => step(
+            StepState::Waiting,
+            "Installing. The Terminal workspace shows the progress.",
+        ),
+        _ if st.binary.is_some()
+            && !matches!(st.reason, Some(eak_agents::Unavailable::Other(_))) =>
+        {
+            step(
+                StepState::Done,
+                format!("{name} is installed. Now sign in."),
+            )
+        }
+        Tab::Closed => step(
+            StepState::Failed,
+            format!("The {name} install tab was closed before it finished. Try again."),
+        ),
+        Tab::Ended(code) => step(
+            StepState::Failed,
+            format!(
+                "EAK cannot find {name} after the install{}. {SEE_TAB}",
+                exit_text(code)
+            ),
+        ),
+    }
+}
+
+fn exit_text(code: Option<i64>) -> String {
+    match code {
+        Some(c) if c != 0 => format!(" (the command ended with code {c})"),
+        _ => String::new(),
+    }
+}
+
 /// Start a session of the tool in the open project: a terminal tab or a headless process.
 pub fn launch(
     state: &AgentsState,
@@ -445,6 +571,15 @@ pub mod cmd {
             project(&session).as_deref(),
         )
     }
+    /// Install a tool with its vendor's own command, in a tab of the Terminal workspace.
+    #[tauri::command(async)]
+    pub fn agent_tool_install(
+        state: State<'_, AgentsState>,
+        terminal: State<'_, TerminalState>,
+        tool: String,
+    ) -> R<SessionInfo> {
+        install(&state, &terminal.manager, &tool)
+    }
     #[tauri::command(async)]
     pub fn agent_tool_launch(
         state: State<'_, AgentsState>,
@@ -521,7 +656,7 @@ pub mod cmd {
 }
 
 /// IPC command names this module registers (kept in sync with `AGENT_IPC` in `api.ts`).
-pub const AGENT_COMMANDS: [&str; 12] = [
+pub const AGENT_COMMANDS: [&str; 14] = [
     "agent_tools",
     "agent_tool_connect",
     "agent_tool_disconnect",
@@ -534,4 +669,6 @@ pub const AGENT_COMMANDS: [&str; 12] = [
     "weft_state",
     "agent_session_index_error",
     "agent_readiness",
+    "agent_tool_install",
+    "agent_setup_check",
 ];

@@ -115,8 +115,9 @@ eak --project ./my-board export-dsn board.dsn
 - **Your own coding agent.** If Claude Code or Codex is installed and signed in, it is already chosen in the
   **Agents** panel: type and send. EAK asks once before it adds its tools to that agent. OpenCode, Gemini CLI
   and Kimi Code open in a terminal. Any MCP client can use `eak-mcp`.
-- **A model provider.** Add an API key in **Model settings** (it stays in the operating system's
-  credential store), or use a local model through Ollama or LM Studio.
+- **A model provider.** Sign in with OpenRouter in the browser, use a local model through Ollama or
+  LM Studio, or add an API key in **Model settings** (keys stay in the operating system's credential
+  store).
 - **You decide.** In Propose mode an agent works on a copy and its changes wait for your review. In
   Autonomous mode it can apply non-destructive commands itself. No agent can certify its own work.
 

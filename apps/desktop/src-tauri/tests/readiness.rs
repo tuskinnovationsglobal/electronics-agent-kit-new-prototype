@@ -4,7 +4,7 @@
 
 use eak_agents::sessions::Sessions;
 use eak_agents::{builtin_tools, probe, Locator, ToolStatus};
-use eak_desktop::agents::AgentsState;
+use eak_desktop::agents::{install_step, sign_in_step, AgentsState, StepState, Tab};
 use eak_desktop::models::{MemoryKeyStore, ModelSettings, ProfileInput};
 use eak_desktop::readiness::{readiness, BackendKind, LocalServer, Readiness, Snapshot};
 use eak_intelligence::provider::http::default_transport;
@@ -186,4 +186,54 @@ fn the_probe_runs_once_until_asked_again() {
     assert_eq!(claude(&state.snapshot(&a, false, None)), Some(true));
     assert_eq!(count(), 2);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_agent_is_listed_for_sign_in_also_when_it_is_not_installed() {
+    let all: Vec<ToolStatus> = builtin_tools()
+        .iter()
+        .map(|t| probe(t.as_ref(), &Locator::only(vec![]), None))
+        .collect();
+    let r = check(all, vec![], &models());
+    let ids: Vec<&str> = r.tools.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["claude", "codex", "opencode", "gemini", "kimi"]);
+    assert!(r.backends.is_empty() && r.signed_out.is_empty() && r.terminal_only.is_empty());
+}
+
+#[test]
+fn a_sign_in_is_done_only_when_the_tool_itself_says_so() {
+    let judge = |own: Option<bool>, tab: Tab, already: bool| {
+        let mut t = installed("claude", own);
+        // A key variable makes the tool usable; it is not a sign-in.
+        t.signed_in = Some(true);
+        sign_in_step(&t, tab, already).state
+    };
+    use StepState::*;
+    assert_eq!(judge(Some(false), Tab::Running, false), Waiting);
+    assert_eq!(judge(Some(true), Tab::Running, false), Done);
+    // It was signed in before: the running command is not over yet.
+    assert_eq!(judge(Some(true), Tab::Running, true), Waiting);
+    assert_eq!(judge(Some(true), Tab::Ended(Some(0)), true), Done);
+    assert_eq!(judge(Some(false), Tab::Ended(Some(0)), false), Failed);
+    assert_eq!(judge(Some(false), Tab::Ended(Some(1)), false), Failed);
+    assert_eq!(judge(Some(false), Tab::Closed, false), Failed);
+    // A tool that cannot tell is never "done".
+    assert_eq!(judge(None, Tab::Running, false), Waiting);
+    assert_eq!(judge(None, Tab::Ended(Some(0)), false), Unverified);
+    assert_eq!(judge(None, Tab::Ended(Some(1)), false), Failed);
+}
+
+#[test]
+fn an_install_is_done_only_when_the_program_is_found() {
+    let found = installed("codex", None);
+    let mut missing = found.clone();
+    missing.binary = None;
+    let state = |t: &ToolStatus, tab| install_step(t, tab).state;
+    assert_eq!(state(&missing, Tab::Running), StepState::Waiting);
+    assert_eq!(state(&missing, Tab::Ended(Some(0))), StepState::Failed);
+    let failed = install_step(&missing, Tab::Ended(Some(127)));
+    assert!(failed.detail.contains("127"), "{}", failed.detail);
+    let mut there = found;
+    there.reason = None;
+    assert_eq!(state(&there, Tab::Ended(Some(0))), StepState::Done);
 }

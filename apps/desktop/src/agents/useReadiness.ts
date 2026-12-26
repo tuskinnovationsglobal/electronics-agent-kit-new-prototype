@@ -1,14 +1,13 @@
 // Reads what can answer in the Agents panel. The slow checks ran once when the app started; a read
-// here returns that answer, and only "check again" or a sign-in in progress asks the agents anew.
-import { useCallback, useEffect, useRef, useState } from "react";
+// here returns that answer, and only "check again" or a sign-in in progress (./signIn.ts) asks the
+// agents anew.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { backendOf, type CliRef, type Readiness } from "./readiness";
+import type { CliRef, Readiness } from "./readiness";
+import { clearEnded, onEnd, running, startAgent, useProgress, type Progress } from "./signIn";
 
 /** How often the saved answer is re-read while the panel is shown (starts no agent). */
 const READ_MS = 2000;
-/** How often a CLI whose sign-in is open is asked whether it is signed in. */
-export const SIGN_IN_POLL_MS = 5000;
-const SIGN_IN_GIVE_UP_MS = 5 * 60_000;
 
 const message = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "");
 
@@ -23,12 +22,15 @@ export interface ReadinessApi {
   signIn: (cli: CliRef) => Promise<void>;
 }
 
-/** `onSignIn` hears how a sign-in ended. */
-export function useReadiness(active: boolean, onSignIn: (cli: CliRef, ok: boolean) => void): ReadinessApi {
+/** `onSignIn` hears how an install or a sign-in ended. */
+export function useReadiness(active: boolean, onSignIn?: (end: Progress) => void): ReadinessApi {
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [signingIn, setSigningIn] = useState<CliRef | null>(null);
+  const open = Object.values(useProgress()).find((p) => p.kind === "sign_in" && running(p));
+  const signingIn = useMemo(() => (open ? { tool: open.id, label: open.label } : null), [open?.id, open?.label]);
+  const latest = useRef(readiness);
+  latest.current = readiness;
   const reading = useRef(false);
   const done = useRef(onSignIn);
   done.current = onSignIn;
@@ -49,6 +51,7 @@ export function useReadiness(active: boolean, onSignIn: (cli: CliRef, ok: boolea
   const recheck = useCallback(
     async (tool: string | null = null) => {
       setChecking(true);
+      if (tool === null) clearEnded();
       await read(true, tool);
       setChecking(false);
     },
@@ -70,32 +73,17 @@ export function useReadiness(active: boolean, onSignIn: (cli: CliRef, ok: boolea
   }, [active, read]);
 
   // Also while the Terminal workspace is shown: that is where the sign-in runs.
-  useEffect(() => {
-    if (!signingIn) return undefined;
-    const started = Date.now();
-    let asking = false;
-    let live = true;
-    const t = window.setInterval(() => {
-      if (asking) return;
-      asking = true;
-      void read(true, signingIn.tool).then((r) => {
-        asking = false;
-        if (!live) return;
-        const ok = backendOf(r, `cli:${signingIn.tool}`)?.ready ?? false;
-        if (!ok && Date.now() - started < SIGN_IN_GIVE_UP_MS) return;
-        setSigningIn(null);
-        done.current(signingIn, ok);
-      });
-    }, SIGN_IN_POLL_MS);
-    return () => {
-      live = false;
-      window.clearInterval(t);
-    };
-  }, [signingIn, read]);
+  useEffect(
+    () =>
+      onEnd((p) => {
+        void read(false, null).then(() => done.current?.(p));
+      }),
+    [read],
+  );
 
   const signIn = useCallback(async (cli: CliRef) => {
-    await api.agentToolLogin(cli.tool);
-    setSigningIn(cli);
+    const already = latest.current?.tools?.find((t) => t.id === cli.tool)?.own_sign_in === true;
+    await startAgent("sign_in", { id: cli.tool, label: cli.label }, already);
   }, []);
 
   return { readiness, error, checking, recheck, signingIn, signIn };
