@@ -14,6 +14,8 @@ use eak_core::*;
 use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 /// Part of the design a command touches; drives which verification should run afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,9 @@ fn object_class() -> Value {
     )
 }
 
+/// Description of a batch step; `arguments` checks the step against its own command.
+pub const BATCH_STEP: &str = "a command: its tool name in `type` plus that tool's arguments";
+
 /// One `Batch` step: `type` names any non-batch command tool and the remaining properties
 /// are that tool's arguments (decoded and checked by serde, like a direct tool call).
 fn batch_step() -> Value {
@@ -73,7 +78,7 @@ fn batch_step() -> Value {
         "properties": {"type": enumeration(&names, "command tool name")},
         "required": ["type"],
         "additionalProperties": true,
-        "description": "a command: its tool name in `type` plus that tool's arguments",
+        "description": BATCH_STEP,
     })
 }
 
@@ -1639,8 +1644,20 @@ pub fn command_tools() -> Vec<CommandTool> {
         .collect()
 }
 
+/// The input schema of a command by its name.
+pub fn command_schema(name: &str) -> Option<&'static Value> {
+    static SCHEMAS: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+    let build = || {
+        let samples = command_samples();
+        let schemas = samples.iter().map(|c| (c.name(), describe(c).2));
+        schemas.collect()
+    };
+    SCHEMAS.get_or_init(build).get(name)
+}
+
 /// Decode tool arguments into a typed `Command` via serde (the single source of truth for
-/// the command shape). Errors are returned as text for the model to correct.
+/// the command shape), after a strict check against the published schema: serde alone ignores a
+/// misspelt optional field. Errors are returned as text for the model to correct.
 pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
     let mut obj = match arguments {
         Value::Object(m) => m.clone(),
@@ -1651,6 +1668,12 @@ pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
             ))
         }
     };
+    obj.remove("type");
+    if let Some(schema) = command_schema(name) {
+        let used = super::arguments::check(schema, &Value::Object(obj), false)
+            .map_err(|r| r.message(name))?;
+        obj = used.as_object().cloned().unwrap_or_default();
+    }
     obj.insert("type".into(), json!(name));
     serde_json::from_value::<Command>(Value::Object(obj))
         .map_err(|e| format!("invalid arguments for {name}: {e}"))

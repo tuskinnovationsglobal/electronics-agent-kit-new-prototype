@@ -29,6 +29,7 @@ gap in the numbers needs a change to that check first.
   0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0084 (#236), 0085 (#235),
   0086 (#245), 0087 (branch `fable/hs-sizing`), 0090 to 0098 (#232).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
+- **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack
