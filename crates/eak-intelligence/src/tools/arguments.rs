@@ -528,18 +528,23 @@ impl Walk {
                 .filter(|_| probe.problems.is_empty())
                 .map(|x| json!([x]));
         };
-        let limit = |k: &str| schema.get(k).and_then(Value::as_u64);
-        let n = a.len() as u64;
-        let few = limit("minItems").filter(|least| n < *least);
-        let many = limit("maxItems").filter(|most| n > *most);
-        let need = match (few, many) {
-            (Some(least), _) => Some(format!("at least {least}")),
-            (_, Some(most)) => Some(format!("at most {most}")),
-            _ => None,
-        };
-        if let Some(need) = need {
-            self.refuse(path, format!("takes {need} entries, got {n}"));
-            return None;
+        if let Some(least) = schema.get("minItems").and_then(Value::as_u64) {
+            let n = a.len();
+            if n < least as usize {
+                self.refuse(path, format!("has {n} items, it takes at least {least}"));
+                return None;
+            }
+        }
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
+            let (n, max) = (a.len(), max as usize);
+            if n > max {
+                let calls = n.div_ceil(max);
+                self.refuse(
+                    path,
+                    format!("has {n} items, the limit is {max}: send them as {calls} calls"),
+                );
+                return None;
+            }
         }
         let used: Vec<Option<Value>> = a
             .iter()
@@ -842,6 +847,9 @@ mod tests {
         assert_eq!(fixed, Some(json!({"nets": ["GND"]})));
         let (_, fixed) = refused("Batch", json!({"commands": "[{\"type\":\"Annotate\"}]"}));
         assert_eq!(fixed, Some(json!({"commands": [{"type": "Annotate"}]})));
+        let steps = vec![json!({"type": "Annotate"}); 1001];
+        let (m, _) = refused("Batch", json!({ "commands": steps }));
+        assert!(m.contains("the limit is 1000: send them as 2 calls"), "{m}");
     }
 
     #[test]
@@ -888,14 +896,13 @@ mod tests {
         let path = json!({"net": "A", "layer": "top", "points": [at]});
         let (m, fixed) = refused("AddTracks", json!({"tracks": [path]}));
         assert!(
-            m.contains("tracks[0].points: takes at least 2 entries, got 1"),
+            m.contains("tracks[0].points: has 1 items, it takes at least 2"),
             "{m}"
         );
         assert_eq!(fixed, None);
-        let most = eak_runtime::command::MAX_BATCH;
-        let steps = vec![json!({"type": "Annotate"}); most + 1];
-        let (m, _) = refused("Batch", json!({"commands": steps}));
-        assert!(m.contains("takes at most 1000 entries, got 1001"), "{m}");
+        let many = vec![json!({"position": at}); eak_runtime::command::MAX_VIAS + 1];
+        let (m, _) = refused("AddVias", json!({"net": "A", "vias": many}));
+        assert!(m.contains("vias: has 5001 items, the limit is 5000"), "{m}");
         let most = command_schema("AddVias").unwrap()["properties"]["vias"]["maxItems"].clone();
         assert_eq!(most, json!(eak_runtime::command::MAX_VIAS));
     }

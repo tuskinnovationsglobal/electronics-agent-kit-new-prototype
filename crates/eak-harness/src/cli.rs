@@ -196,7 +196,8 @@ fn exit_code(v: &Value) -> i32 {
         return 5;
     }
     if v["ok"] != json!(true) {
-        return if v.pointer("/error/code") == Some(&json!("stale_revision")) {
+        let code = v.pointer("/error/code").and_then(Value::as_str);
+        return if matches!(code, Some("stale_revision" | "conflict")) {
             4
         } else {
             1

@@ -53,8 +53,8 @@ one courtyard, that library courtyard is wrong (a frame or shield): correct it, 
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
 there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a
-board with more than 1,200 tracks and vias `delta` holds the fast DRC tier near what changed, and
-`coverage` says which rules ran and what did not.
+board with much on it (tracks, vias, parts, zones) `delta` holds the fast DRC tier near what changed, and
+`coverage` says which rules ran and what did not. `partial`: the time was up, so it is not a pass.
 
 While you place and route, use `run_check {"check":"drc","tier":"fast"}`: shorts, clearance, board edge,
 holes, layers and connectivity in seconds. `rules`, `nets`, `objects`, `region` and `since_revision` narrow
@@ -116,7 +116,7 @@ The path of one agent edit, from the shell in an EAK terminal to the pixels:
    `apps/desktop/src-tauri/src/lib.rs::harness_call`, which only serves the project the app has
    open (`project_mismatch` otherwise).
 3. **Commit.** `eak_harness::handle` runs the tool on the app's engine: a design tool is a typed
-   `Command` through `Engine::execute` with `expected_revision` (stale → `stale_revision`) and the
+   `Command` through `Engine::execute_planned` with `expected_revision` (stale → `stale_revision`) and the
    agent actor `agent:<name>@<EAK_SESSION_ID>`. Nothing writes project files directly.
 4. **Event.** If the revision moved, `harness_call` emits `eak://revision-changed`
    (`apps/desktop/src-tauri/src/sync.rs`, ADR-0031): project id and dir, `revision_before/after`,
@@ -152,11 +152,27 @@ the response). Tests: `apps/desktop/src-tauri/tests/live_sync.rs`, `apps/desktop
    `eak exec <REV> '{"type":"PlaceSymbol","component_id":"R_0805","position":{"x":10000000,"y":20000000}}' --json`
    The response has `revision_after`; use it as the next `expected_revision`. Group related steps
    with the `Batch` command (one revision, one undo step).
+   Others may work on the project at the same time: see "Several agents on one project".
 4. Verify: `eak check all --json` → structured findings (`rule_id`, `severity`, `message`,
    `location`, `objects`, `suggested_fix`) plus `not_implemented` and `limitations`.
 5. Fix findings with further commands, re-check, then `eak export --json` if asked.
 6. Report what you changed (revisions, op ids) and the validation results — never claim a check
    passed that you did not run, and never call a design "manufacturing-ready".
+
+## Several agents on one project (ADR-0125)
+
+- Send `planned_at_revision`: the revision you read when you planned the call. The call is accepted at
+  a later revision when nothing it names, changes or draws over changed since. Otherwise it is
+  refused with `conflict`, and `details.conflicts` lists each object with its net, layer, position,
+  revision, actor and the reason.
+- After a `conflict`, look at those objects and plan that part again. Do not put a newer revision
+  into the same call: EAK recognises it, and copper that collides stays refused.
+- With `expected_revision` alone, any change since is refused with `stale_revision`. `details.try` is
+  the same call with `planned_at_revision` added.
+- A `Batch` takes up to 1000 steps. Send a longer plan as several batches with the same
+  `planned_at_revision`.
+- `Undo` takes back your own latest change and `Redo` makes it again; what others did stays.
+- `import_kicad_part` and `make_part` do not conflict with other work unless the part name was taken.
 
 Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R180|R270`, counter-clockwise.
 
@@ -368,11 +384,13 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what is not yours; see
-"Deleting"), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
+`stale_revision` (the project moved on: send the call in `details.try`),
+`conflict` (the objects in `details.conflicts` changed since you planned: plan that part again),
+`approval_required` (deleting what is not yours; see "Deleting"), `not_found`, `precondition`,
+`integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
-`internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision, 5 stopped at
-its time limit (the result is partial).
+`internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision or
+conflict, 5 stopped at its time limit (the result is partial).
 
 ## Deleting (ADR-0131)
 

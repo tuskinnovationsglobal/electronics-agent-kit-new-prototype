@@ -7,14 +7,18 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
-use crate::tools::{fail, tool_specs, Category, ErrorCode, Fail, ToolSpec};
+use crate::tools::{
+    command_error, fail, is_dry_run, takes_plan, tool_specs, Category, ErrorCode, Fail, ToolSpec,
+    CALL_LOG, PLANNED_AT, TURNS_BACK,
+};
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
 use eak_intelligence::tools::arguments::{alike, check, nearest};
 use eak_runtime::store::{self, EntryState};
-use eak_runtime::Engine;
+use eak_runtime::{same_actor, Actor, Engine, Plan};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek, SeekFrom};
 
 /// A ready-to-send call longer than this is left out of a refusal.
 const LONGEST_TRY: usize = 6_000;
@@ -60,7 +64,8 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
                 let given = sent.get("expected_revision").is_some_and(|v| !v.is_null());
                 if needed && !given {
                     sent.insert("expected_revision".into(), json!(now));
-                    missing = true;
+                    // A call that says what it was planned on is compared with that.
+                    missing = !sent.contains_key(PLANNED_AT);
                 }
             }
         }
@@ -117,9 +122,10 @@ pub(crate) fn admit(
     spec: &ToolSpec,
     args: &Value,
 ) -> Result<(Value, Vec<Value>), Fail> {
+    let sent = args;
     let mut args = checked(spec, args, Some(engine.project().revision))?;
     if spec.category == Category::Design {
-        fresh(engine, ctx, spec, &args)?;
+        planned(engine, ctx, spec, sent, &mut args)?;
     }
     if !matches!(spec.category, Category::Design | Category::Read) {
         return Ok((args, vec![]));
@@ -135,13 +141,142 @@ pub(crate) fn admit(
     Ok((args, names.resolved))
 }
 
-/// Refuse a call planned on an older revision, and say whether it can simply be sent again.
-fn fresh(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value) -> Result<(), Fail> {
+/// Where `admit` leaves the plan of a call for the tool that runs it.
+pub(crate) const PLAN: &str = "_plan";
+/// How much of the call log is searched for an earlier refusal of the same call.
+const LOG_TAIL: u64 = 512 * 1024;
+
+/// The plan `admit` compared a call with.
+pub(crate) fn plan_of(args: &Value) -> Option<Plan> {
+    let revision = |k: &str| args[PLAN][k].as_u64();
+    Some(Plan {
+        made_at: revision("made_at")?,
+        read_at: revision("read_at")?,
+    })
+}
+
+/// The revision a call says it was planned at.
+pub(crate) fn planned_at(args: &Value) -> Option<u64> {
+    let revision = |k: &str| args.get(k).and_then(Value::as_u64);
+    revision(PLANNED_AT).or_else(|| revision("expected_revision"))
+}
+
+/// The same for two calls that ask for the same thing, whatever revisions they name. `None` for a
+/// call without arguments: the engine works those out on the project as it is.
+pub(crate) fn fingerprint(tool: &str, args: &Value) -> Option<String> {
+    planned_at(args)?;
+    let mut asked = args.as_object()?.clone();
+    for k in ["expected_revision", PLANNED_AT, "project_dir", "project_id"] {
+        asked.remove(k);
+    }
+    if asked.is_empty() {
+        return None;
+    }
+    Some(crate::design::fingerprint(&json!([tool, asked])))
+}
+
+/// The revision this very call was planned at, when it was refused because the project had moved on
+/// and has not been accepted since. Putting the current revision into a refused call makes it no
+/// newer: without this, a track planned before somebody's via would be laid across it.
+fn refused_before(engine: &Engine, ctx: &CallContext, tool: &str, sent: &Value) -> Option<u64> {
+    let print = fingerprint(tool, sent)?;
+    let mut file = std::fs::File::open(engine.dir()?.join(CALL_LOG)).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(LOG_TAIL);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = vec![];
+    file.read_to_end(&mut tail).ok()?;
+    let me = Actor::agent_in_session(&ctx.agent, &ctx.session_id).label();
+    let now = store::now_ms();
+    let mut first: Option<u64> = None;
+    for line in String::from_utf8_lossy(&tail).lines() {
+        if !line.contains(&print) {
+            continue;
+        }
+        let Ok(c) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let text = |k: &str| c[k].as_str().unwrap_or("");
+        let who = Actor::agent_in_session(text("agent"), text("session")).label();
+        let age = now.saturating_sub(c["ts_ms"].as_u64().unwrap_or(0) as u128);
+        if text("call_sha256") != print || !same_actor(&who, &me, age) {
+            continue;
+        }
+        if c["ok"] == true {
+            first = None;
+        } else if ["stale_revision", "conflict"].contains(&text("error")) {
+            let at = c["planned_at"].as_u64();
+            first = first.into_iter().chain(at).min();
+        }
+    }
+    first.filter(|r| engine.reaches(*r))
+}
+
+/// Whether a call only adds library parts; the engine merges those (ADR-0125).
+fn adds_parts(tool: &str, args: &Value) -> bool {
+    const PARTS: [&str; 4] = [
+        crate::parts::IMPORT,
+        crate::make_part::MAKE,
+        "ImportLibraryComponent",
+        "UpsertComponentDefinition",
+    ];
+    let steps = args["commands"].as_array().filter(|_| tool == "Batch");
+    PARTS.contains(&tool)
+        || steps.is_some_and(|s| {
+            let part = |s: &Value| s["type"].as_str().is_some_and(|t| PARTS.contains(&t));
+            !s.is_empty() && s.iter().all(part)
+        })
+}
+
+/// Work out which revision a design call was planned on. A call planned on an older one goes on
+/// when it says so and nothing it names changed since; the engine then compares its result too.
+fn planned(
+    engine: &Engine,
+    ctx: &CallContext,
+    spec: &ToolSpec,
+    sent: &Value,
+    args: &mut Value,
+) -> Result<(), Fail> {
     let now = engine.project().revision;
-    let sent = args["expected_revision"].as_u64().unwrap_or(now);
-    if sent == now {
+    if is_dry_run(&spec.name, args) {
+        // It changes nothing and answers for the board as it is.
+        args["expected_revision"] = json!(now);
         return Ok(());
     }
+    let expected = args["expected_revision"].as_u64().unwrap_or(now);
+    let given = args[PLANNED_AT].as_u64();
+    if ctx.apply_mode == ApplyMode::Propose {
+        // A proposal has one base revision for all its steps.
+        let base = given.map_or(expected, |g| g.min(expected));
+        return if base == now {
+            Ok(())
+        } else {
+            Err(stale(engine, ctx, spec, args, base))
+        };
+    }
+    if TURNS_BACK.contains(&spec.name.as_str()) {
+        // The engine compares with the change that is turned back.
+        return Ok(());
+    }
+    if expected != now && given.is_none() && !adds_parts(&spec.name, args) {
+        return Err(stale(engine, ctx, spec, args, expected));
+    }
+    let before = refused_before(engine, ctx, &spec.name, sent);
+    let read_at = given.or(before).unwrap_or(expected);
+    let made_at = before.map_or(read_at, |b| b.min(read_at));
+    if made_at == now {
+        return Ok(());
+    }
+    let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    engine
+        .check_plan(read_at, &actor, args)
+        .map_err(|e| command_error(&e))?;
+    args[PLAN] = json!({"made_at": made_at, "read_at": read_at});
+    Ok(())
+}
+
+/// The refusal of a call that was planned on revision `sent` and does not ask to be compared.
+fn stale(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value, sent: u64) -> Fail {
+    let now = engine.project().revision;
     let journal = engine.dir().map(store::read_journal).unwrap_or_default();
     let committed: BTreeSet<&str> = journal
         .iter()
@@ -163,27 +298,41 @@ fn fresh(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value) -> R
     let mut details = json!({
         "expected_revision": sent, "current_revision": now, "changes_since": changes,
     });
-    let advice = if own && !repeated {
+    let compared = ctx.apply_mode == ApplyMode::Apply && takes_plan(spec) && sent < now;
+    // Every way to send the call again keeps the plan's revision, so that it is compared.
+    let send = match compared {
+        true => format!("expected_revision {now} and {PLANNED_AT} {sent}"),
+        false => format!("expected_revision {now}"),
+    };
+    let advice = if own && repeated {
+        details["next"] = json!("project_info {}");
+        format!("you have run {} since, so this may be a repeat; if you still need it, send it with {send}", spec.name)
+    } else if compared {
         let mut again = args.clone();
         again["expected_revision"] = json!(now);
-        offer(&mut details, &spec.name, Some(again));
-        details["next"] = json!("send the call in `try`");
-        format!("only you changed it since; send the same call with expected_revision {now}")
-    } else if own {
-        details["next"] = json!("project_info {}");
-        format!("you have run {} since, so this may be a repeat; if you still need it, send it with expected_revision {now}", spec.name)
+        again[PLANNED_AT] = json!(sent);
+        details["next"] = if offer(&mut details, &spec.name, Some(again)) {
+            json!("send the call in `try`")
+        } else {
+            json!(format!("send the same call with {send}"))
+        };
+        let who = match own {
+            true => "only you changed it since",
+            false => "others changed it since",
+        };
+        format!("{who}; send the same call with {send}: it is accepted unless something it touches changed, and the refusal then names what did")
     } else {
         details["next"] = json!(format!("get_history {{\"since_revision\":{sent}}}"));
-        format!("read the project again, check that the call still fits, then send it with expected_revision {now}")
+        format!("read the project again, check that the call still fits, then send it with {send}")
     };
     details["hint"] = json!(advice);
-    Err(Fail(
+    Fail(
         ErrorCode::StaleRevision,
         format!(
             "stale revision: you sent expected_revision {sent}, the project is at {now}; {advice}"
         ),
         details,
-    ))
+    )
 }
 
 /// Steps that can make a net a later step of the same batch names.
@@ -585,7 +734,9 @@ pub(crate) fn next_call(code: ErrorCode, tool: &str, message: &str) -> String {
         }
         ErrorCode::ProjectExists => "project_info with project_dir set to that folder",
         ErrorCode::ProjectMismatch => "project_info without project_id, to read which project it is",
-        ErrorCode::StaleRevision | ErrorCode::MissingExpectedRevision => "project_info {}",
+        ErrorCode::StaleRevision | ErrorCode::MissingExpectedRevision | ErrorCode::Conflict => {
+            "project_info {}"
+        }
         ErrorCode::ProjectLocked | ErrorCode::AppUnreachable => "wait a few seconds and send the same call",
         ErrorCode::ApprovalRequired => "ask the person; do not look for a way round",
         ErrorCode::Precondition if message.contains("board outline") => {
@@ -720,7 +871,7 @@ mod tests {
         let (m, err) = refused(&mut e, &ctx, "AddSheet", args);
         assert_eq!(
             m,
-            "stale revision: you sent expected_revision 1, the project is at 2; only you changed it since; send the same call with expected_revision 2"
+            "stale revision: you sent expected_revision 1, the project is at 2; only you changed it since; send the same call with expected_revision 2 and planned_at_revision 1: it is accepted unless something it touches changed, and the refusal then names what did"
         );
         assert_eq!(err["details"]["try"]["arguments"]["expected_revision"], 2);
         // The same command again may be a repeat after a lost answer: no ready call for it.
@@ -733,7 +884,121 @@ mod tests {
         other.agent = "second".into();
         let args = json!({"expected_revision": 1, "name": "Power"});
         let (m, _) = refused(&mut e, &other, "AddSheet", args);
-        assert!(m.contains("read the project again"), "{m}");
+        assert!(m.contains("others changed it since; send"), "{m}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Two agents on one board: A plans a track, B adds a via on its path, A sends the track again.
+    #[test]
+    fn a_refused_call_with_a_new_revision_is_still_compared_with_its_plan() {
+        let (root, mut e, a) = project();
+        let mut b = a.clone();
+        b.agent = "second".into();
+        let at = |x: i64, y: i64| json!({"x": x * MM, "y": y * MM});
+        let corners = [at(0, 0), at(60, 0), at(60, 40), at(0, 40)];
+        ok(&mut e, &b, "SetBoardOutline", json!({ "points": corners }));
+        for (id, net) in [("R1", "SIG"), ("R2", "GND")] {
+            let args = json!({"symbol_id": id, "pin": "1", "name": net});
+            ok(&mut e, &b, "LabelPin", args);
+        }
+        let planned = e.project().revision;
+        let line = |y: i64| json!({"layer": "top", "net": "SIG", "a": at(5, y), "b": at(30, y)});
+        let with = |mut args: Value, expected: u64, plan: Option<u64>| {
+            args["expected_revision"] = json!(expected);
+            if let Some(p) = plan {
+                args[PLANNED_AT] = json!(p);
+            }
+            args
+        };
+        ok(
+            &mut e,
+            &b,
+            "AddVia",
+            json!({"net": "GND", "position": at(20, 10)}),
+        );
+        let now = planned + 1;
+        let (_, err) = refused(&mut e, &a, "AddTrack", with(line(10), planned, None));
+        assert_eq!(err["code"], "stale_revision", "{err}");
+        let again = err["details"]["try"]["arguments"].clone();
+        assert_eq!(again[PLANNED_AT], planned);
+        // As offered, with only the new revision, and with a claim to have planned it anew.
+        let claims = [
+            again,
+            with(line(10), now, None),
+            with(line(10), now, Some(now)),
+        ];
+        for args in claims {
+            let (m, err) = refused(&mut e, &a, "AddTrack", args);
+            assert_eq!(err["code"], "conflict", "{err}");
+            assert!(m.contains("short between SIG and GND"), "{m}");
+            let hit = &err["details"]["conflicts"][0];
+            assert_eq!(hit["kind"], "via");
+            assert!(hit["actor"].as_str().unwrap().contains("second"), "{hit}");
+        }
+        // Beside the via the older plan is fine, and the revision may be left out.
+        let mut args = line(20);
+        args[PLANNED_AT] = json!(planned);
+        let r = handle(&mut e, &a, "direct", "AddTrack", &args);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"][PLANNED_AT], planned);
+        // Undo takes back the caller's own change, not the latest one.
+        ok(
+            &mut e,
+            &b,
+            "AddVia",
+            json!({"net": "GND", "position": at(40, 10)}),
+        );
+        ok(&mut e, &a, "Undo", json!({}));
+        assert_eq!(
+            (e.project().pcb.tracks.len(), e.project().pcb.vias.len()),
+            (0, 2)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Regression: only the caller had changed the board, so its old batch was offered again with
+    /// the new revision and laid over its own newer copper.
+    #[test]
+    fn an_old_batch_is_compared_with_the_callers_own_newer_edit() {
+        let (root, mut e, a) = project();
+        let at = |x: i64, y: i64| json!({"x": x * MM, "y": y * MM});
+        let corners = [at(0, 0), at(60, 0), at(60, 40), at(0, 40)];
+        ok(&mut e, &a, "SetBoardOutline", json!({ "points": corners }));
+        for (id, net) in [("R1", "SIG"), ("R2", "GND")] {
+            let args = json!({"symbol_id": id, "pin": "1", "name": net});
+            ok(&mut e, &a, "LabelPin", args);
+        }
+        let planned = e.project().revision;
+        let batch = |to: i64, y: i64, expected: u64| {
+            let track = json!({"type": "AddTrack", "layer": "top", "net": "SIG",
+                               "a": at(5, y), "b": at(to, y)});
+            json!({"commands": [track], "expected_revision": expected})
+        };
+        let via = json!({"net": "GND", "position": at(20, 10)});
+        ok(&mut e, &a, "AddVia", via);
+        // The call offered says what it was planned on: over the via it is refused, beside it not.
+        for (y, fits) in [(10, false), (20, true)] {
+            let (m, err) = refused(&mut e, &a, "Batch", batch(30, y, planned));
+            assert!(m.contains("only you changed it since"), "{m}");
+            let again = err["details"]["try"]["arguments"].clone();
+            assert_eq!(again[PLANNED_AT], planned, "{err}");
+            if fits {
+                ok(&mut e, &a, "Batch", again);
+            } else {
+                let (_, err) = refused(&mut e, &a, "Batch", again);
+                assert_eq!(err["code"], "conflict", "{err}");
+                assert_eq!(err["details"]["conflicts"][0]["kind"], "via", "{err}");
+            }
+        }
+        // After a newer batch no call is offered, and the new revision alone does not help.
+        let (m, err) = refused(&mut e, &a, "Batch", batch(31, 10, planned));
+        assert!(m.contains("this may be a repeat"), "{m}");
+        let send = format!("{PLANNED_AT} {planned}");
+        assert!(m.contains(&send), "{m}");
+        assert!(err["details"]["try"].is_null(), "{err}");
+        let now = e.project().revision;
+        let (_, err) = refused(&mut e, &a, "Batch", batch(31, 10, now));
+        assert_eq!(err["code"], "conflict", "{err}");
         let _ = std::fs::remove_dir_all(root);
     }
 

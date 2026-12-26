@@ -107,7 +107,7 @@ fn a_bad_call_changes_nothing_and_gets_the_same_exact_answer_on_the_cli_and_mcp(
             "SetSymbolValue",
             json!({"expected_revision": 1, "symbol_id": "R1", "value": "1k"}),
             "stale_revision",
-            "stale revision: you sent expected_revision 1, the project is at 2; only you changed it since; send the same call with expected_revision 2",
+            "stale revision: you sent expected_revision 1, the project is at 2; only you changed it since; send the same call with expected_revision 2 and planned_at_revision 1",
         ),
         (
             "SetSymbolValue",

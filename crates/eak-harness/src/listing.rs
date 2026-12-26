@@ -18,7 +18,7 @@ const FOUND: usize = 15;
 
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
-    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision."),
+    ("project_info", "Id, revision, counts. Call it first. expected_revision is `revision`; planned_at_revision the one you planned on."),
     ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
@@ -32,7 +32,7 @@ const CORE: &[(&str, &str)] = &[
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
+    ("Batch", "Apply up to 1000 commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
     ("run_check", "Run erc, drc, mech, dfm or all: findings, fixes, and what could not be judged. drc with tier fast takes seconds."),
@@ -53,7 +53,7 @@ const CORE: &[(&str, &str)] = &[
     ("AddTrack", "Route one track by hand (many: AddTracks, AddVias). Do critical nets this way before AutoRoute."),
     ("AutoRoute", "Route the remaining nets, or only the nets named. Held until placement and net data are there."),
     ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
-    ("Undo", "Undo the latest change."),
+    ("Undo", "Undo your own latest change; what others did stays."),
     ("save_checkpoint", "Save a named snapshot before a risky step."),
     ("guide", "The harness guide, or with topic playbook the engineering playbook and decision tree."),
     (FIND, "Search every EAK tool by keyword. Most tools are not in this list."),
@@ -304,6 +304,7 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
         "array",
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
+    ("StitchZones", "region", "object", "as in AutoRoute"),
     (
         "run_check",
         "region",
@@ -315,9 +316,6 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
-    if let Some(p) = schema.pointer_mut("/properties/project_dir") {
-        p["description"] = json!("session default");
-    }
     // An empty list says nothing; without it the schema means the same.
     if schema["required"].as_array().is_some_and(Vec::is_empty) {
         schema.as_object_mut().map(|o| o.remove("required"));
@@ -337,9 +335,13 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
             *p = json!({"type": [kind, "null"], "description": text});
         }
     }
-    // Its name says it; 40 tools carry it.
-    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
-        p.remove("description");
+    // `project_info`, the first call, says what these are for; 40 tools carry them.
+    for key in ["project_dir", "project_id", crate::tools::PLANNED_AT] {
+        let shared = schema.pointer_mut(&format!("/properties/{key}"));
+        if let Some(Value::Object(p)) = shared {
+            p.remove("description");
+            p.remove("minimum");
+        }
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }
