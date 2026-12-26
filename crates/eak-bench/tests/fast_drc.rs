@@ -2,15 +2,16 @@
 //! edit changed is what two whole runs differ by, and neither takes minutes.
 
 use eak_bench::big_board::build;
+use eak_core::budget::{self, Budget, Stopped};
 use eak_core::geom::mm;
 use eak_core::{CopperLayer, Point, Project};
 use eak_engineering::board::not_placed;
-use eak_validation::fast::{changes, Focus, State, RULES};
+use eak_validation::fast::{changes, changes_in_time, Focus, State, RULES};
 use eak_validation::partial::{self, Scope};
 use eak_validation::{drc, CheckState, Finding, Outcome};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A time for the log of the run, which shows no print of a test that passes.
 fn note(what: &str) {
@@ -102,7 +103,7 @@ fn what_an_edit_changed_is_what_two_whole_runs_differ_by() {
         let after = State::new(&p);
         let new = after.check(&Focus::all(), &RULES).findings;
         let start = Instant::now();
-        let c = changes(&before, &after, &RULES, None);
+        let c = changes(&before, &after, &RULES);
         note(&format!(
             "step {step}: {:?}, {:?} objects",
             start.elapsed(),
@@ -126,15 +127,21 @@ fn an_edit_on_a_large_board_is_checked_in_bounded_time() {
     let t = p.pcb.tracks.values_mut().nth(700).unwrap();
     t.b.x += mm(0.4);
     let start = Instant::now();
-    let c = changes(&before, &State::new(&p), &RULES, None);
+    let c = changes(&before, &State::new(&p), &RULES);
     let spent = start.elapsed();
     note(&format!("edit: {spent:?}"));
     assert_eq!(c.ran.len(), RULES.len());
     assert!(spent.as_secs() < 40, "{spent:?}");
     // With no time left it says what it left out instead of nothing at all.
-    let c = changes(&before, &State::new(&p), &RULES, Some(Default::default()));
+    let after = State::new(&p);
+    let none = Budget::new(Some(Duration::ZERO));
+    let c = budget::run(&none, || changes_in_time(&before, &after, &RULES)).unwrap();
     assert!(c.ran.is_empty());
     assert_eq!(c.skipped.len(), RULES.len());
+    // Who asks for all of it gets nothing rather than a part.
+    let none = Budget::new(Some(Duration::ZERO));
+    let r = budget::run(&none, || changes(&before, &after, &RULES).ran.len());
+    assert_eq!(r, Err(Stopped::TimeLimit));
 }
 
 #[test]

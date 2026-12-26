@@ -304,6 +304,7 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
         "array",
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
+    ("StitchZones", "region", "object", "as in AutoRoute"),
     (
         "run_check",
         "region",
