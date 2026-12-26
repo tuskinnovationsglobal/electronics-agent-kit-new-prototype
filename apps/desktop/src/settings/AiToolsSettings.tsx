@@ -68,7 +68,6 @@ export function AiToolsSettings({ onModel, onTerminal }: { onModel: (start?: Con
 
   return (
     <div className="ai-tools">
-      <h3>Sign in</h3>
       {agents.readiness ? (
         <SignInList
           readiness={agents.readiness}

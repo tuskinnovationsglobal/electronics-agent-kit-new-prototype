@@ -250,7 +250,7 @@ export function SignInList({ readiness, checking, onRecheck, onConnect, showTerm
         </h3>
         <ul className="si-list">{LOCAL_PROGRAMS.map(local)}</ul>
       </section>
-      <details className="si-more si-key">
+      <details className="si-more si-key" onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView?.({ block: "nearest" })}>
         <summary>Use an API key instead</summary>
         <p className="muted">These companies let other programs in only with an API key. To use a Claude or ChatGPT plan, sign in with Claude Code or Codex above. A key is kept in this computer's password store.</p>
         <div className="si-actions">
