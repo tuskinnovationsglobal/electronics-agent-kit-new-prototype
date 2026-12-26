@@ -16,6 +16,11 @@ fn pos(name: &str, v: f64) -> Result<f64, CalcError> {
 /// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`.
 pub fn parse_value(s: &str) -> Option<f64> {
     let s = s.trim().trim_end_matches(['Ω', 'F', 'H', 'V', 'A']).trim();
+    // A tolerance behind the value: `100k 1%`, `100R ±0.1%`.
+    let s = match s.split_once(char::is_whitespace) {
+        Some((value, tolerance)) if tolerance.trim_end().ends_with('%') => value,
+        _ => s,
+    };
     let s = s.trim_end_matches("ohm").trim_end_matches("Ohm").trim();
     // `0.5mR`, `10kR`: the R only repeats the unit after a prefix.
     let s = match s.strip_suffix('R') {
@@ -187,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_resistance_may_carry_a_prefix_and_an_r() {
-        for (text, want) in [("0.5mR", 0.5e-3), ("10kR", 1e4), ("5mohm", 5e-3), ("2R2", 2.2), ("100R", 100.0)] {
+        for (text, want) in [("0.5mR", 0.5e-3), ("10kR", 1e4), ("5mohm", 5e-3), ("2R2", 2.2), ("100R", 100.0), ("100k 1%", 1e5)] {
             let got = parse_value(text).unwrap();
             assert!((got - want).abs() < want * 1e-9, "{text}: {got}");
         }

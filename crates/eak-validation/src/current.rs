@@ -149,8 +149,65 @@ pub(crate) fn limitations(
     out
 }
 
+/// Relay and other switch contacts, by net: the parts, and what is not declared. What a contact
+/// switches comes from outside the board and may be mains: nothing here can guess it.
+fn contacts(p: &Project) -> BTreeMap<String, (Vec<(String, String)>, Vec<&'static str>)> {
+    let nl = eak_engineering::netlist::build(p);
+    let c = &p.constraints;
+    let mut out: BTreeMap<String, (Vec<(String, String)>, Vec<&'static str>)> = BTreeMap::new();
+    for s in p.schematic.symbols.values() {
+        let Some(def) = p.library.get(&s.component_id) else {
+            continue;
+        };
+        let relay = format!("{} {} {}", def.category, def.name, def.id).to_ascii_lowercase();
+        let rated = def.ratings.iter().any(|r| r.name.contains("contact"));
+        if !rated && !relay.contains("relay") {
+            continue;
+        }
+        for pin in &def.symbol.pins {
+            let name = pin.name.to_ascii_uppercase();
+            let name = name.trim_end_matches(|x: char| x.is_ascii_digit() || x == '_');
+            if !matches!(name, "COM" | "NO" | "NC" | "COMMON") {
+                continue;
+            }
+            let Some(net) = nl.pin_net.get(&(s.id.clone(), pin.number.clone())) else {
+                continue;
+            };
+            // A contact wired to nothing carries nothing.
+            if nl.pin_net.values().filter(|n| *n == net).count() < 2 {
+                continue;
+            }
+            let mut missing = vec![];
+            if eak_engineering::power::net_voltage(c, net).is_none() {
+                missing.push("voltage (SetNetVoltage)");
+            }
+            if !c.net_currents_a.contains_key(net) {
+                missing.push("current (SetNetCurrent)");
+            }
+            if !missing.is_empty() {
+                let entry = out.entry(net.clone()).or_default();
+                entry.0.push((s.id.clone(), s.refdes.clone()));
+                entry.1 = missing;
+            }
+        }
+    }
+    out
+}
+
 /// ERC-033.
 pub(crate) fn undeclared(p: &Project, f: &mut Vec<Finding>) {
+    for (net, (parts, missing)) in contacts(p) {
+        let names: Vec<&str> = parts.iter().map(|x| x.1.as_str()).collect();
+        let missing = missing.join(" and ");
+        let message = format!(
+            "{net} is switched by a contact of {} and has no declared {missing}: it may carry mains, so its clearance and copper cannot be checked",
+            names.join(", ")
+        );
+        let at = p.schematic.symbols.get(&parts[0].0).map(|s| s.position);
+        let objects = parts.iter().map(|x| x.0.clone()).collect();
+        let fix = format!("Declare the {missing} of {net}: what the contact switches, at the highest supply it is sold for.");
+        f.push(finding("ERC-033", Error, message, objects, at).key(&format!("contact:{net}")).fix(fix));
+    }
     let path = power_path::of_schematic(p);
     let currents = net_currents(p, &path);
     // Per net: the parts that show it carries a load, and whether they must have a figure.

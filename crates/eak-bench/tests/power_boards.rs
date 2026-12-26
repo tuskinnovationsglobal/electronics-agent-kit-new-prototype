@@ -2,7 +2,7 @@
 
 use eak_bench::{power_boards, script};
 use eak_engineering::placement_intel;
-use eak_validation::{drc, Severity};
+use eak_validation::{drc, erc, Severity};
 use serde_json::json;
 
 #[test]
@@ -75,4 +75,56 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             assert!(under.count() >= 4, "thermal vias under U1");
         }
     }
+}
+
+/// Regression: a 13 A transistor at 20 A was only UNKNOWN, a shunt was never checked for I²R, and
+/// a 30 V transistor on a 24 V bus passed.
+#[test]
+fn overloaded_power_parts_fail() {
+    let mut p = script::build("half_bridge", &power_boards::half_bridge())
+        .unwrap()
+        .project()
+        .clone();
+    p.constraints.net_voltages_v.insert("VBAT".into(), 24.0);
+    for net in ["VBAT", "SW", "SHUNT"] {
+        p.constraints.net_currents_a.insert(net.into(), 30.0);
+    }
+    let find = |p: &eak_core::Project, rule: &str, part: &str| {
+        let head = format!("{part} ");
+        let r = erc::run(p);
+        let mut all = r.findings.into_iter();
+        all.find(|f| f.rule_id == rule && f.message.starts_with(&head))
+    };
+    for q in ["Q1", "Q2"] {
+        let f = find(&p, "ERC-023", q).unwrap_or_else(|| panic!("no current finding for {q}"));
+        assert_eq!(f.severity, Severity::Error, "{}", f.message);
+        assert!(find(&p, "ERC-022", q).is_some(), "24 V on the 30 V part {q}");
+    }
+    // 30 A squared times 1 mOhm is 0.9 W.
+    let id = p.schematic.symbols.values().find(|s| s.refdes == "R5").unwrap();
+    let id = id.component_id.clone();
+    let ratings = &mut p.library.get_mut(&id).unwrap().ratings;
+    for r in ratings.iter_mut().filter(|r| r.name.starts_with("power")) {
+        r.value = 0.25;
+    }
+    let f = find(&p, "ERC-024", "R5").expect("shunt power");
+    assert!((f.measured.unwrap().value - 0.9).abs() < 1e-9);
+}
+
+/// Regression: a bootstrap capacitor was rated against ground instead of the voltage across it.
+#[test]
+fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
+    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let volts = &mut p.constraints.net_voltages_v;
+    volts.insert("SW".into(), 24.0);
+    volts.insert("BOOT".into(), 29.0);
+    let c4 = p.schematic.symbols.values().find(|s| s.refdes == "C4").unwrap().id.clone();
+    let of = |p: &eak_core::Project| {
+        let r = erc::run(p);
+        let on = |f: &&eak_validation::Finding| f.rule_id == "ERC-011" && f.objects.contains(&c4);
+        r.findings.iter().filter(on).count()
+    };
+    assert_eq!(of(&p), 0);
+    p.constraints.net_voltages_v.insert("BOOT".into(), 124.0);
+    assert_eq!(of(&p), 1);
 }
