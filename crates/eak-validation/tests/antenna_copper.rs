@@ -9,7 +9,7 @@ fn board() -> Project {
     let mut p = Project::new("antenna");
     let corners = [(0.0, 0.0), (50.0, 0.0), (50.0, 50.0), (0.0, 50.0)];
     p.pcb.board.outline = corners.map(|(x, y)| Point::mm(x, y)).to_vec();
-    p.library = builtin::library();
+    p.library = builtin::components().into_iter().map(|d| (d.id.clone(), d)).collect();
     let u1 = FootprintInstance {
         id: "u1".into(),
         symbol_id: "s1".into(),
