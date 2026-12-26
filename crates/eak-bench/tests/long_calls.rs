@@ -117,10 +117,8 @@ fn a_check_out_of_time_says_what_it_did_not_cover() {
 fn a_cancelled_job_ends_soon() {
     let (root, mut e) = project("cancel", 0);
     let id = "job_0123456789abcdef";
-    let jobs = root
-        .join("p.eak")
-        .join(eak_harness::cache::DIR)
-        .join("jobs");
+    let jobs = eak_harness::cache::home(&e.project().id).unwrap();
+    let jobs = jobs.join("jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let mut ctx = CallContext::from_env();
     ctx.project = Default::default();

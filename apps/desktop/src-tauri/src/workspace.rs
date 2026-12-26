@@ -29,7 +29,7 @@ const ENGINE_OWNED: [&str; 7] = [
     ".lock",
     "checkpoints",
     "evidence",
-    eak_harness::cache::DIR,
+    eak_harness::cache::OLD_DIR,
     // Supplier and assembly records, written only by `Engine::write_project_record` (ADR-0039).
     "sourcing",
 ];

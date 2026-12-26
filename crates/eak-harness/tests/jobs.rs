@@ -32,7 +32,8 @@ fn call(project: &Path, tool: &str, args: Value) -> (i32, Value) {
 }
 
 fn jobs(project: &Path) -> PathBuf {
-    let d = project.join(eak_harness::cache::DIR).join("jobs");
+    let id = Engine::snapshot(project).unwrap().project().id.clone();
+    let d = eak_harness::cache::home(&id).unwrap().join("jobs");
     std::fs::create_dir_all(&d).unwrap();
     d
 }

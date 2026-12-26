@@ -78,7 +78,9 @@ revision, wait for nobody and keep nobody waiting; the answer names the revision
   answer in `answer`; `job_cancel {"job_id"}` stops it. AutoRoute takes `wait_s` too, but as an edit
   it is not cancelled: `Undo` it. Jobs are kept for a day.
 - `cached: true` means the same input was checked before, in `compute_ms`. The files are in
-  `.eak-cache/` in the project folder, which may be deleted at any time. An export checks again.
+  `%LOCALAPPDATA%\EAK\cache\<project id>\` (Linux `~/.cache/eak/`, macOS `~/Library/Caches/EAK/`),
+  which may be deleted at any time. An export checks again. A `.eak-cache` folder in a project is
+  from an earlier version and not used; `eak info` names it in `unused_cache`.
 
 ## Live synchronisation (terminal → editor)
 

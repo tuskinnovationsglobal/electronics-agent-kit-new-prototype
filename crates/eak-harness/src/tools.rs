@@ -913,9 +913,9 @@ pub fn handle_queued(
     let call_rev = engine.project().revision;
     let limit = time_limit(tool, args);
     let time = limit.map(Duration::from_secs);
-    let budget = crate::jobs::budget(time, engine.dir(), ctx.job.as_deref());
-    let shelf = spec.as_ref().is_some_and(reads_only);
-    let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
+    let saved = engine.dir().map(|_| engine.project().id.clone());
+    let budget = crate::jobs::budget(time, saved.as_deref(), ctx.job.as_deref());
+    let shelf = saved.filter(|_| spec.as_ref().is_some_and(reads_only));
     let mut call = || match &spec {
         None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
@@ -1069,6 +1069,7 @@ fn log_call(
         "cached": out["cached"],
         "partial": out.pointer("/result/partial"),
         "error_message": message,
+        "unused_cache": out.pointer("/result/unused_cache"),
         // Tells equal calls from different ones without writing down what was sent.
         "args_sha256": crate::design::fingerprint(args),
     });
@@ -1116,7 +1117,8 @@ fn dispatch(
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
         Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
         Category::Task if [crate::jobs::STATUS, crate::jobs::CANCEL].contains(&&*spec.name) => {
-            crate::jobs::dispatch(engine.dir(), &spec.name, args)
+            let saved = engine.dir().map(|_| engine.project().id.as_str());
+            crate::jobs::dispatch(saved, &spec.name, args)
         }
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
@@ -1724,6 +1726,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "id": p.id,
             "name": p.name,
             "dir": engine.dir(),
+            "unused_cache": engine.dir().and_then(crate::cache::old_folder),
             "revision": p.revision,
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),

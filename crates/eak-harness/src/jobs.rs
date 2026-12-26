@@ -3,7 +3,7 @@
 //! [`STATUS`] and [`CANCEL`].
 //!
 //! The worker of a job is one more client of the harness: it makes the same call and keeps the
-//! answer in `<project>/.eak-cache/jobs/`, so a job runs in the app or beside it like any call, and
+//! answer in `jobs/` of the project's [cache folder](crate::cache), so a job runs in the app or beside it like any call, and
 //! any process can ask about it. The worker is a thread of a server that lives on (`eak mcp`), and
 //! a process of its own when the caller is a one-shot `eak`.
 
@@ -49,12 +49,11 @@ struct Job {
 
 impl Job {
     /// `None` for an id that is no job id: it becomes part of a path.
-    fn of(project: &Path, id: &str) -> Option<Job> {
+    fn of(project_id: &str, id: &str) -> Option<Job> {
         let hex = id.strip_prefix("job_")?;
         let valid = hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit());
-        valid.then(|| Job {
-            base: folder(project).join(id),
-        })
+        let base = folder(project_id).filter(|_| valid)?.join(id);
+        Some(Job { base })
     }
 
     fn file(&self, what: &str) -> PathBuf {
@@ -75,8 +74,8 @@ impl Job {
     }
 }
 
-fn folder(project: &Path) -> PathBuf {
-    project.join(crate::cache::DIR).join("jobs")
+fn folder(project_id: &str) -> Option<PathBuf> {
+    crate::cache::home(project_id).map(|d| d.join("jobs"))
 }
 
 /// Remove the jobs nobody asks about any more.
@@ -102,13 +101,15 @@ fn trim(dir: &Path) {
 pub(crate) fn start(ctx: &CallContext, tool: &str, args: &Value, wait: u64) -> Value {
     let refuse = |code: ErrorCode, why: String| envelope_error(tool, ctx, code, &why, Value::Null);
     let project = ctx.project.dir.clone().filter(|d| d.is_absolute());
-    let Some(project) = project.filter(|d| d.join(store::PROJECT_FILE).exists()) else {
+    let known = project.and_then(|d| Some((crate::cache::project_id(&d)?, d)));
+    let Some((project_id, project)) = known else {
         // The plain call says best what is wrong with the project.
         return crate::route::invoke(ctx, tool, args);
     };
     let id = eak_core::new_id("job");
-    let Some(job) = Job::of(&project, &id) else {
-        return refuse(ErrorCode::Internal, format!("{id} is no job id"));
+    let (Some(jobs), Some(job)) = (folder(&project_id), Job::of(&project_id, &id)) else {
+        let why = "there is no local data folder to keep a job in; call without wait_s";
+        return refuse(ErrorCode::Storage, why.into());
     };
     let mut record = Record {
         id: id.clone(),
@@ -118,12 +119,11 @@ pub(crate) fn start(ctx: &CallContext, tool: &str, args: &Value, wait: u64) -> V
         pid: std::process::id(),
         started_ms: now_ms() as u64,
     };
-    crate::cache::prepare(&project.join(crate::cache::DIR));
-    let ready = std::fs::create_dir_all(folder(&project)).and_then(|()| job.write("json", &record));
+    let ready = std::fs::create_dir_all(&jobs).and_then(|()| job.write("json", &record));
     if let Err(e) = ready {
         return refuse(ErrorCode::Storage, format!("the job cannot be kept: {e}"));
     }
-    trim(&folder(&project));
+    trim(&jobs);
     if LIVES_ON.load(Ordering::Relaxed) {
         let (project, id) = (project.clone(), id.clone());
         std::thread::spawn(move || run(&project, &id));
@@ -200,7 +200,8 @@ fn keep_own_output() {
 
 /// The worker: make the call and keep the answer.
 pub(crate) fn run(project: &Path, id: &str) -> i32 {
-    let Some(job) = Job::of(project, id) else {
+    let project_id = crate::cache::project_id(project);
+    let Some(job) = project_id.and_then(|p| Job::of(&p, id)) else {
         return 2;
     };
     let Some(record) = job.record() else {
@@ -230,10 +231,10 @@ fn wait_for(job: &Job, seconds: u64) -> Option<Value> {
 /// The budget of a call: with a job behind it, one that can be cancelled and says how far it is.
 pub(crate) fn budget(
     limit: Option<Duration>,
-    project: Option<&Path>,
+    project_id: Option<&str>,
     id: Option<&str>,
 ) -> Arc<Budget> {
-    let Some(job) = project.zip(id).and_then(|(p, id)| Job::of(p, id)) else {
+    let Some(job) = project_id.zip(id).and_then(|(p, id)| Job::of(p, id)) else {
         return Budget::new(limit);
     };
     let said = Mutex::new(String::new());
@@ -310,7 +311,7 @@ fn describe(job: &Job, r: &Record, answer: Option<Value>) -> Value {
     v
 }
 
-pub(crate) fn dispatch(project: Option<&Path>, tool: &str, args: &Value) -> Result<Value, Fail> {
+pub(crate) fn dispatch(project: Option<&str>, tool: &str, args: &Value) -> Result<Value, Fail> {
     let Some(project) = project else {
         return Err(fail(
             ErrorCode::Precondition,
@@ -354,8 +355,9 @@ pub(crate) fn dispatch(project: Option<&Path>, tool: &str, args: &Value) -> Resu
     }
 }
 
-fn list(project: &Path) -> Vec<Value> {
-    let files = std::fs::read_dir(folder(project)).into_iter().flatten();
+fn list(project: &str) -> Vec<Value> {
+    let files = folder(project).and_then(|d| std::fs::read_dir(d).ok());
+    let files = files.into_iter().flatten();
     let mut jobs: Vec<(u64, Value)> = files
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
