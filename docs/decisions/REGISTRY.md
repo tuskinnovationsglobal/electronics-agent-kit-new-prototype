@@ -35,6 +35,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0125:** a plan is compared with the objects that changed, undo per actor (branch `fable/r5-object-conflicts`).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

@@ -127,6 +127,7 @@ Work in this order; planes first keeps ground tracks short.
 - Zone islands: stitch them or reshape the zone.
 
 **Refused calls**
-- `stale_revision`: read the project again and plan again.
+- `stale_revision`: send the call in `details.try`; it carries `planned_at_revision`.
+- `conflict`: others changed the listed objects since you planned. Look at them and plan that part again.
 - `precondition` with a gate: run the tool it names and fix the findings.
 - `approval_required`: ask the person. Do not look for a way round. For your own last edits use `Undo`.

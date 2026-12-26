@@ -7,7 +7,7 @@ use crate::context::CallContext;
 use crate::design::{append_jsonl, read_jsonl, FLOW_DIR};
 use crate::tools::Fail;
 use eak_runtime::store::{self, EntryKind, EntryState, LockState};
-use eak_runtime::{command, delta, Actor, Command, Engine, OperationClass};
+use eak_runtime::{command, delta, same_actor, Actor, Command, Engine, OperationClass};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::io::{BufRead, IsTerminal, Write};
@@ -15,8 +15,6 @@ use std::path::Path;
 
 /// Permissions, one JSON object per line, in the project's `design-flow` folder.
 const GRANTS: &str = "destructive-grants.jsonl";
-/// Calls without a session (`cli-<pid>`) count as one agent at work for this long.
-const SAME_WORK_MS: u128 = 12 * 3_600_000;
 const DEFAULT_MINUTES: u64 = 30;
 const MAX_MINUTES: u64 = 480;
 
@@ -50,15 +48,7 @@ pub(crate) fn class(engine: &Engine, ctx: &CallContext, command: &Command) -> Op
 /// Whether the journal label `actor` is the calling agent.
 fn is_caller(ctx: &CallContext, actor: &str, age_ms: u128) -> bool {
     let me = Actor::agent_in_session(&ctx.agent, &ctx.session_id).label();
-    if actor == me {
-        return true;
-    }
-    // Without a session every CLI call has a session id of its own.
-    let nameless = |label: &str| {
-        let (who, session) = label.rsplit_once('@')?;
-        session.starts_with("cli-").then(|| who.to_string())
-    };
-    age_ms < SAME_WORK_MS && nameless(actor).is_some() && nameless(actor) == nameless(&me)
+    same_actor(actor, &me, age_ms)
 }
 
 /// `command` on a copy removes only objects the caller created, unchanged by anybody else, and
@@ -303,7 +293,7 @@ mod tests {
         assert!(is_caller(&me, "agent:claude@cli-9", 1000));
         assert!(!is_caller(&me, "agent:codex@cli-9", 1000));
         assert!(!is_caller(&me, "agent:claude@s1", 1000));
-        assert!(!is_caller(&me, "agent:claude@cli-9", SAME_WORK_MS));
+        assert!(!is_caller(&me, "agent:claude@cli-9", eak_runtime::SAME_WORK_MS));
     }
 
     #[test]

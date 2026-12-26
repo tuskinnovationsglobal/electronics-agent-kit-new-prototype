@@ -484,6 +484,17 @@ impl Walk {
                 .filter(|_| probe.problems.is_empty())
                 .map(|x| json!([x]));
         };
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
+            let (n, max) = (a.len(), max as usize);
+            if n > max {
+                let calls = n.div_ceil(max);
+                self.refuse(
+                    path,
+                    format!("has {n} items, the limit is {max}: send them as {calls} calls"),
+                );
+                return None;
+            }
+        }
         let used: Vec<Option<Value>> = a
             .iter()
             .enumerate()
@@ -785,6 +796,9 @@ mod tests {
         assert_eq!(fixed, Some(json!({"nets": ["GND"]})));
         let (_, fixed) = refused("Batch", json!({"commands": "[{\"type\":\"Annotate\"}]"}));
         assert_eq!(fixed, Some(json!({"commands": [{"type": "Annotate"}]})));
+        let steps = vec![json!({"type": "Annotate"}); 1001];
+        let (m, _) = refused("Batch", json!({ "commands": steps }));
+        assert!(m.contains("the limit is 1000: send them as 2 calls"), "{m}");
     }
 
     #[test]

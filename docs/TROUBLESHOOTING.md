@@ -31,7 +31,8 @@ ones rather than guess. Open the project with the EAK version that wrote it.
 
 | Error code | Meaning | What to do |
 |---|---|---|
-| `stale_revision` (exit 4) | The project changed since you read it | Re-read, re-plan and retry. Never force it. |
+| `stale_revision` (exit 4) | The project changed since you read it | Send the call in `details.try`: it adds `planned_at_revision`, and EAK compares what changed. |
+| `conflict` (exit 4) | Objects the call rests on or draws over changed since it was planned | Look at the objects in `details.conflicts` and plan that part again. |
 | `project_locked` | A running process holds the lock (often a long AutoRoute), or the holder cannot be checked | Wait, then `eak stage`. If nothing is running, a person runs `eak recover`. The lock of a process that is gone is taken over without asking |
 | `app_unreachable` | The app has the project open (`<project>/.harness.json`), but its endpoint returned an error | Restart the app. A record left by an app that has exited is skipped without an error. |
 | `auth_failed` | The harness token was rejected | Use a shell from the app's Terminal workspace, which exports `EAK_HARNESS_TOKEN_FILE`, or restart the app |

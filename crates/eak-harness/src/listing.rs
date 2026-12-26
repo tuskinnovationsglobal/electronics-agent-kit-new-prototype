@@ -32,7 +32,7 @@ const CORE: &[(&str, &str)] = &[
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
+    ("Batch", "Apply up to 1000 commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
     ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged."),
@@ -52,7 +52,7 @@ const CORE: &[(&str, &str)] = &[
     ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
     ("AutoRoute", "Route the remaining nets, or only the nets named. Held until placement and net data are there."),
     ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
-    ("Undo", "Undo the latest change."),
+    ("Undo", "Undo your own latest change; what others did stays."),
     ("save_checkpoint", "Save a named snapshot before a risky step."),
     ("guide", "The harness guide, or with topic playbook the engineering playbook and decision tree."),
     (FIND, "Search every EAK tool by keyword. Most tools are not in this list."),
@@ -295,6 +295,7 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
         ("project_dir", "default: this session's project"),
         ("project_id", "optional check"),
         ("expected_revision", "current revision"),
+        (crate::tools::PLANNED_AT, "revision you planned it on, if older"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);

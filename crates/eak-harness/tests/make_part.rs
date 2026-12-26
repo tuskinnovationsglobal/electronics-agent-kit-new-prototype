@@ -48,6 +48,25 @@ fn a_part_is_made_and_its_assumptions_are_reported() {
     assert!(again.to_string().contains("exists"), "{again}");
 }
 
+/// Regression: an import was refused because another agent had imported a part meanwhile.
+#[test]
+fn parts_made_in_turns_merge_and_a_name_taken_since_is_a_conflict() {
+    let mut e = Engine::in_memory(Project::new("t"));
+    let start = e.project().revision;
+    let made = call(&mut e, "make_part", regulator(start));
+    assert_eq!(made["ok"], json!(true), "{made}");
+    let mut other = regulator(start);
+    other["component_id"] = json!("REG_Y");
+    let made = call(&mut e, "make_part", other);
+    assert_eq!(made["ok"], json!(true), "{made}");
+    assert_eq!(e.project().revision, start + 2);
+    let taken = call(&mut e, "make_part", regulator(start));
+    assert_eq!(taken["error"]["code"], json!("conflict"), "{taken}");
+    let part = &taken["error"]["details"]["conflicts"][0];
+    assert_eq!(part["id"], json!("REG_X"));
+    assert_eq!(part["revision"], json!(start + 1));
+}
+
 #[test]
 fn what_is_missing_is_named_and_nothing_changes() {
     let mut e = Engine::in_memory(Project::new("t"));

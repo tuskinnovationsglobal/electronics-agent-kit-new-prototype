@@ -271,6 +271,15 @@ fn pin_map_argument(args: &Value) -> Result<BTreeMap<String, Vec<String>>, Fail>
 }
 
 /// The command that adds the part, and what the caller must be told about the import.
+/// The refusal of a part name that is in use.
+pub(crate) fn taken_name(id: &str) -> Fail {
+    Fail(
+        ErrorCode::InvalidArguments,
+        format!("part {id} exists; choose another component_id or pass replace=true"),
+        json!({"component_id": id}),
+    )
+}
+
 pub(crate) fn build(
     args: &Value,
     project: &Project,
@@ -316,9 +325,7 @@ pub(crate) fn build(
     let replace = args.get("replace").and_then(Value::as_bool) == Some(true);
     let taken = project.library.contains_key(&id) || eak_core::builtin::get(&id).is_some();
     if taken && !replace {
-        return Err(invalid(format!(
-            "part {id} exists; choose another component_id or pass replace=true"
-        )));
+        return Err(taken_name(&id));
     }
 
     let mut pin_map = pinmap::suggest_by_number(&symbol.def, &footprint.def);
