@@ -84,6 +84,12 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "plan_fanout",
+            "Fan-out plan of a ball grid, before or after placement is fixed; nothing is written. Per connected ball: its ring, how it escapes (on its own layer, by a via beside it, by a via in it), the exact via position and the layer it leaves on, in routing order. Also how many tracks fit per channel and layer, and every ball that cannot escape with the pads or tracks in the way, which includes parts on the other side. When parts under the grid block balls, `suggestion` gives a placement of them and the via shift that lets more out, checked by planning again. ApplyFanout lays the plan.",
+            obj(&fanout_fields(), &["footprint_id"]),
+            true,
+        ),
+        tool(
             "verify_routing",
             "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (length-matched groups, impedance, return paths, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
             obj(&[], &[]),
@@ -599,6 +605,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
             }))
         }
         "analyze_unrouted" => analyze_unrouted(p, args),
+        "plan_fanout" => plan_fanout(p, args),
         "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
@@ -693,6 +700,26 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         _ => return None,
     };
     Some(r)
+}
+
+fn plan_fanout(p: &Project, args: &Value) -> Result<Value, String> {
+    let take = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let bad = |e: serde_json::Error| e.to_string();
+    let nets: Option<Vec<String>> = serde_json::from_value(take("priority_nets")).map_err(bad)?;
+    let footprint = args.get("footprint_id").and_then(Value::as_str);
+    let footprint = footprint.ok_or("missing required argument footprint_id")?;
+    let ask = eak_runtime::command::fanout_request(
+        p,
+        &footprint.to_string(),
+        serde_json::from_value(take("layers")).map_err(bad)?,
+        serde_json::from_value(take("via")).map_err(bad)?,
+        nets.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let plan = eak_engineering::fanout::plan(p, &ask)?;
+    let mut out = serde_json::to_value(&plan).map_err(bad)?;
+    out["revision"] = json!(p.revision);
+    Ok(out)
 }
 
 /// Per-net diagnosis of the open connections, on the board as it is.

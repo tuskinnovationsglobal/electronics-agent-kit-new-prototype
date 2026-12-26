@@ -490,6 +490,7 @@ export type Command =
       allow_partial?: boolean;
       dry_run?: boolean;
     }
+  | { type: "ApplyFanout"; footprint_id: Id; layers?: CopperLayer[] | null; via?: { drill: Nm; diameter: Nm } | null; priority_nets?: string[] }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }
   | { type: "AddSheet"; name: string }
