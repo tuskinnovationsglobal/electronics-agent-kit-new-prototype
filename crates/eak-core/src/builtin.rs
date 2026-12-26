@@ -10,6 +10,7 @@ use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::*;
 use std::collections::BTreeMap;
 
+pub mod make;
 mod starter;
 pub use starter::{NEEDS_NO_PASTE, NEEDS_NPTH, NEEDS_SLOT};
 
@@ -614,6 +615,16 @@ fn draw_symbol(c: &mut ComponentDef) {
 }
 
 pub fn components() -> Vec<ComponentDef> {
+    all().to_vec()
+}
+
+/// Drawn once: the library is read on every search and every placement.
+fn all() -> &'static [ComponentDef] {
+    static ALL: std::sync::OnceLock<Vec<ComponentDef>> = std::sync::OnceLock::new();
+    ALL.get_or_init(draw)
+}
+
+fn draw() -> Vec<ComponentDef> {
     let mut v = vec![chip("R", "0603"), chip("C", "0603"), chip("C", "0805")];
 
     v.push(led("0603"));
@@ -1065,6 +1076,7 @@ pub fn components() -> Vec<ComponentDef> {
 
     v.extend(board_parts());
     v.extend(starter::parts());
+    v.extend(make::table());
 
     // Schema v3 (ADR-0040): every part gets its drawing (slice B2); the rest keep their box.
     // Parts whose value is a part number bring their own drawing.
@@ -1311,6 +1323,8 @@ fn board_parts() -> Vec<ComponentDef> {
                 datasheet_rating("input_voltage_abs_max", 38.0, "V", LMR33630_DS),
                 datasheet_rating("output_current_max", 3.0, "A", LMR33630_DS),
                 datasheet_rating("high_side_current_limit_max", 5.05, "A", LMR33630_DS),
+                datasheet_rating("feedback_voltage", 1.0, "V", LMR33630_DS),
+                datasheet_rating("switching_frequency", 400e3, "Hz", LMR33630_DS),
             ],
             model3d: model("#1a1a1a"),
             provenance: format!(
@@ -1611,7 +1625,7 @@ fn board_parts() -> Vec<ComponentDef> {
 }
 
 pub fn get(id: &str) -> Option<ComponentDef> {
-    components().into_iter().find(|c| c.id == id)
+    all().iter().find(|c| c.id == id).cloned()
 }
 
 #[cfg(test)]
