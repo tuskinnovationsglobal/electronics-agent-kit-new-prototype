@@ -2,7 +2,7 @@
 // here returns that answer, and only "check again" or a sign-in in progress asks the agents anew.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { CliRef, Readiness } from "./readiness";
+import { backendOf, type CliRef, type Readiness } from "./readiness";
 
 /** How often the saved answer is re-read while the panel is shown (starts no agent). */
 const READ_MS = 2000;
@@ -81,7 +81,7 @@ export function useReadiness(active: boolean, onSignIn: (cli: CliRef, ok: boolea
       void read(true, signingIn.tool).then((r) => {
         asking = false;
         if (!live) return;
-        const ok = r?.backends.some((b) => b.id === `cli:${signingIn.tool}` && b.ready) ?? false;
+        const ok = backendOf(r, `cli:${signingIn.tool}`)?.ready ?? false;
         if (!ok && Date.now() - started < SIGN_IN_GIVE_UP_MS) return;
         setSigningIn(null);
         done.current(signingIn, ok);

@@ -253,8 +253,8 @@ interface ConversationPanelProps {
   onSend: (prompt: string, attachments: ChatAttachment[], withoutTools?: boolean) => Promise<boolean>;
   onStop: () => Promise<void>;
   onRetry: () => Promise<void>;
-  /** Retry with the CLI's own sign-in instead of a key variable, and keep to it. */
-  onRetryWithSignIn: (tool: string) => Promise<void>;
+  /** The CLI's own sign-in was chosen over a key variable: retry with it. */
+  onRetryWithSignIn: () => Promise<void>;
   onAcceptStep: (step: AiStep) => Promise<void>;
   onRejectStep: (step: AiStep) => Promise<void>;
   onRollbackStep: (stepId: number, opId: string) => Promise<void>;
@@ -606,7 +606,10 @@ export function ConversationPanel({
             failure={error.auth}
             text={error.text}
             onRetry={() => void onRetry()}
-            onRetryWithSignIn={() => void onRetryWithSignIn(error.auth?.tool ?? "")}
+            onRetryWithSignIn={() => {
+              if (error.auth) chooseSignIn(error.auth.tool, true);
+              void onRetryWithSignIn();
+            }}
             onOpenInTerminal={onOpenInTerminal}
           />
         )}
@@ -673,7 +676,7 @@ export function ConversationPanel({
             )}
           </p>
         )}
-        {cli && backend && backend.ready && !error?.auth && !ownSignIn && (backend.key_variables?.length ?? 0) > 0 && (
+        {cli && backend && backend.ready && !error?.auth && !ownSignIn && backend.own_sign_in !== false && (backend.key_variables?.length ?? 0) > 0 && (
           <p className="ag-fix">
             <span>
               {backend.key_variables?.join(", ")} is set on this computer, so {cli.label} uses it instead of your sign-in.

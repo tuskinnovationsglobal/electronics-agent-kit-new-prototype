@@ -45,7 +45,7 @@ import { ConversationList } from "./ConversationList";
 import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type ChatError, type StepStates } from "./ConversationPanel";
 import type { AgentMode, ChatAttachment, ChatEventPayload, Conversation, ConversationSummary, OrchestratedTask } from "./chatTypes";
 import { MemoryPanel } from "./MemoryPanel";
-import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, setOwnSignIn, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
+import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
 import { useReadiness } from "./useReadiness";
 import type { WeftMessageView, WeftView } from "./weft";
 import "./agents.css";
@@ -616,13 +616,13 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
       return;
     }
     const lastUser = [...msgs].reverse().find((m) => m.role === "user");
-    if (lastUser) await handleSendChat(lastUser.text, undefined, withoutTools);
+    // Refused before it was sent: the message is still in the conversation, so it can be tried again.
+    if (lastUser && !(await handleSendChat(lastUser.text, undefined, withoutTools))) setChatError((e) => e && { ...e, retry: true });
   };
 
-  /** Again without the key variables, now and from here on, for this CLI in EAK only. */
-  const retryWithSignIn = async (tool: string) => {
-    setOwnSignIn(tool, true);
-    await handleRetryChat();
+  /** Again without the key variables. Signed out: the composer now offers the sign-in, and the card stays for the retry. */
+  const retryWithSignIn = async () => {
+    if (backendOf(readiness, pick?.backend)?.ready) await handleRetryChat();
   };
 
   const handlePick = async (next: AgentPick) => {

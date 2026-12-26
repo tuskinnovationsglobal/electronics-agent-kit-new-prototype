@@ -67,8 +67,10 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
               <input type="checkbox" aria-label={`Show ${name}`} checked={!view.hidden.has(k)} onChange={() => view.toggle(s.layer)} title="Show / hide" />
               <input type="checkbox" className="lock" aria-label={`Lock ${name}`} checked={locked} onChange={() => view.toggleLock(s.layer)} title="Lock: objects on this layer cannot be selected or edited" />
               <input type="color" aria-label={`Colour ${name}`} value={view.colourOf(s.layer)} onChange={(e) => view.setColour(s.layer, e.target.value)} title="Layer colour (display only)" />
-              <span className="grow">{name}</span>
-              {locked && <span className="tag plain" title="Locked layer">locked</span>}
+              <span className="grow">
+                {name}
+                {locked && <span className="tab-flag" role="img" aria-label="locked" title="Locked layer">🔒</span>}
+              </span>
               <span className="tag plain">{s.kind}</span>
             </li>,
           ];

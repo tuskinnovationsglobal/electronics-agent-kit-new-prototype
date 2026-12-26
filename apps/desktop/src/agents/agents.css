@@ -139,7 +139,7 @@
 .agents-ws .ag-fix { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; margin: 0; font-size: var(--fs-sm); }
 .ag-chat-composer > .ag-fix { padding: var(--s-half) var(--s-1); border-radius: var(--r-1); background: var(--bg-raised); }
 .ag-consent { padding: var(--s-1h); border: var(--border) solid var(--accent-line); border-radius: var(--r-2); background: var(--bg-raised); }
-.ag-consent p { margin: var(--s-half) 0 0; }
+.ag-consent p { margin: var(--s-half) 0 0; overflow-wrap: anywhere; }
 .ag-chat-advanced { font-size: var(--fs-sm); }
 .ag-chat-advanced > summary { cursor: pointer; user-select: none; }
 .ag-chat-advanced > * + * { margin-top: var(--s-half); }

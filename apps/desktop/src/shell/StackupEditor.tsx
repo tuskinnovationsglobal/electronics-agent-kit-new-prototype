@@ -105,13 +105,13 @@ export function StackupEditor({ snapshot, busy, edit, full }: Props) {
                       aria-label={`Plane net ${name}`}
                       value={pn ?? "__mixed"}
                       disabled={busy || (pn === "" && outline.length < 3)}
-                      title={pn === "" && outline.length < 3 ? "Draw a board outline first: a new plane zone covers the outline" : "Zones on this layer move to the net (EditZone); with none, one zone over the board outline is added (AddZone)"}
+                      title={pn === "" && outline.length < 3 ? "Draw a board outline first: a new plane zone covers the outline" : `${pn ? `${pn}. ` : ""}Zones on this layer move to the net (EditZone); with none, one zone over the board outline is added (AddZone)`}
                       onChange={(e) => {
                         const cmd = e.target.value ? assignPlaneNet(snapshot, l.layer, e.target.value, outline) : null;
                         if (cmd) void edit(cmd);
                       }}
                     >
-                      {pn === "" && <option value="">— none —</option>}
+                      {pn === "" && <option value="">none</option>}
                       {pn === null && <option value="__mixed">mixed</option>}
                       {nets.map((n) => (
                         <option key={n} value={n}>{n}</option>

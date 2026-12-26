@@ -52,6 +52,8 @@ pub struct Backend {
     pub models: Vec<ModelInfo>,
     /// Names of the set variables a CLI uses instead of its own sign-in; empty when it has none.
     pub key_variables: Vec<String>,
+    /// Signed in when those variables are left out; `None` = unknown, or not a CLI.
+    pub own_sign_in: Option<bool>,
 }
 
 /// A model server that answered on its default port.
@@ -209,6 +211,7 @@ fn cli_backend(t: &ToolStatus, models: &[&str]) -> Backend {
             .map(|m| ModelInfo::bare(m, catalog::ModelSource::Catalog))
             .collect(),
         key_variables: t.key_variables.clone(),
+        own_sign_in: t.own_sign_in,
     }
 }
 
@@ -270,6 +273,7 @@ fn provider_backend(p: &ProviderView, snapshot: &Snapshot) -> Backend {
         model,
         models: p.profile.models.clone(),
         key_variables: vec![],
+        own_sign_in: None,
     }
 }
 

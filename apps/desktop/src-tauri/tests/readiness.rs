@@ -113,6 +113,7 @@ fn a_key_variable_is_named_as_what_the_cli_will_use() {
     claude.own_sign_in = Some(false);
     let r = check(vec![claude], vec![], &models());
     assert!(!r.backends[0].status.starts_with("signed in"));
+    assert_eq!(r.backends[0].own_sign_in, Some(false));
 }
 
 #[test]
