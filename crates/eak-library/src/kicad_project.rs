@@ -15,6 +15,7 @@ use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
 use eak_core::{CopperLayer, PadKind, Pcb, Project, Side, Via, ViaKind, Zone};
 use eak_engineering::copper::zone_outranks;
+use eak_engineering::current;
 use eak_engineering::silk;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -293,6 +294,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         .flat_map(|side| silk::labels(project, *side).placed)
         .map(|l| (l.footprint_id.clone(), l))
         .collect();
+    let solid_pads = current::solid_pads(project);
     let dots: BTreeMap<_, _> = [Side::Top, Side::Bottom]
         .iter()
         .flat_map(|side| silk::pin1_dots(project, *side))
@@ -393,9 +395,16 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                 if fp.side == Side::Bottom {
                     at.x = -at.x;
                 }
+                // As EAK fills it: pads that carry the load join their pour without spokes.
+                let key = (fp.id.clone(), pad.number.clone());
+                let solid = if solid_pads.contains_key(&key) {
+                    " (zone_connect 2)"
+                } else {
+                    ""
+                };
                 writeln!(
                     out,
-                    "    (pad {} {kind} {} (at {} {rot}) (size {} {}){drill} (layers {layers}){net_clause})",
+                    "    (pad {} {kind} {} (at {} {rot}) (size {} {}){drill} (layers {layers}){net_clause}{solid})",
                     quote(&numbers[&pad.number]),
                     pad_shape_text(pad.shape),
                     xy_down(at),

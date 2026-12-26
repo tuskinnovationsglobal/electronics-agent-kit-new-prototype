@@ -43,8 +43,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Bring each external supply and its ground in through a connector; a power port (`LabelPin` with kind power) only names the rail.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
-- Group the parts of a function (`Group` with a name): the layout frames them and uses the name as title.
-- Run `LayoutSchematic` on every sheet, do what its warnings say, then render, look, and run readability and ERC. The sheet is not done while `neat` is false.
+- Run `LayoutSchematic` on every sheet, follow its warnings, render, look, then run readability and ERC until `neat` is true.
 - Look at the picture as a reviewer: can you follow the signal, and would you sign it?
 
 ## 5. Verified schematic, then PCB
@@ -97,6 +96,7 @@ Work in this order; planes first keeps ground tracks short.
 - ERC-011, ERC-022 rating: choose a higher-rated part, or declare the missing voltage.
 - ERC-012 supply and ground crossed: the pin map or label is wrong; read `get_component` again.
 - ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed.
+- ERC-033 current of a power net not declared: `SetNetCurrent` with the continuous current in amps, before you place and route. DRC-008 and DRC-027 then check the copper between the power parts of that net.
 - ERC-034 a name with one pin: correct the spelling, or bring the net to its connector or test point.
 - ERC-035 no programming access: add a debug or UART header.
 - Any other rule: follow `suggested_fix`. If you disagree, tell the person why.

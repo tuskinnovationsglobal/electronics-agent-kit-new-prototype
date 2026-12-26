@@ -45,8 +45,10 @@ above, not the formula against the standard:
 | 10 A, external, 1 oz, ΔT 10 °C | ≈ 284.9 mil |
 | 1 A, internal, 1 oz, ΔT 10 °C | ≈ 30.9 mil |
 
-**Thermal-relief spokes (DRC-014).** The same formula is applied to the summed raster width of a
-pad's connected spokes. It assumes the zone net's full declared current flows through that one
+**Thermal-relief spokes (DRC-014).** The formula above describes a long track that loses its heat to
+the air, so it is not used for a spoke. A spoke neck is as long as the zone clearance and gives its
+heat to the copper at both ends: ΔT = ρ·J²·L² / (8·k), with ρ 2.26e-8 Ω·m (copper at 100 °C), k
+385 W/(m·K) and J over the summed raster width of the pad's connected spokes. It assumes the zone net's full declared current flows through that one
 pad. That is an upper bound, so a shortfall is reported as a **warning**, never as a pass.
 
 ## 2. Vias (IPC-2221 conductor formula applied to the barrel)
