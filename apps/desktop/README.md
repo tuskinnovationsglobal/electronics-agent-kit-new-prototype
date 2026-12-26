@@ -18,6 +18,7 @@ The UI provides:
 - Project Home: recent projects, open (with explicit stale-lock take-over) and create.
 - Workspace: a toolbar, a command palette (Ctrl/Cmd+K), and undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y).
 - Read-only schematic and PCB views (SVG, wheel zoom, drag pan, double-click to fit). Clicking a symbol or footprint selects it in both views; the cross-probe key is the shared `symbol_id`.
+- Schematic Select tool: a click takes the pin, wire, label or part under the pointer (6 px at any zoom); a pin, wire or label lights its whole net; another click on the same spot takes the next thing there; an empty click or Esc clears. Properties shows the part's ratings and pin table, or the net's sheets and pins. Show on PCB / Show in schematic (Ctrl+Shift+X) opens the other editor at the same part or net (`src/shell/crossProbe.ts`).
 - Engineering Monitor: ERC/DRC findings with severity, rule, revision, a stale marker, the checks that are not implemented, and the limitations. Clicking a finding cross-probes it.
 
 Not in this shell yet: editing tools, 3D viewport, library browser, Terminal Center, Manufacturing Center, Agent Studio, dockable or persisted panel layout, native folder picker, and installers.
