@@ -160,7 +160,8 @@
   --c-grid-major: color-mix(in srgb, var(--fg) 22%, transparent);
   /* Engineering visualisation: PCB. Per-layer copper defaults live in src/layers.ts because the
      colour inputs and the 3D viewer need concrete hex values; top/bottom there mirror these. */
-  --c-board: #10301f;
+  /* The board interior is the plain canvas, so only copper is coloured; the outline marks the board. */
+  --c-board: var(--bg-canvas);
   /* Board edge (Edge.Cuts) is a material line, not focus: it keeps its own colour. */
   --c-edge: #e8c35a;
   --c-copper-top: #c0392b;
@@ -231,7 +232,7 @@
   --c-sym-fill: #e8f1fa;
   --c-sym-line: #1f5a93;
   --c-sym-sel-fill: #fbe2d3;
-  --c-board: #cfe8d8;
+  --c-board: var(--bg-canvas);
   --c-edge: #a87400;
   --c-copper-top: #c0392b;
   --c-copper-bottom: #1f6fc2;
