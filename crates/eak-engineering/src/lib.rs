@@ -23,12 +23,15 @@
 //! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
+//! * `netlen` – track length from driver to receiver (skew, DRC-024).
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
 //! * `power_path` – the parts and nets the load current runs through, and the switching nodes.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
+//! * `protected` – pours and gaps under parts that tracks of other nets keep out of (DRC-041).
+//! * `reference` – reference planes and return paths of controlled nets, return vias (DRC-039).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
 //! * `schematic_draw` – the one derived drawing of a schematic sheet (symbols, pins, ports, wires,
@@ -49,6 +52,7 @@ pub mod insulation;
 pub mod interactive;
 pub mod ipc;
 pub mod isolation;
+pub mod netlen;
 pub mod netlist;
 pub mod pad_via;
 pub mod pair_rules;
@@ -59,7 +63,9 @@ pub mod power;
 pub mod power_path;
 pub mod power_pour;
 pub mod priority;
+pub mod protected;
 pub mod rating;
+pub mod reference;
 pub mod route_rules;
 pub mod router;
 pub mod routing_intel;

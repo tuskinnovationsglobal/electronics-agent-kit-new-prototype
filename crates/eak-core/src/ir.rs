@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 pub type Id = String;
 
@@ -1388,6 +1388,9 @@ pub struct Constraints {
     /// Declared differential pairs (schema v8, ADR-0055).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_pairs: Vec<DiffPairRule>,
+    /// Nets whose tracks have to be equally long, such as a memory bus (schema v14, ADR-0099).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub length_groups: Vec<LengthGroupRule>,
     /// Via layer spans allowed besides through vias (schema v8, ADR-0055); empty = through vias
     /// only. The autorouter, `AddVia` and DRC-033 all keep to them (ADR-0070).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1450,9 +1453,8 @@ pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("SRC", 12),
 ];
 
-/// Numbers inside a family that no check declares yet: DRC-039 to 041 belong to the checks
-/// of high-speed nets (#290).
-pub const RESERVED_RULES: [&str; 3] = ["DRC-039", "DRC-040", "DRC-041"];
+/// Numbers inside a family that no check declares yet.
+pub const RESERVED_RULES: [&str; 0] = [];
 
 /// Whether some check declares `id` (see [`RULE_FAMILIES`]).
 pub fn known_rule_id(id: &str) -> bool {
@@ -1566,6 +1568,33 @@ pub struct DiffPairRule {
 impl DiffPairRule {
     pub fn has(&self, net: &str) -> bool {
         self.positive == net || self.negative == net
+    }
+}
+
+/// Nets whose track lengths have to match (schema v14, ADR-0099): AutoRoute lengthens the short ones,
+/// DRC-040 checks them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LengthGroupRule {
+    pub name: String,
+    pub nets: Vec<String>,
+    /// Largest allowed difference between the longest and the shortest net.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<Nm>,
+    /// Largest allowed difference in delay, from the timing budget: to the clock where one is named,
+    /// else between any two nets. Without this and `tolerance` nothing is matched, and the check is
+    /// UNKNOWN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_skew_ps: Option<f64>,
+    /// Clock or strobe the nets are sampled with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_net: Option<String>,
+}
+
+impl LengthGroupRule {
+    /// The nets, the clock included.
+    pub fn members(&self) -> Vec<&String> {
+        let clock = self.clock_net.iter().filter(|c| !self.nets.contains(c));
+        self.nets.iter().chain(clock).collect()
     }
 }
 
@@ -1701,6 +1730,7 @@ impl Default for Constraints {
             clearance_matrix: vec![],
             net_pair_rules: vec![],
             diff_pairs: vec![],
+            length_groups: vec![],
             via_spans: vec![],
             ambient_temp_c: None,
             via_plating_um: None,
@@ -1791,6 +1821,10 @@ pub struct ManufacturingConfig {
     pub solder_mask_color: String,
     /// Solder mask expansion around pads.
     pub mask_expansion: Nm,
+    /// The fabricator fills and caps the vias (IPC-4761 type VII), so they may stand in SMD pads
+    /// (schema v14).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vias_filled_capped: bool,
 }
 
 impl Default for ManufacturingConfig {
@@ -1800,6 +1834,7 @@ impl Default for ManufacturingConfig {
             surface_finish: "HASL".into(),
             solder_mask_color: "Green".into(),
             mask_expansion: 50_000,
+            vias_filled_capped: false,
         }
     }
 }

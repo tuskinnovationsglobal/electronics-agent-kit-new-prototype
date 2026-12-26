@@ -51,6 +51,24 @@
     matching of net groups, no layer assignment by impedance for single nets. The router remains a
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
+- **Addition of 2026-12-26, after the stress test of release candidate 10:**
+  - **No via on an SMD pad** unless the project declares filled and capped vias
+    (`SetManufacturing`, `vias_filled_capped`, schema v14). DRC-036 is an error then too, not a warning. The runs that allowed them as a last resort are gone; a note names the option when
+    connections stay open. The balls of a grid without room for a via between them are exempt.
+  - **When connections stay open, their nets are routed first** and the others around them, up to two
+    more runs with a quarter of the effort each, unless the first used its effort up. The run with the fewest open connections is kept.
+  - **`max_seconds`** (default 120, or 0.4 for each pad with a net if that is more): the search then stops, routes what is left once around the rest
+    and returns, with the open connections named. A board that needs less time routes the same on every
+    machine; a slower one may not. The `eak` CLI prints a line for each pass to stderr.
+  - **Pushing tracks aside** takes one pass over the copper for each connection. Before, it asked
+    every copper item at every cell under the tracks in the way, inflated by half the widest track of
+    the board: with 20 A declared that ran for more than ten minutes, outside every limit.
+  - **Nets with a plane** get a via of its own at every surface-mount pad, within 1.5 mm where there
+    is room: the router leaves their pours on signal layers out of account while it routes, and
+    prefers the via to a track that ends at the next pad. Balls of one grid
+    may share a via: one for each ball closes the channels of a large grid.
+  - **`pour_needed`:** a net whose declared current needs more copper than a track from its pad can
+    have is reported with the `AddZone` arguments and the number of vias. The router lays no pours.
 - **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**
   - **Short hops of a pair net are not coupled**: a connection between two pads of one part,
     or under 2 mm, of a net that also goes farther. The two D+ pads of a USB-C receptacle are one. The coupled part may

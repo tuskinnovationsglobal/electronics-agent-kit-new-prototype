@@ -566,7 +566,7 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "limitations": [
             "only pairs declared with SetDiffPair are routed coupled where both members fit, and length matched to max_skew (DRC-037 reports a mostly uncoupled one); with a target impedance alone, width and gap are worked out from the stack-up; a pair listed here by net name alone is routed as two nets",
             "the router routes on every signal layer with through vias, and blind/buried vias only of a span the board allows (SetViaSpans); plane layers are not routed on, pads of a plane's net are joined to it with a via; differential pairs change layers with through vias only",
-            "widths are IPC-2221 current sizing only; length matching covers the two members of a declared pair, not groups of nets; no return-path analysis",
+            "widths are IPC-2221 current sizing only; lengths are matched within declared pairs and declared length groups (SetLengthGroup) only",
             "a dry run is not applied: run AutoRoute, then verify_routing",
         ],
     });
@@ -621,7 +621,7 @@ fn verify_routing(p: &Project) -> Value {
     let mut not_implemented = drc.not_implemented.clone();
     not_implemented.extend(
         [
-            "length matching of net groups (declared pairs: see the pair report of analyze_routing)",
+            "length matching of nets in no declared pair or length group (SetDiffPair, SetLengthGroup)",
             "controlled impedance",
             "high-speed return-path analysis",
             "thermal verification of current-sized widths and vias",

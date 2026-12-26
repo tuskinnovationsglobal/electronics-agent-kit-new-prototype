@@ -66,7 +66,6 @@ pub(in crate::router) fn couple(
     placed: &[Placed],
 ) -> Result<Pair, Fail> {
     let nets = [rule.positive.as_str(), rule.negative.as_str()];
-    let nl = env.layers.len();
     let all = [ends[0][0], ends[0][1], ends[1][0], ends[1][1]];
     let far = middle(ends[0]).dist(middle(ends[1]));
     let board = Rect::from_points(&env.geo.outline);
@@ -94,9 +93,9 @@ pub(in crate::router) fn couple(
         let spec = &env.specs[nets[m]];
         let profile = Profile {
             group: env.rules.of(nets[m]),
-            widths: vec![rule.width; nl],
+            widths: rule.widths.clone(),
+            neck: spec.neck_width.min(rule.widths[0]),
             spans: spans_of(env, spec),
-            on_pads: env.on_pads.allows(nets[m]),
         };
         Some(Member {
             net: nets[m],
@@ -112,9 +111,9 @@ pub(in crate::router) fn couple(
     };
     let wide = Profile {
         group: p.profile.group,
-        widths: vec![2 * rule.width + rule.gap; nl],
+        widths: rule.widths.iter().map(|w| 2 * w + rule.gap).collect(),
+        neck: 0,
         spans: vec![],
-        on_pads: false,
     };
     let core = fixed_maps(env, &field, &slots, &wide, placed, ALL_PARTS).0;
     let drill = p.profile.spans.iter().chain(&n.profile.spans);
@@ -276,7 +275,7 @@ impl Coupler<'_> {
         scratch: &mut Scratch,
     ) -> Result<Pair, Snag> {
         // A little more than the gap: the offset points are rounded to whole nanometres.
-        let o = (self.rule.gap + self.rule.width) as f64 / 2.0 + 1.5;
+        let o = (self.rule.gap + self.rule.widths[l]) as f64 / 2.0 + 1.5;
         let slot = self.world.slots.iter().position(|&s| s == l).unwrap_or(0);
         let edges = both_sides(pts, o).or_else(|| both_sides(&self.pull(slot, pts), o));
         let Some([left, right]) = edges else {
@@ -337,7 +336,7 @@ impl Coupler<'_> {
         let core: Vec<Placed> = (0..2)
             .map(|m| {
                 let segs = side[m].windows(2).map(|w| (l, w[0], w[1])).collect();
-                self.piece(m, segs, &[])
+                self.piece(m, segs, vec![], &[])
             })
             .collect();
         let mut legs: [Vec<Leg>; 2] = [vec![], vec![]];
@@ -356,7 +355,8 @@ impl Coupler<'_> {
                 let mut found: [Option<Leg>; 2] = [None, None];
                 for m in order {
                     let leg = self.escape(m, pads[m], l, tip(m), &now, scratch)?;
-                    now.push(self.piece(m, leg.segs.clone(), &leg.vias));
+                    let necks = leg.necks_as(self.members[m].profile.neck);
+                    now.push(self.piece(m, leg.segs.clone(), necks, &leg.vias));
                     found[m] = Some(leg);
                 }
                 Some((found, now))
@@ -379,7 +379,9 @@ impl Coupler<'_> {
             segs.extend(core[m].segs.iter().copied());
             segs.extend(legs[m][1].segs.iter().copied());
             let vias: Vec<_> = legs[m].iter().flat_map(|g| g.vias.clone()).collect();
-            self.piece(m, segs, &vias)
+            let neck = self.members[m].profile.neck;
+            let necks = legs[m].iter().flat_map(|g| g.necks_as(neck)).collect();
+            self.piece(m, segs, necks, &vias)
         };
         let pair = [whole(0), whole(1)];
         let mut others = self.placed.to_vec();
@@ -390,16 +392,14 @@ impl Coupler<'_> {
             }
             others.push(pl.clone());
         }
-        let mut other = pair[1].segs.iter();
-        if !other.all(|&(l, a, b)| self.apart(0, &pair[..1], l, &[a, b])) {
+        let other: Vec<_> = pair[1].tracks().collect();
+        let clear = |&(l, a, b, w): &_| self.apart(0, &pair[..1], (l, w), &[a, b]);
+        if !other.iter().all(clear) {
             let why = "PAIR_GAP: the members come closer than the pair gap".to_string();
             return Err((None, (PairFail::NoEscape, why)));
         }
-        let length = |pl: &Placed| pl.segs.iter().map(|s| s.1.dist(s.2)).sum::<f64>();
-        let (long, short) = (
-            length(&pair[0]).max(length(&pair[1])),
-            length(&pair[0]).min(length(&pair[1])),
-        );
+        let (a, b) = (pair[0].length(), pair[1].length());
+        let (long, short) = (a.max(b), a.min(b));
         if long - short > UNEVEN_NM + short * 0.1 {
             let why = format!(
                 "UNEVEN: one member would be {:.1} mm longer than the other",
@@ -407,7 +407,7 @@ impl Coupler<'_> {
             );
             return Err((None, (PairFail::NoEscape, why)));
         }
-        let share = (length(&core[0]) + length(&core[1])) / (length(&pair[0]) + length(&pair[1]));
+        let share = (core[0].length() + core[1].length()) / (a + b);
         if share < LEAST_COUPLED {
             let why = format!(
                 "TOO_SHORT: only {:.0} % of the pair could run coupled",
@@ -418,24 +418,30 @@ impl Coupler<'_> {
         Ok((pair, share))
     }
 
-    /// Whether a track of a pair member along `pts` on plane `l` keeps the pair gap from the
-    /// tracks of member `m` in `now`.
-    fn apart(&self, m: usize, now: &[Placed], l: usize, pts: &[Point]) -> bool {
-        let bar = |a: Point, b: Point| Shape {
+    /// Whether a track of a pair member along `pts` on plane `l`, `width` wide, keeps the pair gap
+    /// from the tracks of member `m` in `now`.
+    fn apart(&self, m: usize, now: &[Placed], (l, width): (usize, Nm), pts: &[Point]) -> bool {
+        let bar = |a: Point, b: Point, width: Nm| Shape {
             core: Core::Segment(a, b),
-            radius: self.rule.width as f64 / 2.0,
+            radius: width as f64 / 2.0,
         };
         let theirs = now.iter().filter(|p| p.net == self.members[m].net);
-        let mut theirs = theirs.flat_map(|p| &p.segs).filter(|s| s.0 == l);
-        theirs.all(|s| {
-            let near = bar(s.1, s.2);
+        let mut theirs = theirs.flat_map(Placed::tracks).filter(|s| s.0 == l);
+        theirs.all(|(_, a, b, w)| {
+            let near = bar(a, b, w);
             let mut own = pts.windows(2);
-            own.all(|w| distance(&bar(w[0], w[1]), &near) >= self.rule.gap as f64 - 1.0)
+            own.all(|p| distance(&bar(p[0], p[1], width), &near) >= self.rule.gap as f64 - 1.0)
         })
     }
 
     /// Copper of member `m`.
-    fn piece(&self, m: usize, segs: Vec<(usize, Point, Point)>, vias: &[(Point, usize)]) -> Placed {
+    fn piece(
+        &self,
+        m: usize,
+        segs: Vec<(usize, Point, Point)>,
+        necks: Vec<(usize, Point, Point, Nm)>,
+        vias: &[(Point, usize)],
+    ) -> Placed {
         let q = &self.members[m];
         let blind = vias.iter().filter(|v| v.1 > 0);
         let mut pl = Placed {
@@ -446,6 +452,7 @@ impl Coupler<'_> {
             via_drill: q.spec.via_drill,
             via_diameter: q.spec.via_diameter,
             segs,
+            necks,
             vias: vias.iter().filter(|v| v.1 == 0).map(|v| v.0).collect(),
             blind: blind.map(|v| (v.0, q.profile.spans[v.1])).collect(),
             shapes: vec![],
@@ -478,11 +485,11 @@ impl Coupler<'_> {
             w.field.pitch,
         );
         for pl in now.iter().filter(|p| p.net != q.net) {
-            for (k, a, b) in &pl.segs {
-                if let Some(s) = w.slots.iter().position(|x| x == k) {
+            for (k, a, b, _) in pl.tracks() {
+                if let Some(s) = w.slots.iter().position(|x| *x == k) {
                     let map = &mut track[s];
                     w.field
-                        .cells(&Core::Segment(*a, *b), keep, |i| map[i] = CLOSED);
+                        .cells(&Core::Segment(a, b), keep, |i| map[i] = CLOSED);
                 }
             }
         }
@@ -506,13 +513,14 @@ impl Coupler<'_> {
             let mut found = ports_of(
                 (self.env, &fixed, w),
                 (slot, &piece),
-                (q.id, q.net, width),
+                (q.id, q.net, (width, q.profile.neck)),
                 &track[slot],
             );
             found.retain(|port| {
                 let mut way = port.stub.clone();
                 way.push(w.field.center(port.state as usize % w.n));
-                self.apart(1 - m, now, plane, &way)
+                let wide = if port.neck { q.profile.neck } else { width };
+                self.apart(1 - m, now, (plane, wide), &way)
             });
             ports.push(found);
         }
@@ -528,13 +536,14 @@ impl Coupler<'_> {
                         state: (slot * w.n + i) as u32,
                         cost: (self.units(w.field.center(i).dist(tip)) * 1.2) as u32,
                         stub: vec![tip],
+                        neck: false,
                     });
                 }
             });
         tails.retain(|t| {
             let g = w.field.center(t.state as usize % w.n);
             clear(self.env, &fixed, l, (tip, g), width, q.net)
-                && self.apart(1 - m, now, l, &[tip, g])
+                && self.apart(1 - m, now, (l, width), &[tip, g])
         });
         ports.push(tails);
         let refs = |set: &[Vec<Port>], first: usize| -> Vec<PortRef> {
@@ -572,8 +581,9 @@ impl Coupler<'_> {
         };
         let stub = |set: &[PortRef], state: u32| {
             let best = set.iter().filter(|p| p.state == state);
-            best.min_by_key(|p| p.cost).map_or_else(Vec::new, |p| {
-                ports[p.piece as usize][p.index as usize].stub.clone()
+            best.min_by_key(|p| p.cost).map_or_else(Stub::default, |p| {
+                let port = &ports[p.piece as usize][p.index as usize];
+                (port.stub.clone(), port.neck)
             })
         };
         let (head, tail) = (

@@ -34,6 +34,8 @@ export interface ManufacturingConfig {
   surface_finish: string;
   solder_mask_color: string;
   mask_expansion: Nm;
+  /** The fabricator fills and caps the vias, so they may stand in SMD pads (schema v14). */
+  vias_filled_capped?: boolean;
 }
 
 // ---- Schema v3 schematic primitives (ADR-0040). Optional: older projects have none.
@@ -427,6 +429,8 @@ export type Command =
   | { type: "UpsertNetClass"; class: NetClass; /** ADR-0082: remove the stored target impedance (an omitted target is kept). */ clear_target_z0?: boolean }
   | { type: "SetDiffPair"; rule: DiffPairRule }
   | { type: "DeleteDiffPair"; net: string }
+  | { type: "SetLengthGroup"; rule: LengthGroupRule }
+  | { type: "DeleteLengthGroup"; name: string }
   | { type: "SetViaSpans"; spans: ViaSpanRule[] }
   | { type: "SetNetCurrent"; net: string; amps: number | null }
   | { type: "SetNetVoltage"; net: string; volts: number | null }
@@ -465,6 +469,7 @@ export type Command =
       grid?: number;
       max_passes?: number;
       effort?: number;
+      max_seconds?: number;
       layers?: CopperLayer[];
       directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
     }
@@ -1527,6 +1532,16 @@ export interface Constraints {
   via_spans?: ViaSpanRule[];
   /** Declared differential pairs (schema v8, ADR-0055). */
   diff_pairs?: DiffPairRule[];
+  /** Nets whose track lengths have to match (schema v14, ADR-0099). */
+  length_groups?: LengthGroupRule[];
+}
+
+export interface LengthGroupRule {
+  name: string;
+  nets: string[];
+  tolerance?: Nm;
+  max_skew_ps?: number;
+  clock_net?: string;
 }
 
 /** A declared differential pair; an absent figure is undeclared, and checks that need it say UNKNOWN. */
