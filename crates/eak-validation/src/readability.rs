@@ -930,7 +930,7 @@ fn connectivity(v: &View, f: &mut Vec<Finding>) -> (usize, usize) {
             .filter_map(|k| wired.get(&(i, k)).copied())
             .collect();
         stubs += ends.iter().filter(|l| **l == Link::Label).count();
-        let reached = |k: Link| ends.iter().any(|l| *l == k);
+        let reached = |k: Link| ends.contains(&k);
         // A small part whose wires all end at labels stands alone as much as one without wires. An
         // IC or a connector may.
         let small = part.pins.len() < 4 && !is_connector(v, part);
@@ -1053,7 +1053,7 @@ fn in_bank(v: &View, cap: &Part, at: Point) -> bool {
 /// Whether the wire at `at` leads to anything but capacitors.
 fn serves_here(v: &View, cap: &Part, at: Point) -> bool {
     let on = |w: &&Wire| point_segment_distance(at, w.a, w.b) <= ON_SEGMENT_TOL_NM;
-    let island = v.islands.iter().find(|n| n.wires.iter().any(|w| on(w)));
+    let island = v.islands.iter().find(|n| n.wires.iter().any(&on));
     let other = |x: &Part| {
         let kind = v.p.library.get(&x.s.component_id).map(|d| &d.category);
         let is_cap = kind.is_some_and(|c| c.to_ascii_lowercase().contains("capacitor"));
