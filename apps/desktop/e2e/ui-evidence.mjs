@@ -334,12 +334,13 @@ async function agentSession(s, mode) {
   const snap = await ipc("current_project");
   const revision = snap.project.revision;
   const context = { project: { dir, id: snap.project.id }, session_id: s.session ?? "ui-evidence-agent", agent: s.agent ?? "ui-evidence", max_class: "engineering_impacting", apply_mode: mode };
+  const raw = (tool, args) => harness(rec.endpoint, { token, tool, args, context });
   const call = async (tool, args) => {
-    const out = await harness(rec.endpoint, { token, tool, args, context });
+    const out = await raw(tool, args);
     if (!out?.ok) throw new Error(`${tool} refused: ${JSON.stringify(out?.error ?? out)}`);
     return out.result;
   };
-  return { call, context, revision };
+  return { call, raw, context, revision };
 }
 
 function harness(endpoint, request) {
@@ -556,6 +557,22 @@ const handlers = {
       done.push(c.args?.kind ? `${c.tool}(${c.args.kind})` : c.tool);
     }
     return `SETUP (agent session "${context.agent}" through the app harness endpoint: ${done.join(", ")}; not a UI action)`;
+  },
+  // SETUP: one design call of a scripted agent session at the current revision. With `refused` the
+  // app must refuse it with that error code. `save` as in fixture-agent-calls, from the result or,
+  // when refused, from the error.
+  async "fixture-agent-design"(s) {
+    const { context, raw, revision } = await agentSession(s, "apply");
+    const args = JSON.parse(JSON.stringify(s.args ?? {}).replace(/"\$saved:([\w-]+)"/g, (_, k) => JSON.stringify(saved[k] ?? "")));
+    const out = await raw(s.tool, { expected_revision: revision, ...args });
+    if (s.refused ? out?.error?.code !== s.refused : !out?.ok) throw new Error(`${s.tool}: expected ${s.refused ?? "ok"}, got ${JSON.stringify(out?.error ?? out)}`);
+    if (s.save) {
+      const [k, p] = s.save.split("=");
+      const v = p.split(".").reduce((o, x) => o?.[x], s.refused ? out.error : out.result);
+      if (v === undefined || v === null) throw new Error(`${s.tool}: no ${p}`);
+      saved[k] = v;
+    }
+    return `SETUP (agent session "${context.agent}" through the app harness endpoint: ${s.tool} ${s.refused ? `refused with ${s.refused}` : "accepted"}; not a UI action)`;
   },
   // SETUP: one localStorage entry of the webview, for a QA switch the interface does not offer.
   async "setup-storage"(s) {
