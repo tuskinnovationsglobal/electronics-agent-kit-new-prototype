@@ -204,7 +204,8 @@ fn fp001(def: &ComponentDef) -> RuleResult {
             problems.push(format!("pin {} maps to no pad", pin.number));
         }
         for pad in pads {
-            if !seen.contains(pad.as_str()) {
+            // A pin may use a mechanical pad: the shield pin of a connector on its tabs.
+            if !def.footprint.pads.iter().any(|p| p.number == pad) {
                 problems.push(format!("pin {} maps to missing pad {pad}", pin.number));
             }
             mapped.insert(pad);
@@ -703,6 +704,19 @@ mod tests {
         assert!(!r.verifies());
         let claim = LibraryMaturity::FootprintVerified;
         assert!(!footprint_maturity_problems(claim, &evidence(), Some(&r)).is_empty());
+    }
+
+    #[test]
+    fn a_pin_may_use_a_mechanical_pad_that_exists() {
+        let mut d = ldo();
+        let mut tab = d.footprint.pads[0].clone();
+        tab.number = "MP1".into();
+        tab.position.x -= 5_000_000;
+        d.footprint.pads.push(tab);
+        d.pin_map.get_mut("1").unwrap().push("MP1".into());
+        assert_eq!(fp001(&d).state, CheckState::Pass);
+        d.footprint.pads.pop();
+        assert_eq!(fp001(&d).state, CheckState::Fail);
     }
 
     #[test]

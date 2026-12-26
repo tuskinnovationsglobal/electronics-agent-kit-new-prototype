@@ -5,7 +5,7 @@
 //! Findings that are suspicious but legitimate (an unmapped thermal or mechanical pad, several
 //! pins sharing one pad such as a ground pad) are warnings, never silently accepted as correct.
 
-use crate::library::{ComponentDef, FootprintDef, PadKind, PinType, SymbolDef};
+use crate::library::{ComponentDef, FootprintDef, PinType, SymbolDef};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -122,8 +122,8 @@ pub fn check_component(def: &ComponentDef) -> MapReport {
 }
 
 /// Propose a mapping by identical pin and pad numbers. A pin also gets the pads `N_2`, `N_3`, ...
-/// that the KiCad import makes of further through-hole pads numbered `N` (the shell tabs of a
-/// connector), unless a pin has that number itself. Nothing else is proposed; the
+/// that the KiCad import makes of further pads numbered `N` (the shell tabs of a connector, a
+/// thermal pad in pieces), unless a pin has that number itself. Nothing else is proposed; the
 /// result is a suggestion for the user to confirm, never applied automatically.
 pub fn suggest_by_number(
     symbol: &SymbolDef,
@@ -143,7 +143,7 @@ pub fn suggest_by_number(
             let mut to = vec![p.number.clone()];
             to.extend(
                 copper()
-                    .filter(|d| d.kind == PadKind::Tht && repeat_of(&d.number, &p.number))
+                    .filter(|d| repeat_of(&d.number, &p.number))
                     .map(|d| d.number.clone()),
             );
             (p.number.clone(), to)
@@ -155,7 +155,7 @@ pub fn suggest_by_number(
 mod tests {
     use super::*;
     use crate::geom::Point;
-    use crate::library::{PadDef, PadShape, SymbolPin};
+    use crate::library::{PadDef, PadKind, PadShape, SymbolPin};
 
     fn pin(n: &str, t: PinType) -> SymbolPin {
         SymbolPin {
