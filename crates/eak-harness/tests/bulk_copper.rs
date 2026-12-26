@@ -39,27 +39,53 @@ fn bulk_copper_is_checked_and_owned_like_single_copper() {
 
     let path = |net: &str, y: i64, x: i64| json!({"net": net, "layer": "top", "points": [mm(5, y), mm(20, y), mm(x, y)]});
     // An unknown net, copper off the board, a wrong unit: each names its entry.
-    let r = call(&mut e, &a, "AddTracks", json!({"tracks": [path("VBUS", 5, 30), path("NOPE", 6, 30)]}));
+    let r = call(
+        &mut e,
+        &a,
+        "AddTracks",
+        json!({"tracks": [path("VBUS", 5, 30), path("NOPE", 6, 30)]}),
+    );
     let m = r["error"]["message"].as_str().unwrap();
     assert!(m.contains("tracks[1].net"), "{r}");
-    let r = call(&mut e, &a, "AddTracks", json!({"tracks": [path("VBUS", 5, 900)]}));
+    let r = call(
+        &mut e,
+        &a,
+        "AddTracks",
+        json!({"tracks": [path("VBUS", 5, 900)]}),
+    );
     let m = r["error"]["message"].as_str().unwrap();
-    assert!(m.contains("tracks[0].points") && m.contains("off the board"), "{r}");
+    assert!(
+        m.contains("tracks[0].points") && m.contains("off the board"),
+        "{r}"
+    );
     let far = json!({"net": "VBUS", "vias": [{"position": mm(5, 5)}, {"position": mm(5, 500)}]});
     let r = call(&mut e, &a, "AddVias", far);
     let m = r["error"]["message"].as_str().unwrap();
-    assert!(m.contains("vias[1].position") && m.contains("off the board"), "{r}");
-    let small: Vec<Value> = (0..200).map(|k| json!({"position": {"x": k, "y": 3}})).collect();
+    assert!(
+        m.contains("vias[1].position") && m.contains("off the board"),
+        "{r}"
+    );
+    let small: Vec<Value> = (0..200)
+        .map(|k| json!({"position": {"x": k, "y": 3}}))
+        .collect();
     let r = call(&mut e, &a, "AddVias", json!({"net": "VBUS", "vias": small}));
     assert_eq!(r["error"]["details"]["problems_total"], 200, "{r}");
-    assert_eq!(r["error"]["details"]["problems"].as_array().unwrap().len(), 30);
+    assert_eq!(
+        r["error"]["details"]["problems"].as_array().unwrap().len(),
+        30
+    );
 
     // In a batch, with the net's name in another case.
     let steps = json!([
         {"type": "AddTracks", "tracks": (0..10).map(|k| path("vbus", 5 + 2 * k, 30)).collect::<Vec<_>>()},
         {"type": "AddVias", "net": "VBUS", "vias": [{"position": mm(30, 5)}, {"position": mm(30, 7)}]}
     ]);
-    let r = call(&mut e, &a, "Batch", json!({"commands": steps, "reject_if_new": ["DRC-002", "DRC-003"]}));
+    let r = call(
+        &mut e,
+        &a,
+        "Batch",
+        json!({"commands": steps, "reject_if_new": ["DRC-002", "DRC-003"]}),
+    );
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["result"]["resolved"].as_array().unwrap().len(), 1, "{r}");
     assert_eq!(e.project().pcb.tracks.len(), 20);
@@ -67,7 +93,10 @@ fn bulk_copper_is_checked_and_owned_like_single_copper() {
 
     // They are the tracks of who laid them: another agent may not clear them away.
     let ids: Vec<String> = e.project().pcb.tracks.keys().cloned().collect();
-    let delete: Vec<Value> = ids.iter().map(|id| json!({"type": "DeleteTrack", "track_id": id})).collect();
+    let delete: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"type": "DeleteTrack", "track_id": id}))
+        .collect();
     let r = call(&mut e, &b, "Batch", json!({"commands": delete.clone()}));
     assert_eq!(r["error"]["code"], "approval_required", "{r}");
     let r = call(&mut e, &a, "Batch", json!({ "commands": delete }));
