@@ -750,6 +750,28 @@ mod tests {
     }
 
     #[test]
+    fn a_net_shows_its_declared_voltage_or_one_marked_inferred() {
+        let (root, mut e, ctx) = project();
+        let args = json!({"symbol_id": "R1", "pin": "1", "name": "VIN"});
+        ok(&mut e, &ctx, "LabelPin", args);
+        let args = json!({"net": "VIN", "volts": 5.0});
+        ok(&mut e, &ctx, "SetNetVoltage", args);
+        let r = ok(&mut e, &ctx, "get_netlist", json!({}));
+        let nets = r["result"]["nets"].as_array().unwrap();
+        let net = |name: &str| nets.iter().find(|n| n["name"] == name).unwrap().clone();
+        assert_eq!(net("VIN")["voltage_v"], 5.0, "{r}");
+        assert!(net("VIN")["inferred_voltage"].is_null(), "{r}");
+        let behind = net("N_R1_2");
+        assert!(behind["voltage_v"].is_null(), "{r}");
+        let bound = json!({"low_v": 0.0, "high_v": 5.0, "from": "VIN"});
+        assert_eq!(behind["inferred_voltage"], bound, "{r}");
+        assert!(net("N_R2_1")["inferred_voltage"].is_null(), "{r}");
+        // Reading stores nothing.
+        assert_eq!(e.project().constraints.net_voltages_v.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn nets_that_do_not_exist_and_copper_off_the_board_are_refused() {
         let (root, mut e, ctx) = project();
         for name in ["R1", "R2"] {

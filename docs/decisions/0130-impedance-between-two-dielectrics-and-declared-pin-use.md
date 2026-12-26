@@ -70,3 +70,15 @@
   The parts list names a library part whose `tolerance` rating is worse than asked for.
 - **Migration:** only the version number changes. A tolerance inside an older value text stays there and
   is read from it.
+
+## 5. Axes, lookups and inferred voltages
+- **Axes:** y points up on sheets, symbols, footprints and the board. Every position argument, `get_board`,
+  the guide and the playbook say so. Gerber, drill, placement, DSN and STEP files keep it. Pictures and KiCad
+  files count y downwards, and so does the `offset_mm` of a 3D model.
+- **Lookups:** a part or net id nobody has is refused with up to five of the most alike (`details.nearest`),
+  measured by shared letter pairs. Nothing is chosen for the caller.
+- **Inferred voltages:** DRC-002 already bounds the voltage of an undeclared net from the supplies of the
+  parts on it. `get_netlist` now shows that bound as `inferred_voltage` with the net it comes from, next to
+  the declared `voltage_v`. It is not stored as a voltage and no rule reads it as declared: a shortfall that
+  rests on it stays UNKNOWN. Writing the bound into the project would turn a guess into a declaration and
+  could pass a creepage check nobody answered for.
