@@ -99,7 +99,7 @@ pub enum LockState {
     Unavailable { reason: String },
 }
 
-/// Lock file content: `pid`, then optionally `host` on a second line.
+/// Lock file content: `pid`, then optionally `host` and the name of the program (ADR-0104).
 fn host_id() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -150,6 +150,35 @@ fn pid_alive(pid: u32) -> Option<bool> {
     }
 }
 
+/// The program a process id belongs to; `None` when it cannot be asked.
+fn program_of(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let name = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        Some(name.trim().to_string()).filter(|s| !s.is_empty())
+    }
+    #[cfg(windows)]
+    {
+        // Asking the process table about ourselves would cost every call a child process.
+        if pid == std::process::id() {
+            let exe = std::env::current_exe().ok()?;
+            return Some(exe.file_name()?.to_string_lossy().into_owned());
+        }
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let line = text.lines().find(|l| l.contains(&format!("\"{pid}\"")))?;
+        Some(line.trim_start_matches('"').split('"').next()?.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Journal operations still pending (not committed/aborted) that `recover` will reconcile.
 pub fn pending_operations(dir: &Path) -> usize {
     let mut open: Vec<String> = vec![];
@@ -162,8 +191,9 @@ pub fn pending_operations(dir: &Path) -> usize {
     open.len()
 }
 
-/// Read-only: classify the project's lock. A reused process id looks alive, which errs on the safe
-/// side (reported as open elsewhere, never as takeover-safe).
+/// Read-only: classify the project's lock. A process id that now belongs to another program is a
+/// holder that is gone. One reused by the same program looks alive, which errs on the safe side
+/// (reported as open elsewhere, never as takeover-safe).
 pub fn inspect_lock(dir: &Path) -> LockState {
     let path = dir.join(".lock");
     let text = match fs::read_to_string(&path) {
@@ -201,7 +231,12 @@ pub fn inspect_lock(dir: &Path) -> LockState {
             reason: "this computer could not be identified".into(),
         };
     }
-    match pid_alive(pid) {
+    let program = lines.next().map(str::trim).filter(|s| !s.is_empty());
+    let reused = || match (program, program_of(pid)) {
+        (Some(then), Some(now)) => !then.eq_ignore_ascii_case(&now),
+        _ => false,
+    };
+    match pid_alive(pid).map(|alive| alive && !reused()) {
         Some(true) => LockState::OpenElsewhere {
             this_app: pid == std::process::id(),
         },
@@ -235,15 +270,41 @@ fn lock_message(s: &LockState) -> String {
     }
 }
 
+/// Remove the lock of a holder that is gone. Two processes may find it at the same time; only one
+/// may remove it, or the second would delete the lock the first has just taken.
+fn remove_stale_lock(dir: &Path, path: &Path) -> Result<(), String> {
+    let guard = dir.join(".lock.takeover");
+    let old = |m: fs::Metadata| m.modified().ok()?.elapsed().ok();
+    if fs::metadata(&guard)
+        .ok()
+        .and_then(old)
+        .is_some_and(|age| age.as_secs() > 60)
+    {
+        let _ = fs::remove_file(&guard);
+    }
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&guard)
+        .map_err(|_| "project is locked: another process is recovering it".to_string())?;
+    // Look again: the other process may have finished in the meantime.
+    let state = inspect_lock(dir);
+    let result = match state {
+        LockState::Interrupted { .. } => fs::remove_file(path).map_err(|e| e.to_string()),
+        LockState::Unlocked => Ok(()),
+        other => Err(lock_message(&other)),
+    };
+    let _ = fs::remove_file(&guard);
+    result
+}
+
 /// Take the project write lock. `take_over` removes an existing lock only when [`inspect_lock`]
 /// proves the previous holder is gone; a live or unverifiable holder is never overridden.
 pub fn acquire_lock(dir: &Path, take_over: bool) -> Result<ProjectLock, String> {
     let path = dir.join(".lock");
     if take_over {
         match inspect_lock(dir) {
-            LockState::Interrupted { .. } => {
-                let _ = fs::remove_file(&path);
-            }
+            LockState::Interrupted { .. } => remove_stale_lock(dir, &path)?,
             LockState::Unlocked => {}
             other => return Err(lock_message(&other)),
         }
@@ -253,6 +314,9 @@ pub fn acquire_lock(dir: &Path, take_over: bool) -> Result<ProjectLock, String> 
             let _ = write!(f, "{}", std::process::id());
             if let Some(h) = host_id() {
                 let _ = write!(f, "\n{h}");
+                if let Some(program) = program_of(std::process::id()) {
+                    let _ = write!(f, "\n{program}");
+                }
             }
             Ok(ProjectLock { path })
         }

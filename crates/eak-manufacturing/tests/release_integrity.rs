@@ -4,8 +4,8 @@
 
 use eak_core::Project;
 use eak_manufacturing::{
-    compile, footprint_blockers, release_gates, statement_of, status_of, verify_package_for,
-    PackageStatus,
+    compile, footprint_blockers, part_blockers, release_gates, statement_of, status_of,
+    verify_package_for, PackageStatus,
 };
 use eak_runtime::{fixtures, Actor, Command, CommandRequest, Engine};
 use eak_validation::{dfm, drc, erc, mech, CheckState, Outcome};
@@ -284,4 +284,32 @@ mod footprint_inputs {
         assert_eq!(blocked.len(), 1, "{blocked:?}");
         assert!(blocked[0].contains("FP-002"), "{blocked:?}");
     }
+}
+
+/// Regression (stress test p07): a board around a part that does not exist reached the release
+/// export, and the manifest named only its footprint.
+#[test]
+fn a_part_nobody_can_order_and_a_pinout_from_memory_block_release() {
+    let mut p = board(true).project().clone();
+    for def in p.library.values_mut() {
+        def.mpn = Some("RC0603FR-0710KL".into());
+        def.provenance = "manufacturer datasheet".into();
+    }
+    assert!(part_blockers(&p).is_empty(), "{:?}", part_blockers(&p));
+    let id = p
+        .schematic
+        .symbols
+        .values()
+        .next()
+        .unwrap()
+        .component_id
+        .clone();
+    let def = p.library.get_mut(&id).unwrap();
+    def.mpn = Some("REPRESENTATIVE-NOT-ORDERABLE".into());
+    def.provenance = "ball map typed from memory".into();
+    let found = part_blockers(&p);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|b| b.contains(&id)));
+    let (_, blocking) = release_gates(&p, &[]);
+    assert!(found.iter().all(|b| blocking.contains(b)));
 }

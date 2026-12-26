@@ -4,6 +4,7 @@
 //! Every report is bound to a project revision and input hash and lists the checks
 //! that are not implemented (unknown is never reported as pass).
 
+mod current;
 mod design_review;
 pub mod dfm;
 pub mod drc;
@@ -12,6 +13,7 @@ pub mod footprint;
 pub mod gates;
 pub mod holes;
 pub mod mech;
+mod nets;
 mod pairs;
 pub mod pin_pad;
 mod power_tree;

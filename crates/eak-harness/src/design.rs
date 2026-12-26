@@ -1015,7 +1015,8 @@ fn component_evidence(
         let mut checks = vec![];
         for r in &def.ratings {
             // A supply limit is compared directly with the rail, never derated.
-            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str());
+            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str())
+                || rating::INPUT_VOLTAGE_RATINGS.contains(&r.name.as_str());
             let (quantity, applied) = if hard {
                 ("supply voltage", v_applied)
             } else if mental::VOLTAGE_RATINGS.contains(&r.name.as_str()) {
@@ -1246,7 +1247,8 @@ fn plan(engine: &Engine, ctx: &CallContext, root: &Path, args: &Value) -> Result
         .unwrap_or(0);
     let plan_id = format!("plan-{:04}", n + 1);
     let revision = engine.project().revision;
-    let needs_opt_in = max_class > ctx.max_class;
+    let needs_opt_in = max_class == OperationClass::Destructive
+        && !crate::approval::granted(Some(engine.dir().unwrap_or(root)), &p.id);
     let plan = json!({
         "plan_id": plan_id,
         "title": title,
@@ -1354,13 +1356,14 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         v["plan_id"] = json!(plan_id);
         return Ok(v);
     }
+    let max_class = crate::approval::class(engine, ctx, &command);
     let resp = engine.execute(CommandRequest {
         expected_revision: expected,
         actor: Actor::agent_in_session(&ctx.agent, &ctx.session_id),
         command,
         approval: Some(Approval {
             approved_by: format!("harness-session:{}", ctx.session_id),
-            max_class: ctx.max_class,
+            max_class,
             note: "standing approval of the user who started this agent session through the EAK harness".into(),
         }),
     });
