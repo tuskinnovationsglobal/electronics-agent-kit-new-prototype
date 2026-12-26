@@ -298,17 +298,26 @@ fn the_time_limit_is_kept_on_a_large_board() {
         max_seconds: Some(limit),
         ..Default::default()
     };
+    // The whole command, with its proof of connectivity at the end.
+    let command = autoroute(serde_json::json!({ "max_seconds": limit }));
     let begun = Instant::now();
-    let res = router::route(&p, &options);
+    let res = apply(&mut p.clone(), &command).unwrap().route.unwrap();
     let took = begun.elapsed().as_secs_f64();
+    let t = res.timing;
     let _ = writeln!(
         std::io::stderr(),
-        "route 650 parts, 6 layers, limit {limit} s: {took:.1} s, {} routed, {} open",
+        "TIMING AutoRoute 650 parts, limit {limit} s: {took:.1} s, {} routed, {} open, {t:?}",
         res.routed_connections,
-        res.failed_connections.len()
+        res.failed_connections
     );
-    assert!(took < limit as f64 * 1.25, "{took:.1} s");
+    assert!(took < limit as f64, "{took:.1} s");
     assert!(res.routed_connections > 0);
+    // Regression: it stopped at 12 s of 20, because six analyses were kept back for two.
+    assert!(t.reserved_ms <= 4 * t.closing_ms.max(250), "{t:?}");
+    if res.failed_connections > 0 {
+        let search = (t.limit_ms - t.reserved_ms.min(t.limit_ms / 2)) * 4 / 5;
+        assert!(t.search_ms >= search, "{t:?}");
+    }
     let begun = Instant::now();
     let found = router::diagnose(&p, &options);
     let took = begun.elapsed().as_secs_f64();

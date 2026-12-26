@@ -457,6 +457,7 @@ pub fn png(p: &Picture, long_side: u32) -> Result<Png, String> {
     for g in &p.groups {
         let mut layer = if g.opacity < 1.0 { Some(new()?) } else { None };
         for e in &g.elements {
+            eak_core::budget::checkpoint();
             if let (true, Mark::Text(l)) = (e.fine, &e.mark) {
                 if l.size * scale < FINE_TEXT_MIN_PX {
                     omitted_text += 1;

@@ -10,7 +10,7 @@
 use crate::erc;
 use crate::report::project_hash;
 use crate::state::CheckState;
-use eak_core::Project;
+use eak_core::{budget, Project};
 use eak_engineering::verify::{self, Check, Verdict};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -61,12 +61,14 @@ pub struct ThermalReport {
 
 /// The thermal report of `p`'s current revision.
 pub fn analyse(p: &Project) -> ThermalReport {
+    budget::phase("copper heating");
     let c = &p.constraints;
     let st = &p.pcb.board.stackup;
     let mut tracks = vec![];
     let mut counts = VerdictCounts::default();
     let mut unevaluated = BTreeSet::new();
     for t in p.pcb.tracks.values() {
+        budget::checkpoint();
         let Some(&amps) = c.net_currents_a.get(&t.net) else {
             unevaluated.insert(t.net.clone());
             continue;
@@ -103,6 +105,7 @@ pub fn analyse(p: &Project) -> ThermalReport {
         .iter()
         .filter_map(|t| t.check.value.map(|v| (t.track_id.clone(), v)))
         .max_by(|a, b| a.1.total_cmp(&b.1));
+    budget::phase("junction temperatures");
     let erc = erc::run(p);
     let rr = erc.rule_results.iter().find(|r| r.rule_id == "ERC-025");
     let mut not_implemented = vec![
