@@ -277,6 +277,11 @@ another voltage. `supply_voltage_max` is compared directly with the part's suppl
 ## Errors
 
 Every response is `{"ok", "tool", "category", "route", "project", "session", "result" | "error"}`.
+Arguments are checked against the published schema before anything runs (ADR-0101). A refusal says
+what was wrong, `error.details.next` names the call to make next, and `error.details.try`, when it
+is there, is the corrected call ready to send: read it, and send it if it is what you meant. A
+designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin name for a pin
+number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
 `stale_revision` (re-read, re-plan, retry), `approval_required` (destructive command without the

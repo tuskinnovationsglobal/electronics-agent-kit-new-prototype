@@ -696,7 +696,7 @@ pub fn envelope_error(
         "category": find_spec(tool).map(|s| s.category),
         "session": {"id": ctx.session_id, "agent": ctx.agent},
         "project": ctx.project.dir.as_ref().map(|d| json!({"dir": d, "id": ctx.project.id})),
-        "error": {"code": code, "message": message, "details": details},
+        "error": {"code": code, "message": message, "details": with_next(code, tool, message, details)},
     })
 }
 
@@ -768,14 +768,7 @@ pub fn handle(
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let result = match &spec {
-        None => Err(fail(
-            ErrorCode::UnknownTool,
-            format!("no tool named {tool}; search with find_tools"),
-        )),
-        Some(_) if !args.is_object() && !args.is_null() => Err(fail(
-            ErrorCode::InvalidArguments,
-            "arguments must be a JSON object",
-        )),
+        None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
             Some(id) if *id != engine.project().id => Err(Fail(
                 ErrorCode::ProjectMismatch,
@@ -785,7 +778,13 @@ pub fn handle(
                 ),
                 json!({"expected_project_id": id, "actual_project_id": engine.project().id}),
             )),
-            _ => dispatch(engine, ctx, s, args),
+            _ => crate::intake::admit(engine, ctx, s, args).and_then(|(args, resolved)| {
+                let mut result = dispatch(engine, ctx, s, &args)?;
+                if let (false, Some(m)) = (resolved.is_empty(), result.as_object_mut()) {
+                    m.insert("resolved".into(), json!(resolved));
+                }
+                Ok(result)
+            }),
         },
     };
     let mut out = json!({
@@ -801,6 +800,7 @@ pub fn handle(
             (true, None)
         }
         Err(Fail(code, message, details)) => {
+            let details = with_next(code, tool, &message, details);
             out["ok"] = json!(false);
             out["error"] = json!({"code": code, "message": message, "details": details});
             (false, Some(code))
@@ -811,6 +811,19 @@ pub fn handle(
     crate::agent_task::record(engine, ctx, tool, args, &out, call_rev);
     log_call(engine, ctx, tool, ok, code, &out);
     out
+}
+
+/// Every refusal names the call to make next.
+pub(crate) fn with_next(code: ErrorCode, tool: &str, message: &str, details: Value) -> Value {
+    let mut details = match details {
+        Value::Null => json!({}),
+        given => given,
+    };
+    if let Some(m) = details.as_object_mut() {
+        m.entry("next")
+            .or_insert_with(|| json!(crate::intake::next_call(code, tool, message)));
+    }
+    details
 }
 
 fn log_call(
@@ -1157,6 +1170,7 @@ fn design(
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
+    crate::intake::shorten(&mut v);
     add_fields(&mut v, extra);
     Ok(v)
 }
