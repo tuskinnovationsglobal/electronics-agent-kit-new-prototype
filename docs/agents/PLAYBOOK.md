@@ -4,7 +4,7 @@ You are the junior engineer; this is how your senior works. EAK holds the design
 
 ## Short version
 
-1. Call `design_stage`. Its `next` is the one call to make now; replace the values in `<>`. Lengths are integer nanometres (1 mm = 1000000). Pass the current revision as `expected_revision`.
+1. Call `design_stage`. Its `next` is the one call to make now; replace the values in `<>`. Lengths are integer nanometres (1 mm = 1000000); y points up. Pass the current revision as `expected_revision`.
 2. Work in stages: requirements, schematic, schematic verified, PCB, PCB verified, outputs. Only a passed gate moves you on.
 3. Write down requirements and a block diagram before you place a part.
 4. Search the library for real parts and read their pins with `get_component`. Never invent a part or a pin map.
@@ -14,7 +14,7 @@ You are the junior engineer; this is how your senior works. EAK holds the design
 8. Declare voltage and current of every loaded net, and pairs. Place, pour the planes, route critical nets, then `AutoRoute`. Every edit answers with `delta`: what it broke.
 9. Export last. Say plainly what is unverified, and stop and report when you are blocked.
 
-Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, `call_tool` runs one your client does not list. If a tool named here does not exist, say that the step was not done. Helpers: `agent_launch`; wait with `agent_wait` or `weft_inbox` `wait_s`, never sleep.
+Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, `call_tool` runs any tool. If a tool named here is missing, say the step was not done. Helpers: `agent_launch`; wait with `agent_wait` or `weft_inbox` `wait_s`, never sleep.
 
 ## 1. Requirements
 
@@ -91,12 +91,12 @@ Work in this order; planes first keeps ground tracks short.
 **ERC**
 - ERC-001 unconnected pin: wire it, or `SetNoConnect` if the datasheet allows it to float.
 - ERC-003 nothing feeds a power net: connect the regulator output, or the connector, battery or test point where the supply enters. A power port only names it.
-- ERC-004, ERC-014 outputs fighting: split the net, or use open-drain parts or a diode-OR.
+- ERC-004, ERC-014 outputs fighting: split the net, or use open-drain parts or a diode-OR. An MCU pin that only reads the signal: `SetPinUse` with `input`.
 - ERC-006, ERC-007 designators: run `Annotate`.
 - ERC-010 no decoupling: add the datasheet's capacitor at that supply pin.
 - ERC-011, ERC-022 rating: choose a higher-rated part, or declare the missing voltage.
 - ERC-012 supply and ground crossed: the pin map or label is wrong; read `get_component` again.
-- ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed.
+- ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed. ERC-031 without a recognised converter output: ask the person to declare it (`eak converter-output`).
 - ERC-033 power net without a current: `SetNetCurrent`, its continuous amps, before you place and route. DRC-008 and DRC-027 hold each track and via to what its loads draw (`SetPinCurrent`).
 - ERC-036 declared current too low for the design: correct it, or ask a person to confirm.
 - ERC-034 a name with one pin: correct the spelling, or bring the net to its connector or test point.
@@ -124,6 +124,8 @@ Work in this order; planes first keeps ground tracks short.
 - DRC-004 unrouted: use the list above.
 - Width for current: pour the net over its power pads (`AddZone`), or widen the track. Never delete the declared current: the check turns UNKNOWN and holds the release.
 - Drill or annular ring: use a larger via from the net class.
+- DRC-007 with a shield can: parts may stand inside when its footprint has a ring `courtyard` and `body_cavity.clear_height`. Correct the library part (`import_kicad_part` with `wall_mm` and `clear_height_mm`), not the placement. UNKNOWN means a height is missing.
+- DRC-048 pads on each other: give the far pad of an edge connector `"side": "back"`.
 - Edge, hole or keep-out: move the copper; change the outline only if the person agrees.
 - Zone islands: stitch them or reshape the zone.
 

@@ -9,7 +9,9 @@
 //! Both files measure Y downwards and EAK upwards. Every point is written with
 //! `crate::kicad::xy_down` and read with `parse_xy_node`, which are inverses.
 
-use crate::kicad::{drill_text, mm_text, pad_shape_text, quote, xy_down, Export, GENERATOR};
+use crate::kicad::{
+    courtyard_text, drill_text, mm_text, pad_shape_text, quote, xy_down, Export, GENERATOR,
+};
 use eak_core::geom::{Nm, Point, Rotation};
 use eak_core::pcb_objects::arc_mid;
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
@@ -358,11 +360,22 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             .unwrap();
         }
         if let Some(def) = project.library.get(&fp.component_id) {
-            // EAK knows a part's outline as a rectangle about its origin: the courtyard.
+            // The body outline is known only as the rectangle around the courtyard.
             let f = &def.footprint;
+            let shape = courtyard_text(f, &format!("{side}.CrtYd"), fp.side == Side::Bottom);
+            let plain = shape.is_none();
+            out.push_str(&shape.unwrap_or_default());
+            lose(
+                &mut losses,
+                f.keepouts.len(),
+                &format!("keep-outs in the footprint of {}", fp.refdes),
+            );
             let (w, h) = (f.courtyard_half_w, f.courtyard_half_h);
             let (a, b) = (xy_down(Point::new(-w, h)), xy_down(Point::new(w, -h)));
             for (layer, width) in [("CrtYd", "0.05"), ("Fab", "0.1")] {
+                if layer == "CrtYd" && !plain {
+                    continue;
+                }
                 writeln!(
                     out,
                     "    (fp_rect (start {a}) (end {b}) (stroke (width {width}) (type solid)) (fill none) (layer \"{side}.{layer}\"))"
@@ -376,11 +389,14 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                     .get(&pad.number)
                     .and_then(|n| net_ids.get(n).map(|id| format!(" (net {id} {})", quote(n))))
                     .unwrap_or_default();
+                let on = match pad.side_on(fp.side) {
+                    Side::Top => "F",
+                    Side::Bottom => "B",
+                };
                 let (kind, layers) = match (pad.kind, pad.plated) {
-                    (PadKind::Smd, _) => (
-                        "smd",
-                        format!("\"{side}.Cu\" \"{side}.Paste\" \"{side}.Mask\""),
-                    ),
+                    (PadKind::Smd, _) => {
+                        ("smd", format!("\"{on}.Cu\" \"{on}.Paste\" \"{on}.Mask\""))
+                    }
                     (PadKind::Tht, true) => ("thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
                     (PadKind::Tht, false) => ("np_thru_hole", "\"*.Cu\" \"*.Mask\"".to_string()),
                 };
@@ -1000,6 +1016,9 @@ mod tests {
                 mirror: false,
                 field_visibility: BTreeMap::new(),
                 field_placement: Default::default(),
+                tolerance_pct: None,
+                pin_uses: Default::default(),
+                converter_output: None,
             },
         );
 

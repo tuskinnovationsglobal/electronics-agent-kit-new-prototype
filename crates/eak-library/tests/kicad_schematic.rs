@@ -36,6 +36,9 @@ fn symbol(p: &mut Project, sheet: &str, refdes: &str, at: Point) {
         mirror: false,
         field_visibility: BTreeMap::new(),
         field_placement: Default::default(),
+        tolerance_pct: None,
+        pin_uses: Default::default(),
+        converter_output: None,
     };
     p.schematic.symbols.insert(refdes.into(), symbol);
 }

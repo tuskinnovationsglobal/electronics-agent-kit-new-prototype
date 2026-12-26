@@ -210,7 +210,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
         spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
-        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
+        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
             "validate_component_definition",
@@ -1714,7 +1714,10 @@ fn simulation(engine: &mut Engine, name: &str, args: &Value) -> Result<Value, Fa
     Ok(out)
 }
 
-pub(crate) const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
+pub(crate) const UNITS: &str =
+    "lengths are integer nanometres (1 mm = 1000000); x points right and y points up";
+/// Which way the board's axes run, and where that changes (ADR-0130).
+const AXES: &str = "seen from the top side, x points right and y points up, for every object on either side; rotation is counter-clockwise. Gerber, drill, placement, DSN and STEP files keep that. Pictures (SVG, PNG) count y downwards, a bottom view is mirrored left to right, and KiCad files measure y downwards; EAK converts them on import and export";
 
 fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
     let p = engine.project();
@@ -1750,18 +1753,15 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 .ok_or_else(|| fail(ErrorCode::InvalidArguments, "component_id is required"))?;
             let (def, in_project) = match p.library.get(id) {
                 Some(d) => (d.clone(), true),
-                None => (
-                    eak_core::builtin::components()
-                        .into_iter()
-                        .find(|d| d.id == id)
-                        .ok_or_else(|| {
-                            fail(
-                                ErrorCode::NotFound,
-                                format!("component {id} (call search_parts)"),
-                            )
-                        })?,
-                    false,
-                ),
+                None => {
+                    let known = eak_core::builtin::components();
+                    let found = known.into_iter().find(|d| d.id == id);
+                    let missing = || {
+                        let why = eak_intelligence::tools::parts::no_part(p, id);
+                        fail(ErrorCode::NotFound, why)
+                    };
+                    (found.ok_or_else(missing)?, false)
+                }
             };
             Ok(
                 json!({"revision": p.revision, "in_project": in_project, "component": def, "units": UNITS}),
@@ -1808,6 +1808,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
+            "axes": AXES,
         })),
         "get_connectivity" => {
             let c: eak_engineering::copper::Connectivity =
@@ -1911,7 +1912,8 @@ fn list_symbols(p: &Project) -> Value {
                             json!({
                                 "number": pin.number,
                                 "name": pin.name,
-                                "type": pin.electrical_type,
+                                "type": s.pin_type(pin),
+                                "declared_use": s.pin_uses.get(&pin.number),
                                 "position": p.pin_position(s, &pin.number),
                                 "net": nl.pin_net.get(&(s.id.clone(), pin.number.clone())),
                             })
@@ -1923,7 +1925,8 @@ fn list_symbols(p: &Project) -> Value {
                 "id": s.id, "refdes": s.refdes, "value": s.value,
                 "component_id": s.component_id, "sheet_id": s.sheet_id,
                 "position": s.position, "rotation": s.rotation, "pins": pins,
-                "serves": served.get(&s.id),
+                "serves": served.get(&s.id), "tolerance_pct": s.tolerance_pct,
+                "converter_output": s.converter_output,
             })
         })
         .collect();
@@ -1949,6 +1952,7 @@ fn list_footprints(p: &Project) -> Value {
                                 "position": p.pad_position(f, pad),
                                 "size_x": pad.size_x, "size_y": pad.size_y, "drill": pad.drill,
                                 "slot": pad.slot, "plated": pad.plated,
+                                "side": (pad.kind == eak_core::PadKind::Smd).then(|| pad.side_on(f.side)),
                                 "net": f.pad_nets.get(&pad.number),
                             })
                         })

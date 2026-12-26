@@ -15,13 +15,15 @@
 //! Costs are integers and parts are ordered by reference designator, so the same board always
 //! places the same way: there is no random step.
 
+use crate::courtyards::{meeting, Standing};
 use crate::placement_intel::{self as intel, Facing, Role};
 use crate::silk;
 use eak_core::geom::{
     mm, point_in_polygon, point_polygon_boundary_distance, polygon_area2, segments_intersect,
 };
 use eak_core::{
-    ComponentDef, CopperLayer, Id, Nm, PadKind, Point, Project, Rect, RegionObject, Rotation, Side,
+    Area, ComponentDef, CopperLayer, Id, Nm, PadKind, PadSide, Point, Project, Rect, RegionObject,
+    Rotation, Side,
 };
 use std::collections::BTreeMap;
 
@@ -125,7 +127,10 @@ struct Part<'a> {
     half: Point,
     pins: Vec<Pin>,
     nets: Vec<usize>,
+    /// Has pads on both sides of the board.
     through_hole: bool,
+    /// Its courtyard is not a plain rectangle, or other parts may stand inside it.
+    shaped: bool,
     /// Room wanted around the part for its fan-out (0 unless it is a dense IC).
     fanout: Nm,
     /// Measures its surroundings, so it stays away from warm parts.
@@ -159,6 +164,24 @@ impl Part<'_> {
         } else {
             r
         }
+    }
+
+    /// The true courtyard at `s`; `gap` widens a plain one.
+    fn standing(&self, s: Seat, gap: Nm) -> Standing<'_> {
+        let mut out = Standing::court_at(self.id, &self.def.footprint, (s.at, s.rot, s.side));
+        if !self.shaped {
+            out.area = Area::from_rect(self.body(s).inflate(gap));
+        }
+        out
+    }
+
+    /// A keep-out of this part at `s` shuts parts out of `r` on `side`.
+    fn shuts_out(&self, s: Seat, r: &Rect, side: Side) -> bool {
+        self.def.footprint.keepouts.iter().any(|k| {
+            k.forbid.contains(&RegionObject::Components)
+                && k.on_side(s.side, side)
+                && !rect_clear_of_polygon(r, &k.placed(s.at, s.rot, s.side), 0)
+        })
     }
 
     fn pin_at(&self, pin: usize, s: Seat) -> Point {
@@ -409,7 +432,12 @@ impl<'a> Model<'a> {
                     def.footprint.courtyard_half_w,
                     def.footprint.courtyard_half_h,
                 ),
-                through_hole: def.footprint.pads.iter().any(|x| x.kind == PadKind::Tht),
+                through_hole: def
+                    .footprint
+                    .pads
+                    .iter()
+                    .any(|x| x.kind == PadKind::Tht || x.side == PadSide::Back),
+                shaped: !def.footprint.courtyard.is_empty() || def.footprint.body_cavity.is_some(),
                 pins,
                 nets: mine,
                 fanout: 0,
@@ -660,9 +688,21 @@ impl<'a> Model<'a> {
                 } else {
                     self.opt.spacing
                 };
-                if other.body(o).inflate(gap).intersects(&body) {
+                let mut hit = other.body(o).inflate(gap).intersects(&body);
+                if hit && (part.shaped || other.shaped) {
+                    let (a, b) = (part.standing(s, gap), other.standing(o, gap));
+                    hit = if s.side == o.side {
+                        meeting(&a, &b).is_some()
+                    } else {
+                        a.area.meets(&b.area)
+                    };
+                }
+                if hit {
                     return false;
                 }
+            }
+            if other.shuts_out(o, &r, s.side) || part.shuts_out(s, &other.rect(o), o.side) {
+                return false;
             }
             if self
                 .keepout(j, o, st.margin[j])

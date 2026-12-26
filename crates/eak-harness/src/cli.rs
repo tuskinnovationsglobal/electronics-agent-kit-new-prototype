@@ -34,9 +34,12 @@ COMMANDS:
   gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
                                 interactive terminal only)
   allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
+                                (a person, in an interactive terminal only)
   approvals [list]              deletions agents ask a person for; approve them in the EAK app
   approvals deny <ID> [NOTE]    refuse one (interactive terminal)
-                                (a person, in an interactive terminal only)
+  converter-output <REF> <NET>  declare the output net of a converter that ERC-031 does not
+                                recognise, none to forget it (a person, in an interactive
+                                terminal only)
   recover                       release the lock of an EAK process that is gone and say
                                 what became of its last edit
   new <DIR> <NAME>              create a project
@@ -320,6 +323,14 @@ pub fn main_with(args: Vec<String>) -> i32 {
             };
         }
         "allow-destructive" => return crate::approval::allow_cli(&ctx, a(1).as_deref()),
+        "converter-output" => {
+            return match (a(1), a(2)) {
+                (Some(refdes), Some(net)) => {
+                    crate::approval::converter_output_cli(&ctx, &refdes, &net)
+                }
+                _ => usage("converter-output <REFDES> <NET|none>"),
+            };
+        }
         "approvals" => {
             let note = rest.get(3..).unwrap_or(&[]).join(" ");
             let (verb, id) = (a(1), a(2));

@@ -545,3 +545,236 @@ fn a_microcontroller_needs_a_way_to_be_programmed() {
     let f = one(&board("1=3V3 2=GND"), "ERC-035", &["U1", "programmed"]);
     assert!(f.suggested_fix.unwrap().contains("header"));
 }
+
+// ---- Declared pin uses, converters with a coupling capacitor, sources behind series parts
+// (ADR-0130)
+
+/// The LMR33630 pins with a power stage of its own around the switch node: `stage` lists part,
+/// designator, value and nets.
+fn stage(stage: &[(&str, &str, &str, &str)]) -> Board {
+    let mut b = Board::new();
+    let nets = "1=GND 2=VIN 3=VIN 5=FB 6=VCC 7=BOOT 8=SW 9=GND";
+    b.part("LMR33630_HSOIC-8", "U1", "", nets);
+    b.part("C_1210", "C1", "10u", "1=VIN 2=GND");
+    b.part("C_0603", "C2", "1u", "1=VCC 2=GND");
+    b.part("C_0603", "C3", "100n", "1=BOOT 2=SW");
+    for (component, refdes, value, nets) in stage {
+        b.part(component, refdes, value, nets);
+    }
+    b
+}
+
+const COIL: &str = "L_SRP1038A";
+const DIODE: &str = "SS14_SMA";
+const COUPLING: (&str, &str, &str, &str) = ("C_1210", "C5", "10u", "1=SW 2=N");
+
+/// Without its output capacitor the converter is reported at VOUT through `by`; with it the rule
+/// passes.
+fn finds_output(parts: &[(&str, &str, &str, &str)], by: &str) {
+    let bare = stage(parts).done();
+    one(&bare, "ERC-031", &["U1 output net VOUT", "through", by]);
+    let mut b = stage(parts);
+    b.part("C_1210", "C9", "22u", "1=VOUT 2=GND");
+    passes(&b.done(), "ERC-031");
+}
+
+#[test]
+fn boost_and_inverting_outputs_are_behind_the_diode() {
+    // SS14 pin 1 is the cathode.
+    let boost = [
+        (COIL, "L1", "", "1=VIN 2=SW"),
+        (DIODE, "D1", "", "1=VOUT 2=SW"),
+    ];
+    finds_output(&boost, "D1");
+    let inverting = [
+        (COIL, "L1", "", "1=SW 2=GND"),
+        (DIODE, "D1", "", "1=SW 2=VOUT"),
+    ];
+    finds_output(&inverting, "D1");
+}
+
+#[test]
+fn sepic_cuk_and_zeta_outputs_are_behind_the_coupling_capacitor() {
+    let sepic = [
+        (COIL, "L1", "", "1=VIN 2=SW"),
+        COUPLING,
+        (COIL, "L2", "", "1=N 2=GND"),
+        (DIODE, "D1", "", "1=VOUT 2=N"),
+    ];
+    finds_output(&sepic, "D1, coupled by C5");
+    let cuk = [
+        (COIL, "L1", "", "1=VIN 2=SW"),
+        COUPLING,
+        (DIODE, "D1", "", "1=GND 2=N"),
+        (COIL, "L2", "", "1=N 2=VOUT"),
+    ];
+    finds_output(&cuk, "L2, coupled by C5");
+    let zeta = [
+        (COIL, "L1", "", "1=SW 2=GND"),
+        COUPLING,
+        (DIODE, "D1", "", "1=N 2=GND"),
+        (COIL, "L2", "", "1=N 2=VOUT"),
+    ];
+    finds_output(&zeta, "L2, coupled by C5");
+    // A snubber is not a coupling capacitor.
+    let snubber = [
+        (COIL, "L1", "", "1=VIN 2=SW"),
+        COUPLING,
+        ("R_0603", "R1", "10", "1=N 2=GND"),
+    ];
+    unknown(&stage(&snubber).done(), "ERC-031", "no output found");
+}
+
+/// Adds a coupled inductor: windings between pins 1 and 2, and 3 and 4.
+fn coupled(b: &mut Board) {
+    let mut def = builtin::get(HEADER).expect("built-in part");
+    def.id = "COUPLED".into();
+    def.name = "Two windings on one core".into();
+    def.category = "Inductor".into();
+    b.run(C::UpsertComponentDefinition {
+        definition: Box::new(def),
+    });
+}
+
+#[test]
+fn a_coupled_inductor_is_one_part_of_a_sepic_or_zeta() {
+    let board = |windings: &str, diode: &str| {
+        let mut b = stage(&[COUPLING, (DIODE, "D1", "", diode)]);
+        coupled(&mut b);
+        b.part("COUPLED", "L1", "", windings);
+        b.done()
+    };
+    let sepic = board("1=VIN 2=SW 3=N 4=GND", "1=VOUT 2=N");
+    one(&sepic, "ERC-031", &["VOUT", "through D1, coupled by C5"]);
+    let zeta = board("1=SW 2=GND 3=N 4=VOUT", "1=N 2=GND");
+    one(&zeta, "ERC-031", &["VOUT", "through L1, coupled by C5"]);
+}
+
+#[test]
+fn a_declared_output_is_checked_and_an_impossible_one_is_unknown() {
+    // A transistor as rectifier: nothing says which way the energy goes.
+    let sync = [
+        (COIL, "L1", "", "1=VIN 2=SW"),
+        ("Q_NMOS_SOT-23", "Q1", "", "1=GATE 2=SW 3=VOUT"),
+    ];
+    let mut p = stage(&sync).done();
+    unknown(&p, "ERC-031", "no output found");
+    let declare = |p: &mut Project, net: &str| {
+        let mut all = p.schematic.symbols.values_mut();
+        let u1 = all.find(|s| s.refdes == "U1").unwrap();
+        u1.converter_output = Some(net.into());
+    };
+    declare(&mut p, "VOUT");
+    one(
+        &p,
+        "ERC-031",
+        &["U1 output net VOUT", "declared by a person"],
+    );
+    declare(&mut p, "GONE");
+    unknown(&p, "ERC-031", "there is no such net");
+    declare(&mut p, "VIN");
+    unknown(&p, "ERC-031", "it is the input");
+}
+
+#[test]
+fn a_rail_behind_a_filter_or_an_inductor_is_fed() {
+    use PinType::*;
+    let chip = |b: &mut Board, rail: &str| {
+        let types = [PowerIn, PowerIn, Bidirectional, Bidirectional];
+        retyped(b, HEADER, "CHIP", "VDD GND IO1 IO2", &types);
+        b.part("CHIP", "U2", "", &format!("1={rail} 2=GND"));
+    };
+    let filtered = |part: &str, value: &str| {
+        let mut b = Board::new();
+        let mut def = builtin::get(part).expect("built-in part");
+        def.id = "SERIES".into();
+        def.name = "MY-4R7".into();
+        def.category = "Passive".into();
+        b.run(C::UpsertComponentDefinition {
+            definition: Box::new(def),
+        });
+        b.part("CONN_1x02_P2.54", "J1", "", "1=5V 2=GND");
+        b.part("SERIES", "X1", value, "1=5V 2=VDDA");
+        chip(&mut b, "VDDA");
+        found(&b.done(), "ERC-003")
+    };
+    // Known by its designator prefix when the category says nothing.
+    assert!(filtered(COIL, "").is_empty());
+    assert!(filtered("R_0603", "47 1%").is_empty());
+    let f = filtered("R_0603", "10k");
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].message.contains("only through X1 (10k)"), "{f:?}");
+
+    // The switch node of a converter feeds what is behind its inductor, not its own input.
+    let mut b = stage(&[(COIL, "L1", "", "1=SW 2=VOUT")]);
+    chip(&mut b, "VOUT");
+    let f = found(&b.done(), "ERC-003");
+    assert!(!f.iter().any(|x| x.message.contains("VOUT")), "{f:?}");
+    assert!(f.iter().any(|x| x.message.contains("net VIN")), "{f:?}");
+    let f = found(&stage(&[(COIL, "L1", "", "1=VIN 2=SW")]).done(), "ERC-003");
+    assert!(f.iter().any(|x| x.message.contains("net VIN")), "{f:?}");
+}
+
+#[test]
+fn a_declared_pin_use_settles_a_pin_conflict() {
+    use PinType::*;
+    let board = |uses: &[(&str, eak_core::PinUse)]| {
+        let mut b = Board::new();
+        let chip = [Bidirectional, PowerIn, PowerIn, Bidirectional];
+        retyped(&mut b, HEADER, "CHIP", "IO1 VDD GND IO2", &chip);
+        let sensor = [Output, PowerIn, PowerIn, Passive];
+        retyped(&mut b, HEADER, "SENSOR", "INT VDD GND X", &sensor);
+        b.part("CHIP", "U1", "", "1=SIG 2=3V3 3=GND");
+        b.part("SENSOR", "U2", "", "1=SIG 2=3V3 3=GND");
+        let mut p = b.done();
+        for (pin, used) in uses {
+            let mut all = p.schematic.symbols.values_mut();
+            let u1 = all.find(|s| s.refdes == "U1").unwrap();
+            u1.pin_uses.insert(pin.to_string(), *used);
+        }
+        p
+    };
+    let undecided = board(&[]);
+    let f = one(&undecided, "ERC-014", &["U1.IO1", "U2.INT"]);
+    let fix = f.suggested_fix.unwrap();
+    assert!(fix.contains("SetPinUse") && fix.contains("U1.IO1"), "{fix}");
+    let mut all = undecided.schematic.symbols.values();
+    let u1 = all.find(|s| s.refdes == "U1").unwrap();
+    assert_eq!(f.objects[0], u1.id, "the pin with a choice comes first");
+    let reads = board(&[("1", eak_core::PinUse::Input)]);
+    assert!(found(&reads, "ERC-014").is_empty());
+    let drives = board(&[("1", eak_core::PinUse::Output)]);
+    assert_eq!(found(&drives, "ERC-004").len(), 1, "two outputs");
+}
+
+#[test]
+fn an_amplifier_output_into_an_open_pin_is_an_analogue_input() {
+    use PinType::*;
+    let mut b = Board::new();
+    let chip = [Bidirectional, PowerIn, PowerIn, Bidirectional];
+    retyped(&mut b, HEADER, "CHIP", "PA0/ADC0 VDD GND IO2", &chip);
+    b.part("CHIP", "U1", "", "1=SENSE 2=3V3 3=GND");
+    let nets = "1=SENSE 2=GND 3=IN 4=SENSE 5=3V3";
+    b.part("MCP6001_SOT-23-5", "U2", "", nets);
+    let mut p = b.done();
+    assert!(found(&p, "ERC-014").is_empty());
+    // Declared as a pin that also drives, it is a conflict.
+    let mut all = p.schematic.symbols.values_mut();
+    let u1 = all.find(|s| s.refdes == "U1").unwrap();
+    let both = eak_core::PinUse::Bidirectional;
+    u1.pin_uses.insert("1".into(), both);
+    assert_eq!(found(&p, "ERC-014").len(), 1);
+}
+
+#[test]
+fn a_resistor_value_with_a_tolerance_is_a_value() {
+    let mut b = Board::new();
+    b.part("R_0603", "R1", "49.9 1%", "1=A 2=B");
+    let mut p = b.done();
+    assert!(found(&p, "ERC-013").is_empty());
+    // As a file from before the tolerance field has it.
+    set_value(&mut p, "R1", "49.9 1%");
+    assert!(found(&p, "ERC-013").is_empty());
+    set_value(&mut p, "R1", "tbd 1%");
+    assert_eq!(found(&p, "ERC-013").len(), 1);
+}
