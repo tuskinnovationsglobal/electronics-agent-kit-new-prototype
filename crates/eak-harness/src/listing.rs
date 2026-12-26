@@ -294,14 +294,17 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
         ("project_dir", "default: current"),
-        ("project_id", "optional"),
+        ("project_id", ""),
         ("expected_revision", "current revision"),
         (crate::tools::PLANNED_AT, "if older"),
         ("max_seconds", "then return what is finished"),
     ] {
         let shared = schema.pointer_mut(&format!("/properties/{key}"));
         if let Some(p) = shared.and_then(Value::as_object_mut) {
-            p.insert("description".into(), json!(text));
+            p.remove("description");
+            if !text.is_empty() {
+                p.insert("description".into(), json!(text));
+            }
             // `describe_tool` has the range, and a call is checked against it.
             p.remove("minimum");
         }

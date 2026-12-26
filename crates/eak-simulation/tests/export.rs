@@ -107,6 +107,9 @@ fn unconnected_pin_and_empty_circuit_are_clear_errors() {
             mirror: false,
             field_visibility: Default::default(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         },
     );
     // Unlabelled pins still get their own auto-named nets; ngspice reports a floating node

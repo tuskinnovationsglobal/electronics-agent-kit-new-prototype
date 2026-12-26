@@ -1,9 +1,11 @@
 //! Electrical rules check over the canonical schematic connectivity.
 
+use crate::nets::Feed;
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::{PinType, Project};
-use eak_engineering::{calc::parse_value, netlist, power::net_voltage};
+use eak_engineering::netlist::{self, PinRef};
+use eak_engineering::{calc::parse_value, power::net_voltage};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn is_ground_net(name: &str) -> bool {
@@ -210,12 +212,35 @@ fn evaluate(p: &Project) -> Report {
             .collect();
         // A power port names a rail; it does not feed it (ADR-0105). Ground is the reference.
         let reference = is_ground_net(&net.name) && net.has_power_port;
-        if !power_in.is_empty() && connected && !reference && !crate::nets::driven(p, &nl, net) {
+        let unfed = if power_in.is_empty() || !connected || reference {
+            None
+        } else {
+            match crate::nets::feed(p, &nl, net) {
+                Feed::Fed => None,
+                Feed::Behind(by) => Some(format!(
+                    "a source reaches it only through {}, too large for a supply (a pull-up or a divider)",
+                    by.join(", ")
+                )),
+                Feed::Nothing => Some(
+                    "nothing feeds it: no power output, connector or battery is on it, directly or through a diode, inductor, fuse, transistor or small resistor"
+                        .to_string(),
+                ),
+            }
+        };
+        if let Some(why) = unfed {
+            let pins: Vec<String> = power_in
+                .iter()
+                .map(|p| format!("{}.{}", p.refdes, p.pin_name))
+                .collect();
             f.push(
                 finding(
                     "ERC-003",
                     Error,
-                    format!("net {} feeds power input pin(s) {} but nothing feeds it: no power output, connector or battery is on it, directly or through a diode, inductor, fuse, transistor or small resistor", net.name, power_in.iter().map(|p| format!("{}.{}", p.refdes, p.pin_name)).collect::<Vec<_>>().join(", ")),
+                    format!(
+                        "net {} feeds power input pin(s) {} but {why}",
+                        net.name,
+                        pins.join(", ")
+                    ),
                     power_in.iter().map(|p| p.symbol_id.clone()).collect(),
                     pin_at(&power_in[0].symbol_id, &power_in[0].pin),
                 )
@@ -266,6 +291,10 @@ fn evaluate(p: &Project) -> Report {
                 let Some((sev, why)) = pin_conflict(a.electrical_type, b.electrical_type) else {
                     continue;
                 };
+                // The analogue output of an amplifier goes to a pin that measures it.
+                if analogue_into_open_pin(p, a, b) || analogue_into_open_pin(p, b, a) {
+                    continue;
+                }
                 let pa = format!("{}.{}", a.refdes, a.pin_name);
                 let pb = format!("{}.{}", b.refdes, b.pin_name);
                 if !pairs_seen.insert((pa.clone(), pb.clone())) {
@@ -278,6 +307,20 @@ fn evaluate(p: &Project) -> Report {
                 if sev == Warning && !warned.insert((&soft.symbol_id, &soft.pin)) {
                     continue;
                 }
+                // The pin with a choice comes first: `SetPinUse` on it settles the question.
+                let other = if std::ptr::eq(soft, a) { b } else { a };
+                let mut objects = vec![a.symbol_id.clone(), b.symbol_id.clone()];
+                let mut fix = format!(
+                    "Check the pin types of {pa} and {pb} against their datasheets; split {} or change the circuit so the two pins do not fight.",
+                    net.name
+                );
+                if sev == Warning {
+                    objects = vec![soft.symbol_id.clone(), other.symbol_id.clone()];
+                    fix = format!(
+                        "If this circuit only reads {}.{} (pin {}), record it: SetPinUse with use input. Otherwise split {} or change the circuit so the two pins do not fight.",
+                        soft.refdes, soft.pin_name, soft.pin, net.name
+                    );
+                }
                 f.push(
                     finding(
                         "ERC-014",
@@ -286,14 +329,14 @@ fn evaluate(p: &Project) -> Report {
                             "pin conflict on {}: {pa} ({:?}) with {pb} ({:?}): {why}",
                             net.name, a.electrical_type, b.electrical_type
                         ),
-                        vec![a.symbol_id.clone(), b.symbol_id.clone()],
+                        objects,
                         pin_at(&a.symbol_id, &a.pin),
                     )
-                    .key(&format!("{net_key}|{}|{}|{}|{}", a.symbol_id, a.pin, b.symbol_id, b.pin))
-                    .fix(format!(
-                        "Check the pin types of {pa} and {pb} against their datasheets; split {} or change the circuit so the two pins do not fight.",
-                        net.name
-                    )),
+                    .key(&format!(
+                        "{net_key}|{}|{}|{}|{}",
+                        a.symbol_id, a.pin, b.symbol_id, b.pin
+                    ))
+                    .fix(fix),
                 );
             }
         }
@@ -648,7 +691,7 @@ fn evaluate(p: &Project) -> Report {
         rule(
             "ERC-014",
             "Pin conflict matrix",
-            "EasyEDA Pro matrix on EAK pin types: Output, PowerIn or PowerOut with OpenCollector, and Output with PowerIn (error); Bidirectional with Output, PowerIn or PowerOut (warning); Output-Output and Output-PowerOut are ERC-004",
+            "EasyEDA Pro matrix on EAK pin types: Output, PowerIn or PowerOut with OpenCollector, and Output with PowerIn (error); Bidirectional with Output, PowerIn or PowerOut (warning); Output-Output and Output-PowerOut are ERC-004. A pin declared with SetPinUse has the type of its use",
             "EasyEDA Pro pin-conflict matrix (observed; ADR-0046)",
         ),
         rule("ERC-015", "Undriven input net", "nets with Input pins and no possible driver", "EAK"),
@@ -697,6 +740,8 @@ fn evaluate(p: &Project) -> Report {
     let mut limitations = vec![
         "Pin-name heuristics for supply/ground pins can miss unusual naming".into(),
         "Ratings in the built-in library are unverified unless marked verified".into(),
+        "ERC-014 takes a bidirectional pin at the output of an amplifier, whose use is not declared, for an analogue input".into(),
+        "A pin use declared with SetPinUse is what the designer says; the firmware is not checked against it".into(),
     ];
     limitations.extend(crate::design_review::limitations());
     // Also here: a rule that already fails keeps FAIL, and its result has no room for the reason.
@@ -715,6 +760,20 @@ fn evaluate(p: &Project) -> Report {
         report = report.degrade("ERC-025", CheckState::Unknown, &why);
     }
     report
+}
+
+/// Whether `out` is the output of an amplifier and `pin` a bidirectional pin whose use nobody
+/// declared: an analogue signal, which only an analogue input can take.
+fn analogue_into_open_pin(p: &Project, out: &PinRef, pin: &PinRef) -> bool {
+    let symbol = |q: &PinRef| p.schematic.symbols.get(&q.symbol_id);
+    let amplifier = symbol(out)
+        .and_then(|s| p.library.get(&s.component_id))
+        .is_some_and(|d| d.category.eq_ignore_ascii_case("Amplifier"));
+    let declared = symbol(pin).is_some_and(|s| s.pin_uses.contains_key(&pin.pin));
+    amplifier
+        && !declared
+        && out.electrical_type == PinType::Output
+        && pin.electrical_type == PinType::Bidirectional
 }
 
 /// ERC-014 pin-to-pin compatibility after EasyEDA Pro's pin-conflict matrix (Phase 1 B5; the

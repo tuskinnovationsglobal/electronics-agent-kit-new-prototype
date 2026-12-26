@@ -316,10 +316,46 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetSymbolValue { .. } => (
             D::Schematic,
-            "Set a symbol's value text (e.g. 10k).",
+            "Set a symbol's value (10k). A tolerance written behind it (49.9 1%) is stored as tolerance_pct and shown on the sheet and in the parts list.",
             obj(
-                &[("symbol_id", id("symbol id")), ("value", string("value"))],
+                &[
+                    ("symbol_id", id("symbol id")),
+                    ("value", string("value, with its tolerance if you like: 49.9 1%")),
+                    (
+                        "tolerance_pct",
+                        nullable(number("tolerance in percent; omit to keep it, 0 for none")),
+                    ),
+                ],
                 &["symbol_id", "value"],
+            ),
+        ),
+        SetPinUse { .. } => (
+            D::Schematic,
+            "State how this circuit uses a pin that can work more than one way, such as an MCU pin that only reads a signal (null: what the library says). ERC-004, ERC-014, ERC-015 and ERC-028 then judge the pin by that use. Refused when the library's pin type cannot work that way. list_symbols shows it as declared_use.",
+            obj(
+                &[
+                    ("symbol_id", id("symbol id")),
+                    ("pin", string("pin number")),
+                    (
+                        "use",
+                        nullable(enumeration(
+                            &["input", "output", "bidirectional", "open_drain"],
+                            "what the pin does in this circuit",
+                        )),
+                    ),
+                ],
+                &["symbol_id", "pin"],
+            ),
+        ),
+        SetConverterOutput { .. } => (
+            D::Schematic,
+            "Declare the output net of a converter whose circuit EAK does not recognise (ERC-031 UNKNOWN), or null to forget it. Refused for agents: a person declares it with `eak converter-output <REFDES> <NET>` in a terminal. The net is then checked like a recognised output.",
+            obj(
+                &[
+                    ("symbol_id", id("symbol id of the converter")),
+                    ("net", nullable(string("output net"))),
+                ],
+                &["symbol_id"],
             ),
         ),
         SetRefdes { .. } => (
@@ -1243,6 +1279,16 @@ pub fn command_samples() -> Vec<Command> {
         SetSymbolValue {
             symbol_id: "s".into(),
             value: "10k".into(),
+            tolerance_pct: Some(1.0),
+        },
+        SetPinUse {
+            symbol_id: "s".into(),
+            pin: "1".into(),
+            pin_use: Some(PinUse::Input),
+        },
+        SetConverterOutput {
+            symbol_id: "s".into(),
+            net: Some("+5V".into()),
         },
         SetRefdes {
             symbol_id: "s".into(),
@@ -1820,8 +1866,8 @@ mod tests {
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
-        // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113 and SetPinCurrent of ADR-0127); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 111);
+        // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 113);
         for t in &tools {
             assert!(t
                 .spec
