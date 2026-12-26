@@ -15,6 +15,7 @@ pub mod gates;
 mod hardware_room;
 pub mod holes;
 pub mod mech;
+mod nets;
 mod pairs;
 pub mod pin_pad;
 mod plane_return;

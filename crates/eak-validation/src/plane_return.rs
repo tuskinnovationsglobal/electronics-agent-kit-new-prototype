@@ -427,10 +427,12 @@ pub(crate) fn check(
 /// routing rules leave.
 fn calls(p: &Project, geo: &BoardGeometry, places: &PadVias, pad: &CopperItem) -> String {
     // The fill drops a plane that no via joins yet: take it as it is before that.
-    let planes = under(p, geo, pad).into_iter().filter_map(|z| match z.islands {
-        0 => fill_zone_raw(p, &z.zone_id, &geo.copper),
-        _ => Some(z.clone()),
-    });
+    let planes = under(p, geo, pad)
+        .into_iter()
+        .filter_map(|z| match z.islands {
+            0 => fill_zone_raw(p, &z.zone_id, &geo.copper),
+            _ => Some(z.clone()),
+        });
     let planes: Vec<ZoneFill> = planes.collect();
     let lands = |at: Point| {
         let dot = Shape {

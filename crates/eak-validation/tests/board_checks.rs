@@ -207,34 +207,42 @@ fn ic_ground_and_supply_pins_need_a_via_and_no_plane_is_unknown() {
 /// The suggested fix is two commands that can be run as they stand, and they clear the finding.
 #[test]
 fn the_suggested_commands_join_the_pad_to_its_plane() {
-    let mut p = board();
-    let nets = [("4", "GND"), ("8", "3V3"), ("5", "SIG")];
-    part(&mut p, "U1", "ATTINY85_SOIC-8", (30.0, 20.0), &nets);
-    // Copper of another net on one side of the pad.
-    track(&mut p, "sig", "SIG", (20.0, 16.5), (40.0, 16.5));
-    let f = found(&p, "DRC-039");
-    assert_eq!(f.len(), 1, "{f:?}");
-    let fix = f[0].suggested_fix.clone().unwrap();
-    let mut e = eak_runtime::Engine::in_memory(p);
-    let mut run = 0;
-    for part in fix.split(" then ") {
-        let (Some(a), Some(b)) = (part.find('{'), part.rfind('}')) else {
-            continue;
-        };
-        let command = serde_json::from_str(&part[a..=b]).unwrap_or_else(|x| panic!("{x}: {part}"));
+    use serde_json::{json, Value};
+    fn run(e: &mut eak_runtime::Engine, command: Value) -> Vec<String> {
         let r = e.execute(eak_runtime::CommandRequest {
             expected_revision: e.project().revision,
             actor: eak_runtime::Actor::human(),
-            command,
+            command: serde_json::from_value(command.clone()).unwrap(),
             approval: None,
         });
-        assert!(r.accepted, "{r:?}");
-        run += 1;
+        assert!(r.accepted, "{command}: {:?}", r.error);
+        r.created
     }
-    assert_eq!(run, 2, "{fix}");
+    let mut e = eak_runtime::Engine::in_memory(Project::new("fix"));
+    let outline = rect(0.0, 0.0, 40.0, 30.0);
+    run(&mut e, json!({"type": "SetLayerCount", "count": 4}));
+    run(&mut e, json!({"type": "SetBoardOutline", "points": outline}));
+    let place = json!({"type": "PlaceSymbol", "component_id": "ATTINY85_SOIC-8", "position": Point::mm(50.0, 50.0)});
+    let symbol = run(&mut e, place)[0].clone();
+    for (pin, name) in [("4", "GND"), ("8", "+3V3")] {
+        run(&mut e, json!({"type": "LabelPin", "symbol_id": symbol, "pin": pin, "name": name, "kind": "power"}));
+    }
+    run(&mut e, json!({"type": "SyncSchematicToPcb"}));
+    run(&mut e, json!({"type": "AutoPlace"}));
+    run(&mut e, json!({"type": "AddZone", "layer": IN1, "net": "GND", "outline": outline}));
+    let f = found(e.project(), "DRC-039");
+    assert_eq!(f.len(), 1, "{f:?}");
+    let fix = f[0].suggested_fix.clone().unwrap();
+    let mut count = 0;
+    for part in fix.split(" then ") {
+        if let (Some(a), Some(b)) = (part.find('{'), part.rfind('}')) {
+            run(&mut e, serde_json::from_str(&part[a..=b]).unwrap());
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2, "{fix}");
     let r = drc::run(e.project());
-    assert!(of(&r, "DRC-039").is_empty(), "{:?}", r.findings);
-    for rule in ["DRC-002", "DRC-018", "DRC-019"] {
+    for rule in ["DRC-039", "DRC-002", "DRC-018", "DRC-019"] {
         assert!(of(&r, rule).is_empty(), "{:?}", of(&r, rule));
     }
 }

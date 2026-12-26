@@ -183,7 +183,12 @@ fn intent_schema() -> Value {
 pub fn tool_specs() -> Vec<ToolSpec> {
     use Category::{Design, Discovery, Manufacturing, Read, Simulation, Validation};
     let mut v = vec![
-        plain("list_tools", Discovery, "List every EAK harness tool with its category and JSON input schema (large; find_tools searches it).", empty()),
+        plain(
+            "list_tools",
+            Discovery,
+            "Every EAK tool by category, one line each. describe_tool gives one schema, find_tools searches.",
+            props(json!({"full": {"type": "boolean", "description": "true: every description and input schema (about 450 kB)"}}), &[]),
+        ),
         plain(
             "guide",
             Discovery,
@@ -200,7 +205,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (ERC and readability before the PCB, ERC and DRC before a release export), what holds it, the tool to run next, and any waiver a person recorded.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -331,8 +336,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "export_manufacturing",
         Manufacturing,
-        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. draft false asks for a release candidate and is refused while ERC or DRC has errors. Never 'manufacturing-ready'.",
-        props(json!({"draft": {"type": "boolean", "description": "default true: compile whatever the state is; false: refuse unless ERC and DRC are clean"}}), &[]),
+        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Refused while a check has errors. Checks that could not run make it a draft, in a folder that says so. draft false asks for a release candidate and is refused while any check fails or could not run. `status`, `summary` and `draft_because` say what the package is. Never 'manufacturing-ready'.",
+        props(json!({"draft": {"type": "boolean", "description": "default true: compile although checks could not run; false: refuse unless every release check ran and passed"}}), &[]),
     ));
     v.push(spec(
         "export_dsn",
@@ -723,7 +728,7 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
-            json!({"hint": "destructive commands (deleting a symbol, sheet, footprint, zone, region, cut-out or requirement item, and ClearRouting) need the user to start the agent with EAK_HARNESS_ALLOW_DESTRUCTIVE=1 (or eak --allow-destructive)"}),
+            json!({"next": "delete only what you drew yourself, or change the object in place (Undo, MoveSymbol, SetSymbolValue, EditTrack, EditZone, ClearRouting on a net you routed). If it has to go, ask the person to run `eak allow-destructive` in a terminal; you cannot do that for them"}),
         ),
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
@@ -765,6 +770,7 @@ pub fn handle(
     tool: &str,
     args: &Value,
 ) -> Value {
+    let start = std::time::Instant::now();
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let result = match &spec {
@@ -809,7 +815,8 @@ pub fn handle(
     // Echo the project state *after* the call (a design tool moved the revision).
     out["project"] = project_echo(engine);
     crate::agent_task::record(engine, ctx, tool, args, &out, call_rev);
-    log_call(engine, ctx, tool, ok, code, &out);
+    let took = start.elapsed();
+    log_call(engine, ctx, tool, ok, code, &out, took);
     out
 }
 
@@ -833,6 +840,7 @@ fn log_call(
     ok: bool,
     code: Option<ErrorCode>,
     out: &Value,
+    took: std::time::Duration,
 ) {
     let Some(dir) = engine.dir() else { return };
     let checks = out
@@ -855,6 +863,7 @@ fn log_call(
         "revision_before": out.pointer("/result/revision_before"),
         "revision_after": out.pointer("/result/revision_after"),
         "checks": checks,
+        "ms": took.as_millis() as u64,
     });
     let res = std::fs::OpenOptions::new()
         .create(true)
@@ -1113,7 +1122,8 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
         crate::listing::FIND | crate::listing::DESCRIBE | crate::listing::CALL => {
             return crate::listing::dispatch(tool, args)
         }
-        _ => list_tools_json(),
+        _ if args.get("full") == Some(&json!(true)) => list_tools_json(),
+        _ => crate::listing::compact(),
     })
 }
 
@@ -1125,6 +1135,7 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let watch = crate::flow::Watch::new(engine.project());
     let mut plan = None;
     let mut extra = Value::Null;
     let resp = match spec.name.as_str() {
@@ -1144,6 +1155,7 @@ fn design(
             };
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
             crate::stage::guard(engine, ctx, &command)?;
+            let max_class = crate::approval::class(engine, ctx, &command);
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             engine.execute(CommandRequest {
                 expected_revision: expected,
@@ -1151,7 +1163,7 @@ fn design(
                 command,
                 approval: Some(Approval {
                     approved_by: format!("harness-session:{}", ctx.session_id),
-                    max_class: ctx.max_class,
+                    max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
             })
@@ -1170,7 +1182,12 @@ fn design(
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
+    let made = watch.connections(engine, &spec.name, &resp.created);
+    if let (false, Some(w)) = (made.is_empty(), v["warnings"].as_array_mut()) {
+        w.extend(made.into_iter().map(Value::from));
+    }
     crate::intake::shorten(&mut v);
+    v["delta"] = watch.delta(engine);
     add_fields(&mut v, extra);
     Ok(v)
 }
@@ -1208,7 +1225,7 @@ pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
         eak_validation::erc::run(p),
         eak_validation::drc::run(p),
         eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
+        eak_validation::dfm::run(p, &crate::flow::profile(p)),
     ]
 }
 
@@ -1218,10 +1235,7 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
         "erc" => vec![eak_validation::erc::run(p)],
         "drc" => vec![eak_validation::drc::run(p)],
         "mech" => vec![eak_validation::mech::run(p)],
-        "dfm" => vec![eak_validation::dfm::run(
-            p,
-            &eak_validation::dfm::default_profile(p),
-        )],
+        "dfm" => vec![eak_validation::dfm::run(p, &crate::flow::profile(p))],
         "all" => all_reports(p),
         other => {
             return Err(fail(
@@ -1249,8 +1263,11 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
     }
     let errors: usize = reports.iter().map(|r| r.errors).sum();
     let warnings: usize = reports.iter().map(|r| r.warnings).sum();
+    let not_checked: Vec<Value> = reports.iter().flat_map(crate::flow::not_checked).collect();
     Ok(json!({
         "revision": engine.project().revision,
+        "summary": crate::flow::headline(errors, warnings, not_checked.len()),
+        "not_checked": not_checked,
         "errors": errors,
         "warnings": warnings,
         "reports": out,
@@ -1277,6 +1294,36 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     Ok(v)
 }
 
+/// Folder of a package under `output/`. A draft says so in the path of every file (ADR-0104).
+pub(crate) fn package_folder(revision: u64, clear: bool) -> String {
+    match clear {
+        true => format!("rev-{revision}"),
+        false => format!("rev-{revision}-DRAFT-not-for-fabrication"),
+    }
+}
+
+/// Gerber files leave the project without the report that says they are wrong, so a board with an
+/// error gets none, draft or not.
+fn no_files_for_a_failing_board(reports: &[eak_validation::Report]) -> Result<(), Fail> {
+    let failing: Vec<String> = reports
+        .iter()
+        .filter(|r| r.errors > 0)
+        .map(|r| format!("{} {} error(s)", r.check, r.errors))
+        .collect();
+    if failing.is_empty() {
+        return Ok(());
+    }
+    Err(Fail(
+        ErrorCode::Precondition,
+        format!(
+            "export refused: {}. No fabrication file is written for a failing board, not even as a draft",
+            failing.join(", ")
+        ),
+        json!({"gate": "release", "failing": failing,
+               "next": "design_stage {} names the first error to fix; render_board {} makes pictures to discuss the board"}),
+    ))
+}
+
 fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     if let Some(v) = args.get("expected_revision").filter(|v| !v.is_null()) {
         let expected = v.as_u64().ok_or_else(|| {
@@ -1295,7 +1342,7 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     }
     match args.get("draft") {
         None | Some(Value::Null | Value::Bool(true)) => {}
-        Some(Value::Bool(false)) => crate::stage::release_guard(engine.project())?,
+        Some(Value::Bool(false)) => crate::stage::release_guard(engine)?,
         Some(_) => {
             let msg = "draft must be true or false";
             return Err(fail(ErrorCode::InvalidArguments, msg));
@@ -1311,6 +1358,7 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         })?
         .to_path_buf();
     let reports = all_reports(engine.project());
+    no_files_for_a_failing_board(&reports)?;
     for r in &reports {
         let json = serde_json::to_string_pretty(r)
             .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
@@ -1321,16 +1369,30 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
             )
         })?;
     }
-    let out = dir
-        .join("output")
-        .join(format!("rev-{}", engine.project().revision));
+    let out = dir.join("output").join(package_folder(
+        engine.project().revision,
+        crate::flow::release(engine).clear,
+    ));
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
     let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     let consistency = eak_manufacturing::readback::consistency(&out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
+    let draft = !manifest.blocking_reasons.is_empty();
+    let summary = match draft {
+        true => format!(
+            "DRAFT, NOT for fabrication: {} reason(s), first: {}",
+            manifest.blocking_reasons.len(),
+            manifest.blocking_reasons[0]
+        ),
+        false => "Release candidate: the automated checks passed for this revision; engineering and fabricator review are still required".into(),
+    };
     Ok(json!({
         "revision": engine.project().revision,
+        "status": manifest.status,
+        "draft": draft,
+        "summary": summary,
+        "draft_because": manifest.blocking_reasons.iter().take(20).collect::<Vec<_>>(),
         "out_dir": out,
         "manifest": manifest,
         "consistency": consistency,
@@ -1678,7 +1740,7 @@ fn history(engine: &Engine, since: u64) -> Value {
     })
 }
 
-/// The `list_tools` payload.
+/// The `list_tools` payload with `full`: every description and schema.
 pub fn list_tools_json() -> Value {
     let tools = tool_specs();
     let mut by_cat: Map<String, Value> = Map::new();
