@@ -208,9 +208,17 @@ mod tests {
     #[test]
     fn a_part_larger_than_the_board_touches_it_and_without_an_outline_nothing_is_off() {
         let area = BoardArea::of(board().pcb.board.outline);
-        assert!(area.touches(&Rect::centered(Point::mm(20.0, 20.0), 90_000_000, 90_000_000)));
+        assert!(area.touches(&Rect::centered(
+            Point::mm(20.0, 20.0),
+            90_000_000,
+            90_000_000
+        )));
         // A bar across the board with every corner outside it.
-        assert!(area.touches(&Rect::centered(Point::mm(10.0, 10.0), 90_000_000, 1_000_000)));
+        assert!(area.touches(&Rect::centered(
+            Point::mm(10.0, 10.0),
+            90_000_000,
+            1_000_000
+        )));
         let mut p = board();
         put(&mut p, "far", 900.0, 0.0);
         assert_eq!(p.unplaced().len(), 1);
@@ -224,7 +232,10 @@ mod tests {
         let mut f = crate::builtin::get("R_0603").unwrap().footprint;
         assert!(courtyard_area_mm2(&f).is_some_and(|a| a > 1.0));
         f.courtyard_half_w = 0;
-        assert!(courtyard_area_mm2(&f).is_some(), "its pads still say something");
+        assert!(
+            courtyard_area_mm2(&f).is_some(),
+            "its pads still say something"
+        );
         f.pads.clear();
         assert_eq!(courtyard_area_mm2(&f), None);
     }

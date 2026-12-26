@@ -251,7 +251,11 @@ pub(crate) fn render(
             .map_err(|e| fail(ErrorCode::Precondition, e))?;
         let name = view.name();
         // A detail does not replace the picture of the whole board.
-        let detail = if options.region.is_some() { "-detail" } else { "" };
+        let detail = if options.region.is_some() {
+            "-detail"
+        } else {
+            ""
+        };
         let part = name.replace([':', '.'], "-") + detail;
         let mut written = vec![];
         for format in &formats {
