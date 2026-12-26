@@ -17,9 +17,15 @@
 mod agents;
 pub mod api;
 mod proc_info;
+mod roster;
+mod schema;
+mod screen;
 mod text;
 mod welcome;
 
+pub use roster::{
+    AgentPlan, AgentRequest, AgentState, AgentToolInfo, AgentView, Launcher, LAUNCH_WAIT,
+};
 pub use text::strip_ansi;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -41,6 +47,14 @@ const HISTORY: usize = 200;
 const SETTLE: Duration = Duration::from_millis(400);
 /// How long [`CreateOptions::run`] waits for a new shell's prompt before it types anyway.
 const PROMPT_WAIT: Duration = Duration::from_secs(10);
+/// A Windows shell that has printed nothing for this long did not come up.
+const SHELL_SILENT: Duration = Duration::from_secs(30);
+/// How long a terminal view gets to answer a cursor-position query before the manager does.
+const ANSWER_AFTER: Duration = Duration::from_millis(700);
+/// How long ending an old process may hold up its caller.
+const HANG_UP_WAIT: Duration = Duration::from_secs(5);
+/// The query ConPTY sends before it starts the shell: no answer, no shell.
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 
 pub type SessionId = u64;
 pub type TabId = u64;
@@ -260,6 +274,19 @@ struct Session {
     report: Option<Report>,
     started_at: u64,
     size: PtySize,
+    started: Instant,
+    /// `seq` when the process started: what it printed itself comes after.
+    start_seq: u64,
+    /// The process has printed something a person can see.
+    shown: bool,
+    /// The shell has shown its prompt, or somebody has typed into it.
+    prompted: bool,
+    /// When somebody last typed something other than a key code.
+    typed_at: Option<Instant>,
+    /// Output position of a cursor-position query nobody has answered yet.
+    asked: Option<u64>,
+    /// The manager answered such a query, so a late answer from a view is dropped.
+    answered: bool,
 }
 
 struct Inner {
@@ -284,6 +311,9 @@ pub struct Manager {
     /// Extra environment for every session (e.g. the control-API location).
     base_env: Mutex<Vec<(String, String)>>,
     welcome: Mutex<Option<Welcome>>,
+    /// The coding agents started under a name ([`roster`]). May be held while `inner` is taken,
+    /// never the other way round.
+    roster: Mutex<roster::Roster>,
 }
 
 /// Options for [`Manager::create`].
@@ -303,7 +333,8 @@ pub struct CreateOptions {
     /// Run this program directly instead of a shell.
     #[serde(default)]
     pub command: Option<Vec<String>>,
-    #[serde(default)]
+    /// `{"NAME": "value"}` or `[["NAME", "value"]]`.
+    #[serde(default, deserialize_with = "variables")]
     pub env: Vec<(String, String)>,
     /// Type this command, then Enter, once the new shell shows its prompt (a visible command the
     /// user asked for, such as `claude`).
@@ -319,6 +350,23 @@ pub struct CreateOptions {
     #[serde(default)]
     pub rows: Option<u16>,
 }
+
+fn variables<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Form {
+        Pairs(Vec<(String, String)>),
+        Map(BTreeMap<String, String>),
+    }
+    Ok(match Option::<Form>::deserialize(d)? {
+        None => Vec::new(),
+        Some(Form::Pairs(p)) => p,
+        Some(Form::Map(m)) => m.into_iter().collect(),
+    })
+}
+
+/// Variables that say which session this is: a caller cannot set them.
+const OWN_VARIABLES: [&str; 2] = ["EAK_SESSION_ID", "EAK_TERMINAL_SESSION_ID"];
 
 /// Saved layout: spaces, their tabs and panes, and each session's name and program. The
 /// processes themselves are never saved — they cannot outlive the app.
@@ -510,6 +558,38 @@ impl Session {
         String::from_utf8_lossy(&self.tail(self.scroll.len())).into_owned()
     }
 
+    /// Look at output the process itself just printed (`n` bytes): is there something to see, and
+    /// does it ask where the cursor is? Returns the output position of such a query.
+    fn notice(&mut self, n: usize) -> Option<u64> {
+        if !self.shown {
+            let new = usize::try_from(self.seq - self.start_seq).unwrap_or(usize::MAX);
+            let text = strip_ansi(&String::from_utf8_lossy(&self.tail(new)));
+            self.shown = !text.trim().is_empty();
+        }
+        // The query may be split over two chunks.
+        let recent = self.tail(n.saturating_add(CURSOR_QUERY.len() - 1));
+        let asks = recent
+            .windows(CURSOR_QUERY.len())
+            .any(|w| w == CURSOR_QUERY);
+        if !asks {
+            return None;
+        }
+        self.asked = Some(self.seq);
+        self.asked
+    }
+
+    /// The screen as it is after the output up to `until` (default: all of it).
+    fn screen(&self, until: Option<u64>) -> screen::Screen {
+        let first = self.seq - self.scroll.len() as u64;
+        let n = until.map_or(self.scroll.len(), |u| {
+            usize::try_from(u.saturating_sub(first)).unwrap_or(usize::MAX)
+        });
+        let bytes: Vec<u8> = self.scroll.iter().take(n).copied().collect();
+        let mut t = screen::Screen::new(self.size.rows.into(), self.size.cols.into());
+        t.feed(&String::from_utf8_lossy(&bytes));
+        t
+    }
+
     fn is_shell(&self) -> bool {
         matches!(self.spec.program, Program::Shell { .. })
     }
@@ -556,6 +636,20 @@ impl Session {
         let Some(live) = &self.live else {
             return st(State::Failed, Source::Process, "no process".into());
         };
+        // On Windows a shell that never came up looks like one at its prompt: both have no child.
+        if cfg!(windows) && self.is_shell() && !self.shown && !self.prompted {
+            let quiet = self.started.elapsed();
+            return if quiet < SHELL_SILENT {
+                let detail = "starting: the shell has not shown its prompt yet";
+                st(State::Running, Source::Process, detail.into())
+            } else {
+                let detail = format!(
+                    "the shell has printed nothing for {} s, so it did not come up; restart the session",
+                    quiet.as_secs()
+                );
+                st(State::Failed, Source::Heuristic, detail)
+            };
+        }
         let fg_pid = foreground_pid(live, self.is_shell());
         let fg_name = fg_pid.and_then(proc_info::name);
         let shell_at_prompt = self.is_shell() && fg_pid.is_some() && fg_pid == live.pid;
@@ -738,6 +832,7 @@ impl Manager {
             manifest,
             base_env: Mutex::new(Vec::new()),
             welcome: Mutex::new(None),
+            roster: Mutex::new(roster::Roster::default()),
         });
         m.restore_manifest();
         m
@@ -903,6 +998,11 @@ impl Manager {
         }
     }
 
+    /// The folder of the active project.
+    pub fn context_dir(&self) -> Option<PathBuf> {
+        self.lock().context.as_ref().map(|(dir, _, _)| dir.clone())
+    }
+
     /// Create a space bound to `root` (and to the active project when `root` is its folder).
     pub fn create_space(&self, name: &str, root: PathBuf) -> Result<Space, String> {
         if !root.is_dir() {
@@ -1053,7 +1153,35 @@ impl Manager {
         Ok(id)
     }
 
+    /// Create a session or nothing: a program that cannot be started, or a shell that shows no
+    /// prompt within `ready`, is closed again and the reason is returned.
+    pub fn create_checked(
+        self: &Arc<Self>,
+        opts: CreateOptions,
+        ready: Option<Duration>,
+    ) -> Result<SessionInfo, String> {
+        let info = self.create(opts)?;
+        let failed = match (info.pid, ready) {
+            (None, _) if info.status.state == State::Failed => Some(info.status.detail.clone()),
+            (_, Some(t)) => self.wait_ready(info.id, t).err(),
+            _ => None,
+        };
+        if let Some(why) = failed {
+            let _ = self.close(info.id);
+            return Err(format!("no session was created: {why}"));
+        }
+        self.info(info.id)
+    }
+
     pub fn create(self: &Arc<Self>, opts: CreateOptions) -> Result<SessionInfo, String> {
+        for (name, _) in &opts.env {
+            if name.is_empty() || name.contains(['=', '\0']) {
+                return Err(format!("env: `{name}` is not a variable name"));
+            }
+            if OWN_VARIABLES.iter().any(|v| name.eq_ignore_ascii_case(v)) {
+                return Err(format!("env: EAK sets {name} itself"));
+            }
+        }
         let mut g = self.lock();
         let space = self.resolve_space(&mut g, &opts)?;
         let sp = g
@@ -1131,14 +1259,13 @@ impl Manager {
         g.focused = Some(id);
         self.bump(&mut g);
         let info = g.sessions[&id].info(id, &g.agents);
-        // Nothing the shell printed is counted yet: its output needs the lock held here.
-        let since = g.sessions[&id].seq;
         drop(g);
         self.changed.notify_all();
         if let Some(command) = opts.run {
             let me = Arc::clone(self);
             std::thread::spawn(move || {
-                me.wait_for_prompt(id, since);
+                // After the wait it is typed anyway: a prompt EAK does not recognise still reads.
+                let _ = me.wait_ready(id, PROMPT_WAIT);
                 // An error means the session was closed or its shell ended: nothing to type into.
                 let _ = me.run(id, &command);
             });
@@ -1146,27 +1273,70 @@ impl Manager {
         Ok(info)
     }
 
-    /// Wait until a new shell printed something and then sits still at its prompt, at most
-    /// [`PROMPT_WAIT`]. Input typed earlier is not lost, but the shell would echo it twice.
-    fn wait_for_prompt(&self, id: SessionId, since: u64) {
-        let end = Instant::now() + PROMPT_WAIT;
-        while Instant::now() < end {
+    /// Wait until a new shell printed something and then sits still at its prompt. What is typed
+    /// earlier can be lost (ConPTY) or echoed twice. A program that is no shell is ready at once,
+    /// and so is a shell that showed its prompt before or that somebody already typed into.
+    pub fn wait_ready(&self, id: SessionId, timeout: Duration) -> Result<(), String> {
+        let end = Instant::now() + timeout;
+        loop {
             {
-                let g = self.lock();
-                let Some(s) = g.sessions.get(&id).filter(|s| s.exit.is_none()) else {
-                    return;
-                };
-                let new = usize::try_from(s.seq - since).unwrap_or(usize::MAX);
-                let text = strip_ansi(&String::from_utf8_lossy(&s.tail(new)));
-                if !text.trim().is_empty()
-                    && s.last_output.elapsed() >= SETTLE
-                    && s.status(&g.agents).state == State::Idle
-                {
-                    return;
+                let mut g = self.lock();
+                let Inner {
+                    sessions, agents, ..
+                } = &mut *g;
+                let s = sessions.get_mut(&id).ok_or_else(|| no_session(id))?;
+                if s.live.is_none() || s.exit.is_some() {
+                    let why = s.status(agents).detail;
+                    return Err(format!("session {id} has no running process: {why}"));
+                }
+                if !s.is_shell() || s.prompted {
+                    return Ok(());
+                }
+                let still = s.shown && s.last_output.elapsed() >= SETTLE;
+                if still && s.status(agents).state == State::Idle {
+                    s.prompted = true;
+                    return Ok(());
+                }
+                if Instant::now() >= end {
+                    let saw = match s.shown {
+                        true => format!("its last line is \"{}\"", s.last_line().trim()),
+                        false => "it has printed nothing".into(),
+                    };
+                    return Err(format!(
+                        "the shell of session {id} showed no prompt within {} ms; {saw}",
+                        timeout.as_millis()
+                    ));
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Answer a cursor-position query that no terminal view answered: ConPTY starts the shell only
+    /// after the answer, so a session opened while no view shows it used to stay dead.
+    fn answer_later(self: &Arc<Self>, id: SessionId, generation: u64, asked: u64) {
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(ANSWER_AFTER);
+            let (writer, (row, col)) = {
+                let mut g = me.lock();
+                let Some(s) = g.sessions.get_mut(&id) else {
+                    return;
+                };
+                if s.generation != generation || s.asked != Some(asked) {
+                    return;
+                }
+                let Some(live) = &s.live else { return };
+                let writer = Arc::clone(&live.writer);
+                s.asked = None;
+                s.answered = true;
+                (writer, s.screen(None).cursor())
+            };
+            let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = w
+                .write_all(format!("\x1b[{row};{col}R").as_bytes())
+                .and_then(|_| w.flush());
+        });
     }
 
     /// Spawn the session's process (first start or restart). Errors are recorded on the
@@ -1201,6 +1371,10 @@ impl Manager {
         };
         match spawn(&s.spec, s.size, id, &base_env, &by_shell) {
             Ok((live, reader, child)) => {
+                s.started = Instant::now();
+                s.start_seq = s.seq;
+                (s.shown, s.prompted) = (false, false);
+                (s.asked, s.answered) = (None, false);
                 s.live = Some(live);
                 let me = Arc::clone(self);
                 std::thread::spawn(move || me.pump(id, generation, reader));
@@ -1231,23 +1405,30 @@ impl Manager {
         f(&space.root).iter().map(|l| welcome::plain(l)).collect()
     }
 
-    fn pump(&self, id: SessionId, generation: u64, mut reader: Box<dyn Read + Send>) {
+    fn pump(self: &Arc<Self>, id: SessionId, generation: u64, mut reader: Box<dyn Read + Send>) {
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             let n = match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            let (text, seq) = {
+            let (text, seq, asked) = {
                 let mut g = self.lock();
                 match g.sessions.get_mut(&id) {
                     Some(s) if s.generation == generation => {
                         let t = s.push_output(&buf[..n]);
-                        (t, s.seq)
+                        let asked = s.notice(n);
+                        (t, s.seq, asked)
                     }
+                    // Closing a ConPTY waits until its output has been read to the end: a reader
+                    // that stops here made a restart hang and left the session without a process.
+                    _ if cfg!(windows) => continue,
                     _ => break,
                 }
             };
+            if let Some(asked) = asked {
+                self.answer_later(id, generation, asked);
+            }
             self.changed.notify_all();
             if !text.is_empty() {
                 (self.sink)(OutputEvent {
@@ -1335,11 +1516,36 @@ impl Manager {
         })
     }
 
+    /// What the screen showed, line by line, without the frames a program drew over, and the output
+    /// cursor it goes up to. With `since` (an earlier cursor) only the lines from the first one
+    /// that is new or has changed. The flag says that output before the kept 2 MiB is missing.
+    pub fn read_clean(
+        &self,
+        id: SessionId,
+        since: Option<u64>,
+        lines: Option<usize>,
+    ) -> Result<(String, u64, bool), String> {
+        let g = self.lock();
+        let s = g.sessions.get(&id).ok_or_else(|| no_session(id))?;
+        let first = s.seq - s.scroll.len() as u64;
+        let now = s.screen(None).lines();
+        let same = match since.filter(|c| *c > first) {
+            Some(c) => {
+                let before = s.screen(Some(c)).lines();
+                now.iter().zip(&before).take_while(|(a, b)| a == b).count()
+            }
+            None => 0,
+        };
+        let from = lines.map_or(same, |n| same.max(now.len().saturating_sub(n)));
+        let missing = first > since.unwrap_or(0);
+        Ok((now[from..].join("\n"), s.seq, missing))
+    }
+
     /// Write bytes to the session's terminal, exactly as typed.
     pub fn write(&self, id: SessionId, data: &[u8]) -> Result<(), String> {
         let writer = {
-            let g = self.lock();
-            let s = g.sessions.get(&id).ok_or_else(|| no_session(id))?;
+            let mut g = self.lock();
+            let s = g.sessions.get_mut(&id).ok_or_else(|| no_session(id))?;
             if s.exit.is_some() || s.ended {
                 return Err(format!("session {id} has no running process; restart it"));
             }
@@ -1347,7 +1553,18 @@ impl Manager {
                 .live
                 .as_ref()
                 .ok_or_else(|| format!("session {id} is not running"))?;
-            Arc::clone(&live.writer)
+            let writer = Arc::clone(&live.writer);
+            if text::reports_cursor(data) {
+                s.asked = None;
+                if std::mem::take(&mut s.answered) {
+                    return Ok(());
+                }
+            } else if !data.starts_with(b"\x1b") {
+                // Typed text, not a view's automatic answer.
+                s.prompted = true;
+                s.typed_at = Some(Instant::now());
+            }
+            writer
         };
         // Written outside the manager lock: a full PTY buffer must not stall output.
         let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -1428,13 +1645,16 @@ impl Manager {
             s.live.take()
         };
         // Hanging up may wait out a short grace period; never under the manager lock.
-        if let Some(live) = old {
-            hang_up(live);
-        }
+        let ended = old.is_none_or(hang_up);
         let mut g = self.lock();
         let s = g.sessions.get_mut(&id).ok_or_else(|| no_session(id))?;
         s.pending_utf8.clear();
-        let mut text = s.push_output(b"\r\n\x1b[2m--- restarted ---\x1b[0m\r\n");
+        let note = match ended {
+            true => "restarted",
+            false => "restarted; the program before it has not ended yet",
+        };
+        let marker = format!("\r\n\x1b[2m--- {note} ---\x1b[0m\r\n");
+        let mut text = s.push_output(marker.as_bytes());
         text.push_str(&self.start(&mut g, id));
         // The new process's output waits for the lock held here, so it is not counted yet.
         let seq = g.sessions[&id].seq;
@@ -1490,7 +1710,9 @@ impl Manager {
                 .filter_map(|s| s.live.take())
                 .collect()
         };
-        lives.into_iter().for_each(hang_up);
+        for live in lives {
+            hang_up(live);
+        }
     }
 
     pub fn report(&self, id: SessionId, report: Report) -> Result<(), String> {
@@ -1580,10 +1802,16 @@ impl Inner {
 
 /// Terminate a session's process: SIGHUP (then SIGKILL after a grace period) to the
 /// process we spawned, then drop the PTY master so the kernel hangs up the terminal and
-/// any job still attached to it receives SIGHUP too.
-fn hang_up(mut live: Live) {
-    let _ = live.killer.kill();
-    drop(live);
+/// any job still attached to it receives SIGHUP too. Returns whether that was over within
+/// [`HANG_UP_WAIT`]; otherwise it goes on in the background and the caller does not hang.
+fn hang_up(mut live: Live) -> bool {
+    let (done, over) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = live.killer.kill();
+        drop(live);
+        let _ = done.send(());
+    });
+    over.recv_timeout(HANG_UP_WAIT).is_ok()
 }
 
 /// Agent executables recognised in a session's foreground command line. Users can add
@@ -1631,6 +1859,13 @@ fn new_session(name: String, space: SpaceId, tab: TabId, spec: Spec) -> Session 
             pixel_width: 0,
             pixel_height: 0,
         },
+        started: Instant::now(),
+        start_seq: 0,
+        shown: false,
+        prompted: false,
+        typed_at: None,
+        asked: None,
+        answered: false,
     }
 }
 
@@ -1812,7 +2047,7 @@ fn session_path(first: Option<&Path>, path: Option<OsString>, last: Vec<PathBuf>
 /// The `eak` CLI installed with the app: next to the running executable (Linux and Windows
 /// installs), else the per-user launcher directory the installer writes to (`~/.local/bin`,
 /// macOS). `None` in development builds, where nothing is injected.
-fn find_cli() -> Option<PathBuf> {
+pub fn find_cli() -> Option<PathBuf> {
     let name = if cfg!(windows) { "eak.exe" } else { "eak" };
     let mut dirs = Vec::new();
     if let Some(d) = std::env::current_exe()

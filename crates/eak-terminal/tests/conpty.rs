@@ -73,3 +73,40 @@ fn windows_shells_print_the_welcome_text_and_run_the_first_command() {
     }
     assert!(m.overview().windows_build.is_some_and(|b| b > 17000));
 }
+
+/// A session made through the API while no terminal view shows it: nobody but the manager answers
+/// ConPTY's question for the cursor, without which the shell never starts. Then a restart, which
+/// used to wait for ever on the old terminal's unread output (ADR-0129).
+#[test]
+fn a_shell_nobody_looks_at_comes_up_and_restarts() {
+    use eak_terminal::api::dispatch;
+    use serde_json::json;
+    let m = Manager::new(Arc::new(|_| {}));
+    for shell in ["cmd.exe", "powershell.exe"] {
+        let made = json!({"shell": shell, "cols": 120, "wait_ready_ms": 60_000});
+        let id = dispatch(&m, "session.create", made).unwrap()["id"].clone();
+        for word in ["first", "second"] {
+            // Quoted apart, so the typed line does not match what it prints.
+            let command = match shell {
+                "cmd.exe" => format!("echo {word}^-run"),
+                _ => format!("echo ('{word}' + '-run')"),
+            };
+            let run = json!({"id": id, "command": command, "timeout_ms": 60_000});
+            dispatch(&m, "session.run", run).unwrap();
+            let end = Instant::now() + Duration::from_secs(30);
+            let n = id.as_u64().unwrap();
+            while !m.read(n, None).unwrap().contains(&format!("{word}-run")) {
+                let text = m.read(n, None).unwrap();
+                assert!(Instant::now() < end, "{shell}: {word} never ran:\n{text}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if word == "first" {
+                let start = Instant::now();
+                dispatch(&m, "session.restart", json!({"id": id})).unwrap();
+                let took = start.elapsed();
+                assert!(took < Duration::from_secs(20), "restart took {took:?}");
+            }
+        }
+        m.close(id.as_u64().unwrap()).unwrap();
+    }
+}

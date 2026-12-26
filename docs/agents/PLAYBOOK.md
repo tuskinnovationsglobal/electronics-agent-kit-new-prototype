@@ -14,7 +14,7 @@ You are the junior engineer; this is how your senior works. EAK holds the design
 8. Declare voltage and current of every loaded net, and pairs. Place, pour the planes, route critical nets, then `AutoRoute`. Every edit answers with `delta`: what it broke.
 9. Export last. Say plainly what is unverified, and stop and report when you are blocked.
 
-Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, and `call_tool` runs a tool your client does not list. If a tool named here does not exist in your session, use the alternative given or say that the step was not done.
+Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, `call_tool` runs one your client does not list. If a tool named here does not exist, say that the step was not done. Helpers: `agent_launch`; wait with `agent_wait` or `weft_inbox` `wait_s`, never sleep.
 
 ## 1. Requirements
 

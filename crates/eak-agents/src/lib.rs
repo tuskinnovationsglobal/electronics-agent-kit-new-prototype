@@ -19,10 +19,12 @@
 
 pub mod adapters;
 pub mod chat;
+pub mod named;
 pub mod playbook;
 pub mod probe;
 pub mod sessions;
 
+pub use named::{name_session, named_plan, Named, NamedPlan};
 pub use probe::{find_mcp_server, Locator};
 
 use serde::{Deserialize, Serialize};
@@ -169,6 +171,18 @@ pub trait AgentTool: Send + Sync {
     /// EAK MCP server, for a tool that does not hand its environment to MCP servers (Codex).
     fn session_args(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// Arguments that choose the model of an interactive session.
+    fn model_args(&self, _model: &str) -> Result<Vec<String>, String> {
+        Err(format!(
+            "EAK has no confirmed way to choose the model of {}; choose it in the tool",
+            self.label()
+        ))
+    }
+    /// Settings that make the tool run `<cli> agent hook` when its state changes, for a tool that
+    /// takes a settings file for one session (`--settings`).
+    fn hook_settings(&self, _cli: &Path) -> Option<serde_json::Value> {
+        None
     }
     /// Executable name looked up on `PATH`.
     fn program(&self) -> &'static str;

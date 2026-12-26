@@ -34,6 +34,9 @@ impl AgentTool for Codex {
     fn program(&self) -> &'static str {
         "codex"
     }
+    fn model_args(&self, model: &str) -> Result<Vec<String>, String> {
+        Ok(vec!["--model".into(), model.into()])
+    }
     fn install_url(&self) -> &'static str {
         "https://learn.chatgpt.com/docs/codex/cli"
     }
@@ -147,7 +150,7 @@ impl AgentTool for Codex {
         vec![
             "-c".into(),
             format!(
-                "mcp_servers.{MCP_SERVER_NAME}.env_vars=[\"EAK_SESSION_ID\",\"{APPLY_MODE_ENV}\"]"
+                "mcp_servers.{MCP_SERVER_NAME}.env_vars=[\"EAK_SESSION_ID\",\"{APPLY_MODE_ENV}\",\"EAK_SESSION_AGENT\",\"EAK_AGENT_MODEL\",\"EAK_AGENT_CAPABILITIES\",\"EAK_TERMINAL_API_FILE\"]"
             ),
             "-c".into(),
             format!("developer_instructions=\"{BRIEF}\""),

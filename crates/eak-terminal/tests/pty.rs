@@ -844,3 +844,81 @@ fn an_agent_in_front_is_never_idle() {
     assert_eq!((st.source, st.agent), (Source::Process, None));
     m.close(id).unwrap();
 }
+
+/// What a client guesses wrong is refused by name, and looking around creates nothing (ADR-0129).
+#[test]
+fn the_api_is_strict_and_describes_itself() {
+    let (m, _) = manager();
+    let dir = tmp("strict");
+    let file = dir.join("terminal-api.json");
+    serve(Arc::clone(&m), &file).unwrap();
+    let e = request(&file, "session.create", json!({"title": "x"})).unwrap_err();
+    assert!(e.contains("title") && e.contains("name"), "{e}");
+    let e = request(&file, "session.start", json!({})).unwrap_err();
+    assert!(e.contains("session.create"), "{e}");
+    let e = request(&file, "session.run", json!({"id": 1})).unwrap_err();
+    assert!(e.contains("command"), "{e}");
+    let d = request(&file, "describe", json!({})).unwrap();
+    assert!(d.to_string().contains("session.send_input"), "{d}");
+    let dry = json!({"cwd": dir, "shell": "/bin/sh", "dry_run": true});
+    let d = request(&file, "session.create", dry).unwrap();
+    assert_eq!(d["dry_run"], true, "{d}");
+    assert!(m.overview().sessions.is_empty(), "nothing was created");
+}
+
+#[test]
+fn a_session_takes_a_name_variables_and_a_command_or_is_not_created() {
+    let (m, _) = manager();
+    let dir = tmp("create");
+    let make = |v: serde_json::Value| dispatch(&m, "session.create", v);
+    let s = make(json!({
+        "cwd": dir, "name": "probe", "env": {"PROBE": "seen"},
+        "command": ["/bin/sh", "-c", "echo var-$PROBE; sleep 30"],
+    }))
+    .unwrap();
+    assert_eq!(s["name"], "probe");
+    let id = s["id"].as_u64().unwrap();
+    wait_output(&m, id, "var-seen");
+    m.close(id).unwrap();
+    let e = make(json!({"cwd": dir, "env": {"EAK_SESSION_ID": "9"}})).unwrap_err();
+    assert!(e.contains("EAK_SESSION_ID"), "{e}");
+    assert!(make(json!({"cwd": dir, "command": ["/no/such/program"]})).is_err());
+    // A shell that never shows a prompt is closed again.
+    let dead = dir.join("dead.sh");
+    std::fs::write(&dead, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dead, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let e = make(json!({"cwd": dir, "shell": dead, "wait_ready_ms": 700})).unwrap_err();
+    assert!(e.contains("no prompt"), "{e}");
+    assert!(m.overview().sessions.is_empty(), "nothing half-made stays");
+
+    // Without waiting it exists, and a command for it fails instead of vanishing.
+    let id = make(json!({"cwd": dir, "shell": dead})).unwrap()["id"].clone();
+    let run = json!({"id": id, "command": "echo lost", "timeout_ms": 500});
+    let e = dispatch(&m, "session.run", run).unwrap_err();
+    assert!(e.contains("not typed"), "{e}");
+    m.close(id.as_u64().unwrap()).unwrap();
+}
+
+#[test]
+fn a_command_sent_right_after_the_start_runs_and_restart_starts_again() {
+    let (m, _) = manager();
+    let dir = tmp("early");
+    let made = json!({"cwd": dir, "shell": "/bin/sh"});
+    let id = dispatch(&m, "session.create", made).unwrap()["id"].clone();
+    let n = id.as_u64().unwrap();
+    let run = json!({"id": id, "command": "echo early-$((40+2))"});
+    dispatch(&m, "session.run", run).unwrap();
+    wait_output(&m, n, "early-42");
+    let before = m.info(n).unwrap().pid;
+    let after = dispatch(&m, "session.restart", json!({"id": id})).unwrap();
+    assert_ne!(after["pid"], json!(before));
+    let run = json!({"id": id, "command": "echo again-$((40+3))"});
+    dispatch(&m, "session.run", run).unwrap();
+    wait_output(&m, n, "again-43");
+    let clean = dispatch(&m, "session.read", json!({"id": id, "clean": true})).unwrap();
+    assert!(clean["text"].as_str().unwrap().contains("again-43"), "{clean}");
+    m.close(n).unwrap();
+}

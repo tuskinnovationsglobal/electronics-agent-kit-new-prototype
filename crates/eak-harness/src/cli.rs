@@ -1,7 +1,8 @@
 //! The `eak` command line. Every subcommand is a harness tool call; `--json` prints the single
 //! JSON envelope, otherwise a one-line summary followed by the pretty-printed envelope.
 //!
-//! Exit codes: 0 ok, 1 tool error, 2 usage, 3 validation found errors, 4 stale revision.
+//! Exit codes: 0 ok, 1 tool error, 2 usage, 3 validation found errors, 4 stale revision,
+//! 5 `agent wait` ended without what it waited for.
 
 use crate::context::CallContext;
 use crate::listing::Listing;
@@ -67,6 +68,20 @@ COMMANDS:
                                 list what they leave out
   export-dsn [FILE]             export Specctra .dsn for external autorouters
   import-ses <REV> <FILE>       import Specctra .ses routes at revision REV
+  agent tools                   coding agents this computer can start (needs the EAK app open;
+                                so do the other agent commands)
+  agent launch --name <N> --tool <T> [--model M] [--brief FILE|-] [--scope S] [--cwd DIR]
+               [--timeout SECONDS] [--apply] [--dry-run]
+                                start one in the app's terminal; returns when it runs, or fails
+                                and leaves nothing. --dry-run creates nothing
+  agent list [NAME]             state, last message and last EAK call of every agent
+  agent send <NAME> <TEXT> [--now]
+                                send a message and submit it (delivered or queued)
+  agent read <NAME> [--since CURSOR] [--lines N]
+                                its screen as clean text; the cursor goes to stderr
+  agent wait <NAME> [--until idle|done|needs_input] [--timeout SECONDS]
+                                wait instead of polling; exit code 5 when it did not come
+  agent stop <NAME>             end it and close its tab
   design schema                 requirement spec schema, metrics, evidence labels
   design spec [FILE|JSON|-]     set the spec (no argument: show it)
   design plan <FILE|JSON|->     record a plan of typed commands (nothing runs)
@@ -169,6 +184,9 @@ fn print_version() {
 }
 
 fn exit_code(v: &Value) -> i32 {
+    if v["tool"] == json!(crate::agents::WAIT) && v.pointer("/result/met") == Some(&json!(false)) {
+        return 5;
+    }
     if v["ok"] != json!(true) {
         return if v.pointer("/error/code") == Some(&json!("stale_revision")) {
             4
@@ -249,12 +267,21 @@ pub fn main_with(args: Vec<String>) -> i32 {
         eprintln!("eak: {m}\nRun `eak --help` for every command, `eak stage` for what to do next.");
         2
     };
+    ctx.settle();
     let Some(cmd) = rest.first().cloned() else {
         eprintln!("eak: missing command\n\n{USAGE}");
         return 2;
     };
     let a = |i: usize| rest.get(i).cloned();
     let (tool, args): (String, Value) = match cmd.as_str() {
+        "agent" if a(1).as_deref() == Some("hook") => {
+            crate::agents::hook();
+            return 0;
+        }
+        "agent" => match crate::agents::parse(&rest[1..]) {
+            Ok(call) => call,
+            Err(e) => return usage(&e),
+        },
         "mcp" => {
             return match crate::mcp::serve(&ctx, Listing::from_env(all_tools)) {
                 Ok(()) => 0,
@@ -529,8 +556,13 @@ pub fn main_with(args: Vec<String>) -> i32 {
         }
     };
     let env = with_progress(&tool, || route::invoke(&ctx, &tool, &args));
+    let read = env["tool"] == json!(crate::agents::READ) && env["ok"] == json!(true);
     if json_out {
         out(&env.to_string());
+    } else if read {
+        // Text to look at, not text inside JSON.
+        out(env["result"]["text"].as_str().unwrap_or(""));
+        eprintln!("cursor {}", env["result"]["cursor"]);
     } else {
         let status = if env["ok"] == json!(true) {
             "ok".to_string()

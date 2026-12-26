@@ -74,8 +74,14 @@ const UNNAMED: &str = "external-agent";
 /// not say who is calling: the agent CLI in front of that terminal. A name the caller chose
 /// (`--agent`) is kept; the name the session was started with is not such a choice, since another
 /// CLI may run there by now. `None` keeps the caller's name.
+///
+/// An agent launched under a name (ADR-0129) is that name, whatever its tool's MCP registration says.
 pub fn caller_name(manager: &Manager, agent: &str, session: &str) -> Option<String> {
-    let info = manager.info(session.parse().ok()?).ok()?;
+    let id = session.parse().ok()?;
+    if let Some((name, _)) = manager.agent_in_session(id) {
+        return (name != agent).then_some(name);
+    }
+    let info = manager.info(id).ok()?;
     let started_as = info.spec.env.iter().find(|(k, _)| k == "EAK_AGENT_NAME");
     if agent != UNNAMED && started_as.map(|(_, v)| v.as_str()) != Some(agent) {
         return None;

@@ -167,6 +167,18 @@ fn weft_items(dir: &Path) -> Vec<Item> {
                     Some(task_id.clone()),
                     None,
                 ),
+                Event::Milestone { name, note } => (
+                    "milestone".to_string(),
+                    match note.is_empty() {
+                        true => format!("milestone {name}"),
+                        false => format!(
+                            "milestone {name}: {}",
+                            note.chars().take(160).collect::<String>()
+                        ),
+                    },
+                    None,
+                    None,
+                ),
                 Event::Message { message: m } => {
                     let kind = serde_json::to_value(m.kind)
                         .ok()

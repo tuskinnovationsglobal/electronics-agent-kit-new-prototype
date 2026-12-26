@@ -16,6 +16,8 @@ pub const ENV_PROJECT_DIR: &str = "EAK_PROJECT_DIR";
 pub const ENV_PROJECT_ID: &str = "EAK_PROJECT_ID";
 pub const ENV_SESSION_ID: &str = "EAK_SESSION_ID";
 pub const ENV_AGENT_NAME: &str = "EAK_AGENT_NAME";
+/// The name EAK launched this session's agent under (ADR-0129).
+pub const ENV_SESSION_AGENT: &str = "EAK_SESSION_AGENT";
 pub const ENV_SOCKET: &str = "EAK_HARNESS_SOCKET";
 pub const ENV_TOKEN_FILE: &str = "EAK_HARNESS_TOKEN_FILE";
 pub const ENV_APPLY_MODE: &str = "EAK_HARNESS_APPLY_MODE";
@@ -47,6 +49,9 @@ pub struct CallContext {
     pub socket: Option<String>,
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// The tool of an agent EAK launched under a name, so WEFT can enter it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched: Option<String>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -72,6 +77,24 @@ impl CallContext {
             },
             socket: env(ENV_SOCKET),
             token_file: env(ENV_TOKEN_FILE).map(PathBuf::from),
+            launched: None,
+        }
+    }
+
+    /// An agent EAK launched under a name has that name in every call from its session. A tool's
+    /// MCP registration carries the tool's own name (`--agent claude-code`), which used to give
+    /// one agent two identities.
+    pub fn settle(&mut self) {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        self.settle_from(get);
+    }
+
+    fn settle_from(&mut self, get: impl Fn(&str) -> Option<String>) {
+        let own = get(ENV_SESSION_ID).is_some_and(|s| s == self.session_id);
+        if let (true, Some(name)) = (own, get(ENV_SESSION_AGENT)) {
+            self.agent = name;
+            let tool = get(crate::weft::ENV_AGENT_TOOL);
+            self.launched = Some(tool.unwrap_or_else(|| "unknown".into()));
         }
     }
 
@@ -89,5 +112,33 @@ impl CallContext {
             c.project.id = Some(i.into());
         }
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launched_session_has_one_name_whatever_the_registration_says() {
+        let env = |k: &str| {
+            let v = match k {
+                ENV_SESSION_ID => "7",
+                ENV_SESSION_AGENT => "layout",
+                crate::weft::ENV_AGENT_TOOL => "claude-code",
+                _ => return None,
+            };
+            Some(v.to_string())
+        };
+        let mut c = CallContext::from_env();
+        (c.agent, c.session_id) = ("claude-code".into(), "7".into());
+        c.settle_from(env);
+        assert_eq!(c.agent, "layout");
+        assert_eq!(c.launched.as_deref(), Some("claude-code"));
+        // Another session, named on the command line, is somebody else.
+        let mut c = CallContext::from_env();
+        (c.agent, c.session_id) = ("other".into(), "8".into());
+        c.settle_from(env);
+        assert_eq!((c.agent.as_str(), c.launched), ("other", None));
     }
 }

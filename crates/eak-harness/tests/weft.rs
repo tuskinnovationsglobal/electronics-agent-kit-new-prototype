@@ -442,3 +442,78 @@ fn launched_sessions_register_themselves_delegate_review_and_meet_a_stale_confli
     drop(by_hand);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0129: an agent EAK launched under a name is one agent, whatever its MCP registration calls
+/// it; a wrong message comes back corrected; waiting replaces polling.
+#[test]
+fn a_named_agent_has_one_identity_and_waits_for_messages() {
+    let root = temp_dir("named");
+    let dir = root.join("n.eak");
+    let mut layout = Client::start_env(
+        &dir,
+        "claude-code",
+        "11",
+        &[("EAK_SESSION_AGENT", "layout"), ("EAK_AGENT_TOOL", "claude-code")],
+    );
+    layout.ok("create_project", json!({"dir": dir, "name": "Named"}));
+    let mut lead = Client::start_env(
+        &dir,
+        "codex",
+        "12",
+        &[("EAK_SESSION_AGENT", "lead"), ("EAK_AGENT_TOOL", "codex")],
+    );
+    let agents = lead.ok("weft_agents", json!({}));
+    let ids: Vec<&str> = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["agent:layout@11", "agent:lead@12"], "{agents}");
+
+    // By name, and by the identity the session had before.
+    for to in ["layout", "agent:claude-code@11"] {
+        let sent = lead.ok("weft_send", json!({"kind": "finding", "to": to, "body": "look"}));
+        assert_eq!(sent["sent"]["to"], "agent:layout@11", "{sent}");
+    }
+    let env = layout.call("weft_agents", json!({}));
+    assert_eq!(env["unread_messages"], 2, "{env}");
+    let inbox = layout.ok("weft_inbox", json!({}));
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 2, "{inbox}");
+    let env = layout.call("weft_agents", json!({}));
+    assert_eq!(env["unread_messages"], 0, "{env}");
+
+    // The refusal carries the call that works.
+    let env = lead.refused(
+        "weft_send",
+        json!({"kind": "delegate", "to": "agent:layout@99", "body": "Route the bus"}),
+        "not_found",
+    );
+    let fixed = env["error"]["details"]["try"].clone();
+    assert_eq!(fixed["tool"], "weft_send", "{env}");
+    lead.ok("weft_send", fixed["arguments"].clone());
+
+    // Nothing new within the time: an empty answer, not an error.
+    let since = layout.ok("weft_inbox", json!({}))["next_since"].clone();
+    let none = layout.ok("weft_inbox", json!({"since": since, "wait_s": 1}));
+    assert_eq!(none["messages"], json!([]), "{none}");
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        lead.ok("weft_send", json!({"kind": "finding", "body": "now"}));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let set = json!({"action": "set", "name": "Schematic-Verified", "note": "ERC 0"});
+        lead.ok("weft_milestone", set.clone());
+        lead.refused("weft_milestone", set, "precondition");
+    });
+    let start = std::time::Instant::now();
+    let got = layout.ok("weft_inbox", json!({"since": since, "wait_s": 60}));
+    assert_eq!(got["messages"][0]["message"]["body"], "now", "{got}");
+    let wait = json!({"action": "wait", "name": "schematic-verified", "wait_s": 60});
+    let got = layout.ok("weft_milestone", wait);
+    assert_eq!(got["reached"], true, "{got}");
+    assert_eq!(got["milestone"]["by"], "agent:lead@12", "{got}");
+    assert!(start.elapsed().as_secs() < 50, "it came back at once");
+    later.join().unwrap();
+    drop(layout);
+    let _ = std::fs::remove_dir_all(&root);
+}

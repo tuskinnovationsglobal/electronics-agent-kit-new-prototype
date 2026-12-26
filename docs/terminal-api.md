@@ -19,21 +19,28 @@ Request `{"token": "...", "method": "session.run", "params": {"id": 1, "command"
 | Method | Params | Result |
 |---|---|---|
 | `methods` | - | method names |
+| `describe` | `method?` | every method with the schema of its parameters; creates nothing |
 | `shells.list` | - | installed shells, default first |
 | `session.list` | - | `{spaces, tabs, sessions, focused, layout_seq}` |
 | `space.create` / `space.rename` / `space.close` | `root`, `name?` / `id`, `name` / `id` | space; close terminates its sessions |
 | `tab.move` | `id` (tab), `index` | - |
 | `tab.rename` | `id` (tab), `name` (empty restores the default) | - |
-| `session.create` | `space?`, `cwd?`, `shell?`, `command?` (argv), `name?`, `env?`, `run?` (a command typed once the shell shows its prompt), `cols?`, `rows?` | session |
+| `session.create` | `space?`, `cwd?`, `shell?`, `command?` (argv), `name?`, `env?` (`{"NAME": "value"}`), `run?` (a command typed once the shell shows its prompt), `cols?`, `rows?`, `wait_ready_ms?`, `dry_run?` | session; with `wait_ready_ms` a shell that shows no prompt in time is closed and the call fails |
 | `session.split` | `id`, `direction` (`row`/`column`), create params | session |
 | `session.get` | `id` | session with `status` |
 | `session.send_input` | `id`, `text` (exact bytes; `\r` is Enter) | - |
-| `session.run` | `id`, `command` | `{since}` output cursor |
-| `session.read` | `id`, `lines?` | `{text}` (escape codes removed) |
+| `session.run` | `id`, `command`, `timeout_ms?` (20 s) | `{since}` output cursor. Waits for a new shell's prompt; without one it fails and types nothing |
+| `session.read` | `id`, `lines?`, `clean?`, `since?` | `{text}` (escape codes removed); with `clean` what the screen showed, without overdrawn frames, plus `cursor` |
 | `session.wait` | `id`, `until` = `exit`/`idle`/`output`, `pattern?`, `since?`, `timeout_ms?` (max 10 min) | `{met, status}` |
-| `session.focus` / `session.rename` / `session.restart` / `session.close` | `id` (+`name`) | - |
+| `session.focus` / `session.rename` / `session.close` | `id` (+`name`) | - |
+| `session.restart` | `id` | session, or the reason it did not start |
 | `session.report_state` | `id`, `source`, `state` = `idle`/`working`/`blocked`, `agent?`, `message?` | - |
 | `session.release` | `id`, `source` | - |
+| `agent.tools`, `agent.launch`, `agent.list`, `agent.send`, `agent.read`, `agent.wait`, `agent.stop` | see `describe` | what `eak agent` uses (see "Agents") |
+| `agent.hook` | `id`, `event`, `kind?`, `message?` | `{known}`; for the hooks EAK gives a launched tool |
+
+An unknown method, an unknown parameter or a missing one is refused with the valid names (ADR-0129).
+Nothing has to be guessed: call `describe`, or `session.create` with `dry_run`.
 
 Status: `{state, source, detail, foreground, agent, exit_code}`. `state` is `running`, `idle`,
 `waiting_for_input`, `blocked`, `completed`, `failed` or `ended`; `source` is `process`
@@ -42,8 +49,22 @@ Status: `{state, source, detail, foreground, agent, exit_code}`. `state` is `run
 `ended` means the session was open when EAK last exited; its process is gone, restart it.
 Pass `since` from `session.run` to `session.wait` so output arriving before the wait counts.
 
+## Agents
+Use `eak agent` or the `agent_*` tools, not this API: they are described in
+[`AGENT_HARNESS.md`](AGENT_HARNESS.md#starting-other-agents-adr-0129). An agent launched there is one
+entry with one name: its tab, its actor in the project journal and its WEFT identity.
+
+Its state comes from the process (`state_source: process`), from the tool's own hooks (`hook`) or, for
+a tool without hooks, from the screen (`guess`). For Claude Code EAK writes a settings file into its own
+data folder (`agent-hooks/claude-code.json`) and passes it with `--settings`, for that session only. The
+hooks run `eak agent hook`, which sends the event name, the notification text, the tool's name or the
+last message; never a tool's input or the transcript. The person's own settings are not changed.
+
+A Windows shell starts only after somebody answers the terminal's question for the cursor position. EAK
+answers it when no terminal view does, so a session opened in the background comes up too.
+
 ## `eak-term` CLI
-`eak-term list | new | split | get | send | run | read | wait | focus | rename | restart |
+`eak-term describe | list | new | split | get | send | run | read | wait | focus | rename | restart |
 close | report | release` (`eak-term --help`). Exit code 2 when `wait` times out.
 
 ## Extending without core changes
@@ -57,7 +78,7 @@ close | report | release` (`eak-term --help`). Exit code 2 when `wait` times out
 
 ## Session context contract
 Every session exports `EAK_SESSION_ID`, `EAK_PROJECT_DIR` (its space root) and, for project
-spaces, `EAK_PROJECT_ID`. A harness call that names no agent is recorded under the agent CLI in
+spaces, `EAK_PROJECT_ID`; a session of a launched agent also `EAK_SESSION_AGENT`, its one name. A harness call that names no agent is recorded under the agent CLI in
 front of its terminal (ADR-0019, amendment).
 
 ## Session environment
