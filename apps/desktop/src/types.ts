@@ -518,7 +518,7 @@ export type Command =
   | { type: "ResolveRequirementConflict"; path: string; keep: number; owner: string; note: string | null }
   | { type: "ClassifyDomain" }
   | { type: "UpsertRequirementItem"; item_id: string | null; kind: ReqItemKind; name: string; parent: string | null }
-  | { type: "Batch"; commands: Command[]; label?: string | null };
+  | { type: "Batch"; commands: Command[]; label?: string | null; reject_if_new?: string[] };
 
 export interface CommandError {
   code: string;
@@ -594,7 +594,7 @@ export interface Report {
   /** The rules the check declares (absent in older test fixtures). */
   rules?: RuleInfo[];
   findings: Finding[];
-  outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS" | "ERRORS";
+  outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS" | "ERRORS" | "INCOMPLETE";
   errors: number;
   warnings: number;
   not_implemented: string[];
@@ -607,11 +607,6 @@ export type Check = "erc" | "drc" | "dfm";
 export interface CheckResult {
   report: Report;
   evidence_path: string | null;
-}
-/** B5 `export_findings`: the file written and the check run it wrote. */
-export interface FindingsExport {
-  path: string;
-  result: CheckResult;
 }
 
 /** Read-only status read from the project folder (src-tauri `recent_projects`); absent when unreadable. */
@@ -806,10 +801,12 @@ export type BomFormat = "csv" | "xlsx";
 export interface OutputRequest {
   schematic_pdf: boolean;
   schematic_svg: boolean;
+  schematic_png: boolean;
   ipc_d_356: boolean;
   netlist_json: boolean;
 }
 export interface ExportResult {
+  /** Folder of the copy kept with the project. */
   out_dir: string;
   manifest: {
     revision: number;

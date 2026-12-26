@@ -11,10 +11,9 @@ use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{mm, point_in_polygon, to_mm};
 use eak_core::{CopperLayer, Id, ObjectClass, PadKind, PinType, Point, Project};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{
-    distance, fill_zone_raw, CopperItem, Core, ItemKind, Shape, ZoneFill,
-};
+use eak_engineering::copper::{distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use eak_engineering::current::{self, NetCurrent};
+use eak_engineering::fill::Filler;
 use eak_engineering::pad_via::PadVias;
 use eak_engineering::placement_intel::{capacitance, classify, is_ground, Role};
 use std::cell::LazyCell;
@@ -350,7 +349,7 @@ pub(crate) fn check(
         by_part.entry(&it.object_id).or_default().push(it);
     }
     let mut no_plane: BTreeSet<&str> = BTreeSet::new();
-    let places = LazyCell::new(|| PadVias::new(p, &geo.copper));
+    let places = LazyCell::new(|| (PadVias::new(p, &geo.copper), Filler::new(p, &geo.copper)));
     for fp in p.pcb.footprints.values() {
         if !p.library.contains_key(&fp.component_id) {
             why.push(format!("{} has no library part", fp.refdes));
@@ -425,12 +424,17 @@ pub(crate) fn check(
 
 /// The two commands that join `pad` to its plane, with their arguments, for the nearest place the
 /// routing rules leave.
-fn calls(p: &Project, geo: &BoardGeometry, places: &PadVias, pad: &CopperItem) -> String {
+fn calls(
+    p: &Project,
+    geo: &BoardGeometry,
+    (places, filler): &(PadVias, Filler),
+    pad: &CopperItem,
+) -> String {
     // The fill drops a plane that no via joins yet: take it as it is before that.
     let planes = under(p, geo, pad)
         .into_iter()
         .filter_map(|z| match z.islands {
-            0 => fill_zone_raw(p, &z.zone_id, &geo.copper),
+            0 => filler.raw(&z.zone_id),
             _ => Some(z.clone()),
         });
     let planes: Vec<ZoneFill> = planes.collect();
@@ -520,7 +524,7 @@ fn too_far(geo: &BoardGeometry, taps: &Taps, fp: &eak_core::FootprintInstance, x
 fn one_via(
     p: &Project,
     geo: &BoardGeometry,
-    places: &PadVias,
+    places: &(PadVias, Filler),
     fp: &eak_core::FootprintInstance,
     pad: &CopperItem,
     limit: f64,

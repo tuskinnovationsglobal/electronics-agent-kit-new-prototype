@@ -16,9 +16,9 @@ primitives='fs::write|atomic_write|File::create|OpenOptions|fs::rename|fs::copy|
 # file : reason
 allowed="
 catalogue.rs:distributor catalogue cache in the app config folder
+export_save.rs:exports to the place the person picks in the OS dialog (engine-owned project paths are refused), their copy in the project's output folder, and the last-folder setting (ADR-0120)
 kicad.rs:KiCad import into the user's library store (outside any project)
 libcatalog.rs:enabled/disabled state beside the library store
-library_import.rs:library database and user library files the user exports (outside any project)
 libstore.rs:personal and imported library store (outside any project)
 models.rs:model-provider settings in the app config folder
 resources.rs:resource-policy settings in the app config folder

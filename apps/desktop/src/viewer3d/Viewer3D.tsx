@@ -17,6 +17,7 @@ import { buildBoard, disposeGeometry, Skins } from "./boardModel";
 import { buildScene, explodeScene, modelStatus, surfaceOf, type BoardScene, type ModelStatus } from "./scene";
 import { evictModel, loadModel, modelKey } from "./modelLoader";
 import { modelToWorld } from "./modelTransform";
+import { isGenericModel } from "./packages";
 import { PartsModel } from "./partsModel";
 import { FOV, Stage } from "./stage";
 import { publishView3d } from "./controls";
@@ -87,8 +88,6 @@ interface Three {
   hoverTint: THREE.MeshBasicMaterial;
 }
 
-/** Local time as YYYYMMDD-HHMMSS, for image names. */
-const stamp = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, "0")).join("") + "-" + [d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, "0")).join("");
 
 export function Viewer3D({ projectId, revision, active, selected = null, onSelect, onProbe, execute, busy = false, layerColourOf = layerColour, layerHidden, onToggleLayer }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -357,8 +356,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     if (!t || !projectId) return;
     try {
       const png = await t.snapshot();
-      const file = await api.projectFileWriteBytes(projectId, `renders/board-3d-${stamp(new Date())}.png`, Array.from(png));
-      setSaved(`Image saved in the project: ${file.rel}`);
+      const file = await api.exportViewImage(png);
+      if (file) setSaved(`Image saved: ${file.path}`);
     } catch (e) {
       setSaved(`Image not saved: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -590,6 +589,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       : hovered
         ? [hovered.refdes, hovered.pkg.value, hovered.pkg.footprint].filter(Boolean).join(" · ")
         : (saved ?? "Left-drag orbit · right-drag pan · wheel zoom · click a part to select it");
+  // Parts drawn from their pads and courtyard only, and not replaced by their own model file.
+  const generic = useMemo(() => (board?.parts ?? []).filter((p) => isGenericModel(p.pkg) && !loads[p.footprintId]?.ok).map((p) => p.refdes), [board, loads]);
   const selPart = scene?.parts.find((p) => p.footprintId === selectedFp) ?? null;
   // Without WebGL the camera and measure controls cannot do anything: they say so instead.
   const noGl = webgl ? null : "Unavailable: WebGL is not available in this window";
@@ -625,7 +626,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
         <button type="button" aria-pressed={measuring} onClick={() => setMeasuring((m) => !m)} disabled={noGl !== null} title={noGl ?? "Click two points on the board or a part; the distance is shown in mm"}>
           Measure
         </button>
-        <button type="button" onClick={() => void saveImage()} disabled={noGl !== null || !projectId} title={noGl ?? (projectId ? "Save this view as a PNG in the project's renders folder" : "Open a project first")}>
+        <button type="button" onClick={() => void saveImage()} disabled={noGl !== null || !projectId} title={noGl ?? (projectId ? "Save this view as a PNG; asks where to save" : "Open a project first")}>
           Save image
         </button>
         <span className="v3d-hint" role="status" aria-label="3D status">
@@ -717,7 +718,12 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
             <div className="v3d-note">
               {scene.outline.length < 3 && <div>No board outline set: the board is not drawn.</div>}
               <div>{scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
-              <div>Generated models show the package type, not the exact part.</div>
+              <div>Generated models show the package type, not the exact part. A visual aid, not a mechanical check.</div>
+              {generic.length > 0 && (
+                <div role="note" aria-label="Generic models">
+                  Generic model, footprint not recognised (attach a model file to replace it): {generic.join(", ")}.
+                </div>
+              )}
               {scene.missing.length > 0 && <div>Height approximate, none in the library: {scene.missing.join(", ")}.</div>}
             </div>
           )}

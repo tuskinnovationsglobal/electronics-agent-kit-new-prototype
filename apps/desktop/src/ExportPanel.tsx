@@ -12,7 +12,7 @@ export function ExportPanel({ result }: { result: ExportResult | null }) {
         <strong>{m.status === "DRAFT" ? "DRAFT — not for fabrication" : "Internally verified release candidate"}</strong>
       </p>
       <p className="muted">{m.statement}</p>
-      <p className="muted">{result.out_dir}</p>
+      <p className="muted">Project copy: {result.out_dir}</p>
       {m.blocking_reasons.length > 0 && (
         <ul aria-label="Blocking reasons">
           {m.blocking_reasons.map((b) => (

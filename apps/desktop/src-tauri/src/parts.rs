@@ -9,8 +9,8 @@
 //!   Human actor, with the revision the UI last rendered;
 //! * supplier and assembly records are written into `<project>/sourcing` only through
 //!   `Engine::write_project_record` (ADR-0039): journalled, never a direct file write;
-//! * Fabricator output is written only to a folder the user names, is labelled "prepared for
-//!   review", and nothing is uploaded or ordered.
+//! * Fabricator output (`exports.rs`) is written to a folder the user picks, is labelled "prepared
+//!   for review", and nothing is uploaded or ordered.
 
 use crate::Session;
 use eak_core::builtin;
@@ -22,7 +22,7 @@ use eak_manufacturing::fabricator::{self, DfmReport, PrepResult};
 use eak_manufacturing::provider::{Answer, ErrorKind, Resilient, Served, SupplierProvider};
 use eak_manufacturing::sourcing::{self, SourcingRecord};
 use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine};
-use eak_validation::{drc, erc, footprint, pin_pad, CheckState, Report};
+use eak_validation::{footprint, pin_pad, CheckState, Report};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -379,10 +379,7 @@ pub fn manufacturing_preview(s: &Session) -> Result<ManufacturingPreview, String
             assembly,
             default_out_dir: e
                 .dir()
-                .map(|d| {
-                    d.join("output")
-                        .join(format!("fabricator-rev-{}", p.revision))
-                })
+                .map(|d| fabricator_dir(d, p.revision))
                 .map(|d| d.display().to_string()),
         }
     })
@@ -503,67 +500,17 @@ pub fn assembly_import_parts_file(s: &Session, path: &str) -> Result<AssemblyImp
     })
 }
 
-/// Refuse relative paths and folders that already hold other files, so a bundle never
-/// lands in, or overwrites, a folder the user did not mean.
-fn check_out_dir(dir: &Path) -> Result<(), String> {
-    if !dir.is_absolute() {
-        return Err("choose an absolute folder path".into());
-    }
-    if dir.exists() {
-        if !dir.is_dir() {
-            return Err(format!("{} is not a folder", dir.display()));
-        }
-        let mut entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-        if entries.next().is_some() && !dir.join("fabricator-prep-manifest.json").is_file() {
-            return Err(format!(
-                "{} is not empty and is not an earlier EAK Fabricator bundle; choose an empty folder",
-                dir.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct PrepareResult {
     pub prep: PrepResult,
     pub reports: Vec<Report>,
 }
 
-/// Run ERC, DRC and MECH on the current revision (saving evidence), then write the
-/// Fabricator preparation bundle into `out_dir` (the default folder when empty).
-pub fn fabricator_prepare(s: &Session, out_dir: &str) -> Result<PrepareResult, String> {
-    let records = stored_records(s);
-    s.with_engine(|e| {
-        let out_dir = crate::clean_path_input(out_dir);
-        let target = if out_dir.is_empty() {
-            let d = e
-                .dir()
-                .ok_or("preparing a bundle needs a saved project folder")?;
-            d.join("output")
-                .join(format!("fabricator-rev-{}", e.project().revision))
-        } else {
-            PathBuf::from(out_dir)
-        };
-        check_out_dir(&target)?;
-        let reports = vec![
-            erc::run(e.project()),
-            drc::run(e.project()),
-            eak_validation::mech::run(e.project()),
-        ];
-        for r in &reports {
-            let json = serde_json::to_string_pretty(r).map_err(|err| err.to_string())?;
-            e.save_evidence(&r.check, &json)
-                .ok_or_else(|| format!("{} evidence could not be saved", r.check))?;
-        }
-        let refs: Vec<&Report> = reports.iter().collect();
-        let stored = e
-            .dir()
-            .map(|d| assembly::read_records(&d.join("sourcing")))
-            .unwrap_or_default();
-        let prep = fabricator::prepare_with(e.project(), &refs, &records, &stored, &target)?;
-        Ok(PrepareResult { prep, reports })
-    })?
+/// Folder of the project's own copy of the Fabricator bundle of one revision.
+pub(crate) fn fabricator_dir(project: &Path, revision: u64) -> PathBuf {
+    project
+        .join("output")
+        .join(format!("fabricator-rev-{revision}"))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -764,17 +711,6 @@ pub mod cmd {
     ) -> Result<super::AssemblyImport, String> {
         blocking(app, Priority::P3, move |s| {
             super::assembly_import_parts_file(s, &path)
-        })
-        .await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn fabricator_prepare(
-        app: AppHandle,
-        out_dir: String,
-    ) -> Result<super::PrepareResult, String> {
-        blocking(app, Priority::P3, move |s| {
-            super::fabricator_prepare(s, &out_dir)
         })
         .await
     }

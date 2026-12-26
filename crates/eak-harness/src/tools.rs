@@ -254,8 +254,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "run_check",
         Validation,
-        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Returns structured findings (rule_id, severity, message, location, objects, measured/required, suggested_fix) plus not_implemented and limitations, and stores each report as evidence. No errors does not prove the design correct.",
-        props(json!({"check": {"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"}}), &["check"]),
+        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Returns structured findings (rule_id, severity, message, location, objects, measured/required, suggested_fix) plus not_implemented and limitations, and stores each report as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
+        props(crate::quick::schema(), &["check"]),
     ));
     v.push(spec(
         "run_gates",
@@ -837,6 +837,9 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
         CommandError::NothingTo(_) => (ErrorCode::NothingToDo, Value::Null),
+        CommandError::NewFindings { findings, .. } => {
+            (ErrorCode::Precondition, crate::quick::refused(findings))
+        }
     };
     Fail(code, e.to_string(), details)
 }
@@ -1076,10 +1079,7 @@ fn dispatch(
         Category::Validation if spec.name == crate::eyes::READABILITY => {
             crate::eyes::readability(engine, args)
         }
-        Category::Validation => {
-            let check = args.get("check").and_then(Value::as_str).unwrap_or("");
-            run_checks(engine, check)
-        }
+        Category::Validation => run_check(engine, args),
         Category::Manufacturing => export(engine, args),
         Category::Simulation => simulation(engine, &spec.name, args),
         Category::Read if crate::eyes::draws(&spec.name) => {
@@ -1166,10 +1166,7 @@ fn propose_mode(
                 Category::Validation if spec.name == crate::eyes::READABILITY => {
                     crate::eyes::readability(&mut view, args)
                 }
-                Category::Validation => {
-                    let check = args.get("check").and_then(Value::as_str).unwrap_or("");
-                    run_checks(&mut view, check)
-                }
+                Category::Validation => run_check(&mut view, args),
                 _ => simulation(&mut view, &spec.name, args),
             };
             if let Ok(Value::Object(m)) = &mut r {
@@ -1230,6 +1227,7 @@ fn build_ses_batch_command(args: &Value) -> Result<(eak_runtime::Command, Vec<St
         eak_runtime::Command::Batch {
             commands,
             label: Some(format!("Import Specctra .ses ({})", parsed.session_name)),
+            reject_if_new: vec![],
         },
         parsed.unmapped_layers,
     ))
@@ -1451,6 +1449,15 @@ fn report_of(check: &str, p: &Project) -> eak_validation::Report {
 
 pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
     CHECKS.iter().map(|c| report_of(c, p)).collect()
+}
+
+/// The tool `run_check`: a whole check, or the part of the DRC that was asked for.
+fn run_check(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
+    if let Some(partial) = crate::quick::partial_check(engine, args)? {
+        return Ok(partial);
+    }
+    let check = args.get("check").and_then(Value::as_str).unwrap_or("");
+    run_checks(engine, check)
 }
 
 pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail> {
