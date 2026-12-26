@@ -50,7 +50,7 @@ const CORE: &[(&str, &str)] = &[
     ("AddRegion", "Keep copper or parts out of an area: antennas, isolation gaps, mounting."),
     ("AddZone", "Pour copper for a net on one layer. Planes before routing, outer ground after."),
     ("StitchZones", "Tie pours and pads together with vias."),
-    ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
+    ("AddTrack", "Route one track by hand (many: AddTracks, AddVias). Do critical nets this way before AutoRoute."),
     ("AutoRoute", "Route the remaining nets, or only the nets named. Held until placement and net data are there."),
     ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
     ("Undo", "Undo the latest change."),

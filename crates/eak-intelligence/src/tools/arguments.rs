@@ -528,6 +528,19 @@ impl Walk {
                 .filter(|_| probe.problems.is_empty())
                 .map(|x| json!([x]));
         };
+        let limit = |k: &str| schema.get(k).and_then(Value::as_u64);
+        let n = a.len() as u64;
+        let few = limit("minItems").filter(|least| n < *least);
+        let many = limit("maxItems").filter(|most| n > *most);
+        let need = match (few, many) {
+            (Some(least), _) => Some(format!("at least {least}")),
+            (_, Some(most)) => Some(format!("at most {most}")),
+            _ => None,
+        };
+        if let Some(need) = need {
+            self.refuse(path, format!("takes {need} entries, got {n}"));
+            return None;
+        }
         let used: Vec<Option<Value>> = a
             .iter()
             .enumerate()
@@ -867,6 +880,24 @@ mod tests {
         let (m, _) = refused("AddCircuitBlock", block);
         assert!(m.contains("did you mean \"vin_v\""), "{m}");
         assert!(m.contains("missing required field \"regulator\""), "{m}");
+    }
+
+    #[test]
+    fn a_list_outside_its_published_length_is_refused() {
+        let at = json!({"x": 1_000_000, "y": 1_000_000});
+        let path = json!({"net": "A", "layer": "top", "points": [at]});
+        let (m, fixed) = refused("AddTracks", json!({"tracks": [path]}));
+        assert!(
+            m.contains("tracks[0].points: takes at least 2 entries, got 1"),
+            "{m}"
+        );
+        assert_eq!(fixed, None);
+        let most = eak_runtime::command::MAX_BATCH;
+        let steps = vec![json!({"type": "Annotate"}); most + 1];
+        let (m, _) = refused("Batch", json!({"commands": steps}));
+        assert!(m.contains("takes at most 1000 entries, got 1001"), "{m}");
+        let most = command_schema("AddVias").unwrap()["properties"]["vias"]["maxItems"].clone();
+        assert_eq!(most, json!(eak_runtime::command::MAX_VIAS));
     }
 
     #[test]

@@ -519,6 +519,11 @@ pub enum Command {
         #[serde(default)]
         arc_deg: Option<f64>,
     },
+    /// Lay many straight tracks as one edit (ADR-0133): each path is one track per pair of
+    /// neighbouring points. All of them or none; the same rules as `AddTrack`.
+    AddTracks {
+        tracks: Vec<TrackPath>,
+    },
     DeleteTrack {
         track_id: Id,
     },
@@ -555,6 +560,21 @@ pub enum Command {
         #[serde(default)]
         from: Option<CopperLayer>,
         /// Last layer of the barrel; omit for a through via.
+        #[serde(default)]
+        to: Option<CopperLayer>,
+    },
+    /// Place many vias as one edit (ADR-0133). `net`, sizes and span hold for every via that does
+    /// not give its own. All of them or none; the same rules as `AddVia`.
+    AddVias {
+        vias: Vec<ViaSpot>,
+        #[serde(default)]
+        net: Option<String>,
+        #[serde(default)]
+        drill: Option<Nm>,
+        #[serde(default)]
+        diameter: Option<Nm>,
+        #[serde(default)]
+        from: Option<CopperLayer>,
         #[serde(default)]
         to: Option<CopperLayer>,
     },
@@ -1022,6 +1042,81 @@ pub const SHEET_SIDE: (Nm, Nm) = (50_000_000, 2_000_000_000);
 
 /// Most commands a single `Batch` may carry.
 pub const MAX_BATCH: usize = 1000;
+/// Most paths one `AddTracks` may carry.
+pub const MAX_TRACK_PATHS: usize = 2000;
+/// Most points of one path of `AddTracks`.
+pub const MAX_PATH_POINTS: usize = 1000;
+/// Most tracks one `AddTracks` may lay, over all its paths.
+pub const MAX_TRACKS: usize = 5000;
+/// Most vias one `AddVias` may carry.
+pub const MAX_VIAS: usize = 5000;
+
+/// One path of `AddTracks`: straight tracks from point to point on one layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackPath {
+    pub net: String,
+    pub layer: CopperLayer,
+    /// Unset = the width of the net's class.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<Nm>,
+    pub points: Vec<Point>,
+}
+
+/// One via of `AddVias`; an unset field takes the command's value, then the net class's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViaSpot {
+    pub position: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<Nm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter: Option<Nm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<CopperLayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<CopperLayer>,
+}
+
+/// The error of one step or item, saying which one it is about; its kind stays.
+fn within(what: &str, e: CommandError) -> CommandError {
+    let msg = format!("{what}: {e}");
+    match e {
+        CommandError::NotFound(_) => CommandError::NotFound(msg),
+        CommandError::Precondition(_) => CommandError::Precondition(msg),
+        CommandError::NothingTo(_) => CommandError::NothingTo(msg),
+        _ => CommandError::Invalid(msg),
+    }
+}
+
+/// Refuse a list that is empty or longer than `most`.
+fn count_ok(what: &str, n: usize, most: usize) -> Result<(), CommandError> {
+    if (1..=most).contains(&n) {
+        return Ok(());
+    }
+    Err(CommandError::Invalid(format!(
+        "{n} {what}; one command takes 1 to {most}"
+    )))
+}
+
+/// Warnings of many items, each text once with the first item it is about.
+#[derive(Default)]
+struct Told(BTreeMap<String, (String, usize)>);
+
+impl Told {
+    fn add(&mut self, item: &str, warnings: Vec<String>) {
+        for w in warnings {
+            self.0.entry(w).or_insert((item.to_string(), 0)).1 += 1;
+        }
+    }
+
+    fn lines(self) -> impl Iterator<Item = String> {
+        self.0.into_iter().map(|(w, (first, n))| match n {
+            1 => format!("{first}: {w}"),
+            n => format!("{first} and {} more: {w}", n - 1),
+        })
+    }
+}
 
 /// Numbering order of `Annotate` within each sheet (sheets in their order).
 /// Optional settings of `AutoRoute` (ADR-0080); an unset field takes the router's default.
@@ -1360,8 +1455,10 @@ impl Command {
             | SyncSchematicToPcb
             | SyncSchematicToPcbSelected { .. }
             | AddTrack { .. }
+            | AddTracks { .. }
             | DeleteTrack { .. }
             | AddVia { .. }
+            | AddVias { .. }
             | DeleteVia { .. }
             | AddZone { .. }
             | MoveTrack { .. }
@@ -2501,7 +2598,12 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         use Command::*;
         matches!(
             c,
-            AddTrack { .. } | AddVia { .. } | ApplyFanout { .. } | RouteDiffPair { .. }
+            AddTrack { .. }
+                | AddTracks { .. }
+                | AddVia { .. }
+                | AddVias { .. }
+                | ApplyFanout { .. }
+                | RouteDiffPair { .. }
         )
     };
     let placed = match cmd {
@@ -4428,6 +4530,37 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             );
             created.push(id);
         }
+        AddTracks { tracks } => {
+            count_ok("paths in tracks", tracks.len(), MAX_TRACK_PATHS)?;
+            for (i, t) in tracks.iter().enumerate() {
+                if !(2..=MAX_PATH_POINTS).contains(&t.points.len()) {
+                    return Err(CommandError::Invalid(format!(
+                        "tracks[{i}].points has {} point(s); a path takes 2 to {MAX_PATH_POINTS}",
+                        t.points.len()
+                    )));
+                }
+            }
+            let segments = tracks.iter().map(|t| t.points.len() - 1).sum();
+            count_ok("tracks in all paths", segments, MAX_TRACKS)?;
+            let mut told = Told::default();
+            for (i, t) in tracks.iter().enumerate() {
+                for (k, ends) in t.points.windows(2).enumerate() {
+                    let item = format!("tracks[{i}], points[{k}] to points[{}]", k + 1);
+                    let one = AddTrack {
+                        layer: t.layer,
+                        a: ends[0],
+                        b: ends[1],
+                        width: t.width,
+                        net: t.net.clone(),
+                        arc_deg: None,
+                    };
+                    let done = apply_step(p, &one).map_err(|e| within(&item, e))?;
+                    created.extend(done.created);
+                    told.add(&item, done.warnings);
+                }
+            }
+            warnings.extend(told.lines());
+        }
         DeleteTrack { track_id } => {
             p.pcb
                 .tracks
@@ -4493,6 +4626,37 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 },
             );
             created.push(id);
+        }
+        AddVias {
+            vias,
+            net,
+            drill,
+            diameter,
+            from,
+            to,
+        } => {
+            count_ok("vias", vias.len(), MAX_VIAS)?;
+            let mut told = Told::default();
+            for (i, v) in vias.iter().enumerate() {
+                let item = format!("vias[{i}]");
+                let Some(net) = v.net.as_ref().or(net.as_ref()) else {
+                    return Err(CommandError::Invalid(format!(
+                        "{item} has no net: give `net` once for all vias, or in each"
+                    )));
+                };
+                let one = AddVia {
+                    position: v.position,
+                    net: net.clone(),
+                    drill: v.drill.or(*drill),
+                    diameter: v.diameter.or(*diameter),
+                    from: v.from.or(*from),
+                    to: v.to.or(*to),
+                };
+                let done = apply_step(p, &one).map_err(|e| within(&item, e))?;
+                created.extend(done.created);
+                told.add(&item, done.warnings);
+            }
+            warnings.extend(told.lines());
         }
         DeleteVia { via_id } => {
             p.pcb
@@ -5925,15 +6089,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .filter(|_| by_hand)
                     .and_then(|id| p.schematic.symbols.get(id))
                     .map(|s| connection_points_of(p, s));
-                let step = apply_step(p, c).map_err(|e| {
-                    let msg = format!("batch step {} ({}): {e}", i + 1, c.name());
-                    match e {
-                        CommandError::NotFound(_) => CommandError::NotFound(msg),
-                        CommandError::Precondition(_) => CommandError::Precondition(msg),
-                        CommandError::NothingTo(_) => CommandError::NothingTo(msg),
-                        _ => CommandError::Invalid(msg),
-                    }
-                })?;
+                let step = apply_step(p, c)
+                    .map_err(|e| within(&format!("batch step {} ({})", i + 1, c.name()), e))?;
                 created.extend(step.created);
                 route = step.route.or(route);
                 warnings.extend(

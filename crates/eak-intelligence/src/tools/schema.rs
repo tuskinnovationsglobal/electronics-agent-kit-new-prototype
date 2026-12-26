@@ -50,6 +50,15 @@ pub fn enumeration(values: &[&str], desc: &str) -> Value {
 pub fn array(items: Value, desc: &str) -> Value {
     json!({"type": "array", "items": items, "description": desc})
 }
+/// A list with its length limits; `arguments` refuses a longer or shorter one.
+pub fn sized(items: Value, least: usize, most: usize, desc: &str) -> Value {
+    let mut v = array(items, desc);
+    if least > 0 {
+        v["minItems"] = json!(least);
+    }
+    v["maxItems"] = json!(most);
+    v
+}
 /// `Option<T>`: the field may be omitted or null.
 pub fn nullable(v: Value) -> Value {
     json!({"anyOf": [v, {"type": "null"}]})
