@@ -54,6 +54,9 @@ impl Draw {
                 mirror: false,
                 field_visibility: BTreeMap::new(),
                 field_placement: Default::default(),
+                tolerance_pct: None,
+                pin_uses: Default::default(),
+                converter_output: None,
             },
         );
     }

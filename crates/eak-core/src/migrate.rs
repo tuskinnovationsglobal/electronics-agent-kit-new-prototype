@@ -63,9 +63,13 @@
 //!   solid body, no keep-out, a stated height and a pad on the side of the part, exactly the v15
 //!   meaning. Only the version number changes; a v16 file is refused by v15 builds, which would
 //!   silently fill a frame and move the pads of the far side onto the near one.
-//! * v16 → v17 (ADR-0132): `pcb.floor_zones` and `constraints.courtyard_fill_limit_pct` are new;
-//!   absent means no floorplan and EAK's default limit. Only the version number changes; a v17 file
-//!   is refused by v16 builds, which would silently drop the floorplan.
+//! * v16 → v17 (ADR-0130): a symbol's `tolerance_pct`, `pin_uses` and `converter_output` are new;
+//!   absent means not stated, exactly the v16 meaning. A tolerance written in a v16 value text
+//!   (`49.9 1%`) stays there and is still read. Only the version number changes; a v17 file is
+//!   refused by v16 builds, which would silently drop the declarations.
+//! * v17 → v18 (ADR-0132): `pcb.floor_zones` and `constraints.courtyard_fill_limit_pct` are new;
+//!   absent means no floorplan and EAK's default limit. Only the version number changes; a v18 file
+//!   is refused by v17 builds, which would silently drop the floorplan.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -98,9 +102,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // Every step from v6 to v17 only adds optional data: the version number is all that changes.
-    if found <= 16 {
-        raw["schema_version"] = Value::from(17);
+    // Every step from v6 to v18 only adds optional data: the version number is all that changes.
+    if found <= 17 {
+        raw["schema_version"] = Value::from(18);
     }
     Ok(raw)
 }
@@ -1180,16 +1184,46 @@ mod tests {
         assert!(from_json(&to_json(&p)).is_err(), "larger than its envelope");
     }
 
-    /// v16 → v17 (ADR-0132): a v16 project has no floorplan and saves without the keys; a declared
-    /// one round-trips, and broken ones are refused.
+    /// v16 → v17 (ADR-0130): a v16 symbol has no tolerance, pin use or declared output and is
+    /// written as before; stated ones round-trip.
     #[test]
-    fn v17_floor_zones_migrate_and_round_trip() {
-        let old = Project::new("v16-board");
+    fn v17_symbol_declarations_migrate_and_round_trip() {
+        use crate::PinUse;
+        let (mut old, _) = v2_fixture();
+        let sheet = old.schematic.sheets.keys().next().unwrap().clone();
+        let id = "sym_1".to_string();
+        let symbol = serde_json::json!({"id": id, "sheet_id": sheet, "component_id": "R_0603",
+            "refdes": "R1", "value": "49.9 1%", "position": {"x": 0, "y": 0}, "rotation": "R0"});
+        let symbol = serde_json::from_value(symbol).expect("a v16 symbol");
+        old.schematic.symbols.insert(id.clone(), symbol);
         let json = to_json(&old);
-        assert!(!json.contains("floor_zones") && !json.contains("courtyard_fill_limit_pct"));
+        for key in ["tolerance_pct", "pin_uses", "converter_output"] {
+            assert!(!json.contains(&format!("\"{key}\"")), "{key}");
+        }
         let mut v: Value = serde_json::from_str(&json).unwrap();
         v["schema_version"] = Value::from(16);
         let mut p = from_json(&v.to_string()).expect("v16 project loads");
+        assert_eq!(p, old);
+
+        let s = p.schematic.symbols.get_mut(&id).unwrap();
+        s.value = "49.9".into();
+        s.tolerance_pct = Some(1.0);
+        assert_eq!(s.value_text(), "49.9 1%");
+        s.pin_uses.insert("1".into(), PinUse::Input);
+        s.converter_output = Some("+5V".into());
+        assert_eq!(from_json(&to_json(&p)).expect("v17 project loads"), p);
+    }
+
+    /// v17 → v18 (ADR-0132): a v17 project has no floorplan and saves without the keys; a declared
+    /// one round-trips, and broken ones are refused.
+    #[test]
+    fn v18_floor_zones_migrate_and_round_trip() {
+        let old = Project::new("v17-board");
+        let json = to_json(&old);
+        assert!(!json.contains("floor_zones") && !json.contains("courtyard_fill_limit_pct"));
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(17);
+        let mut p = from_json(&v.to_string()).expect("v17 project loads");
         assert_eq!(p, old);
         let zone = crate::pcb_objects::FloorZone {
             id: "flz_1".into(),
@@ -1204,7 +1238,7 @@ mod tests {
         };
         p.pcb.floor_zones.insert("flz_1".into(), zone);
         p.constraints.courtyard_fill_limit_pct = Some(60.0);
-        assert_eq!(from_json(&to_json(&p)).expect("v17 project loads"), p);
+        assert_eq!(from_json(&to_json(&p)).expect("v18 project loads"), p);
         let mut bad = p.clone();
         let z = bad.pcb.floor_zones.get_mut("flz_1").unwrap();
         z.sheets = vec!["gone".into()];
@@ -1217,12 +1251,12 @@ mod tests {
     }
 
     #[test]
-    fn v1_through_v17_round_trip_and_idempotency() {
-        // v1 fixture upgrades cleanly through v2..v17 and is idempotent on re-migration.
+    fn v1_through_v18_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v18 and is idempotent on re-migration.
         let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
-        let migrated = migrate(v1_val).expect("v1 migrates to v17");
+        let migrated = migrate(v1_val).expect("v1 migrates to v18");
         assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));
-        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v17");
+        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v18");
         assert_eq!(migrated, remigrated);
 
         let project = from_json(&migrated.to_string()).expect("migrated v1 loads as Project");
@@ -1237,7 +1271,7 @@ mod tests {
         for ver in 2..=SCHEMA_VERSION {
             let mut val: Value = serde_json::from_str(&v2_json).unwrap();
             val["schema_version"] = Value::from(ver);
-            let up = migrate(val).expect("version migrates to v17");
+            let up = migrate(val).expect("version migrates to v18");
             assert_eq!(up["schema_version"], Value::from(SCHEMA_VERSION));
             let up2 = migrate(up.clone()).expect("re-migrate is idempotent");
             assert_eq!(up, up2);

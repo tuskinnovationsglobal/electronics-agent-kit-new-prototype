@@ -290,7 +290,7 @@ impl Region {
     }
 }
 
-/// A floorplan zone (schema v17, ADR-0132): the part of the board meant for the parts of some
+/// A floorplan zone (schema v18, ADR-0132): the part of the board meant for the parts of some
 /// sheets, and who looks after it. It plans; it restricts neither copper nor parts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FloorZone {

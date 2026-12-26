@@ -162,6 +162,38 @@ pub fn nearest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
     best.filter(|_| !tied).map(|(_, c)| c)
 }
 
+/// The candidates most like `name`, best first, by the letter pairs they share: a part of an id
+/// (`LM358`), one with a word too many and one with a typing error all find it. Empty when nothing
+/// is alike.
+pub fn alike<'a>(
+    name: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+    most: usize,
+) -> Vec<&'a str> {
+    let pairs = |s: &str| -> Vec<(char, char)> {
+        let c: Vec<char> = plain(s).chars().collect();
+        c.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let wanted = pairs(name);
+    let score = |candidate: &str| {
+        let mut have = pairs(candidate);
+        let all = (wanted.len() + have.len()).max(1) as f64;
+        let before = have.len();
+        for pair in &wanted {
+            if let Some(i) = have.iter().position(|h| h == pair) {
+                have.swap_remove(i);
+            }
+        }
+        let shared = (before - have.len()) as f64;
+        0.5 * shared / wanted.len().max(1) as f64 + shared / all
+    };
+    let scored = candidates.into_iter().map(|c| (score(c), c));
+    let mut scored: Vec<(f64, &str)> = scored.filter(|(s, _)| *s >= 0.5).collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    scored.truncate(most);
+    scored.into_iter().map(|(_, c)| c).collect()
+}
+
 fn short(v: &Value) -> String {
     let s = v.to_string();
     if s.chars().count() > 60 {
@@ -846,5 +878,23 @@ mod tests {
         );
         assert_eq!(nearest("xrc", ["erc", "drc"]), None);
         assert_eq!(nearest("zebra", ["erc", "drc"]), None);
+    }
+
+    #[test]
+    fn the_most_alike_names_come_first() {
+        let ids = [
+            "LM358_SOIC-8",
+            "AO3400A_SOT-23",
+            "AO3401A_SOT-23",
+            "R_0603",
+            "USB_C_16P",
+        ];
+        assert_eq!(alike("LM358", ids, 5), ["LM358_SOIC-8"]);
+        let fets = alike("AO3400_SOT23", ids, 5);
+        assert_eq!(fets[..2], ["AO3400A_SOT-23", "AO3401A_SOT-23"]);
+        assert_eq!(alike("R_0603_10k", ids, 5), ["R_0603"]);
+        assert_eq!(alike("AO3400_SOT23", ids, 1).len(), 1);
+        assert!(alike("zebra", ids, 5).is_empty());
+        assert!(alike("", ids, 5).is_empty());
     }
 }

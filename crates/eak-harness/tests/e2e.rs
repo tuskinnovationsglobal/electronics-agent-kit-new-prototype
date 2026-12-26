@@ -281,6 +281,8 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     );
     let (_, board) = eak(&dir, &["call", "get_board"]);
     assert_eq!(board["result"]["outline"].as_array().unwrap().len(), 4);
+    let axes = board["result"]["axes"].as_str().unwrap();
+    assert!(axes.contains("y points up"), "{axes}");
     assert!(
         !board["result"]["tracks"].as_array().unwrap().is_empty(),
         "AutoRoute laid no track"

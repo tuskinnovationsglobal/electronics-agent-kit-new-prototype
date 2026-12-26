@@ -488,6 +488,9 @@ pub fn parts_on_sheets(parts: usize, sheets: usize, width: f64, height: f64) -> 
             mirror: false,
             field_visibility: Default::default(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         let pins: Vec<String> = p.library[part]
             .symbol

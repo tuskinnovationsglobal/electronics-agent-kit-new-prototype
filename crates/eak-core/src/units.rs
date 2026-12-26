@@ -292,8 +292,51 @@ impl std::fmt::Display for PhysicalQuantity {
 }
 
 /// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`, `0R`, `R005`,
-/// `0.5mR` or `10 mOhm`.
+/// `0.5mR` or `10 mOhm`. A tolerance after the value (`49.9 1%`) is left out;
+/// [`split_tolerance`] reads it.
 pub fn parse_value(s: &str) -> Option<f64> {
+    parse_plain(&split_tolerance(s).0)
+}
+
+/// A value text without its tolerance, and the tolerance in percent: `49.9 1%`, `10k ±0.1 %` and
+/// `100n +/-10%` give (`49.9`, 1), (`10k`, 0.1) and (`100n`, 10). Text whose first word is not a
+/// number comes back as it is: a percentage there may mean anything.
+pub fn split_tolerance(text: &str) -> (String, Option<f64>) {
+    let whole = (text.trim().to_string(), None);
+    let joined = whole.0.replace(" %", "%");
+    let words: Vec<&str> = joined.split_whitespace().collect();
+    if words.first().is_none_or(|w| parse_plain(w).is_none()) {
+        return whole;
+    }
+    let percent = |w: &str| -> Option<f64> {
+        let number = w.strip_suffix('%')?;
+        let signed = ["+/-", "±"].iter().find_map(|s| number.strip_prefix(s));
+        let number = signed.unwrap_or(number);
+        let digits = number.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+        let value = number.parse::<f64>().ok()?;
+        (digits && (0.0..=100.0).contains(&value)).then_some(value)
+    };
+    let Some(at) = words.iter().position(|w| percent(w).is_some()) else {
+        return whole;
+    };
+    let rest: Vec<&str> = words
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .map(|(_, w)| *w)
+        .collect();
+    (rest.join(" "), percent(words[at]))
+}
+
+/// A value with its tolerance behind it: `49.9 1%`.
+pub fn with_tolerance(value: &str, tolerance_pct: Option<f64>) -> String {
+    match tolerance_pct {
+        Some(t) => format!("{value} {t}%"),
+        None => value.to_string(),
+    }
+}
+
+fn parse_plain(s: &str) -> Option<f64> {
     let s = s.trim();
     let lower = s.to_ascii_lowercase();
     let cut = ["ohms", "ohm"].iter().find(|w| lower.ends_with(*w));
@@ -346,6 +389,33 @@ pub fn parse_value(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tolerance_is_read_off_the_value() {
+        for (text, value, tolerance) in [
+            ("49.9 1%", "49.9", Some(1.0)),
+            ("10k 0.1%", "10k", Some(0.1)),
+            ("100n 10%", "100n", Some(10.0)),
+            ("100 nF ±20 %", "100 nF", Some(20.0)),
+            ("4k7 +/-5% 0603", "4k7 0603", Some(5.0)),
+            ("10k 0%", "10k", Some(0.0)),
+            ("10k", "10k", None),
+            ("LED 5%", "LED 5%", None),
+            ("10k 250%", "10k 250%", None),
+            ("1%", "1%", None),
+        ] {
+            assert_eq!(
+                split_tolerance(text),
+                (value.to_string(), tolerance),
+                "{text}"
+            );
+        }
+        assert_eq!(parse_value("49.9 1%"), Some(49.9));
+        assert_eq!(parse_value("4k7 5%"), Some(4700.0));
+        assert_eq!(parse_value("1%"), None);
+        assert_eq!(with_tolerance("49.9", Some(1.0)), "49.9 1%");
+        assert_eq!(with_tolerance("49.9", None), "49.9");
+    }
 
     #[test]
     fn millivolts_normalize_to_volts() {

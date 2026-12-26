@@ -33,6 +33,9 @@ impl Circuit {
                 mirror: false,
                 field_visibility: Default::default(),
                 field_placement: Default::default(),
+                tolerance_pct: None,
+                pin_uses: Default::default(),
+                converter_output: None,
             },
         );
         self.label(net1, x - 5.08);
