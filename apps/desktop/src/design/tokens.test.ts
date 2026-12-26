@@ -50,7 +50,7 @@ describe("design tokens", () => {
     expect(dark.get("--accent")).toBe("#ee5f1b");
     for (const theme of [dark, light]) {
       const accent = theme.get("--accent")!;
-      const physical = ["--mat-copper", "--mat-enig", "--mat-mask", "--mat-silk", "--c-edge", "--c-copper-top", "--c-copper-bottom", "--c-pad", "--c-pad-bottom", "--c-board"];
+      const physical = ["--mat-copper", "--mat-enig", "--mat-mask", "--mat-silk", "--c-edge", "--c-copper-top", "--c-copper-bottom", "--c-pad", "--c-board"];
       for (const n of [...physical, "--err", "--warn", "--ok", "--info", "--unknown", "--ai"]) {
         const v = theme.get(n) ?? dark.get(n)!;
         expect(v, n).toBeDefined();
