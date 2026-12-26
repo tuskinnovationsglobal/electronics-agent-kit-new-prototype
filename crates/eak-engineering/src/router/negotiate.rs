@@ -975,6 +975,13 @@ impl Pending<'_> {
         jobs.map(|j| j.route.open.len()).sum()
     }
 
+    /// Nets with a connection still open.
+    pub(super) fn open_nets(&self) -> BTreeSet<String> {
+        let jobs = self.router.jobs.iter();
+        let open = jobs.filter(|j| !j.route.open.is_empty());
+        open.map(|j| j.net.clone()).collect()
+    }
+
     pub(super) fn finish(mut self) -> Outcome {
         self.router.clean_up();
         self.router.finish(self.passes, self.stagnated)

@@ -765,18 +765,23 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     }
     let pads = smd_pads(p, &geo.copper);
     let mut last = open.clone();
+    // Nets a pair was given up for go first as well: around them it may stay coupled.
+    let mut costly = run.given_up.1.clone();
     for _ in 0..RETRIES {
         let known = first.len();
         first.extend(last.iter().map(|(net, _)| net.clone()));
+        first.append(&mut costly);
         // A run that would be cut short is no better, and makes the result depend on the machine.
         let end = Instant::now().checked_add(took);
         let short = opts.deadline.zip(end).is_some_and(|(d, end)| end > d);
         let spent = run.result.effort_exhausted || short;
-        if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
+        let good = open.is_empty() && run.given_up.0 == 0;
+        if good || spent || first.len() == known || first.len() == run.nets.len() {
             break;
         }
         let (next, left) = settle(p, &opts, &first);
-        if left.len() < open.len() {
+        costly.extend(next.given_up.1.iter().cloned());
+        if (left.len(), next.given_up.0) < (open.len(), run.given_up.0) {
             (run, open) = (next, left.clone());
         }
         last = left;
@@ -1188,6 +1193,8 @@ struct Run {
     /// Nets with open connections before the run, also those it was not asked to route.
     before: BTreeMap<String, usize>,
     open: Vec<negotiate::Open>,
+    /// Pairs routed as two single nets because coupled they left other nets open, and those nets.
+    given_up: (usize, BTreeSet<String>),
 }
 
 /// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
@@ -1216,6 +1223,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
             nets: BTreeMap::new(),
             before,
             open: vec![],
+            given_up: Default::default(),
         };
     };
     let c = &p.constraints;
@@ -1467,6 +1475,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
             nets: BTreeMap::new(),
             before,
             open: vec![],
+            given_up: Default::default(),
         };
     }
     // Only declared pairs with a known gap are routed coupled, and not their short hops, such as
@@ -1565,6 +1574,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         nets.into_iter().cloned().collect()
     };
     let mut nets = unplaced(&placed);
+    let mut costly: BTreeSet<String> = BTreeSet::new();
     let mut open: Vec<negotiate::Open> = vec![];
     // The positive net of a pair that got a serpentine, and the note about it.
     let mut matched: Vec<(String, String)> = vec![];
@@ -1626,6 +1636,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
                     pair_notes.insert(*ci, why);
                     pair_fails.insert(*ci, PairFail::CostsConnections);
                 }
+                costly = coupled_run.open_nets();
                 fuller = Some((alone.finish(), kept));
             }
         }
@@ -1781,6 +1792,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         &pair_fails,
         &conns,
     );
+    let lost = pair_fails.values();
+    let lost = lost.filter(|f| matches!(f, PairFail::CostsConnections));
+    let given_up = (lost.count(), costly);
     let final_grid = grid_with(&env, placed.iter());
     result.congestion = congestion_map(&env, &final_grid).hotspots(5, base.origin, opts.pitch);
     let mut nets: BTreeMap<String, usize> = BTreeMap::new();
@@ -1792,6 +1806,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         nets,
         before,
         open,
+        given_up,
     }
 }
 
