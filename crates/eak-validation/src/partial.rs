@@ -152,7 +152,7 @@ pub fn run(p: &Project, scope: &Scope, since: Option<(&Project, u64)>) -> Result
             degraded.push(("DRC-002".into(), why));
         }
         match since {
-            Some((before, _)) => fast::changes(&State::new(before), &state, &wanted, None).new,
+            Some((before, _)) => fast::changes(&State::new(before), &state, &wanted).new,
             None => found.findings,
         }
     } else {

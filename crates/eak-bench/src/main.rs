@@ -310,7 +310,7 @@ fn fast_tier(p: &eak_core::Project) -> String {
         }
         let start = Instant::now();
         let after = State::new(&p);
-        let c = changes(&before, &after, &RULES, None);
+        let c = changes(&before, &after, &RULES);
         out += &format!(
             "| edit: {name} | {:.1} | {} new, {} fixed |\n",
             ms(start),
