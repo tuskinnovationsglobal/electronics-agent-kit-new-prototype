@@ -860,8 +860,12 @@ mod search_tests {
             .expect("a part with Distributor");
         assert!(with_distributor.matches_query(with_distributor.distributor.as_deref().unwrap()));
         // A bridge that has an oscillator inside is not one.
-        assert!(!builtin::get("CH340C_SOP-16").unwrap().matches_query("oscillator"));
-        assert!(builtin::get("CH340C_SOP-16").unwrap().matches_query("usb uart sop-16"));
+        assert!(!builtin::get("CH340C_SOP-16")
+            .unwrap()
+            .matches_query("oscillator"));
+        assert!(builtin::get("CH340C_SOP-16")
+            .unwrap()
+            .matches_query("usb uart sop-16"));
     }
 }
 

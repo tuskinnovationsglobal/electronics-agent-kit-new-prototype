@@ -162,7 +162,11 @@ fn a_stock_part_is_imported_by_name_from_a_large_library() {
         format!("{base}{padding}{derived})"),
     )
     .unwrap();
-    std::fs::write(share.join("footprints/Pack.pretty/EAK_SOT.kicad_mod"), FOOTPRINT).unwrap();
+    std::fs::write(
+        share.join("footprints/Pack.pretty/EAK_SOT.kicad_mod"),
+        FOOTPRINT,
+    )
+    .unwrap();
 
     let stock = eak_harness::kicad_stock::Stock::find(share.to_str()).unwrap();
     let found = stock.search("zzlinear reg33");

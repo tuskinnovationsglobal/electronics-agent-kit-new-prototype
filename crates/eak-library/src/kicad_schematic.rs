@@ -260,7 +260,11 @@ pub(crate) fn kicad_pads(def: &ComponentDef) -> (BTreeMap<String, String>, Vec<S
         if !names.contains_key(number) {
             // An unused pad must not look like the pad of a pin with its number.
             let taken = def.symbol.pins.iter().any(|p| p.number == *number);
-            let name = if taken { format!("{number}_NC") } else { number.clone() };
+            let name = if taken {
+                format!("{number}_NC")
+            } else {
+                number.clone()
+            };
             names.insert(number.clone(), name);
         }
     }
