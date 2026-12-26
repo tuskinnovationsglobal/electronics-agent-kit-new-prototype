@@ -60,7 +60,10 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
         }
         let r = drc::run(&p);
         // Regression: a net carried by its pour alone was skipped without a word.
-        let said = r.limitations.iter().find(|l| l.contains("the way between the power parts of"));
+        let said = r
+            .limitations
+            .iter()
+            .find(|l| l.contains("the way between the power parts of"));
         let said = said.expect("a limitation that names the nets checked");
         for net in nets {
             assert!(said.contains(net), "{name}: {net} is not checked: {said}");
@@ -72,6 +75,10 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             .collect();
         // 20 A through 1 oz copper stays too much at the pads of an SO-8: that must be said.
         let neck = |m: &str| name == "half_bridge" && m.contains("narrows to");
+        if name == "half_bridge" {
+            let vbat = |m: &str| m.starts_with("pour of VBAT") && m.contains("narrows to");
+            assert!(errors.iter().any(|f| vbat(&f.message)), "{errors:#?}");
+        }
         let others: Vec<_> = errors.iter().filter(|f| !neck(&f.message)).collect();
         assert!(others.is_empty(), "{name}: {others:#?}");
         if name == "buck" {
