@@ -298,7 +298,7 @@ impl Field {
             let long = v.get(i + 1).map(|b| ((b - v[i]) / (G / 20)).max(1));
             long.map_or(BLOCKED, |l| l as u32)
         };
-        let nodes = || (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+        let nodes = move || (0..h).flat_map(move |y| (0..w).map(move |x| (x, y)));
         Field {
             right: nodes().map(|(x, _)| cost(&xs, x)).collect(),
             up: nodes().map(|(_, y)| cost(&ys, y)).collect(),
