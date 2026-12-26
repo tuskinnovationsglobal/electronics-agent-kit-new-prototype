@@ -1414,7 +1414,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       )}
       {help && <ShortcutHelp actions={visibleIn(allActions, ctx).filter((a) => keysOf(a).length > 0)} editor={editorKeys(ctx)} onClose={() => setHelp(false)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
-      {prefs && <SettingsDialog actions={allActions} theme={theme} onTheme={onTheme} onModel={(start) => (setPrefs(false), onSettings(start))} onTerminal={() => (setPrefs(false), apps.find((a) => a.id === "terminal")?.run())} onClose={() => setPrefs(false)} />}
+      {prefs && <SettingsDialog actions={allActions} theme={theme} onTheme={onTheme} onModel={(start) => (setPrefs(false), onSettings(start))} onTerminal={() => (setPrefs(false), apps?.find((a) => a.id === "terminal")?.run())} onClose={() => setPrefs(false)} />}
       {ecoDialog && (
         <EcoPreviewDialog
           preview={ecoDialog}
