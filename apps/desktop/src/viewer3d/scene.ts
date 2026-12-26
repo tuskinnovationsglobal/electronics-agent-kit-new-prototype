@@ -167,8 +167,8 @@ function shapeOf(i: { shape: CopperShape }): Omit<ScenePad, "layer"> {
 /** The footprint's pads back in its own frame: unrotated and seen from its own side. */
 function localPads(fp: FootprintGeom, rotationDeg: number): LocalPad[] {
   const turned = rotationDeg % 180 !== 0;
-  // Bare locating holes carry no lead.
-  return fp.pads.filter((q) => q.plated !== false).map((pad) => {
+  // Bare locating holes carry no lead, and pads on the board's other side none that is drawn.
+  return fp.pads.filter((q) => q.plated !== false && (q.side ?? fp.side) === fp.side).map((pad) => {
     const [dx, dy] = [toMm(pad.position.x - fp.position.x), toMm(pad.position.y - fp.position.y)];
     const [x, y] = rotationDeg === 90 ? [dy, -dx] : rotationDeg === 180 ? [-dx, -dy] : rotationDeg === 270 ? [-dy, dx] : [dx, dy];
     const [sx, sy] = [toMm(pad.size_x), toMm(pad.size_y)];
@@ -225,11 +225,11 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
       for (const pad of fp.pads.filter((q) => q.plated !== false)) {
         const [x, y] = pt(pad.position);
         const base = { shape: pad.shape, x, y, sx: toMm(pad.size_x), sy: toMm(pad.size_y) };
-        // A through-hole pad is copper on both outer layers; an SMD pad only on its footprint's side.
+        // A through-hole pad is copper on both outer layers; an SMD pad on its footprint's side unless it says otherwise.
         if (pad.kind === "tht") {
           pads.push({ ...base, layer: top.key });
           pads.push({ ...base, layer: bottom.key });
-        } else pads.push({ ...base, layer: sideLayer(fp.side).key });
+        } else pads.push({ ...base, layer: sideLayer(pad.side ?? fp.side).key });
       }
     const inst = p.pcb.footprints[fp.id];
     const def = inst ? (p.library?.[inst.component_id] as unknown as ComponentDef | undefined) : undefined;
@@ -256,6 +256,7 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
         height: height != null && height > 0 ? toMm(height) : null,
         halfW: toMm(turned ? fp.half_h : fp.half_w),
         halfH: toMm(turned ? fp.half_w : fp.half_h),
+        openTop: def?.footprint?.body_cavity?.open_top ?? false,
         pads: localPads(fp, rotationDeg),
       },
     });
