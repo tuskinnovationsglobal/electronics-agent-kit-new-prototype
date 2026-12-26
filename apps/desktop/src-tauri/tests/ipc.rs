@@ -1184,7 +1184,7 @@ fn release_check_reads_saved_reports_and_never_releases_with_a_not_run_gate() {
 }
 
 /// F1 / S1 regression (ADR-0048): a saved DRC report with 0 errors but DRC-002 UNKNOWN (nets
-/// with no declared voltage) is shown UNKNOWN, never PASS; its UNKNOWN rule is a blocking
+/// whose voltage is neither declared nor bounded by a declared supply) is shown UNKNOWN, never PASS; its UNKNOWN rule is a blocking
 /// reason naming DRC-002, the clearances gate is UNKNOWN, and the status stays DRAFT.
 #[test]
 fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
@@ -1198,6 +1198,13 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     }
     let s = session();
     open_project(&s, &path(&d), false).unwrap();
+    // Without the voltage of the logic supply, nothing bounds the signal nets (ADR-0104).
+    let supply = C::SetNetVoltage {
+        net: "+3V3".into(),
+        volts: None,
+    };
+    let revision = current_project(&s).unwrap().project.revision;
+    assert!(execute_command(&s, revision, supply).unwrap().accepted);
     let p = current_project(&s).unwrap().project;
     let drc_r = eak_validation::drc::run(&p);
     assert_eq!(drc_r.errors, 0, "{:?}", drc_r.findings);

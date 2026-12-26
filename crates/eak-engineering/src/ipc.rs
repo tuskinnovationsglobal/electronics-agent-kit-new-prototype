@@ -115,11 +115,11 @@ pub enum ClearanceCondition {
     B3,
     /// External, permanent polymer coating.
     B4,
-    /// External component leads, uncoated.
+    /// External conductors with conformal coating over the assembly.
     A5,
-    /// External component leads, with coating.
+    /// External component leads and terminations, uncoated, sea level to 3050 m.
     A6,
-    /// External component leads, conformal coat.
+    /// External component leads and terminations, with conformal coating.
     A7,
 }
 
@@ -239,6 +239,116 @@ pub fn creepage_mm(
     Ok(table[20])
 }
 
+/// Table F.4 column: pollution degree 2, printed wiring material (mm). The column covers material
+/// groups I, II and IIIa.
+pub const CREEPAGE_PD2_PRINTED: [f64; 21] = [
+    0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.063, 0.10, 0.16, 0.25, 0.40, 0.63, 1.0, 1.6,
+    2.0, 2.5, 3.2, 4.0, 5.0,
+];
+
+/// Creepage (mm) between conductors of one printed circuit, for functional insulation: the
+/// printed-wiring columns of IEC 60664-1 Table F.4. Material group IIIb is outside them and uses
+/// the ordinary column. Pollution degree 3 and 4 and more than 1000 V are refused, not guessed.
+pub fn printed_wiring_creepage_mm(
+    voltage_v: f64,
+    pollution_degree: u8,
+    material_group: &str,
+) -> Result<f64, CalcError> {
+    // The ordinary lookup refuses what the table does not cover; its PD1 column is printed wiring.
+    let ordinary = creepage_mm(voltage_v, pollution_degree, material_group)?;
+    if pollution_degree != 2 || material_group == "IIIb" {
+        return Ok(ordinary);
+    }
+    let v = voltage_v.abs();
+    let mut rows = CREEPAGE_V.iter().zip(CREEPAGE_PD2_PRINTED);
+    Ok(rows.find(|(row, _)| v <= **row).map_or(ordinary, |x| x.1))
+}
+
+/// Upper line-to-neutral voltage (V rms) of each IEC 60664-1 Table F.1 row.
+pub const IMPULSE_ROWS_V: [f64; 6] = [50.0, 100.0, 150.0, 300.0, 600.0, 1000.0];
+/// Table F.1: rated impulse voltage (V) per row for overvoltage categories I to IV.
+pub const IMPULSE_V: [[f64; 4]; 6] = [
+    [330.0, 500.0, 800.0, 1500.0],
+    [500.0, 800.0, 1500.0, 2500.0],
+    [800.0, 1500.0, 2500.0, 4000.0],
+    [1500.0, 2500.0, 4000.0, 6000.0],
+    [2500.0, 4000.0, 6000.0, 8000.0],
+    [4000.0, 6000.0, 8000.0, 12000.0],
+];
+/// The preferred impulse voltages (V) and their Table F.2 clearances (mm), inhomogeneous field, up
+/// to 2000 m, before the pollution-degree minimum.
+pub const IMPULSE_CLEARANCE: [(f64, f64); 9] = [
+    (330.0, 0.01),
+    (500.0, 0.04),
+    (800.0, 0.10),
+    (1500.0, 0.50),
+    (2500.0, 1.5),
+    (4000.0, 3.0),
+    (6000.0, 5.5),
+    (8000.0, 8.0),
+    (12000.0, 14.0),
+];
+/// Table F.2: the smallest clearance (mm) for pollution degrees 1 to 4 (degree 1 has none).
+pub const CLEARANCE_FLOOR_MM: [f64; 4] = [0.0, 0.2, 0.8, 1.6];
+/// Table A.2: altitude (m) and the factor for the clearance.
+pub const ALTITUDE_FACTOR: [(f64, f64); 9] = [
+    (2000.0, 1.0),
+    (3000.0, 1.14),
+    (4000.0, 1.29),
+    (5000.0, 1.48),
+    (6000.0, 1.70),
+    (7000.0, 1.95),
+    (8000.0, 2.25),
+    (9000.0, 2.62),
+    (10000.0, 3.02),
+];
+
+/// Clearance (mm) for basic or reinforced insulation, IEC 60664-1: the impulse voltage of the
+/// working voltage and overvoltage category (Table F.1; one step higher when reinforced), its
+/// clearance (Table F.2) and the altitude factor (Table A.2, rounded up to the next row). Cases
+/// outside the transcribed rows are refused, not guessed.
+pub fn iec_clearance_mm(
+    working_v_rms: f64,
+    overvoltage_category: u8,
+    reinforced: bool,
+    pollution_degree: u8,
+    altitude_m: f64,
+) -> Result<f64, CalcError> {
+    let v = working_v_rms.abs();
+    let outside = |what: &str| CalcError::OutOfRange(format!("clearance: {what}"));
+    let row = IMPULSE_ROWS_V.iter().position(|r| v <= *r);
+    let row = row.ok_or_else(|| outside("more than 1000 V rms is outside the table"))?;
+    if !(1..=4).contains(&overvoltage_category) {
+        return Err(outside("the overvoltage category must be 1 to 4"));
+    }
+    let impulse = IMPULSE_V[row][usize::from(overvoltage_category) - 1];
+    impulse_clearance_mm(impulse, reinforced, pollution_degree, altitude_m)
+}
+
+/// The Table F.2 clearance (mm) for an impulse voltage, rounded up to the next preferred one, and
+/// one more step when `reinforced`.
+pub fn impulse_clearance_mm(
+    impulse_v: f64,
+    reinforced: bool,
+    pollution_degree: u8,
+    altitude_m: f64,
+) -> Result<f64, CalcError> {
+    let outside = |what: &str| CalcError::OutOfRange(format!("clearance: {what}"));
+    if !(1..=4).contains(&pollution_degree) {
+        return Err(outside("the pollution degree must be 1 to 4"));
+    }
+    let step = IMPULSE_CLEARANCE.iter().position(|(kv, _)| *kv >= impulse_v);
+    let step = step.map(|i| i + usize::from(reinforced));
+    let (_, mm) = step
+        .and_then(|i| IMPULSE_CLEARANCE.get(i))
+        .ok_or_else(|| outside("an impulse voltage above 12 kV is not transcribed"))?;
+    let (_, factor) = ALTITUDE_FACTOR
+        .iter()
+        .find(|(m, _)| altitude_m <= *m)
+        .ok_or_else(|| outside("above 10000 m is not transcribed"))?;
+    Ok(mm.max(CLEARANCE_FLOOR_MM[usize::from(pollution_degree) - 1]) * factor)
+}
+
 /// Copper cross-section of a plated via barrel, approximated as π·(d+t)·t (mil²).
 pub fn via_wall_area_mil2(drill_mil: f64, plating_mil: f64) -> Result<f64, CalcError> {
     if !(drill_mil > 0.0 && plating_mil > 0.0) {
@@ -348,6 +458,33 @@ mod tests {
         assert!(creepage_mm(250.0, 1, "I").unwrap() < creepage_mm(250.0, 2, "I").unwrap());
         assert!(creepage_mm(1200.0, 2, "I").is_err());
         assert!(creepage_mm(100.0, 3, "I").is_err());
+    }
+
+    #[test]
+    fn iec_clearance_rows() {
+        let mm = |v, ovc, reinforced| iec_clearance_mm(v, ovc, reinforced, 2, 0.0).unwrap();
+        assert_eq!(mm(250.0, 2, false), 1.5);
+        assert_eq!(mm(250.0, 2, true), 3.0);
+        assert_eq!(mm(250.0, 3, false), 3.0);
+        assert_eq!(mm(250.0, 3, true), 5.5);
+        // The pollution degree sets a floor for small impulses.
+        assert_eq!(mm(24.0, 1, false), 0.2);
+        let high = iec_clearance_mm(250.0, 2, false, 2, 2500.0).unwrap();
+        assert!((high - 1.5 * 1.14).abs() < 1e-9);
+        assert!(iec_clearance_mm(1200.0, 2, false, 2, 0.0).is_err());
+        assert!(iec_clearance_mm(1000.0, 4, true, 2, 0.0).is_err());
+        assert!(iec_clearance_mm(250.0, 5, false, 2, 0.0).is_err());
+        assert!(iec_clearance_mm(250.0, 2, false, 2, 12_000.0).is_err());
+    }
+
+    #[test]
+    fn printed_wiring_creepage_rows() {
+        let mm = |v, pd, group| printed_wiring_creepage_mm(v, pd, group).unwrap();
+        assert_eq!(mm(68.0, 2, "IIIa"), 0.10);
+        assert_eq!(mm(250.0, 2, "I"), 1.0);
+        assert_eq!(mm(250.0, 2, "IIIb"), 2.5);
+        assert_eq!(mm(250.0, 1, "IIIa"), 0.56);
+        assert!(printed_wiring_creepage_mm(100.0, 3, "I").is_err());
     }
 
     #[test]

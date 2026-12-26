@@ -698,7 +698,7 @@ fn cli_reads_spacing_tables_with_per_cell_provenance() {
     assert_eq!(t["loader_problems"], json!([]), "{r}");
     assert_eq!(t["compliance_claim"], false);
     let sets = t["datasets"].as_array().unwrap();
-    assert_eq!(sets.len(), 2);
+    assert_eq!(sets.len(), 3);
     for d in sets {
         assert!(d["cells"]
             .as_array()

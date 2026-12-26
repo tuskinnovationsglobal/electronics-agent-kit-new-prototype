@@ -14,7 +14,7 @@ use crate::kicad_project::{board_nets, lose};
 use eak_core::geom::{to_mm, Nm};
 use eak_core::{Constraints, CopperLayer, NetClass, ObjectClass, Project};
 use eak_engineering::clearance::{class_clearance, copper_to_hole, hole_to_hole, required};
-use eak_engineering::power::net_voltage;
+use eak_engineering::isolation::effective;
 use eak_engineering::silk;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -196,7 +196,9 @@ fn copper_cells(c: &Constraints) -> Vec<(String, String, Nm)> {
 
 /// The `.kicad_dru` file: every rule that is not a board minimum or a net class.
 pub fn export_kicad_dru(project: &Project) -> Export {
-    let c = &project.constraints;
+    // With the isolation domain and the derived voltage of every net.
+    let effective = effective(project);
+    let c = effective.as_ref();
     let mut losses = vec![];
     let mut rules = vec![];
     let cells = copper_cells(c);
@@ -214,8 +216,7 @@ pub fn export_kicad_dru(project: &Project) -> Export {
         }
     }
     let nets = board_nets(project);
-    let has_voltage = |n: &&String| net_voltage(c, n).is_some();
-    let live: Vec<&String> = nets.iter().filter(has_voltage).collect();
+    let live: Vec<&String> = nets.iter().collect();
     for (i, a) in live.iter().enumerate() {
         for b in &live[i + 1..] {
             let base = class_clearance(c, a, b).max(c.min_clearance) as f64;
@@ -295,6 +296,9 @@ pub fn export_kicad_dru(project: &Project) -> Export {
     unsaid += silk_cells
         .filter(|m| m.a == ObjectClass::Silk || m.b == ObjectClass::Silk)
         .count();
+    // Their distances are in the rules above, pair by pair; their names and voltages are not.
+    let barriers = c.isolation_domains.len();
+    lose(&mut losses, barriers, "isolation domains, except as clearances,");
     lose(&mut losses, unnamed, "rules of nets KiCad cannot name");
     lose(&mut losses, unsaid, "hole and silkscreen matrix cells");
 

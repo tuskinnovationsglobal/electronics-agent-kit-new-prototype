@@ -2,63 +2,31 @@
 //! (ADR-0044), so a route the router proposes is never one the DRC then reports.
 //!
 //! Between copper of nets `a` and `b` the rule is the largest of the board minimum, the two net
-//! classes' clearances and, when both nets declare a peak working voltage, the IPC-2221B
-//! Table 6-1 spacing for their voltage difference (condition B2 on the outer layers, B1 on inner
-//! layers; the table is not verified against the standard text).
+//! classes' clearances and what the voltage and insulation between them ask for
+//! ([`crate::insulation`]).
 
 use crate::ipc::{self, ClearanceCondition};
-use crate::power::{is_reference_net, net_voltage};
+pub use crate::insulation::condition;
+use crate::insulation;
+use crate::power::is_reference_net;
 use eak_core::{Constraints, CopperLayer, InsulationStandard, Nm, ObjectClass};
 
 /// DRC-019 minimum drill-edge to drill-edge spacing (EAK default, common fabricator practice,
 /// unverified), shared by the DRC and the autorouter.
 pub const HOLE_TO_HOLE_MIN: Nm = 500_000;
 
-fn outer(layer: CopperLayer) -> bool {
-    matches!(layer, CopperLayer::Top | CopperLayer::Bottom)
-}
-
-/// The IPC-2221B condition on `layer`: B1 inner; outer B4 when coated, B3 above 3050 m, else B2
-/// (also when no insulation environment is declared).
-pub fn condition(c: &Constraints, layer: CopperLayer) -> ClearanceCondition {
-    match &c.insulation {
-        _ if !outer(layer) => ClearanceCondition::B1,
-        Some(i) if i.coated => ClearanceCondition::B4,
-        Some(i) if i.altitude_m > 3050.0 => ClearanceCondition::B3,
-        _ => ClearanceCondition::B2,
-    }
-}
-
 /// The voltage part of the rule between nets `a` and `b` on `layer`: the spacing (nm), what it
-/// rests on and the voltage difference (V). `None` unless both nets have a voltage
-/// ([`net_voltage`]: declared, or 0 V for a reference net). A declared
-/// IEC 60664-1 creepage the transcribed table does not cover adds nothing here;
-/// [`spacing_unknown`] reports it.
+/// rests on and the voltage between them (V). `None` when nothing is known about it. The figures
+/// are those of [`crate::insulation`]; a case its tables do not cover adds nothing here, and
+/// [`spacing_unknown`] and DRC-029 report it.
 pub fn voltage_clearance(
     c: &Constraints,
     a: &str,
     b: &str,
     layer: CopperLayer,
 ) -> Option<(f64, String, f64)> {
-    let (va, vb) = (net_voltage(c, a)?, net_voltage(c, b)?);
-    let dv = (va - vb).abs();
-    let cond = condition(c, layer);
-    let mut nm = ipc::clearance_mm(dv, cond) * 1e6;
-    let mut basis = format!("IPC-2221B {cond:?}");
-    let iec = c
-        .insulation
-        .as_ref()
-        .filter(|i| i.standard == InsulationStandard::Iec60664_1);
-    if let Some(i) = iec.filter(|_| outer(layer)) {
-        let (pd, mg) = (i.pollution_degree, &i.material_group);
-        if let Ok(mm) = ipc::creepage_mm(dv, pd, mg) {
-            if mm * 1e6 > nm {
-                nm = mm * 1e6;
-                basis = format!("IEC 60664-1 creepage PD{pd} {mg}");
-            }
-        }
-    }
-    Some((nm, basis, dv))
+    let s = insulation::between(c, a, b, layer)?;
+    Some((s.straight_mm() * 1e6, s.basis(), s.peak_v))
 }
 
 /// Why the voltage part of DRC-002 is not settled (`None` when it is): no insulation declared
@@ -114,7 +82,7 @@ pub fn required(c: &Constraints, a: &str, b: &str, layer: CopperLayer) -> f64 {
         .min_clearance
         .max(class_clearance(c, a, b))
         .max(c.net_pair_clearance(a, b).unwrap_or(0)) as f64;
-    voltage_clearance(c, a, b, layer).map_or(k, |(v, _, _)| k.max(v))
+    insulation::between(c, a, b, layer).map_or(k, |s| k.max(s.straight_mm() * 1e6))
 }
 
 /// The whole DRC-002 rule (nm) between two pieces of copper on `layer`, each given by its net and
@@ -181,8 +149,8 @@ mod tests {
         let dv = |c: &Constraints, a: &str| voltage_clearance(c, a, "HV", CopperLayer::Top);
         assert_eq!(dv(&c, "GND").unwrap().2, 300.0);
         assert!(
-            dv(&c, "A").is_none(),
-            "a signal net has no implicit voltage"
+            dv(&c, "A").is_some_and(|x| x.2 == 300.0),
+            "a mains-class net keeps clear of a net nobody described"
         );
         assert!(spacing_unknown(&c).unwrap().contains("300 V"));
         c.net_voltages_v.insert("GND".into(), 100.0);
@@ -195,20 +163,26 @@ mod tests {
         let mut c = constraints();
         c.net_voltages_v.insert("HV".into(), 300.0);
         c.net_voltages_v.insert("GND".into(), 0.0);
-        // Only one side declared: the voltage part does not apply.
+        // Mains class: basic insulation, 300 V DC in PD2 and group IIIa, on every layer.
+        for layer in [CopperLayer::Top, CopperLayer::Inner(1)] {
+            assert_eq!(required(&c, "GND", "HV", layer), 3_200_000.0);
+            assert_eq!(required(&c, "A", "HV", layer), 3_200_000.0);
+        }
+        // 100 V stays functional; with only one side known the voltage part does not apply.
+        c.net_voltages_v.insert("HV".into(), 100.0);
         assert_eq!(required(&c, "A", "HV", CopperLayer::Top), 400_000.0);
         let outer = required(&c, "GND", "HV", CopperLayer::Top);
         let inner = required(&c, "GND", "HV", CopperLayer::Inner(1));
-        let b2 = ipc::clearance_mm(300.0, ClearanceCondition::B2) * 1e6;
-        let b1 = ipc::clearance_mm(300.0, ClearanceCondition::B1) * 1e6;
+        let b2 = ipc::clearance_mm(100.0, ClearanceCondition::B2) * 1e6;
+        let b1 = ipc::clearance_mm(100.0, ClearanceCondition::B1) * 1e6;
         assert_eq!(outer, b2.max(400_000.0));
         assert_eq!(inner, b1.max(400_000.0));
         assert!(
             outer > 400_000.0,
-            "300 V on an outer layer needs more than the class"
+            "100 V on an outer layer needs more than the class"
         );
         // The difference counts, not each voltage.
-        c.net_voltages_v.insert("GND".into(), 300.0);
+        c.net_voltages_v.insert("GND".into(), 100.0);
         assert_eq!(
             required(&c, "GND", "HV", CopperLayer::Top),
             400_000.0_f64.max(ipc::clearance_mm(0.0, ClearanceCondition::B2) * 1e6)
@@ -219,8 +193,9 @@ mod tests {
     fn declared_insulation_picks_the_condition_and_iec_creepage() {
         use eak_core::Insulation;
         let mut c = constraints();
-        c.net_voltages_v.insert("HV".into(), 300.0);
-        c.net_voltages_v.insert("GND".into(), 0.0);
+        // Both mains class, so functional insulation between them.
+        c.net_voltages_v.insert("HV".into(), 430.0);
+        c.net_voltages_v.insert("GND".into(), 130.0);
         // 300 V needs more than the 0.15 mm minimum at altitude: UNKNOWN until declared.
         assert!(spacing_unknown(&c).is_some());
         let mut ins = Insulation {
@@ -240,8 +215,9 @@ mod tests {
         // IEC 60664-1: the outer-layer rule is at least the creepage.
         ins.standard = InsulationStandard::Iec60664_1;
         ins.altitude_m = 0.0;
+        ins.coated = true;
         c.insulation = Some(ins.clone());
-        let creep = ipc::creepage_mm(300.0, 2, "IIIb").unwrap() * 1e6;
+        let creep = ipc::printed_wiring_creepage_mm(300.0, 2, "IIIb").unwrap() * 1e6;
         let v = voltage_clearance(&c, "GND", "HV", CopperLayer::Top);
         let (nm, basis, _) = v.unwrap();
         assert!(nm >= creep, "{nm} < {creep}");
@@ -258,8 +234,8 @@ mod tests {
     #[test]
     fn routing_spacing_follows_the_declared_insulation() {
         let mut c = constraints();
-        c.net_voltages_v.insert("HV".into(), 300.0);
-        c.net_voltages_v.insert("GND".into(), 0.0);
+        c.net_voltages_v.insert("HV".into(), 430.0);
+        c.net_voltages_v.insert("GND".into(), 130.0);
         let ipc_at = |cond| ipc::clearance_mm(300.0, cond) * 1e6;
         let b2 = required(&c, "GND", "HV", CopperLayer::Top);
         assert_eq!(b2, 400_000.0_f64.max(ipc_at(ClearanceCondition::B2)));
@@ -278,7 +254,7 @@ mod tests {
         let b4 = required(&c, "GND", "HV", CopperLayer::Top);
         assert_eq!(b4, 400_000.0_f64.max(ipc_at(ClearanceCondition::B4)));
         c.insulation = Some(ins(InsulationStandard::Iec60664_1, 0.0, false));
-        let creep = ipc::creepage_mm(300.0, 2, "IIIa").unwrap() * 1e6;
+        let creep = ipc::printed_wiring_creepage_mm(300.0, 2, "IIIa").unwrap() * 1e6;
         assert_eq!(required(&c, "GND", "HV", CopperLayer::Top), b2.max(creep));
         // IEC inner layers: no creepage path, the B1 rule alone.
         assert_eq!(

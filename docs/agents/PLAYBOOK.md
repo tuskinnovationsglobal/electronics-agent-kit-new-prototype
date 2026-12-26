@@ -21,6 +21,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Record rails (voltage range, maximum current), interfaces, environment, board size, layer count and fab limits: `design_spec_set`, or `SetRequirementField` for single values. `get_requirements` lists what is missing and what it blocks.
 - Ask for a missing value, or record it as an assumption with its risk. Never fill a gap with a number you made up.
 - Declare `SetNetVoltage` and `SetNetCurrent` for every rail. Width, clearance and rating checks need them.
+- Mains, relays, optocouplers, isolated supplies: name each separate circuit with `SetIsolationDomain` (with its own `ground`) and the insulation between them with `SetIsolationBarrier`, before placing. Never give the two sides one ground net, and never raise the board's minimum clearance for a few high-voltage nets.
 
 ## 2. Architecture
 

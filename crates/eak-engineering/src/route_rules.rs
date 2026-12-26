@@ -60,6 +60,8 @@ const MAX_WARNINGS: usize = 20;
 /// The routing rules the tracks and vias `ids` of `p` break, one line per object in the way, each
 /// starting with the DRC rule that will report it. Other ids are ignored.
 pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
+    let rules = crate::isolation::effective_project(p);
+    let p = rules.as_ref();
     let board = BoardRules::new(p);
     let mut out = Vec::new();
     for id in ids {

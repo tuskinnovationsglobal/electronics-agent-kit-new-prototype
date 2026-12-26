@@ -2,6 +2,7 @@
 //! thermal-relief spokes, silkscreen over soldermask openings and schematic/PCB consistency.
 
 use crate::holes;
+use crate::insulation::Voltages;
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::geom::{
@@ -11,8 +12,8 @@ use eak_core::geom::{
 use eak_core::{Nm, ObjectClass, PadKind, Point, Project, Rect, RegionObject, Side};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind};
-use eak_engineering::ipc::{self, ClearanceCondition};
-use eak_engineering::power::net_voltage;
+use eak_engineering::insulation::Place;
+use eak_engineering::ipc;
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -276,6 +277,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
 
     // Copper items and pairwise clearance (DRC-002) — sweep on x for efficiency.
+    let voltages = Voltages::new(p);
+    let mut voltage_open: Vec<String> = vec![];
     let items = &geo.copper;
     let boxes: Vec<Rect> = items.iter().map(|i| i.shape.bbox()).collect();
     let classes: Vec<ObjectClass> = items.iter().map(|i| holes::object_class(p, i)).collect();
@@ -291,19 +294,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         for r in &c.net_pair_rules {
             m = m.max(r.clearance);
         }
-        let vmax = c
-            .net_voltages_v
-            .values()
-            .fold(0.0f64, |a, &b| a.max(b.abs()));
-        // Broad-phase bound: the worst IPC-2221B condition (B3) or a declared creepage.
-        let mut v_nm = ipc::clearance_mm(vmax * 2.0, ClearanceCondition::B3) * 1e6;
-        if let Some(i) = &c.insulation {
-            let (pd, mg) = (i.pollution_degree, &i.material_group);
-            if let Ok(mm) = ipc::creepage_mm(vmax * 2.0, pd, mg) {
-                v_nm = v_nm.max(mm * 1e6);
-            }
-        }
-        m.max(v_nm as i64)
+        // Broad-phase bound of the voltage and isolation part.
+        m.max((eak_engineering::insulation::largest_mm(&voltages.c) * 1e6).ceil() as i64)
     };
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by_key(|&i| boxes[i].min.x);
@@ -327,12 +319,15 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             let mut req = c.min_clearance.max(class) as f64;
             let mut basis = "net class".to_string();
             // The same rule the interactive router keeps (ADR-0044).
-            if let Some((v_req, cond, dv)) =
-                eak_engineering::clearance::voltage_clearance(c, &a.net, &b.net, a.layer)
-            {
-                if v_req > req {
-                    req = v_req;
-                    basis = format!("{cond} for {dv:.0} V (unverified table)");
+            let need = voltages.need(&a.net, &b.net, a.layer, Place::Apart);
+            if let Some(s) = &need.firm {
+                if s.straight_mm() * 1e6 > req {
+                    req = s.straight_mm() * 1e6;
+                    let (kind, volts) = (s.kind.label(), s.peak_v);
+                    basis = format!(
+                        "{}, {kind} insulation for {volts:.0} V (unverified table)",
+                        s.basis()
+                    );
                 }
             }
             // Phase 1 C5 (ADR-0046): the clearance-matrix cell of the two object classes and
@@ -405,6 +400,17 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                         mm(req)
                     )),
                 );
+            } else if let Some(s) = need.bound.filter(|s| d < s.straight_mm() * 1e6 - 1.0) {
+                // Too close only if an undeclared net has the highest voltage its supplies allow.
+                let nets = voltages.undeclared([&a.net, &b.net]).join(" and ");
+                voltage_open.push(format!(
+                    "{la} ({}) and {lb} ({}) are {} apart, less than the {} for up to {:.0} V: declare the voltage of {nets}",
+                    a.net,
+                    b.net,
+                    mm(d),
+                    mm(s.straight_mm() * 1e6),
+                    s.peak_v
+                ));
             }
         }
     }
@@ -1082,14 +1088,14 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let via_unknown = via_current(p, &carried.checked, &mut f);
     // DRC-028: DC voltage drop along the routed copper.
     let drop_unknown = voltage_drop(p, &mut f);
-    // DRC-029..031: IEC-style creepage/clearance, thermal power density, and requirements traceability.
-    let iec_unknown = crate::requirements::iec_creepage_clearance(p, &mut f);
+    // DRC-029..031: insulation distances, thermal power density, and requirements traceability.
+    let insulation_unknown = crate::insulation::check(p, geo, &voltages, &mut f);
     let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
     let req_trace = crate::requirements::trace_requirements(p, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
-        rule("DRC-002", "Copper clearance", format!("min {}, net classes, declared net voltages, clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 B2 for declared voltages (table unverified against standard text)"),
+        rule("DRC-002", "Copper clearance", format!("min {}, net classes, net voltages and insulation (declared, or bounded by the supplies of the parts on a net), clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 and IEC 60664-1 for voltages (tables unverified against standard text)"),
         rule("DRC-003", "Shorts between nets", "", "EAK"),
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
         rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
@@ -1137,9 +1143,9 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     ));
     rules.push(rule(
         "DRC-029",
-        "IEC-style creepage and clearance",
-        "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude",
-        "IEC-60664-1 (table not verified against standard text)",
+        "Insulation distances (clearance and creepage)",
+        crate::insulation::PARAMETERS,
+        crate::insulation::SOURCE,
     ));
     rules.push(rule(
         "DRC-030",
@@ -1195,7 +1201,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
         "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
-        "Creepage (surface path) analysis — only voltage-based clearance (air gap) is checked"
+        "Creepage paths longer than the straight distance (slots, cut-outs, board edges); DRC-029 uses the straight distance"
             .into(),
         "Solder-mask sliver and paste checks".into(),
         "Acid traps and copper slivers".into(),
@@ -1219,9 +1225,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
+    limitations.extend(crate::insulation::LIMITATIONS.iter().map(|l| l.to_string()));
+    let nets: BTreeSet<String> = items.iter().map(|i| i.net.clone()).collect();
+    limitations.extend(voltages.derivation(&nets));
     limitations.extend(undeclared_nets_not_evaluated(p));
     limitations.extend(crate::current::limitations(&currents, &carried));
-    let (no_current, no_voltage) = undeclared_nets(p, items);
+    let (no_current, no_voltage) = undeclared_nets(p, items, &voltages);
     let mut report = Report::new("DRC", p, rules, f, not_implemented, limitations);
     // Fail-closed: a current/voltage rule over nets with no declared value checked nothing for
     // those nets, so it is UNKNOWN (never PASS) until the value is declared (EVALUATION C1).
@@ -1239,6 +1248,14 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         );
         report = report.degrade("DRC-002", CheckState::Unknown, &why);
     }
+    if !voltage_open.is_empty() {
+        let more = voltage_open.len() - 1;
+        let mut why = voltage_open.swap_remove(0);
+        if more > 0 {
+            why += &format!(" (and {more} more places)");
+        }
+        report = report.degrade("DRC-002", CheckState::Unknown, &why);
+    }
     for (rule, why) in pair_unknown {
         report = report.degrade(rule, CheckState::Unknown, &why);
     }
@@ -1248,7 +1265,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     if let Some(why) = drop_unknown {
         report = report.degrade("DRC-028", CheckState::Unknown, &why);
     }
-    if let Some(why) = iec_unknown {
+    if let Some(why) = insulation_unknown {
         report = report.degrade("DRC-029", CheckState::Unknown, &why);
     }
     if let Some(why) = thermal_unknown {
@@ -1429,8 +1446,13 @@ pub fn unenforced_cells() -> Vec<String> {
     out
 }
 
-/// Copper nets with no declared current, and with no voltage (a reference net is 0 V).
-fn undeclared_nets(p: &Project, items: &[copper::CopperItem]) -> (Vec<String>, Vec<String>) {
+/// Copper nets with no declared current, and with no voltage: neither declared, nor bounded by the
+/// supplies of the parts on them (a reference net is 0 V).
+fn undeclared_nets(
+    p: &Project,
+    items: &[copper::CopperItem],
+    voltages: &Voltages,
+) -> (Vec<String>, Vec<String>) {
     let c = &p.constraints;
     let nets: BTreeSet<String> = items
         .iter()
@@ -1442,7 +1464,7 @@ fn undeclared_nets(p: &Project, items: &[copper::CopperItem]) -> (Vec<String>, V
     };
     (
         missing(&|n| c.net_currents_a.contains_key(n)),
-        missing(&|n| net_voltage(c, n).is_some()),
+        missing(&|n| voltages.known(n)),
     )
 }
 
@@ -1461,9 +1483,10 @@ pub fn undeclared_nets_not_evaluated(p: &Project) -> Vec<String> {
         .filter(|n| !c.net_currents_a.contains_key(*n))
         .map(String::as_str)
         .collect();
+    let voltages = Voltages::new(p);
     let no_voltage: Vec<&str> = nets
         .iter()
-        .filter(|n| net_voltage(c, n).is_none())
+        .filter(|n| !voltages.known(n))
         .map(String::as_str)
         .collect();
     let mut out = Vec::new();

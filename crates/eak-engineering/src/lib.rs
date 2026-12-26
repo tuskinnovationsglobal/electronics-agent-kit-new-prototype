@@ -4,6 +4,8 @@
 //! * `calc`    – circuit calculations and engineering value parsing.
 //! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
 //!   reset, divider) planned as parts, nets and computed values (ADR-0077).
+//! * `insulation` – clearance and creepage between two nets: tables, insulation kinds (ADR-0104).
+//! * `isolation` – barrier parts, isolation domains and derived voltages from the schematic.
 //! * `netlist` – schematic connectivity → canonical nets.
 //! * `board`   – the one derived board geometry (outline, copper, fills, holes, silk) that DRC,
 //!   connectivity, the 3D scene and the desktop views all read (ADR-0052).
@@ -41,8 +43,10 @@ pub mod current;
 pub mod domain;
 pub mod fill_view;
 pub mod impedance;
+pub mod insulation;
 pub mod interactive;
 pub mod ipc;
+pub mod isolation;
 pub mod netlist;
 pub mod pair_rules;
 pub mod pathres;

@@ -75,6 +75,8 @@ pub struct Spacing {
     pub creepage_mm: f64,
     /// A table that does not cover this case: the distances are not settled.
     pub unknown: Option<CalcError>,
+    /// Declared test voltage across the barrier (V rms).
+    pub test_v_rms: Option<f64>,
     ovc: u8,
     pollution: u8,
     group: &'static str,
@@ -96,8 +98,11 @@ impl Spacing {
 
     pub fn clearance_basis(&self) -> String {
         if self.iec_clearance {
+            let test = self.test_v_rms.map_or(String::new(), |v| {
+                format!(", test voltage {v:.0} V rms")
+            });
             format!(
-                "IEC 60664-1 Tables F.1 and F.2, OVC {}, PD{}",
+                "IEC 60664-1 Tables F.1 and F.2, OVC {}, PD{}{test}",
                 ["I", "II", "III", "IV"][usize::from(self.ovc.clamp(1, 4)) - 1],
                 self.pollution
             )
@@ -108,7 +113,7 @@ impl Spacing {
 
     pub fn creepage_basis(&self) -> String {
         format!(
-            "IEC 60664-1 creepage PD{} {}, Table F.4",
+            "IEC 60664-1 Table F.4 creepage for PD{} {}, against the straight distance",
             self.pollution, self.group
         )
     }
@@ -189,7 +194,7 @@ pub fn spacing(
         _ => None,
     };
     let kind = match barrier {
-        Some(k) => k,
+        Some(b) => b.insulation,
         None if across && rms_v > TOUCH_LIMIT_V_RMS => InsulationKind::Basic,
         None if across => InsulationKind::Functional,
         None => {
@@ -219,6 +224,7 @@ pub fn spacing(
         clearance_mm: 0.0,
         creepage_mm: 0.0,
         unknown: None,
+        test_v_rms: None,
         ovc: ovc.max().unwrap_or(DEFAULT_OVC),
         pollution,
         group: named.copied().unwrap_or("?"),
@@ -242,13 +248,25 @@ pub fn spacing(
             0.0
         }
     };
+    // The peak of the test voltage, taken as an impulse voltage.
+    let test_v = barrier.and_then(|b| b.test_v_rms);
+    let tested = test_v.map_or(0.0, |v| {
+        keep(ipc::impulse_clearance_mm(
+            v * std::f64::consts::SQRT_2,
+            false,
+            pollution,
+            altitude,
+        ))
+    });
+    out.test_v_rms = test_v;
     if kind == InsulationKind::Functional {
         let creepage = if iec && layer.is_outer() {
             keep(ipc::printed_wiring_creepage_mm(rms_v, pollution, group))
         } else {
             0.0
         };
-        out.clearance_mm = ipc_mm;
+        out.iec_clearance = tested > ipc_mm;
+        out.clearance_mm = ipc_mm.max(tested);
         out.creepage_mm = creepage;
         return Some(out);
     }
@@ -256,6 +274,7 @@ pub fn spacing(
     let air = keep(ipc::iec_clearance_mm(
         rms_v, out.ovc, reinforced, pollution, altitude,
     ));
+    let air = air.max(tested);
     // The transcribed column mixes in printed-wiring values below 50 V, which are not for basic
     // insulation: the 50 V row stands in for the lower ones and is never too small.
     let surface = keep(ipc::creepage_mm(rms_v.max(50.0), pollution, group));
@@ -284,7 +303,10 @@ pub fn largest_mm(c: &Constraints) -> f64 {
     let surface = ipc::creepage_mm(rms.max(50.0), pollution, group).unwrap_or(0.0) * 2.0;
     let air = ipc::iec_clearance_mm(rms, ovc, true, pollution, altitude);
     let air = air.or_else(|_| ipc::iec_clearance_mm(rms, ovc, false, pollution, altitude));
-    ipc_mm.max(surface).max(air.unwrap_or(0.0))
+    let tests = c.isolation_barriers.iter().filter_map(|b| b.test_v_rms);
+    let test_peak = tests.fold(0.0, f64::max) * std::f64::consts::SQRT_2;
+    let tested = ipc::impulse_clearance_mm(test_peak, false, pollution, altitude);
+    ipc_mm.max(surface).max(air.unwrap_or(0.0)).max(tested.unwrap_or(0.0))
 }
 
 #[cfg(test)]
@@ -314,6 +336,7 @@ mod tests {
             nets: vec![net.into()],
             working_v_rms,
             ovc,
+            ground: None,
         };
         c.isolation_domains = vec![
             domain("LOGIC", "GND", 5.0, 1),
@@ -323,6 +346,7 @@ mod tests {
             a: "LOGIC".into(),
             b: "MAINS".into(),
             insulation,
+            test_v_rms: None,
         }));
         c.net_voltages_v.insert("L".into(), 354.0);
         c
@@ -349,6 +373,21 @@ mod tests {
         // Nobody rated the barrier: basic, and said so.
         let s = between(&mains(2, None), "L", "GND", TOP).unwrap();
         assert_eq!((s.kind, s.declared), (Basic, false));
+    }
+
+    /// An Ethernet port: 1500 V rms between a 57 V line and the logic, whatever the working voltage.
+    #[test]
+    fn a_test_voltage_sets_the_clearance() {
+        let mut c = mains(1, Some(InsulationKind::Functional));
+        c.isolation_domains[1].working_v_rms = 57.0;
+        c.net_voltages_v.insert("L".into(), 57.0);
+        let need = |c: &Constraints| between(c, "L", "GND", CopperLayer::Inner(1)).unwrap();
+        assert!(need(&c).clearance_mm < 0.2);
+        c.isolation_barriers[0].test_v_rms = Some(1500.0);
+        let s = need(&c);
+        assert_eq!(s.clearance_mm, 1.5);
+        assert!(s.basis().contains("1500 V rms"), "{}", s.basis());
+        assert!(largest_mm(&c) >= 1.5);
     }
 
     /// Regression: a 68 V bus set the distance for the whole board, whatever the insulation basis.

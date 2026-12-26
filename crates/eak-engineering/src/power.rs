@@ -327,13 +327,13 @@ pub fn is_reference_net(name: &str) -> bool {
 }
 
 /// The working voltage of `net`: the declared value, else 0 V for a reference net, which is what
-/// every other voltage is measured from. A declared value wins (an isolated or lifted ground);
+/// every other voltage is measured from, and for the ground of an isolation domain. A declared value wins (an isolated or lifted ground);
 /// `None` for any other net without one.
 pub fn net_voltage(c: &Constraints, net: &str) -> Option<f64> {
     c.net_voltages_v
         .get(net)
         .copied()
-        .or_else(|| is_reference_net(net).then_some(0.0))
+        .or_else(|| (is_reference_net(net) || c.is_domain_ground(net)).then_some(0.0))
 }
 
 /// Track-only drop per net with a declared current.

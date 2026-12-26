@@ -319,10 +319,11 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
 
     let mut g = from_findings(
         "clearances",
-        "Track, pad, via and zone clearances (net class, declared voltages, holes, board edge)",
+        "Track, pad, via and zone clearances (net class, voltages, insulation, holes, board edge)",
         &drc,
         &[
             ("DRC-002", Error),
+            ("DRC-029", Error),
             ("DRC-018", Error),
             ("DRC-034", Error),
             ("DRC-005", Error),
@@ -335,12 +336,12 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
     }
     // ADR-0048: DRC-002 UNKNOWN (a net with no declared voltage, or a configured clearance-matrix
     // cell no rule checks) means part of the clearance check did not run: never PASS.
-    if let Some(rr) = drc
-        .rule_results
-        .iter()
-        .find(|r| r.rule_id == "DRC-002" && r.state == crate::state::CheckState::Unknown)
-    {
-        unknown_unless_failed(&mut g, format!("DRC-002 is UNKNOWN: {}", rr.reason));
+    // The insulation distances of DRC-029 count the same way.
+    for rr in drc.rule_results.iter().filter(|r| {
+        ["DRC-002", "DRC-029"].contains(&r.rule_id.as_str())
+            && r.state == crate::state::CheckState::Unknown
+    }) {
+        unknown_unless_failed(&mut g, format!("{} is UNKNOWN: {}", rr.rule_id, rr.reason));
     }
     // Net-class clearance applies to every net; the voltage part only to declared nets.
     g.reasons.extend(drc::undeclared_nets_not_evaluated(p));

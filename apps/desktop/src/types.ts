@@ -433,6 +433,8 @@ export type Command =
   | { type: "SetRuleConfig"; rule_id: string; config: RuleConfig | null }
   | { type: "SetClearanceCell"; a: ObjectClass; b: ObjectClass; clearance: Nm | null }
   | { type: "SetNetPairClearance"; net_a: string; net_b: string; clearance: Nm | null }
+  | { type: "SetIsolationDomain"; domain: IsolationDomain }
+  | { type: "SetIsolationBarrier"; a: string; b: string; insulation: InsulationKind | null; test_v_rms?: number | null }
   | { type: "SetLayerCount"; count: number; board_thickness?: Nm | null; /** Delete the copper on removed layers. */ force?: boolean; /** Drop every stack-up edit and take the template. */ reset?: boolean }
   | { type: "SetStackup"; stackup: Stackup }
   | { type: "SetManufacturing"; config: ManufacturingConfig }
@@ -1516,6 +1518,8 @@ export interface Constraints {
   clearance_matrix?: ClearanceCell[];
   /** Net-to-net clearances (schema v7, Phase 1 C5). */
   net_pair_rules?: NetPairRule[];
+  isolation_domains?: IsolationDomain[];
+  isolation_barriers?: IsolationBarrier[];
   /** Blind/buried via spans the board allows besides through vias (schema v8, ADR-0055). */
   via_spans?: ViaSpanRule[];
   /** Declared differential pairs (schema v8, ADR-0055). */
@@ -1572,6 +1576,21 @@ export interface ClearanceCell {
   a: ObjectClass;
   b: ObjectClass;
   clearance: Nm;
+}
+export type InsulationKind = "functional" | "basic" | "reinforced";
+/** A circuit that insulation separates from the others (ADR-0104). */
+export interface IsolationDomain {
+  name: string;
+  nets: string[];
+  working_v_rms: number;
+  ovc: number;
+  ground?: string | null;
+}
+export interface IsolationBarrier {
+  a: string;
+  b: string;
+  insulation: InsulationKind;
+  test_v_rms?: number | null;
 }
 export interface NetPairRule {
   net_a: string;

@@ -271,8 +271,53 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     e.extend(engineering_inputs(c));
+    e.extend(isolation(c));
     // Schema-v9 requirement record (ADR-0057): status rules, catalogue keys, references.
     e.extend(p.requirement_set.problems());
+    e
+}
+
+/// Isolation domains and barriers (ADR-0104): usable figures, one domain per net, one entry per
+/// pair of declared domains.
+fn isolation(c: &crate::ir::Constraints) -> Vec<String> {
+    let mut e = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    let mut nets = std::collections::BTreeMap::new();
+    for d in &c.isolation_domains {
+        if d.name.trim().is_empty() || !names.insert(d.name.as_str()) {
+            e.push(format!("isolation domain {:?} needs a name of its own", d.name));
+        }
+        if !(d.working_v_rms.is_finite() && d.working_v_rms > 0.0) {
+            e.push(format!("isolation domain {}: the working voltage must be positive", d.name));
+        }
+        if !(1..=4).contains(&d.ovc) {
+            e.push(format!("isolation domain {}: the overvoltage category must be 1 to 4", d.name));
+        }
+        if d.nets.windows(2).any(|w| w[0] >= w[1]) || d.nets.iter().any(|n| n.is_empty()) {
+            e.push(format!("isolation domain {}: nets must be named, sorted and unique", d.name));
+        }
+        if d.ground.as_ref().is_some_and(|g| !d.nets.contains(g)) {
+            e.push(format!("isolation domain {}: its ground must be one of its nets", d.name));
+        }
+        for net in &d.nets {
+            if let Some(other) = nets.insert(net.as_str(), d.name.as_str()) {
+                e.push(format!("net {net} is in the isolation domains {other} and {}", d.name));
+            }
+        }
+    }
+    let mut pairs = std::collections::BTreeSet::new();
+    for b in &c.isolation_barriers {
+        if b.test_v_rms.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
+            e.push(format!("isolation barrier {}/{}: the test voltage must be positive", b.a, b.b));
+        }
+        let known = names.contains(b.a.as_str()) && names.contains(b.b.as_str());
+        if b.a >= b.b || !known || !pairs.insert((b.a.as_str(), b.b.as_str())) {
+            e.push(format!(
+                "isolation barrier {}/{} must join two declared domains in order, once",
+                b.a, b.b
+            ));
+        }
+    }
     e
 }
 

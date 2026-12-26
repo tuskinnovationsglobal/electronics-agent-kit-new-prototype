@@ -20,7 +20,7 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 
 | Area | State |
 |---|---|
-| Design model | One EAK-IR, **schema v12**, with migration from older files. 105 typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
+| Design model | One EAK-IR, **schema v13**, with migration from older files. 107 typed commands with revision checks, batch, undo/redo, journal, crash recovery and project lock |
 | Schematic editor | Multi-sheet: place, wire, labels, power ports, buses, off-page connectors, multi-select, rotate, mirror, copy/paste, groups, find/replace, annotation. Dragging keeps wires horizontal and vertical; pin labels sit on short stubs; field texts can be moved. Sheets have a size and title block, and placing a part off the page is refused |
 | Circuit blocks | `AddCircuitBlock` computes, places and wires one of eight common circuits as one undo step: USB-C sink, LDO, MCU minimum, I2C pull-ups, LED, crystal, reset button, divider. For agents and the CLI; the app has no button for it ([guide](docs/agents/CIRCUIT_BLOCKS.md)) |
 | Schematic layout | `LayoutSchematic` places and wires a sheet from its netlist. It and `TidySheet` work on a copy and are refused if the netlist would change |

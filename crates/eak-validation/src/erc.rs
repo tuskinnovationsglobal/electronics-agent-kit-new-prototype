@@ -152,7 +152,9 @@ pub fn run(p: &Project) -> Report {
                     )),
                 );
             }
-            if is_ground_pin(&pin.pin_name) && connected && !is_ground_net(&net.name) {
+            let own_ground = p.constraints.is_domain_ground(&net.name);
+            if is_ground_pin(&pin.pin_name) && connected && !is_ground_net(&net.name) && !own_ground
+            {
                 f.push(
                     finding(
                         "ERC-012",
@@ -166,8 +168,8 @@ pub fn run(p: &Project) -> Report {
                     )
                     .key(&pin_key)
                     .fix(format!(
-                        "Connect {} pin {} ({}) to the ground net instead of {}, or rename the net if {} is a ground.",
-                        pin.refdes, pin.pin, pin.pin_name, net.name, net.name
+                        "If {} is the ground of a separate circuit (the primary side of an isolated supply, say), leave it apart and declare it: SetIsolationDomain with \"ground\": \"{}\". Never rename it to, or join it with, the ground on the other side of a transformer or optocoupler: that removes the isolation. Otherwise connect {} pin {} ({}) to the ground of its own circuit.",
+                        net.name, net.name, pin.refdes, pin.pin, pin.pin_name
                     )),
                 );
             }
@@ -385,13 +387,26 @@ pub fn run(p: &Project) -> Report {
                 .iter()
                 .filter(|n| is_reference_net(n))
                 .count();
-            let severity = if grounds > 0 { Error } else { Warning };
+            let c = &p.constraints;
+            let labels = net.label_names.iter();
+            let domains: BTreeSet<&str> = labels
+                .filter_map(|n| c.isolation_domain(n))
+                .map(|d| d.name.as_str())
+                .collect();
+            let joined = domains.len() > 1;
+            let severity = if grounds > 0 || joined { Error } else { Warning };
+            let isolation = if joined {
+                let names: Vec<&str> = domains.into_iter().collect();
+                format!("; this joins the isolation domains {}", names.join(" and "))
+            } else {
+                String::new()
+            };
             f.push(
                 finding(
                     "ERC-005",
                     severity,
                     format!(
-                        "one net carries several names: {}",
+                        "one net carries several names: {}{isolation}",
                         net.label_names.join(", ")
                     ),
                     net.label_ids.clone(),
@@ -589,6 +604,20 @@ pub fn run(p: &Project) -> Report {
         }
     }
 
+    for (symbol, refdes, net) in eak_engineering::isolation::shorted_barriers(p, &nl) {
+        let at = p.schematic.symbols.get(&symbol).map(|s| s.position);
+        f.push(
+            finding(
+                "ERC-012",
+                Error,
+                format!("{refdes} is there to isolate two circuits, but {net} is on both sides of it: there is no isolation"),
+                vec![symbol],
+                at,
+            )
+            .key(&format!("isolation:{net}"))
+            .fix(format!("Give each side of {refdes} nets of its own, with separate grounds under different names, and declare them with SetIsolationDomain.")),
+        );
+    }
     bus_and_port_checks(p, &nl, &mut f);
     let stress_unknown = crate::stress::check(p, &nl, &mut f);
     let tj_unknown = crate::stress::junction(p, &mut f);
@@ -615,7 +644,7 @@ pub fn run(p: &Project) -> Report {
             "more than one Output/PowerOut on a net",
             "EAK",
         ),
-        rule("ERC-005", "Multiple net names", "a warning; an error when one of the names is a ground", "EAK"),
+        rule("ERC-005", "Multiple net names", "a warning; an error when one of the names is a ground or the names are in different isolation domains", "EAK"),
         rule("ERC-006", "Duplicate reference designator", "", "EAK"),
         rule("ERC-007", "Unannotated symbol", "", "EAK"),
         rule("ERC-008", "Dangling wire", "", "EAK"),
@@ -635,7 +664,7 @@ pub fn run(p: &Project) -> Report {
         rule(
             "ERC-012",
             "Ground/supply pin mis-connection",
-            "pin-name patterns",
+            "pin-name patterns; the declared ground of an isolation domain is a ground. One net on both sides of an isolating part (relay, optocoupler, isolator, transformer, class Y capacitor) is an error",
             "DESK erc.py (reimplemented)",
         ),
         rule(

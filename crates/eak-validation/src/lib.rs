@@ -12,6 +12,7 @@ pub mod erc;
 pub mod footprint;
 pub mod gates;
 pub mod holes;
+mod insulation;
 pub mod mech;
 mod pairs;
 pub mod pin_pad;

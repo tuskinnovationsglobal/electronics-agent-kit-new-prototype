@@ -695,13 +695,21 @@ pub fn fill_zone_raw_with_relief(
             allowed[r * grid.cols + c] = true;
         }
     }
+    // The voltage and isolation rule between the nets counts where it asks for more (ADR-0104).
+    let rules = crate::isolation::effective(p);
+    let mut gaps: BTreeMap<&str, f64> = BTreeMap::new();
     for it in copper
         .iter()
         .filter(|i| i.layer == z.layer && i.net != z.net)
     {
+        let gap = *gaps.entry(&it.net).or_insert_with(|| {
+            crate::insulation::between(&rules, &z.net, &it.net, z.layer)
+                .map_or(0.0, |s| s.straight_mm() * 1e6)
+                .max(z.clearance.max(0) as f64)
+        });
         let keepout = Shape {
             core: it.shape.core.clone(),
-            radius: it.shape.radius + z.clearance.max(0) as f64 + halo,
+            radius: it.shape.radius + gap + halo,
         };
         grid.mark(&keepout, |i| allowed[i] = false);
     }
@@ -725,7 +733,7 @@ pub fn fill_zone_raw_with_relief(
         let other_halo = adaptive_fill_pitch(&ob) as f64 * 0.71;
         let keepout = Shape {
             core: Core::Polygon(o.outline.clone()),
-            radius: zone_clearance(&p.constraints, o, z) + halo + other_halo,
+            radius: zone_clearance(&rules, o, z) + halo + other_halo,
         };
         grid.mark(&keepout, |i| allowed[i] = false);
     }
