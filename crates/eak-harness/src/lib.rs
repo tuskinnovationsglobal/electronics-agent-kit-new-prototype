@@ -19,6 +19,8 @@
 //!   open (single writer), and its client.
 //! * `route`    – picks the running app's engine (socket) or a direct engine under the project
 //!   lock, and invokes a tool.
+//! * `intake`   – the strict check of arguments, revision and names before a tool runs, and the
+//!   refusals that say what to send instead (ADR-0101).
 //! * `listing`  – the core tool set an MCP client is shown and the tools that find the rest
 //!   (ADR-0083).
 //! * `stage`    – stage gates before the PCB and a release export, and the human waiver
@@ -41,8 +43,10 @@ pub mod design;
 pub mod endpoint;
 pub mod engineering;
 pub mod eyes;
+pub mod intake;
 pub mod intel;
 pub mod kicad_export;
+pub mod kicad_stock;
 pub mod knowledge;
 pub mod listing;
 pub mod mcp;
