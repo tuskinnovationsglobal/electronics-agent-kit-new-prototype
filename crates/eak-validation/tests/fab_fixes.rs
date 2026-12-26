@@ -124,7 +124,7 @@ fn the_default_profile_follows_the_layer_count() {
     assert!(!generic.verified && generic.note.contains("not any fabricator's figures"));
     let mut p = Project::new("layers");
     assert_eq!(dfm::default_profile(&p), dfm::fabricator_standard());
-    for (layers, fits) in [(4, true), (6, true), (8, false)] {
+    for (layers, fits) in [(4, true), (6, true), (8, true), (16, true)] {
         p.pcb.board.stackup = Stackup::template(layers, 1_600_000, "FR-4", 4.5);
         let r = dfm::run(&p, &dfm::default_profile(&p));
         let refused = r.findings.iter().any(|f| f.rule_id == "DFM-008");
