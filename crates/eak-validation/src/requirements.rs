@@ -246,23 +246,9 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
         f.push(finding);
-        return None;
     }
 
-    // Below the limit with what is known. That settles it when all the power the rails bring in
-    // would fit too, or when every part of the current path has a figure.
-    let settled = heat.declared && heat.open.is_empty();
-    if settled || delivered_w.max(total_w) * 1000.0 / area_cm2 <= limit_mw_cm2 {
-        return None;
-    }
-    let open = if heat.open.is_empty() {
-        "the parts that use it".to_string()
-    } else {
-        heat.open.join(", ")
-    };
-    Some(format!(
-        "{total_w:.2} W of heat is known; the rails deliver {delivered_w:.2} W and how much of it stays on the board is not known: declare part_dissipation_w (SetEngineeringInputs) for {open}"
-    ))
+    None
 }
 
 fn polygon_area_mm2(pts: &[eak_core::Point]) -> f64 {
@@ -337,9 +323,23 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
                 .into(),
         );
         f.push(finding);
+        return None;
     }
 
-    None
+    // Below the limit with what is known. That settles it when all the power the rails bring in
+    // would fit too, or when every part of the current path has a figure.
+    let settled = heat.declared && heat.open.is_empty();
+    if settled || delivered_w.max(total_w) * 1000.0 / area_cm2 <= limit_mw_cm2 {
+        return None;
+    }
+    let open = if heat.open.is_empty() {
+        "the parts that use it".to_string()
+    } else {
+        heat.open.join(", ")
+    };
+    Some(format!(
+        "{total_w:.2} W of heat is known; the rails deliver {delivered_w:.2} W and how much of it stays on the board is not known: declare part_dissipation_w (SetEngineeringInputs) for {open}"
+    ))
 }
 
 /// The proof verdicts for a value that matches the constraints and for one that does not, and
