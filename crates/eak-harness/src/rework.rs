@@ -966,14 +966,12 @@ fn session_from_plan(plan_id: &str) -> Option<&str> {
 /// an interactive terminal and the typed phrase matches; agents running commands through pipes,
 /// MCP or `eak call` cannot pass this gate. Returns the process exit code.
 pub fn approve_cli(ctx: &CallContext, plan_id: &str, fp: &str) -> i32 {
-    use std::io::{BufRead, IsTerminal, Write};
     let Some(dir) = ctx.project.dir.as_ref() else {
         eprintln!("eak rework approve: no project (pass --project)");
         return 2;
     };
-    if !std::io::stdin().is_terminal() {
-        eprintln!("eak rework approve: needs an interactive terminal; approval is a human step and is not available to agents, MCP or `eak call`");
-        return 1;
+    if let Err(code) = crate::person::present("rework approve") {
+        return code;
     }
     let Some(sid) = session_from_plan(plan_id) else {
         eprintln!("eak rework approve: {plan_id} is not a plan id");
@@ -1013,12 +1011,8 @@ pub fn approve_cli(ctx: &CallContext, plan_id: &str, fp: &str) -> i32 {
     }
     println!("Everything else in the project is preserved and verified after each repair. This approves the changes above only; it does not make the design manufacturing-ready.");
     let phrase = format!("approve {plan_id}");
-    print!("Type '{phrase}' to approve: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != phrase {
-        eprintln!("not approved");
-        return 1;
+    if let Err(code) = crate::person::confirmed("rework approve", &phrase) {
+        return code;
     }
     let who = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))

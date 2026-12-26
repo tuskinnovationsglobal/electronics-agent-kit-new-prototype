@@ -287,14 +287,12 @@ pub fn routing_waivers(dir: Option<&Path>, p: &Project) -> Vec<GateWaiver> {
 /// Refused unless stdin is an interactive terminal and the typed phrase matches. Returns the
 /// process exit code.
 pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
-    use std::io::IsTerminal;
     let Some(dir) = ctx.project.dir.as_ref() else {
         eprintln!("eak gate waive: no project (pass --project)");
         return 2;
     };
-    if !std::io::stdin().is_terminal() {
-        eprintln!("eak gate waive: needs an interactive terminal; a waiver is a human step and is not available to agents, MCP or `eak call`");
-        return 1;
+    if let Err(code) = crate::person::present("gate waive") {
+        return code;
     }
     if crate::routing_gate::names_findings(fp) {
         return crate::routing_gate::waive_cli(ctx, dir, fp, reason);
@@ -342,7 +340,7 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         println!("  {rule}: {message}");
     }
     println!("This records YOUR decision to go on in spite of this. It fixes and checks nothing.");
-    let who = match crate::approval::confirmed("gate waive", &format!("waive {fp}")) {
+    let who = match crate::person::confirmed("gate waive", &format!("waive {fp}")) {
         Ok(who) => who,
         Err(code) => return code,
     };

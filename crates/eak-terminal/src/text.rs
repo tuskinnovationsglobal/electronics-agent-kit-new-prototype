@@ -75,9 +75,31 @@ pub fn looks_like_prompt(line: &str) -> bool {
         || l.contains("press enter")
 }
 
+/// Whether `data` is a terminal's answer to "where is the cursor?" (`ESC [ row ; column R`), alone
+/// or among other answers.
+pub fn reports_cursor(data: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(data);
+    text.split("\x1b[").skip(1).any(|part| {
+        let numbers = part.split_once('R').and_then(|(n, _)| n.split_once(';'));
+        numbers.is_some_and(|(row, col)| {
+            let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            number(row) && number(col)
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cursor_report_is_told_from_typing() {
+        assert!(reports_cursor(b"\x1b[1;1R"));
+        assert!(reports_cursor(b"\x1b[?62;22c\x1b[12;80R"));
+        assert!(!reports_cursor(b"echo R;1R\r"));
+        assert!(!reports_cursor(b"\x1b[A"));
+        assert!(!reports_cursor(b"\x1b[;R"));
+    }
 
     #[test]
     fn strips_colour_osc_and_cursor_codes() {

@@ -2114,6 +2114,13 @@ pub fn run() {
                                         eprintln!("eak-desktop: revision event not emitted: {e}");
                                     }
                                 });
+                            if let (Some(t), Ok(id)) = (
+                                handle.try_state::<terminal::TerminalState>(),
+                                req.context.session_id.parse(),
+                            ) {
+                                let ok = out["ok"] == serde_json::json!(true);
+                                t.manager.note_call(id, &req.tool, ok);
+                            }
                             if dir.as_deref().map(eak_harness::approval_request::stamp) != asked {
                                 if let Err(e) = handle.emit(sync::APPROVALS_EVENT, ()) {
                                     eprintln!("eak-desktop: approval event not emitted: {e}");
@@ -2405,6 +2412,11 @@ fn terminal_state(app: &tauri::App) -> terminal::TerminalState {
         .ok()
         .map(|d| d.join("terminal-agents.json"));
     manager.add_agents(terminal::discover_launchers(agents_file.as_deref()).1);
+    manager.set_launcher(Arc::new(agents::Launchpad {
+        locator: None,
+        cli: eak_terminal::find_cli(),
+        data: data.clone(),
+    }));
     manager.set_welcome(Arc::new(|root: &Path| {
         terminal::welcome(root, &eak_terminal::withheld_variables())
     }));

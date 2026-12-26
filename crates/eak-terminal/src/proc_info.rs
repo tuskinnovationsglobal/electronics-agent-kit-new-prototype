@@ -22,6 +22,59 @@ pub fn name(_pid: u32) -> Option<String> {
     None
 }
 
+/// The processes above `pid`, nearest first.
+#[cfg(target_os = "linux")]
+pub fn ancestors(pid: u32) -> Vec<u32> {
+    // The name in the second field may hold spaces; the parent is the second word after it.
+    let parent = |p: u32| -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{p}/stat")).ok()?;
+        let after = stat.rsplit_once(')')?.1;
+        after.split_whitespace().nth(1)?.parse().ok()
+    };
+    chain(pid, parent)
+}
+
+#[cfg(windows)]
+pub fn ancestors(pid: u32) -> Vec<u32> {
+    let procs = win::take_snapshot();
+    let parent = |p: u32| procs.iter().find(|e| e.pid == p).map(|e| e.parent);
+    chain(pid, parent)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn ancestors(_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn chain(pid: u32, parent: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut at = pid;
+    while let Some(p) = parent(at).filter(|p| *p > 1 && *p != pid && !out.contains(p)) {
+        out.push(p);
+        at = p;
+    }
+    out
+}
+
+/// This process and, on Windows, every process on the same console: the shell of the terminal is
+/// one of them even when a program between it and this process has ended.
+#[cfg(windows)]
+pub fn console_pids() -> Vec<u32> {
+    use windows_sys::Win32::System::Console::GetConsoleProcessList;
+    let mut pids = vec![0u32; 256];
+    // SAFETY: the buffer is valid for the length passed; the call writes at most that many.
+    let n = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+    pids.truncate((n as usize).min(pids.len()));
+    pids.push(std::process::id());
+    pids
+}
+
+#[cfg(not(windows))]
+pub fn console_pids() -> Vec<u32> {
+    vec![std::process::id()]
+}
+
 /// True when the kernel reports the process asleep in a terminal read with its standard
 /// input on a terminal — i.e. it is waiting for the user to type.
 #[cfg(target_os = "linux")]
@@ -65,10 +118,24 @@ pub fn agent(pid: u32, known: &[String]) -> Option<(String, Vec<String>)> {
 /// `claude.cmd` -> `cmd.exe` -> `node.exe cli.js`.
 #[cfg(windows)]
 pub fn agent(pid: u32, known: &[String]) -> Option<(String, Vec<String>)> {
+    agent_within(pid, known, 4)
+}
+
+/// The known agent this process itself is.
+pub fn agent_itself(pid: u32, known: &[String]) -> Option<String> {
+    #[cfg(windows)]
+    let found = agent_within(pid, known, 1);
+    #[cfg(not(windows))]
+    let found = agent(pid, known);
+    found.map(|(name, _)| name)
+}
+
+#[cfg(windows)]
+fn agent_within(pid: u32, known: &[String], levels: usize) -> Option<(String, Vec<String>)> {
     let argv = |p| win::command_line(p).unwrap_or_default();
     let procs = win::snapshot();
     let mut level = vec![pid];
-    for _ in 0..4 {
+    for _ in 0..levels {
         for &p in &level {
             let Some(exe) = procs.iter().find(|e| e.pid == p).map(|e| e.exe.as_str()) else {
                 continue;
@@ -229,7 +296,7 @@ mod win {
         procs
     }
 
-    fn take_snapshot() -> Vec<Proc> {
+    pub fn take_snapshot() -> Vec<Proc> {
         let mut out = Vec::new();
         // SAFETY: the snapshot handle is checked and closed; the entry is a plain struct whose
         // dwSize is set as the API requires.

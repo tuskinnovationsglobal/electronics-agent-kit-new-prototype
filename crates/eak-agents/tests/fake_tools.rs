@@ -229,7 +229,7 @@ fn fake_tools_probe_connect_disconnect_and_run_headless() {
         std::fs::read_to_string(bin.join("codex.session"))
             .unwrap()
             .trim(),
-        format!("mcp_servers.eak.env_vars=[\"EAK_SESSION_ID\",\"EAK_HARNESS_APPLY_MODE\"] {id2} propose")
+        format!("mcp_servers.eak.env_vars=[\"EAK_SESSION_ID\",\"EAK_HARNESS_APPLY_MODE\",\"EAK_SESSION_AGENT\",\"EAK_AGENT_MODEL\",\"EAK_AGENT_CAPABILITIES\",\"EAK_TERMINAL_API_FILE\"] {id2} propose")
     );
     let told = std::fs::read_to_string(bin.join("codex.instructions")).unwrap();
     assert!(told.starts_with("developer_instructions=\""), "{told}");

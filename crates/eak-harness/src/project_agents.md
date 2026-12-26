@@ -12,6 +12,9 @@ session does have EAK's MCP tools, they are the same tools and you can use them 
 3. `eak stage`: where this design stands, what holds each gate and what to do next
 4. `eak tools`: every tool on one line; `eak tools <NAME>` gives the full schema of one
 
+Several agents on one design: `eak agent launch` starts another in the app's terminal (the guide has a
+section on it), and the `weft_*` tools carry messages. Wait with `eak agent wait`; do not poll files.
+
 ## Rules
 
 - Change the design only with typed `eak` commands, such as `eak exec <REV> '<COMMAND_JSON>'` or

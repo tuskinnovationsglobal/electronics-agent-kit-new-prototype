@@ -38,7 +38,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Folder (inside the project) holding the flow records.
@@ -1660,14 +1659,12 @@ fn report(engine: &mut Engine, root: &Path) -> Result<Value, Fail> {
 /// is an interactive terminal and the typed confirmation matches; agents running commands
 /// through pipes cannot pass this gate. Returns the process exit code.
 pub fn approve_cli(ctx: &CallContext, revision: u64, fp: &str) -> i32 {
-    use std::io::{BufRead, IsTerminal};
     let Some(dir) = ctx.project.dir.as_ref() else {
         eprintln!("eak design approve: no project (pass --project)");
         return 2;
     };
-    if !std::io::stdin().is_terminal() {
-        eprintln!("eak design approve: needs an interactive terminal; approval is a human step and is not available to agents, MCP or `eak call`");
-        return 1;
+    if let Err(code) = crate::person::present("design approve") {
+        return code;
     }
     let root = dir.join(FLOW_DIR);
     let Some(report) = std::fs::read_to_string(report_path(&root, revision))
@@ -1695,12 +1692,8 @@ pub fn approve_cli(ctx: &CallContext, revision: u64, fp: &str) -> i32 {
         report.pointer("/body/label_counts").cloned().unwrap_or(Value::Null),
     );
     let phrase = format!("approve r{revision}");
-    print!("Type '{phrase}' to approve: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != phrase {
-        eprintln!("not approved");
-        return 1;
+    if let Err(code) = crate::person::confirmed("design approve", &phrase) {
+        return code;
     }
     let who = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
