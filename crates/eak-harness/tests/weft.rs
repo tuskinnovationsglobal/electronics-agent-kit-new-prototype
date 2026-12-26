@@ -453,7 +453,10 @@ fn a_named_agent_has_one_identity_and_waits_for_messages() {
         &dir,
         "claude-code",
         "11",
-        &[("EAK_SESSION_AGENT", "layout"), ("EAK_AGENT_TOOL", "claude-code")],
+        &[
+            ("EAK_SESSION_AGENT", "layout"),
+            ("EAK_AGENT_TOOL", "claude-code"),
+        ],
     );
     layout.ok("create_project", json!({"dir": dir, "name": "Named"}));
     let mut lead = Client::start_env(
@@ -473,7 +476,10 @@ fn a_named_agent_has_one_identity_and_waits_for_messages() {
 
     // By name, and by the identity the session had before.
     for to in ["layout", "agent:claude-code@11"] {
-        let sent = lead.ok("weft_send", json!({"kind": "finding", "to": to, "body": "look"}));
+        let sent = lead.ok(
+            "weft_send",
+            json!({"kind": "finding", "to": to, "body": "look"}),
+        );
         assert_eq!(sent["sent"]["to"], "agent:layout@11", "{sent}");
     }
     let env = layout.call("weft_agents", json!({}));

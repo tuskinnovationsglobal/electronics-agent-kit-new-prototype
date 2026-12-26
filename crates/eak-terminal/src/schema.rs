@@ -45,8 +45,16 @@ const fn method(name: &'static str, about: &'static str, params: &'static [Param
 
 const ID: Param = need("id", "integer", "session id");
 const AGENT: Param = need("name", "string", "agent name");
-const CWD: Param = may("cwd", "string", "working directory; default: the space's folder");
-const NAME: Param = may("name", "string", "session name; default: the program and a number");
+const CWD: Param = may(
+    "cwd",
+    "string",
+    "working directory; default: the space's folder",
+);
+const NAME: Param = may(
+    "name",
+    "string",
+    "session name; default: the program and a number",
+);
 const SHELL: Param = may("shell", "string", "shell path; default: the system's");
 const COMMAND: Param = may(
     "command",

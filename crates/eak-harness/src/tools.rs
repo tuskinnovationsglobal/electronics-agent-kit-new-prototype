@@ -944,7 +944,10 @@ fn dispatch(
         // `route` answers these; here the project is held, and a wait would hold it too.
         Category::Agent => Err(fail(
             ErrorCode::Precondition,
-            format!("{} does not run against a project: call it with `eak` or through eak-mcp", spec.name),
+            format!(
+                "{} does not run against a project: call it with `eak` or through eak-mcp",
+                spec.name
+            ),
         )),
         // Discovery needs no project, but a client that sends its project context (the MCP
         // server, any app-endpoint client) must still get an answer rather than a refusal.

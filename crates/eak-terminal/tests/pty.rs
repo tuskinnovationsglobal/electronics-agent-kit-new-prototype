@@ -919,6 +919,9 @@ fn a_command_sent_right_after_the_start_runs_and_restart_starts_again() {
     dispatch(&m, "session.run", run).unwrap();
     wait_output(&m, n, "again-43");
     let clean = dispatch(&m, "session.read", json!({"id": id, "clean": true})).unwrap();
-    assert!(clean["text"].as_str().unwrap().contains("again-43"), "{clean}");
+    assert!(
+        clean["text"].as_str().unwrap().contains("again-43"),
+        "{clean}"
+    );
     m.close(n).unwrap();
 }

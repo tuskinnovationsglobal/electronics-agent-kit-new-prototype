@@ -348,11 +348,7 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
         "agent.wait" => {
             let until = opt::<String>(&params, "until")?.unwrap_or_else(|| "idle".into());
             let ms = opt::<u64>(&params, "timeout_ms")?.unwrap_or(60_000);
-            m.wait_agent(
-                &name()?,
-                &until,
-                Duration::from_millis(ms.min(MAX_WAIT_MS)),
-            )
+            m.wait_agent(&name()?, &until, Duration::from_millis(ms.min(MAX_WAIT_MS)))
         }
         "agent.stop" => to_value(m.stop_agent(&name()?)?),
         "agent.hook" => {
@@ -377,12 +373,8 @@ pub const NOT_RUNNING: &str = "the EAK desktop app is not running";
 
 /// Client: send one request using the API file and return its result.
 pub fn request(api_file: &Path, method: &str, params: Value) -> Result<Value, String> {
-    let text = std::fs::read_to_string(api_file).map_err(|e| {
-        format!(
-            "{NOT_RUNNING}: cannot read {}: {e}",
-            api_file.display()
-        )
-    })?;
+    let text = std::fs::read_to_string(api_file)
+        .map_err(|e| format!("{NOT_RUNNING}: cannot read {}: {e}", api_file.display()))?;
     let info: ApiInfo = serde_json::from_str(&text).map_err(|e| format!("bad API file: {e}"))?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, info.port));
     let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))

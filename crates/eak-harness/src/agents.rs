@@ -23,7 +23,8 @@ const LONGEST_MESSAGE: usize = 8_000;
 /// Name, description and schema of every `agent_*` tool.
 pub(crate) fn tools() -> Vec<(&'static str, &'static str, Value)> {
     let name = || str_schema("the agent's name");
-    let seconds = |d: &str| json!({"type": "integer", "minimum": 1, "maximum": 600, "description": d});
+    let seconds =
+        |d: &str| json!({"type": "integer", "minimum": 1, "maximum": 600, "description": d});
     let count = |d: &str| json!({"type": "integer", "minimum": 0, "description": d});
     let flag = |d: &str| json!({"type": "boolean", "description": d});
     vec![
@@ -190,7 +191,8 @@ fn call(file: &Path, ctx: &CallContext, tool: &str, args: &Value) -> Result<Valu
     }
 }
 
-const HOW: &str = "agent <tools|launch|list|send|read|wait|stop>; `eak --help` shows their arguments";
+const HOW: &str =
+    "agent <tools|launch|list|send|read|wait|stop>; `eak --help` shows their arguments";
 
 /// `eak agent ...` as a tool call.
 pub(crate) fn parse(words: &[String]) -> Result<(String, Value), String> {
@@ -248,7 +250,11 @@ pub(crate) fn parse(words: &[String]) -> Result<(String, Value), String> {
                 .collect();
             return Err(format!(
                 "agent {sub}: unknown option --{flag}; it takes: {}",
-                if all.is_empty() { "none".into() } else { all.join(" ") }
+                if all.is_empty() {
+                    "none".into()
+                } else {
+                    all.join(" ")
+                }
             ));
         }
     }
@@ -301,8 +307,8 @@ fn event(v: &Value) -> Option<Value> {
 }
 
 /// `eak agent hook`: run by the hooks EAK gives a launched tool. It reads the event on stdin and
-/// tells the app. It prints nothing (some tools give a hook's output to the model) and always
-/// succeeds, because a failing hook would get in the agent's way.
+/// tells the app. It prints nothing on stdout (some tools give that to the model) and always
+/// succeeds, because a failing hook would get in the agent's way; why it failed goes to stderr.
 pub(crate) fn hook() {
     let mut text = String::new();
     let read = std::io::stdin()
@@ -313,12 +319,18 @@ pub(crate) fn hook() {
         .and_then(|s| s.parse::<u64>().ok());
     let file = std::env::var_os(ENV_API_FILE).map(PathBuf::from);
     let (Ok(_), Some(id), Some(file)) = (read, session, file) else {
+        eprintln!("eak agent hook: not in a session of the EAK app");
         return;
     };
-    let said = serde_json::from_str::<Value>(&text).ok();
-    if let Some(mut params) = said.as_ref().and_then(event) {
-        params["id"] = json!(id);
-        let _ = request(&file, "agent.hook", params);
+    // PowerShell may put a byte order mark before what it pipes.
+    let said = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok();
+    let Some(mut params) = said.as_ref().and_then(event) else {
+        eprintln!("eak agent hook: no event on stdin");
+        return;
+    };
+    params["id"] = json!(id);
+    if let Err(e) = request(&file, "agent.hook", params) {
+        eprintln!("eak agent hook: {e}");
     }
 }
 
@@ -332,17 +344,25 @@ mod tests {
 
     #[test]
     fn the_command_line_becomes_a_tool_call() {
-        let (tool, args) =
-            parse(&words("launch --name layout --tool claude --model opus --dry-run")).unwrap();
+        let (tool, args) = parse(&words(
+            "launch --name layout --tool claude --model opus --dry-run",
+        ))
+        .unwrap();
         assert_eq!(tool, "agent_launch");
         let want = json!({"name": "layout", "tool": "claude", "model": "opus", "dry_run": true});
         assert_eq!(args, want);
         let (tool, args) = parse(&words("send layout place the input part")).unwrap();
         assert_eq!(tool, "agent_send");
-        assert_eq!(args, json!({"name": "layout", "text": "place the input part"}));
+        assert_eq!(
+            args,
+            json!({"name": "layout", "text": "place the input part"})
+        );
         let (tool, args) = parse(&words("wait layout --until idle --timeout 90")).unwrap();
         assert_eq!(tool, WAIT);
-        assert_eq!(args, json!({"name": "layout", "until": "idle", "timeout_s": 90}));
+        assert_eq!(
+            args,
+            json!({"name": "layout", "until": "idle", "timeout_s": 90})
+        );
         assert_eq!(parse(&words("tools")).unwrap().0, "agent_list");
     }
 
@@ -350,7 +370,9 @@ mod tests {
     fn a_wrong_command_line_says_what_is_valid() {
         let e = parse(&words("launch --nme x")).unwrap_err();
         assert!(e.contains("--name") && e.contains("--dry-run"), "{e}");
-        assert!(parse(&words("wait a --timeout soon")).unwrap_err().contains("whole number"));
+        assert!(parse(&words("wait a --timeout soon"))
+            .unwrap_err()
+            .contains("whole number"));
         assert!(parse(&words("stop a b")).unwrap_err().contains("`b`"));
         assert!(parse(&words("start a")).unwrap_err().contains("launch"));
         assert!(parse(&[]).is_err());
@@ -374,8 +396,9 @@ mod tests {
     fn without_the_app_the_answer_says_so() {
         let nowhere = std::env::temp_dir().join("eak-no-app-here/terminal-api.json");
         let ctx = CallContext::from_env();
-        let Fail(code, message, details) =
-            call(&nowhere, &ctx, "agent_list", &json!({})).err().unwrap();
+        let Fail(code, message, details) = call(&nowhere, &ctx, "agent_list", &json!({}))
+            .err()
+            .unwrap();
         assert_eq!(code, ErrorCode::AppUnreachable);
         assert!(message.starts_with(NOT_RUNNING), "{message}");
         assert!(details["next"].as_str().unwrap().contains("desktop app"));

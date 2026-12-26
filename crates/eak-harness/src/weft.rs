@@ -146,12 +146,24 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    AgentRegistered { agent: AgentCard },
-    TaskCreated { task: Task },
-    TaskStatus { task_id: String, status: TaskStatus },
-    Message { message: Message },
+    AgentRegistered {
+        agent: AgentCard,
+    },
+    TaskCreated {
+        task: Task,
+    },
+    TaskStatus {
+        task_id: String,
+        status: TaskStatus,
+    },
+    Message {
+        message: Message,
+    },
     /// A named point other agents wait for. What an agent said, not a check by EAK.
-    Milestone { name: String, note: String },
+    Milestone {
+        name: String,
+        note: String,
+    },
 }
 
 /// One journal line: who did what, when (Unix ms), at which project revision.
@@ -467,7 +479,10 @@ pub(crate) fn unread(dir: &Path, ctx: &CallContext) -> Option<usize> {
     let me = state.agents.get(&agent_id(ctx))?;
     let seen = read_marks(dir).get(&me.id).copied().unwrap_or(0);
     let mail = state.messages.iter();
-    Some(mail.filter(|(seq, m)| *seq > seen && is_mail(me, m)).count())
+    Some(
+        mail.filter(|(seq, m)| *seq > seen && is_mail(me, m))
+            .count(),
+    )
 }
 
 /// Size of the journal: it changes when anybody sends anything.
@@ -497,12 +512,17 @@ fn corrected(state: &State, dir: &Path, me: &str, args: &Value) -> Option<Value>
     let mut fixed = args.clone();
     let others: Vec<&AgentCard> = state.agents.values().filter(|a| a.id != me).collect();
     let to = text(args, "to");
-    let known = [ENGINEER, EVERYONE].contains(&to) || state.agents.contains_key(&recipient(state, to));
+    let known =
+        [ENGINEER, EVERYONE].contains(&to) || state.agents.contains_key(&recipient(state, to));
     if kind == "review_request" && (to.is_empty() || to == EVERYONE) {
         fixed["to"] = json!(ENGINEER);
     } else if !to.is_empty() && !known || kind == "delegate" && (to.is_empty() || to == EVERYONE) {
         // The name inside an id of another session, else the only other agent there is.
-        let name = to.trim_start_matches("agent:").split('@').next().unwrap_or("");
+        let name = to
+            .trim_start_matches("agent:")
+            .split('@')
+            .next()
+            .unwrap_or("");
         let named = recipient(state, name);
         fixed["to"] = match (&others[..], state.agents.contains_key(&named)) {
             (_, true) if named != me => json!(named),
@@ -736,13 +756,7 @@ fn send(engine: &Engine, dir: &Path, ctx: &CallContext, args: &Value) -> Result<
     post(engine, dir, &state, &me, args).map_err(|f| with_try(&state, dir, &me, args, f))
 }
 
-fn post(
-    engine: &Engine,
-    dir: &Path,
-    state: &State,
-    me: &str,
-    args: &Value,
-) -> Result<Value, Fail> {
+fn post(engine: &Engine, dir: &Path, state: &State, me: &str, args: &Value) -> Result<Value, Fail> {
     let me = me.to_string();
     let kind: MessageKind = enum_arg(args, "kind")?.ok_or_else(|| {
         invalid("kind is required: delegate, context_share, status, finding, review_request, review_verdict or blocker")
@@ -1084,9 +1098,24 @@ mod tests {
             ..card(id)
         };
         let log = vec![
-            entry(1, Event::AgentRegistered { agent: named("agent:claude-code@7", "claude-code", &[]) }),
-            entry(2, Event::AgentRegistered { agent: named("agent:layout@3", "layout", &[]) }),
-            entry(3, Event::AgentRegistered { agent: named("agent:layout@7", "layout", &["agent:claude-code@7"]) }),
+            entry(
+                1,
+                Event::AgentRegistered {
+                    agent: named("agent:claude-code@7", "claude-code", &[]),
+                },
+            ),
+            entry(
+                2,
+                Event::AgentRegistered {
+                    agent: named("agent:layout@3", "layout", &[]),
+                },
+            ),
+            entry(
+                3,
+                Event::AgentRegistered {
+                    agent: named("agent:layout@7", "layout", &["agent:claude-code@7"]),
+                },
+            ),
         ];
         let s = replay(&log);
         assert_eq!(s.agents.len(), 2, "the duplicate is gone: {:?}", s.agents);
@@ -1101,14 +1130,20 @@ mod tests {
         let nowhere = Path::new("/nowhere");
         let mut s = State::default();
         for (seq, id) in [(1, "agent:a@1"), (2, "agent:b@2")] {
-            let agent = AgentCard { name: id[6..7].into(), ..card(id) };
+            let agent = AgentCard {
+                name: id[6..7].into(),
+                ..card(id)
+            };
             s.agents.insert(id.into(), agent);
             s.registered.insert(id.into(), seq);
         }
         let fix = |s: &State, v: Value| corrected(s, nowhere, "agent:a@1", &v);
         let sent = json!({"kind": "delegate", "to": "agent:b@99", "body": "Place C1\nand C2"});
         let got = fix(&s, sent).unwrap();
-        assert_eq!((&got["to"], &got["title"]), (&json!("agent:b@2"), &json!("Place C1")));
+        assert_eq!(
+            (&got["to"], &got["title"]),
+            (&json!("agent:b@2"), &json!("Place C1"))
+        );
         let got = fix(&s, json!({"kind": "finding", "title": "ERC clean"})).unwrap();
         assert_eq!(got["body"], "ERC clean");
         // Which status, only the sender knows; and no task is this agent's.
@@ -1123,10 +1158,19 @@ mod tests {
     fn only_the_waiting_calls_wait() {
         let wait = |tool: &str, v: Value| wants_to_wait(tool, &v).map(|d| d.as_secs());
         assert_eq!(wait("weft_inbox", json!({"wait_s": 5})), Some(5));
-        assert_eq!(wait("weft_inbox", json!({"wait_s": 9999})), Some(LONGEST_WAIT_S));
+        assert_eq!(
+            wait("weft_inbox", json!({"wait_s": 9999})),
+            Some(LONGEST_WAIT_S)
+        );
         assert_eq!(wait("weft_inbox", json!({})), None);
-        assert_eq!(wait("weft_milestone", json!({"action": "set", "wait_s": 5})), None);
-        assert_eq!(wait("weft_milestone", json!({"action": "wait", "wait_s": 5})), Some(5));
+        assert_eq!(
+            wait("weft_milestone", json!({"action": "set", "wait_s": 5})),
+            None
+        );
+        assert_eq!(
+            wait("weft_milestone", json!({"action": "wait", "wait_s": 5})),
+            Some(5)
+        );
         assert_eq!(wait("weft_send", json!({"wait_s": 5})), None);
     }
 

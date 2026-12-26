@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn the_alternate_screen_gives_the_main_one_back() {
-        assert_eq!(shown(4, 20, "main\r\n\x1b[?1049hfull"), ["full"]);
+        assert_eq!(shown(4, 20, "main\r\n\x1b[?1049h\x1b[Hfull"), ["full"]);
         let back = "main\r\n\x1b[?1049hfull\x1b[?1049lnext";
         assert_eq!(shown(4, 20, back), ["main", "next"]);
     }
@@ -358,7 +358,9 @@ mod tests {
     #[test]
     fn odd_codes_never_move_outside_the_screen() {
         let mut t = Screen::new(3, 10);
-        t.feed("\x1b[99;99Hz\x1b[99S\x1b[99T\x1b[99L\x1b[99M\x1b[5;2r\x1b[99P\x1b[99@\x1b[99X\x1b[");
+        t.feed(
+            "\x1b[99;99Hz\x1b[99S\x1b[99T\x1b[99L\x1b[99M\x1b[5;2r\x1b[99P\x1b[99@\x1b[99X\x1b[",
+        );
         t.feed("\x1b[2;3r\x1b[1;1H\x1bM\x1bD\x1b[1J\x1b[1K\x1b[3J\x1bc\x1b[?1049l");
         assert!(t.cursor().0 <= 3 && t.cursor().1 <= 10);
     }

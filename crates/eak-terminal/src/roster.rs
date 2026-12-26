@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 
 /// How long a launch waits for the tool unless the caller says otherwise.
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(60);
-/// A tool with hooks reports its start through one; after this its screen counts too (it may be
-/// asking whether to trust the folder, which comes before any hook).
-const HOOK_GRACE: Duration = Duration::from_secs(8);
+/// A tool with hooks reports its start through one. When its screen has stood still this long
+/// without that, it is probably asking whether to trust the folder, which comes before any hook.
+const HOOK_GRACE: Duration = Duration::from_secs(15);
 /// How long `agent.send` waits for the tool's hook to confirm the message.
-const CONFIRM_WAIT: Duration = Duration::from_secs(8);
+const CONFIRM_WAIT: Duration = Duration::from_secs(15);
 /// A program that takes a paste needs a moment before Enter means "submit".
 const BEFORE_ENTER: Duration = Duration::from_millis(200);
 /// After a message was typed the agent counts as working this long, until it shows what it does.
@@ -275,7 +275,10 @@ impl Manager {
                 let why = "its question was answered in the terminal".into();
                 return (AgentState::Working, "guess", why);
             }
-            let why = h.detail.clone().unwrap_or_else(|| "said by its hook".into());
+            let why = h
+                .detail
+                .clone()
+                .unwrap_or_else(|| "said by its hook".into());
             return (h.state, "hook", why);
         }
         let last = self.last_line(info.id);
@@ -289,8 +292,11 @@ impl Manager {
             Source::Process | Source::Heuristic => "guess",
         };
         let asks = text::looks_like_prompt(&last);
-        if a.hooks && source == "guess" && st.state != State::Running && !just_typed {
-            // No hook has spoken yet, so this is a question from before the tool's own start.
+        if a.hooks && source == "guess" {
+            if self.still_for(info.id) < HOOK_GRACE {
+                let why = "its hooks have not reported a start yet".into();
+                return (AgentState::Starting, "process", why);
+            }
             let why = "its hooks have not reported a start: it probably asks something first, such as whether to trust the folder";
             return (AgentState::NeedsInput, source, why.into());
         }
@@ -308,6 +314,13 @@ impl Manager {
         let g = self.lock();
         let line = g.sessions.get(&id).filter(|s| s.shown);
         line.map(|s| s.last_line()).unwrap_or_default()
+    }
+
+    /// How long a session has printed nothing.
+    fn still_for(&self, id: SessionId) -> Duration {
+        let g = self.lock();
+        let s = g.sessions.get(&id);
+        s.map(|s| s.last_output.elapsed()).unwrap_or_default()
     }
 
     fn typed_after(&self, id: SessionId, at: Instant) -> bool {
@@ -442,10 +455,7 @@ impl Manager {
         dry_run: bool,
     ) -> Result<Value, String> {
         check_name(&request.name)?;
-        for (what, dir) in [
-            ("project_dir", &request.project_dir),
-            ("cwd", &request.cwd),
-        ] {
+        for (what, dir) in [("project_dir", &request.project_dir), ("cwd", &request.cwd)] {
             if !dir.is_dir() {
                 return Err(format!("{what} is not a folder: {}", dir.display()));
             }
@@ -521,18 +531,18 @@ impl Manager {
         loop {
             let v = self.agent(name)?;
             let waited = start.elapsed();
-            let judged = !plan.hooks || waited >= HOOK_GRACE;
             match (v.state, v.state_source) {
                 (AgentState::Exited, _) => {
                     return Err(format!("it ended at once ({}){}", v.detail, self.said(id)))
                 }
-                (AgentState::Starting, _) if waited >= timeout => {
+                (AgentState::Starting, _)
+                    if waited >= timeout && self.last_line(id).is_empty() =>
+                {
                     let secs = timeout.as_secs();
                     return Err(format!("it showed nothing for {secs} s"));
                 }
-                (AgentState::Starting, _) => {}
                 (_, "hook") => return Ok(()),
-                (AgentState::Idle | AgentState::NeedsInput, _) if judged => return Ok(()),
+                (AgentState::Idle | AgentState::NeedsInput, _) => return Ok(()),
                 // Drawn and still moving: it runs.
                 _ if waited >= timeout => return Ok(()),
                 _ => {}
@@ -716,9 +726,7 @@ impl Manager {
         let v = self.agent(name)?;
         let gone = || format!("the terminal of {name} was closed, so its output is gone");
         let session = v.session_id.ok_or_else(gone)?;
-        let (text, cursor, missing) = self
-            .read_clean(session, since, lines)
-            .map_err(|_| gone())?;
+        let (text, cursor, missing) = self.read_clean(session, since, lines).map_err(|_| gone())?;
         Ok(json!({
             "text": text, "cursor": cursor, "earlier_output_missing": missing, "state": v.state,
         }))
@@ -797,7 +805,15 @@ mod tests {
         for good in ["layout", "sch-1", "a_b"] {
             check_name(good).unwrap();
         }
-        for bad in ["", "Layout", "1st", "a b", "a@b", "engineer", &"x".repeat(41)] {
+        for bad in [
+            "",
+            "Layout",
+            "1st",
+            "a b",
+            "a@b",
+            "engineer",
+            &"x".repeat(41),
+        ] {
             assert!(check_name(bad).is_err(), "{bad}");
         }
     }

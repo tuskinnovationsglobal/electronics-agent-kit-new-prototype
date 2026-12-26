@@ -120,8 +120,7 @@ pub fn named_plan(tool: &dyn AgentTool, bin: &Path, named: &Named) -> Result<Nam
     let mut argv = program_words(bin);
     let through_shim = is_shim(Path::new(&argv[0]));
     let brief = named.brief.map(str::trim).filter(|b| !b.is_empty());
-    let as_argument =
-        |b: &str| !b.starts_with('-') && b.len() <= LONGEST_ARGUMENT && !through_shim;
+    let as_argument = |b: &str| !b.starts_with('-') && b.len() <= LONGEST_ARGUMENT && !through_shim;
     let type_brief = brief.is_some_and(|b| !as_argument(b));
     if type_brief && hooks.is_none() {
         return Err(format!(
@@ -211,7 +210,13 @@ mod tests {
         assert_eq!(stop["args"], serde_json::json!(["agent", "hook"]));
         assert_eq!(v.as_object().unwrap().len(), 1, "hooks and nothing else");
         let env = |k: &str| {
-            let all: Vec<&str> = p.plan.env.iter().filter(|(n, _)| n == k).map(|(_, v)| v.as_str()).collect();
+            let all: Vec<&str> = p
+                .plan
+                .env
+                .iter()
+                .filter(|(n, _)| n == k)
+                .map(|(_, v)| v.as_str())
+                .collect();
             all.join("|")
         };
         assert_eq!(env("EAK_AGENT_NAME"), "layout");

@@ -130,7 +130,11 @@ impl App {
         let dir = std::env::temp_dir().join(format!("eak-agents-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join(if cfg!(windows) { "agent.ps1" } else { "agent.sh" });
+        let script = dir.join(if cfg!(windows) {
+            "agent.ps1"
+        } else {
+            "agent.sh"
+        });
         std::fs::write(&script, STAND_IN).unwrap();
         let api = dir.join("terminal-api.json");
         let manager = Manager::new(Arc::new(|_| {}));
@@ -164,7 +168,12 @@ impl App {
     fn launch(&self, name: &str, tool: &str, more: &[&str]) -> Value {
         let mut words = vec!["launch", "--name", name, "--tool", tool];
         words.extend(more);
-        self.ok(&words)
+        let launched = self.ok(&words);
+        // Shown when the test fails.
+        if let Ok(r) = self.manager.read_agent(name, None, None) {
+            eprintln!("{name}: {launched}\n{}", r["text"].as_str().unwrap_or(""));
+        }
+        launched
     }
 
     fn state(&self, name: &str) -> Value {
@@ -197,7 +206,11 @@ fn run(api: &Path, project: &Path, words: &[&str]) -> Output {
     let mut c = Command::new(EAK);
     c.arg("--json").arg("--project").arg(project).arg("agent");
     c.args(words).env("EAK_TERMINAL_API_FILE", api);
-    for k in ["EAK_SESSION_ID", "EAK_SESSION_AGENT", "EAK_HARNESS_APPLY_MODE"] {
+    for k in [
+        "EAK_SESSION_ID",
+        "EAK_SESSION_AGENT",
+        "EAK_HARNESS_APPLY_MODE",
+    ] {
         c.env_remove(k);
     }
     c.output().unwrap()
@@ -249,14 +262,20 @@ fn an_agent_is_launched_messaged_waited_for_and_stopped() {
     // Clean text: the overdrawn line is gone, and the cursor gives only what is new.
     let r = app.ok(&["read", "layout"]);
     let text = r["text"].as_str().unwrap();
-    assert!(text.contains("did first task") && !text.contains("working..."), "{text}");
+    assert!(
+        text.contains("did first task") && !text.contains("working..."),
+        "{text}"
+    );
     assert!(!text.contains('\u{1b}'), "{text}");
     app.ok(&["send", "layout", "third"]);
     app.ok(&["wait", "layout", "--timeout", "30"]);
     let cursor = r["cursor"].to_string();
     let r = app.ok(&["read", "layout", "--since", &cursor]);
     let text = r["text"].as_str().unwrap();
-    assert!(text.contains("did third") && !text.contains("first"), "{text}");
+    assert!(
+        text.contains("did third") && !text.contains("first"),
+        "{text}"
+    );
 
     let stopped = app.ok(&["stop", "layout"]);
     assert_eq!(stopped["state"], "exited");
@@ -275,7 +294,10 @@ fn questions_errors_and_the_end_come_from_the_hooks() {
     let out = app.run(&["wait", "reviewer", "--timeout", "30"]);
     assert_eq!(out.status.code(), Some(5), "not met: {}", json_of(&out));
     let a = app.state("reviewer");
-    assert_eq!((&a["state"], &a["state_source"]), (&json!("needs_input"), &json!("hook")));
+    assert_eq!(
+        (&a["state"], &a["state_source"]),
+        (&json!("needs_input"), &json!("hook"))
+    );
     assert_eq!(a["detail"], "wants to use Bash");
     assert!(!a.to_string().contains("private"), "{a}");
     // Answering is an explicit act.
@@ -331,14 +353,21 @@ fn a_brief_file_is_the_first_message() {
     std::fs::write(&brief, "place C1 & C2 at 50%\n").unwrap();
     app.launch("placer", "stand-in", &["--brief", brief.to_str().unwrap()]);
     let w = app.ok(&["wait", "placer", "--timeout", "30"]);
-    assert_eq!(w["agent"]["last_message"], "did place C1 & C2 at 50%", "{w}");
+    assert_eq!(
+        w["agent"]["last_message"], "did place C1 & C2 at 50%",
+        "{w}"
+    );
 }
 
 #[test]
 fn without_the_app_every_command_says_so() {
     let dir = std::env::temp_dir();
     let nowhere = dir.join("eak-no-app-at-all/terminal-api.json");
-    for words in [&["list"][..], &["stop", "x"], &["launch", "--name", "x", "--tool", "claude"]] {
+    for words in [
+        &["list"][..],
+        &["stop", "x"],
+        &["launch", "--name", "x", "--tool", "claude"],
+    ] {
         let v = json_of(&run(&nowhere, &dir, words));
         assert_eq!(v["error"]["code"], "app_unreachable", "{v}");
         let m = v["error"]["message"].as_str().unwrap();

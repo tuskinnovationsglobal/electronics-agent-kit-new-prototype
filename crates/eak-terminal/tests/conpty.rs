@@ -91,7 +91,10 @@ fn a_shell_nobody_looks_at_comes_up_and_restarts() {
     eprintln!("shells: {shells:?}");
     // `bash.exe` in the Windows folder starts WSL, which needs a Linux installed.
     let wsl = |s: &str| s.to_lowercase().contains(r"\windows\");
-    for shell in shells.iter().filter(|s| !(s.ends_with("bash.exe") && wsl(s))) {
+    for shell in shells
+        .iter()
+        .filter(|s| !(s.ends_with("bash.exe") && wsl(s)))
+    {
         let made = json!({"shell": shell, "cols": 120, "wait_ready_ms": 60_000});
         let id = dispatch(&m, "session.create", made).unwrap()["id"].clone();
         for word in ["first", "second"] {
