@@ -1676,7 +1676,11 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                 ),
                 objs.clone(),
                 Some(rel.center),
-            ));
+            )
+            .fix(format!(
+                "Free the sides of {name}: move the tracks, vias or parts of other nets that cut its spokes, or draw the outline of zone {} further past the pad. A track from the pad into the fill also carries the current.",
+                fill.zone_id
+            )));
         }
         for s in rel.spokes.iter().filter(|s| s.connected) {
             if s.width < c.min_track_width {
@@ -1691,7 +1695,12 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                     ),
                     objs.clone(),
                     Some(rel.center),
-                ));
+                )
+                .fix(format!(
+                    "Move what squeezes the spoke at {name}, or set the track width of the {} net class (UpsertNetClass) to at least {} so that the spoke is drawn wide enough.",
+                    fill.net,
+                    mm(c.min_track_width as f64)
+                )));
             }
         }
         let amps = if known {
@@ -1718,14 +1727,22 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                 format!("thermal relief of {name} has {n} spoke(s) totalling {have:.3} mm: {amps:.2} A on {} heats their necks by {rise:.0} °C (allowed {} °C) if all of it flows through this pad; widen the {} net class", fill.net, c.temp_rise_c, fill.net),
                 objs.clone(),
                 Some(rel.center),
-            )),
+            )
+            .fix(format!(
+                "Widen the track width of the {} net class (UpsertNetClass): the spokes take that width. Or join {name} to the fill with extra tracks. If this pad carries less than {amps:.2} A, declare the current of {} (SetNetCurrent) as it is.",
+                fill.net, fill.net
+            ))),
             None => f.push(finding(
                 "DRC-014",
                 Error,
                 format!("the copper weight of {} is not known: the relief of {name} cannot be sized", fill.layer.name()),
                 objs.clone(),
                 Some(rel.center),
-            )),
+            )
+            .fix(format!(
+                "Give {} its copper weight in the stack-up (SetStackup).",
+                fill.layer.name()
+            ))),
         }
     }
     f

@@ -217,6 +217,7 @@ fn unknown_outcome_blocks_writes_until_acknowledged() {
             revision_after: 6,
             actor: "human:user".into(),
             command: "SetProjectName".into(),
+            commands: vec![],
             changes: vec![],
             timestamp_ms: 0,
         },

@@ -120,8 +120,10 @@ pub(crate) fn driven(p: &Project, nl: &Netlist, net: &Net) -> bool {
 const TRIED: usize = 60;
 
 /// ERC-005. Several names on a net are a warning; two supplies, a supply and ground, or names of
-/// two isolation domains are a short, and the finding says which wire or pins made it. Two grounds
-/// of one circuit (AGND and GND) stay a warning.
+/// two isolation domains are a short, and the finding lists the wires that carry it. Two grounds
+/// of one circuit (AGND and GND) stay a warning. Which of the wires is the wrong one is not in the
+/// drawing: any wire on the way separates the names when it goes, and most of them leave a pin on
+/// the wrong net. The harness finds the edit that joined the nets in the journal (ADR-0128).
 pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Finding {
     let names = net.label_names.join(", ");
     let rails = net.label_names.iter().filter(|n| is_power(n)).count();
@@ -154,33 +156,51 @@ pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Findin
     }
     // Without the wire each name keeps pins of its own. A label's own stub also separates the
     // names, but leaves one of them without a pin.
-    let bridge: Option<&Id> = net.wire_ids.iter().take(TRIED).find(|w| {
-        let mut cut = p.clone();
-        cut.schematic.wires.remove(*w);
-        let nets = netlist::build(&cut).nets;
-        let mut parts = nets
-            .values()
-            .filter(|n| net.label_names.iter().any(|x| n.label_names.contains(x)));
-        parts.all(|n| n.label_names.len() < net.label_names.len() && !n.pins.is_empty())
-    });
-    if let Some(w) = bridge.and_then(|id| p.schematic.wires.get(id)) {
-        let mm = |q: Point| format!("({:.2}, {:.2})", to_mm(q.x), to_mm(q.y));
+    let mut cut = p.clone();
+    let bridges: Vec<&eak_core::Wire> = net
+        .wire_ids
+        .iter()
+        .take(TRIED)
+        .filter_map(|id| {
+            let w = cut.schematic.wires.remove(id)?;
+            let apart = {
+                let nets = netlist::build(&cut).nets;
+                let mut parts = nets
+                    .values()
+                    .filter(|n| net.label_names.iter().any(|x| n.label_names.contains(x)));
+                parts.all(|n| n.label_names.len() < net.label_names.len() && !n.pins.is_empty())
+            };
+            cut.schematic.wires.insert(id.clone(), w);
+            p.schematic.wires.get(id).filter(|_| apart)
+        })
+        .collect();
+    let mm = |q: Point| format!("({:.2}, {:.2})", to_mm(q.x), to_mm(q.y));
+    if let Some(w) = bridges.first() {
+        let (how, fix) = match bridges.len() {
+            1 => (
+                format!("wire {} from {} to {} mm joins them", w.id, mm(w.a), mm(w.b)),
+                format!("Take back the edit that joined them. If wire {} is that edit, delete it (DeleteWire); otherwise move the part or label that landed on the other net.", w.id),
+            ),
+            n => {
+                let ids: Vec<&str> = bridges.iter().take(12).map(|w| w.id.as_str()).collect();
+                let more = match n - ids.len() {
+                    0 => String::new(),
+                    more => format!(" and {more} more"),
+                };
+                (
+                    format!("the way between them runs over wires {}{more}, from {} mm", ids.join(", "), mm(w.a)),
+                    "Take back the edit that joined them: undo it, or delete the one wire that should not be there. Deleting another wire of the list also separates the names, but leaves pins on the wrong net.".to_string(),
+                )
+            }
+        };
         return finding(
             "ERC-005",
             Error,
-            format!(
-                "{names} are shorted: wire {} from {} to {} mm joins them{isolation}",
-                w.id,
-                mm(w.a),
-                mm(w.b)
-            ),
-            vec![w.id.clone()],
+            format!("{names} are shorted: {how}{isolation}"),
+            bridges.iter().map(|w| w.id.clone()).collect(),
             Some(w.a),
         )
-        .fix(format!(
-            "Delete wire {} (DeleteWire), or route it so that it does not touch the other supply.",
-            w.id
-        ));
+        .fix(fix);
     }
     let pins: Vec<String> = net
         .pins

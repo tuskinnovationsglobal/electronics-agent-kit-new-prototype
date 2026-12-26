@@ -12,12 +12,13 @@ use crate::tools::{find_spec, Category, ErrorCode, Fail};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::pcb_objects::RegionObject;
 use eak_core::{CopperLayer, LayerKind, Point, Project};
+use eak_engineering::board::BoardGeometry;
 use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
 use eak_engineering::{netlist, power, routing_intel};
 use eak_runtime::{store, Command, Engine};
 use eak_validation::report::project_hash;
 use eak_validation::{
-    dfm, drc, erc, gates, readability, CheckState, Finding, GateState, Report, Severity,
+    dfm, drc, erc, gates, readability, CheckState, Finding, FixKind, GateState, Report, Severity,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,6 +175,10 @@ fn last_command(engine: &Engine) -> String {
 
 /// The call that deals with a finding, when one call does.
 pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
+    if let Some(run) = &f.trace.run {
+        let tool = run["tool"].as_str().unwrap_or_default();
+        return Some(Step::new("fix", tool, run["arguments"].clone(), "").call(p));
+    }
     let object = f.objects.first().cloned().unwrap_or_default();
     let step = |tool: &str, args: Value| Some(Step::new("fix", tool, args, ""));
     let s = match f.rule_id.as_str() {
@@ -195,7 +200,12 @@ pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
     Some(s.call(p))
 }
 
-fn finding_json(p: &Project, f: &Finding) -> Value {
+/// A finding with its call. The edit behind a short is looked up here, after any fingerprint was
+/// taken, so a waiver stays bound to what the rule itself says.
+fn finding_json(engine: &Engine, f: &Finding) -> Value {
+    let mut f = f.clone();
+    crate::provenance::explain(engine, &mut f);
+    let (p, f) = (engine.project(), &f);
     json!({"id": f.id, "rule_id": f.rule_id, "severity": f.severity, "message": f.message,
            "suggested_fix": f.suggested_fix, "fix": fix(p, f)})
 }
@@ -393,13 +403,22 @@ fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
     }
     let overlap = facts.board_findings("DRC-007");
     let f = overlap.first()?;
-    let id = f.objects.first()?;
-    let why = format!(
-        "{} ({}); {} overlap(s) in all",
-        f.message,
-        f.id,
-        overlap.len()
-    );
+    let mut id = f.objects.first()?;
+    let mut why = format!("{} ({})", f.message, f.id);
+    // One part behind many overlaps is the one to move, or to correct in the library.
+    let causes = facts.drc.iter().flat_map(|r| &r.causes);
+    let mut shared = causes.filter(|c| {
+        f.trace.cause.as_ref() == Some(&c.id) && c.findings > 1 && c.objects.len() == 1
+    });
+    if let Some(c) = shared.next() {
+        why = format!("{}. {} It explains {} finding(s)", c.title, c.fix, c.findings);
+        if c.fix_kind == FixKind::Library {
+            let args = json!({"check": "drc", "cause": c.id});
+            return Some(Step::new("placement", "run_check", args, why));
+        }
+        id = c.objects.first().unwrap_or(id);
+    }
+    let why = format!("{why}; {} overlap(s) in all", overlap.len());
     Some(move_step("placement", id, why))
 }
 
@@ -605,9 +624,13 @@ fn holds_like_an_error(f: &Finding) -> bool {
 }
 
 /// The first error of `r` with the call that fixes it, or the check that shows it.
-fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option<Step> {
+fn error_step(engine: &Engine, name: &'static str, r: &Report, last: &str) -> Option<Step> {
+    let p = engine.project();
     let error = r.findings.iter().find(|f| f.severity == Severity::Error);
-    let f = error.or_else(|| r.findings.iter().find(|f| holds_like_an_error(f)))?;
+    let first = error.or_else(|| r.findings.iter().find(|f| holds_like_an_error(f)))?;
+    let mut f = first.clone();
+    crate::provenance::explain(engine, &mut f);
+    let f = &f;
     let advice = f.suggested_fix.as_deref().unwrap_or("");
     let why = format!(
         "{} error(s) in {}; first to fix {}: {}. {advice}",
@@ -638,6 +661,28 @@ fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option
     Some(Step::new(name, tool, args, why))
 }
 
+/// Every missing connection by the pads it should join: "SDA from U3.5 to J2.1".
+fn open_ends(p: &Project) -> Vec<String> {
+    let conn = BoardGeometry::build(p).connectivity();
+    let pad_at = |net: &String, at: Point| {
+        let pads = p.pcb.footprints.values().flat_map(|fp| {
+            let def = p.library.get(&fp.component_id);
+            let pads = def.into_iter().flat_map(|d| &d.footprint.pads);
+            pads.filter(move |pad| fp.pad_nets.get(&pad.number) == Some(net))
+                .map(move |pad| {
+                    let name = format!("{}.{}", fp.refdes, pad.number);
+                    (p.pad_position(fp, pad), name)
+                })
+        });
+        let near = pads.min_by_key(|(q, _)| (q.x - at.x).pow(2) + (q.y - at.y).pow(2));
+        near.map_or("?".to_string(), |(_, name)| name)
+    };
+    conn.ratsnest
+        .iter()
+        .map(|(net, a, b)| format!("{net} from {} to {}", pad_at(net, *a), pad_at(net, *b)))
+        .collect()
+}
+
 /// The next call. `verified`: the schematic gate is open (or a person waived it).
 pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) -> Step {
     let p = engine.project();
@@ -657,7 +702,7 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     }
     if !verified {
         for r in [&facts.erc, &facts.readability] {
-            if let Some(s) = error_step(p, "schematic", r, &last) {
+            if let Some(s) = error_step(engine, "schematic", r, &last) {
                 return s;
             }
         }
@@ -686,8 +731,8 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
             let why = format!("{} net(s) are not completely routed", open.len());
             return Step::new("routing", "AutoRoute", json!({}), why);
         }
-        let messages: Vec<String> = open.iter().map(|f| f.message.clone()).collect();
-        let why = format!("AutoRoute left connections open: {}. Its answer says why for each. Look at the picture, give the boxed-in part room (MoveFootprint), then route again; the first is {}", listed(&messages), first.id);
+        let ends = open_ends(p);
+        let why = format!("AutoRoute left {} net(s) open. Its answer says why for each. The connections that are missing: {}. Look at the picture, give the parts named here room (MoveFootprint: the one that is boxed in, or what stands in front of it), then route again; the first finding is {}", open.len(), listed(&ends), first.id);
         return Step::new("routing", "render_board", json!({}), why);
     }
     if let Some(s) = outer_pour(p) {
@@ -696,7 +741,7 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     if let Some(s) = facts
         .drc
         .as_ref()
-        .and_then(|r| error_step(p, "verify", r, &last))
+        .and_then(|r| error_step(engine, "verify", r, &last))
     {
         return s;
     }
@@ -795,6 +840,7 @@ pub(crate) struct Release {
     pub(crate) failing: bool,
     pub(crate) reasons: Vec<String>,
     pub(crate) errors: Vec<Finding>,
+    pub(crate) gates: Vec<gates::Gate>,
     pub(crate) fingerprint: String,
 }
 
@@ -862,28 +908,53 @@ pub(crate) fn release(engine: &Engine) -> Release {
         .cloned()
         .collect();
     let ids: Vec<&str> = errors.iter().map(|f| f.id.as_str()).collect();
-    let print = fingerprint(&json!(["release", p.id, reasons, ids]));
+    // The texts shortened for reading count whole: a waiver accepts one list, not its length.
+    let lists: Vec<&str> = reports
+        .iter()
+        .flat_map(|r| &r.full_lists)
+        .map(|t| t.text.as_str())
+        .collect();
+    let print = match lists.is_empty() {
+        true => fingerprint(&json!(["release", p.id, reasons, ids])),
+        false => fingerprint(&json!(["release", p.id, reasons, ids, lists])),
+    };
     Release {
         clear: reasons.is_empty(),
         failing,
         fingerprint: print[..16].to_string(),
         reasons,
         errors,
+        gates: gate_report.gates,
     }
 }
 
 impl Release {
-    pub(crate) fn json(&self, p: &Project) -> Value {
-        let first = self.errors.iter().take(20);
+    /// `all`: every reason and every finding instead of the first 20. The rows of `gates` are
+    /// always complete, so a failing gate is never behind the cut.
+    pub(crate) fn json(&self, engine: &Engine, all: bool) -> Value {
+        let p = engine.project();
+        let limit = if all { usize::MAX } else { 20 };
+        let first = self.errors.iter().take(limit);
+        let (passed, open): (Vec<_>, Vec<_>) =
+            self.gates.iter().partition(|g| g.state == GateState::Pass);
+        let rows: Vec<Value> = open
+            .iter()
+            .map(|g| {
+                json!({"gate": g.id, "state": g.state, "required": g.required,
+                       "reasons": g.reasons.len(), "first": g.reasons.first()})
+            })
+            .collect();
         json!({
             "gate": "release",
             "clear": self.clear,
             "revision": p.revision,
             "failing": self.failing,
-            "blocked_by": self.reasons.iter().take(20).collect::<Vec<_>>(),
+            "blocked_by": self.reasons.iter().take(limit).collect::<Vec<_>>(),
             "blocked_by_total": self.reasons.len(),
+            "gates": rows,
+            "gates_passed": passed.iter().map(|g| &g.id).collect::<Vec<_>>(),
             "supply": release_data(p).iter().map(|s| s.json(p)).collect::<Vec<_>>(),
-            "findings": first.map(|f| finding_json(p, f)).collect::<Vec<_>>(),
+            "findings": first.map(|f| finding_json(engine, f)).collect::<Vec<_>>(),
             "findings_total": self.errors.len(),
             "fingerprint": self.fingerprint,
         })
@@ -1032,7 +1103,7 @@ impl Watch {
         let first: Vec<Value> = worst
             .iter()
             .take(QUOTED)
-            .map(|f| finding_json(p, f))
+            .map(|f| finding_json(engine, f))
             .collect();
         let now: BTreeMap<String, String> = after
             .reports()
@@ -1363,6 +1434,35 @@ mod tests {
         assert!(about(release(&b.e)));
         b.ok("SetNetCurrent", json!({"net": "VIN", "amps": 2.0}));
         assert!(!about(release(&b.e)));
+    }
+
+    /// Regression: "give the boxed-in part room" named no part.
+    #[test]
+    fn an_open_connection_is_told_by_its_pads() {
+        let mut p = Project::new("open");
+        let def = eak_core::builtin::get("R_0603").unwrap();
+        p.library.insert(def.id.clone(), def.clone());
+        p.pcb.board.outline = [(0, 0), (40, 0), (40, 20), (0, 20)]
+            .map(|(x, y)| Point { x: x * MM, y: y * MM })
+            .to_vec();
+        for (i, x) in [(1, 10), (2, 30)] {
+            let part = eak_core::FootprintInstance {
+                id: format!("f{i}"),
+                symbol_id: format!("s{i}"),
+                component_id: def.id.clone(),
+                refdes: format!("R{i}"),
+                position: Point { x: x * MM, y: 10 * MM },
+                rotation: eak_core::Rotation::R0,
+                side: eak_core::Side::Top,
+                pad_nets: [("1".to_string(), "SDA".to_string())].into(),
+                locked: false,
+            };
+            p.pcb.footprints.insert(part.id.clone(), part);
+        }
+        let ends = open_ends(&p);
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        assert!(ends[0].starts_with("SDA from R"), "{ends:?}");
+        assert!(ends[0].contains("R1.1") && ends[0].contains("R2.1"), "{ends:?}");
     }
 
     #[test]

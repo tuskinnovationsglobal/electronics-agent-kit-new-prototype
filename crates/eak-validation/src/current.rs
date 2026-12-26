@@ -57,13 +57,12 @@ pub(crate) fn weak_findings(
                     w.net,
                     t.layer.name()
                 );
-                f.push(finding(
-                    "DRC-008",
-                    Error,
-                    message,
-                    vec![id.clone()],
-                    Some(t.a),
-                ));
+                f.push(
+                    finding("DRC-008", Error, message, vec![id.clone()], Some(t.a)).fix(format!(
+                        "Give {} its copper weight in the stack-up (SetStackup).",
+                        t.layer.name()
+                    )),
+                );
                 continue;
             };
             let message = format!(

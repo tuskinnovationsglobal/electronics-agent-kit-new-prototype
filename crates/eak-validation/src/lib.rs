@@ -4,9 +4,11 @@
 //! Every report is bound to a project revision and input hash and lists the checks
 //! that are not implemented (unknown is never reported as pass).
 
+pub mod causes;
 mod connector_text;
 mod current;
 mod design_review;
+pub mod digest;
 pub mod dfm;
 pub mod drc;
 pub mod erc;
@@ -38,6 +40,7 @@ mod thermal_pads;
 mod via_on_pour;
 mod zone_clearance;
 
+pub use causes::{Cause, FixKind};
 pub use gates::{GateReport, GateState};
-pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};
+pub use report::{Bound, Finding, Limit, NotEvaluated, Outcome, Quantity, Report, Severity, Trace};
 pub use state::{CheckState, Currency, RiskRecord, RuleResult};

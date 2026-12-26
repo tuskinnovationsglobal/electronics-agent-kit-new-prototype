@@ -34,13 +34,18 @@ fn refused(message: String, mut details: Value) -> Fail {
     Fail(ErrorCode::Precondition, message, details)
 }
 
-fn gate_json(g: &Gate) -> Value {
+fn gate_json(engine: &Engine, g: &Gate, all: bool) -> Value {
+    let mut findings = g.findings.clone();
+    findings.truncate(if all { usize::MAX } else { SHOWN });
+    for f in &mut findings {
+        crate::provenance::explain(engine, f);
+    }
     json!({
         "gate": g.gate,
         "clear": g.clear,
         "revision": g.revision,
         "checks": g.checks,
-        "findings": g.findings.iter().take(SHOWN).collect::<Vec<_>>(),
+        "findings": findings,
         "findings_total": g.findings.len(),
         "fingerprint": g.fingerprint,
     })
@@ -96,7 +101,7 @@ pub(crate) fn guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Re
     if g.clear || waiver(engine.dir(), PCB_SYNC, &g.fingerprint).is_some() {
         return Ok(());
     }
-    let mut details = gate_json(&g);
+    let mut details = gate_json(engine, &g, false);
     details["waiver"] = json!(format!(
         "only a person can waive this, in an interactive terminal: eak gate waive {} \"<reason>\"",
         g.fingerprint
@@ -118,12 +123,11 @@ fn release_waiver(dir: Option<&Path>, r: &Release) -> Option<Value> {
 /// Hold a manufacturing export that is not a draft while the exporter would mark it DRAFT: a check
 /// fails, or could not run. A person can accept the second kind, never the first.
 pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
-    let p = engine.project();
     let r = flow::release(engine);
     if r.clear || release_waiver(engine.dir(), &r).is_some() {
         return Ok(());
     }
-    let mut details = r.json(p);
+    let mut details = r.json(engine, false);
     details["stage"] = json!("pcb");
     details["next"] =
         json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
@@ -167,8 +171,8 @@ fn long_call(engine: &Engine) -> Value {
 }
 
 /// `design_stage`: the furthest stage the project's own state supports, what holds each gate, and
-/// the one call to make next.
-pub(crate) fn status(engine: &Engine) -> Value {
+/// the one call to make next. `full` prints everything that holds a gate.
+pub(crate) fn status(engine: &Engine, full: bool) -> Value {
     let p = engine.project();
     let (sync, rel) = (pcb_sync(p), flow::release(engine));
     let evidence = crate::agent_task::pcb_sync_gate(engine).err();
@@ -198,11 +202,11 @@ pub(crate) fn status(engine: &Engine) -> Value {
         .iter()
         .map(|s| s.json(p))
         .collect();
-    let mut sync = gate_json(&sync);
+    let mut sync = gate_json(engine, &sync, full);
     sync["clear"] = json!(sync["clear"] == json!(true) && evidence.is_none());
     sync["evidence_missing"] = json!(evidence);
     sync["waiver"] = json!(waived);
-    let mut release = rel.json(p);
+    let mut release = rel.json(engine, full);
     release["waiver"] = json!(accepted);
     json!({
         "revision": p.revision,
@@ -232,7 +236,7 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         eprintln!("eak gate waive: needs an interactive terminal; a waiver is a human step and is not available to agents, MCP or `eak call`");
         return 1;
     }
-    let env = crate::route::invoke(ctx, TOOL, &json!({}));
+    let env = crate::route::invoke(ctx, TOOL, &json!({"full": true}));
     let gates = &env["result"]["gates"];
     let name = [PCB_SYNC, RELEASE]
         .into_iter()
@@ -258,6 +262,14 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         "The {name} gate is held at revision {} by:",
         gate["revision"]
     );
+    for row in gate["gates"].as_array().into_iter().flatten() {
+        println!(
+            "  [{}] {}: {} reason(s)",
+            row["state"].as_str().unwrap_or("?"),
+            row["gate"].as_str().unwrap_or("?"),
+            row["reasons"]
+        );
+    }
     for why in gate["blocked_by"].as_array().into_iter().flatten() {
         println!("  {}", why.as_str().unwrap_or(""));
     }
@@ -347,9 +359,13 @@ mod tests {
             let r = call(&mut e, &ctx, "SetNoConnect", args);
             assert_eq!(r["ok"], true, "{r}");
         }
-        assert_eq!(status(&e)["stage"], "schematic", "ERC has not run again");
+        assert_eq!(
+            status(&e, false)["stage"],
+            "schematic",
+            "ERC has not run again"
+        );
         run_erc(&mut e, &ctx);
-        assert_eq!(status(&e)["stage"], "schematic_verified");
+        assert_eq!(status(&e, false)["stage"], "schematic_verified");
         let r = call(&mut e, &ctx, "SyncSchematicToPcb", json!({}));
         assert_eq!(r["ok"], true, "{r}");
         let _ = std::fs::remove_dir_all(root);
@@ -368,7 +384,7 @@ mod tests {
         line["approved_by"] = json!("human:reviewer");
         assert!(append_jsonl(&file, &line).is_ok());
         assert!(guard(&e, &ctx, &sync).is_ok());
-        assert_eq!(status(&e)["stage"], "schematic_verified");
+        assert_eq!(status(&e, false)["stage"], "schematic_verified");
         // One more unconnected part: new findings, so the old decision no longer covers them.
         let at = json!({"x": 152_400_000, "y": 101_600_000});
         let args = json!({"component_id": "R_0603", "position": at});

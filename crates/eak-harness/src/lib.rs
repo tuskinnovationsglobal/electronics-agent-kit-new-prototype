@@ -58,6 +58,7 @@ pub mod mcp;
 pub mod memory;
 pub mod parts;
 pub mod proposal;
+pub mod provenance;
 pub mod rework;
 pub mod route;
 pub mod stage;

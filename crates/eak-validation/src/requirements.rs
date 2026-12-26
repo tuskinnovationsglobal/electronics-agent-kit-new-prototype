@@ -56,6 +56,7 @@ fn req_finding(
         suggested_fix: Some(
             "Update RequirementSet or design constraints to resolve this mismatch.".into(),
         ),
+        trace: Default::default(),
     }
 }
 
@@ -144,7 +145,8 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
             "no declared rail voltage/current pairs and no part_dissipation_w to compute thermal power density".into(),
         );
     }
-    let total_w: f64 = heat.parts.values().map(|(w, _)| w).sum();
+    // The sum of no numbers is -0.0, which prints as "-0.00 W"; adding 0 makes it a plain zero.
+    let total_w = heat.parts.values().map(|(w, _)| w).sum::<f64>() + 0.0;
     let delivered_w = power.map_or(0.0, |b| b.total_w);
 
     let max_ambient_c = p
@@ -632,6 +634,10 @@ mod tests {
         let report = run(&p);
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-029"));
         assert_eq!(report.state_of("DRC-030"), CheckState::Unknown);
+        // Regression: the sum of no parts is -0.0 and was printed as "-0.00 W".
+        let heat = report.rule_results.iter().find(|r| r.rule_id == "DRC-030");
+        let why = &heat.unwrap().reason;
+        assert!(why.starts_with("0.00 W of heat is known"), "{why}");
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-031"));
         assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
         assert_eq!(report.state_of("DRC-031"), CheckState::Fail);

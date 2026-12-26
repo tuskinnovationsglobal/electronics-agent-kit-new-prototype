@@ -30,6 +30,32 @@ fn tool(name: &str, description: &str, input_schema: Value, reads_project: bool)
     }
 }
 
+/// What `run_erc` and `run_drc` can be asked to show (ADR-0128). Owner and origin need the
+/// journal, which these tools do not read.
+fn report_args() -> Value {
+    let one = |what: &str| nullable(string(what));
+    let rules = array(string("rule id, like DRC-007"), "only these rules");
+    obj(
+        &[
+            ("cause", one("every finding of this cause (C-...)")),
+            ("rules", nullable(rules)),
+            ("net", one("only findings on this net")),
+            ("zone", one("only findings of this schematic sheet")),
+            (
+                "not_evaluated",
+                one("a rule id: what it could not judge, in full"),
+            ),
+            ("full", nullable(boolean("every finding and list"))),
+        ],
+        &[],
+    )
+}
+
+fn report(r: &eak_validation::Report, args: &Value) -> Result<Value, String> {
+    let query = eak_validation::digest::Query::from_args(args)?;
+    Ok(eak_validation::digest::report(r, &query))
+}
+
 pub fn read_tools() -> Vec<ReadTool> {
     vec![
         tool(
@@ -112,8 +138,8 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "run_erc",
-            "Run the electrical rules check on the current revision. The report lists checks not implemented; no errors does not prove the design correct.",
-            obj(&[], &[]),
+            "Run the electrical rules check on the current revision. It starts with the causes behind the findings and shows the first findings of each. The report lists checks not implemented; no errors does not prove the design correct.",
+            report_args(),
             true,
         ),
         tool(
@@ -124,8 +150,8 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "run_drc",
-            "Run the design rules check on the current revision. The report lists checks not implemented; no errors does not prove the design correct.",
-            obj(&[], &[]),
+            "Run the design rules check on the current revision. It starts with the causes behind the findings and shows the first findings of each. The report lists checks not implemented; no errors does not prove the design correct.",
+            report_args(),
             true,
         ),
         tool(
@@ -443,10 +469,10 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         "list_circuit_blocks" => Ok(circuit_blocks()),
         "describe_circuit_block" => describe_circuit_block(p, args),
         "get_netlist" => Ok(nets(p, args.get("net").and_then(Value::as_str))),
-        "run_erc" => serde_json::to_value(eak_validation::erc::run(p)).map_err(|e| e.to_string()),
+        "run_erc" => report(&eak_validation::erc::run(p), args),
         "schematic_readability" => serde_json::to_value(eak_validation::readability::run(p, None))
             .map_err(|e| e.to_string()),
-        "run_drc" => serde_json::to_value(eak_validation::drc::run(p)).map_err(|e| e.to_string()),
+        "run_drc" => report(&eak_validation::drc::run(p), args),
         "calc_trace_width" => (|| {
             let current = req_num(args, "current_a")?;
             let rise = arg_num(args, "temp_rise_c")?.unwrap_or(p.constraints.temp_rise_c);

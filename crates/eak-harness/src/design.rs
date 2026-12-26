@@ -1392,7 +1392,7 @@ type Assessment = (Value, Vec<CriterionResult>, Vec<Finding>, Value, Vec<Value>)
 /// Run every check and evaluate the spec; shared by validate and report.
 fn assess(engine: &mut Engine, root: &Path) -> Result<Assessment, Fail> {
     let (spec, stored) = load_spec(root)?;
-    let checks = run_checks(engine, "all")?;
+    let checks = run_checks(engine, "all", &json!({}))?;
     let p = engine.project();
     let simulated = engine.dir().is_some_and(|d| simulated_at(d, p.revision));
     let (criteria, mut findings) = evaluate(p, &spec, &check_totals(&checks), simulated);

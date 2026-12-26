@@ -56,6 +56,10 @@ pub struct JournalEntry {
     pub revision_after: u64,
     pub actor: String,
     pub command: String,
+    /// The commands inside a batch, each named once (ADR-0128); absent for any other operation
+    /// and in journals written before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
     #[serde(default)]
     pub changes: Vec<Change>,
     pub timestamp_ms: u128,
