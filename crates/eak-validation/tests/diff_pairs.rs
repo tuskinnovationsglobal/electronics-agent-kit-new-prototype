@@ -2,7 +2,9 @@
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
-use eak_core::{CopperLayer, DiffPairRule, LayerKind, Point, Project, Stackup, Track, Zone, FR4_ER};
+use eak_core::{
+    CopperLayer, DiffPairRule, LayerKind, Point, Project, Stackup, Track, Zone, FR4_ER,
+};
 use eak_engineering::impedance;
 use eak_validation::{drc, CheckState, Report};
 
