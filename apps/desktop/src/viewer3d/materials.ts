@@ -24,7 +24,7 @@ const FINISH = {
   modulePcb: { color: 0x121417, rough: 0.45, coat: 0.3 },
   antenna: { color: 0x8f7a48, rough: 0.45, metal: 0.7 },
   housing: { color: 0xe9e4d6, rough: 0.55 },
-  terminal: { color: 0x2c7d46, rough: 0.5 },
+  terminal: { color: 0x2c7d46, rough: 0.72 },
   cavity: { color: 0x0a0b0c, rough: 0.9 },
   white: { color: 0xecebe6, rough: 0.5 },
   silicon: { color: 0x2b2e35, rough: 0.22, coat: 0.5 },

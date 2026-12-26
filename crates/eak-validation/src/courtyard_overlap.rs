@@ -3,24 +3,39 @@
 
 use crate::report::{finding, Bound, Finding, Severity::*};
 use eak_core::geom::to_mm;
-use eak_core::Project;
+use eak_core::{Id, Project};
 use eak_engineering::courtyards::{
-    courtyards, filled_frame_hint, filled_frames, meetings, Clash, Meeting,
+    courtyards, filled_frame_hint, filled_frames, meetings, Clash, Meeting, Standing,
 };
 use std::collections::BTreeSet;
 
 pub(crate) const PARAMETERS: &str = "true courtyard shapes (arcs flattened, chord error ≤ 10 µm), else the rectangle of the half extents; a part inside a hollow one must be lower than its clear height, and an unknown height leaves the rule UNKNOWN";
 
+/// A conflict and its finding.
+pub(crate) struct Conflict {
+    pub meeting: Meeting,
+    /// The part of the two that is probably a frame drawn filled.
+    pub frame: Option<Id>,
+    pub finding: Finding,
+}
+
 /// Findings of `check`, and why it could not judge every pair.
 pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
-    let parts = courtyards(p);
-    let found = meetings(&parts);
+    let (found, unknown) = conflicts(p, &courtyards(p));
+    f.extend(found.into_iter().map(|c| c.finding));
+    unknown_text(&unknown)
+}
+
+/// The conflicts among `parts`, and in words the pairs that cannot be judged.
+pub(crate) fn conflicts(p: &Project, parts: &[Standing]) -> (Vec<Conflict>, Vec<String>) {
+    let found = meetings(parts);
     if found.is_empty() {
-        return None;
+        return (vec![], vec![]);
     }
-    let frames = filled_frames(&parts);
+    let frames = filled_frames(parts);
+    let mut out = vec![];
     let mut unknown = vec![];
-    for m in &found {
+    for m in found {
         if !m.is_error() {
             unknown.push(m.describe(p, "courtyards"));
             continue;
@@ -31,7 +46,7 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
             .into_iter()
             .find_map(|id| Some((id, *frames.get(id)?)));
         let fix = match (&m.clash, frame) {
-            (Clash::TooTall { .. }, _) => too_tall_fix(p, m),
+            (Clash::TooTall { .. }, _) => too_tall_fix(p, &m),
             (_, Some((id, inside))) => filled_frame_hint(p, id, inside),
             _ => format!(
                 "Move or rotate {a} or {b} until their courtyards no longer overlap, or place one of them on the other side of the board."
@@ -54,9 +69,14 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
                 .measured(to_mm(height), "mm")
                 .required(Bound::Max, to_mm(clear_height), "mm");
         }
-        f.push(one.fix(fix));
+        let frame = frame.map(|(id, _)| id.clone());
+        out.push(Conflict {
+            finding: one.fix(fix),
+            frame,
+            meeting: m,
+        });
     }
-    unknown_text(&unknown)
+    (out, unknown)
 }
 
 pub(crate) fn too_tall_fix(p: &Project, m: &Meeting) -> String {

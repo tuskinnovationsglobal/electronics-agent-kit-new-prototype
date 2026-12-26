@@ -157,11 +157,14 @@ export function axial(c: Ctx) {
 
 export function disc(c: Ctx) {
   const { s, p, h } = c;
-  alongPads(c);
+  const { span } = alongPads(c);
   // A round tablet standing on edge between its leads.
   const r = clamp((h - 0.8) / 2, 1.2, 6);
   const t = clamp(r * 0.6, 0.9, 2.6);
   s.lying(0, t / 2, 0.8 + r, () => s.lathe(M("disc"), 0, 0, [[0, 0], [r * 0.82, 0], [r * 0.95, t * 0.15], [r, t * 0.35], [r, t * 0.65], [r * 0.95, t * 0.85], [r * 0.82, t], [0, t]], 32));
+  // The leads rise beside the disc and bend into it at half its height.
+  const wire = Math.min(...p.pads.map((q) => leadWidth(q, 0.7)));
+  for (const angle of [0, Math.PI]) s.strip(M("tin"), [[span / 2, 1.3], [span / 2, 0.8 + r * 0.7], [r * 0.6, 0.8 + r]], wire * 0.8, wire * 0.8, 0, 0, angle);
   s.place(0, 0, 0);
   for (const pad of p.pads) lead(c, pad, M("tin"), 1.4, leadWidth(pad, 0.7));
 }

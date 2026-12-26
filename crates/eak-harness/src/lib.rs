@@ -23,6 +23,7 @@
 //!   refusals that say what to send instead (ADR-0101).
 //! * `listing`  – the core tool set an MCP client is shown and the tools that find the rest
 //!   (ADR-0083).
+//! * `routing_gate` – what holds AutoRoute, for which nets and where, and its human waiver
 //! * `stage`    – stage gates before the PCB and a release export, and the human waiver
 //!   (ADR-0083).
 //! * `mcp`      – Model Context Protocol server over stdio exposing the same tools.
@@ -75,6 +76,7 @@ pub mod proposal;
 mod quick;
 pub mod rework;
 pub mod route;
+pub(crate) mod routing_gate;
 pub mod stage;
 pub mod task_approval;
 pub mod task_context;
