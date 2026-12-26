@@ -1086,7 +1086,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let iec_unknown = crate::requirements::iec_creepage_clearance(p, &mut f);
     let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
     let req_trace = crate::requirements::trace_requirements(p, &mut f);
-    // DRC-039..044: planes, screw heads, thermal vias, connector marking and pour edges (ADR-0104).
+    // DRC-039..044: planes, screw heads, thermal vias, connector marking and pour edges (ADR-0110).
     let taps = crate::plane_return::Taps::new(p, geo);
     let return_unknown = crate::plane_return::check(p, geo, &taps, &mut f);
     crate::plane_webs::check(p, geo, &mut f);

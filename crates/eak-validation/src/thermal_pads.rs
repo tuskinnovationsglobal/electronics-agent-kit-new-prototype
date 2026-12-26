@@ -15,7 +15,7 @@ pub(crate) const RULE: &str = "DRC-042";
 const FROM_W: f64 = 1.0;
 const MIN_VIAS: usize = 4;
 const BESIDE_MM: f64 = 0.5;
-/// Library rating (K/W) that declares a heatsink on the part.
+/// Library rating (°C/W) that declares a heatsink on the part.
 const HEATSINK_RATING: &str = "heatsink_thermal_resistance";
 
 pub(crate) fn rule_info() -> RuleInfo {
@@ -110,7 +110,7 @@ pub(crate) fn check(
                 .measured(n as f64, "vias")
                 .required(Bound::Min, MIN_VIAS as f64, "vias")
                 .fix(format!(
-                    "Add {} or more {net} vias in the pad at ({:.2}, {:.2}) mm (AddVia, or StitchZones) and a {net} pour under it on another layer (AddZone). For a part with a heatsink, state {HEATSINK_RATING} in K/W as a rating of the part (UpsertComponentDefinition).",
+                    "Add {} or more {net} vias in the pad at ({:.2}, {:.2}) mm (AddVia, or StitchZones) and a {net} pour under it on another layer (AddZone). For a part with a heatsink, state {HEATSINK_RATING} in °C/W as a rating of the part (UpsertComponentDefinition).",
                     MIN_VIAS - n,
                     to_mm(at.x),
                     to_mm(at.y)

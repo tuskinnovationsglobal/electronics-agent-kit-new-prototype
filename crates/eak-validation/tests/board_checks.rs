@@ -510,7 +510,7 @@ fn a_hot_tab_needs_vias_and_an_undeclared_one_is_unknown() {
         .push(Rating {
             name: "heatsink_thermal_resistance".into(),
             value: 20.0,
-            unit: "K/W".into(),
+            unit: "°C/W".into(),
             source: "heatsink data sheet".into(),
             verified: false,
         });
