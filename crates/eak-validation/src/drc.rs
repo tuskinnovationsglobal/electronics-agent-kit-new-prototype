@@ -49,7 +49,7 @@ fn gap_point(a: &Rect, b: &Rect, gap: f64) -> Point {
 }
 
 pub fn run(p: &Project) -> Report {
-    run_with(p, &BoardGeometry::build(p))
+    crate::memo::report("drc", "", p, || run_with(p, &BoardGeometry::build(p)))
 }
 
 /// DRC of `p` against `geo`, the board geometry the 2D and 3D views draw (ADR-0052): every copper,
@@ -313,6 +313,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     order.sort_by_key(|&i| boxes[i].min.x);
     let mut reported: BTreeSet<(String, String)> = BTreeSet::new();
     for (oi, &i) in order.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for &j in &order[oi + 1..] {
             if boxes[j].min.x > boxes[i].max.x + max_req {
                 break;
@@ -432,6 +433,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
     // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
     for (i, a) in geo.fills.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for b in &geo.fills[i + 1..] {
             if a.layer != b.layer || a.net == b.net {
                 continue;

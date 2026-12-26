@@ -62,6 +62,19 @@ If the EAK desktop app has the project open, calls go through the app's engine (
 and the editor shows your edits; otherwise the CLI opens the project directly under its lock
 (`route: "direct"`). Two engines never write the same project.
 
+## Calls beside each other, time limits and stored results (ADR-0124)
+
+Only edits take turns. Reads, checks, gates, renders and analysis work on the last committed
+revision, wait for nobody and keep nobody waiting; the answer names the revision it judged.
+
+- `timing` in every answer: `queued_ms` (waiting), `exec_ms` (working), `queue_depth` and
+  `blocked_by` (the tool and agent an edit waited for).
+- Long tools take `max_seconds`. When it is over they answer with `partial: true`, `covered` and
+  `not_covered`; `errors` is then `null`. That is not a pass. Call again with more time: finished
+  checks are not repeated.
+- `cached: true` means the same input was checked before, in `compute_ms`. The files are in
+  `.eak-cache/` in the project folder, which may be deleted at any time. An export checks again.
+
 ## Live synchronisation (terminal → editor)
 
 The path of one agent edit, from the shell in an EAK terminal to the pixels:
@@ -294,7 +307,8 @@ number when only one pin has it; the result lists what was used under `resolved`
 `stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what you did not draw;
 a person runs `eak allow-destructive`), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
-`internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision.
+`internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision, 5 stopped at
+its time limit (the result is partial).
 
 ## Propose mode (ADR-0051)
 

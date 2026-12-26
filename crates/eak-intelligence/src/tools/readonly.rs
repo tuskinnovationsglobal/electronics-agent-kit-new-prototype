@@ -11,6 +11,7 @@ use eak_core::Project;
 use eak_engineering::circuit_blocks::{CircuitBlock, CATALOGUE};
 use eak_engineering::{calc, decoupling, ipc, netlist};
 use eak_runtime::{plan_circuit_block, Command};
+use eak_validation::memo;
 use serde_json::{json, Value};
 
 pub struct ReadTool {
@@ -425,18 +426,25 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
             serde_json::to_value(crate::domain::classify_project(p)).map_err(|e| e.to_string())
         }
         "analyze_placement" => {
-            let mut v = serde_json::to_value(eak_engineering::placement_intel::analyze(p))
-                .map_err(|e| e.to_string());
-            if let Ok(o) = v.as_mut() {
-                o["revision"] = json!(p.revision);
-            }
-            v
+            let mut v = memo::result(name, "", p, || {
+                json!(eak_engineering::placement_intel::analyze(p))
+            });
+            v["revision"] = json!(p.revision);
+            Ok(v)
         }
-        "analyze_routing" => Ok(analyze_routing(
-            p,
-            args.get("preview").and_then(Value::as_bool).unwrap_or(true),
-        )),
-        "verify_routing" => Ok(verify_routing(p)),
+        "analyze_routing" => {
+            let preview = args.get("preview").and_then(Value::as_bool);
+            let preview = preview.unwrap_or(true);
+            // The rest of the time is for the analysis around the dry run.
+            let limit = args.get("max_seconds").and_then(Value::as_u64);
+            let seconds = limit.map_or(DRY_RUN_S, |s| (s / 2).max(1));
+            // A run that hit its limit answers the question for that limit only.
+            let key = format!("preview {preview}, {seconds} s");
+            Ok(memo::result(name, &key, p, || {
+                analyze_routing(p, preview, seconds)
+            }))
+        }
+        "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
         "list_library_components" => Ok(json!({"revision": p.revision, "components": library(p)})),
@@ -531,8 +539,13 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
     Some(r)
 }
 
-/// Routing analysis: priority order, pairs, per-net width/via, and (optionally) a dry-run route.
-fn analyze_routing(p: &Project, preview: bool) -> Value {
+/// Time of the dry run unless the caller sets one. AutoRoute, which keeps its result, may take
+/// longer: 0.4 s for every pad made this analysis run for 15 minutes on a board of 650 parts.
+const DRY_RUN_S: u64 = 60;
+
+/// Routing analysis: priority order, pairs, per-net width/via, and (optionally) a dry-run route of
+/// at most `seconds`.
+fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
     use eak_engineering::{copper, priority, router, routing_intel as ri};
     let conn = copper::analyse(p);
     let mut todo = conn.ratsnest.clone();
@@ -578,7 +591,14 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         out["preview"] = json!({"skipped": "set a board outline before routing"});
         return out;
     }
-    let res = router::route(p, &router::RouterOptions::default());
+    let options = router::RouterOptions {
+        max_seconds: Some(seconds),
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    let res = router::route(p, &options);
+    let took = start.elapsed().as_secs_f64();
+    let limited = took >= seconds as f64;
     out["preview"] = json!({
         "routed_connections": res.routed_connections,
         "failed_connections": res.failed_connections.iter().take(20).map(|(net, a, b, why)| {
@@ -597,7 +617,18 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "notes": res.notes,
         "grid_pitch_nm": res.grid_pitch,
         "applied": false,
+        "seconds": (took * 10.0).round() / 10.0,
+        "time_limit_s": seconds,
+        "time_limited": limited,
     });
+    if limited {
+        out["partial"] = json!(true);
+        out["complete"] = json!(false);
+        out["covered"] = json!(["priority_order", "differential_pairs", "net_specs"]);
+        out["not_covered"] = json!([format!(
+            "the dry run stopped at its limit of {seconds} s: a connection it lists as failed may only have had no turn; raise max_seconds, or run AutoRoute"
+        )]);
+    }
     out
 }
 

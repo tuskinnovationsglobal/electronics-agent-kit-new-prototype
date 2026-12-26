@@ -287,6 +287,10 @@ fn fine_pitch(p: &Project, f: &mut Vec<Finding>) {
 }
 
 pub fn run(p: &Project, fab: &FabProfile) -> Report {
+    crate::memo::report("dfm", &fab.sha256(), p, || evaluate(p, fab))
+}
+
+fn evaluate(p: &Project, fab: &FabProfile) -> Report {
     let c = &p.constraints;
     let mut f: Vec<Finding> = Vec::new();
 

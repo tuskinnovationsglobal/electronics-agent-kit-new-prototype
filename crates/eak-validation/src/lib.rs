@@ -16,6 +16,7 @@ mod hardware_room;
 pub mod holes;
 mod insulation;
 pub mod mech;
+pub mod memo;
 mod nets;
 mod pairs;
 pub mod pin_pad;
