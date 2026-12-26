@@ -12,9 +12,7 @@ use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::*;
 use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
-use eak_runtime::command::{
-    TrackPath, ViaSpot, MAX_PATH_POINTS, MAX_TRACK_PATHS, MAX_VIAS,
-};
+use eak_runtime::command::{TrackPath, ViaSpot, MAX_PATH_POINTS, MAX_TRACK_PATHS, MAX_VIAS};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
