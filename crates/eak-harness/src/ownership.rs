@@ -12,13 +12,10 @@
 use crate::context::CallContext;
 use eak_runtime::delta::Change;
 use eak_runtime::store::{self, EntryKind, EntryState, JournalEntry};
-use eak_runtime::Actor;
+use eak_runtime::{same_actor, Actor};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// Calls without a session (`cli-<pid>`) count as one agent at work for this long.
-pub(crate) const SAME_WORK_MS: u128 = 12 * 3_600_000;
 
 /// An object: its collection and its id.
 pub(crate) type Key = (String, String);
@@ -66,21 +63,10 @@ fn is_agent(label: &str) -> bool {
 /// Whether the journal label `actor` is the calling agent.
 pub(crate) fn is_caller(ctx: &CallContext, actor: &str, age_ms: u128) -> bool {
     let me = Actor::agent_in_session(&ctx.agent, &ctx.session_id).label();
-    if actor == me {
-        return true;
-    }
     // An agent EAK launched under a name could be recorded under its tool's name (ADR-0129).
     let before = ctx.launched.iter();
     let mut before = before.map(|t| Actor::agent_in_session(t, &ctx.session_id).label());
-    if before.any(|b| b == actor) {
-        return true;
-    }
-    // Without a session every CLI call has a session id of its own.
-    let nameless = |label: &str| {
-        let (who, session) = label.rsplit_once('@')?;
-        session.starts_with("cli-").then(|| who.to_string())
-    };
-    age_ms < SAME_WORK_MS && nameless(actor).is_some() && nameless(actor) == nameless(&me)
+    same_actor(actor, &me, age_ms) || before.any(|b| b == actor)
 }
 
 /// Fields of an object whose change is arrangement or a copy, not substance.
@@ -241,6 +227,7 @@ fn note(held: &mut BTreeMap<Key, Held>, e: &JournalEntry, c: &Change) {
 mod tests {
     use super::*;
     use crate::context::CallContext;
+    use eak_runtime::SAME_WORK_MS;
     use serde_json::json;
 
     fn ctx(agent: &str, session: &str) -> CallContext {

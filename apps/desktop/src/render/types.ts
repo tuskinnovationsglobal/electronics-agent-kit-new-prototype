@@ -62,6 +62,8 @@ export interface RenderObject {
   pathPts?: Pt[];
   /** Selection box polygon (footprints, pads). */
   selPoly?: Pt[];
+  /** Footprints with a real courtyard: its closed lines, holes too. The selection tint fills only this. */
+  area?: Pt[][];
   /** Copper layers it can be picked on; through-hole objects list every layer they span. */
   pickLayers?: string[];
   /**
@@ -116,6 +118,8 @@ export interface OverlayItem {
   /** Line width in screen pixels (constant whatever the zoom). */
   px: number;
   fill?: string;
+  /** What `fill` covers (closed lines, even-odd) when it is not the inside of `pts`. */
+  area?: Pt[][];
   dash?: number[];
 }
 
