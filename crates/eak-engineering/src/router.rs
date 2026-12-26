@@ -42,6 +42,7 @@
 use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
 use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
+use crate::pair_rules;
 use crate::routing_intel::{
     self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
@@ -320,6 +321,10 @@ pub struct RouteResult {
     /// The declared pairs, measured on the board with the result on it.
     #[serde(default)]
     pub pair_outcomes: Vec<PairOutcome>,
+    /// Declarations of routed pairs, completed with the width, gap and limits the run worked out
+    /// for their target impedance (`pair_rules`): the tracks above are laid to them.
+    #[serde(default)]
+    pub sized_pairs: Vec<eak_core::DiffPairRule>,
     /// Width / via / layer decisions that differ from the plain net class.
     #[serde(default)]
     pub notes: Vec<String>,
@@ -633,7 +638,48 @@ const POUR_REPAIRS: usize = 2;
 /// No via goes on an SMD pad. Only when connections stay open that way, the board is routed again
 /// with such vias allowed, first for the nets left open and then for all, and a run that leaves
 /// fewer connections open is kept.
+///
+/// The figures a declared pair leaves out are worked out first (`pair_rules`); `sized_pairs` has
+/// the declarations to store with the tracks.
 pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
+    let declared = &p.constraints.diff_pairs;
+    let sized: Vec<pair_rules::Completed> = declared
+        .iter()
+        .map(|d| pair_rules::complete(p, d))
+        .collect();
+    let mut board = p.clone();
+    board.constraints.diff_pairs = sized.iter().map(|s| s.rule.clone()).collect();
+    let mut res = route_board(&board, opts);
+    for (d, s) in declared.iter().zip(sized) {
+        let how = s.notes.join("; ");
+        let mut reports = res.pairs.iter_mut();
+        let report = reports.find(|r| r.positive == d.positive && r.negative == d.negative);
+        if let Some(r) = report.filter(|_| !how.is_empty()) {
+            r.note = format!("{how}; {}", r.note);
+        }
+        let mine = |net: &String| res.outcomes.iter().any(|o| &o.net == net);
+        if !(mine(&d.positive) && mine(&d.negative)) {
+            continue;
+        }
+        let name = format!("{} / {}", d.positive, d.negative);
+        if let Some(why) = &s.unreachable {
+            let try_this = pair_rules::suggestion(p, d)
+                .map_or(String::new(), |x| format!("; {x} would meet it"));
+            res.notes.insert(
+                0,
+                format!("{name}: the target impedance cannot be met: {why}{try_this} [DRC-026]"),
+            );
+        } else if !how.is_empty() {
+            res.notes.push(format!("{name}: {how}"));
+        }
+        if s.derived && s.rule != *d {
+            res.sized_pairs.push(s.rule);
+        }
+    }
+    res
+}
+
+fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let (mut run, mut open) = settle(p, opts, OnPads::Never);
     if run.nets.is_empty() {
         run.result.pair_outcomes = pair_outcomes(p, &run.result);
@@ -726,8 +772,7 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
                 }
                 out
             };
-            let derived = || diffpair::resolve(after, d).ok().map(|rule| rule.gap);
-            let gap = d.gap.or_else(derived);
+            let gap = d.gap;
             let share = gap.map_or(0.0, |g| coupled_share(&pieces(&pos), &pieces(&neg), g).0);
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
@@ -1350,7 +1395,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
     };
     let mut nets = unplaced(&placed);
     let mut open: Vec<negotiate::Open> = vec![];
-    let mut matched: Vec<String> = vec![];
+    // The positive net of a pair that got a serpentine, and the note about it.
+    let mut matched: Vec<(String, String)> = vec![];
     // First what is left of the nets of coupled pairs, and their lengths, while there is room.
     let begun: BTreeSet<&str> = placed.iter().map(|pl| pl.net.as_str()).collect();
     let rest: Vec<String> = nets
@@ -1402,7 +1448,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         let out = match fuller {
             Some((alone, kept)) => {
                 drop(coupled_run);
-                matched.clear();
+                // Their serpentines went with them.
+                let gone = |net: &String| escaped.keys().any(|&ip| &conns[ip].net == net);
+                matched.retain(|(net, _)| !gone(net));
                 placed = kept;
                 alone
             }
@@ -1468,7 +1516,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         matched.extend(match_note(&env, d, &mut placed));
     }
 
-    let mut notes: BTreeSet<String> = matched.into_iter().collect();
+    let mut notes: BTreeSet<String> = matched.into_iter().map(|(_, n)| n).collect();
     for pl in &placed {
         for (l, s, e) in &pl.segs {
             result.tracks.push(RoutedTrack {
@@ -1579,14 +1627,19 @@ fn class_of(it: &CopperItem, holes: &[Hole]) -> ObjectClass {
 }
 
 /// Match the lengths of a declared pair; the note says what was added.
-fn match_note(env: &Env, d: &eak_core::DiffPairRule, placed: &mut [Placed]) -> Option<String> {
+fn match_note(
+    env: &Env,
+    d: &eak_core::DiffPairRule,
+    placed: &mut [Placed],
+) -> Option<(String, String)> {
     let added = diffpair::match_lengths(env, d, placed)?;
-    Some(format!(
+    let note = format!(
         "{} / {}: {:.3} mm of serpentine added to the shorter net to match lengths",
         d.positive,
         d.negative,
         added / 1e6
-    ))
+    );
+    Some((d.positive.clone(), note))
 }
 
 /// Complete the nets `rest` of coupled pairs around `placed`: all at once, or one member after the
@@ -1612,6 +1665,9 @@ fn finish_pairs(env: &Env, rest: &[String], placed: &[Placed]) -> Option<negotia
                 out.placed.extend(before.placed);
                 out.open.extend(before.open);
                 out.ripups += before.ripups;
+                let mut passes = before.passes;
+                passes.append(&mut out.passes);
+                out.passes = passes;
             }
             last = Some(out);
         }
@@ -1927,14 +1983,12 @@ fn pair_reports(
                     .collect();
                 r.impedance_within_tolerance = ok;
             }
-            let mut notes = rule.notes.clone();
-            notes.extend(
-                conns
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| &c.net == a)
-                    .filter_map(|(ci, _)| pair_notes.get(&ci).cloned()),
-            );
+            let mut notes: Vec<String> = conns
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| &c.net == a)
+                .filter_map(|(ci, _)| pair_notes.get(&ci).cloned())
+                .collect();
             if rule.max_skew.is_none() {
                 notes.push("max_skew undeclared: length matching UNKNOWN".into());
             }

@@ -9,7 +9,7 @@
 //! * `tasks`   – small durable engineering task model.
 //! * `tidy`    – connectivity-preserving `TidySheet`.
 //! * `schematic_layout` – `LayoutSchematic`: place and wire a sheet from its netlist (ADR-0076).
-//! * `sheet_arrange` – where the framed functions of a laid-out sheet stand (ADR-0087).
+//! * `sheet_arrange` – where the framed functions of a laid-out sheet stand (ADR-0110).
 //! * `index`   – SQLite metadata index (recent projects, event log); rebuildable cache.
 
 mod circuit_block;

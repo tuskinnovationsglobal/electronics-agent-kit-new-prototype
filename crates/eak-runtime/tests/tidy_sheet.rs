@@ -1,7 +1,7 @@
 //! `TidySheet` must never change a connection. Each test draws a sheet, tidies it and compares
 //! the whole netlist (net names, pins, power ports and buses) with the one before.
 //!
-//! Every sheet here has a bus: without one `TidySheet` is `LayoutSchematic` (ADR-0087), whose tests
+//! Every sheet here has a bus: without one `TidySheet` is `LayoutSchematic` (ADR-0110), whose tests
 //! are in `eak-validation` and `eak-harness`.
 
 use eak_core::*;

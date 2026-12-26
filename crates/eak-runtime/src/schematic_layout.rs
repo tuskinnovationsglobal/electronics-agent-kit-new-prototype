@@ -9,7 +9,7 @@
 //!    router draws the wires; nets that leave the block get a label on a short stub, supplies and
 //!    grounds a power port.
 //!    Two or more capacitors of one supply stand in a row between a supply and a ground line.
-//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0087): power entry and
+//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0110): power entry and
 //!    regulators left, the main IC in the middle, outputs right. Blocks meet only through labels,
 //!    so this cannot touch a connection. What does not fit gets a larger sheet, then more sheets.
 //! 4. **Prove** that the netlist is the one before. Any difference refuses the command. All work
@@ -1137,19 +1137,20 @@ impl<'a> Ctx<'a> {
             .get(&q.s.component_id)
             .map_or("Part", |d| d.category.as_str());
         let value = q.s.value.trim();
-        let path = || block.parts().filter(|&i| self.on_path(i));
-        let fets = path().filter(|&i| !self.parts[i].connector).count();
+        let path: Vec<usize> = block.parts().filter(|&i| self.on_path(i)).collect();
+        let plug = path.iter().copied().find(|&i| self.parts[i].connector);
+        let fets = path.len() - path.iter().filter(|i| self.parts[**i].connector).count();
         let fuse = block
             .parts()
             .any(|i| self.parts[i].category.contains("fuse"));
-        let plug = path().find(|&i| self.parts[i].connector);
         let title = match group {
             Some(g) => g.name.clone(),
             None if q.mechanical() => "Mechanical".to_string(),
-            None if path().count() > 1 && (fuse || fets > 1) => "Power path".to_string(),
+            None if path.len() > 1 && (fuse || fets > 1) => "Power path".to_string(),
             None if fets == 1 && plug.is_some() => {
                 let plug = plug.map_or("", |i| self.parts[i].s.refdes.as_str());
-                format!("Output {plug}")
+                let entry = block.rank == 0;
+                format!("{} {plug}", if entry { "Power input" } else { "Output" })
             }
             None if !q.connector && q.nets.len() > 4 && !value.is_empty() => {
                 format!("{value} {}", q.s.refdes)
@@ -1867,7 +1868,6 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        let mut rest = b.members.clone();
         while !rest.is_empty() {
             // The part with the most pins to connect goes next.
             let ready = |i: usize| {
