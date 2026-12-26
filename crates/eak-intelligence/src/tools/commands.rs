@@ -867,7 +867,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("grid", nullable(nm("routing grid pitch, 25000 to 1000000; omit to let the router choose by board size"))),
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
-                    ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120"))),
+                    ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120, or 0.4 for each pad with a net if that is more"))),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",

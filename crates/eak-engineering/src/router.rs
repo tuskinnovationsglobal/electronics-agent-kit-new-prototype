@@ -526,8 +526,8 @@ pub struct RouterOptions {
     /// always when the project declares that (`ManufacturingConfig::vias_filled_capped`).
     pub vias_in_pads: bool,
     /// Seconds after which the search stops and what is routed is returned. Boards that need less
-    /// route the same on every machine.
-    pub max_seconds: u64,
+    /// route the same on every machine. Unset: 120, or 0.4 for each pad with a net if that is more.
+    pub max_seconds: Option<u64>,
     /// When `max_seconds` are over; set by `route`.
     #[doc(hidden)]
     pub deadline: Option<Instant>,
@@ -560,7 +560,7 @@ impl Default for RouterOptions {
             patience: 4,
             effort: 400,
             vias_in_pads: false,
-            max_seconds: 120,
+            max_seconds: None,
             deadline: None,
         }
     }
@@ -745,7 +745,12 @@ const RETRIES: usize = 2;
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut opts = opts.clone();
     opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
-    opts.deadline = Instant::now().checked_add(Duration::from_secs(opts.max_seconds));
+    let geo = BoardGeometry::build(p);
+    let seconds = opts.max_seconds.unwrap_or_else(|| {
+        let joined = |c: &&CopperItem| c.kind == ItemKind::Pad && !c.net.is_empty();
+        (geo.copper.iter().filter(joined).count() as u64 * 2 / 5).max(120)
+    });
+    opts.deadline = Instant::now().checked_add(Duration::from_secs(seconds));
     let mut first: BTreeSet<String> = BTreeSet::new();
     let begun = Instant::now();
     let (mut run, mut open) = settle(p, &opts, &first);
@@ -756,7 +761,6 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         run.result.pair_outcomes = pair_outcomes(p, &run.result);
         return run.result;
     }
-    let geo = BoardGeometry::build(p);
     let pads = smd_pads(p, &geo.copper);
     let mut last = open.clone();
     for _ in 0..RETRIES {

@@ -376,6 +376,18 @@ fn fine_rows(stackup: Stackup) -> Project {
     p
 }
 
+/// Pads of 0.4 mm pitch that no grid line meets are left straight, all of them.
+#[test]
+fn off_grid_pads_at_0_4_mm_pitch_are_escaped() {
+    let mut p = fine_rows(layers(2, &[]));
+    for f in p.pcb.footprints.values_mut() {
+        f.position = Point::new(f.position.x + 37_000, f.position.y + 53_000);
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
+}
+
 /// A track wider than the pads let out leaves them narrow and is wide everywhere else.
 #[test]
 fn a_wide_track_necks_down_at_fine_pitch_pads_only() {
@@ -1079,7 +1091,7 @@ fn a_bus_named_like_a_memory_interface_is_asked_for() {
 fn a_run_without_time_returns_what_it_has() {
     let p = fine_rows(layers(2, &[]));
     let hurried = RouterOptions {
-        max_seconds: 0,
+        max_seconds: Some(0),
         ..Default::default()
     };
     let res = router::route(&p, &hurried);

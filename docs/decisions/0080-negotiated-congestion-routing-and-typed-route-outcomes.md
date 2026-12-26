@@ -57,7 +57,7 @@
     connections stay open. The balls of a grid without room for a via between them are exempt.
   - **When connections stay open, their nets are routed first** and the others around them, up to two
     more runs with a quarter of the effort each, unless the first used its effort up. The run with the fewest open connections is kept.
-  - **`max_seconds`** (default 120): the search then stops, routes what is left once around the rest
+  - **`max_seconds`** (default 120, or 0.4 for each pad with a net if that is more): the search then stops, routes what is left once around the rest
     and returns, with the open connections named. A board that needs less time routes the same on every
     machine; a slower one may not. The `eak` CLI prints a line for each pass to stderr.
   - **Pushing tracks aside** takes one pass over the copper for each connection. Before, it asked
