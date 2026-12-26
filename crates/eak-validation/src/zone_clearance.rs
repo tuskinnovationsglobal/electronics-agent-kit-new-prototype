@@ -6,8 +6,8 @@ use crate::insulation::Voltages;
 use crate::report::{finding, Finding, Severity};
 use eak_core::geom::to_mm;
 use eak_core::{Constraints, CopperLayer, ObjectClass, Zone};
-use eak_engineering::{clearance, copper};
 use eak_engineering::insulation::Place;
+use eak_engineering::{clearance, copper};
 use std::collections::BTreeMap;
 
 /// Which part of the rule asks for the most.
@@ -34,12 +34,7 @@ fn basis(rules: &Voltages, z: &Zone, net: &str, class: ObjectClass, layer: Coppe
 
 /// Reports fills too close to foreign copper. What is too close only at the highest voltage an
 /// undeclared net may have goes to `open`.
-pub(crate) fn check(
-    b: &Board,
-    focus: &Focus,
-    f: &mut Vec<Finding>,
-    open: &mut Vec<String>,
-) {
+pub(crate) fn check(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open: &mut Vec<String>) {
     let mm = |nm: f64| format!("{:.3} mm", to_mm(nm.round() as i64));
     let (p, geo, rules) = (b.p, b.geo, b.voltages);
     let reach = clearance::largest(&rules.c);

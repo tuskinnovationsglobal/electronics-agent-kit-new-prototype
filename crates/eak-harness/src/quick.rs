@@ -167,8 +167,12 @@ pub(crate) fn delta(before: &State, p: &Project) -> Delta {
         fixed.extend(was.into_iter().filter(|f| !has.contains(&f.id)));
     }
     let looked_at = match c.objects {
-        Some(n) => format!("the {n} object(s) that changed, zone fills included, and everything near them"),
-        None => "the whole board: the edit changed rules, layers, the outline or a part in use".into(),
+        Some(n) => {
+            format!("the {n} object(s) that changed, zone fills included, and everything near them")
+        }
+        None => {
+            "the whole board: the edit changed rules, layers, the outline or a part in use".into()
+        }
     };
     let not_run = match schematic {
         true => "every other DRC rule, DFM and the schematic layout",
@@ -199,7 +203,8 @@ pub(crate) fn refused(findings: &[NewFinding]) -> Value {
     let mut call = json!({"check": "drc", "tier": "fast"});
     if let Some(at) = findings.iter().find_map(|f| f.finding.location) {
         let r = 2_000_000;
-        call["region"] = json!({"min": {"x": at.x - r, "y": at.y - r}, "max": {"x": at.x + r, "y": at.y + r}});
+        call["region"] =
+            json!({"min": {"x": at.x - r, "y": at.y - r}, "max": {"x": at.x + r, "y": at.y + r}});
     }
     let first: Vec<&NewFinding> = findings.iter().take(QUOTED).collect();
     json!({

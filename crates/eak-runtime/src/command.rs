@@ -838,8 +838,15 @@ fn nets_of(p: &Project, f: &Finding) -> Vec<String> {
         out.extend(pcb.tracks.get(id).map(|t| t.net.clone()));
         out.extend(pcb.vias.get(id).map(|v| v.net.clone()));
         out.extend(pcb.zones.get(id).map(|z| z.net.clone()));
-        let pads = pcb.footprints.get(id).into_iter().flat_map(|x| x.pad_nets.values());
-        out.extend(pads.filter(|n| f.message.contains(&format!("({n})"))).cloned());
+        let pads = pcb
+            .footprints
+            .get(id)
+            .into_iter()
+            .flat_map(|x| x.pad_nets.values());
+        out.extend(
+            pads.filter(|n| f.message.contains(&format!("({n})")))
+                .cloned(),
+        );
     }
     out.into_iter().filter(|n| !n.is_empty()).collect()
 }
@@ -855,7 +862,11 @@ pub fn reject_new(before: &Project, after: &Project, rules: &[String]) -> Result
     if findings.is_empty() {
         return Ok(());
     }
-    let shown: Vec<&str> = findings.iter().take(3).map(|f| f.message.as_str()).collect();
+    let shown: Vec<&str> = findings
+        .iter()
+        .take(3)
+        .map(|f| f.message.as_str())
+        .collect();
     let more = match findings.len() - shown.len() {
         0 => String::new(),
         n => format!("; and {n} more"),

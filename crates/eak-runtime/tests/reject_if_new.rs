@@ -74,7 +74,10 @@ fn a_batch_that_makes_a_short_is_refused_whole() {
 fn a_rule_a_batch_cannot_be_held_to_is_refused() {
     let mut e = Engine::in_memory(board());
     for rule in ["DRC-999", "DRC-007"] {
-        let r = run(&mut e, batch(vec![track("A", (5.0, 5.0), (9.0, 5.0))], &[rule]));
+        let r = run(
+            &mut e,
+            batch(vec![track("A", (5.0, 5.0), (9.0, 5.0))], &[rule]),
+        );
         let Some(CommandError::Invalid(m)) = r.error else {
             panic!("{:?}", r.error)
         };
@@ -106,7 +109,12 @@ fn an_earlier_revision_is_rebuilt_through_undo_and_redo() {
     }
     assert!(run(&mut e, track("B", (5.0, 15.0), (9.0, 15.0))).accepted);
     for p in &seen {
-        assert_eq!(&e.project_at(p.revision).unwrap(), p, "revision {}", p.revision);
+        assert_eq!(
+            &e.project_at(p.revision).unwrap(),
+            p,
+            "revision {}",
+            p.revision
+        );
     }
     assert!(e.project_at(e.project().revision + 1).is_err());
     assert!(first == 0 || e.project_at(first - 1).is_err());

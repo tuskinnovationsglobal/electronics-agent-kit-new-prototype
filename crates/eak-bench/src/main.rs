@@ -267,9 +267,18 @@ fn fast_tier(p: &eak_core::Project) -> String {
     let start = Instant::now();
     let mut before = State::new(p);
     let found = before.check(&Focus::all(), &RULES);
-    out += &format!("| whole board | {:.1} | {} findings |\n", ms(start), found.findings.len());
+    out += &format!(
+        "| whole board | {:.1} | {} findings |\n",
+        ms(start),
+        found.findings.len()
+    );
     let mut p = p.clone();
-    for name in ["add a track", "move a part", "move a pour", "change the clearance"] {
+    for name in [
+        "add a track",
+        "move a part",
+        "move a pour",
+        "change the clearance",
+    ] {
         match name {
             "add a track" => {
                 if let Some(t) = p.pcb.tracks.values().next().cloned() {

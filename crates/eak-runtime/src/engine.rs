@@ -301,7 +301,9 @@ impl Engine {
     pub fn project_at(&self, revision: u64) -> Result<Project, String> {
         let now = self.project.revision;
         if revision > now {
-            return Err(format!("revision {revision} is not reached yet: this is {now}"));
+            return Err(format!(
+                "revision {revision} is not reached yet: this is {now}"
+            ));
         }
         if revision == now {
             return Ok(self.project.clone());
@@ -332,7 +334,9 @@ impl Engine {
                     continue;
                 }
             };
-            let done = from.pop().ok_or("the journal does not say what was undone")?;
+            let done = from
+                .pop()
+                .ok_or("the journal does not say what was undone")?;
             to.push(done);
             let back = matches!(e.kind, EntryKind::Undo);
             steps.push((e.revision_after, &done.changes[..], back));
@@ -350,7 +354,9 @@ impl Engine {
         }
         match p.revision == revision {
             true => Ok(p),
-            false => Err(format!("the journal does not reach back to revision {revision}")),
+            false => Err(format!(
+                "the journal does not reach back to revision {revision}"
+            )),
         }
     }
 

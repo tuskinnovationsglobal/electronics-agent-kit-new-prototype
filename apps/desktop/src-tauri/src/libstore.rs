@@ -757,7 +757,9 @@ pub fn resolve_scoped_parts(
         return Ok((command, vec![]));
     }
     let (steps, label) = match command {
-        C::Batch { commands, label, .. } => (commands, label),
+        C::Batch {
+            commands, label, ..
+        } => (commands, label),
         c => (vec![c], None),
     };
     // The upsert already is the import: an `ImportLibraryComponent` of a copied part would

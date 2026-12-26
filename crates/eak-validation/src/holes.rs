@@ -372,7 +372,12 @@ pub(crate) fn hole_pairs(
     for (i, a) in hs.iter().enumerate() {
         let whole = focus.has(&a.object_id);
         let window = grid.bbox(i).inflate(min.max(0) + 1);
-        for b in grid.near(&window).into_iter().filter(|j| *j > i).map(|j| &hs[j]) {
+        for b in grid
+            .near(&window)
+            .into_iter()
+            .filter(|j| *j > i)
+            .map(|j| &hs[j])
+        {
             if !whole && !focus.has(&b.object_id) {
                 continue;
             }

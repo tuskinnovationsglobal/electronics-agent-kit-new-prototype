@@ -8,9 +8,10 @@
 
 use crate::clearance;
 use crate::copper::{
-    adaptive_fill_pitch, core_center, drop_slivers, item_clearance, object_class, poly_boundary_dist,
-    relief_rule, remove_dead_islands, zone_clearance, zone_outranks, CopperItem, Core, ItemKind,
-    ReliefMode, ReliefRule, Shape, Spoke, ThermalRelief, ZoneFill, DIAG_SPOKE_DIRS, SPOKE_DIRS,
+    adaptive_fill_pitch, core_center, drop_slivers, item_clearance, object_class,
+    poly_boundary_dist, relief_rule, remove_dead_islands, zone_clearance, zone_outranks,
+    CopperItem, Core, ItemKind, ReliefMode, ReliefRule, Shape, Spoke, ThermalRelief, ZoneFill,
+    DIAG_SPOKE_DIRS, SPOKE_DIRS,
 };
 use crate::spatial::CopperIndex;
 use eak_core::geom::point_in_polygon;
@@ -193,17 +194,15 @@ impl<'a> Filler<'a> {
         let zones: Vec<&Zone> = self.p.pcb.zones.values().collect();
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<(usize, Arc<ZoneFill>)>> = Mutex::new(vec![]);
-        let work = || {
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(z) = zones.get(i) else { break };
-                let Some(inputs) = self.inputs(z, relief_rule(self.p, z)) else {
-                    continue;
-                };
-                let fill = remembered(inputs);
-                if let Ok(mut d) = done.lock() {
-                    d.push((i, fill));
-                }
+        let work = || loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(z) = zones.get(i) else { break };
+            let Some(inputs) = self.inputs(z, relief_rule(self.p, z)) else {
+                continue;
+            };
+            let fill = remembered(inputs);
+            if let Ok(mut d) = done.lock() {
+                d.push((i, fill));
             }
         };
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
@@ -247,7 +246,10 @@ impl Memory {
 
     /// Drops the fill that was not asked for the longest, of one zone or of all.
     fn drop_oldest(&mut self, zone: Option<&Id>) -> bool {
-        let of = self.zones.iter().filter(|(id, _)| zone.is_none_or(|z| z == *id));
+        let of = self
+            .zones
+            .iter()
+            .filter(|(id, _)| zone.is_none_or(|z| z == *id));
         let all = of.flat_map(|(id, v)| v.iter().map(move |k| (k.used, id)));
         let Some((used, id)) = all.min().map(|(u, id)| (u, id.clone())) else {
             return false;
@@ -487,14 +489,18 @@ fn raster(x: &FillInputs) -> ZoneFill {
             && x.keepouts.iter().all(|k| far(k, 0.0))
     };
     let mut allowed = vec![false; n];
-    grid.blocks((0, grid.cols), (0, grid.rows), |middle, reach, cols, rows| {
-        let whole = uniform(middle, reach).then(|| open(middle));
-        for r in rows {
-            for c in cols.clone() {
-                allowed[r * grid.cols + c] = whole.unwrap_or_else(|| open(grid.center(c, r)));
+    grid.blocks(
+        (0, grid.cols),
+        (0, grid.rows),
+        |middle, reach, cols, rows| {
+            let whole = uniform(middle, reach).then(|| open(middle));
+            for r in rows {
+                for c in cols.clone() {
+                    allowed[r * grid.cols + c] = whole.unwrap_or_else(|| open(grid.center(c, r)));
+                }
             }
-        }
-    });
+        },
+    );
     for s in &x.blocked {
         grid.mark(s, |i| allowed[i] = false);
     }

@@ -54,7 +54,12 @@ fn objects_of(p: &Project, nets: &[String]) -> BTreeSet<Id> {
     let zones = pcb.zones.values().filter(|z| on(&z.net)).map(|z| &z.id);
     let parts = pcb.footprints.values();
     let parts = parts.filter(|x| x.pad_nets.values().any(on)).map(|x| &x.id);
-    tracks.chain(vias).chain(zones).chain(parts).cloned().collect()
+    tracks
+        .chain(vias)
+        .chain(zones)
+        .chain(parts)
+        .cloned()
+        .collect()
 }
 
 /// The findings of DRC-004 for `nets`, which name no object.
@@ -63,7 +68,11 @@ fn open_nets<'a>(nets: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
         .collect()
 }
 
-fn refuse_unknown(what: &str, asked: &[String], known: impl Fn(&str) -> bool) -> Result<(), String> {
+fn refuse_unknown(
+    what: &str,
+    asked: &[String],
+    known: impl Fn(&str) -> bool,
+) -> Result<(), String> {
     match asked.iter().find(|x| !known(x)) {
         None => Ok(()),
         Some(x) => Err(format!("no {what} {x} on this board")),
@@ -116,7 +125,12 @@ pub fn run(p: &Project, scope: &Scope, since: Option<(&Project, u64)>) -> Result
     // The rules judge a pair when one of the two is asked for.
     let focus = match (scope.nets.is_empty(), scope.objects.is_empty()) {
         (false, _) => Focus::on(on_nets.clone()),
-        (_, false) if scope.objects.iter().all(|id| !p.pcb.cutouts.contains_key(id)) => {
+        (_, false)
+            if scope
+                .objects
+                .iter()
+                .all(|id| !p.pcb.cutouts.contains_key(id)) =>
+        {
             Focus::on(scope.objects.iter().cloned().collect())
         }
         _ => Focus::all(),

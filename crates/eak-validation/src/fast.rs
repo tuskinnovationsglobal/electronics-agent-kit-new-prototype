@@ -93,11 +93,7 @@ fn gap_point(a: &Rect, b: &Rect, gap: f64) -> Point {
 }
 
 impl<'a> Board<'a> {
-    pub(crate) fn new(
-        p: &'a Project,
-        geo: &'a BoardGeometry,
-        voltages: &'a Voltages,
-    ) -> Board<'a> {
+    pub(crate) fn new(p: &'a Project, geo: &'a BoardGeometry, voltages: &'a Voltages) -> Board<'a> {
         let items = &geo.copper;
         let mut of: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, it) in items.iter().enumerate() {
@@ -164,12 +160,7 @@ impl<'a> Board<'a> {
 
 /// DRC-002 and DRC-003 between pads, tracks and vias. Places too close only at the highest voltage
 /// an undeclared net may have go to `open`.
-pub(crate) fn copper_pairs(
-    b: &Board,
-    focus: &Focus,
-    f: &mut Vec<Finding>,
-    open: &mut Vec<String>,
-) {
+pub(crate) fn copper_pairs(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open: &mut Vec<String>) {
     let (c, voltages, boxes) = (&b.p.constraints, b.voltages, &b.boxes);
     let mut reported: BTreeSet<(String, String)> = BTreeSet::new();
     // What the net classes and voltages ask between two nets.
@@ -217,7 +208,10 @@ pub(crate) fn copper_pairs(
         }
         let d = distance(&a.shape, &o.shape);
         let short = d <= 0.0 && !a.net.is_empty() && !o.net.is_empty();
-        let bound = need.bound.as_ref().filter(|s| d < s.straight_mm() * 1e6 - 1.0);
+        let bound = need
+            .bound
+            .as_ref()
+            .filter(|s| d < s.straight_mm() * 1e6 - 1.0);
         if !short && d >= req - 1.0 && bound.is_none() {
             continue;
         }
@@ -876,7 +870,8 @@ impl State {
                 out.ran.extend(rules);
             }
         }
-        out.findings.retain(|f| wanted.contains(&f.rule_id.as_str()));
+        out.findings
+            .retain(|f| wanted.contains(&f.rule_id.as_str()));
         out
     }
 
@@ -898,7 +893,9 @@ impl State {
             && a.pcb.board == b.pcb.board
             && a.pcb.cutouts == b.pcb.cutouts
             && a.manufacturing == b.manufacturing
-            && used.iter().all(|id| a.library.get(*id) == b.library.get(*id));
+            && used
+                .iter()
+                .all(|id| a.library.get(*id) == b.library.get(*id));
         if !same {
             return Focus::all();
         }
@@ -940,12 +937,7 @@ pub struct Changes {
 /// The findings of `rules` that `after` has and `before` has not, and the other way round. Only what
 /// changed is looked at, in both states, with everything near it; nothing else can differ. After
 /// `limit` no further group of rules is started.
-pub fn changes(
-    before: &State,
-    after: &State,
-    rules: &[&str],
-    limit: Option<Duration>,
-) -> Changes {
+pub fn changes(before: &State, after: &State, rules: &[&str], limit: Option<Duration>) -> Changes {
     let start = Instant::now();
     let focus = after.differs(before);
     let (a, b) = (before.board(), after.board());
@@ -965,9 +957,8 @@ pub fn changes(
         let (mut old, mut new) = (Found::default(), Found::default());
         before.group(&a, &focus, group, &mut old);
         after.group(&b, &focus, group, &mut new);
-        let ids = |f: &Found| -> BTreeSet<String> {
-            f.findings.iter().map(|x| x.id.clone()).collect()
-        };
+        let ids =
+            |f: &Found| -> BTreeSet<String> { f.findings.iter().map(|x| x.id.clone()).collect() };
         let (was, is) = (ids(&old), ids(&new));
         let mine = |f: &Finding| wanted.contains(&f.rule_id.as_str());
         let new = new.findings.into_iter().filter(|f| !was.contains(&f.id));

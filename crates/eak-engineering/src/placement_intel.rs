@@ -493,12 +493,7 @@ pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> 
 }
 
 /// [`pour_keepouts`] among `all`, the regions in force ([`regions`]) of `p`.
-pub fn pour_keepouts_of(
-    p: &Project,
-    all: &[Region],
-    net: &str,
-    layer: CopperLayer,
-) -> Vec<Region> {
+pub fn pour_keepouts_of(p: &Project, all: &[Region], net: &str, layer: CopperLayer) -> Vec<Region> {
     let own = |r: &Region| {
         let part =
             r.id.strip_prefix(SCREW)

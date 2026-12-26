@@ -1033,7 +1033,8 @@ impl Watch {
         let mut v = match self.before.as_ref().filter(|_| small(p)) {
             None => {
                 let d = crate::quick::delta(&crate::quick::state(&self.project), p);
-                let (new, fixed): (Vec<_>, Vec<_>) = (d.new.iter().collect(), d.fixed.iter().collect());
+                let (new, fixed): (Vec<_>, Vec<_>) =
+                    (d.new.iter().collect(), d.fixed.iter().collect());
                 let mut v = changes_json(p, &new, &fixed);
                 for (k, x) in d.rest.as_object().into_iter().flatten() {
                     v[k] = x.clone();
@@ -1052,7 +1053,8 @@ impl Watch {
                 };
                 let brought = of(&new, only(&new, &old));
                 let gone = of(&old, only(&old, &new));
-                let (brought, gone): (Vec<_>, Vec<_>) = (brought.iter().collect(), gone.iter().collect());
+                let (brought, gone): (Vec<_>, Vec<_>) =
+                    (brought.iter().collect(), gone.iter().collect());
                 let mut v = changes_json(p, &brought, &gone);
                 let now: BTreeMap<String, String> = after
                     .reports()
@@ -1411,9 +1413,15 @@ mod tests {
         assert_eq!(d["coverage"]["tier"], "fast");
         let ran = d["coverage"]["rules_run"].as_array().unwrap();
         assert!(ran.len() == eak_validation::fast::RULES.len(), "{d}");
-        assert!(d["coverage"]["not_run"].as_str().unwrap().contains("run_check"));
+        assert!(d["coverage"]["not_run"]
+            .as_str()
+            .unwrap()
+            .contains("run_check"));
         let r = b.ok("DeleteTrack", json!({"track_id": r["created"][0]}));
-        assert!(r["delta"]["fixed"]["by_rule"]["DRC-003"].as_u64() > Some(0), "{r}");
+        assert!(
+            r["delta"]["fixed"]["by_rule"]["DRC-003"].as_u64() > Some(0),
+            "{r}"
+        );
 
         // The same track in a batch that may not bring a short is refused, and nothing changes.
         let revision = b.e.project().revision;
@@ -1423,7 +1431,13 @@ mod tests {
         let r = b.call("Batch", batch);
         assert_eq!(r["error"]["details"]["gate"], "reject_if_new", "{r}");
         let first = &r["error"]["details"]["findings"][0];
-        assert!(first["nets"].as_array().unwrap().contains(&json!("SHORTED")), "{r}");
+        assert!(
+            first["nets"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("SHORTED")),
+            "{r}"
+        );
         assert_eq!(b.e.project().revision, revision);
         let offered = r["error"]["details"]["try"]["arguments"].clone();
         let r = b.ok("run_check", offered);

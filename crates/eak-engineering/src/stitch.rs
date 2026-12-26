@@ -21,9 +21,7 @@
 //! (no via-in-pad), and DESK's 10 mm bottom-layer link tracks are not drawn (the refilled pour
 //! joins the via). The result is a proposal applied as one typed command; connectivity is then judged by `eak-validation` (DRC-004/013), never here.
 
-use crate::copper::{
-    core_center, distance, CopperItem, Core, ItemKind, Shape, ZoneFill,
-};
+use crate::copper::{core_center, distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use crate::current::solid_pads;
 use crate::fill::Filler;
 use crate::ipc;
@@ -396,12 +394,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
     let mut ctx = Ctx {
         board: BoardRules::new(p),
         placed: vec![],
-        pours: p
-            .pcb
-            .zones
-            .keys()
-            .filter_map(|id| filler.raw(id))
-            .collect(),
+        pours: p.pcb.zones.keys().filter_map(|id| filler.raw(id)).collect(),
         strong: strong_nets(p),
     };
     let power = solid_pads(p);

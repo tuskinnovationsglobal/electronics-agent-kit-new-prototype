@@ -646,13 +646,7 @@ pub fn fill_zone_raw_with_relief(
 /// board may have: a fab may etch such a sliver away, so it neither connects nor is drawn. A cell
 /// stays when a filled square of that width covers it. Widths count in whole cells, as
 /// `trace_spoke` measures the spokes; a raster coarser than `min_width` keeps everything.
-pub(crate) fn drop_slivers(
-    cells: &mut [u32],
-    cols: usize,
-    rows: usize,
-    min_width: Nm,
-    pitch: Nm,
-) {
+pub(crate) fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitch: Nm) {
     let k = ((min_width + pitch - 1) / pitch).max(1) as usize;
     if k == 1 {
         return;
@@ -862,7 +856,9 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
                 let next = open.min_by(|(b, x), (c, y)| {
                     x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(b.cmp(c))
                 });
-                let Some((b, (_, _, pa, pb))) = next else { break };
+                let Some((b, (_, _, pa, pb))) = next else {
+                    break;
+                };
                 in_tree[b] = true;
                 last = b;
                 conn.ratsnest.push((net.clone(), pa, pb));

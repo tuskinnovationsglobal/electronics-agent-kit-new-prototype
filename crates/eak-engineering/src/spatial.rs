@@ -136,11 +136,13 @@ mod tests {
         boxes.extend([huge, far]);
         let g = Grid::new(boxes.clone());
         let mut windows: Vec<Rect> = boxes.iter().map(|b| b.inflate(200_000)).collect();
-        windows.push(Rect::centered(Point::default(), 5_000_000_000, 5_000_000_000));
+        windows.push(Rect::centered(
+            Point::default(),
+            5_000_000_000,
+            5_000_000_000,
+        ));
         for w in windows {
-            let all: Vec<usize> = (0..boxes.len())
-                .filter(|i| boxes[*i].touches(&w))
-                .collect();
+            let all: Vec<usize> = (0..boxes.len()).filter(|i| boxes[*i].touches(&w)).collect();
             assert_eq!(g.near(&w), all);
         }
         assert!(Grid::default().near(&huge).is_empty());

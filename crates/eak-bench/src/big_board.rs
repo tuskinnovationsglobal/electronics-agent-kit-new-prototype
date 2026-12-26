@@ -161,11 +161,15 @@ fn ball_array() -> Option<ComponentDef> {
         pad.shape = PadShape::Circle;
         pad.position = Point::mm(c - 7.5, r - 7.5);
         (pad.size_x, pad.size_y) = (mm(0.5), mm(0.5));
-        def.pin_map.insert(pin.number.clone(), vec![pad.number.clone()]);
+        def.pin_map
+            .insert(pin.number.clone(), vec![pad.number.clone()]);
         def.symbol.pins.push(pin);
         def.footprint.pads.push(pad);
     }
-    (def.footprint.courtyard_half_w, def.footprint.courtyard_half_h) = (mm(8.8), mm(8.8));
+    (
+        def.footprint.courtyard_half_w,
+        def.footprint.courtyard_half_h,
+    ) = (mm(8.8), mm(8.8));
     Some(def)
 }
 

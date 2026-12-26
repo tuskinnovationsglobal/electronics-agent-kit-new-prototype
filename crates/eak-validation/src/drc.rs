@@ -170,7 +170,11 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     clock.lap("DRC-032");
     fast::board_edge(&board, &everything, &mut f);
     fast::waiting(every, &off, &mut f);
-    f.extend(holes::bare_hole_to_edge(geo, &everything, c.board_edge_clearance));
+    f.extend(holes::bare_hole_to_edge(
+        geo,
+        &everything,
+        c.board_edge_clearance,
+    ));
     clock.lap("DRC-005");
     // DRC-021 keep-out regions and DRC-022 constraint-region track widths (schema v4, ADR-0042).
     for r in &placement_intel::regions(p) {
@@ -319,8 +323,14 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
             let mut touched = BTreeSet::new();
             // An island belongs to the net through a pad, a track, or a via that meets other
             // copper of the net on another layer.
-            let near = board.index.near(fill.layer, &fill.bbox().inflate(fill.pitch));
-            for it in near.into_iter().map(|i| &items[i]).filter(|i| i.net == fill.net) {
+            let near = board
+                .index
+                .near(fill.layer, &fill.bbox().inflate(fill.pitch));
+            for it in near
+                .into_iter()
+                .map(|i| &items[i])
+                .filter(|i| i.net == fill.net)
+            {
                 let islands = fill.islands_touching(&it.shape);
                 if islands.iter().all(|k| touched.contains(k)) {
                     continue;
@@ -738,7 +748,11 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
 }
 
 /// [`clearance_open`] for a run of the fast rules alone.
-pub(crate) fn clearance_doubts(p: &Project, state: &fast::State, places: Vec<String>) -> Vec<String> {
+pub(crate) fn clearance_doubts(
+    p: &Project,
+    state: &fast::State,
+    places: Vec<String>,
+) -> Vec<String> {
     let copper = &state.geometry().copper;
     let (_, no_voltage) = undeclared_nets(p, copper, state.voltages());
     clearance_open(p, no_voltage, places)

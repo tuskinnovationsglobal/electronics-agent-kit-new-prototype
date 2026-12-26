@@ -11,9 +11,7 @@ use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{mm, point_in_polygon, to_mm};
 use eak_core::{CopperLayer, Id, ObjectClass, PadKind, PinType, Point, Project};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{
-    distance, CopperItem, Core, ItemKind, Shape, ZoneFill,
-};
+use eak_engineering::copper::{distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use eak_engineering::current::{self, NetCurrent};
 use eak_engineering::fill::Filler;
 use eak_engineering::pad_via::PadVias;
