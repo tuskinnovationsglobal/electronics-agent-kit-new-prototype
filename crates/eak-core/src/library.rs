@@ -227,7 +227,7 @@ pub struct PadDef {
     /// the size of the hole (schema v12, ADR-0079).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub plated: bool,
-    /// Copper side of an SMD pad, seen from the part (schema v15, ADR-0121): an edge connector has
+    /// Copper side of an SMD pad, seen from the part (schema v16, ADR-0121): an edge connector has
     /// pads on both. THT pads are on every layer and stay `Front`.
     #[serde(default, skip_serializing_if = "PadSide::is_front")]
     pub side: PadSide,
@@ -358,17 +358,17 @@ pub struct FootprintDef {
     pub courtyard_half_h: Nm,
     /// Body height above board for 3D / mechanical checks; `None` means unknown.
     pub body_height: Option<Nm>,
-    /// The height was read from a name or a description, not from a drawing (schema v15, ADR-0121).
+    /// The height was read from a name or a description, not from a drawing (schema v16, ADR-0121).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub body_height_assumed: bool,
     /// The real courtyard when it is not the rectangle of the half extents, which then only
-    /// enclose it (schema v15, ADR-0121). Empty: the rectangle is the courtyard.
+    /// enclose it (schema v16, ADR-0121). Empty: the rectangle is the courtyard.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub courtyard: Vec<CourtyardRegion>,
-    /// Room for other parts under the body, as in a shield can (schema v15, ADR-0121).
+    /// Room for other parts under the body, as in a shield can (schema v16, ADR-0121).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_cavity: Option<BodyCavity>,
-    /// Areas the part keeps free of copper or parts (schema v15, ADR-0121).
+    /// Areas the part keeps free of copper or parts (schema v16, ADR-0121).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keepouts: Vec<FootprintKeepout>,
 }

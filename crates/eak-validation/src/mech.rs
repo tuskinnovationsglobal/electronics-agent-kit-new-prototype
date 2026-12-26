@@ -12,6 +12,10 @@ use eak_engineering::scene3d::body_rect;
 use std::collections::BTreeSet;
 
 pub fn run(p: &Project) -> Report {
+    crate::memo::report("mech", "", p, || evaluate(p))
+}
+
+fn evaluate(p: &Project) -> Report {
     let c = &p.constraints;
     let enclosure = c.enclosure.as_ref();
     // Bottom-side parts: the enclosure's bottom limit, else the board-wide height limit.

@@ -6,7 +6,7 @@
 //! * `geom`     – exact integer geometry (nanometres).
 //! * `library`  – native component / symbol / footprint definitions.
 //! * `graphic`  – drawing primitives for symbol bodies and sheets (schema v3, ADR-0040).
-//! * `courtyard` – real courtyard shapes, hollow bodies and footprint keep-outs (schema v15, ADR-0121).
+//! * `courtyard` – real courtyard shapes, hollow bodies and footprint keep-outs (schema v16, ADR-0121).
 //! * `libmeta`  – library identity, scope, maturity, catalogue and committed-definition references (ADR-0035).
 //! * `sexpr`    – bounded S-expression reader for library interchange files (import groundwork).
 //! * `ir`       – project, schematic, PCB, constraints, manufacturing config.
@@ -19,8 +19,10 @@
 //! * `builtin`  – the built-in, provenance-tagged starter component library.
 //! * `units`    – typed physical quantities (from the earlier EAK prototype; not IR fields).
 //! * `datasheet` – datasheet-aware values, supplier refs, fact labels (not IR fields; ADR-0024).
+//! * `budget`   – time limit and stop signal for long computations (ADR-0124).
 //! * `version`  – which build this is, for `--version` and About.
 
+pub mod budget;
 pub mod builtin;
 pub mod courtyard;
 pub mod datasheet;

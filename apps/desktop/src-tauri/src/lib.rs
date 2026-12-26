@@ -44,7 +44,7 @@ use eak_runtime::{Actor, Command, CommandRequest, CommandResponse, Engine, Event
 use eak_validation::{drc, erc, Report};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Every project open in this window plus which one is active. All IPC commands act on the
 /// active engine only, so contexts never mix; switching changes which engine that is.
@@ -73,6 +73,9 @@ pub struct Session {
     /// DRC, connectivity, route previews and exports run without holding the engine lock
     /// (`docs/development/PERFORMANCE_LEDGER.md` L1). Cloned at most once per revision.
     shared: Mutex<Option<(ProjectKey, Arc<Project>)>>,
+    /// The last committed state of every open project, for calls that only read.
+    readers: Mutex<Vec<eak_runtime::Reader>>,
+    turn: Mutex<TurnState>,
 }
 
 /// Which project state a shared copy or a background result belongs to: folder, id, revision.
@@ -94,6 +97,33 @@ impl ProjectKey {
     }
 }
 
+/// Who holds the engine for an agent's edit, and how many edits wait.
+#[derive(Default)]
+struct TurnState {
+    holder: Option<String>,
+    waiting: usize,
+}
+
+/// The engine lock while an agent's edit runs.
+struct Turn<'a> {
+    open: MutexGuard<'a, Open>,
+    state: &'a Mutex<TurnState>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        // Before the lock itself goes, so the next holder's name is not taken away.
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).holder = None;
+    }
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
 impl Session {
     pub fn new(index: Result<Index, String>) -> Session {
         Session {
@@ -101,7 +131,60 @@ impl Session {
             index: index.map(Mutex::new),
             harness: Mutex::new(None),
             shared: Mutex::new(None),
+            readers: Mutex::default(),
+            turn: Mutex::default(),
         }
+    }
+
+    /// A read-only engine at the last committed revision of the project in `dir`, without waiting
+    /// for the edit that may be running on it (ADR-0124).
+    fn reading(&self, dir: &Path) -> Option<Engine> {
+        let mut readers = self.readers.lock().unwrap_or_else(|p| p.into_inner());
+        // Closed projects leave the list here.
+        let mut open: Vec<Engine> = vec![];
+        readers.retain(|r| match r.latest() {
+            Some(e) => {
+                open.push(e);
+                true
+            }
+            None => false,
+        });
+        let here = |e: &Engine| e.dir().is_some_and(|d| same_folder(d, dir));
+        open.into_iter().find(here)
+    }
+
+    /// The engine lock for an agent's edit, and how long the edit waited for it and for whom.
+    fn turn(&self, work: String) -> Result<(Turn<'_>, eak_harness::Queued), String> {
+        let state = || self.turn.lock().unwrap_or_else(|p| p.into_inner());
+        let start = std::time::Instant::now();
+        let mut queued = eak_harness::Queued {
+            depth: Some(0),
+            ..Default::default()
+        };
+        let guard = match self.engine.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(_)) => self.engine()?,
+            Err(TryLockError::WouldBlock) => {
+                {
+                    let mut s = state();
+                    // A person's edit and a check started in the window do not say who they are.
+                    let holder = s.holder.clone();
+                    queued.blocked_by = Some(holder.unwrap_or_else(|| "the EAK app".into()));
+                    queued.depth = Some(s.waiting + 1);
+                    s.waiting += 1;
+                }
+                let guard = self.engine();
+                state().waiting -= 1;
+                queued.waited = start.elapsed();
+                guard?
+            }
+        };
+        state().holder = Some(work);
+        let turn = Turn {
+            open: guard,
+            state: &self.turn,
+        };
+        Ok((turn, queued))
     }
 
     /// Advertise the harness endpoint in the open project's folder, withdrawing it from the
@@ -623,6 +706,9 @@ fn install(
     s.touch_recent(&engine);
     s.advertise(Some(&engine), None);
     let snap = snapshot(&engine);
+    let mut readers = s.readers.lock().unwrap_or_else(|p| p.into_inner());
+    readers.push(engine.reader());
+    drop(readers);
     guard.engines.push(engine);
     guard.active = Some(guard.engines.len() - 1);
     Ok(snap)
@@ -632,6 +718,9 @@ fn install(
 /// must target the project the app has open; anything else is refused, never redirected.
 /// `emit` receives a [`sync::RevisionChange`] for every call that moved the project's revision,
 /// so the UI learns of agent edits at once (docs/AGENT_HARNESS.md, "Live synchronisation").
+///
+/// Reads, checks and analysis run on the last committed revision without the engine lock, each on
+/// the thread of its connection; only edits take turns (ADR-0124).
 pub fn harness_call(
     s: &Session,
     req: &eak_harness::endpoint::Request,
@@ -639,8 +728,14 @@ pub fn harness_call(
 ) -> serde_json::Value {
     use eak_harness::{envelope_error, ErrorCode};
     let ctx = &req.context;
-    let mut guard = match s.engine() {
-        Ok(g) => g,
+    let wanted = ctx.project.dir.as_deref();
+    let spec = eak_harness::tools::find_spec(&req.tool);
+    let reads = spec.is_some_and(|t| eak_harness::reads_only(&t));
+    if let Some(mut engine) = wanted.filter(|_| reads).and_then(|dir| s.reading(dir)) {
+        return eak_harness::handle(&mut engine, ctx, "app", &req.tool, &req.args);
+    }
+    let (mut turn, queued) = match s.turn(format!("{} by {}", req.tool, ctx.agent)) {
+        Ok(t) => t,
         Err(e) => {
             return envelope_error(
                 &req.tool,
@@ -651,10 +746,7 @@ pub fn harness_call(
             )
         }
     };
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
-    };
+    let guard = &mut turn.open;
     if guard.engines.is_empty() {
         return envelope_error(
             &req.tool,
@@ -664,15 +756,14 @@ pub fn harness_call(
             serde_json::Value::Null,
         );
     }
-    let wanted = ctx.project.dir.as_deref();
     let found = guard
         .engines
         .iter_mut()
-        .find(|e| matches!((e.dir(), wanted), (Some(o), Some(w)) if same(o, w)));
+        .find(|e| matches!((e.dir(), wanted), (Some(o), Some(w)) if same_folder(o, w)));
     match found {
         Some(engine) => {
             let before = engine.project().revision;
-            let out = eak_harness::handle(engine, ctx, "app", &req.tool, &req.args);
+            let out = eak_harness::handle_queued(engine, ctx, "app", &req.tool, &req.args, &queued);
             if let Some(change) =
                 sync::revision_change(engine, before, "harness", Some(&ctx.session_id))
             {
@@ -2463,3 +2554,6 @@ fn terminal_state(app: &tauri::App) -> terminal::TerminalState {
         agents_file,
     }
 }
+
+#[cfg(test)]
+mod turn_tests;

@@ -13,10 +13,9 @@ use eak_core::{Nm, ObjectClass, PadKind, Point, Project, Rect, RegionObject, Sid
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::insulation::Place;
-use eak_engineering::ipc;
 use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
 use eak_engineering::verify::{self, Verdict};
-use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
+use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk, sinks};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn mm(v: f64) -> String {
@@ -49,7 +48,7 @@ fn gap_point(a: &Rect, b: &Rect, gap: f64) -> Point {
 }
 
 pub fn run(p: &Project) -> Report {
-    run_with(p, &BoardGeometry::build(p))
+    crate::memo::report("drc", "", p, || run_with(p, &BoardGeometry::build(p)))
 }
 
 /// DRC of `p` against `geo`, the board geometry the 2D and 3D views draw (ADR-0052): every copper,
@@ -73,12 +72,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         );
     }
 
-    // DRC-008 / DRC-027: what has to flow between the power parts of each net.
+    // DRC-008 / DRC-027: the current each piece of copper carries.
     let path = power_path::of_board(p);
     let currents = current::net_currents(p, &path);
     let carried = current::weak_copper(p, &path, &currents, &geo.copper, &geo.fills);
     crate::current::weak_findings(p, &currents, &carried, &mut f);
-    // DRC-001 / DRC-008: track widths, including IPC-2221 current capacity.
+    // DRC-001: track widths.
     let fan_out = FanOut::new(&geo.copper);
     for t in p.pcb.tracks.values() {
         // An impedance sets the width of a pair with a declared width and of a class with a target
@@ -133,47 +132,6 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                     mm(class_width as f64)
                 )),
             );
-        }
-        let declared = c.net_currents_a.get(&t.net);
-        if let Some(&amps) = declared.filter(|_| !carried.checked.contains(&t.net)) {
-            // The copper weight of the layer this track is on; a layer missing from the
-            // stackup yields 0 oz, which the sizing rejects as an error (never a pass).
-            let oz = p.pcb.board.stackup.copper_oz(t.layer).unwrap_or(0.0);
-            // Inner layers are buried in laminate: IPC-2221 halves the constant for them.
-            let inner = !t.layer.is_outer();
-            match ipc::trace_width_mm(amps, inner, oz, c.temp_rise_c) {
-                Ok(req) => {
-                    if to_mm(t.width) + 1e-9 < req {
-                        f.push(
-                            finding(
-                                "DRC-008",
-                                Error,
-                                format!("track on {} is {:.3} mm but {:.2} A needs ≥ {:.3} mm (IPC-2221, ΔT {} °C, {} oz; table not verified against standard text)", t.net, to_mm(t.width), amps, req, c.temp_rise_c, oz),
-                                vec![t.id.clone()],
-                                Some(t.a),
-                            )
-                            .mm_min(to_mm(t.width), req)
-                            .fix(format!(
-                                "Widen track {} to at least {:.3} mm for {:.2} A, or share the current over a pour or a second layer. This rule checks each track on its own, and the width comes from an IPC-2221 table that is not verified against the standard.",
-                                t.id, req, amps
-                            )),
-                        );
-                    }
-                }
-                Err(e) => f.push(
-                    finding(
-                        "DRC-008",
-                        Error,
-                        format!("current sizing for {} failed: {e}", t.net),
-                        vec![t.id.clone()],
-                        Some(t.a),
-                    )
-                    .fix(format!(
-                        "Check the declared current for {}, the temperature rise and the copper weight; current capacity could not be computed from them.",
-                        t.net
-                    )),
-                ),
-            }
         }
     }
 
@@ -313,6 +271,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     order.sort_by_key(|&i| boxes[i].min.x);
     let mut reported: BTreeSet<(String, String)> = BTreeSet::new();
     for (oi, &i) in order.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for &j in &order[oi + 1..] {
             if boxes[j].min.x > boxes[i].max.x + max_req {
                 break;
@@ -432,6 +391,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
     // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
     for (i, a) in geo.fills.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for b in &geo.fills[i + 1..] {
             if a.layer != b.layer || a.net == b.net {
                 continue;
@@ -1073,8 +1033,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     crate::protected::check(p, geo, &mut f);
     // DRC-039: reference planes and return paths of controlled nets.
     let plane_unknown = crate::reference::check(p, geo, &mut f);
-    // DRC-027: via barrel current.
-    let via_unknown = via_current(p, &carried.checked, &mut f);
+    let (copper_unknown, via_unknown) = crate::current::unsolved(p, &carried);
     // DRC-028: DC voltage drop along the routed copper.
     let drop_unknown = voltage_drop(p, &mut f);
     // DRC-029..031: insulation distances, thermal power density, and requirements traceability.
@@ -1099,7 +1058,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
         rule("DRC-006", "Drill size / annular ring", format!("drill ≥ {}, ring ≥ {}", mm(c.min_drill as f64), mm(c.min_annular_ring as f64)), "Project constraints"),
         rule("DRC-007", "Courtyard overlap", crate::courtyard_overlap::PARAMETERS, "EAK (ADR-0121)"),
-        rule("DRC-008", "Track and pour current capacity", format!("current between the power parts of a net through its tracks in parallel (else the net current through each track), ΔT {} °C, IPC-2221 k 0.048 on outer / 0.024 on inner layers, copper weight of each track's own layer ({})", c.temp_rise_c, p.pcb.board.stackup.layers.iter().map(|l| format!("{} {} oz", l.layer.name(), l.copper_oz)).collect::<Vec<_>>().join(", ")), "IPC-2221 (via DESK audit; verified_against_standard = false)"),
+        rule("DRC-008", "Track and pour current capacity", format!("the current each track carries from the supplies to the loads of its net, ΔT {} °C, IPC-2221 k 0.048 on outer / 0.024 on inner layers, copper weight of each track's own layer ({})", c.temp_rise_c, p.pcb.board.stackup.layers.iter().map(|l| format!("{} {} oz", l.layer.name(), l.copper_oz)).collect::<Vec<_>>().join(", ")), "IPC-2221 (via DESK audit; verified_against_standard = false)"),
         rule("DRC-009", "Board outline", "closed simple polygon", "EAK"),
         rule("DRC-010", "Schematic/PCB net consistency", "", "EAK"),
         rule("DRC-011", "Missing footprints", "", "EAK"),
@@ -1121,7 +1080,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "DRC-027",
         "Via current capacity",
         format!(
-            "current between the power parts of a net through its vias in parallel (else the net current through each via), ΔT {} °C, plating {}",
+            "the current each via carries from the supplies to the loads of its net, ΔT {} °C, plating {}",
             c.temp_rise_c,
             c.via_plating_um
                 .map_or("not declared".into(), |t| format!("{t} µm"))
@@ -1280,6 +1239,9 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     for (rule, why) in pair_unknown {
         report = report.degrade(rule, CheckState::Unknown, &why);
     }
+    if let Some(why) = copper_unknown {
+        report = report.degrade("DRC-008", CheckState::Unknown, &why);
+    }
     if let Some(why) = via_unknown {
         report = report.degrade("DRC-027", CheckState::Unknown, &why);
     }
@@ -1335,49 +1297,6 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         report = report.degrade("DRC-002", CheckState::Unknown, &why);
     }
     report
-}
-
-/// DRC-027: each via on a net with a declared current against its IPC-2221 barrel capacity, with
-/// the whole net current through that one via (as DRC-008 sizes every track for it). Returns why
-/// it could not be evaluated.
-fn via_current(p: &Project, flow: &BTreeSet<String>, f: &mut Vec<Finding>) -> Option<String> {
-    let c = &p.constraints;
-    let mut why = None;
-    for v in p.pcb.vias.values() {
-        let Some(&amps) = c.net_currents_a.get(&v.net) else {
-            continue;
-        };
-        // Judged together with the vias beside it. With the plating not declared that check only
-        // finds what fails with a generous one.
-        if flow.contains(&v.net) {
-            if c.via_plating_um.is_none() {
-                why = Some("via_plating_um is not declared (SetEngineeringInputs)".into());
-            }
-            continue;
-        }
-        let drill = to_mm(v.drill);
-        let rise = Some(c.temp_rise_c);
-        let ch = verify::via_current(Some(amps), drill, c.via_plating_um, rise, 1);
-        match ch.verdict {
-            Verdict::Pass => {}
-            Verdict::Fail => {
-                let cap = ch.limit.unwrap_or(0.0);
-                let id = &v.id;
-                let msg = format!("via {id} carries {amps} A, above its {cap:.2} A capacity");
-                f.push(
-                    finding("DRC-027", Error, msg, vec![v.id.clone()], Some(v.position))
-                        .measured(amps, "A")
-                        .required(Bound::Max, cap, "A")
-                        .fix(format!(
-                            "Use a larger drill or several vias in parallel for net {} at via {}.",
-                            v.net, v.id
-                        )),
-                );
-            }
-            Verdict::Unknown | Verdict::Blocked => why = Some(ch.reason),
-        }
-    }
-    why
 }
 
 /// DRC-028: each net with an allowed drop (`net_max_drop_v`): net current × the copper-network
@@ -1624,9 +1543,8 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
     let mut f = Vec::new();
     // With the power parts of the net known, only their pads carry the load: a capacitor or a gate
     // resistor on the same net does not.
-    let known = !power_path::of_board(p)
-        .trunk_terminals(&fill.net)
-        .is_empty();
+    let path = power_path::of_board(p);
+    let known = !path.trunk_terminals(&fill.net).is_empty();
     let power = current::power_pads(p);
     for rel in &fill.reliefs {
         let name = p
@@ -1666,12 +1584,17 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                 ));
             }
         }
-        let amps = if known {
-            power.get(&(rel.footprint_id.clone(), rel.pad.clone()))
-        } else {
-            c.net_currents_a.get(&fill.net)
-        };
-        let Some(&amps) = amps else {
+        // What the pin is declared to draw, or nothing for one that only senses.
+        let own = sinks::pad_amps(p, &path, &rel.footprint_id, &rel.pad);
+        let amps = own.or_else(|| {
+            let amps = if known {
+                power.get(&(rel.footprint_id.clone(), rel.pad.clone()))
+            } else {
+                c.net_currents_a.get(&fill.net)
+            };
+            amps.copied()
+        });
+        let Some(amps) = amps.filter(|a| *a > 0.0) else {
             continue;
         };
         if n == 0 {

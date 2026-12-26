@@ -437,6 +437,7 @@ export type Command =
   | { type: "DeleteLengthGroup"; name: string }
   | { type: "SetViaSpans"; spans: ViaSpanRule[] }
   | { type: "SetNetCurrent"; net: string; amps: number | null }
+  | { type: "SetPinCurrent"; symbol_id: Id; pins: string[]; amps: number | null; flow?: "sink" | "source" }
   | { type: "SetNetVoltage"; net: string; volts: number | null }
   | { type: "SetRuleConfig"; rule_id: string; config: RuleConfig | null }
   | { type: "SetClearanceCell"; a: ObjectClass; b: ObjectClass; clearance: Nm | null }
@@ -1292,12 +1293,12 @@ export interface PadDef {
   mask_expansion?: number | null;
   /** Own paste expansion per side, SMD pads only (schema v5); absent or null = none. */
   paste_expansion?: number | null;
-  /** Copper side of an SMD pad seen from the part (schema v15); absent = front. */
+  /** Copper side of an SMD pad seen from the part (schema v16); absent = front. */
   side?: "front" | "back";
 }
-/** Closed loop (schema v15): corners, with the edges that are arcs. */
+/** Closed loop (schema v16): corners, with the edges that are arcs. */
 export interface CourtyardLoop { points: Point[]; arcs?: { edge: number; sweep_deg: number }[] }
-/** Room under a hollow body such as a shield can (schema v15). */
+/** Room under a hollow body such as a shield can (schema v16). */
 export interface BodyCavity { outlines?: CourtyardLoop[]; clear_height: number | null; open_top?: boolean }
 export interface FootprintKeepout { outline: Point[]; layers?: ("front" | "back" | "inner")[]; forbid: ("tracks" | "vias" | "components" | "zones")[] }
 export interface FootprintDef {
@@ -1306,9 +1307,9 @@ export interface FootprintDef {
   courtyard_half_w: number;
   courtyard_half_h: number;
   body_height: number | null;
-  /** The height was read from a name, not from a drawing (schema v15). */
+  /** The height was read from a name, not from a drawing (schema v16). */
   body_height_assumed?: boolean;
-  /** Real courtyard when it is not the rectangle of the half extents (schema v15). */
+  /** Real courtyard when it is not the rectangle of the half extents (schema v16). */
   courtyard?: { outline: CourtyardLoop; holes?: CourtyardLoop[] }[];
   body_cavity?: BodyCavity | null;
   keepouts?: FootprintKeepout[];
@@ -1534,6 +1535,8 @@ export interface Constraints {
   default_class: NetClass;
   net_classes?: NetClass[];
   net_currents_a?: Record<string, number>;
+  /** Current of single pins, by symbol id and pin number (schema v15, ADR-0127). */
+  pin_currents?: Record<string, Record<string, { amps: number; flow?: "sink" | "source" }>>;
   net_voltages_v?: Record<string, number>;
   temp_rise_c: number;
   max_component_height?: Nm | null;

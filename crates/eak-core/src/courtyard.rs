@@ -1,4 +1,4 @@
-//! Real courtyard shapes, hollow bodies and footprint keep-outs (schema v15, ADR-0121).
+//! Real courtyard shapes, hollow bodies and footprint keep-outs (schema v16, ADR-0121).
 //!
 //! A footprint always has a rectangular courtyard about its origin (`courtyard_half_w`,
 //! `courtyard_half_h`). When the real one is not that rectangle (a ring around a shield can, a
