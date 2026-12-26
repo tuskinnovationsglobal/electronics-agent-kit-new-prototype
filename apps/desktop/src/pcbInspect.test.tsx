@@ -20,7 +20,7 @@ import type { PickHit } from "./render/types";
 import { netTrackLength } from "./routeTool";
 import { Inspector } from "./shell/Inspector";
 import { NO_SELECTION, footprintDetails, resetInspectorStore, selectionModel, selectionNet, type PropModel } from "./shell/inspectorModel";
-import { DocIdContext } from "./shell/viewState";
+import { DocIdContext, forgetViewports } from "./shell/viewState";
 import type { Command, CopperLayer, Id, Snapshot } from "./types";
 import { fit, type ViewBox } from "./viewport";
 
@@ -121,6 +121,7 @@ beforeEach(() => {
   localStorage.clear();
   resetInspectorStore();
   resetPcbProbe();
+  forgetViewports();
   Element.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: SIZE, bottom: SIZE, width: SIZE, height: SIZE, toJSON: () => ({}) }) as DOMRect;
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   setCanvas2dAvailableForTests(true);
@@ -362,6 +363,21 @@ describe("cross-probe", () => {
     act(() => requestPcbReveal({ kind: "net", name: "NOPE" }));
     expect(notify).toHaveBeenCalledWith("Net NOPE is not on the PCB.");
     expect(title()).toBe("Footprint R1");
+  });
+
+  it("in: a net shared as a prop is highlighted, gives way to a pick here, and goes when it is dropped", () => {
+    const s = board();
+    vb = fit(pcbBounds(s));
+    const view = (probeNet: string | null) => <PcbView snapshot={s} selected={null} onSelect={() => {}} probeNet={probeNet} airwires={AIR} />;
+    const { container, rerender } = render(view(null));
+    const lit = () => container.querySelector("section.pcb-view")!.getAttribute("data-net");
+    rerender(view("BUS"));
+    expect([lit(), pcbSelection()?.origin]).toEqual(["BUS", "external"]);
+    rerender(view(null));
+    expect(lit()).toBeNull();
+    rerender(view("BUS"));
+    click(container.querySelector("svg.canvas")!, 11, 6);
+    expect([lit(), pcbSelection()?.footprints.map((f) => f.refdes)]).toEqual([null, ["J1"]]);
   });
 
   it("in: a request made before the PCB opens is carried out when it does", () => {

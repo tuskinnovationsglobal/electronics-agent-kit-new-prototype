@@ -76,6 +76,8 @@ interface Props {
   selected: Id | null;
   /** The symbol whose footprint (or pad) was picked; null when the PCB selection holds no part. */
   onSelect: (symbolId: Id | null) => void;
+  /** A net picked in another view, by name: highlighted here in place of what was selected. */
+  probeNet?: string | null;
   edit?: EditCtx;
   /** Symbols an AI proposal would touch (their footprints are drawn dashed). */
   aiPreview?: Id[];
@@ -168,7 +170,7 @@ function segOutline(x1: number, y1: number, x2: number, y2: number, w: number): 
     .join(" ");
 }
 
-export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
+export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
   const ownView = useLayerView(null);
   const lv = layerView ?? ownView;
   // Layer locks (C1): nothing on a locked layer can be selected, and no command that would change
@@ -439,6 +441,22 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
     setSel([]);
     setDismissed(null);
   }, [selected]);
+  // So does a net; when the other view drops the net it shared, the highlight goes too.
+  const lastProbe = useRef<string | null>(null);
+  useEffect(() => {
+    const was = lastProbe.current;
+    lastProbe.current = probeNet;
+    if (probeNet === was || probeNet === hiNet) return;
+    if (probeNet === null) {
+      if (netSel === was) setNetSel(null);
+      return;
+    }
+    origin.current = "external";
+    clearCopper();
+    setSel([]);
+    setDismissed(selected);
+    setNetSel(probeNet);
+  }, [probeNet]);
 
   const reset = () => {
     dispatch({ type: "cancel" });
@@ -719,7 +737,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
 
   /**
    * Everything a click can select at the view point, best first (`PickIndex.stack`), without what is
-   * on a locked layer. The SVG fallback knows only the element under the pointer.
+   * on a locked layer. The SVG fallback knows only the element under the pointer, on the active layer.
    */
   const stackAt = (e: { target: EventTarget }, x: number, y: number): Hit[] => {
     const free = (h: Hit) => !objectLocked(snapshot, locks, h.kind, h.id);
@@ -741,7 +759,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
           : zone
             ? { kind: "zone", id: zone }
             : null;
-    return h && free(h) ? [h] : [];
+    return h && free(h) && pickableOn(snapshot, h.kind, h.id, activeKey) ? [h] : [];
   };
   // Select tool: a click selects exactly the object under the pointer (a track, via or pad lights
   // its net); a further click at the same place takes the next object under it. Shift adds and
