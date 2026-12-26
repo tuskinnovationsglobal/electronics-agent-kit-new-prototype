@@ -321,7 +321,7 @@ impl Walk {
             let rank = |w: &Walk, u: &Option<Value>| (u.is_none(), w.problems.len());
             if best
                 .as_ref()
-                .map_or(true, |(w, u)| rank(&walk, &used) < rank(w, u))
+                .is_none_or(|(w, u)| rank(&walk, &used) < rank(w, u))
             {
                 best = Some((walk, used));
             }
