@@ -241,10 +241,30 @@ fn library_symbol(name: &str, def: &ComponentDef) -> SymbolImport {
     }
 }
 
-/// Whether a pin lands on a pad of another number. KiCad joins pins to pads by number.
-fn renumbers_pads(def: &ComponentDef) -> bool {
-    let mut pairs = def.pin_map.iter();
-    pairs.any(|(pin, pads)| pads.iter().any(|pad| pad != pin))
+/// The number each pad gets in KiCad, which joins pins to pads by number: that of the pin it
+/// belongs to, so a pin on several pads or balls gives them all one number. The second value lists
+/// the pins that are left without a pad because they share one with an earlier pin.
+pub(crate) fn kicad_pads(def: &ComponentDef) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut without = vec![];
+    for pin in &def.symbol.pins {
+        let pads = def.pin_map.get(&pin.number).map_or(&[][..], Vec::as_slice);
+        let free: Vec<&String> = pads.iter().filter(|p| !names.contains_key(*p)).collect();
+        if free.is_empty() && !pads.is_empty() {
+            without.push(pin.number.clone());
+        }
+        names.extend(free.into_iter().map(|p| (p.clone(), pin.number.clone())));
+    }
+    for pad in &def.footprint.pads {
+        let number = &pad.number;
+        if !names.contains_key(number) {
+            // An unused pad must not look like the pad of a pin with its number.
+            let taken = def.symbol.pins.iter().any(|p| p.number == *number);
+            let name = if taken { format!("{number}_NC") } else { number.clone() };
+            names.insert(number.clone(), name);
+        }
+    }
+    (names, without)
 }
 
 /// `a`-`b` cut at every point of `cuts` that lies on it. KiCad joins wires only where they end, so
@@ -279,9 +299,11 @@ fn sheet_file(
     for id in used {
         if let Some(def) = project.library.get(id) {
             embedded.push(library_symbol(&names[id], def));
-            if renumbers_pads(def) {
+            let without = kicad_pads(def).1;
+            if !without.is_empty() {
                 losses.push(format!(
-                    "{id}: pins and pads have different numbers, which KiCad cannot map"
+                    "{id}: pin(s) {} share a pad with another pin; KiCad gives a pad one number, so they have none",
+                    without.join(", ")
                 ));
             }
         }
@@ -424,5 +446,24 @@ fn sheet_file(
         sheet_id: Some(sheet.to_string()),
         text: out,
         losses,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pad_of_a_pin_gets_the_number_of_that_pin() {
+        // The tab, pad 4, belongs to pin 2.
+        let mut d = eak_core::builtin::get("AMS1117-3.3_SOT-223").unwrap();
+        let (names, without) = kicad_pads(&d);
+        assert_eq!((&*names["2"], &*names["4"]), ("2", "2"));
+        assert!(without.is_empty());
+        // Pin 3 on pad 1 with pin 1: KiCad has no way to say it. Pad 3 is then nobody's.
+        d.pin_map.insert("3".into(), vec!["1".into()]);
+        let (names, without) = kicad_pads(&d);
+        assert_eq!(without, ["3"]);
+        assert_eq!(names["3"], "3_NC");
     }
 }

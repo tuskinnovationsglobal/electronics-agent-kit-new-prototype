@@ -24,6 +24,7 @@ use crate::library::{
 use crate::sexpr::{parse, Limits, Node, ParseError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +50,48 @@ pub struct ImportReport {
 }
 
 impl ImportReport {
+    /// What the part has in the file and lacks in EAK, one line each. Empty: nothing was lost.
+    pub fn losses(&self) -> Vec<String> {
+        let mut out = vec![];
+        let on = |suffix: &str| -> usize {
+            let hit = self.unsupported.iter().filter(|(k, _)| k.ends_with(suffix));
+            hit.map(|(_, n)| n).sum()
+        };
+        let zones = on("footprint/zone");
+        if zones > 0 {
+            out.push(format!(
+                "{zones} copper or keep-out area(s) of the footprint are not imported: read the datasheet and draw the keep-outs on the board"
+            ));
+        }
+        let silk = on(":F.SilkS") + on(":B.SilkS");
+        if silk > 0 {
+            out.push(format!("{silk} silkscreen shape(s) are not imported"));
+        }
+        let notes = self.items.iter().flat_map(|i| &i.notes);
+        let (rounded, notes): (Vec<&String>, Vec<&String>) =
+            notes.partition(|n| n.contains("roundrect imported as rect"));
+        if !rounded.is_empty() {
+            out.push(format!(
+                "{} rounded pad(s) are drawn as rectangles",
+                rounded.len()
+            ));
+        }
+        let lost = [
+            "skipped",
+            "not imported",
+            "imported unrotated",
+            "imported centred",
+            "imported as rect",
+            "anchor rect",
+            "not part of an EAK footprint",
+        ];
+        let kept = notes
+            .into_iter()
+            .filter(|n| lost.iter().any(|w| n.contains(w)));
+        out.extend(kept.cloned());
+        out
+    }
+
     pub fn imported(&self) -> usize {
         self.items
             .iter()
@@ -412,6 +455,84 @@ fn graphics_half_extents(graphics: &[Graphic]) -> Option<(f64, f64)> {
         }
     }
     (hw > 0 && hh > 0).then_some((hw as f64 / 1e6, hh as f64 / 1e6))
+}
+
+/// Name and place of every symbol of a library text, without reading the drawings: the stock
+/// libraries of large controller families are over 16 MB.
+pub fn symbol_index(src: &str) -> Vec<(String, Range<usize>)> {
+    let b = src.as_bytes();
+    let mut out = vec![];
+    let (mut depth, mut i, mut start) = (0usize, 0usize, None);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'(' => {
+                let rest = &b[i + 1..];
+                let symbol = rest.starts_with(b"symbol")
+                    && rest.get(6).is_some_and(u8::is_ascii_whitespace);
+                if depth == 1 && symbol {
+                    start = Some(i);
+                }
+                depth += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if let Some(s) = start.filter(|_| depth == 1) {
+                    if let Some(name) = first_text(&src[s + 7..i]) {
+                        out.push((name, s..i + 1));
+                    }
+                    start = None;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The word or quoted text `s` starts with.
+fn first_text(s: &str) -> Option<String> {
+    let s = s.trim_start();
+    let Some(quoted) = s.strip_prefix('"') else {
+        let end = s.find(|c: char| c.is_whitespace() || c == '(' || c == ')');
+        return Some(s[..end.unwrap_or(s.len())].to_string()).filter(|w| !w.is_empty());
+    };
+    let mut out = String::new();
+    let mut chars = quoted.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
+}
+
+/// A library text with only `name` and the symbols it derives from, itself first; `None` when the
+/// library has no such symbol.
+pub fn symbol_text(src: &str, name: &str) -> Option<String> {
+    let index = symbol_index(src);
+    let of = |name: &str| index.iter().find(|(n, _)| n == name);
+    let mut line = vec![of(name)?];
+    while let Some((_, range)) = line.last() {
+        let text = &src[range.clone()];
+        let parent = text
+            .find("(extends")
+            .and_then(|at| first_text(&text[at + 8..]))
+            .and_then(|p| of(&p));
+        match parent {
+            Some(p) if !line.iter().any(|l| l.0 == p.0) => line.push(p),
+            _ => break,
+        }
+    }
+    let parts: Vec<&str> = line.iter().map(|(_, r)| &src[r.clone()]).collect();
+    Some(format!("(kicad_symbol_lib\n{}\n)", parts.join("\n")))
 }
 
 /// `sym` and the symbols it derives from, itself first. `Err` when a parent is missing.
@@ -1389,5 +1510,41 @@ mod tests {
         assert_eq!(sanitize_item_id("R 0805:x"), "R_0805_x");
         assert_eq!(sanitize_item_id("../etc"), "._/etc");
         assert_eq!(sanitize_item_id(""), "_");
+    }
+
+    #[test]
+    fn one_symbol_is_taken_from_a_library_with_its_parents() {
+        let src = r#"(kicad_symbol_lib (version 1)
+  (symbol "A ) \"1\"" (property "Reference" "U"))
+  (symbol "BASE" (symbol "BASE_1_1" (pin input line (at 0 0 0) (length 2.54) (name "x") (number "1"))))
+  (symbol "MID" (extends "BASE"))
+  (symbol "TOP" (extends "MID") (property "Value" "TOP"))
+  (symbol "LOST" (extends "GONE")))"#;
+        let names: Vec<String> = symbol_index(src).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["A ) \"1\"", "BASE", "MID", "TOP", "LOST"]);
+        let small = symbol_text(src, "TOP").unwrap();
+        assert_eq!(symbol_index(&small).len(), 3);
+        let r = import_symbol_lib(&small, Limits::default()).unwrap();
+        let top = r.symbols.iter().find(|s| s.name == "TOP").unwrap();
+        assert_eq!(top.def.pins.len(), 1);
+        assert!(symbol_text(src, "NOPE").is_none());
+        let r = import_symbol_lib(&symbol_text(src, "LOST").unwrap(), Limits::default()).unwrap();
+        assert!(r.report.items[0].notes[0].contains("GONE"));
+    }
+
+    #[test]
+    fn losses_name_zones_silkscreen_and_rounded_pads() {
+        let src = r#"(footprint "X" (layer "F.Cu")
+  (fp_line (start 0 0) (end 1 0) (layer "F.SilkS"))
+  (zone (net 0)) (zone (net 0))
+  (pad "1" smd roundrect (at 0 0) (size 1 1) (layers "F.Cu")))"#;
+        let r = import_footprint(src, Limits::default()).unwrap();
+        let losses = r.report.losses().join("; ");
+        for want in ["2 copper or keep-out", "1 silkscreen", "1 rounded pad"] {
+            assert!(losses.contains(want), "{want}: {losses}");
+        }
+        let plain = r#"(footprint "X" (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))"#;
+        let r = import_footprint(plain, Limits::default()).unwrap();
+        assert!(r.report.losses().is_empty(), "{:?}", r.report);
     }
 }

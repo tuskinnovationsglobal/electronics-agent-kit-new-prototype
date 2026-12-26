@@ -4,7 +4,10 @@
 //! everything the importer dropped is reported.
 
 use crate::tools::{fail, props, str_schema, ErrorCode, Fail};
-use eak_core::kicad_import::{import_footprint, import_symbol_lib, sanitize_item_id};
+use crate::kicad_stock::{Stock, LICENCE};
+use eak_core::kicad_import::{
+    import_footprint, import_symbol_lib, sanitize_item_id, symbol_index, symbol_text,
+};
 use eak_core::kicad_import::{ImportReport, ImportStatus, SymbolImport};
 use eak_core::sexpr::Limits;
 use eak_core::{pinmap, ComponentDef, Model3d, Project};
@@ -15,17 +18,23 @@ use std::path::Path;
 
 pub const IMPORT: &str = "import_kicad_part";
 
+/// Largest file read. The biggest stock KiCad library is 16 MB; symbols are taken from it one by one.
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+
 /// The marker other tools read as a person's sign-off; an import must never carry it.
 const SIGN_OFF: &str = "engineer-verified";
 
 pub fn description() -> &'static str {
-    "Import one part from a KiCad symbol library (.kicad_sym) and footprint (.kicad_mod) file the user supplies into the project library, through Engine::execute at expected_revision. Pins map to the pads with the same number unless pin_map says otherwise; a pin without a pad stops the import. The part is recorded as unverified with its licence and source. The result lists everything the importer changed or dropped: read it before placing the part."
+    "Import one part into the project library, either from the KiCad library installed on this machine (kicad_symbol, as search_parts lists it) or from a symbol library (.kicad_sym) and footprint (.kicad_mod) file the user supplies (symbol_path, footprint_path, licence, source), through Engine::execute at expected_revision. Pins map to the pads with the same number unless pin_map says otherwise; a pin without a pad stops the import. The part is recorded as unverified with its licence and source. The result is imported or imported_with_losses, with the losses listed: read them before placing the part."
 }
 
 pub fn schema() -> Value {
     props(
         json!({
             "expected_revision": {"type": "integer", "minimum": 0},
+            "kicad_symbol": str_schema("a symbol of the installed KiCad library as Library:Name, e.g. Memory_Flash:W25Q128JVS; replaces symbol_path, symbol_name, licence and source"),
+            "kicad_footprint": str_schema("with kicad_symbol: another footprint as Library:Name; default: the one the symbol names"),
+            "kicad_library_dir": str_schema("folder that holds symbols and footprints; default: the newest KiCad installation found"),
             "symbol_path": str_schema("path of the .kicad_sym file (absolute, or relative to the project folder)"),
             "footprint_path": str_schema("path of the .kicad_mod file (absolute, or relative to the project folder)"),
             "licence": str_schema("licence of the files as the user states it, e.g. CC-BY-SA 4.0 or own work"),
@@ -42,13 +51,7 @@ pub fn schema() -> Value {
             },
             "replace": {"type": "boolean", "description": "allow overwriting a part with this id; default false"},
         }),
-        &[
-            "expected_revision",
-            "symbol_path",
-            "footprint_path",
-            "licence",
-            "source",
-        ],
+        &["expected_revision"],
     )
 }
 
@@ -81,7 +84,7 @@ fn read(path: &str, extension: &str, project_dir: Option<&Path>) -> Result<Strin
     let size = std::fs::metadata(&full)
         .map_err(|e| invalid(format!("open {}: {e}", full.display())))?
         .len();
-    if size > Limits::default().max_bytes as u64 {
+    if size > MAX_FILE {
         return Err(invalid(format!("{path} is too large ({size} bytes)")));
     }
     std::fs::read_to_string(&full).map_err(|e| invalid(format!("read {}: {e}", full.display())))
@@ -174,6 +177,72 @@ fn choose(
     found.ok_or_else(|| invalid(format!("set symbol_name to one of: {}", names.join(", "))))
 }
 
+/// The library text cut down to the one symbol asked for (and its parents), with its name.
+fn one_symbol(text: &str, name: Option<String>) -> Result<(String, Option<String>), Fail> {
+    const SHOWN: usize = 40;
+    let mut names: Vec<String> = symbol_index(text).into_iter().map(|(n, _)| n).collect();
+    let name = match name {
+        None if names.len() == 1 => names.pop(),
+        // Not a symbol library: the importer says what is wrong with it.
+        _ if names.is_empty() => return Ok((text.to_string(), name)),
+        given => given,
+    };
+    if let Some(small) = name.as_deref().and_then(|n| symbol_text(text, n)) {
+        return Ok((small, name));
+    }
+    let total = names.len();
+    if let Some(n) = &name {
+        // The start of the name, then shorter starts, until something is like it.
+        let like = |k: usize| {
+            let start: String = n.to_lowercase().chars().take(k).collect();
+            let found = names.iter().filter(|x| x.to_lowercase().starts_with(&start));
+            found.cloned().collect::<Vec<_>>()
+        };
+        let near = (3..=n.chars().count()).rev().map(like).find(|v| !v.is_empty());
+        names = near.unwrap_or(names);
+    }
+    names.truncate(SHOWN);
+    let missing = name.map_or(String::new(), |n| format!("no symbol {n} in this library; "));
+    Err(invalid(format!(
+        "{missing}set symbol_name to one of: {} ({total} symbols in the file)",
+        names.join(", ")
+    )))
+}
+
+/// `args` with the file arguments that `kicad_symbol` stands for.
+fn from_stock(args: &Value) -> Result<Value, Fail> {
+    let Some(id) = text(args, "kicad_symbol")? else {
+        return Ok(args.clone());
+    };
+    if text(args, "symbol_path")?.is_some() || text(args, "footprint_path")?.is_some() {
+        return Err(invalid("pass kicad_symbol or files of your own, not both"));
+    }
+    let folder = text(args, "kicad_library_dir")?;
+    let stock = Stock::find(folder.as_deref()).ok_or_else(|| {
+        invalid("no KiCad library found on this machine; pass kicad_library_dir, or symbol_path and footprint_path")
+    })?;
+    let (path, name) = stock.symbol_file(&id).map_err(invalid)?;
+    let footprint = match text(args, "kicad_footprint")? {
+        Some(f) => f,
+        None => stock.footprint_of(&id).map_err(invalid)?,
+    };
+    let module = stock.footprint_file(&footprint).map_err(invalid)?;
+    let mut full = args.clone();
+    full["symbol_path"] = json!(path);
+    full["footprint_path"] = json!(module);
+    full["symbol_name"] = json!(name);
+    let shown = stock.folder().display();
+    for (key, value) in [
+        ("licence", LICENCE.to_string()),
+        ("source", format!("KiCad library {shown}: {id}, {footprint}")),
+    ] {
+        if text(args, key)?.is_none() {
+            full[key] = json!(value);
+        }
+    }
+    Ok(full)
+}
+
 fn pin_map_argument(args: &Value) -> Result<BTreeMap<String, Vec<String>>, Fail> {
     match args.get("pin_map") {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
@@ -188,6 +257,7 @@ pub(crate) fn build(
     project: &Project,
     project_dir: Option<&Path>,
 ) -> Result<(Command, Value), Fail> {
+    let args = &from_stock(args)?;
     let symbol_path = required(args, "symbol_path")?;
     let footprint_path = required(args, "footprint_path")?;
     let licence = required(args, "licence")?;
@@ -199,17 +269,14 @@ pub(crate) fn build(
     }
 
     let symbol_text = read(&symbol_path, "kicad_sym", project_dir)?;
+    let (symbol_text, symbol_name) = one_symbol(&symbol_text, text(args, "symbol_name")?)?;
     let library = import_symbol_lib(&symbol_text, Limits::default())
         .map_err(|e| invalid(format!("{symbol_path}: {e}")))?;
     if library.symbols.is_empty() {
         let why = rejections(&library.report);
         return Err(invalid(format!("{symbol_path}: no usable symbol: {why}")));
     }
-    let symbol = choose(
-        library.symbols,
-        &library.report,
-        text(args, "symbol_name")?.as_deref(),
-    )?;
+    let symbol = choose(library.symbols, &library.report, symbol_name.as_deref())?;
 
     let footprint_text = read(&footprint_path, "kicad_mod", project_dir)?;
     let file = import_footprint(&footprint_text, Limits::default())
@@ -281,14 +348,24 @@ pub(crate) fn build(
             json!({"pin_map_messages": map.messages()}),
         ));
     }
+    let symbol_report = report(&library.report, &def.name);
+    let mut losses = symbol_report.losses();
+    losses.extend(file.report.losses());
+    let status = if losses.is_empty() {
+        "imported"
+    } else {
+        "imported_with_losses"
+    };
     let notes = json!({
+        "status": status,
+        "losses": losses,
         "component_id": def.id,
         "category": category_note,
         "verification": "unverified: compare pinout and land pattern with the datasheet",
         "footprint_y_axis": "converted from KiCad (down) to EAK (up)",
         "pin_map_messages": map.messages(),
         "pin_pad_check": eak_validation::pin_pad::verify(&def),
-        "symbol_report": report(&library.report, &def.name),
+        "symbol_report": symbol_report,
         "footprint_report": file.report,
         "model_reference_not_imported": footprint.model_path,
     });

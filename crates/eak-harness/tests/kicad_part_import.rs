@@ -143,3 +143,61 @@ fn the_category_comes_from_the_library_file_and_a_refused_symbol_says_why() {
     let v = call(&mut engine, "import_kicad_part", &args);
     assert!(v.to_string().contains("extends GONE"), "{v}");
 }
+
+/// A library folder laid out as KiCad installs it, with one symbol library over 8 MB.
+#[test]
+fn a_stock_part_is_imported_by_name_from_a_large_library() {
+    let files = Files::new("stock");
+    let share = &files.0;
+    std::fs::create_dir_all(share.join("symbols")).unwrap();
+    std::fs::create_dir_all(share.join("footprints/Pack.pretty")).unwrap();
+    let padding = format!(
+        "(symbol \"BIG\" (property \"Description\" \"{}\"))\n",
+        "x".repeat(9 * 1024 * 1024)
+    );
+    let base = SYMBOL.trim_end().strip_suffix(')').unwrap();
+    let derived = "(symbol \"EAK_REG33\" (extends \"EAK_REG\")\n (property \"Footprint\" \"Pack:EAK_SOT\")\n (property \"Description\" \"zzlinear regulator\"))\n";
+    std::fs::write(
+        share.join("symbols/Regulator_Linear.kicad_sym"),
+        format!("{base}{padding}{derived})"),
+    )
+    .unwrap();
+    std::fs::write(share.join("footprints/Pack.pretty/EAK_SOT.kicad_mod"), FOOTPRINT).unwrap();
+
+    let stock = eak_harness::kicad_stock::Stock::find(share.to_str()).unwrap();
+    let found = stock.search("zzlinear reg33");
+    assert_eq!(found["total"], json!(1), "{found}");
+    let id = "Regulator_Linear:EAK_REG33";
+    assert_eq!(found["symbols"][0]["kicad_symbol"], json!(id));
+
+    let mut engine = Engine::in_memory(Project::new("t"));
+    let mut args = json!({
+        "expected_revision": engine.project().revision,
+        "kicad_symbol": id,
+        "kicad_library_dir": share,
+        "pin_map": {"3": ["TAB"]},
+    });
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(v["result"]["import"]["status"], json!("imported"), "{v}");
+    let part = &engine.project().library["EAK_REG33"];
+    assert_eq!(part.category, "Power");
+    assert!(part.provenance.contains("CC-BY-SA"), "{}", part.provenance);
+
+    args["expected_revision"] = json!(engine.project().revision);
+    args["kicad_symbol"] = json!("Regulator_Linear:EAK_REG99");
+    args["kicad_footprint"] = json!("Pack:EAK_SOT");
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert!(v.to_string().contains("no symbol EAK_REG99"), "{v}");
+    assert!(v.to_string().contains("EAK_REG33"), "{v}");
+}
+
+#[test]
+fn a_search_without_a_match_says_so_and_where_to_look() {
+    let mut engine = Engine::in_memory(Project::new("t"));
+    let v = call(&mut engine, "search_parts", &json!({"query": "zzqx9"}));
+    assert!(v["result"]["nothing_found"].is_string(), "{v}");
+    assert!(!v["result"]["kicad_library"].is_null(), "{v}");
+    let v = call(&mut engine, "search_parts", &json!({"query": "R_0603"}));
+    assert!(v["result"]["kicad_library"].is_null(), "{v}");
+}
