@@ -4,7 +4,9 @@
 //! symbol-pin -> footprint-pad map. Electrical ratings carry provenance; a rating with
 //! no source is never treated as verified.
 
+use crate::courtyard::{BodyCavity, CourtyardRegion, FootprintKeepout};
 use crate::geom::{Nm, Point};
+use crate::ir::Side;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -174,6 +176,31 @@ fn is_true(v: &bool) -> bool {
     *v
 }
 
+/// The copper side of a pad relative to its part. Both follow the part to the bottom of the board.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PadSide {
+    /// The side the part stands on.
+    #[default]
+    Front,
+    /// The other outer side.
+    Back,
+}
+
+impl PadSide {
+    fn is_front(&self) -> bool {
+        *self == PadSide::Front
+    }
+
+    /// The board side, for a part that stands on `part`.
+    pub fn on(self, part: Side) -> Side {
+        match self {
+            PadSide::Front => part,
+            PadSide::Back => part.other(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PadDef {
     pub number: String,
@@ -200,6 +227,10 @@ pub struct PadDef {
     /// the size of the hole (schema v12, ADR-0079).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub plated: bool,
+    /// Copper side of an SMD pad, seen from the part (schema v15, ADR-0121): an edge connector has
+    /// pads on both. THT pads are on every layer and stay `Front`.
+    #[serde(default, skip_serializing_if = "PadSide::is_front")]
+    pub side: PadSide,
 }
 
 /// Largest per-pad mask or paste expansion, either way (1 mm): a larger value is a typing slip.
@@ -313,7 +344,7 @@ impl PadDef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FootprintDef {
     pub name: String,
     pub pads: Vec<PadDef>,
@@ -322,6 +353,19 @@ pub struct FootprintDef {
     pub courtyard_half_h: Nm,
     /// Body height above board for 3D / mechanical checks; `None` means unknown.
     pub body_height: Option<Nm>,
+    /// The height was read from a name or a description, not from a drawing (schema v15, ADR-0121).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_height_assumed: bool,
+    /// The real courtyard when it is not the rectangle of the half extents, which then only
+    /// enclose it (schema v15, ADR-0121). Empty: the rectangle is the courtyard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub courtyard: Vec<CourtyardRegion>,
+    /// Room for other parts under the body, as in a shield can (schema v15, ADR-0121).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_cavity: Option<BodyCavity>,
+    /// Areas the part keeps free of copper or parts (schema v15, ADR-0121).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepouts: Vec<FootprintKeepout>,
 }
 
 impl FootprintDef {
@@ -741,6 +785,9 @@ impl ComponentDef {
                     self.id, pad.number
                 ));
             }
+        }
+        for problem in self.footprint.shape_problems() {
+            out.push(format!("{}: {problem}", self.id));
         }
         if let Some(m) = &self.model3d.model_ref {
             for problem in m.validate() {

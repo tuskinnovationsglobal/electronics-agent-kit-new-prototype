@@ -116,6 +116,7 @@ fn pad(number: impl ToString, x: f64, y: f64, w: f64, h: f64) -> PadDef {
         paste_expansion: None,
         slot: None,
         plated: true,
+        side: Default::default(),
     }
 }
 
@@ -171,6 +172,7 @@ fn finish(name: String, mut pads: Vec<PadDef>, body: (f64, f64), height: f64) ->
         courtyard_half_h: half(y0, y1, body.1),
         pads,
         body_height: Some(mm(height)),
+        ..Default::default()
     }
 }
 

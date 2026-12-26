@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 pub type Id = String;
 
@@ -644,6 +644,13 @@ impl Side {
         match self {
             Side::Top => CopperLayer::Top,
             Side::Bottom => CopperLayer::Bottom,
+        }
+    }
+
+    pub fn other(self) -> Side {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
         }
     }
 }
@@ -1459,7 +1466,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 35),
-    ("DRC", 47),
+    ("DRC", 48),
     ("DFM", 12),
     ("MECH", 5),
     ("SRC", 12),

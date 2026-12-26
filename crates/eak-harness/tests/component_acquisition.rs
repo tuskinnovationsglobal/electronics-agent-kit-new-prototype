@@ -69,6 +69,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             paste_expansion: None,
             slot: None,
             plated: true,
+            side: Default::default(),
         },
         PadDef {
             number: "2".into(),
@@ -82,6 +83,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             paste_expansion: None,
             slot: None,
             plated: true,
+            side: Default::default(),
         },
         PadDef {
             number: "3".into(),
@@ -95,6 +97,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             paste_expansion: None,
             slot: None,
             plated: true,
+            side: Default::default(),
         },
         PadDef {
             number: "4".into(),
@@ -108,6 +111,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             paste_expansion: None,
             slot: None,
             plated: true,
+            side: Default::default(),
         },
     ];
 
@@ -140,6 +144,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             courtyard_half_w: 3_500_000,
             courtyard_half_h: 3_000_000,
             body_height: None,
+            ..Default::default()
         },
         pin_map,
         ratings: vec![],
