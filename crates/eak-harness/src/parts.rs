@@ -5,12 +5,14 @@
 
 use crate::kicad_stock::{Stock, LICENCE};
 use crate::tools::{fail, props, str_schema, ErrorCode, Fail};
+use eak_core::geom::mm;
 use eak_core::kicad_import::{
     import_footprint, import_symbol_lib, sanitize_item_id, symbol_index, symbol_text,
 };
 use eak_core::kicad_import::{ImportReport, ImportStatus, SymbolImport};
 use eak_core::sexpr::Limits;
-use eak_core::{pinmap, ComponentDef, Model3d, Project};
+use eak_core::{pinmap, BodyCavity, ComponentDef, CourtyardLoop, CourtyardRegion, FootprintDef};
+use eak_core::{Model3d, Nm, Point, Project, Rect};
 use eak_runtime::Command;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -49,6 +51,9 @@ pub fn schema() -> Value {
                 "additionalProperties": {"type": "array", "items": {"type": "string"}},
                 "description": "symbol pin number -> pad numbers, for pins whose pad has another number"
             },
+            "body_height_mm": {"type": "number", "description": "body height from the datasheet; replaces one read from a name"},
+            "clear_height_mm": {"type": "number", "description": "shield can: free height under its lid; its courtyard must be a ring, or give wall_mm"},
+            "wall_mm": {"type": "number", "description": "shield can whose courtyard is drawn filled: width of its wall land, to make the courtyard a ring"},
             "replace": {"type": "boolean", "description": "allow overwriting a part with this id; default false"},
         }),
         &["expected_revision"],
@@ -270,6 +275,67 @@ fn pin_map_argument(args: &Value) -> Result<BTreeMap<String, Vec<String>>, Fail>
     }
 }
 
+fn length(args: &Value, key: &str) -> Result<Option<Nm>, Fail> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_f64() {
+            Some(x) if (0.01..=200.0).contains(&x) => Ok(Some(mm(x))),
+            _ => Err(invalid(format!(
+                "{key} must be a number of millimetres from 0.01 to 200"
+            ))),
+        },
+    }
+}
+
+/// The heights and the ring the caller states on top of what the file holds.
+fn state_body(f: &mut FootprintDef, args: &Value) -> Result<(), Fail> {
+    if let Some(h) = length(args, "body_height_mm")? {
+        (f.body_height, f.body_height_assumed) = (Some(h), false);
+    }
+    if let Some(wall) = length(args, "wall_mm")? {
+        let outer = f.courtyard_box();
+        // The land starts inside the courtyard excess; the wall is measured from it.
+        let edge = |of: fn(&eak_core::PadDef) -> Nm| f.pads.iter().map(of).max().unwrap_or(0);
+        let reach = Point::new(
+            edge(|p| p.position.x.abs() + p.size_x / 2),
+            edge(|p| p.position.y.abs() + p.size_y / 2),
+        );
+        let room = Point::new(reach.x - wall, reach.y - wall);
+        if room.x <= 0 || room.y <= 0 {
+            return Err(invalid("wall_mm leaves no room inside the frame"));
+        }
+        let room = Rect::centered(Point::new(0, 0), 2 * room.x, 2 * room.y);
+        let inside = f.pads.iter().find(|p| {
+            let land = Rect::centered(p.position, p.size_x, p.size_y);
+            land.intersects(&room)
+        });
+        if let Some(p) = inside {
+            return Err(invalid(format!(
+                "pad {} reaches further in than wall_mm; the wall is as wide as its widest land",
+                p.number
+            )));
+        }
+        f.courtyard = vec![CourtyardRegion {
+            outline: CourtyardLoop::rect(outer),
+            holes: vec![CourtyardLoop::rect(room)],
+        }];
+    }
+    if let Some(h) = length(args, "clear_height_mm")? {
+        f.body_cavity = Some(BodyCavity {
+            clear_height: Some(h),
+            ..Default::default()
+        });
+        if f.cavity().is_none() {
+            return Err(invalid("clear_height_mm: the courtyard in the file has no opening that shows where the room is; give wall_mm too"));
+        }
+    }
+    let problems = f.shape_problems();
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(invalid(problems.join("; "))),
+    }
+}
+
 /// The command that adds the part, and what the caller must be told about the import.
 /// The refusal of a part name that is in use.
 pub(crate) fn taken_name(id: &str) -> Fail {
@@ -309,10 +375,11 @@ pub(crate) fn build(
     let footprint_text = read(&footprint_path, "kicad_mod", project_dir)?;
     let file = import_footprint(&footprint_text, Limits::default())
         .map_err(|e| invalid(format!("{footprint_path}: {e}")))?;
-    let Some(footprint) = file.footprint else {
+    let Some(mut footprint) = file.footprint else {
         let why = rejections(&file.report);
         return Err(invalid(format!("{footprint_path}: not usable: {why}")));
     };
+    state_body(&mut footprint.def, args)?;
 
     let id = match text(args, "component_id")? {
         Some(id) if sanitize_item_id(&id) != id => {

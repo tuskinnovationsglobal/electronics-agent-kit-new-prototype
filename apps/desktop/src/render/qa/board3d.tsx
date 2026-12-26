@@ -175,6 +175,11 @@ function makeBoard(): { snap: Snapshot; geometry: BoardGeometry } {
     if (clear) via(x, y, "GND");
   }
 
+  // Heat vias under the sensor, in the pad itself.
+  for (const dx of [-0.5, 0.5]) for (const dy of [-0.5, 0.5]) via(21 + dx, 13 + dy, "U4.17");
+  // A bar of the ground pour left free of mask, half over a clearance gap.
+  mask.top.push(shape("rect", 12, 26, 5, 1.6));
+
   // GND pours: the raster minus everything on another net, with clearance.
   const pitch = 0.1;
   const [nx, ny] = [Math.round(W / pitch), Math.round(H / pitch)];
@@ -238,7 +243,12 @@ function makeBoard(): { snap: Snapshot; geometry: BoardGeometry } {
     thickness: 1.6 * MM,
     copper,
     fill_views,
-    holes: vias.map((v) => ({ object_id: v.id, pad: "", label: v.id, center: v.at, drill: 300_000, net: "GND" })),
+    holes: [
+      ...vias.map((v) => ({ object_id: v.id, pad: "", label: v.id, center: v.at, drill: 300_000, net: "GND" })),
+      // Bare locating holes, one of them a slot.
+      { object_id: "npth1", pad: "MP1", label: "MP1", center: P(56, 10), drill: 2 * MM, net: "", plated: false },
+      { object_id: "npth2", pad: "MP2", label: "MP2", center: P(52, 10), drill: 1.2 * MM, net: "", plated: false, ends: [P(52, 9), P(52, 11)] as [Point, Point] },
+    ],
     silk,
     mask,
     outline_mm: [],
@@ -249,12 +259,43 @@ function makeBoard(): { snap: Snapshot; geometry: BoardGeometry } {
   return { snap, geometry };
 }
 
-/** The real viewer on the demo board. `look` picks mask and finish; `fast` skips the GPU speed test (CI has no GPU). */
-export function Board3dPage({ mask, finish, fast }: { mask: string | null; finish: string | null; fast: boolean }) {
+/** The board `nx` by `ny` times side by side, for load figures at the size of a real product. */
+function tiled({ snap, geometry }: ReturnType<typeof makeBoard>, nx: number, ny: number): ReturnType<typeof makeBoard> {
+  const many = structuredClone({ snap, geometry });
+  const { pcb } = many.snap.project;
+  const g = many.geometry;
+  const outline = [P(0, 0), P(W * nx, 0), P(W * nx, H * ny), P(0, H * ny)];
+  pcb.board.outline = g.outline = outline;
+  for (let c = 1; c < nx * ny; c++) {
+    const [dx, dy] = [(c % nx) * W * MM, Math.floor(c / nx) * H * MM];
+    const move = <T,>(v: T): T => {
+      if (Array.isArray(v)) return v.map(move) as T;
+      if (v === null || typeof v !== "object") return v;
+      const o = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k.endsWith("id") && typeof x === "string" && !x.startsWith("sym_") && !x.startsWith("lib_") ? `${x}_${c}` : move(x)])) as Record<string, unknown>;
+      if (typeof o.x === "number" && typeof o.y === "number") [o.x, o.y] = [o.x + dx, o.y + dy];
+      return o as T;
+    };
+    g.copper.push(...move(geometry.copper));
+    g.holes.push(...move(geometry.holes));
+    g.cutouts.push(...move(geometry.cutouts));
+    for (const side of ["top", "bottom"] as const) {
+      g.silk[side].push(...move(geometry.silk[side]));
+      g.mask?.[side].push(...move(geometry.mask?.[side] ?? []));
+    }
+    // One fill per copy: the ground zone of every tile is its own zone.
+    g.fill_views.push(...geometry.fill_views.map((f) => ({ ...f, zone_id: `${f.zone_id}_${c}`, rects: f.rects.map(([x0, y0, x1, y1]) => [x0 + dx, y0 + dy, x1 + dx, y1 + dy] as [number, number, number, number]) })));
+    many.snap.geometry.footprints.push(...move(snap.geometry.footprints));
+    for (const [id, f] of Object.entries(snap.project.pcb.footprints)) pcb.footprints[`${id}_${c}`] = move(f);
+  }
+  return many;
+}
+
+/** The real viewer on the demo board. `tiles` repeats it. `look` picks mask and finish; `fast` skips the GPU speed test (CI has no GPU). */
+export function Board3dPage({ mask, finish, fast, tiles }: { mask: string | null; finish: string | null; fast: boolean; tiles: [number, number] | null }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [project] = useState(() => {
     if (fast) tuning.slowFrameMs = Infinity;
-    const { snap, geometry } = makeBoard();
+    const { snap, geometry } = tiles ? tiled(makeBoard(), ...tiles) : makeBoard();
     const m = snap.project.manufacturing;
     if (m && mask) m.solder_mask_color = mask;
     if (m && finish) m.surface_finish = finish;
