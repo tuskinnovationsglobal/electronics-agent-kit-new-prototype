@@ -792,6 +792,7 @@ struct Part {
     nets: Vec<Option<usize>>,
     types: Vec<PinType>,
     connector: bool,
+    antenna: bool,
     crystal: bool,
     /// Lower-case library category.
     category: String,
@@ -942,6 +943,7 @@ impl<'a> Ctx<'a> {
                 nets: def.symbol.pins.iter().map(net_of).collect(),
                 types: def.symbol.pins.iter().map(|q| q.electrical_type).collect(),
                 connector: category.contains("connector"),
+                antenna: category.contains("antenna") || s.refdes.starts_with("ANT"),
                 crystal: category.contains("crystal") || category.contains("resonator"),
                 category,
                 group: group_of.get(&s.id).map(|g| (*g).clone()),
@@ -1707,7 +1709,10 @@ impl<'a> Ctx<'a> {
             });
             let feeds = |n: &usize| self.nets[*n].supply && !driven.contains(n);
             let source = q.has(PinType::PowerOut) || switcher.contains(&b.anchor);
-            let rank = if entry && !q.connector && !source && main != Some(b.anchor) {
+            let rank = if q.antenna {
+                // Radio signals run from the IC on the left to the antenna on the right.
+                5
+            } else if entry && !q.connector && !source && main != Some(b.anchor) {
                 0
             } else if q.mechanical() {
                 6
@@ -2314,7 +2319,7 @@ impl<'a> Ctx<'a> {
             let large = self.parts[part].nets.len() != 2 && self.on_path(part);
             let flows = match source {
                 Some(plug) if plug == part => -1.0,
-                _ if self.in_series(part) || large => 1.0,
+                _ if self.in_series(part) || large || self.parts[part].antenna => 1.0,
                 _ => 0.0,
             };
             let spots = self.spots(c, nets, &targets, &poses, window, flows);

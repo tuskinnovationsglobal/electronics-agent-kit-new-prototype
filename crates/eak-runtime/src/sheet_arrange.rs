@@ -9,7 +9,12 @@ pub(crate) const PAD: f64 = 3.0;
 pub(crate) const HEAD: f64 = 5.0;
 /// Least and most space between two frames, mm.
 const GAP: f64 = 4.0;
-const GAP_MAX: f64 = 14.0;
+/// Tried in turn until the drawing covers `COVERED` of the sheet.
+const GAP_MAX: [f64; 3] = [14.0, 24.0, 36.0];
+/// Least share of the sheet a drawing should cover, and the most it may: SCH-017 asks for the
+/// same. On the largest sheets there is nothing larger to go to.
+const COVERED: (f64, f64) = (0.52, 0.84);
+const LARGE: f64 = 800.0;
 
 /// A function with its frame.
 #[derive(Clone, Copy)]
@@ -95,17 +100,25 @@ pub(crate) fn arrange(
         if best.as_ref().is_some_and(|(s, _)| *s <= share) {
             continue;
         }
+        let share_of = |frames: &[Bounds]| {
+            let all = frames.iter().copied().reduce(Bounds::union);
+            all.map_or(0.0, |b| b.area() / area.area())
+        };
         let clear = |frames: &Vec<Bounds>| {
-            frames.iter().all(|b| {
+            let airy = width > LARGE || share_of(frames) <= COVERED.1;
+            airy && frames.iter().all(|b| {
                 let mut taken = fixed.iter().chain([&block]);
                 b.inflate(-0.01).inside(&area) && !taken.any(|o| o.overlaps(&b.inflate(1.0)))
             })
         };
-        let ways = [
-            spread(cells, &columns, area, block),
-            tight(cells, &columns, area),
-        ];
-        if let Some(frames) = ways.into_iter().find(clear) {
+        let ways = GAP_MAX.map(|gap| spread(cells, &columns, area, block, gap));
+        let mut ways: Vec<Vec<Bounds>> = ways.into_iter().filter(clear).collect();
+        if ways.is_empty() {
+            ways.extend(Some(tight(cells, &columns, area)).filter(clear));
+        }
+        let wide = ways.iter().position(|f| share_of(f) >= COVERED.0);
+        let pick = wide.unwrap_or(ways.len().saturating_sub(1));
+        if let Some(frames) = ways.into_iter().nth(pick) {
             best = Some((share, frames));
         }
     }
@@ -155,11 +168,17 @@ fn tight(cells: &[Cell], columns: &[Column], area: Bounds) -> Vec<Bounds> {
 
 /// The frames with the free space shared out: the columns centred on the sheet, short columns
 /// opened up towards the tallest one.
-fn spread(cells: &[Cell], columns: &[Column], area: Bounds, block: Bounds) -> Vec<Bounds> {
+fn spread(
+    cells: &[Cell],
+    columns: &[Column],
+    area: Bounds,
+    block: Bounds,
+    most: f64,
+) -> Vec<Bounds> {
     let n = columns.len() as f64;
     let solid: f64 = columns.iter().map(|c| c.w).sum();
     let spare = (area.x1 - area.x0 - solid - GAP * (n - 1.0)).max(0.0);
-    let gap = GAP + (spare / (n + 1.0)).min(GAP_MAX - GAP);
+    let gap = GAP + (spare / (n + 1.0)).min(most - GAP);
     let mut x = area.x0 + (area.x1 - area.x0 - solid - gap * (n - 1.0)) / 2.0;
     let tallest = columns.iter().map(|c| c.h).fold(0.0, f64::max);
     let mut down = (area.y1 - area.y0 - tallest) / 2.0;
@@ -169,7 +188,7 @@ fn spread(cells: &[Cell], columns: &[Column], area: Bounds, block: Bounds) -> Ve
         let gaps = c.rows.len() as f64 - 1.0;
         let free = (tallest.min(room) - c.h).max(0.0);
         let open = if gaps > 0.0 {
-            (free / gaps).min(GAP_MAX - GAP)
+            (free / gaps).min(most - GAP)
         } else {
             0.0
         };
@@ -251,6 +270,27 @@ mod tests {
         apart(&f);
         assert_eq!((f[1].y0, f[1].y1), (f[2].y0, f[2].y1));
         assert!((f[1].x0 - f[0].x0).abs() < 0.01 && (f[2].x1 - f[0].x1).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_sheet_is_neither_stuffed_nor_left_empty() {
+        let covers = |cells: &[Cell]| {
+            let f = arrange(cells, AREA, BLOCK, &[])?;
+            let all = f.into_iter().reduce(Bounds::union)?;
+            Some(all.area() / AREA.area())
+        };
+        // Two columns that would fit only from edge to edge.
+        assert_eq!(
+            covers(&[cell(0, 170.0, 190.0), cell(1, 100.0, 150.0)]),
+            None
+        );
+        let small = [
+            cell(0, 60.0, 60.0),
+            cell(1, 60.0, 60.0),
+            cell(2, 60.0, 60.0),
+        ];
+        let six: Vec<Cell> = small.iter().chain(&small).copied().collect();
+        assert!(covers(&six).is_some_and(|s| (0.5..=0.85).contains(&s)));
     }
 
     #[test]

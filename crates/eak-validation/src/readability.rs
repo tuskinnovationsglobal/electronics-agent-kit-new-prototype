@@ -14,7 +14,7 @@
 //! | SCH-005 | two wires cross without joining; many crossings on one sheet | info; warning |
 //! | SCH-006 | wire is neither horizontal nor vertical | warning |
 //! | SCH-007 | text, port outline or power glyph over a symbol body or pin | warning |
-//! | SCH-008 | text over a wire, a bus, a port symbol or a pin line | warning |
+//! | SCH-008 | text over a wire or a bus; over a port symbol or a pin line | error; warning |
 //! | SCH-009 | text over other text | warning |
 //! | SCH-010 | same-name labels stacked on each other | warning |
 //! | SCH-011 | most signal pins connected by a label alone, no wire | warning; error from 90 % |
@@ -23,11 +23,11 @@
 //! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
 //! | SCH-015 | sheet too dense; almost empty | warning; info |
 //! | SCH-016 | symbol pin, port or label touches a wire, pin or port of another net, or a wire crosses the box of a port or label of another net | error |
-//! | SCH-017 | the drawing is pushed to one side of a mostly empty sheet | warning |
+//! | SCH-017 | the drawing is pushed to one side, fills the sheet, or needs a smaller one | warning |
 //! | SCH-018 | sheet of many parts without a title over any function | warning |
 //! | SCH-019 | parts side by side on one line at different heights | warning |
 //! | SCH-020 | wire takes a long way round | warning |
-//! | SCH-021 | crystal joined to its IC by labels only | warning |
+//! | SCH-021 | crystal joined to its IC by labels only, or far from it | warning |
 //!
 //! `neat` is the one value an orchestrator can gate on. Error-level findings hold the PCB gate for
 //! agents (ADR-0083). The rules are not in `eak_core::RULE_FAMILIES`, so a project cannot
@@ -50,7 +50,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Schematic grid (the editor's default), nm.
 pub const GRID: Nm = 1_270_000;
 /// Farthest a decoupling capacitor may sit from the supply pin it serves, mm.
-pub const DECOUPLING_MM: f64 = 50.8;
+pub const DECOUPLING_MM: f64 = 30.0;
+/// Farthest a crystal may stand from the pins it is connected to, mm.
+const CRYSTAL_MM: f64 = 40.0;
 /// Largest share of signal pins connected by a label alone, and the share that is an error.
 pub const LABEL_ONLY_MAX: f64 = 0.5;
 pub const LABEL_ONLY_ERROR: f64 = 0.9;
@@ -72,6 +74,14 @@ const PUSHED: (f64, f64) = (0.5, 0.25);
 /// Fewest symbols of a sheet that needs balance, and of one that needs titles.
 const BALANCED_FROM: usize = 5;
 const TITLED_FROM: usize = 10;
+/// Most ICs on a sheet without titles.
+const UNTITLED_ICS: usize = 3;
+/// Largest share of the sheet a drawing may cover, and the most of a smaller sheet it covers when
+/// that would do.
+const STUFFED: f64 = 0.85;
+const SMALLER: f64 = 0.6;
+/// Sheets a drawing can move down to, mm.
+const SHEETS: [Pos; 3] = [(297.0, 210.0), (420.0, 297.0), (594.0, 420.0)];
 /// Crossings a sheet may have before they are a warning: this many, or one for four symbols.
 const CROSSINGS: usize = 6;
 /// Parts on one line nearer to each other than this belong to one row, mm.
@@ -129,7 +139,7 @@ const RULES: [(&str, &str, &str); 21] = [
     (
         "SCH-013",
         "Decoupling capacitor far from its supply pin",
-        "at most 50.8 mm on the same sheet",
+        "at most 30 mm on the same sheet; a row of capacitors on one supply wire may stand anywhere on it",
     ),
     (
         "SCH-014",
@@ -149,12 +159,12 @@ const RULES: [(&str, &str, &str); 21] = [
     (
         "SCH-017",
         "Drawing pushed to one side of the sheet",
-        "from 5 symbols: middle of the drawing within 25 % of the middle of the sheet when it covers less than half",
+        "from 5 symbols: covers at most 85 % of the sheet; when less than half, its middle is within 25 % of the middle of the sheet and no smaller sheet holds it",
     ),
     (
         "SCH-018",
         "Functions without a title",
-        "from 10 symbols: at least one text or frame on the sheet",
+        "from 10 symbols or 4 ICs: at least one text on the sheet",
     ),
     (
         "SCH-019",
@@ -169,7 +179,7 @@ const RULES: [(&str, &str, &str); 21] = [
     (
         "SCH-021",
         "Crystal joined by labels only",
-        "wired to the IC it clocks when both are on one sheet",
+        "wired to the IC it clocks when both are on one sheet, at most 40 mm from its pins",
     ),
 ];
 
@@ -283,7 +293,7 @@ pub fn run(p: &Project, only: Option<&str>) -> Readability {
 
 fn not_implemented() -> Vec<String> {
     [
-        "Signal flow (inputs left, outputs right) and functional grouping of parts",
+        "Signal flow (inputs left, outputs right; radio source left, antenna right) and functional grouping of parts",
         "Needless bends of short wires and wires that run on top of each other",
         "Even spacing of rows and columns of parts, and alignment of parts that share no wire",
         "Whether a title says what the function under it does",
@@ -774,12 +784,13 @@ fn text_over_wires(v: &View, f: &mut Vec<Finding>) {
         if over.is_empty() {
             continue;
         }
+        let wire = lines.iter().any(|(id, ..)| over.contains(id));
         let mut objects = vec![t.owner.clone()];
         objects.extend(over.into_iter().cloned());
         f.push(
             finding(
                 "SCH-008",
-                Warning,
+                if wire { Error } else { Warning },
                 format!("the text '{}' is crossed by a wire, port or pin", t.text),
                 objects,
                 at_mm(t.b.center()),
@@ -1381,7 +1392,53 @@ fn balance(v: &View, f: &mut Vec<Finding>) {
     let covered = (all.x1 - all.x0) * (all.y1 - all.y0) / (w * h).max(1.0);
     let ((ax, ay), (px, py)) = (all.center(), page.center());
     let off = (ax - px).abs() / w + (ay - py).abs() / h;
-    if v.parts.len() < BALANCED_FROM || covered >= PUSHED.0 || off <= PUSHED.1 {
+    if v.parts.len() < BALANCED_FROM {
+        return;
+    }
+    let name = &v.sheet.name;
+    let mut say = |message: String, share: f64, most: f64, fix: &str| {
+        f.push(
+            finding(
+                "SCH-017",
+                Warning,
+                message,
+                vec![v.sheet.id.clone()],
+                at_mm(all.center()),
+            )
+            .measured((1000.0 * share).round() / 1000.0, "ratio")
+            .required(Bound::Max, most, "ratio")
+            .fix(fix),
+        );
+    };
+    let percent = 100.0 * covered;
+    if covered > STUFFED {
+        return say(
+            format!("the drawing fills {percent:.0} % of sheet '{name}'"),
+            covered,
+            STUFFED,
+            "Run LayoutSchematic on this sheet: it takes a larger sheet or a second one. Or set a larger sheet with SetSheetSize.",
+        );
+    }
+    if covered >= PUSHED.0 {
+        return;
+    }
+    if off <= PUSHED.1 {
+        let size = draw::page_size(v.sheet);
+        let holds = |s: &&Pos| {
+            let b = draw::border(**s);
+            let (sw, sh) = (b.x1 - b.x0, b.y1 - b.y0);
+            let less = s.0 < size.0 && s.1 < size.1;
+            let (dw, dh) = (all.x1 - all.x0, all.y1 - all.y0);
+            less && dw <= sw && dh <= sh && dw * dh <= SMALLER * sw * sh
+        };
+        if let Some((sw, sh)) = SHEETS.iter().find(holds) {
+            say(
+                format!("the drawing covers {percent:.0} % of sheet '{name}' and fits a sheet of {sw:.0} x {sh:.0} mm"),
+                SMALLER,
+                SMALLER,
+                "Set the smaller sheet with SetSheetSize, then run LayoutSchematic on it.",
+            );
+        }
         return;
     }
     let side = |d: f64, low: &'static str, high: &'static str| if d < 0.0 { low } else { high };
@@ -1389,21 +1446,13 @@ fn balance(v: &View, f: &mut Vec<Finding>) {
         side(ax - px, "left", "right"),
         side(ay - py, "bottom", "top"),
     );
-    let name = &v.sheet.name;
-    f.push(
-        finding(
-            "SCH-017",
-            Warning,
-            format!(
-                "the drawing covers {:.0} % of sheet '{name}' and sits at its {up} {across}",
-                100.0 * covered
-            ),
-            vec![v.sheet.id.clone()],
-            at_mm(all.center()),
-        )
-        .measured((1000.0 * off).round() / 1000.0, "ratio")
-        .required(Bound::Max, PUSHED.1, "ratio")
-        .fix("Run LayoutSchematic on this sheet: it spreads the functions over the page."),
+    say(
+        format!(
+            "the drawing covers {percent:.0} % of sheet '{name}' and sits at its {up} {across}"
+        ),
+        off,
+        PUSHED.1,
+        "Run LayoutSchematic on this sheet: it spreads the functions over the page.",
     );
 }
 
@@ -1413,7 +1462,9 @@ fn titles(v: &View, f: &mut Vec<Finding>) {
     let mut own = drawings.filter(|g| g.sheet_id == v.sheet.id);
     let real = v.parts.iter().filter(|q| !is_mechanical(v, q)).count();
     let text = |g: &eak_core::SheetGraphic| matches!(g.graphic, eak_core::Graphic::Text { .. });
-    if real < TITLED_FROM || own.any(text) {
+    let ic = |q: &&Part| q.s.refdes.starts_with('U') && q.pins.len() > 2;
+    let ics = v.parts.iter().filter(ic).count();
+    if (real < TITLED_FROM && ics <= UNTITLED_ICS) || own.any(text) {
         return;
     }
     let name = &v.sheet.name;
@@ -1537,17 +1588,25 @@ fn crystals(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
         let Some((j, ic)) = ic.min_by_key(|(j, _)| (!wired(*j), *j)) else {
             continue;
         };
-        if wired(j) {
+        // The farther of its signal pins from the nearest pin of the IC on the same net.
+        let far = part.pins.iter().filter_map(|q| {
+            let n = net(part, q).filter(|n| !is_ground_net(n))?;
+            let same = ic.pins.iter().filter(|x| net(ic, x).as_ref() == Some(&n));
+            same.map(|x| x.at.dist(q.at) / 1e6).min_by(f64::total_cmp)
+        });
+        let far = far.fold(0.0, f64::max);
+        if wired(j) && far <= CRYSTAL_MM {
             continue;
         }
         f.push(
             finding(
                 "SCH-021",
                 Warning,
-                format!(
-                    "{} is joined to {} by labels only",
-                    part.s.refdes, ic.s.refdes
-                ),
+                if wired(j) {
+                    format!("{} is {far:.0} mm from its pins on {}", part.s.refdes, ic.s.refdes)
+                } else {
+                    format!("{} is joined to {} by labels only", part.s.refdes, ic.s.refdes)
+                },
                 vec![part.s.id.clone(), ic.s.id.clone()],
                 Some(part.s.position),
             )
@@ -1772,6 +1831,7 @@ mod tests {
         let f = x.found("SCH-008");
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].objects, ["l6", "w7"]);
+        assert_eq!(f[0].severity, Error);
     }
 
     #[test]
@@ -1833,15 +1893,18 @@ mod tests {
             let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
             let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
             x.label("VIN", vin, LabelKind::Net);
-            x.part("C1", "C_0603", g(x_steps, 70));
-            x.label("VIN", g(x_steps - 4, 70), LabelKind::Net);
-            x.label("GND", g(x_steps + 4, 70), LabelKind::Power);
+            x.part("C1", "C_0603", g(x_steps, 82));
+            x.label("VIN", g(x_steps - 4, 82), LabelKind::Net);
+            x.label("GND", g(x_steps + 4, 82), LabelKind::Power);
             x.found("SCH-013")
         };
         let f = far(120);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].objects, ["C1", "U1"]);
-        assert!(f[0].measured.as_ref().is_some_and(|q| q.value > 50.8));
+        assert!(f[0]
+            .measured
+            .as_ref()
+            .is_some_and(|q| q.value > DECOUPLING_MM));
         assert!(far(36).is_empty(), "{:?}", far(36));
     }
 
@@ -2087,6 +2150,36 @@ mod tests {
         x.p.schematic.graphics.insert("t".into(), title);
         assert!(x.found("SCH-018").is_empty());
         assert!(at(40, 130, 40).found("SCH-017").is_empty());
+    }
+
+    #[test]
+    fn sch_017_a_full_sheet_and_one_that_is_too_large() {
+        let mut x = Fixture::new();
+        for i in 0..12 {
+            x.part(
+                &format!("R{i}"),
+                "R_0603",
+                g(13 + 69 * (i % 4), 157 - 72 * (i / 4)),
+            );
+        }
+        assert!(x.found("SCH-017")[0].message.contains("fills"));
+        // The same drawing in the middle of a sheet of twice the width.
+        let mut x = Fixture::new();
+        for s in x.p.schematic.sheets.values_mut() {
+            (s.width, s.height) = (mm(594.0), mm(420.0));
+        }
+        for i in 0..12 {
+            x.part(
+                &format!("R{i}"),
+                "R_0603",
+                g(180 + 36 * (i % 4), 200 - 30 * (i / 4)),
+            );
+        }
+        let f = x.found("SCH-017");
+        assert!(
+            f[0].message.contains("fits a sheet of 297 x 210 mm"),
+            "{f:?}"
+        );
     }
 
     #[test]

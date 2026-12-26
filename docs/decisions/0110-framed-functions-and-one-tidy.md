@@ -42,3 +42,15 @@
   - Not covered: moving a function by hand leaves its frame behind until the next layout; symbols keep the
     pin order of the library, so an IC whose supply pins are at the side is drawn that way.
 - **Source requirement:** product owner feedback of 2026-12-26: generated schematics look messy.
+
+## Thresholds from the review of the wearable design
+
+A senior review of a sheet that scored 99.1 set these limits: text crossed by a wire is an error;
+a drawing covers at most 85 % of its sheet; a lone decoupling capacitor stands within 30 mm of a pin
+of its supply; a crystal within 40 mm of its pins; more than three ICs need titles.
+
+* **Less than half covered** is a warning only when a call can cure it: the drawing sits at one side,
+  or a smaller standard sheet would hold it. A centred drawing on A4 has nothing smaller to go to.
+* **A row of capacitors on one supply wire** is right wherever it stands, and so is a bulk capacitor
+  from 10 uF.
+* The layout keeps to the same limits, so that its own result does not break them.
