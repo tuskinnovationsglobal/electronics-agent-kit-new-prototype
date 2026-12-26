@@ -3829,7 +3829,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
             if !p.pcb.tracks.is_empty() {
-                warnings.push("existing tracks are not dragged with the footprints; run DRC".into());
+                warnings
+                    .push("existing tracks are not dragged with the footprints; run DRC".into());
             }
         }
         SetFootprintLocked {
@@ -4212,9 +4213,12 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 let mut all = p.schematic.sheets.values();
                 let id = match p.schematic.sheets.get(given) {
                     Some(s) => &s.id,
-                    None => all.find(|s| s.name == *given).map(|s| &s.id).ok_or_else(|| {
-                        CommandError::NotFound(format!("sheet {given} (give an id or a name)"))
-                    })?,
+                    None => all
+                        .find(|s| s.name == *given)
+                        .map(|s| &s.id)
+                        .ok_or_else(|| {
+                            CommandError::NotFound(format!("sheet {given} (give an id or a name)"))
+                        })?,
                 };
                 ids.push(id.clone());
             }
@@ -4244,7 +4248,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             p.pcb.floor_zones.remove(&id);
         }
         SetCourtyardFillLimit { percent } => {
-            if percent.is_some_and(|v| !(v > 0.0 && v <= 100.0)) {
+            if percent.is_some_and(|v| v == 0.0 || !(0.0..=100.0).contains(&v)) {
                 return Err(CommandError::Invalid(
                     "percent must be above 0 and at most 100".into(),
                 ));

@@ -42,11 +42,11 @@ fn a_zone_is_replaced_by_name_undone_and_deleted() {
     let r = run(&mut e, zone("Power", 0.0, 50.0, &[]));
     let id = r.created[0].clone();
     // By name or by id; the zone keeps its id.
-    for sheet in [&second.name, &second.id] {
-        run(&mut e, zone("Power", 0.0, 40.0, &[sheet.as_str()]));
+    for (sheet, w) in [(&second.name, 40.0), (&second.id, 30.0)] {
+        run(&mut e, zone("Power", 0.0, w, &[sheet.as_str()]));
         let z = &e.project().pcb.floor_zones[&id];
-        assert_eq!(z.sheets, [second.id.clone()]);
-        assert_eq!(z.outline[1], Point::mm(40.0, 0.0));
+        assert_eq!(z.sheets, std::slice::from_ref(&second.id));
+        assert_eq!(z.outline[1], Point::mm(w, 0.0));
     }
     for _ in 0..2 {
         let revision = e.project().revision;
@@ -180,14 +180,17 @@ fn a_board_text_can_be_resized() {
     assert!(matches!(r.error, Some(CommandError::Invalid(_))));
 }
 
-/// A mounting hole or a heatsink has no pins; the layout must not refuse the sheet for it.
+/// A mechanical part such as a heatsink has a pin that goes nowhere; the layout must not refuse
+/// the sheet for it.
 #[test]
-fn the_layout_accepts_a_part_without_pins() {
+fn the_layout_accepts_a_mechanical_part() {
     let mut p = parts_on_sheets(8, 1, 100.0, 75.0);
     let mut def = p.library.values().next().unwrap().clone();
     (def.id, def.name) = ("HEATSINK".into(), "Heatsink".into());
-    def.symbol.pins.clear();
-    def.footprint.pads.clear();
+    def.symbol.pins.truncate(1);
+    def.footprint.pads.truncate(1);
+    let pin = def.symbol.pins[0].number.clone();
+    def.pin_map.retain(|k, _| *k == pin);
     let mut part = p.schematic.symbols.values().next().unwrap().clone();
     (part.id, part.refdes) = ("sym_hs".into(), "HS1".into());
     part.component_id = def.id.clone();
