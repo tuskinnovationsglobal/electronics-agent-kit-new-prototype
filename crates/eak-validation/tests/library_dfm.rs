@@ -14,7 +14,10 @@ fn every_built_in_footprint_passes_the_default_profiles() {
             for p in pads.iter().filter(|p| p.kind == PadKind::Tht) {
                 let mut fail = |what: &str, have: f64, limit: f64| {
                     let (id, pad) = (&def.id, &p.number);
-                    bad.push(format!("{}: {id} pad {pad}: {what} {have:.3}, limit {limit:.3}", fab.id));
+                    bad.push(format!(
+                        "{}: {id} pad {pad}: {what} {have:.3}, limit {limit:.3}",
+                        fab.id
+                    ));
                 };
                 let drill = to_mm(p.drill.expect("a drilled pad"));
                 let least = match (p.slot.is_some(), p.plated) {
@@ -35,14 +38,20 @@ fn every_built_in_footprint_passes_the_default_profiles() {
                 }
             }
             for (i, a) in pads.iter().enumerate() {
-                for b in pads[i + 1..].iter().filter(|b| a.has_copper() && b.has_copper()) {
+                for b in pads[i + 1..]
+                    .iter()
+                    .filter(|b| a.has_copper() && b.has_copper())
+                {
                     let apart = |d: i64, x: i64, y: i64| to_mm(d.abs() - (x + y) / 2).max(0.0);
                     let dx = apart(a.position.x - b.position.x, a.size_x, b.size_x);
                     let dy = apart(a.position.y - b.position.y, a.size_y, b.size_y);
                     let gap = dx.hypot(dy);
                     if gap + 1e-9 < fab.min_clearance_mm {
                         let (id, a, b) = (&def.id, &a.number, &b.number);
-                        bad.push(format!("{}: {id} pads {a} and {b} are {gap:.3} mm apart", fab.id));
+                        bad.push(format!(
+                            "{}: {id} pads {a} and {b} are {gap:.3} mm apart",
+                            fab.id
+                        ));
                     }
                 }
             }

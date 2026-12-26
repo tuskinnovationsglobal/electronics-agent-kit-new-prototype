@@ -24,7 +24,7 @@ fn copy_of(id: &str) -> ComponentDef {
 #[test]
 fn wrong_land_patterns_do_not_enter_the_project() {
     let mut overlap = copy_of("R_0603");
-    overlap.footprint.pads[1].position.x = 0;
+    overlap.footprint.pads[1].position.x = overlap.footprint.pads[0].position.x;
     let mut small = copy_of("R_0603");
     small.footprint.courtyard_half_w = 100_000;
     let mut mirrored = copy_of("STM32F103CB_LQFP-48");
