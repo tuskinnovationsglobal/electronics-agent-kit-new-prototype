@@ -98,6 +98,41 @@ impl<'a> FanOut<'a> {
     }
 }
 
+impl FanOut<'_> {
+    /// Length (nm) of `own` beyond the fan-out at its pads that has a track of `others` on its layer
+    /// nearer than `apart`, edge to edge.
+    pub fn beside(&self, own: &[&Track], others: &[&Track], apart: Nm) -> f64 {
+        let other: Vec<(CopperLayer, Point, Point, Nm)> = others
+            .iter()
+            .flat_map(|t| {
+                let path = t.path();
+                let legs: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
+                legs.into_iter().map(|(a, b)| (t.layer, a, b, t.width))
+            })
+            .collect();
+        let mut sum = 0.0;
+        for t in own {
+            for w in t.path().windows(2) {
+                let n = (w[0].dist(w[1]) / CUT_NM).ceil().max(1.0) as Nm;
+                let at = |k: Nm| {
+                    let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+                    Point::new(w[0].x + dx * k / n, w[0].y + dy * k / n)
+                };
+                for k in 0..n {
+                    let (a, b) = (at(k), at(k + 1));
+                    if self.near(&t.net, t.layer, (a, b)) {
+                        continue;
+                    }
+                    // The coupling test reaches one and a half times its gap.
+                    let piece = [(t.layer, a, b, t.width)];
+                    sum += a.dist(b) * coupled_along(&piece, &other, apart * 2 / 3).0;
+                }
+            }
+        }
+        sum
+    }
+}
+
 /// Length of the longest run of pieces that meet end to end.
 fn longest_chain(mut left: Vec<(CopperLayer, Point, Point)>) -> f64 {
     let mut most: f64 = 0.0;

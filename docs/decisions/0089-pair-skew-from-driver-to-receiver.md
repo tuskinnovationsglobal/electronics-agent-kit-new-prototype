@@ -17,6 +17,9 @@
   - **DRC-037** also reports a pair whose members change layer unequally often, or in vias that are
     not side by side: an error with a target impedance. The router couples a pair on one layer, but a
     pair it has to route as two single nets may break this, and is then reported.
+  - **DRC-037** warns about another signal that runs more than 5 mm along a pair nearer than three
+    times the distance to its plane, five times between a transmit and a receive pair. The router
+    does not keep that distance by itself: a net class with that clearance does.
   - **DRC-026** is UNKNOWN on a layer with no pour next to it: the formulas assume a plane.
   - **DRC-037** also warns when two nets
     are named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS and others) and nobody declared

@@ -7,11 +7,12 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::copper::CopperItem;
-use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
+use eak_engineering::impedance::{self, coupled_tracks, track_gap as gap};
 use eak_engineering::netlen::{lengths, pair_lengths, NetPaths};
 use eak_engineering::pair_rules::{
     self, Apart, LEAST_COUPLED_PCT, MAX_UNCOUPLED, MAX_UNCOUPLED_USB2,
 };
+use eak_engineering::placement_intel::is_ground;
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::MIN_COUPLED_PCT;
 use eak_engineering::routing_intel::{undeclared_groups, undeclared_pairs};
@@ -41,7 +42,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-037",
             "Differential pair coupled length",
-            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away, and no stretch over {} mm runs alone; below {LEAST_COUPLED_PCT} % or with a longer stretch an error for a pair with a target impedance. The data lines of USB 2.0 are judged by the stretch alone, up to {} mm. Both members change layer equally often, in vias side by side. Nets named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS) are declared as one", to_mm(MAX_UNCOUPLED), to_mm(MAX_UNCOUPLED_USB2)),
+            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away, and no stretch over {} mm runs alone; below {LEAST_COUPLED_PCT} % or with a longer stretch an error for a pair with a target impedance. The data lines of USB 2.0 are judged by the stretch alone, up to {} mm. Both members change layer equally often, in vias side by side. Another signal runs at most 5 mm along the pair nearer than 3 times the distance to its plane, 5 times between a transmit and a receive pair (warning). Nets named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS) are declared as one", to_mm(MAX_UNCOUPLED), to_mm(MAX_UNCOUPLED_USB2)),
             "EAK default (engineering judgement, not a standard value)",
         ),
     ]
@@ -216,6 +217,75 @@ fn poured_beside(p: &Project, layer: CopperLayer) -> bool {
     })
 }
 
+/// Distance a pair keeps from other signals, in distances to its reference plane, and its transmit
+/// pair from its receive pair (EAK defaults: common layout practice, not a standard value).
+const SPACING_H: [f64; 2] = [3.0, 5.0];
+/// Length a neighbour may run nearer than that.
+const NEAR_MM: f64 = 5.0;
+
+/// DRC-037: other signals that run along the pair too close to it.
+fn check_neighbours(
+    p: &Project,
+    fan_out: &FanOut,
+    pair: &DiffPairRule,
+    members: &[&Track],
+    f: &mut Vec<Finding>,
+) {
+    let stack = &p.pcb.board.stackup;
+    let way = |net: &str| {
+        let up = net.to_ascii_uppercase();
+        (up.contains("TX"), up.contains("RX"))
+    };
+    let quiet = |net: &str| {
+        net.is_empty() || is_ground(net) || p.pcb.zones.values().any(|z| z.net == net)
+    };
+    let mut nets: BTreeMap<&str, Vec<&Track>> = BTreeMap::new();
+    for t in p.pcb.tracks.values() {
+        if !pair.has(&t.net) && !quiet(&t.net) {
+            nets.entry(t.net.as_str()).or_default().push(t);
+        }
+    }
+    let mut close: Vec<(f64, f64, &str)> = vec![];
+    for (net, tracks) in nets {
+        let (a, b) = (way(&pair.positive), way(net));
+        let paired = p.constraints.diff_pairs.iter().any(|d| d.has(net));
+        let facing = paired && ((a.0 && b.1) || (a.1 && b.0));
+        let times = SPACING_H[usize::from(facing)];
+        let (mut sum, mut need) = (0.0, 0.0f64);
+        for t in members {
+            let Ok(g) = impedance::geometry(stack, t.layer) else {
+                continue;
+            };
+            let apart = times * g.plane_mm();
+            sum += fan_out.beside(&[*t], &tracks, (apart * 1e6) as Nm) / 1e6;
+            need = need.max(apart);
+        }
+        if sum > NEAR_MM {
+            close.push((sum, need, net));
+        }
+    }
+    close.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let Some(&(length, need, net)) = close.first() else {
+        return;
+    };
+    let more = match close.len() {
+        1 => String::new(),
+        n => format!(" ({} more nets do too)", n - 1),
+    };
+    let name = format!("{}/{}", pair.positive, pair.negative);
+    let msg = format!(
+        "pair {name}: {net} runs along it for {length:.1} mm nearer than {need:.2} mm{more}: crosstalk"
+    );
+    let at = members.first().map(|t| t.a);
+    f.push(
+        finding("DRC-037", Warning, msg, vec![], at)
+            .key(&format!("{name}-neighbour"))
+            .fix(format!(
+                "Move {net} at least {need:.2} mm (edge to edge) from {name}, or route it on a layer behind a plane."
+            )),
+    );
+}
+
 fn check_pair(
     p: &Project,
     (copper, fan_out): (&[CopperItem], &FanOut),
@@ -249,6 +319,8 @@ fn check_pair(
         }
         return;
     }
+    let both: Vec<&Track> = pos.iter().chain(&neg).copied().collect();
+    check_neighbours(p, fan_out, pair, &both, f);
     // DRC-024: length skew.
     let ids: Vec<String> = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
     let ways = pair_lengths(p, copper, &pair.positive, &pair.negative);

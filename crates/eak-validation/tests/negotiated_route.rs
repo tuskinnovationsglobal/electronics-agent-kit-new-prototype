@@ -1251,6 +1251,30 @@ fn every_pad_of_a_plane_net_gets_a_via() {
     assert!(default_route(&done).vias.is_empty());
 }
 
+/// Two pads of a plane net 1.5 mm apart: a track between them would be shorter than a second via.
+#[test]
+fn pads_side_by_side_do_not_share_one_via() {
+    let mut p = empty("pins", 20.0, 10.0, layers(4, &[1, 2]));
+    let at = [(8.0, 5.0, "GND"), (9.5, 5.0, "GND"), (8.75, 8.0, "GND")];
+    pads(&mut p, "U1", Side::Top, (0.6, 1.0), &at);
+    let corners = [(0.5, 0.5), (19.5, 0.5), (19.5, 9.5), (0.5, 9.5)];
+    let zone = Zone {
+        id: "plane".into(),
+        layer: CopperLayer::Inner(1),
+        net: "GND".into(),
+        outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("plane".into(), zone);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    for (x, y, _) in at {
+        let near = |v: &&router::RoutedVia| v.position.dist(Point::mm(x, y)) <= 1.5e6;
+        assert!(res.vias.iter().any(|v| near(&v)), "{x}: {:?}", res.vias);
+    }
+    assert_eq!(res.vias.len(), 3);
+}
+
 /// A via as wide as a 0.3 mm land does not fit on it, filled or not.
 #[test]
 fn a_filled_via_on_a_land_narrower_than_itself_is_an_error() {

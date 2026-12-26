@@ -611,6 +611,9 @@ struct GoalBox {
 
 const MAX_BOXES: usize = 8;
 
+/// Farthest a pad's own via to the plane may be before a track to the next pad is as good.
+const OWN_VIA_NM: Nm = 1_500_000;
+
 /// A few boxes around the goal cells. One box around a net's scattered pads would say nothing
 /// about the distance left inside it, and the search would flood the whole box.
 fn goal_boxes(
@@ -1454,8 +1457,27 @@ impl<'a> Router<'a> {
             mode,
             limit: self.reach(),
         };
-        let (end, steps) = search(&self.world, &query, &mut self.scratch);
-        self.work += steps;
+        // A pad of a net with a plane gets a via of its own, not a track to the next pad's, unless
+        // the nearest place for one is far.
+        let stack = &self.env.p.pcb.board.stackup;
+        let layer = |g: &PourGoal| stack.kind_of(self.env.layers[g.plane]);
+        let own = if pours.iter().any(|g| layer(g) == Some(LayerKind::Plane)) {
+            let direct = Query { to: &[], ..query };
+            let (end, steps) = search(&self.world, &direct, &mut self.scratch);
+            self.work += steps;
+            let far = (OWN_VIA_NM / self.world.field.pitch) as usize;
+            Some(end).filter(|end| matches!(end, End::Found(f) if f.states.len() <= far))
+        } else {
+            None
+        };
+        let end = match own {
+            Some(end) => end,
+            None => {
+                let (end, steps) = search(&self.world, &query, &mut self.scratch);
+                self.work += steps;
+                end
+            }
+        };
         let found = match end {
             End::Found(f) => f,
             other => return Err(other),

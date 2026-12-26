@@ -171,6 +171,24 @@ fn impedance_over_an_empty_plane_layer_is_unknown() {
     assert!(reason(&r, "DRC-026").contains("no reference plane"));
 }
 
+/// The plane is about 0.5 mm away: a signal 1 mm beside the pair for 20 mm couples into it, one
+/// 4 mm away does not.
+#[test]
+fn a_signal_along_a_pair_is_reported() {
+    let near = |y: f64, net: &str| {
+        let mut rule = pair();
+        (rule.gap, rule.target_zdiff_ohm) = (Some(mm(0.15)), Some(90.0));
+        let mut p = board(20.0, rule);
+        p.pcb.tracks.insert("x".into(), track("x", net, y, 20.0));
+        let found = drc::run(&p).findings;
+        let told = found.iter().filter(|f| f.message.contains("crosstalk"));
+        told.count()
+    };
+    assert_eq!(near(1.3, "SIG"), 1);
+    assert_eq!(near(4.3, "SIG"), 0);
+    assert_eq!(near(1.3, "GND"), 0);
+}
+
 /// A pair that is parallel for only a small part of its way is two single tracks.
 #[test]
 fn a_mostly_uncoupled_pair_with_a_target_is_an_error() {
