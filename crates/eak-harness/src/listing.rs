@@ -31,7 +31,7 @@ const CORE: &[(&str, &str)] = &[
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("TidySheet", "Place and wire one sheet neatly: functions framed and titled, capacitors in rows. Run it on every sheet; the netlist does not change."),
+    ("TidySheet", "Place and wire one sheet neatly, in titled frames. Run it on every sheet; the netlist does not change."),
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
