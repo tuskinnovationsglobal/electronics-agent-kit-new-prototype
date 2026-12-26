@@ -527,7 +527,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     let taps = crate::plane_return::Taps::new(p, geo);
     let return_unknown = crate::plane_return::check(p, geo, &taps, &mut f);
     clock.lap("DRC-042");
-    crate::plane_webs::check(p, geo, &mut f);
+    crate::plane_webs::check(p, geo, &everything, &mut f);
     clock.lap("DRC-043");
     let hardware_unknown = crate::hardware_room::check(p, geo, &mut f);
     clock.lap("DRC-044");
