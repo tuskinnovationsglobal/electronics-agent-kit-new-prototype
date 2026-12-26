@@ -65,7 +65,10 @@ pub fn points(desc: &str) -> Value {
 }
 /// `RouteRegion`: where a routing run may work.
 pub fn route_region() -> Value {
-    let corners = obj(&[("min", point("corner")), ("max", point("corner"))], &["min", "max"]);
+    let corners = obj(
+        &[("min", point("corner")), ("max", point("corner"))],
+        &["min", "max"],
+    );
     let mut v = obj(
         &[
             ("rect", nullable(corners)),
