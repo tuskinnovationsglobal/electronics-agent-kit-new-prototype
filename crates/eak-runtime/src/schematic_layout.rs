@@ -103,6 +103,8 @@ const STYLES: [Style; 8] = [
     Style::new(RAGGED, 8, CROSS, false).avoiding([true, true, false, false]),
     Style::new(RAGGED, 8, CROSS, false).avoiding([false, false, true, true]),
 ];
+/// Cost of a part beside one it is in series with.
+const FOLDED: Nm = 16;
 /// Cost of a turn a style avoids.
 const TURNED: Nm = 12;
 /// Longest way round a part to join two of its own pins, instead of naming both (cost).
@@ -1165,6 +1167,18 @@ impl<'a> Ctx<'a> {
         let own: Vec<BTreeSet<usize>> = (0..n)
             .map(|i| self.signals(i).into_iter().filter(chain).collect())
             .collect();
+        // An IC with a supply of its own keeps its own function, and its capacitors with it. What
+        // only protects the lines of another part does not.
+        let fed = |i: usize| {
+            let q = &self.parts[i];
+            let guards = ["esd", "tvs", "protection"];
+            let guard = guards.iter().any(|k| q.category.contains(k));
+            let supply = |(net, t): (&Option<usize>, &PinType)| {
+                *t == PinType::PowerIn
+                    && net.is_some_and(|n| self.nets[n].common && !self.nets[n].ground)
+            };
+            !q.connector && !guard && q.nets.iter().zip(&q.types).any(supply)
+        };
         for i in 0..n {
             let q = &self.parts[i];
             let all = self.signals(i).len();
@@ -1178,7 +1192,10 @@ impl<'a> Ctx<'a> {
                 .max();
             if let Some((most, Reverse(j))) = next.filter(|(most, _)| 2 * most >= all) {
                 let size = |l: usize| lead.iter().filter(|x| **x == l).count();
+                let both = |l: &usize| *l == lead[i] || *l == lead[j];
+                let ics = (0..n).filter(|&x| both(&lead[x]) && fed(x)).count();
                 if most > 0
+                    && ics < 2
                     && size(lead[i]) + size(lead[j]) <= CHAIN_PARTS
                     && q.group == self.parts[j].group
                 {
@@ -1864,7 +1881,7 @@ impl<'a> Ctx<'a> {
         for d in draw::draw_symbol(self.p, &s) {
             if matches!(d.shape, Shape::Text { .. }) {
                 let pin = matches!(d.role, Role::PinName | Role::PinNumber);
-                let room = if pin { 0.0 } else { draw::TEXT_CLEAR + 0.15 };
+                let room = if pin { 0.1 } else { draw::TEXT_CLEAR + 0.15 };
                 o.boxes.push(d.shape.bounds().inflate(room));
             }
         }
@@ -2583,12 +2600,23 @@ impl<'a> Ctx<'a> {
                         let line = n.is_some_and(|n| self.nets[n].common);
                         line && out.0 == 0 && tips.any(|t| t.out == *out && t.at.y == tip.y + at.y)
                     });
+                    // Beside a part it is in series with, instead of above or below it.
+                    let folded = o
+                        .tips
+                        .iter()
+                        .zip(nets)
+                        .enumerate()
+                        .any(|(k, ((_, out), n))| {
+                            let signal = n.is_some_and(|n| !self.nets[n].common);
+                            let same = |t: &Tip| t.net == *n && t.out == *out && t.mate.is_some();
+                            let mate = nets.get(1 - k.min(1)).copied().flatten();
+                            let series = |t: &Tip| same(t) && t.mate != mate;
+                            nets.len() == 2 && signal && out.0 == 0 && c.tips.iter().any(series)
+                        });
                     let ragged = !lines.is_empty() && !level && !lines.iter().any(in_line);
                     // Current runs from left to right.
                     let turned = o.tips.len() == 2 && o.tips[lead].1 .0 as f64 * cx > 0.0;
                     let back = flows * cx < edge || flows != 0.0 && turned;
-                    let extra =
-                        if ragged { c.style.ragged } else { 0 } + if back { BACKWARDS } else { 0 };
                     let turn = match pose.0 {
                         Rotation::R0 => 0,
                         Rotation::R90 => 1,
@@ -2596,7 +2624,11 @@ impl<'a> Ctx<'a> {
                         Rotation::R270 => 3,
                     };
                     let avoided = nets.len() == 2 && c.style.avoid[turn];
-                    let extra = extra + if avoided { TURNED } else { 0 };
+                    let when = |yes: bool, cost: Nm| if yes { cost } else { 0 };
+                    let extra = when(folded, FOLDED)
+                        + when(ragged, c.style.ragged)
+                        + when(back, BACKWARDS)
+                        + when(avoided, TURNED);
                     out.push(Spot {
                         cost: cost + c.style.walled * walled as Nm + extra,
                         far: ((cx.abs() + cy.abs()) * 10.0) as Nm,
@@ -2764,6 +2796,8 @@ struct Tip {
     at: Point,
     out: Dir,
     net: Option<usize>,
+    /// The net at the other end of a two-pin part.
+    mate: Option<usize>,
 }
 
 /// Room kept in front of a pin that is not connected yet.
@@ -2934,11 +2968,13 @@ impl Canvas {
         self.placed.push(Put { part, at, pose });
         self.boxes.extend(o.boxes.iter().map(|b| moved(*b, d)));
         self.leads.extend(o.leads.iter().map(|b| moved(*b, d)));
-        for ((tip, out), net) in o.tips.iter().zip(nets) {
+        for (k, ((tip, out), net)) in o.tips.iter().zip(nets).enumerate() {
+            let mate = if nets.len() == 2 { nets[1 - k] } else { None };
             self.tips.push(Tip {
                 at: tip.plus(at),
                 out: *out,
                 net: *net,
+                mate,
             });
         }
     }
@@ -3619,6 +3655,7 @@ mod tests {
             at,
             out,
             net: Some(net),
+            mate: None,
         }
     }
 
