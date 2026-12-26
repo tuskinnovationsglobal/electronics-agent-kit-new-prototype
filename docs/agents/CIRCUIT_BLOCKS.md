@@ -19,6 +19,13 @@ parameters in one step (ADR-0077). Use one instead of drawing these circuits by 
 | `crystal` | crystal and two load capacitors | `frequency_hz` |
 | `reset_button` | button, pull-up, debounce capacitor | `supply_v` |
 | `resistor_divider` | two resistors, optional filter capacitor | `vin_v`, `vout_v` |
+| `buck_converter` | synchronous buck with inductor, capacitors, feedback divider, enable pull-up, loss estimate | `converter`, `vin_v`, `vout_v`, `iout_a` |
+| `input_protection` | fuse, TVS, reverse-polarity P-channel MOSFET with gate clamp | `vin_v`, `current_a` |
+| `half_bridge` | gate driver with bootstrap, two N-channel MOSFETs, gate network, bus capacitors | `bus_v`, `current_a` |
+| `current_sense` | four-terminal shunt and current-sense amplifier | `current_a`, `supply_v` |
+| `low_side_switch` | N-channel MOSFET for a relay, solenoid, fan or LED strip, gate network, flyback diode | `load_v`, `current_a`, `drive_v` |
+| `opto_input` | optocoupler, series resistor, reverse diode, pull-up | `input_v`, `supply_v` |
+| `rs485_port` | half-duplex transceiver, termination, idle state, optional bias | `supply_v` |
 
 An MCP client sees `list_circuit_blocks` and `add_circuit_block` in its tool list. The parameters
 of a kind come from `describe_circuit_block`, run through `call_tool` when it is not listed.
@@ -60,6 +67,8 @@ propose mode it comes with the proposal step.
   `describe_part` says why.
 * `mcu_minimum` leaves unused pins open, and ERC-001 reports them, unless `unused_pins` is
   `no_connect`. Boot straps are not guessed: take them from the MCU's documentation.
-* A block's power port declares its rail as supplied, so ERC-003 stays quiet there. The block
-  warns when nothing in the design drives the rail yet.
+* A block's power port names its rail but does not feed it (ADR-0105). The block warns when nothing in
+  the design feeds the rail yet, and ERC-003 reports it until a connector or regulator does.
+* The power blocks declare the current of the nets they make (`SetNetCurrent`), so that ERC-033 and the
+  copper checks have a figure. On a net the design already had they warn instead: declare its total.
 * A block is not a verified design. Run ERC, and check the values against the datasheets.

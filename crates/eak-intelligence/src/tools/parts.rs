@@ -26,7 +26,7 @@ pub(super) fn search_schema() -> Value {
     );
     obj(
         &[
-            ("query", string("words matched against id, name, category, footprint, manufacturer, MPN and reference prefix; all must match")),
+            ("query", string("words matched against id, name, category, footprint, manufacturer, MPN and reference prefix; all must match. Common other names are understood (imu, polyfuse, dc-dc), and 60V, 30A or 1W ask for a rating of at least that")),
             ("category", string("exact category, e.g. MCU, Power, Connector")),
             ("package", string("text in the footprint name, e.g. SOT-23-5, 0603, QFN")),
             ("params", array(range, "rating ranges a part must meet; a part without the rating does not match")),
@@ -53,6 +53,129 @@ pub(super) fn all_parts(p: &Project) -> Vec<(ComponentDef, bool)> {
         }
     }
     defs
+}
+
+/// Words people search with, and the ones the library uses. The word itself always counts too.
+const SAME: &[(&str, &[&str])] = &[
+    ("cap", &["capacitor"]),
+    ("resettable", &["ptc"]),
+    ("polyfuse", &["ptc"]),
+    ("choke", &["inductor"]),
+    ("coil", &["inductor"]),
+    ("xtal", &["crystal"]),
+    ("resonator", &["crystal"]),
+    ("fet", &["mosfet"]),
+    ("nmos", &["n-channel"]),
+    ("pmos", &["p-channel"]),
+    ("n-mosfet", &["n-channel"]),
+    ("p-mosfet", &["p-channel"]),
+    ("bjt", &["npn", "pnp"]),
+    ("transistor", &["mosfet"]),
+    ("ldo", &["linear regulator"]),
+    ("regulator", &["ldo", "buck"]),
+    ("dcdc", &["buck"]),
+    ("dc-dc", &["buck"]),
+    ("dc/dc", &["buck"]),
+    ("step-down", &["buck"]),
+    ("switcher", &["buck"]),
+    ("gyro", &["gyroscope"]),
+    ("motion", &["accelerometer"]),
+    ("optocoupler", &["pc817"]),
+    ("opto", &["optocoupler"]),
+    ("rs485", &["rs-485"]),
+    ("rs422", &["rs-422"]),
+    ("usb-c", &["usb_c"]),
+    ("type-c", &["usb_c"]),
+    ("eeprom", &["at24"]),
+    ("nor", &["flash"]),
+    ("surge", &["tvs"]),
+    ("current-sense", &["shunt"]),
+    ("terminal", &["screw terminal"]),
+    ("header", &["pin header"]),
+    ("button", &["tactile"]),
+    ("op-amp", &["opamp", "amplifier"]),
+    ("opamp", &["op-amp", "op amp"]),
+];
+
+/// Ratings that a voltage or current in a query is compared with.
+fn limits(unit: &str) -> &'static [&'static str] {
+    match unit {
+        "V" => &[
+            "voltage",
+            "voltage_max",
+            "vds_max",
+            "vce_max",
+            "reverse_voltage_max",
+            "input_voltage_max",
+            "reverse_standoff_voltage",
+        ],
+        "A" => &[
+            "current",
+            "current_max",
+            "drain_current_max",
+            "collector_current_max",
+            "forward_current_max",
+            "output_current_max",
+            "continuous_current",
+            "saturation_current",
+        ],
+        _ => &["power", "power_max"],
+    }
+}
+
+/// `60V`, `2.5A`, `500mA`, `1W`: the value and its unit.
+fn quantity(word: &str) -> Option<(f64, &'static str)> {
+    let unit = match word.chars().last()?.to_ascii_uppercase() {
+        'V' => "V",
+        'A' => "A",
+        'W' => "W",
+        _ => return None,
+    };
+    let number = &word[..word.len() - 1];
+    let (number, scale) = match number.strip_suffix('m') {
+        Some(n) => (n, 1e-3),
+        None => (number, 1.0),
+    };
+    Some((number.parse::<f64>().ok()? * scale, unit))
+}
+
+/// How far the rating of `d` lies above a wanted quantity: 1 is exact. `None`: it does not reach
+/// it, or says nothing.
+fn margin(d: &ComponentDef, value: f64, unit: &str) -> Option<f64> {
+    let of = |name: &str| {
+        let mut all = d.ratings.iter().filter(|r| r.unit == unit);
+        all.find(|r| r.name == name).map(|r| r.value)
+    };
+    // A fixed regulator is looked for by its output, or by the input it must stand.
+    let output = of("output_voltage").filter(|_| unit == "V");
+    if let Some(v) = output {
+        if (v - value).abs() <= 0.01 * value {
+            return Some(1.0);
+        }
+        if value < v {
+            return None;
+        }
+    }
+    let found = limits(unit).iter().find_map(|n| of(n))?;
+    (value > 0.0 && found >= value * 0.999).then_some(found / value)
+}
+
+/// Whether one word of a query describes the part: its text, a synonym, or a rating.
+fn fits(d: &ComponentDef, word: &str) -> bool {
+    if let Some((value, unit)) = quantity(word) {
+        return margin(d, value, unit).is_some() || d.matches_query(word);
+    }
+    let lower = word.to_lowercase();
+    let same = SAME.iter().filter(|s| s.0 == lower).flat_map(|s| s.1);
+    d.matches_query(word) || same.into_iter().any(|w| d.matches_query(w))
+}
+
+/// Order of full matches: the parts whose ratings are closest above the wanted ones.
+fn excess(d: &ComponentDef, query: &str) -> f64 {
+    let wanted = query.split_whitespace().filter_map(quantity);
+    wanted
+        .map(|(v, unit)| margin(d, v, unit).unwrap_or(1e3))
+        .product()
 }
 
 struct Range {
@@ -181,14 +304,15 @@ pub(super) fn search(args: &Value, p: &Project) -> Result<Value, String> {
     let mut hits: Vec<&(ComponentDef, bool)> = allowed
         .iter()
         .copied()
-        .filter(|(d, _)| d.matches_query(query))
+        .filter(|(d, _)| query.split_whitespace().all(|w| fits(d, w)))
         .collect();
+    hits.sort_by(|a, b| excess(&a.0, query).total_cmp(&excess(&b.0, query)));
     // No part has every word: offer the parts that have most of them, and say so.
     let partial = hits.is_empty() && !allowed.is_empty();
     if partial {
         let score = |d: &ComponentDef| {
             let words = query.split_whitespace();
-            words.filter(|w| d.matches_query(w)).count()
+            words.filter(|w| fits(d, w)).count()
         };
         hits = allowed;
         hits.retain(|(d, _)| score(d) > 0);
@@ -283,6 +407,40 @@ mod tests {
         assert!(!has(&small, "LD1117S33_SOT-223"), "{small:?}");
 
         assert_eq!(found(json!({"query": "AO3400A"})), ["AO3400A_SOT-23"]);
+    }
+
+    #[test]
+    fn everyday_words_and_ratings_find_the_part() {
+        for (query, id) in [
+            ("imu", "LSM6DSL_LGA-14"),
+            ("li-ion charger", "BQ24074_VQFN-16"),
+            ("spi flash", "W25Q128JV_SOIC-8W"),
+            ("polyfuse", "PTC_1206"),
+            ("dc-dc 24V 2A", "AP63203_TSOT-26"),
+            ("rs485 isolated", "ISO3082_SOIC-16W"),
+            ("gate driver", "LM5109B_SOIC-8"),
+            ("ldo 3.3V", "AP2112K-3.3_SOT-23-5"),
+        ] {
+            let ids = found(json!({"query": query}));
+            assert!(has(&ids, id), "{query}: {ids:?}");
+        }
+        // The closest rating comes first, and nothing below the wanted one is offered.
+        let fets = found(json!({"query": "nmos 60V 30A"}));
+        assert_eq!(fets[0], "Q_NMOS_60V_30A_DPAK");
+        assert!(!fets
+            .iter()
+            .any(|i| i.contains("_40V_") || i.contains("_20A_")));
+        let fuses = found(json!({"query": "fuse"}));
+        assert!(
+            !fuses.is_empty()
+                && !fuses
+                    .iter()
+                    .any(|i| i.contains("TVS") || i.contains("SMAJ"))
+        );
+        assert!(!has(
+            &found(json!({"query": "ldo 3.3V"})),
+            "AMS1117-5.0_SOT-223"
+        ));
     }
 
     #[test]
