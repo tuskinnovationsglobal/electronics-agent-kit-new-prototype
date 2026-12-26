@@ -88,7 +88,7 @@ const pt = (p: Point): [number, number] => [toMm(p.x), toMm(p.y)];
 export function holeRing(ax: number, ay: number, bx: number, by: number, r: number): [number, number][] {
   const dir = Math.atan2(by - ay, bx - ax);
   const half = (cx: number, cy: number, from: number) =>
-    Array.from({ length: 13 }, (_, i): [number, number] => [cx + r * Math.cos(from + (i * Math.PI) / 12), cy + r * Math.sin(from + (i * Math.PI) / 12)]);
+    Array.from({ length: 25 }, (_, i): [number, number] => [cx + r * Math.cos(from + (i * Math.PI) / 24), cy + r * Math.sin(from + (i * Math.PI) / 24)]);
   return [...half(bx, by, dir - Math.PI / 2), ...half(ax, ay, dir + Math.PI / 2)];
 }
 
