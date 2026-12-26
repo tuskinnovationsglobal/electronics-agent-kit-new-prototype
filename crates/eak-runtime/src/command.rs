@@ -4121,6 +4121,24 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     why.join("; ")
                 )));
             }
+            // The width, gap and limits the run worked out belong to the tracks laid with them:
+            // clearances, DRC and the exports read them from the declaration.
+            for rule in &res.sized_pairs {
+                let mut pairs = p.constraints.diff_pairs.iter_mut();
+                if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
+                    *d = rule.clone();
+                }
+                let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
+                warnings.push(format!(
+                    "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
+                    rule.positive,
+                    rule.negative,
+                    mm(rule.width),
+                    mm(rule.gap),
+                    mm(rule.max_skew),
+                    rule.target_zdiff_ohm.unwrap_or(0.0)
+                ));
+            }
             // Push-and-shove moved these aside: their new polylines are among `res.tracks`.
             for id in &res.replaced_tracks {
                 p.pcb.tracks.remove(id);
