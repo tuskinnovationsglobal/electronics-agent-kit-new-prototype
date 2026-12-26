@@ -1,6 +1,6 @@
 //! Bidirectional KiCad `.kicad_pcb` and `.kicad_sch` interchange.
 //!
-//! Preserves board outlines (`Edge.Cuts`), zones, net classes, footprints, tracks, vias,
+//! Preserves board outlines (`Edge.Cuts`), zones, footprints, tracks, vias,
 //! schematic symbols, wires, and labels using `eak_core::sexpr::parse`. Everything not
 //! represented is reported explicitly in `losses` (no silent data loss).
 //!
@@ -202,25 +202,8 @@ pub(crate) fn lose(losses: &mut Vec<String>, count: usize, what: &str) {
     }
 }
 
-/// Export `project` to a `.kicad_pcb` S-expression string, preserving board outlines,
-/// zones, net classes, footprints, tracks, and vias.
-pub fn export_kicad_pcb(project: &Project) -> Export {
-    let mut out = String::with_capacity(4096);
-    let mut losses = Vec::new();
-    writeln!(out, "(kicad_pcb (version 20240108) (generator {GENERATOR})").unwrap();
-
-    // Layers
-    writeln!(out, "  (layers").unwrap();
-    for l in &project.pcb.board.stackup.layers {
-        let (number, name) = (layer_number(l.layer), quote(&kicad_layer(l.layer)));
-        writeln!(out, "    ({number} {name} signal)").unwrap();
-    }
-    for (number, name) in TECH_LAYERS {
-        writeln!(out, "    ({number} \"{name}\" user)").unwrap();
-    }
-    writeln!(out, "  )").unwrap();
-
-    // Nets
+/// The nets with an object on the board.
+pub(crate) fn board_nets(project: &Project) -> BTreeSet<String> {
     let mut net_names = BTreeSet::new();
     for fp in project.pcb.footprints.values() {
         for n in fp.pad_nets.values() {
@@ -244,23 +227,37 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             net_names.insert(z.net.clone());
         }
     }
+    net_names
+}
+
+/// Export `project` to a `.kicad_pcb` S-expression string, preserving board outlines, zones,
+/// footprints, tracks, and vias. The design rules are in `crate::kicad_rules`.
+pub fn export_kicad_pcb(project: &Project) -> Export {
+    let mut out = String::with_capacity(4096);
+    let mut losses = Vec::new();
+    writeln!(out, "(kicad_pcb (version 20240108) (generator {GENERATOR})").unwrap();
+
+    // Layers
+    writeln!(out, "  (layers").unwrap();
+    for l in &project.pcb.board.stackup.layers {
+        let (number, name) = (layer_number(l.layer), quote(&kicad_layer(l.layer)));
+        writeln!(out, "    ({number} {name} signal)").unwrap();
+    }
+    for (number, name) in TECH_LAYERS {
+        writeln!(out, "    ({number} \"{name}\" user)").unwrap();
+    }
+    writeln!(out, "  )").unwrap();
+    let mask = mm_text(project.manufacturing.mask_expansion);
+    writeln!(out, "  (setup (pad_to_mask_clearance {mask}))").unwrap();
+
+    // Nets
+    let net_names = board_nets(project);
     let mut net_ids: BTreeMap<String, usize> = BTreeMap::new();
     writeln!(out, "  (net 0 \"\")").unwrap();
     for (i, name) in net_names.iter().enumerate() {
         let id = i + 1;
         net_ids.insert(name.clone(), id);
         writeln!(out, "  (net {id} {})", quote(name)).unwrap();
-    }
-
-    // Net classes
-    for nc in &project.constraints.net_classes {
-        writeln!(out, "  (net_class {} \"\"", quote(&nc.name)).unwrap();
-        writeln!(out, "    (clearance {})", mm_text(nc.clearance)).unwrap();
-        writeln!(out, "    (trace_width {})", mm_text(nc.track_width)).unwrap();
-        for net_name in &nc.nets {
-            writeln!(out, "    (add_net {})", quote(net_name)).unwrap();
-        }
-        writeln!(out, "  )").unwrap();
     }
 
     // Board outline on Edge.Cuts (preserving flattened arc edges)
@@ -300,6 +297,12 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         .iter()
         .flat_map(|side| silk::pin1_dots(project, *side))
         .collect();
+    let mut outlines: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for side in [Side::Top, Side::Bottom] {
+        for (id, stroke) in silk::printed_outlines(project, side) {
+            outlines.entry(id).or_default().push(stroke);
+        }
+    }
     for fp in project.pcb.footprints.values() {
         let (side, mirror) = match fp.side {
             Side::Top => ("F", ""),
@@ -326,6 +329,20 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             if label.is_some() { "" } else { " (hide yes)" }
         )
         .unwrap();
+        for s in outlines.get(&fp.id).into_iter().flatten() {
+            let local = |q: Point| {
+                let off = q.minus(fp.position);
+                xy_down(fp.rotation.inverse().apply(off))
+            };
+            writeln!(
+                out,
+                "    (fp_line (start {}) (end {}) (stroke (width {}) (type solid)) (layer \"{side}.SilkS\"))",
+                local(s.a),
+                local(s.b),
+                mm_text(s.width)
+            )
+            .unwrap();
+        }
         if let Some(dot) = dots.get(&fp.id) {
             let off = dot.a.minus(fp.position);
             let c = fp.rotation.inverse().apply(off);
@@ -460,7 +477,6 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         losses.push("zone fills are not written; refill the zones after opening".into());
     }
     let pcb = &project.pcb;
-    lose(&mut losses, pcb.footprints.len(), "footprint silkscreens");
     lose(&mut losses, pcb.regions.len(), "rule regions");
     lose(&mut losses, pcb.texts.len(), "board texts");
     lose(&mut losses, pcb.dimensions.len(), "dimensions");
@@ -908,10 +924,14 @@ mod tests {
         let exported = export_kicad_pcb(&p);
         let imported = import_kicad_pcb(&exported.text).expect("import_kicad_pcb");
         assert_eq!(imported.outline.len(), 4);
-        assert_eq!(imported.net_classes.len(), 1);
-        assert_eq!(imported.net_classes[0].name, "Power");
-        assert_eq!(imported.net_classes[0].track_width, 500_000);
-        assert_eq!(imported.net_classes[0].nets, vec!["VCC".to_string()]);
+        // KiCad keeps net classes in the project file; an old board file still has them.
+        assert!(imported.net_classes.is_empty());
+        let old = "(kicad_pcb (net_class \"Power\" \"\" (clearance 0.3) (trace_width 0.5) (add_net \"VCC\")))";
+        let imported_classes = import_kicad_pcb(old).unwrap().net_classes;
+        assert_eq!(imported_classes.len(), 1);
+        assert_eq!(imported_classes[0].name, "Power");
+        assert_eq!(imported_classes[0].track_width, 500_000);
+        assert_eq!(imported_classes[0].nets, vec!["VCC".to_string()]);
         assert_eq!(imported.footprints.len(), 1);
         assert_eq!(imported.footprints[0].refdes, "J1");
         assert_eq!(imported.footprints[0].rotation, Rotation::R90);

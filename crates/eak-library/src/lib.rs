@@ -29,6 +29,7 @@ pub mod db;
 pub mod kicad;
 pub mod kicad_lib;
 pub mod kicad_project;
+pub mod kicad_rules;
 pub mod kicad_schematic;
 pub mod mpn;
 pub mod part;

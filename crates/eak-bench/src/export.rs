@@ -3,6 +3,7 @@
 use eak_core::Project;
 use eak_engineering::specctra;
 use eak_library::kicad_project::export_kicad_pcb;
+use eak_library::kicad_rules::{export_kicad_dru, export_kicad_pro};
 use eak_manufacturing::{drill, gerber, netlist_export};
 use serde_json::Value;
 use std::path::Path;
@@ -23,6 +24,10 @@ pub fn write(dir: &Path, p: &Project, script: &[Value]) -> Result<(), String> {
     let kicad = export_kicad_pcb(p);
     save("board.kicad_pcb", &kicad.text)?;
     let mut losses = kicad.losses;
+    let (project, rules) = (export_kicad_pro(p, "board"), export_kicad_dru(p));
+    save("board.kicad_pro", &project.text)?;
+    save("board.kicad_dru", &rules.text)?;
+    losses.extend(project.losses.into_iter().chain(rules.losses));
     match specctra::export_dsn(p) {
         Ok(text) => save("board.dsn", &text)?,
         Err(e) => losses.push(format!("Specctra export refused: {e}")),

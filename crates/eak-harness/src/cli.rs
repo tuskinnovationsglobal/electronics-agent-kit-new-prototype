@@ -58,7 +58,7 @@ COMMANDS:
                                 import_kicad_part arguments (symbol_name, pin_map, ...)
   history [SINCE_REV]           journal, tool calls, evidence
   export [REV]                  compile the manufacturing package
-  export-kicad                  write a .kicad_pcb and a .kicad_sch copy under output/, and
+  export-kicad                  write a KiCad copy (board, schematic, rules) under output/, and
                                 list what they leave out
   export-dsn [FILE]             export Specctra .dsn for external autorouters
   import-ses <REV> <FILE>       import Specctra .ses routes at revision REV
