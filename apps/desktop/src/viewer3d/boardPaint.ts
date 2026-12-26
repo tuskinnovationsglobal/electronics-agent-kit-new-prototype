@@ -3,7 +3,7 @@
 // under it, or into bare finish inside a mask opening. Pure 2D-canvas calls on a context, so the painter
 // is tested against a recorded one. Holes, mask openings, pads and silkscreen are geometry
 // (`boardGeometry.ts`), so they stay sharp at any zoom.
-import { fillContours } from "./fillContours";
+import { fillContours, smoothLoop } from "./fillContours";
 import type { BoardScene, SceneFill, ScenePad } from "./scene";
 
 export type Bounds = readonly [number, number, number, number];
@@ -43,7 +43,7 @@ const contourCache = new WeakMap<SceneFill, number[][] | null>();
 function contoursOf(f: SceneFill) {
   let c = contourCache.get(f);
   if (c === undefined) {
-    c = fillContours(f.rects, f.pitch);
+    c = fillContours(f.rects, f.pitch)?.map((l) => smoothLoop(l, f.pitch)) ?? null;
     contourCache.set(f, c);
   }
   return c;
@@ -108,13 +108,5 @@ export function paintCoverage(ctx: Ctx, sc: BoardScene, key: string, copper: boo
   ctx.save();
   toBoard(ctx, sc.bounds, ppm);
   paintCopper(ctx, sc, key, "#fff");
-  ctx.restore();
-}
-
-/** An inner copper layer on a clear ground (exploded view). */
-export function paintInner(ctx: Ctx, sc: BoardScene, key: string, colour: string, ppm: number) {
-  ctx.save();
-  toBoard(ctx, sc.bounds, ppm);
-  paintCopper(ctx, sc, key, colour);
   ctx.restore();
 }

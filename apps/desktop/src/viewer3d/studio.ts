@@ -14,7 +14,7 @@ export const KEY = [-0.9, 2.1, 0.7] as const;
 const BOXES: readonly SoftBox[] = [
   { at: KEY, size: [5, 3.4], power: 5 },
   // Low and wide behind the board: the sheen that pads and mask show in the isometric view.
-  { at: [-0.35, 0.75, -1], size: [6, 2.2], power: 2.4 },
+  { at: [-0.35, 0.75, -1], size: [6, 2.2], power: 1.8 },
   // A narrow strip on the right, for a line of light on round metal.
   { at: [1.3, 0.6, 0.25], size: [1.2, 5], power: 3.2 },
 ];

@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { cutPlates, signedArea, subtract, type Loop } from "./boardCut";
-import { circle, edgeGeometry, faceGeometry, holeLight, holeLoop, lipGeometry, OPEN_RISE, openingGeometry, PAD_RISE, padGeometry, SILK_RISE, silkGeometry, triangulate, wallGeometry } from "./boardGeometry";
+import { circle, edgeGeometry, faceGeometry, holeLight, holeLoop, lipGeometry, padLoop, segmentsFor, OPEN_RISE, openingGeometry, PAD_RISE, padGeometry, SILK_RISE, silkGeometry, triangulate, wallGeometry } from "./boardGeometry";
 import { buildBoard, Skins, voidsOf } from "./boardModel";
 import { paintCoverage, pixelsPerMm } from "./boardPaint";
 import { coverageMaterial, swap } from "./coverage";
-import { fillContours } from "./fillContours";
+import { fillContours, smoothLoop } from "./fillContours";
 import { finishMaterial, PALETTE } from "./palette";
 import type { BoardScene, SceneHole } from "./scene";
 import { studioScene, tent } from "./studio";
@@ -95,6 +95,24 @@ describe("zone fill contours", () => {
     expect(fillContours([[0, 0, 3, 1], [0, 1, 1, 2], [2, 1, 3, 2], [0, 2, 3, 3]], 1)).toHaveLength(2);
     expect(fillContours([[0, 0, 3, 1], [0.5, 1, 1, 2]], 1)).toBeNull();
     expect(fillContours([], 1)).toEqual([]);
+  });
+  it("smooths the ripple of a round pour edge, keeps straight ones in place and leaves tiny loops alone", () => {
+    // A disc of radius 20 cells on the raster.
+    const rows = Array.from({ length: 40 }, (_, j): [number, number, number, number] => {
+      const half = Math.round(Math.sqrt(400 - (j - 19.5) ** 2));
+      return [20 - half, j, 20 + half, j + 1];
+    });
+    const spread = (l: number[]) => {
+      const r = Array.from({ length: l.length / 2 }, (_, i) => Math.hypot(l[2 * i] - 20, l[2 * i + 1] - 20));
+      return Math.max(...r) - Math.min(...r);
+    };
+    const [raw] = fillContours(rows, 1)!;
+    expect(spread(smoothLoop(raw, 1))).toBeLessThan(spread(raw) * 0.7);
+    const flat = smoothLoop(fillContours([[0, 0, 40, 30]], 1)![0], 1);
+    expect(Math.min(...flat)).toBeCloseTo(0, 6);
+    expect(Math.max(...flat)).toBeCloseTo(40, 6);
+    const tiny = fillContours([[0, 0, 2, 2]], 1)![0];
+    expect(smoothLoop(tiny, 1)).toBe(tiny);
   });
 });
 
@@ -239,6 +257,25 @@ describe("mask openings, pads and ink", () => {
       expect(measure(bevel).outward).toBe(true);
     }
   });
+  it("rounds a pad without the slope crossing itself or its drill", () => {
+    for (const shape of ["rect", "oval", "circle"] as const) {
+      const pad = { layer: "top", shape, x: 0, y: 0, sx: 2, sy: 2 };
+      expect(padLoop(pad, 0.35)).toHaveLength(padLoop(pad).length);
+      const strip = (holes: SceneHole[]) => {
+        const all = measure(padGeometry([pad], holes, 0, true, { bevel: 0.35, lean: 0.28 })!);
+        expect(all.outward).toBe(true);
+        return all.area - flatArea(padGeometry([pad], holes, 0, true));
+      };
+      const [outer, inner] = [padLoop(pad), padLoop(pad, 0.35)].map(signedArea);
+      expect(strip([])).toBeCloseTo(outer - inner, 3);
+      // A 0.2 mm ring around the drill takes a narrower slope.
+      expect(strip([hole(0, 0, 1.6)])).toBeCloseTo(outer - signedArea(padLoop(pad, 0.18)), 3);
+    }
+  });
+  it("gives a circle more corners the bigger it is", () => {
+    expect([0.1, 0.5, 3].map(segmentsFor)).toEqual([...[0.1, 0.5, 3].map(segmentsFor)].sort((a, b) => a - b));
+    for (const r of [0.15, 0.5, 1.6]) expect(r * (1 - Math.cos(Math.PI / segmentsFor(r)))).toBeLessThanOrEqual(0.002 + 1e-9);
+  });
   it("darkens a narrow deep hole more than a wide one", () => {
     expect(holeLight(0.3, 1.6)).toBeLessThan(0.3);
     expect(holeLight(3.2, 1.6)).toBeGreaterThan(0.7);
@@ -316,7 +353,10 @@ describe("materials and light", () => {
       expect(m.roughness).toBeGreaterThan(0.1);
       expect(m.roughness).toBeLessThan(0.45);
     }
-    expect(finishMaterial(PALETTE.epoxy).metalness).toBe(0);
+    const epoxy = finishMaterial(PALETTE.epoxy);
+    expect(epoxy.metalness).toBe(0);
+    // Edge-on walls are pushed back, so they cannot show through the board.
+    expect([epoxy.polygonOffset, epoxy.polygonOffsetFactor]).toEqual([true, 1]);
   });
   it("mask and bare copper come from the map through three's own shader, and a renamed hook is an error", () => {
     const m = coverageMaterial({ map: new THREE.Texture(), base: { color: "#000", rough: 0.5, metal: 0 }, copper: { color: "#fff", rough: 0.3, metal: 1 }, coat: 0.6, relief: 0.03, extent: [20, 10] });

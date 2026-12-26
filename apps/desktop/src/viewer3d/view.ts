@@ -165,8 +165,8 @@ export interface FinishLook {
 }
 const FLAT = { bevel: 0.035, lean: 0.9 };
 const FINISH_LOOKS: Record<string, FinishLook> = {
-  HASL: { roughness: 0.2, edge: { bevel: 0.35, lean: 0.35 } },
-  "Lead-free HASL": { roughness: 0.26, edge: { bevel: 0.35, lean: 0.35 } },
+  HASL: { roughness: 0.2, edge: { bevel: 0.35, lean: 0.28 } },
+  "Lead-free HASL": { roughness: 0.26, edge: { bevel: 0.35, lean: 0.28 } },
   ENIG: { roughness: 0.3, edge: FLAT },
   OSP: { roughness: 0.36, edge: FLAT },
   "Immersion silver": { roughness: 0.24, edge: FLAT },

@@ -124,16 +124,23 @@ export function wallGeometry(loops: readonly Wall[], shaded = false): THREE.Buff
   return geometry(position, normal, uv, shaded ? color : undefined);
 }
 
-export function circle(x: number, y: number, r: number, segments = r > 0.4 ? 32 : 16): [number, number][] {
+/** Corners a circle needs so that none of its sides strays more than 2 µm: round at any zoom. */
+export const segmentsFor = (r: number) => Math.min(96, Math.max(12, 4 * Math.ceil(Math.PI / Math.acos(1 - Math.min(0.002 / Math.max(r, 1e-6), 1)) / 4)));
+
+export function circle(x: number, y: number, r: number, segments = segmentsFor(r)): [number, number][] {
   return Array.from({ length: segments }, (_, i) => [x + r * Math.cos((2 * Math.PI * i) / segments), y + r * Math.sin((2 * Math.PI * i) / segments)]);
 }
 
-/** Outline of a pad: rectangles get a small corner radius, ovals become stadiums. */
-export function padLoop(p: Omit<ScenePad, "layer">): [number, number][] {
-  const [hx, hy] = [p.sx / 2, p.sy / 2];
-  if (p.shape === "circle") return circle(p.x, p.y, Math.min(hx, hy), 32);
-  const r = p.shape === "oval" ? Math.min(hx, hy) : Math.min(0.06, hx * 0.3, hy * 0.3);
-  const n = p.shape === "oval" ? 10 : 3;
+/**
+ * Counter-clockwise outline of a pad: rectangles get a small corner radius, ovals become stadiums.
+ * `inset` moves it inwards and keeps the number of points, so two insets of a pad pair up.
+ */
+export function padLoop(p: Omit<ScenePad, "layer">, inset = 0): [number, number][] {
+  const [hx, hy] = [p.sx / 2 - inset, p.sy / 2 - inset];
+  const half = Math.min(p.sx, p.sy) / 2;
+  if (p.shape === "circle") return circle(p.x, p.y, Math.min(hx, hy), segmentsFor(half));
+  const r = Math.max((p.shape === "oval" ? half : Math.min(0.06, half * 0.3)) - inset, 0);
+  const n = p.shape === "oval" ? segmentsFor(half) / 4 : 4;
   const out: [number, number][] = [];
   ([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).forEach(([sx, sy], q) => {
     for (let i = 0; i <= n; i++) {
@@ -181,6 +188,8 @@ export interface Edge {
   width: number;
   /** Slope at the loop itself, away from it when positive; the far side is level. */
   lean: number;
+  /** The strip's other side, point for point with a counter-clockwise `loop`, where a plain offset would cross itself. */
+  far?: Loop;
 }
 /**
  * Rounded edges as flat strips with leaning normals: they catch the light like a slope but have no
@@ -190,7 +199,7 @@ export function edgeGeometry(edges: readonly Edge[], bounds: Bounds | null, h: n
   const position: number[] = [];
   const normal: number[] = [];
   const uv: number[] = [];
-  for (const { loop, width, lean } of edges) {
+  for (const { loop, width, lean, far: other } of edges) {
     const l = wound(loop, true);
     const n = l.length;
     const out = l.map(([x, y], i) => {
@@ -201,7 +210,7 @@ export function edgeGeometry(edges: readonly Edge[], bounds: Bounds | null, h: n
     const k = Math.hypot(lean, 1);
     const put = (i: number, far: boolean) => {
       const [nx, ny, x, y] = out[i];
-      const [px, py] = far ? [x + nx * width, y + ny * width] : [x, y];
+      const [px, py] = !far ? [x, y] : other ? other[i] : [x + nx * width, y + ny * width];
       position.push(px, h, -py);
       if (far) normal.push(0, up ? 1 : -1, 0);
       else normal.push((nx * lean) / k, (up ? 1 : -1) / k, (-ny * lean) / k);
@@ -247,7 +256,19 @@ export function padGeometry(pads: readonly ScenePad[], holes: readonly SceneHole
   const h = surface + (up ? PAD_RISE : -PAD_RISE);
   const face = flatGeometry(triangulate(plates), null, h, up);
   if (edge.bevel <= 0) return face;
-  const slopes = edgeGeometry(kept.map((p) => ({ loop: padLoop(p), width: -Math.min(edge.bevel, Math.min(p.sx, p.sy) * 0.3), lean: edge.lean })), null, h + (up ? 0.002 : -0.002), up);
+  const drills = new Map(holes.map((d) => [`${d.x.toFixed(3)},${d.y.toFixed(3)}`, d]));
+  const slopes = edgeGeometry(
+    kept.map((p) => {
+      // The slope stays on the annular ring.
+      const d = drills.get(`${p.x.toFixed(3)},${p.y.toFixed(3)}`);
+      const ring = d ? Math.min(p.sx - (d.slot?.[0] ?? d.d), p.sy - (d.slot?.[1] ?? d.d)) / 2 : Infinity;
+      const w = Math.max(Math.min(edge.bevel, Math.min(p.sx, p.sy) * 0.3, ring * 0.9), 0);
+      return { loop: padLoop(p), width: -w, lean: edge.lean, far: padLoop(p, w) };
+    }),
+    null,
+    h + (up ? 0.002 : -0.002),
+    up,
+  );
   const out = join([face, slopes]);
   face.dispose();
   slopes.dispose();
@@ -261,7 +282,7 @@ export function silkGeometry(strokes: readonly SceneSilk[], surface: number, up:
     const r = s.width / 2;
     const a = Math.atan2(s.by - s.ay, s.bx - s.ax);
     // Round enough at any zoom; thin text keeps fewer points because there is a lot of it.
-    const caps = s.width > 0.25 ? 10 : 6;
+    const caps = s.width > 0.25 ? 14 : 8;
     const loop: [number, number][] = [];
     for (const [x, y, from] of [[s.bx, s.by, a - Math.PI / 2], [s.ax, s.ay, a + Math.PI / 2]])
       for (let i = 0; i <= caps; i++) loop.push([x + r * Math.cos(from + (i * Math.PI) / caps), y + r * Math.sin(from + (i * Math.PI) / caps)]);

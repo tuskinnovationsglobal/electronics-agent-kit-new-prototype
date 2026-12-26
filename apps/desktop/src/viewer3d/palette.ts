@@ -39,23 +39,11 @@ export const PALETTE = {
 export type PaletteKey = keyof typeof PALETTE;
 
 /**
- * Drops fragments of faces seen exactly edge-on. Such a face is thinner than a pixel, and its depth is
- * then so uncertain that specks of a part's far side show through the board.
+ * A lit material for a part's finish. The caller owns it (`dispose`). Faces are pushed back by their own
+ * depth slope: a wall seen edge-on is thinner than a pixel, its depth is a guess, and without this specks
+ * of the far side's parts show through the board.
  */
-function dropSlivers(shader: { fragmentShader: string }) {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    "#include <clipping_planes_fragment>",
-    `#include <clipping_planes_fragment>
-	vec3 eakDx = dFdx( vViewPosition );
-	vec3 eakDy = dFdy( vViewPosition );
-	if ( abs( eakDx.z ) + abs( eakDy.z ) > 30.0 * ( length( eakDx.xy ) + length( eakDy.xy ) ) ) discard;`,
-  );
-}
-
-/** A lit material for a finish. The caller owns it (`dispose`). */
 export function finishMaterial(f: Finish): THREE.MeshStandardMaterial {
-  const base = { color: f.color, roughness: f.rough, metalness: f.metal ?? 0, transparent: f.opacity !== undefined, opacity: f.opacity ?? 1 };
-  const m = f.coat ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat: f.coat, clearcoatRoughness: 0.2 }) : new THREE.MeshStandardMaterial(base);
-  m.onBeforeCompile = dropSlivers;
-  return m;
+  const base = { color: f.color, roughness: f.rough, metalness: f.metal ?? 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 0, transparent: f.opacity !== undefined, opacity: f.opacity ?? 1 };
+  return f.coat ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat: f.coat, clearcoatRoughness: 0.2 }) : new THREE.MeshStandardMaterial(base);
 }

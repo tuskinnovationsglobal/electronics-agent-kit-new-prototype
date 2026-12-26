@@ -60,7 +60,7 @@ const COLOUR = `
 
 const RELIEF = `
 	// Too far away to see a 35 um step: skip it.
-	float eakNear = eakRelief * ( 1.0 - smoothstep( 2.0, 8.0, eakStep ) );
+	float eakNear = eakRelief * ( 1.0 - smoothstep( 1.0, 5.0, eakStep ) );
 	if ( eakNear > 0.0 ) {
 		float eakLod = max( 1.0, log2( max( eakStep, 1.0 ) ) );
 		vec2 eakD = exp2( eakLod ) * 0.5 / vec2( textureSize( map, 0 ) );
@@ -80,7 +80,7 @@ export function swap(source: string, line: string, by: string): string {
 }
 
 export function coverageMaterial(o: CoverageOptions): THREE.MeshPhysicalMaterial {
-  const m = new THREE.MeshPhysicalMaterial({ color: o.base.color, roughness: o.base.rough, metalness: o.base.metal, clearcoat: o.coat, clearcoatRoughness: 0.16, map: o.map });
+  const m = new THREE.MeshPhysicalMaterial({ color: o.base.color, roughness: o.base.rough, metalness: o.base.metal, clearcoat: o.coat, clearcoatRoughness: 0.22, map: o.map });
   if (!o.map) return m;
   const uniforms = {
     eakBase: { value: new THREE.Color(o.base.color) },

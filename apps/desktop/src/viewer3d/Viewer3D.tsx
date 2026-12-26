@@ -195,7 +195,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       setWebgl(false);
       return;
     }
-    const tint = (opacity: number) => new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -8 });
+    const tint = (opacity: number) => new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: -8 });
     const state: Three = { stage, board: new THREE.Group(), parts: new PartsModel(), partsRoot: new THREE.Group(), models: new THREE.Group(), overlay: new THREE.Group(), tint: tint(0.45), hoverTint: tint(0.2) };
     stage.scene.add(state.board, state.partsRoot, state.models, state.overlay);
 

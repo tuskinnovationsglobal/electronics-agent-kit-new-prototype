@@ -5,9 +5,9 @@
 import * as THREE from "three";
 import { cutPlates, type Loop } from "./boardCut";
 import { circle, flatGeometry, holeLight, holeLoop, lipGeometry, LIP_RISE, openingGeometry, PAD_RISE, padGeometry, silkGeometry, triangulate, wallGeometry, type PadEdge, type Wall } from "./boardGeometry";
-import { paintCoverage, paintInner, pixelsPerMm } from "./boardPaint";
+import { paintCoverage, pixelsPerMm } from "./boardPaint";
 import { coverageMaterial, type Look } from "./coverage";
-import { finishMaterial, PALETTE } from "./palette";
+import { PALETTE } from "./palette";
 import { surfaceOf, type BoardScene } from "./scene";
 import { finishLook, maskLook, silkColour, type Appearance } from "./view";
 
@@ -25,7 +25,7 @@ const SIDES: readonly Side[] = ["top", "bottom"];
 const LAMINATE = "#b9ab78";
 /** Resin-tinted laminate seen in mask openings. */
 const LAMINATE_SHADE = "#8f8453";
-const COPPER = `#${PALETTE.copper.color.toString(16).padStart(6, "0")}`;
+const COPPER = PALETTE.copper.color;
 
 function canvasTexture(sc: BoardScene, maxSide: number, wanted: number, anisotropy: number, paint: (ctx: CanvasRenderingContext2D, ppm: number) => void): THREE.CanvasTexture | null {
   const ppm = pixelsPerMm(sc.bounds, maxSide, wanted);
@@ -52,12 +52,12 @@ function edgeTexture(mask: string | null): THREE.CanvasTexture | null {
   ctx.fillRect(0, 0, 256, 64);
   // Glass plies show as faint, uneven bands.
   for (let ply = 0; ply < 8; ply++) {
-    ctx.fillStyle = "rgba(96, 84, 44, 0.09)";
+    ctx.fillStyle = "rgba(96, 84, 44, 0.06)";
     ctx.fillRect(0, 5 + ply * 7, 256, 3);
   }
   // Cut glass bundles: a fixed scatter, so every render of a board is the same.
   for (let i = 0; i < 420; i++) {
-    ctx.fillStyle = i % 3 === 0 ? "rgba(84, 72, 36, 0.14)" : "rgba(250, 247, 230, 0.13)";
+    ctx.fillStyle = i % 3 === 0 ? "rgba(84, 72, 36, 0.04)" : "rgba(250, 247, 230, 0.04)";
     ctx.fillRect((i * 97) % 256, 3 + ((i * 41) % 58), 2 + (i % 5), 1);
   }
   if (mask) {
@@ -150,7 +150,7 @@ export class Skins {
     this.barrel.vertexColors = true;
     this.via = metal(copper);
     this.via.vertexColors = true;
-    this.silk = finishMaterial({ color: new THREE.Color(silkColour(look.maskKey)).getHex(), rough: 0.7 });
+    this.silk = new THREE.MeshStandardMaterial({ color: silkColour(look.maskKey), roughness: 0.7 });
     this.timer = window.setTimeout(() => {
       maps.bottom = this.coverage("bottom");
       for (const [set, make] of [[this.face, faceOf], [this.open, openOf]] as const) {
@@ -183,9 +183,9 @@ export class Skins {
   innerCopper(key: string): THREE.MeshStandardMaterial {
     const known = this.inner.get(key);
     if (known) return known;
-    const map = this.keep(canvasTexture(this.board, this.maxSide / 2, 50, this.anisotropy, (ctx, ppm) => paintInner(ctx, this.board, key, COPPER, ppm)));
-    if (map) map.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.MeshStandardMaterial({ color: map ? 0xffffff : COPPER, map, alphaTest: 0.5, metalness: 1, roughness: 0.36, side: THREE.DoubleSide, visible: map !== null });
+    const map = this.keep(canvasTexture(this.board, this.maxSide / 2, 50, this.anisotropy, (ctx, ppm) => paintCoverage(ctx, this.board, key, true, ppm)));
+    // Coverage as alpha, resolved by the canvas's own multisampling, so copper edges are smooth.
+    const m = new THREE.MeshStandardMaterial({ color: COPPER, alphaMap: map, alphaTest: 0.5, alphaToCoverage: true, metalness: 1, roughness: 0.36, side: THREE.DoubleSide, visible: map !== null });
     this.inner.set(key, m);
     return m;
   }
