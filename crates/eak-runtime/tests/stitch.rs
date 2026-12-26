@@ -67,7 +67,10 @@ fn region(x0: i64, x1: i64) -> Value {
 #[test]
 fn a_region_limits_stitching_to_what_is_inside() {
     let mut e = board();
-    let r = run(&mut e, json!({"type": "StitchZones", "region": region(28, 37)}));
+    let r = run(
+        &mut e,
+        json!({"type": "StitchZones", "region": region(28, 37)}),
+    );
     assert!(r.accepted, "{:?}", r.error);
     assert_eq!(r.created.len(), 1, "{:?}", r.warnings);
     let v = &e.project().pcb.vias[&r.created[0]];
@@ -75,7 +78,10 @@ fn a_region_limits_stitching_to_what_is_inside() {
     assert!(v.position.x - reach >= 28_000_000 && v.position.x + reach <= 37_000_000);
     assert!(v.position.y - reach >= 3_000_000 && v.position.y + reach <= 17_000_000);
     // Nothing is left to do there, and the middle piece still waits.
-    let again = run(&mut e, json!({"type": "StitchZones", "region": region(28, 37)}));
+    let again = run(
+        &mut e,
+        json!({"type": "StitchZones", "region": region(28, 37)}),
+    );
     assert!(
         matches!(&again.error, Some(CommandError::NothingTo(m)) if m.contains("in the region")),
         "{:?}",
@@ -118,7 +124,11 @@ fn a_region_that_is_none_is_refused() {
         json!({"rect": region(28, 37)["rect"], "layers": [{"inner": 1}]}),
     ] {
         let r = run(&mut e, json!({"type": "StitchZones", "region": bad}));
-        assert!(matches!(r.error, Some(CommandError::Invalid(_))), "{bad}: {:?}", r.error);
+        assert!(
+            matches!(r.error, Some(CommandError::Invalid(_))),
+            "{bad}: {:?}",
+            r.error
+        );
     }
     assert_eq!(e.project().pcb.vias.len(), 1);
 }

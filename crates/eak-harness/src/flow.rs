@@ -1395,7 +1395,12 @@ mod tests {
         assert!(crate::tools::lock_free(&spec, &ask));
         assert!(!crate::tools::lock_free(&spec, &json!({"region": region})));
         let dry = b.ok("StitchZones", ask);
-        assert!(dry["warnings"].to_string().contains("nothing was written: 1 via(s)"), "{dry}");
+        assert!(
+            dry["warnings"]
+                .to_string()
+                .contains("nothing was written: 1 via(s)"),
+            "{dry}"
+        );
         assert!(dry["delta"].is_null(), "{dry}");
         assert_eq!(b.e.project(), &before);
         let done = b.ok("StitchZones", json!({"region": region}));
