@@ -48,9 +48,8 @@ pub fn classify_command(command_type: &str) -> Option<Change> {
         | "SetNetLabelKind" | "AddBus" | "MoveBus" | "DeleteBus" | "AddBusEntry"
         | "MoveBusEntry" | "DeleteBusEntry" | "RenameSheet" | "RenameNetLabel" => Some(Change::Net),
         "AddCircuitBlock" | "PlaceSymbol" | "DeleteSymbol" | "SetRefdes" | "Annotate"
-        | "AddSheet" | "DeleteSheet" | "TidySheet" | "LayoutSchematic" | "ReorderSheets" => {
-            Some(Change::Schematic)
-        }
+        | "SetPinUse" | "SetConverterOutput" | "AddSheet" | "DeleteSheet" | "TidySheet"
+        | "LayoutSchematic" | "ReorderSheets" => Some(Change::Schematic),
         "AddRequirement"
         | "SetRequirementField"
         | "ClearRequirementField"

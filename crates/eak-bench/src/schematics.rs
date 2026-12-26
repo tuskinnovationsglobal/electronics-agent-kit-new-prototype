@@ -114,6 +114,9 @@ impl Drawing {
             mirror: turn.1,
             field_visibility: BTreeMap::new(),
             field_placement: BTreeMap::new(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         self.p.schematic.symbols.insert(refdes.into(), symbol);
     }

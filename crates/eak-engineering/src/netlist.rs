@@ -151,7 +151,7 @@ pub fn build(p: &Project) -> Netlist {
                     refdes: s.refdes.clone(),
                     pin: pin.number.clone(),
                     pin_name: pin.name.clone(),
-                    electrical_type: pin.electrical_type,
+                    electrical_type: s.pin_type(pin),
                 }),
             ));
         }
@@ -470,6 +470,9 @@ mod tests {
             mirror: false,
             field_visibility: Default::default(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         let at = p.pin_position(&s, "1").unwrap();
         p.schematic.symbols.insert(s.id.clone(), s);
