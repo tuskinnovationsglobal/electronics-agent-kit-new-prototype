@@ -316,6 +316,12 @@ fn check_pair(
         for rule in ["DRC-024", "DRC-025", "DRC-026", "DRC-037"] {
             note(rule, format!("{name}: a member has no tracks"));
         }
+        // What the stack-up cannot answer is known before a track is laid.
+        if pair.target_zdiff_ohm.is_some() {
+            if let Some(why) = impedance::unmodelled_text(&p.pcb.board.stackup, true) {
+                note("DRC-026", format!("{name}: {why}"));
+            }
+        }
         return;
     }
     let both: Vec<&Track> = pos.iter().chain(&neg).copied().collect();

@@ -9,7 +9,7 @@ import { commandLabel } from "../api";
 /** Must match `activity::Item` in crates/eak-harness/src/activity.rs. */
 export interface ActivityItem {
   ts_ms: number;
-  source: "revision" | "proposal" | "weft" | "check";
+  source: "revision" | "proposal" | "weft" | "approval" | "check";
   actor: string;
   kind: string;
   summary: string;
@@ -32,6 +32,9 @@ const KIND_LABEL: Record<string, string> = {
   review_verdict: "Review answer",
   run_started: "Working",
   tool_call: "Tool",
+  approval_requested: "Asked for approval",
+  approval_used: "Did what was approved",
+  deleted_of_others: "Deleted another agent's work",
 };
 
 /** What a row is, in words: a command name, a check name, or a recorded event. */

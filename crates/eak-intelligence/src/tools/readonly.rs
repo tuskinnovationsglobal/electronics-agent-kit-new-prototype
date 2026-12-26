@@ -161,6 +161,21 @@ pub fn read_tools() -> Vec<ReadTool> {
             false,
         ),
         tool(
+            "calc_impedance",
+            "Characteristic and differential impedance on the signal layers of the project's stack-up, before anything is routed: the value for a width (and gap), or the width (and gap) for a target. Every value names its formula; on an inner layer between a core and a prepreg it comes with the range the two permittivities allow. A layer without a model says what is missing. Lengths in mm.",
+            obj(
+                &[
+                    ("layer", nullable(copper_layer())),
+                    ("width_mm", nullable(number("track width, mm"))),
+                    ("gap_mm", nullable(number("edge-to-edge gap of a pair, mm"))),
+                    ("target_z0_ohm", nullable(number("single-ended impedance to size a width for, ohm"))),
+                    ("target_zdiff_ohm", nullable(number("differential impedance to size a pair for, ohm; width_mm or gap_mm fix that figure"))),
+                ],
+                &[],
+            ),
+            true,
+        ),
+        tool(
             "calc_led_resistor",
             "Series resistor R = (Vs − Vf) / If and its dissipation.",
             obj(
@@ -416,6 +431,124 @@ fn nets(p: &Project, only: Option<&str>) -> Value {
     })
 }
 
+/// `calc_impedance`: estimates from the stack-up of the project, per signal layer.
+fn calc_impedance(p: &Project, args: &Value) -> Result<Value, String> {
+    use eak_core::{CopperLayer, LayerKind};
+    use eak_engineering::impedance::{self as z, Estimate, PairLimits};
+    use eak_engineering::pair_rules::MIN_SIZED_GAP;
+    let positive = |key: &str| -> Result<Option<f64>, String> {
+        match arg_num(args, key)? {
+            Some(v) if !(v.is_finite() && v > 0.0) => {
+                Err(format!("{key}: must be above 0, got {v}"))
+            }
+            v => Ok(v),
+        }
+    };
+    let nm = |v: Option<f64>| v.map(|mm| (mm * 1e6).round() as eak_core::Nm);
+    let mm = |v: eak_core::Nm| v as f64 / 1e6;
+    let (width, gap) = (nm(positive("width_mm")?), nm(positive("gap_mm")?));
+    let (z0, zdiff) = (positive("target_z0_ohm")?, positive("target_zdiff_ohm")?);
+    if width.is_none() && z0.is_none() && zdiff.is_none() {
+        return Err("give width_mm (with gap_mm for a pair), target_z0_ohm or target_zdiff_ohm, e.g. {\"target_zdiff_ohm\": 100}".into());
+    }
+    let stack = &p.pcb.board.stackup;
+    let only: Option<CopperLayer> = match args.get("layer") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| format!("layer: {e}"))?),
+    };
+    if let Some(l) = only {
+        match stack.kind_of(l) {
+            Some(LayerKind::Signal) => {}
+            Some(_) => {
+                return Err(format!(
+                    "layer: {} is a plane; tracks run on signal layers",
+                    l.name()
+                ))
+            }
+            None => {
+                let have: Vec<String> = stack.layer_ids().iter().map(|l| l.name()).collect();
+                return Err(format!(
+                    "layer: {} is not in this stack-up; it has {}",
+                    l.name(),
+                    have.join(", ")
+                ));
+            }
+        }
+    }
+    let signal = stack.layers.iter().filter(|l| l.kind == LayerKind::Signal);
+    let wanted = signal.filter(|l| only.is_none_or(|o| o == l.layer));
+    let rows: Vec<Value> = wanted
+        .map(|l| {
+            let geometry = z::geometry(stack, l.layer);
+            let estimate = |f: &dyn Fn(z::Geometry) -> Estimate| match &geometry {
+                Ok(g) => f(*g),
+                Err(missing) => Estimate::Unknown {
+                    missing: missing.clone(),
+                },
+            };
+            let mut row = json!({"layer": l.layer, "name": l.layer.name()});
+            if let Some(w) = width {
+                row["z0"] = json!(estimate(&|g| z::z0(g, w)));
+                if let Some(s) = gap {
+                    row["zdiff"] = json!(estimate(&|g| z::zdiff(g, w, s)));
+                }
+            }
+            if let Some(ohm) = z0 {
+                row["width_for_target_z0"] = match z::width_for(stack, l.layer, ohm) {
+                    z::Sizing::Known {
+                        value,
+                        achieved_ohm,
+                        formula,
+                        range_ohm,
+                        ..
+                    } => json!({
+                        "state": "known", "width_mm": mm(value), "achieved_ohm": achieved_ohm,
+                        "range_ohm": range_ohm, "formula": formula,
+                        "below_board_minimum": value < p.constraints.min_track_width,
+                    }),
+                    z::Sizing::Unknown { missing } => {
+                        json!({"state": "unknown", "missing": missing})
+                    }
+                };
+            }
+            if let Some(ohm) = zdiff {
+                let limits = PairLimits {
+                    width,
+                    gap,
+                    min_width: p.constraints.min_track_width,
+                    min_gap: gap.unwrap_or(p.constraints.min_clearance.max(MIN_SIZED_GAP)),
+                    prefer_width: width.unwrap_or(p.constraints.min_track_width),
+                };
+                // With both figures given there is nothing to size: say what they give.
+                row["pair_for_target_zdiff"] = match (width, gap) {
+                    (Some(w), Some(s)) => json!(estimate(&|g| z::zdiff(g, w, s))),
+                    _ => match z::pair_for(stack, l.layer, ohm, &limits) {
+                        Ok(size) => json!({
+                            "state": "known", "width_mm": mm(size.width), "gap_mm": mm(size.gap),
+                            "achieved_ohm": size.achieved_ohm, "formula": size.formula,
+                            "range_ohm": z::geometry(stack, l.layer).ok().and_then(|g| {
+                                match z::zdiff(g, size.width, size.gap) {
+                                    Estimate::Known { range_ohm, .. } => range_ohm,
+                                    Estimate::Unknown { .. } => None,
+                                }
+                            }),
+                        }),
+                        Err(missing) => json!({"state": "unknown", "missing": missing}),
+                    },
+                };
+            }
+            row
+        })
+        .collect();
+    Ok(json!({
+        "revision": p.revision,
+        "layers": rows,
+        "tolerance": "closed-form estimates, typically within 10 % of a field solver inside the validity range each formula names; range_ohm is what the permittivities of a mixed dielectric allow, without that tolerance",
+        "not_modelled": ["solder mask", "plating and etch taper of outer tracks", "crosstalk from other tracks", "a pair over one plane on an inner layer"],
+        "note": "the fabricator's controlled-impedance stack-up is authoritative",
+    }))
+}
+
 /// Execute a read-only tool. `Ok(None)` means `name` is not a read-only tool.
 pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String>> {
     let r = match name {
@@ -486,6 +619,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
                 "note": CALC_NOTE,
             }))
         })(),
+        "calc_impedance" => calc_impedance(p, args),
         "calc_led_resistor" => (|| {
             let (vs, vf, i) = (
                 req_num(args, "supply_v")?,
@@ -759,6 +893,50 @@ mod tests {
         )
         .unwrap()
         .is_err());
+    }
+
+    /// The impedance of a layer is there before routing, and a missing model names what it lacks.
+    #[test]
+    fn calc_impedance_answers_for_the_layers_of_the_stack_up() {
+        let mut p = Project::new("t");
+        let ask = |p: &Project, args: Value| run("calc_impedance", &args, p).unwrap();
+        // The two-layer default has no plane.
+        let v = ask(&p, json!({"target_zdiff_ohm": 100})).unwrap();
+        let bare = &v["layers"][0]["pair_for_target_zdiff"];
+        assert_eq!(bare["state"], "unknown", "{v}");
+        assert!(bare["missing"].as_str().unwrap().contains("plane"), "{v}");
+        let mut st = eak_core::Stackup::multilayer(6, 1_600_000, 1.0, 0.5, "FR-4", 4.5);
+        st.layers[3].kind = eak_core::LayerKind::Plane;
+        for i in [0, 2, 4] {
+            st.layers[i].er = 4.3;
+        }
+        p.pcb.board.stackup = st;
+        let args = json!({"layer": {"inner": 2}, "target_zdiff_ohm": 100, "target_z0_ohm": 55});
+        let v = ask(&p, args).unwrap();
+        assert_eq!(v["layers"].as_array().unwrap().len(), 1, "{v}");
+        let pair = &v["layers"][0]["pair_for_target_zdiff"];
+        assert_eq!(pair["state"], "known", "{v}");
+        assert!((pair["achieved_ohm"].as_f64().unwrap() - 100.0).abs() < 3.0);
+        assert!(pair["range_ohm"][0].as_f64() < pair["range_ohm"][1].as_f64());
+        assert_eq!(
+            v["layers"][0]["width_for_target_z0"]["state"], "known",
+            "{v}"
+        );
+        let (w, s) = (&pair["width_mm"], &pair["gap_mm"]);
+        let again = ask(
+            &p,
+            json!({"layer": {"inner": 2}, "width_mm": w, "gap_mm": s}),
+        )
+        .unwrap();
+        assert_eq!(again["layers"][0]["zdiff"]["ohm"], pair["achieved_ohm"]);
+        for bad in [
+            json!({}),
+            json!({"width_mm": -1}),
+            json!({"layer": {"inner": 1}, "width_mm": 0.2}),
+            json!({"layer": {"inner": 9}, "width_mm": 0.2}),
+        ] {
+            assert!(ask(&p, bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]
