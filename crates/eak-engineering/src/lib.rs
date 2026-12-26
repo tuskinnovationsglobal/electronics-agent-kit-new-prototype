@@ -25,6 +25,7 @@
 //! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
+//! * `length_plan` – swapped pairs and feasible length groups from the placement (ADR-0126).
 //! * `netlen` – track length from driver to receiver (skew, DRC-024).
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
@@ -56,6 +57,7 @@ pub mod insulation;
 pub mod interactive;
 pub mod ipc;
 pub mod isolation;
+pub mod length_plan;
 pub mod netlen;
 pub mod netlist;
 pub mod pad_via;

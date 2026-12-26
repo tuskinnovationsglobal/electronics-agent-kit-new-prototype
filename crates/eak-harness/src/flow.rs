@@ -740,6 +740,7 @@ fn routes(c: &Command) -> Option<Option<Vec<String>>> {
         // A dry run writes nothing: it may be asked for at any time.
         c if c.is_dry_run() => None,
         Command::AutoRoute { nets, .. } => Some(nets.clone().filter(|n| !n.is_empty())),
+        Command::RouteDiffPair { pair, .. } => Some(Some(vec![pair.clone()])),
         Command::Batch { commands, .. } => commands.iter().find_map(routes),
         _ => None,
     }
@@ -1221,6 +1222,8 @@ mod tests {
             b.call("Batch", batch)["error"]["details"]["gate"],
             "routing"
         );
+        let r = b.call("RouteDiffPair", json!({"pair": "GND"}));
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
         // Asking what a run would do, or why nets are open, needs no open gate and writes nothing.
         let r = b.ok("AutoRoute", json!({"dry_run": true}));
         assert_eq!(r["route"]["dry_run"], true, "{r}");

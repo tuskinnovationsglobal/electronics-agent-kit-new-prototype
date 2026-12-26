@@ -672,6 +672,36 @@ pub enum Command {
         #[serde(default)]
         priority_nets: Vec<String>,
     },
+    /// Route one declared differential pair coupled (ADR-0126), or refuse with the reason: it is
+    /// never routed as two single nets.
+    RouteDiffPair {
+        /// Either net of the pair.
+        pair: String,
+        /// Layer for the coupled part; with `via_points` the layer between them.
+        #[serde(default)]
+        layer: Option<CopperLayer>,
+        /// Where the pair changes layer, in order.
+        #[serde(default)]
+        via_points: Option<Vec<Point>>,
+        /// A routed net whose length the pair should have.
+        #[serde(default)]
+        match_to: Option<String>,
+    },
+    /// Lengthen the tracks of a routed net, or of the short nets of a length group, with bumps
+    /// (ADR-0126). Nothing is shortened.
+    TuneLength {
+        #[serde(default)]
+        net: Option<String>,
+        /// Name of a length group, instead of `net`.
+        #[serde(default)]
+        group: Option<String>,
+        /// Omit for a group: its longest net.
+        #[serde(default)]
+        target: Option<Nm>,
+        /// Omit for a group: the one it declares.
+        #[serde(default)]
+        tolerance: Option<Nm>,
+    },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
         #[serde(default)]
@@ -1107,6 +1137,8 @@ impl Command {
             | AutoPlace { .. }
             | AutoRoute { .. }
             | ApplyFanout { .. }
+            | RouteDiffPair { .. }
+            | TuneLength { .. }
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -1963,6 +1995,148 @@ fn add_return_vias(
     ids
 }
 
+/// Put a route result on the board: the figures the run worked out for its pairs, and its tracks
+/// and vias in place of the tracks it replaces. Returns the new ids.
+fn lay_routes(p: &mut Project, res: &router::RouteResult, warnings: &mut Vec<String>) -> Vec<Id> {
+    // The width, gap and limits the run worked out belong to the tracks laid with them:
+    // clearances, DRC and the exports read them from the declaration.
+    for rule in &res.sized_pairs {
+        let mut pairs = p.constraints.diff_pairs.iter_mut();
+        if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
+            *d = rule.clone();
+        }
+        let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
+        warnings.push(format!(
+            "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
+            rule.positive,
+            rule.negative,
+            mm(rule.width),
+            mm(rule.gap),
+            mm(rule.max_skew),
+            rule.target_zdiff_ohm.unwrap_or(0.0)
+        ));
+    }
+    // Their new polylines are among `res.tracks`.
+    for id in &res.replaced_tracks {
+        p.pcb.tracks.remove(id);
+    }
+    let mut created = vec![];
+    for t in &res.tracks {
+        let id = new_id("trk");
+        p.pcb.tracks.insert(
+            id.clone(),
+            Track {
+                id: id.clone(),
+                layer: t.layer,
+                width: t.width,
+                a: t.a,
+                b: t.b,
+                net: t.net.clone(),
+                arc_deg: None,
+            },
+        );
+        created.push(id);
+    }
+    for v in &res.vias {
+        let id = new_id("via");
+        p.pcb.vias.insert(
+            id.clone(),
+            Via {
+                id: id.clone(),
+                position: v.position,
+                drill: v.drill,
+                diameter: v.diameter,
+                net: v.net.clone(),
+                from: v.from,
+                to: v.to,
+            },
+        );
+        created.push(id);
+    }
+    created
+}
+
+/// Length of the routed net `to`, or of the pair it is in, and how far off `pair` may be from it: the
+/// tolerance of a length group with both, else the skew limit of the pair, else 0.1 mm.
+fn length_to_match(p: &Project, pair: &str, to: &str) -> Result<(Nm, Nm), CommandError> {
+    use eak_engineering::netlen;
+    const DEFAULT: Nm = 100_000;
+    let mut pairs = p.constraints.diff_pairs.iter();
+    let rule = pairs.clone().find(|d| d.has(pair));
+    if rule.is_some_and(|d| d.has(to)) {
+        return Err(CommandError::Invalid(format!(
+            "match_to {to} is a net of the pair itself: name another net or pair"
+        )));
+    }
+    let nets: Vec<&str> = match pairs.find(|d| d.has(to)) {
+        Some(d) => vec![d.positive.as_str(), d.negative.as_str()],
+        None => vec![to],
+    };
+    let copper = eak_engineering::copper::items(p);
+    let open = eak_engineering::copper::analyse(p).ratsnest;
+    let paths: Vec<_> = nets
+        .iter()
+        .map(|n| netlen::NetPaths::of(p, &copper, n))
+        .collect();
+    let lengths = netlen::lengths(&paths).into_iter().flatten();
+    let longest = lengths.map(|l| l.nm).fold(0.0, f64::max);
+    if longest <= 0.0 || open.iter().any(|x| nets.contains(&x.0.as_str())) {
+        return Err(CommandError::Precondition(format!(
+            "match_to {to} is not completely routed, so its length is not known: route it first"
+        )));
+    }
+    let mut groups = p.constraints.length_groups.iter();
+    let group = groups.find(|g| {
+        let has = |n: &str| g.members().iter().any(|m| m.as_str() == n);
+        has(pair) && has(to)
+    });
+    let tolerance = group.and_then(|g| netlen::group_tolerance(p, g));
+    let tolerance = tolerance.or(rule.and_then(|d| d.max_skew));
+    Ok((longest.round() as Nm, tolerance.unwrap_or(DEFAULT)))
+}
+
+/// What `TuneLength` asks for, or why it is refused.
+fn tune_request(
+    p: &Project,
+    net: &Option<String>,
+    group: &Option<String>,
+    target: Option<Nm>,
+    tolerance: Option<Nm>,
+) -> Result<router::TuneAsk, CommandError> {
+    let invalid = |why: String| Err(CommandError::Invalid(why));
+    if target.is_some_and(|t| t <= 0) || tolerance.is_some_and(|t| t <= 0) {
+        return invalid("target and tolerance must be above 0".into());
+    }
+    let (nets, declared) = match (net, group) {
+        (Some(net), None) => {
+            if target.is_none() {
+                return invalid("a single net needs a `target` length".into());
+            }
+            (vec![net.clone()], None)
+        }
+        (None, Some(name)) => {
+            let mut groups = p.constraints.length_groups.iter();
+            let Some(g) = groups.find(|g| &g.name == name) else {
+                return Err(CommandError::NotFound(format!("length group {name}")));
+            };
+            let nets = g.members().into_iter().cloned().collect();
+            (nets, eak_engineering::netlen::group_tolerance(p, g))
+        }
+        _ => return invalid("give either `net` or `group`".into()),
+    };
+    let Some(tolerance) = tolerance.or(declared) else {
+        return invalid(
+            "`tolerance` is needed: how far off the target a net may be (a length group can declare one)"
+                .into(),
+        );
+    };
+    Ok(router::TuneAsk {
+        nets,
+        target,
+        tolerance,
+    })
+}
+
 /// What to plan, or why it is refused.
 pub fn fanout_request(
     p: &Project,
@@ -2052,7 +2226,10 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     }
     let places = |c: &Command| {
         use Command::*;
-        matches!(c, AddTrack { .. } | AddVia { .. } | ApplyFanout { .. })
+        matches!(
+            c,
+            AddTrack { .. } | AddVia { .. } | ApplyFanout { .. } | RouteDiffPair { .. }
+        )
     };
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
@@ -4553,60 +4730,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     why.join("; ")
                 )));
             }
-            // The width, gap and limits the run worked out belong to the tracks laid with them:
-            // clearances, DRC and the exports read them from the declaration.
-            for rule in &res.sized_pairs {
-                let mut pairs = p.constraints.diff_pairs.iter_mut();
-                if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
-                    *d = rule.clone();
-                }
-                let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
-                warnings.push(format!(
-                    "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
-                    rule.positive,
-                    rule.negative,
-                    mm(rule.width),
-                    mm(rule.gap),
-                    mm(rule.max_skew),
-                    rule.target_zdiff_ohm.unwrap_or(0.0)
-                ));
-            }
-            // Push-and-shove moved these aside: their new polylines are among `res.tracks`.
-            for id in &res.replaced_tracks {
-                p.pcb.tracks.remove(id);
-            }
-            for t in res.tracks {
-                let id = new_id("trk");
-                p.pcb.tracks.insert(
-                    id.clone(),
-                    Track {
-                        id: id.clone(),
-                        layer: t.layer,
-                        width: t.width,
-                        a: t.a,
-                        b: t.b,
-                        net: t.net,
-                        arc_deg: None,
-                    },
-                );
-                created.push(id);
-            }
-            for v in res.vias {
-                let id = new_id("via");
-                p.pcb.vias.insert(
-                    id.clone(),
-                    Via {
-                        id: id.clone(),
-                        position: v.position,
-                        drill: v.drill,
-                        diameter: v.diameter,
-                        net: v.net,
-                        from: v.from,
-                        to: v.to,
-                    },
-                );
-                created.push(id);
-            }
+            created.extend(lay_routes(p, &res, &mut warnings));
             warnings.push(format!(
                 "router: {} connection(s) routed, {} failed",
                 res.routed_connections,
@@ -4715,6 +4839,93 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 "stitch: connectivity is not certified here; run run_check drc (DRC-004/013/014)"
                     .into(),
             );
+        }
+        RouteDiffPair {
+            pair,
+            layer,
+            via_points,
+            match_to,
+        } => {
+            if p.pcb.board.outline.len() < 3 {
+                return Err(CommandError::Precondition(
+                    "set a board outline before routing".into(),
+                ));
+            }
+            let options = AutoRouteOptions {
+                layers: layer.map(|l| vec![l]),
+                ..Default::default()
+            };
+            route_options(p, &None, &options)?;
+            let via_points = via_points.clone().unwrap_or_default();
+            if !via_points.is_empty() && layer.is_none() {
+                return Err(CommandError::Invalid(
+                    "via_points need `layer`, the layer to change to".into(),
+                ));
+            }
+            let target = match match_to {
+                Some(net) => Some(length_to_match(p, pair, net)?),
+                None => None,
+            };
+            let ask = router::PairAsk {
+                net: pair.clone(),
+                layer: *layer,
+                via_points,
+                target,
+                max_seconds: None,
+            };
+            // No track may end up in the antenna area of a part (DRC-021).
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::route_pair(&board, &ask).map_err(|why| {
+                CommandError::Precondition(format!(
+                    "the pair of {pair} was not routed, and nothing was written: {why}"
+                ))
+            })?;
+            route = Some(res.report());
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(res.notes.iter().take(10).map(|n| format!("router: {n}")));
+            created.extend(add_return_vias(p, None, &mut warnings));
+            warnings.push(
+                "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
+                    .into(),
+            );
+        }
+        TuneLength {
+            net,
+            group,
+            target,
+            tolerance,
+        } => {
+            let ask = tune_request(p, net, group, *target, *tolerance)?;
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::tune(&board, &ask);
+            let mm = |v: Option<f64>| v.map_or("UNKNOWN".into(), |v| format!("{v:.3} mm"));
+            let told: Vec<String> = res
+                .tuned
+                .iter()
+                .map(|t| {
+                    let end = match &t.problem {
+                        _ if t.within => "within the tolerance".to_string(),
+                        Some(why) => format!("NOT within the tolerance: {why}"),
+                        None => "NOT within the tolerance".to_string(),
+                    };
+                    format!(
+                        "{}: {} before, {} now, {:.3} mm wanted, {end}",
+                        t.net,
+                        mm(t.before_mm),
+                        mm(t.after_mm),
+                        t.target_mm
+                    )
+                })
+                .collect();
+            if res.tracks.is_empty() {
+                let told = told.join("; ");
+                return Err(match res.tuned.iter().all(|t| t.within) {
+                    true => CommandError::NothingTo(format!("tune: {told}")),
+                    false => CommandError::Precondition(format!("nothing was lengthened: {told}")),
+                });
+            }
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(told);
         }
         ApplyFanout {
             footprint_id,
