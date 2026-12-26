@@ -924,9 +924,16 @@ mod tests {
         assert_eq!(pair["state"], "known", "{v}");
         assert!((pair["achieved_ohm"].as_f64().unwrap() - 100.0).abs() < 3.0);
         assert!(pair["range_ohm"][0].as_f64() < pair["range_ohm"][1].as_f64());
-        assert_eq!(v["layers"][0]["width_for_target_z0"]["state"], "known", "{v}");
+        assert_eq!(
+            v["layers"][0]["width_for_target_z0"]["state"], "known",
+            "{v}"
+        );
         let (w, s) = (&pair["width_mm"], &pair["gap_mm"]);
-        let again = ask(&p, json!({"layer": {"inner": 2}, "width_mm": w, "gap_mm": s})).unwrap();
+        let again = ask(
+            &p,
+            json!({"layer": {"inner": 2}, "width_mm": w, "gap_mm": s}),
+        )
+        .unwrap();
         assert_eq!(again["layers"][0]["zdiff"]["ohm"], pair["achieved_ohm"]);
         for bad in [
             json!({}),

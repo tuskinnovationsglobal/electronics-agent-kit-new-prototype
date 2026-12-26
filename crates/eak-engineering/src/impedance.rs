@@ -1226,7 +1226,10 @@ mod tests {
                 let z = z0(mixed(0.5, 0.5, 1e-6, er1, er2), (w * 1e6) as Nm);
                 let exact = exact_stripline(w, 1.0, (er1 + er2) / 2.0);
                 let z = z.ohm().unwrap();
-                assert!((z / exact - 1.0).abs() < 0.05, "{er1}/{er2} {w}: {z} {exact}");
+                assert!(
+                    (z / exact - 1.0).abs() < 0.05,
+                    "{er1}/{er2} {w}: {z} {exact}"
+                );
             }
         }
     }
@@ -1324,7 +1327,10 @@ mod tests {
         };
         // The hand calculation of the uniform line above is the lower end.
         assert!((low - 39.21).abs() < 0.05, "{low}");
-        assert!((ohm - (low + high) / 2.0).abs() < 0.01, "{low} {ohm} {high}");
+        assert!(
+            (ohm - (low + high) / 2.0).abs() < 0.01,
+            "{low} {ohm} {high}"
+        );
     }
 
     /// Dielectrics one behind the other on the way to a plane are capacitors in series.

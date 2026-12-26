@@ -328,7 +328,10 @@ pub fn run(p: &Project) -> Report {
                         objects,
                         pin_at(&a.symbol_id, &a.pin),
                     )
-                    .key(&format!("{net_key}|{}|{}|{}|{}", a.symbol_id, a.pin, b.symbol_id, b.pin))
+                    .key(&format!(
+                        "{net_key}|{}|{}|{}|{}",
+                        a.symbol_id, a.pin, b.symbol_id, b.pin
+                    ))
                     .fix(fix),
                 );
             }

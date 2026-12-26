@@ -404,7 +404,11 @@ mod tests {
             ("10k 250%", "10k 250%", None),
             ("1%", "1%", None),
         ] {
-            assert_eq!(split_tolerance(text), (value.to_string(), tolerance), "{text}");
+            assert_eq!(
+                split_tolerance(text),
+                (value.to_string(), tolerance),
+                "{text}"
+            );
         }
         assert_eq!(parse_value("49.9 1%"), Some(49.9));
         assert_eq!(parse_value("4k7 5%"), Some(4700.0));
