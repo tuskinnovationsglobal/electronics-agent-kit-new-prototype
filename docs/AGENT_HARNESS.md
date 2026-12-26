@@ -135,7 +135,17 @@ the response). Tests: `apps/desktop/src-tauri/tests/live_sync.rs`, `apps/desktop
 6. Report what you changed (revisions, op ids) and the validation results — never claim a check
    passed that you did not run, and never call a design "manufacturing-ready".
 
-Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R180|R270`.
+Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R180|R270`, counter-clockwise.
+
+**The y axis points up**, on sheets, symbols, footprints and the board, in every argument and every answer:
+a larger y is higher. The board is always described as seen from its top side, bottom parts included.
+
+| Where | Axes |
+|---|---|
+| tool arguments and answers, Gerber, drill, placement file, DSN, STEP | x right, y up |
+| pictures (`render_board`, `render_schematic`) | rulers show board millimetres with y up; pixel and SVG coordinates count y downwards; a bottom view is mirrored left to right |
+| KiCad files | y down; import and `export_kicad` convert |
+| the `offset_mm` of a 3D model | y down, as in KiCad |
 
 ## Operation categories
 
@@ -257,7 +267,7 @@ before you sync to the PCB and fix the findings; a schematic that only connects 
 | ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
 | ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
 | ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
-| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor or diode, also across the coupling capacitor of a SEPIC, Zeta or Ćuk converter; for any other circuit a person declares it with `eak converter-output <REF> <NET>`); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
 | ERC-032 | a series resistance for every LED | warning; error straight across a supply |
 | ERC-033 | a declared current (`SetNetCurrent`) on every net a power transistor (5 A or more), a shunt or a converter switches or feeds. Without one the current is unknown and DRC-008, DRC-014 and DRC-027 stay UNKNOWN; the finding lists what a requirement rail, fuse, connector or converter rating says | warning; error at a shunt or a transistor of 10 A or more |
 | ERC-036 | a declared current that the design does not contradict: not below a requirement, not below the sum of the declared loads (`SetPinCurrent`), not far below the ratings of the fuse, terminals, transistors or converter on the net | error for a requirement or a sum; else a warning, and the rule stays UNKNOWN until the figure is corrected or a person accepts it |

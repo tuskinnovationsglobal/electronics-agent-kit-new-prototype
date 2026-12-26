@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BomLine {
     pub component_id: String,
-    /// Value as placed on the symbol (Fabricator "Comment").
+    /// Value as placed on the symbol, with its tolerance (Fabricator "Comment"): `49.9 1%`.
     pub value: String,
     pub designators: Vec<String>,
     pub quantity: usize,
@@ -59,7 +59,7 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
     let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         groups
-            .entry((s.component_id.clone(), s.value.clone()))
+            .entry((s.component_id.clone(), s.value_text()))
             .or_default()
             .push(s.refdes.clone());
     }
@@ -150,6 +150,16 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
             issues.extend(eak_core::land_check::ceramic_problem(
                 case, farad, v.value, kind,
             ));
+        }
+        let mut rated = def.ratings.iter();
+        let rated = rated.find(|r| r.name == "tolerance" && r.unit == "%");
+        let wanted = eak_core::units::split_tolerance(&value).1;
+        if let (Some(has), Some(want)) = (rated.map(|r| r.value), wanted) {
+            if has > want {
+                issues.push(format!(
+                    "the circuit asks for {want}% but the library part is {has}%"
+                ));
+            }
         }
         let record = distributor.as_ref().and_then(|c| {
             records.iter().find(|r| {

@@ -1048,9 +1048,10 @@ fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut 
         })
         .map(|(a, b)| Bounds::of(&[pos(*a), pos(*b)]))
         .collect();
+    let value = s.value_text();
     let fields = [
         (SymbolField::Refdes, Some(&s.refdes)),
-        (SymbolField::Value, Some(&s.value)),
+        (SymbolField::Value, Some(&value)),
         (SymbolField::Name, Some(&def.name)),
         (SymbolField::Footprint, Some(&def.footprint.name)),
         (SymbolField::Manufacturer, def.manufacturer.as_ref()),
@@ -1457,6 +1458,9 @@ mod tests {
                 mirror: false,
                 field_visibility: Default::default(),
                 field_placement: Default::default(),
+                tolerance_pct: None,
+                pin_uses: Default::default(),
+                converter_output: None,
             },
         );
     }
