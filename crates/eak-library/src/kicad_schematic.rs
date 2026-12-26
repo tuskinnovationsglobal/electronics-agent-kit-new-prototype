@@ -344,9 +344,10 @@ fn sheet_file(
         writeln!(out, "    (uuid \"{id}\")").unwrap();
         // Field positions are absolute on the sheet: the value sits 2 mm below the reference.
         let below = Point::new(sym.position.x, sym.position.y - 2_000_000);
+        let value = sym.value_text();
         for (key, text, at) in [
             ("Reference", &sym.refdes, sym.position),
-            ("Value", &sym.value, below),
+            ("Value", &value, below),
         ] {
             writeln!(
                 out,

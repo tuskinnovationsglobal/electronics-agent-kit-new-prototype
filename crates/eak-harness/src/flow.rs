@@ -182,6 +182,10 @@ pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
             json!({"symbol_id": object, "pin": "<pin>", "name": "<net>"}),
         ),
         "ERC-006" | "ERC-007" => step("Annotate", json!({})),
+        "ERC-014" if f.severity == Severity::Warning => step(
+            "SetPinUse",
+            json!({"symbol_id": object, "pin": "<pin>", "use": "<input|output>"}),
+        ),
         "DRC-004" => step("AutoRoute", json!({})),
         "DRC-007" => step(
             "MoveFootprint",

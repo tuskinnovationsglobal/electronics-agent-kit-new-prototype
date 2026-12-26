@@ -321,7 +321,7 @@ export function copy(snap: Snapshot, sel: Selection): Clip | null {
         .filter((n) => n.symbol_id === id)
         .map((n) => n.pin)
         .sort();
-      return [{ component_id: s.component_id, position: s.position, rotation: s.rotation, value: s.value, ...(s.mirror ? { mirror: true as const } : {}), ...(marked.length ? { no_connects: marked } : {}) }];
+      return [{ component_id: s.component_id, position: s.position, rotation: s.rotation, value: s.tolerance_pct ? `${s.value} ${s.tolerance_pct}%` : s.value, ...(s.mirror ? { mirror: true as const } : {}), ...(marked.length ? { no_connects: marked } : {}) }];
     }),
     wires: sel.wires.flatMap((id) => (wires[id] ? [{ a: wires[id].a, b: wires[id].b }] : [])),
     labels: sel.labels.flatMap((id) => {

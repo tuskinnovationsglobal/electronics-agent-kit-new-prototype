@@ -4,13 +4,13 @@
 //! mutated by `eak-runtime`'s command engine.
 
 use crate::geom::{Nm, Point, Rotation};
-use crate::library::ComponentDef;
+use crate::library::{ComponentDef, PinType, SymbolPin};
 use crate::requirements::RequirementSet;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 
 pub type Id = String;
 
@@ -421,6 +421,45 @@ pub struct SymbolInstance {
     /// empty; a field without an entry is placed clear of the symbol's own pins and wires.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_placement: BTreeMap<SymbolField, FieldPlacement>,
+    /// Tolerance of the value in percent (schema v15, ADR-0130), written beside it on the sheet
+    /// and in the parts list. Omitted from the file when not stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance_pct: Option<f64>,
+    /// How this circuit uses pins that can work more than one way, by pin number (schema v15,
+    /// ADR-0130). Read it through [`SymbolInstance::pin_type`]. Omitted from the file when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_uses: BTreeMap<String, PinUse>,
+    /// The output net of a converter, as a person declared it (schema v15, ADR-0130). Omitted from
+    /// the file when nobody did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converter_output: Option<String>,
+}
+
+/// How one placed part uses a pin (ADR-0130).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinUse {
+    Input,
+    Output,
+    Bidirectional,
+    OpenDrain,
+}
+
+impl PinUse {
+    /// Whether a pin of library type `pin` can work this way.
+    pub fn possible(self, pin: PinType) -> bool {
+        pin == PinType::Bidirectional || pin == self.pin_type()
+    }
+
+    /// The electrical type of a pin used this way.
+    pub fn pin_type(self) -> PinType {
+        match self {
+            PinUse::Input => PinType::Input,
+            PinUse::Output => PinType::Output,
+            PinUse::Bidirectional => PinType::Bidirectional,
+            PinUse::OpenDrain => PinType::OpenCollector,
+        }
+    }
 }
 
 /// Where a moved symbol field sits (ADR-0084): the middle of its baseline relative to the symbol
@@ -458,6 +497,20 @@ impl SymbolField {
 }
 
 impl SymbolInstance {
+    /// The electrical type of a pin in this circuit: its declared use, else the library's type. A
+    /// use the library no longer allows (the part was edited since) does not count.
+    pub fn pin_type(&self, pin: &SymbolPin) -> PinType {
+        match self.pin_uses.get(&pin.number) {
+            Some(u) if u.possible(pin.electrical_type) => u.pin_type(),
+            _ => pin.electrical_type,
+        }
+    }
+
+    /// The value with its tolerance, as drawings and parts lists show it: `49.9 1%`.
+    pub fn value_text(&self) -> String {
+        crate::units::with_tolerance(&self.value, self.tolerance_pct)
+    }
+
     /// Whether `field` is shown on the sheet.
     pub fn field_visible(&self, field: SymbolField) -> bool {
         self.field_visibility
@@ -2249,6 +2302,9 @@ mod schematic_v3_tests {
             mirror: false,
             field_visibility: BTreeMap::new(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         assert!(s.field_visible(SymbolField::Refdes) && s.field_visible(SymbolField::Value));
         assert!(!s.field_visible(SymbolField::Mpn));

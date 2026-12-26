@@ -206,7 +206,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
         spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
-        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
+        spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
             "validate_component_definition",
@@ -1654,7 +1654,8 @@ fn list_symbols(p: &Project) -> Value {
                             json!({
                                 "number": pin.number,
                                 "name": pin.name,
-                                "type": pin.electrical_type,
+                                "type": s.pin_type(pin),
+                                "declared_use": s.pin_uses.get(&pin.number),
                                 "position": p.pin_position(s, &pin.number),
                                 "net": nl.pin_net.get(&(s.id.clone(), pin.number.clone())),
                             })
@@ -1666,7 +1667,8 @@ fn list_symbols(p: &Project) -> Value {
                 "id": s.id, "refdes": s.refdes, "value": s.value,
                 "component_id": s.component_id, "sheet_id": s.sheet_id,
                 "position": s.position, "rotation": s.rotation, "pins": pins,
-                "serves": served.get(&s.id),
+                "serves": served.get(&s.id), "tolerance_pct": s.tolerance_pct,
+                "converter_output": s.converter_output,
             })
         })
         .collect();

@@ -38,6 +38,7 @@ mod thermal_pads;
 mod via_on_pour;
 mod zone_clearance;
 
+pub use design_review::converter_output_problem;
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};
 pub use state::{CheckState, Currency, RiskRecord, RuleResult};

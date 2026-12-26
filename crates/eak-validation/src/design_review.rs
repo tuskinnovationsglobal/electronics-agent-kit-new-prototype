@@ -87,7 +87,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "ERC-031",
             "Regulator input and output capacitors",
-            "a capacitor to ground on each regulator input and output net (behind the inductor for a switching regulator); per output one of at least output_capacitance_min (1 uF when the part has no such rating), besides one bulk capacitor per IC with three or more supply pins on the net",
+            "a capacitor to ground on each regulator input and output net (behind the inductor or diode for a switching regulator, also across the coupling capacitor of a SEPIC, Zeta or Cuk converter); per output one of at least output_capacitance_min (1 uF when the part has no such rating), besides one bulk capacitor per IC with three or more supply pins on the net",
             src,
         ),
         rule(
@@ -108,6 +108,7 @@ pub(crate) fn limitations() -> Vec<String> {
         "ERC-028 knows control pins by name only: strapping pins named as plain GPIO (ESP32 IO0, IO2, IO8, IO9 and similar) are not checked, nor is the level a pin is tied to".into(),
         "ERC-030 does not know load capacitors built into the oscillator pins of an IC".into(),
         "ERC-031 does not check input capacitance, ESR, DC bias loss or voltage, and assumes 1 uF as the smallest output capacitor when the part has no output_capacitance_min rating".into(),
+        "ERC-031 does not recognise the output of a converter with a transformer, a transistor as rectifier or no switch pin: it is UNKNOWN until a person declares it (eak converter-output)".into(),
         "ERC-032 checks that a series resistance exists, not the resulting LED current".into(),
     ]
 }
@@ -276,7 +277,7 @@ fn supply(net: &Net) -> bool {
 }
 
 /// The leading value of a part's value text (`100nF/16V X7R`, `5.1 kΩ 1%`), in base units.
-fn leading_value(text: &str) -> Option<f64> {
+pub(crate) fn leading_value(text: &str) -> Option<f64> {
     let text = text.replace('\u{3bc}', "u").replace('\u{2126}', "Ω");
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || "/|;_".contains(c))
@@ -317,7 +318,7 @@ fn pf(c: f64) -> f64 {
 // ---- Component classes
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Resistor,
     Capacitor,
     Inductor,
@@ -379,7 +380,7 @@ fn prefix_kind(refdes: &str) -> Kind {
     }
 }
 
-fn kind_of(s: &SymbolInstance, def: &ComponentDef) -> Kind {
+pub(crate) fn kind_of(s: &SymbolInstance, def: &ComponentDef) -> Kind {
     let refdes = if def.refdes_prefix.is_empty() {
         &s.refdes
     } else {
@@ -539,6 +540,15 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The other nets of a part with any number of pins (a coupled inductor, a double diode).
+    fn far_nets(&self, part: &Part, net: &str) -> BTreeSet<&'a str> {
+        let pins = part.def.symbol.pins.iter();
+        pins.filter_map(|q| self.net_of(part, &q.number))
+            .map(|n| n.name.as_str())
+            .filter(|n| *n != net)
+            .collect()
+    }
+
     /// Capacitors from a net to ground.
     fn caps_to_ground(&self, net: &str) -> Vec<&Part<'a>> {
         let mut caps = self.parts_on(net, Kind::Capacitor);
@@ -600,6 +610,10 @@ fn is_regulator(part: &Part) -> bool {
     if part.kind != Kind::Ic {
         return false;
     }
+    // A person who names its output says that it is one.
+    if part.s.converter_output.is_some() {
+        return true;
+    }
     if has_word(&part.words(), "REGULATOR REGULATORS LDO BUCK BOOST SMPS") {
         return true;
     }
@@ -613,7 +627,13 @@ fn is_regulator(part: &Part) -> bool {
     input && output
 }
 
-fn input_name(name: &str) -> bool {
+/// Whether this pin of a placed part is the output or the switch node of a converter.
+pub(crate) fn converter_drives(s: &SymbolInstance, def: &ComponentDef, pin: &str) -> bool {
+    let kind = kind_of(s, def);
+    is_regulator(&Part { s, def, kind }) && (output_name(pin) || switch_node(pin))
+}
+
+pub(crate) fn input_name(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
     "VIN PVIN AVIN IN VI".split(' ').any(|w| w == stem(&n))
 }
@@ -697,14 +717,148 @@ fn rails<'a>(c: &Ctx<'a>, part: &Part<'a>) -> Rails<'a> {
             }
         }
     }
+    if found.is_empty() {
+        let boot = pins.iter().filter(|q| bootstrap(&q.name));
+        let boot: BTreeSet<&str> = boot
+            .filter_map(|q| c.net_of(part, &q.number))
+            .map(|n| n.name.as_str())
+            .collect();
+        for net in &switch_nets {
+            for cap in c.parts_on(net, Kind::Capacitor) {
+                let node = c.other_end(cap, net).filter(|n| {
+                    !c.is_ground(n) && !boot.contains(n) && !r.inputs.contains_key(n)
+                });
+                let inner = |n: &str| switch_nets.contains(n) || r.inputs.contains_key(n);
+                for (out, by) in node.into_iter().flat_map(|n| behind_coupling(c, n, inner)) {
+                    let cap = &cap.s.refdes;
+                    found.insert(out, format!("output through {by}, coupled by {cap}"));
+                }
+            }
+        }
+    }
+    let mut lost = vec![];
     if !switches.is_empty() && found.is_empty() && !named_output {
-        let why = format!("{refdes}: no output found behind its switch pin (inductor or diode)");
-        r.unknown.push(why);
+        lost.push(format!(
+            "{refdes}: no output found behind its switch pin (inductor or diode, also behind a coupling capacitor)"
+        ));
+    }
+    match part.s.converter_output.as_deref() {
+        Some(net) => match declared_output(c, part, &r.inputs, &switch_nets, net) {
+            Ok(net) => {
+                found.entry(net).or_insert_with(|| DECLARED.to_string());
+                r.unknown.retain(|why| !why.contains("no output pin recognised"));
+            }
+            Err(why) => r.unknown.push(why),
+        },
+        None => r.unknown.append(&mut lost),
     }
     for (net, how) in found {
         r.outputs.entry(net).or_insert(how);
     }
     r
+}
+
+/// How [`rails`] names an output a person declared.
+const DECLARED: &str = "output declared by a person";
+
+/// The outputs of a converter whose energy crosses a capacitor from the switch node to `node`:
+/// * SEPIC: an inductor from `node` to ground, a diode from `node` to the output;
+/// * Zeta and Cuk (inverting): a diode between `node` and ground, an inductor from `node` to the
+///   output.
+///
+/// The two inductors may share a core and be one part; `inner` says which nets are the input or
+/// the switch node. Each output comes with the part that leads to it.
+fn behind_coupling<'a>(
+    c: &Ctx<'a>,
+    node: &'a str,
+    inner: impl Fn(&str) -> bool,
+) -> Vec<(&'a str, String)> {
+    let coils = c.parts_on(node, Kind::Inductor);
+    let diodes = c.parts_on(node, Kind::Diode);
+    let grounded = |part: &Part| c.far_nets(part, node).iter().any(|n| c.is_ground(n));
+    let lead = if coils.iter().any(|l| grounded(l)) && !diodes.iter().any(|d| grounded(d)) {
+        diodes
+    } else if diodes.iter().any(|d| grounded(d)) {
+        coils
+    } else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for part in lead {
+        let mut ends = c.far_nets(part, node);
+        ends.retain(|n| !c.is_ground(n) && !inner(n));
+        // More than one net left: which winding is the output is not known.
+        if let (Some(net), 1) = (ends.first(), ends.len()) {
+            out.push((*net, part.s.refdes.clone()));
+        }
+    }
+    out
+}
+
+/// Whether `net` can be the output of the converter `part`: a net of the design that is neither
+/// ground, nor its input, nor its switch node, and that its circuit leads to through inductors,
+/// diodes, capacitors, transistors or a transformer.
+fn declared_output<'a>(
+    c: &Ctx<'a>,
+    part: &Part<'a>,
+    inputs: &BTreeMap<&'a str, String>,
+    switch_nets: &BTreeSet<&'a str>,
+    net: &str,
+) -> Result<&'a str, String> {
+    let refdes = &part.s.refdes;
+    let no = |why: &str| Err(format!("{net} cannot be the output of {refdes}: {why}"));
+    let Some((net_name, _)) = c.nl.nets.get_key_value(net) else {
+        return no("there is no such net");
+    };
+    if c.is_ground(net) {
+        return no("it is ground");
+    }
+    if inputs.contains_key(net) {
+        return no("it is the input");
+    }
+    if switch_nets.contains(net) {
+        return no("it is the switch node");
+    }
+    let mut open: Vec<&str> = c.far_nets(part, "").into_iter().collect();
+    let mut seen: BTreeSet<&str> = open.iter().copied().collect();
+    while let Some(here) = open.pop() {
+        if here == net {
+            return Ok(net_name.as_str());
+        }
+        if c.is_ground(here) || inputs.contains_key(here) {
+            continue;
+        }
+        for (_, by) in c.on(here) {
+            let carries = match by.kind {
+                Kind::Inductor | Kind::Diode | Kind::Capacitor | Kind::Transistor => true,
+                Kind::Ferrite | Kind::Fuse => true,
+                _ => has_word(&by.words(), "TRANSFORMER TRANSFORMERS"),
+            };
+            if carries {
+                let next = c.far_nets(by, here).into_iter();
+                open.extend(next.filter(|n| seen.insert(*n)));
+            }
+        }
+    }
+    no("no inductor, diode, transistor, capacitor or transformer leads to it from the converter")
+}
+
+/// Why `net` cannot be declared as the output of the converter `symbol_id` (ADR-0130), `None` when
+/// it can. A declared output is then checked like a recognised one.
+pub fn converter_output_problem(p: &Project, symbol_id: &str, net: &str) -> Option<String> {
+    let nl = eak_engineering::netlist::build(p);
+    let c = Ctx::new(p, &nl);
+    let part = c.parts.get(symbol_id)?;
+    if part.kind != Kind::Ic {
+        return Some(format!("{} is not a converter IC", part.s.refdes));
+    }
+    let r = rails(&c, part);
+    let pins = part.def.symbol.pins.iter().filter(|q| switch_node(&q.name));
+    let switch_nets = pins
+        .filter_map(|q| c.net_of(part, &q.number))
+        .map(|n| n.name.as_str())
+        .collect();
+    declared_output(&c, part, &r.inputs, &switch_nets, net).err()
 }
 
 /// A supply pin of an IC.
@@ -877,7 +1031,7 @@ fn decoupling(c: &Ctx, out: &mut Out) {
 /// The smallest output capacitor of a regulator, `None` where any capacitor will do: internal
 /// supplies brought out by a switching regulator (VCC) and voltage references.
 fn min_output_f(part: &Part, how: &str) -> Option<f64> {
-    let main = output_name(how) || how.starts_with("output through");
+    let main = output_name(how) || how.starts_with("output through") || how == DECLARED;
     let aux = part.has_switch_node() && !main;
     if aux || has_word(&part.words(), "REFERENCE REFERENCES") {
         return None;
@@ -1259,7 +1413,7 @@ fn control_pins(c: &Ctx, out: &mut Out) {
             }
             // A bidirectional reset or boot pin usually has an internal pull, and an imported
             // part may have only passive pins: floating is then possible, not certain.
-            let certain = match q.electrical_type {
+            let certain = match part.s.pin_type(q) {
                 PinType::Input => true,
                 PinType::Passive => false,
                 PinType::Bidirectional if role == RESET || role == BOOT => false,

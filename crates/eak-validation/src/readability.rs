@@ -1694,6 +1694,9 @@ mod tests {
                     mirror: false,
                     field_visibility: Default::default(),
                     field_placement: Default::default(),
+                    tolerance_pct: None,
+                    pin_uses: Default::default(),
+                    converter_output: None,
                 },
             );
         }

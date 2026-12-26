@@ -197,6 +197,7 @@ pub fn json(p: &Project, status: &str, input_sha256: &str) -> String {
             json!({
                 "refdes": s.refdes,
                 "value": s.value,
+                "tolerance_pct": s.tolerance_pct,
                 "component_id": s.component_id,
                 "footprint": def.map(|d| d.footprint.name.clone()),
                 "mpn": def.and_then(|d| d.mpn.clone()),

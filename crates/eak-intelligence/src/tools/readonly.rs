@@ -304,7 +304,8 @@ fn summary(p: &Project) -> Value {
             json!({
                 "id": s.id, "refdes": s.refdes, "component_id": s.component_id, "value": s.value,
                 "sheet_id": s.sheet_id, "position": s.position, "rotation": s.rotation,
-                "pins": pins, "serves": served.get(&s.id),
+                "pins": pins, "serves": served.get(&s.id), "tolerance_pct": s.tolerance_pct,
+                "pin_uses": s.pin_uses, "converter_output": s.converter_output,
             })
         }).collect::<Vec<_>>(),
         "wires": p.schematic.wires.len(),

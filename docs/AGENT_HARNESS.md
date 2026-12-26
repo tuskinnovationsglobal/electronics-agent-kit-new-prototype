@@ -239,7 +239,7 @@ before you sync to the PCB and fix the findings; a schematic that only connects 
 | ERC-028 | enable, reset, boot and chip-select inputs driven, pulled, tied or marked no-connect | warning |
 | ERC-029 | USB-C sink: its own 5.1 kΩ ±10 % to ground on CC1 and on CC2 | warning |
 | ERC-030 | a load capacitor on each crystal pin, matching, and C = 2 (CL - Cstray) for 2 to 7 pF stray | warning |
-| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor for a buck); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
+| ERC-031 | a capacitor to ground on each regulator input and output (behind the inductor or diode, also across the coupling capacitor of a SEPIC, Zeta or Ćuk converter; for any other circuit a person declares it with `eak converter-output <REF> <NET>`); per output one of at least the `output_capacitance_min` rating (1 µF without it), besides one bulk capacitor (1 µF or more) per IC with 3 or more supply pins on the net | warning |
 | ERC-032 | a series resistance for every LED | warning; error straight across a supply |
 | ERC-033 | a declared current (`SetNetCurrent`) on every net a power transistor (5 A or more), a shunt or a converter switches or feeds. Without one EAK works with what a requirement rail, fuse, connector value or converter rating says, and names it | warning; error when nothing says how much current flows |
 
