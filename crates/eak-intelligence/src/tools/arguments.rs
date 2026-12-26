@@ -292,7 +292,10 @@ impl Walk {
                     probe.problems.is_empty()
                 });
                 if !fits {
-                    self.refuse(path, format!("must be {}, got {}", describe(schema), short(v)));
+                    self.refuse(
+                        path,
+                        format!("must be {}, got {}", describe(schema), short(v)),
+                    );
                 }
                 fits.then(|| v.clone())
             }
@@ -347,11 +350,7 @@ impl Walk {
         let hint = meant.map_or(String::new(), |m| format!("; did you mean \"{m}\"?"));
         self.refuse(
             path,
-            format!(
-                "must be one of {}; got {}{hint}",
-                quoted(names()),
-                short(v)
-            ),
+            format!("must be one of {}; got {}{hint}", quoted(names()), short(v)),
         );
         meant.map(|m| json!(m))
     }
@@ -481,14 +480,18 @@ impl Walk {
             self.refuse(path, format!("must be a list [...], got {}", short(v)));
             let mut probe = self.probe();
             let one = probe.value(items, v, path);
-            return one.filter(|_| probe.problems.is_empty()).map(|x| json!([x]));
+            return one
+                .filter(|_| probe.problems.is_empty())
+                .map(|x| json!([x]));
         };
         let used: Vec<Option<Value>> = a
             .iter()
             .enumerate()
             .map(|(i, x)| self.value(items, x, &format!("{path}[{i}]")))
             .collect();
-        used.into_iter().collect::<Option<Vec<_>>>().map(Value::from)
+        used.into_iter()
+            .collect::<Option<Vec<_>>>()
+            .map(Value::from)
     }
 
     /// A point is wrong as a whole: x and y in millimetres are one mistake, not two.
@@ -529,7 +532,10 @@ impl Walk {
             return self.object(schema, &point, path);
         }
         let Some(m) = v.as_object() else {
-            self.refuse(path, format!("must be a JSON object {{...}}, got {}", short(v)));
+            self.refuse(
+                path,
+                format!("must be a JSON object {{...}}, got {}", short(v)),
+            );
             return None;
         };
         if is_point(schema) && m.len() == 2 {
@@ -543,7 +549,9 @@ impl Walk {
             return self.step(schema, m, path);
         }
         if describe(schema) == CIRCUIT_BLOCK {
-            let block = CATALOGUE.iter().find(|b| m.get("kind") == Some(&json!(b.kind)));
+            let block = CATALOGUE
+                .iter()
+                .find(|b| m.get("kind") == Some(&json!(b.kind)));
             if let Some(b) = block {
                 return self.fields(&circuit_block_kind(b), m, path);
             }
@@ -554,7 +562,10 @@ impl Walk {
     /// One command inside a batch: checked like a direct call of that command.
     fn step(&mut self, schema: &Value, m: &Map<String, Value>, path: &str) -> Option<Value> {
         let named = m.get("type").and_then(Value::as_str);
-        let Some(step) = named.and_then(command_schema).filter(|_| named != Some("Batch")) else {
+        let Some(step) = named
+            .and_then(command_schema)
+            .filter(|_| named != Some("Batch"))
+        else {
             return self.fields(schema, m, path);
         };
         let mut args = m.clone();
@@ -583,7 +594,9 @@ impl Walk {
         let mut unknown: Vec<(&String, &Value)> = vec![];
         for (k, x) in m {
             let used = match (props.get(k), extra) {
-                (Some(s), _) if x.is_null() && !required.contains(&k.as_str()) && !takes_null(s) => {
+                (Some(s), _)
+                    if x.is_null() && !required.contains(&k.as_str()) && !takes_null(s) =>
+                {
                     continue
                 }
                 (Some(s), _) => self.value(s, x, &field(path, k)),
@@ -823,8 +836,14 @@ mod tests {
 
     #[test]
     fn the_nearest_name_is_given_only_when_it_is_one() {
-        assert_eq!(nearest("run_chek", ["run_check", "guide"]), Some("run_check"));
-        assert_eq!(nearest("placesymbol", ["PlaceSymbol", "MoveSymbol"]), Some("PlaceSymbol"));
+        assert_eq!(
+            nearest("run_chek", ["run_check", "guide"]),
+            Some("run_check")
+        );
+        assert_eq!(
+            nearest("placesymbol", ["PlaceSymbol", "MoveSymbol"]),
+            Some("PlaceSymbol")
+        );
         assert_eq!(nearest("xrc", ["erc", "drc"]), None);
         assert_eq!(nearest("zebra", ["erc", "drc"]), None);
     }

@@ -38,11 +38,7 @@ pub(crate) fn unknown_tool(name: &str) -> Fail {
 }
 
 /// The arguments a tool runs with. `revision` is the project's, when there is a project.
-pub(crate) fn checked(
-    spec: &ToolSpec,
-    args: &Value,
-    revision: Option<u64>,
-) -> Result<Value, Fail> {
+pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> Result<Value, Fail> {
     let mut args = match args {
         Value::Null => json!({}),
         given => given.clone(),
@@ -88,7 +84,8 @@ pub(crate) fn checked(
                 details["current_revision"] = json!(now);
             }
             if offer(&mut details, &spec.name, r.corrected.clone()) {
-                details["next"] = json!("check the call in `try` and send it if it is what you meant");
+                details["next"] =
+                    json!("check the call in `try` and send it if it is what you meant");
             }
             Err(Fail(
                 ErrorCode::InvalidArguments,
@@ -177,7 +174,9 @@ fn fresh(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value) -> R
     details["hint"] = json!(advice);
     Err(Fail(
         ErrorCode::StaleRevision,
-        format!("stale revision: you sent expected_revision {sent}, the project is at {now}; {advice}"),
+        format!(
+            "stale revision: you sent expected_revision {sent}, the project is at {now}; {advice}"
+        ),
         details,
     ))
 }
@@ -226,7 +225,12 @@ impl<'a> Names<'a> {
             };
             self.nets_open = any(MAKES_NETS);
             self.outline_open = any(&["SetBoardOutline"]);
-            for (i, step) in args["commands"].as_array_mut().into_iter().flatten().enumerate() {
+            for (i, step) in args["commands"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
                 let ty = step["type"].as_str().unwrap_or("").to_string();
                 self.command(&ty, step, &format!("commands[{i}]."))?;
             }
@@ -307,7 +311,14 @@ impl<'a> Names<'a> {
         }
         let all = self.p.pcb.footprints.values();
         let known: Vec<_> = all.map(|f| (f.id.clone(), f.refdes.clone())).collect();
-        self.id(args, "footprint_id", path, "footprint", &known, "list_footprints")
+        self.id(
+            args,
+            "footprint_id",
+            path,
+            "footprint",
+            &known,
+            "list_footprints",
+        )
     }
 
     fn sheet(&mut self, args: &mut Value, path: &str) -> Result<(), Fail> {
@@ -320,7 +331,12 @@ impl<'a> Names<'a> {
     }
 
     fn component(&mut self, tool: &str, args: &mut Value, path: &str) -> Result<(), Fail> {
-        let used = ["PlaceSymbol", "ImportLibraryComponent", "get_component", "describe_part"];
+        let used = [
+            "PlaceSymbol",
+            "ImportLibraryComponent",
+            "get_component",
+            "describe_part",
+        ];
         if !used.contains(&tool) || args.get("component_id").is_none() {
             return Ok(());
         }
@@ -376,11 +392,19 @@ impl<'a> Names<'a> {
         let why = if named.is_empty() {
             format!("{} has no pin {sent}", s.refdes)
         } else {
-            format!("{} has {} pins named {sent}: {}", s.refdes, named.len(), named.join(", "))
+            format!(
+                "{} has {} pins named {sent}: {}",
+                s.refdes,
+                named.len(),
+                named.join(", ")
+            )
         };
         Err(Fail(
             ErrorCode::NotFound,
-            format!("not found: {path}{key}: {why}; send a pin number. Pins: {}", list.join(", ")),
+            format!(
+                "not found: {path}{key}: {why}; send a pin number. Pins: {}",
+                list.join(", ")
+            ),
             json!({"field": format!("{path}{key}"), "pins": list, "pins_total": pins.len(),
                    "next": format!("get_component {{\"component_id\":\"{}\"}}", s.component_id)}),
         ))
@@ -637,7 +661,11 @@ mod tests {
         let args = json!({"component": "R_0603", "position": at, "value": 10});
         let (_, err) = refused(&mut e, &ctx, "PlaceSymbol", args);
         assert_eq!(err["code"], "invalid_arguments");
-        assert_eq!(err["details"]["problems"].as_array().unwrap().len(), 3, "{err}");
+        assert_eq!(
+            err["details"]["problems"].as_array().unwrap().len(),
+            3,
+            "{err}"
+        );
         let again = err["details"]["try"].clone();
         let tool = again["tool"].as_str().unwrap().to_string();
         let r = ok(&mut e, &ctx, &tool, again["arguments"].clone());
@@ -650,7 +678,10 @@ mod tests {
         let (root, mut e, ctx) = project();
         let r = handle(&mut e, &ctx, "direct", "Annotate", &json!({}));
         assert_eq!(r["error"]["code"], "missing_expected_revision", "{r}");
-        assert_eq!(r["error"]["details"]["try"]["arguments"]["expected_revision"], 2);
+        assert_eq!(
+            r["error"]["details"]["try"]["arguments"]["expected_revision"],
+            2
+        );
         let args = json!({"expected_revision": 1, "name": "Power"});
         let (m, err) = refused(&mut e, &ctx, "AddSheet", args);
         assert_eq!(
@@ -682,10 +713,16 @@ mod tests {
         let (m, err) = refused(&mut e, &ctx, "LabelPin", args);
         assert!(m.contains("no symbol \"R7\""), "{m}");
         assert_eq!(err["code"], "not_found");
-        assert_eq!(err["details"]["known"][0]["name"].as_str().map(str::len), Some(2));
+        assert_eq!(
+            err["details"]["known"][0]["name"].as_str().map(str::len),
+            Some(2)
+        );
         let args = json!({"symbol_id": "R2", "pin": "9", "name": "VIN"});
         let (m, _) = refused(&mut e, &ctx, "LabelPin", args);
-        assert!(m.contains("R2 has no pin 9; send a pin number. Pins: 1 ("), "{m}");
+        assert!(
+            m.contains("R2 has no pin 9; send a pin number. Pins: 1 ("),
+            "{m}"
+        );
         let args = json!({"component_id": "R_0604", "position": {"x": 0, "y": 0}});
         let (m, _) = refused(&mut e, &ctx, "PlaceSymbol", args);
         assert!(m.contains("never invent a part"), "{m}");
@@ -699,10 +736,23 @@ mod tests {
             let args = json!({"symbol_id": name, "pin": "1", "name": "VBUS"});
             ok(&mut e, &ctx, "LabelPin", args);
         }
-        let (m, err) = refused(&mut e, &ctx, "SetNetCurrent", json!({"net": "NOPE", "amps": 3}));
+        let (m, err) = refused(
+            &mut e,
+            &ctx,
+            "SetNetCurrent",
+            json!({"net": "NOPE", "amps": 3}),
+        );
         assert!(m.contains("the design has no net \"NOPE\""), "{m}");
-        assert!(err["details"]["nets"].as_array().unwrap().contains(&json!("VBUS")));
-        let r = ok(&mut e, &ctx, "SetNetCurrent", json!({"net": "vbus", "amps": 3}));
+        assert!(err["details"]["nets"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("VBUS")));
+        let r = ok(
+            &mut e,
+            &ctx,
+            "SetNetCurrent",
+            json!({"net": "vbus", "amps": 3}),
+        );
         assert_eq!(r["result"]["resolved"][0]["used"], "VBUS");
         let corners = [(0, 0), (60, 0), (60, 40), (0, 40)];
         let points: Vec<Value> = corners
@@ -711,7 +761,10 @@ mod tests {
         ok(&mut e, &ctx, "SetBoardOutline", json!({ "points": points }));
         let args = json!({"net": "VBUS", "position": {"x": 900 * MM, "y": 0}});
         let (m, _) = refused(&mut e, &ctx, "AddVia", args);
-        assert!(m.contains("is off the board, which spans x 0 to 60000000"), "{m}");
+        assert!(
+            m.contains("is off the board, which spans x 0 to 60000000"),
+            "{m}"
+        );
         // A net the same batch draws is not an unknown net.
         let steps = json!([
             {"type": "LabelPin", "symbol_id": "R1", "pin": "2", "name": "NEW"},
@@ -724,7 +777,10 @@ mod tests {
     #[test]
     fn an_unknown_tool_and_a_flat_call_tool_say_what_was_meant() {
         let f = unknown_tool("placesymbol");
-        assert_eq!(f.1, "no tool named placesymbol; did you mean PlaceSymbol?; search with find_tools");
+        assert_eq!(
+            f.1,
+            "no tool named placesymbol; did you mean PlaceSymbol?; search with find_tools"
+        );
         let f = unwrapped_arguments(&json!({"tool": "Annotate", "expected_revision": 3})).unwrap();
         assert_eq!(f.2["try"]["arguments"]["arguments"]["expected_revision"], 3);
         assert!(unwrapped_arguments(&json!({"tool": "Annotate"})).is_none());
