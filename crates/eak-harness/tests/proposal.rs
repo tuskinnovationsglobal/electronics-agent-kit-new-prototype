@@ -354,6 +354,14 @@ fn a_proposed_batch_is_held_to_the_rules_it_names() {
     let outline = json!({"type": "SetBoardOutline", "points": corners});
     let track = |net: &str, a: Value, b: Value| json!({"type": "AddTrack", "layer": "top", "a": a, "b": b, "net": net});
     propose(&dir, 0, outline);
+    // Both nets exist on the pins of a connector.
+    let at = json!({"type": "PlaceSymbol", "component_id": "CONN_1x02_P2.54", "position": mm(50, 50)});
+    let v = propose(&dir, 0, at);
+    let j1 = &v["result"]["created"][0];
+    for (pin, net) in [("1", "A"), ("2", "B")] {
+        let label = json!({"type": "LabelPin", "symbol_id": j1, "pin": pin, "name": net});
+        propose(&dir, 0, label);
+    }
     propose(&dir, 0, track("A", mm(5, 10), mm(20, 10)));
     let batch = |rules: Value| {
         let steps = [
@@ -373,16 +381,16 @@ fn a_proposed_batch_is_held_to_the_rules_it_names() {
         let (_, v) = eak(&dir, true, &["call", "proposal_list"]);
         v["result"]["proposals"][0]["steps"].clone()
     };
-    assert_eq!(steps(), 2);
+    assert_eq!(steps(), 5);
     // A rule no batch can be held to is refused, not ignored.
     let unknown = batch(json!(["DRC-999"]));
     let (_, v) = eak(&dir, true, &["exec", "0", &unknown]);
     assert!(v["error"].to_string().contains("DRC-999"), "{v}");
-    assert_eq!(steps(), 2);
+    assert_eq!(steps(), 5);
     // A rule it does not break lets it through.
     let other = batch(json!(["DRC-006"]));
     propose(&dir, 0, serde_json::from_str(&other).unwrap());
-    assert_eq!(steps(), 4);
+    assert_eq!(steps(), 7);
     assert_eq!(rev(&eak(&dir, false, &["info"]).1), 0);
     let _ = std::fs::remove_dir_all(root);
 }

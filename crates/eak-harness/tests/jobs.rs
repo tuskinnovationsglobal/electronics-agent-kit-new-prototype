@@ -101,16 +101,32 @@ fn a_cancelled_job_stops_and_is_no_pass() {
 /// Parts in rows on two layers, each pin wired to a far part: seconds of routing.
 fn tangle(parts: usize) -> eak_core::Project {
     use eak_core::{FootprintInstance, Point, Project, Rotation, Side};
-    let mut p = Project::new("tangle");
+    // One symbol placed by a command; the others are copies of it.
+    let mut e = Engine::in_memory(Project::new("tangle"));
+    let place = json!({"type": "PlaceSymbol", "component_id": "R_0603",
+        "position": {"x": 50_800_000, "y": 50_800_000}});
+    let placed = e.execute(eak_runtime::CommandRequest {
+        expected_revision: 0,
+        actor: eak_runtime::Actor::human(),
+        command: serde_json::from_value(place).unwrap(),
+        approval: None,
+    });
+    assert!(placed.accepted, "{:?}", placed.error);
+    let mut p = e.project().clone();
+    let symbol = p.schematic.symbols.values().next().unwrap().clone();
+    p.schematic.symbols.clear();
     let corners = [(0.0, 0.0), (80.0, 0.0), (80.0, 60.0), (0.0, 60.0)];
     p.pcb.board.outline = corners.map(|(x, y)| Point::mm(x, y)).to_vec();
     let def = eak_core::builtin::get("R_0603").unwrap();
     for i in 0..parts {
         let id = format!("R{i}");
+        let mut s = symbol.clone();
+        (s.id, s.refdes) = (format!("sym_{i}"), id.clone());
+        p.schematic.symbols.insert(s.id.clone(), s);
         let nets = [("1", i), ("2", (i * 37 + 11) % parts)];
         let part = FootprintInstance {
             id: id.clone(),
-            symbol_id: String::new(),
+            symbol_id: format!("sym_{i}"),
             component_id: def.id.clone(),
             refdes: id.clone(),
             position: Point::mm(4.0 + (i % 18) as f64 * 4.2, 3.0 + (i / 18) as f64 * 4.0),
