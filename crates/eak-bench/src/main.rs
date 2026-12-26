@@ -15,6 +15,7 @@ eak-bench run [--set tuning|held-out|all] [--board NAME]... [--skip NAME]...
 eak-bench report RESULTS.json [--baseline FILE]
 eak-bench schematics DIR
 eak-bench power DIR
+eak-bench drc [FILE.md]
 
 `run` uses the tuning set unless told otherwise. It exits with 1 on a crash, a board that does
 not build, or a new kind of inconsistency; never on a low score or a timeout.";
@@ -254,6 +255,46 @@ fn load_baseline(path: &Path) -> Option<Results> {
     }
 }
 
+/// Time of every DRC stage on the measured board, all parts placed and with 150 of them parked.
+fn drc_speed(file: Option<&Path>) -> Result<(), String> {
+    use eak_engineering::board::BoardGeometry;
+    use eak_validation::{clock::Clock, drc};
+    let mut out = String::from("## DRC on the measured board\n");
+    for parked in [0, 150] {
+        let p = eak_bench::big_board::build(parked);
+        let mut clock = Clock::default();
+        let geo = BoardGeometry::build(&p);
+        clock.lap("board geometry");
+        let r = drc::run_clocked(&p, &geo, &mut clock);
+        let b = &p.pcb;
+        out += &format!(
+            "\n### {} parts ({parked} parked), {} tracks, {} vias, {} zones\n\n{} errors, {} warnings, {:.2} s in all\n\n| stage | ms |\n|---|---|\n",
+            b.footprints.len(),
+            b.tracks.len(),
+            b.vias.len(),
+            b.zones.len(),
+            r.errors,
+            r.warnings,
+            clock.total().as_secs_f64()
+        );
+        let mut laps = clock.laps.clone();
+        laps.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+        for (stage, d) in laps {
+            out += &format!("| {stage} | {:.1} |\n", d.as_secs_f64() * 1e3);
+        }
+        let mut by_rule = std::collections::BTreeMap::<&str, usize>::new();
+        for f in &r.findings {
+            *by_rule.entry(&f.rule_id).or_default() += 1;
+        }
+        out += &format!("\nfindings: {by_rule:?}\n");
+    }
+    println!("{out}");
+    match file {
+        Some(f) => std::fs::write(f, out).map_err(|e| format!("{}: {e}", f.display())),
+        None => Ok(()),
+    }
+}
+
 fn dispatch(args: &[String]) -> Result<bool, String> {
     let (command, rest) = args.split_first().ok_or(USAGE)?;
     match command.as_str() {
@@ -287,6 +328,7 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
             let dir = rest.first().ok_or(USAGE)?;
             eak_bench::power_boards::write(Path::new(dir)).map(|()| true)
         }
+        "drc" => drc_speed(rest.first().map(Path::new)).map(|()| true),
         _ => Err(USAGE.into()),
     }
 }

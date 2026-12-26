@@ -1,6 +1,7 @@
 //! Design rules check: geometry, clearance, connectivity, drill, edge, current capacity,
 //! thermal-relief spokes, silkscreen over soldermask openings and schematic/PCB consistency.
 
+use crate::clock::Clock;
 use crate::holes;
 use crate::insulation::Voltages;
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
@@ -55,6 +56,11 @@ pub fn run(p: &Project) -> Report {
 /// DRC of `p` against `geo`, the board geometry the 2D and 3D views draw (ADR-0052): every copper,
 /// fill, hole and legend check reads `geo`, so what is checked is what is drawn.
 pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
+    run_clocked(p, geo, &mut Clock::default())
+}
+
+/// [`run_with`], with the time of each stage booked on `clock`.
+pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Report {
     let c = &p.constraints;
     let mut f: Vec<Finding> = Vec::new();
     // Arc edges (schema v4) are checked on the flattened outline (chord error ≤ 10 µm).
@@ -73,11 +79,13 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         );
     }
 
+    clock.lap("outline");
     // DRC-008 / DRC-027: what has to flow between the power parts of each net.
     let path = power_path::of_board(p);
     let currents = current::net_currents(p, &path);
     let carried = current::weak_copper(p, &path, &currents, &geo.copper, &geo.fills);
     crate::current::weak_findings(p, &currents, &carried, &mut f);
+    clock.lap("DRC-008 copper flow");
     // DRC-001 / DRC-008: track widths, including IPC-2221 current capacity.
     let fan_out = FanOut::new(&geo.copper);
     for t in p.pcb.tracks.values() {
@@ -177,6 +185,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-001/008 tracks");
     // DRC-006: drills and annular rings.
     for v in p.pcb.vias.values() {
         if v.drill < c.min_drill {
@@ -288,6 +297,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-006");
     // Copper items and pairwise clearance (DRC-002) — sweep on x for efficiency.
     let voltages = Voltages::new(p);
     let mut voltage_open: Vec<String> = vec![];
@@ -427,8 +437,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-002/003 pairs");
     crate::zone_clearance::check(p, geo, &voltages, &mut f, &mut voltage_open);
 
+    clock.lap("DRC-002 zones");
     // DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
     // (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
     for (i, a) in geo.fills.iter().enumerate() {
@@ -477,6 +489,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-032");
     // DRC-005: copper inside board with edge clearance.
     if has_outline {
         let edge = c.board_edge_clearance as f64;
@@ -580,6 +593,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-005");
     // DRC-021 keep-out regions and DRC-022 constraint-region track widths (schema v4, ADR-0042).
     for r in &placement_intel::regions(p) {
         let mut seen = BTreeSet::new();
@@ -662,6 +676,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-021/022");
     // DRC-023: PCB text and dimension labels on the silk must be legible and drawable.
     let labels = p
         .pcb
@@ -715,6 +730,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-023");
     // DRC-004: unrouted connections; DRC-013 zone islands.
     let conn = geo.connectivity();
     for (net, groups) in &conn.net_groups {
@@ -737,6 +753,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             );
         }
     }
+    clock.lap("DRC-004");
     for (z, zone) in &p.pcb.zones {
         let at = zone.outline.first().copied();
         if let Some(fill) = geo.fill(z) {
@@ -818,6 +835,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-013/014");
     // DRC-015: silkscreen over soldermask openings (checks the legend as fabricated).
     for side in [Side::Top, Side::Bottom] {
         f.extend(silk_over_openings(
@@ -828,8 +846,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         ));
     }
 
+    clock.lap("DRC-015");
     f.extend(crate::silk_text::check(p));
 
+    clock.lap("DRC-038");
     // DRC-007: courtyard overlaps on the same side.
     let fps: Vec<_> = p.pcb.footprints.values().collect();
     let court = |fp: &eak_core::FootprintInstance| {
@@ -869,6 +889,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-007");
     // DRC-010 / DRC-011: schematic ↔ PCB consistency.
     let nl = netlist::build(p);
     let realised: BTreeSet<&str> = p
@@ -935,6 +956,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-010/011");
     // DRC-012: dangling track ends.
     for t in p.pcb.tracks.values() {
         for (end_name, end) in [("a", t.a), ("b", t.b)] {
@@ -970,6 +992,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-012");
     // DRC-016: copper on a layer the stackup does not have (tracks, zones, via barrels).
     // DRC-017: an inner plane layer that has no zone.
     {
@@ -1077,13 +1100,16 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         }
     }
 
+    clock.lap("DRC-016/017/033");
     // DRC-018 / DRC-019 / DRC-020: holes and silkscreen-to-edge.
     f.extend(holes::copper_to_hole(p, geo, c.min_clearance));
     // DRC-034 / DRC-035 and the DRC-005 part for holes without copper (ADR-0079).
     f.extend(holes::fill_to_hole(geo, c.min_clearance));
     f.extend(holes::bare_hole_to_edge(geo, c.board_edge_clearance));
     f.extend(holes::slot_dimensions(&geo.holes));
+    clock.lap("DRC-018/034/035");
     f.extend(holes::via_in_pad(p, geo));
+    clock.lap("DRC-036");
     // The hole/hole and silk/outline matrix cells raise these minimums (Phase 1 C5, ADR-0046).
     let (hole_min, hole_basis) = match c.matrix_cell(ObjectClass::Hole, ObjectClass::Hole) {
         Some(m) if m > HOLE_TO_HOLE_MIN => (m, "clearance matrix hole / hole"),
@@ -1092,34 +1118,50 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     f.extend(holes::hole_to_hole(
         &geo.holes, hole_min, "DRC-019", hole_basis,
     ));
+    clock.lap("DRC-019");
     let silk_min = c
         .matrix_cell(ObjectClass::Silk, ObjectClass::Outline)
         .map_or(SILK_TO_EDGE_MIN, |m| m.max(SILK_TO_EDGE_MIN));
     f.extend(holes::silk_to_edge(geo, silk_min));
+    clock.lap("DRC-020");
     // DRC-024..026: declared differential pairs.
     let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
+    clock.lap("DRC-024-026/037");
     // DRC-040: length groups.
     let group_unknown = crate::pairs::check_groups(p, &geo.copper, &mut f);
+    clock.lap("DRC-040");
     // DRC-041: pours that carry a load, and the gaps under series parts of controlled nets.
     crate::protected::check(p, geo, &mut f);
+    clock.lap("DRC-041");
     // DRC-039: reference planes and return paths of controlled nets.
     let plane_unknown = crate::reference::check(p, geo, &mut f);
+    clock.lap("DRC-039");
     // DRC-027: via barrel current.
     let via_unknown = via_current(p, &carried.checked, &mut f);
+    clock.lap("DRC-027");
     // DRC-028: DC voltage drop along the routed copper.
     let drop_unknown = voltage_drop(p, &mut f);
+    clock.lap("DRC-028");
     // DRC-029..031: insulation distances, thermal power density, and requirements traceability.
     let insulation_unknown = crate::insulation::check(p, geo, &voltages, &mut f);
+    clock.lap("DRC-029");
     let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
     let req_trace = crate::requirements::trace_requirements(p, &mut f);
+    clock.lap("DRC-030/031");
     // DRC-042..047: planes, screw heads, thermal vias, connector marking and pour edges (ADR-0111).
     let taps = crate::plane_return::Taps::new(p, geo);
     let return_unknown = crate::plane_return::check(p, geo, &taps, &mut f);
+    clock.lap("DRC-042");
     crate::plane_webs::check(p, geo, &mut f);
+    clock.lap("DRC-043");
     let hardware_unknown = crate::hardware_room::check(p, geo, &mut f);
+    clock.lap("DRC-044");
     let pads_unknown = crate::thermal_pads::check(p, geo, &taps, &mut f);
+    clock.lap("DRC-045");
     let marking_unknown = crate::connector_text::check(p, &mut f);
+    clock.lap("DRC-046");
     crate::via_on_pour::check(p, geo, &mut f);
+    clock.lap("DRC-047");
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
@@ -1362,6 +1404,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         );
         report = report.degrade("DRC-002", CheckState::Unknown, &why);
     }
+    clock.lap("report");
     report
 }
 
