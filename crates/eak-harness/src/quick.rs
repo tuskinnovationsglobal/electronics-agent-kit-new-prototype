@@ -88,7 +88,9 @@ pub(crate) fn partial_check(engine: &Engine, args: &Value) -> Result<Option<Valu
     }
     if check != "drc" {
         return Err(invalid(
-            format!("tier, nets, objects, region and since_revision are for the check drc, not {check}"),
+            format!(
+                "tier, nets, objects, region and since_revision are for the check drc, not {check}"
+            ),
             json!({"check": "drc", "tier": "fast"}),
         ));
     }
@@ -107,8 +109,9 @@ pub(crate) fn partial_check(engine: &Engine, args: &Value) -> Result<Option<Valu
     let mut query = Query::from_args(args).map_err(|e| invalid(e, retry.clone()))?;
     // The run itself is held to them.
     query.rules.clear();
-    let mut reports =
-        [partial::run(engine.project(), &scope, earlier).map_err(|e| invalid(e, retry.clone()))?];
+    let mut reports = [
+        partial::run(engine.project(), &scope, earlier).map_err(|e| invalid(e, retry.clone()))?
+    ];
     crate::provenance::annotate(engine.dir(), engine.project(), &mut reports);
     crate::tools::known_filters(&reports, &query)?;
     let [mut report] = reports;
