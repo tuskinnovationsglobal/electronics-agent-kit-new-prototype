@@ -125,7 +125,8 @@ pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
     }
     let mut details = r.json(p);
     details["stage"] = json!("pcb");
-    details["next"] = json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
+    details["next"] =
+        json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
     if !r.failing {
         details["waiver"] = json!(format!(
             "no check fails, but some could not run. Only a person can accept that, in an interactive terminal: eak gate waive {} \"<reason>\"",
@@ -175,9 +176,10 @@ pub(crate) fn status(engine: &Engine) -> Value {
     let accepted = release_waiver(engine.dir(), &rel);
     let verified = evidence.is_none() && (sync.clear || waived.is_some());
     let released = rel.clear || accepted.is_some();
+    let folder = crate::tools::package_folder(p.revision, rel.clear);
     let exported = engine
         .dir()
-        .is_some_and(|d| d.join(format!("output/rev-{}", p.revision)).is_dir());
+        .is_some_and(|d| d.join("output").join(folder).is_dir());
     let stage = if p.schematic.symbols.is_empty() {
         "requirements"
     } else if !verified {
@@ -390,12 +392,15 @@ mod tests {
     }
 
     #[test]
-    fn a_release_export_needs_clean_checks_and_a_draft_does_not() {
+    fn a_failing_design_gets_no_package_not_even_a_draft() {
         let (root, mut e, ctx, _) = blocked("export");
         let mut export = |args| call(&mut e, &ctx, "export_manufacturing", args);
         let r = export(json!({"draft": false}));
         assert_eq!(r["error"]["code"], "precondition", "{r}");
         assert_eq!(r["error"]["details"]["gate"], "release");
+        let r = export(json!({"draft": true}));
+        assert_eq!(r["error"]["code"], "precondition", "{r}");
+        assert!(r["error"]["message"].as_str().unwrap().contains("ERC 2 error(s)"), "{r}");
         let r = export(json!({"draft": "no"}));
         assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
         let dir = e.dir().unwrap().join("output");

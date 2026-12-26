@@ -24,6 +24,9 @@ none and opened the release export. A package around a part that does not exist 
   itself and nobody else changed since. Calls without a session id count as one agent for 12 hours.
   Anything else needs `eak allow-destructive [MINUTES]`, typed by a person in an interactive terminal, for
   one project and at most 8 hours.
+- **Package.** While ERC, DRC, MECH or DFM reports an error no package is written, draft or not. A draft (checks
+  that could not run) goes to `output/rev-N-DRAFT-not-for-fabrication/`; `output/rev-N/` holds release
+  candidates only. The app keeps its own export folder.
 - **Release.** The declared current or voltage of a net that was removed again holds the release until it
   is declared or a person accepts it. A BOM line without an orderable part number, and a pinout that is
   recorded as typed from memory, hold the release and are named in the manifest.

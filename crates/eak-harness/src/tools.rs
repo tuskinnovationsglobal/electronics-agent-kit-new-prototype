@@ -336,8 +336,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "export_manufacturing",
         Manufacturing,
-        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. draft false asks for a release candidate and is refused while any check fails or could not run. `status`, `summary` and `draft_because` say what the package is. Never 'manufacturing-ready'.",
-        props(json!({"draft": {"type": "boolean", "description": "default true: compile whatever the state is; false: refuse unless every release check ran and passed"}}), &[]),
+        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Refused while a check has errors. Checks that could not run make it a draft, in a folder that says so. draft false asks for a release candidate and is refused while any check fails or could not run. `status`, `summary` and `draft_because` say what the package is. Never 'manufacturing-ready'.",
+        props(json!({"draft": {"type": "boolean", "description": "default true: compile although checks could not run; false: refuse unless every release check ran and passed"}}), &[]),
     ));
     v.push(spec(
         "export_dsn",
@@ -1290,6 +1290,36 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     Ok(v)
 }
 
+/// Folder of a package under `output/`. A draft says so in the path of every file (ADR-0104).
+pub(crate) fn package_folder(revision: u64, clear: bool) -> String {
+    match clear {
+        true => format!("rev-{revision}"),
+        false => format!("rev-{revision}-DRAFT-not-for-fabrication"),
+    }
+}
+
+/// Gerber files leave the project without the report that says they are wrong, so a board with an
+/// error gets none, draft or not.
+fn no_files_for_a_failing_board(reports: &[eak_validation::Report]) -> Result<(), Fail> {
+    let failing: Vec<String> = reports
+        .iter()
+        .filter(|r| r.errors > 0)
+        .map(|r| format!("{} {} error(s)", r.check, r.errors))
+        .collect();
+    if failing.is_empty() {
+        return Ok(());
+    }
+    Err(Fail(
+        ErrorCode::Precondition,
+        format!(
+            "export refused: {}. No fabrication file is written for a failing board, not even as a draft",
+            failing.join(", ")
+        ),
+        json!({"gate": "release", "failing": failing,
+               "next": "design_stage {} names the first error to fix; render_board {} makes pictures to discuss the board"}),
+    ))
+}
+
 fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     if let Some(v) = args.get("expected_revision").filter(|v| !v.is_null()) {
         let expected = v.as_u64().ok_or_else(|| {
@@ -1324,6 +1354,7 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         })?
         .to_path_buf();
     let reports = all_reports(engine.project());
+    no_files_for_a_failing_board(&reports)?;
     for r in &reports {
         let json = serde_json::to_string_pretty(r)
             .map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
@@ -1334,9 +1365,10 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
             )
         })?;
     }
-    let out = dir
-        .join("output")
-        .join(format!("rev-{}", engine.project().revision));
+    let out = dir.join("output").join(package_folder(
+        engine.project().revision,
+        crate::flow::release(engine).clear,
+    ));
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
     let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;

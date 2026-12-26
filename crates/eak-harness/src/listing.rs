@@ -335,7 +335,11 @@ mod tests {
     #[test]
     fn the_tool_overview_fits_in_a_small_context() {
         let v = compact();
-        assert!(v.to_string().len() < 40_000, "{} bytes", v.to_string().len());
+        assert!(
+            v.to_string().len() < 40_000,
+            "{} bytes",
+            v.to_string().len()
+        );
         let lines: usize = v["by_category"]
             .as_object()
             .unwrap()
@@ -373,10 +377,10 @@ mod tests {
         let found = hits["tools"].as_array().unwrap();
         assert!(found.iter().any(|t| t["name"] == "SetDiffPair"), "{hits}");
         let mut l = Listing::new(false);
-        assert!(!names(&l).contains(&"SetDiffPair".to_string()));
-        l.reveal("SetDiffPair");
+        assert!(!names(&l).contains(&"SetViaSpans".to_string()));
+        l.reveal("SetViaSpans");
         assert!(l.take_changed() && !l.take_changed());
-        assert!(names(&l).contains(&"SetDiffPair".to_string()));
+        assert!(names(&l).contains(&"SetViaSpans".to_string()));
         l.reveal("PlaceSymbol");
         assert!(!l.take_changed(), "a core tool is already listed");
         let all = find("");
