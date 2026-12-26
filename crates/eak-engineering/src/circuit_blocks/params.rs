@@ -459,7 +459,7 @@ pub const CATALOGUE: &[BlockInfo] = &[
         ports: &[
             port("vdd", "", NetKind::Supply, "MCU supply"),
             GND,
-            port("reset", "", NetKind::Signal, "reset / enable"),
+            port("reset", "", NetKind::Signal, "reset / enable; its net is NRST, or <MCU>_NRST when the design already has an NRST: bind it to join that one"),
         ],
         parts: "the named MCU; CONN_1xNN_P2.54 when header is given",
     },
@@ -536,7 +536,7 @@ pub const CATALOGUE: &[BlockInfo] = &[
         ports: &[
             port("vcc", "", NetKind::Supply, "pull-up supply (not used with switch_only)"),
             GND,
-            port("out", "", NetKind::Signal, "button net, low while pressed"),
+            port("out", "", NetKind::Signal, "button net, low while pressed; bind it to the MCU's reset net, e.g. NRST"),
         ],
         parts: "SW_Tactile_6x6_THT or the named switch",
     },

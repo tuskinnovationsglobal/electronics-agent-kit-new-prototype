@@ -38,6 +38,10 @@ eak call add_circuit_block '{
 * `net_bindings` maps a port to a net. Without it a supply is named from its voltage (`5V`, `3V3`),
   ground is `GND`, and a signal is `<main part>_<PORT>`. Bind to the net name another block or
   part already uses to connect them. A bound net must carry a global label or power port.
+* The reset of `mcu_minimum` is `NRST`. When the design already has a net of that name the new
+  reset is `<MCU>_NRST` and is not joined to it, so two MCUs never share a reset by accident; a
+  warning names the other net. Bind it to join them: `"net_bindings": {"reset": "NRST"}`. The
+  same goes for the `out` port of `reset_button`, which is `<button>_OUT` until you bind it.
 * `position` (top-left corner) and `sheet_id` are optional: EAK takes the first free area of the
   first sheet. When there is none the call is refused; add a sheet and pass its id.
 * `passive_size` (default 0603) is a minimum: a part grows where its power or voltage rating
@@ -45,7 +49,8 @@ eak call add_circuit_block '{
 * To tidy a finished sheet run `LayoutSchematic` (ADR-0076). It re-places every part on the sheet, so
   use it once at the end, not after each block.
 
-The response has `circuit_block`: `parts` (refdes, symbol id, value), `nets` (name, port, pins),
+The response has `circuit_block`: `parts` (refdes, symbol id, value), `ports` (each port with its net
+name and the pins on it; label a pin elsewhere with exactly that name to join it), `nets` (name, port, pins),
 `values` (each with formula and inputs), `assumptions`, `notes`, `warnings` and `basis`. In
 propose mode it comes with the proposal step.
 
