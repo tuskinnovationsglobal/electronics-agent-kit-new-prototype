@@ -651,10 +651,9 @@ pub fn fill_zone_raw_with_relief(
     // Cut-outs are board edge too; keep-outs that forbid zones on this layer stay empty
     // (schema v4, ADR-0042).
     let cutouts: Vec<&Vec<Point>> = p.pcb.cutouts.values().map(|c| &c.outline).collect();
-    let keepouts: Vec<&Vec<Point>> = p
-        .pcb
-        .regions
-        .values()
+    let regions = crate::placement_intel::regions(p);
+    let keepouts: Vec<&Vec<Point>> = regions
+        .iter()
         .filter(|r| r.forbids(eak_core::RegionObject::Zones) && r.applies_to(z.layer))
         .map(|r| &r.outline)
         .collect();

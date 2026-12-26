@@ -17,7 +17,7 @@ use eak_core::Project;
 use eak_engineering::impedance;
 use serde::{Deserialize, Serialize};
 
-pub(crate) const DRC_030_PARAMETERS: &str = "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget; power counted once where it enters the board, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, other converters without their losses";
+pub(crate) const DRC_030_PARAMETERS: &str = "heat on the board within 150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C), a natural-convection budget; heat is part_dissipation_w where declared, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, and I²R of shunts. Power that rails only deliver is not counted as heat; UNKNOWN when it could exceed the budget and the losses are not declared. Copper losses are not included";
 pub(crate) const DRC_031_PARAMETERS: &str = "Rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB; an unconfirmed value is compared and warned about, never passed";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,9 +193,23 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
             "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
         ));
         f.push(finding);
+        return None;
     }
 
-    None
+    // Below the limit with what is known. That settles it when all the power the rails bring in
+    // would fit too, or when every part of the current path has a figure.
+    let settled = heat.declared && heat.open.is_empty();
+    if settled || delivered_w.max(total_w) * 1000.0 / area_cm2 <= limit_mw_cm2 {
+        return None;
+    }
+    let open = if heat.open.is_empty() {
+        "the parts that use it".to_string()
+    } else {
+        heat.open.join(", ")
+    };
+    Some(format!(
+        "{total_w:.2} W of heat is known; the rails deliver {delivered_w:.2} W and how much of it stays on the board is not known: declare part_dissipation_w (SetEngineeringInputs) for {open}"
+    ))
 }
 
 fn polygon_area_mm2(pts: &[eak_core::Point]) -> f64 {
@@ -224,12 +238,15 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
         );
     }
 
-    let Some(power) = power_tree::board_power(p) else {
+    let power = power_tree::board_power(p);
+    let heat = power_tree::heat(p, power.as_ref());
+    if power.is_none() && heat.parts.is_empty() {
         return Some(
-            "no declared rail voltage/current pairs to compute thermal power density".into(),
+            "no declared rail voltage/current pairs and no part_dissipation_w to compute thermal power density".into(),
         );
-    };
-    let total_w = power.total_w;
+    }
+    let total_w: f64 = heat.parts.values().map(|(w, _)| w).sum();
+    let delivered_w = power.map_or(0.0, |b| b.total_w);
 
     let max_ambient_c = p
         .requirement_set
@@ -243,21 +260,19 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
     let density_mw_cm2 = (total_w * 1000.0) / area_cm2;
 
     if density_mw_cm2 > limit_mw_cm2 {
-        let parts: Vec<String> = power
-            .linear_w
+        let mut parts: Vec<_> = heat.parts.iter().collect();
+        parts.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
+        let parts: Vec<String> = parts
             .iter()
-            .map(|(refdes, w)| format!("{refdes} {w:.2} W"))
+            .take(8)
+            .map(|(refdes, (w, source))| format!("{refdes} {w:.2} W ({source})"))
             .collect();
-        let linear = if parts.is_empty() {
-            String::new()
-        } else {
-            format!("; linear regulator dissipation: {}", parts.join(", "))
-        };
+        let linear = format!("; most from {}", parts.join(", "));
         let mut finding = req_finding(
             "DRC-030",
             Severity::Warning,
             format!(
-                "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
+                "estimated heat density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
             ),
             vec![],
         )
@@ -623,7 +638,7 @@ mod tests {
         p.constraints.min_clearance = 200_000;
         p.constraints.default_class.clearance = 200_000;
 
-        // Rail 3V3: 3.3 V @ 2 A over 4 cm² = 6.6 W / 4 cm² = 1650 mW/cm² -> DRC-030 Warning
+        // Rail 3V3: 3.3 V @ 2 A over 4 cm² = 6.6 W delivered, no losses declared -> DRC-030 Unknown
         // and constraints.net_currents_a["3V3"] = 1.0 < 2.0 -> DRC-031 Fail
         let mut rail_fields = std::collections::BTreeMap::new();
         rail_fields.insert("voltage".into(), confirmed_num(3.3, ReqUnit::Volt));
@@ -669,7 +684,7 @@ mod tests {
 
         let report = run(&p);
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-029"));
-        assert!(report.findings.iter().any(|f| f.rule_id == "DRC-030"));
+        assert_eq!(report.state_of("DRC-030"), CheckState::Unknown);
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-031"));
         assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
         assert_eq!(report.state_of("DRC-031"), CheckState::Fail);

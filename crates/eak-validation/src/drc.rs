@@ -14,7 +14,7 @@ use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::ipc::{self, ClearanceCondition};
 use eak_engineering::power::net_voltage;
 use eak_engineering::verify::{self, Verdict};
-use eak_engineering::{current, netlist, pathres, power_path, silk};
+use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn mm(v: f64) -> String {
@@ -561,7 +561,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
 
     // DRC-021 keep-out regions and DRC-022 constraint-region track widths (schema v4, ADR-0042).
-    for r in p.pcb.regions.values() {
+    for r in &placement_intel::regions(p) {
         let mut seen = BTreeSet::new();
         for it in items {
             if !r.applies_to(it.layer) {
@@ -1061,7 +1061,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-018", "Copper-to-hole clearance", format!("round plated holes: other-net copper ≥ {} (min clearance) from drill edges, on the layers each hole spans", mm(c.min_clearance as f64)), "Project constraints"),
         rule("DRC-019", "Hole-to-hole spacing", format!("drill edges ≥ {} apart", mm(HOLE_TO_HOLE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),
         rule("DRC-020", "Silkscreen-to-board-edge clearance", format!("legend ink ≥ {} inside the outline", mm(SILK_TO_EDGE_MIN as f64)), "EAK default (common fabricator practice; unverified)"),
-        rule("DRC-021", "Keep-out regions", "tracks, vias and component pads may not touch a region that forbids them on its layers; copper pours are kept out of the fill", "EAK (ADR-0042)"),
+        rule("DRC-021", "Keep-out regions", "tracks, vias and component pads may not touch a region that forbids them on its layers; copper pours are kept out of the fill. The antenna area of a radio module counts as such a region", "EAK (ADR-0042)"),
         rule("DRC-022", "Constraint-region track width", "tracks touching a region must be within its min/max track width", "EAK (ADR-0042)"),
         rule("DRC-023", "Silkscreen text and dimensions", format!("silk text and dimension labels ≥ {} high and drawable by the stroke font", mm(MIN_SILK_TEXT as f64)), "EAK default (common fabricator practice; unverified)"),
     ];

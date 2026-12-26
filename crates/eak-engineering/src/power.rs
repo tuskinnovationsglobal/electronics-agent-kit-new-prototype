@@ -433,7 +433,7 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
     reference_nets.dedup();
     let limitations = vec![
         "reference nets are found by name (GND*, *GND, VSS, 0V); the IR has no net-role field".into(),
-        "only the adjacent copper layer is taken as the reference; power planes as references are not evaluated".into(),
+        "only the adjacent copper layers are taken as the reference, and a gap counts where neither has copper; power planes as references are not evaluated".into(),
         "zone fill is a 0.1 mm raster; gaps are measured by sampling the track centreline".into(),
         "high-frequency return current spreading, stitching-via pitch and plane-edge effects are not evaluated".into(),
     ];
@@ -452,7 +452,8 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
     }
     let plane_splits = fills
         .iter()
-        .filter(|f| f.islands > 1)
+        // Loose pieces of an outer pour do not split a net that has a whole plane elsewhere.
+        .filter(|f| f.islands > 1 && !fills.iter().any(|o| o.net == f.net && o.islands == 1))
         .map(|f| PlaneSplit {
             zone_id: f.zone_id.clone(),
             net: f.net.clone(),
@@ -469,61 +470,57 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
         let Some(ti) = st.index_of(t.layer) else {
             continue;
         };
-        for f in &fills {
-            let Some(fi) = st.index_of(f.layer) else {
-                continue;
-            };
-            if ti.abs_diff(fi) != 1 {
-                continue;
-            }
-            let zone_outline: &[Point] = p
-                .pcb
-                .zones
-                .get(&f.zone_id)
-                .map(|z| z.outline.as_slice())
-                .unwrap_or(&[]);
-            let len = t.a.dist(t.b).round() as i64;
-            let n = (len / step).max(1);
-            let mut any_ref = false;
-            let mut run: i64 = 0;
-            let mut run_start = t.a;
-            let mut worst: Option<(i64, Point)> = None;
-            for k in 0..=n {
-                let pt = Point::new(
-                    t.a.x + (t.b.x - t.a.x) * k / n,
-                    t.a.y + (t.b.y - t.a.y) * k / n,
-                );
-                // Only stretches inside the plane's own outline count: a track leaving the
-                // plane area entirely is a different (unreferenced-routing) question.
-                let inside = point_in_polygon(pt, zone_outline);
-                if inside && filled_at(f, pt) {
-                    any_ref = true;
-                    run = 0;
-                } else if inside {
-                    if run == 0 {
-                        run_start = pt;
-                    }
-                    run += 1;
-                    let gap = run * len / n;
-                    if worst.is_none_or(|(g, _)| gap > g) {
-                        worst = Some((gap, run_start));
-                    }
-                } else {
-                    run = 0;
+        // Reference copper on either side of the track. One plane is enough: the return current
+        // takes the other when this one has a gap.
+        let near: Vec<(&copper::ZoneFill, &[Point])> = fills
+            .iter()
+            .filter(|f| st.index_of(f.layer).is_some_and(|fi| ti.abs_diff(fi) == 1))
+            .map(|f| {
+                let zone = p.pcb.zones.get(&f.zone_id);
+                (f, zone.map_or(&[][..], |z| z.outline.as_slice()))
+            })
+            .collect();
+        let len = t.a.dist(t.b).round() as i64;
+        let n = (len / step).max(1);
+        // The plane that accompanies the track so far.
+        let mut plane: Option<&copper::ZoneFill> = None;
+        let mut run: i64 = 0;
+        let mut run_start = t.a;
+        let mut worst: Option<(i64, Point)> = None;
+        for k in 0..=n {
+            let pt = Point::new(
+                t.a.x + (t.b.x - t.a.x) * k / n,
+                t.a.y + (t.b.y - t.a.y) * k / n,
+            );
+            // Only stretches inside a plane's own outline count: a track leaving the
+            // plane area entirely is a different (unreferenced-routing) question.
+            if let Some((f, _)) = near.iter().find(|(f, _)| filled_at(f, pt)) {
+                plane = Some(*f);
+                run = 0;
+            } else if near.iter().any(|(_, outline)| point_in_polygon(pt, outline)) {
+                if run == 0 {
+                    run_start = pt;
                 }
-            }
-            if let (true, Some((gap, at))) = (any_ref, worst) {
-                if gap >= min_gap {
-                    gaps.push(ReturnPathGap {
-                        track_id: t.id.clone(),
-                        net: t.net.clone(),
-                        layer: t.layer,
-                        reference_layer: f.layer,
-                        reference_net: f.net.clone(),
-                        gap_length_mm: to_mm(gap),
-                        at,
-                    });
+                run += 1;
+                let gap = run * len / n;
+                if worst.is_none_or(|(g, _)| gap > g) {
+                    worst = Some((gap, run_start));
                 }
+            } else {
+                run = 0;
+            }
+        }
+        if let (Some(f), Some((gap, at))) = (plane, worst) {
+            if gap >= min_gap {
+                gaps.push(ReturnPathGap {
+                    track_id: t.id.clone(),
+                    net: t.net.clone(),
+                    layer: t.layer,
+                    reference_layer: f.layer,
+                    reference_net: f.net.clone(),
+                    gap_length_mm: to_mm(gap),
+                    at,
+                });
             }
         }
     }
@@ -631,6 +628,52 @@ mod tests {
         let p = Project::new("t");
         let r = return_path(&p, RETURN_GAP_MIN);
         assert!(matches!(r.status, Status::Unknown(_)));
+    }
+
+    /// Regression: a track between a whole ground plane and a cut pour was failed for the cut.
+    #[test]
+    fn a_whole_plane_beside_a_cut_pour_is_reference_enough() {
+        let square = |x0: f64, x1: f64| {
+            vec![Point::mm(x0, 0.0), Point::mm(x1, 0.0), Point::mm(x1, 20.0), Point::mm(x0, 20.0)]
+        };
+        let mut p = Project::new("t");
+        p.pcb.board.outline = square(0.0, 40.0);
+        p.pcb.board.stackup = eak_core::Stackup::multilayer(4, 1_600_000, 1.0, 0.5, "FR4", 4.5);
+        let zone = |p: &mut Project, id: &str, layer| {
+            let zone = eak_core::Zone {
+                id: id.into(),
+                layer,
+                net: "GND".into(),
+                outline: square(0.0, 40.0),
+                clearance: 200_000,
+            };
+            p.pcb.zones.insert(id.into(), zone);
+        };
+        let track = |p: &mut Project, id: &str, net: &str, layer, a, b, width| {
+            let track = eak_core::Track {
+                id: id.into(),
+                layer,
+                width,
+                a,
+                b,
+                net: net.into(),
+                arc_deg: None,
+            };
+            p.pcb.tracks.insert(id.into(), track);
+        };
+        zone(&mut p, "z_bottom", CopperLayer::Bottom);
+        // A 6 mm wide track of another net cuts the bottom pour under the signal on inner 2.
+        let (a, b) = (Point::mm(20.0, 2.0), Point::mm(20.0, 18.0));
+        track(&mut p, "cut", "VCC", CopperLayer::Bottom, a, b, 6_000_000);
+        let (a, b) = (Point::mm(5.0, 10.0), Point::mm(35.0, 10.0));
+        track(&mut p, "sig", "SIG", CopperLayer::Inner(2), a, b, 200_000);
+        let gaps = |p: &Project| {
+            let r = return_path(p, RETURN_GAP_MIN);
+            r.gaps.iter().filter(|g| g.track_id == "sig").count()
+        };
+        assert_eq!(gaps(&p), 1);
+        zone(&mut p, "z_inner", CopperLayer::Inner(1));
+        assert_eq!(gaps(&p), 0);
     }
 
     #[test]

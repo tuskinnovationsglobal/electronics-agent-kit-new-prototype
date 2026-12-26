@@ -196,13 +196,14 @@ fn on_layer(
     let clearance = |net: &str| c.class_for(net).clearance.max(c.min_clearance);
 
     // Whose copper may stand in a cell: anybody's, one net's (index + 1), nobody's.
+    let regions = crate::placement_intel::regions(p);
     let mut room = vec![FREE; grid.cols * grid.rows];
     let edge = c.board_edge_clearance as f64;
     for (i, cell) in room.iter_mut().enumerate() {
         let at = grid.centre(i);
         let shut = !point_in_polygon(at, &outline)
             || p.pcb.cutouts.values().any(|h| point_in_polygon(at, &h.outline))
-            || p.pcb.regions.values().any(|r| {
+            || regions.iter().any(|r| {
                 r.forbids(RegionObject::Zones)
                     && r.applies_to(layer)
                     && point_in_polygon(at, &r.outline)

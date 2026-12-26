@@ -17,7 +17,8 @@
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Rotation, Side,
+    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Region,
+    RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -371,6 +372,66 @@ pub fn antenna_keepout(
     let far = along(Point::new(0, 0), f.dir, f.edge_offset + margin);
     let corners = [along(near, lateral, -half), along(far, lateral, half)];
     Rect::from_points(&corners.map(|c| at.plus(turned(c, rot, side))))
+}
+
+/// Keep-outs that come with the parts on the board: the antenna areas of radio modules and chip
+/// antennas (EAK default, no maker's figure).
+///
+/// * Module: no track, via or pour in the antenna area of the module itself, and no pour within
+///   [`ANTENNA_MARGIN_MM`] of it.
+/// * Antenna as a part of its own: no pour inside its courtyard; its feed runs there.
+pub fn part_keepouts(p: &Project) -> Vec<Region> {
+    use RegionObject::{Tracks, Vias, Zones};
+    let mut out = vec![];
+    for fp in p.pcb.footprints.values() {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        let mut add = |what: &str, name: &str, r: Rect, forbid: &[RegionObject]| {
+            let far = Point::new(r.max.x, r.min.y);
+            let near = Point::new(r.min.x, r.max.y);
+            out.push(Region {
+                id: format!("{what}:{}", fp.id),
+                name: format!("the {name} of {}", fp.refdes),
+                outline: vec![r.min, far, r.max, near],
+                layers: vec![],
+                forbid: forbid.iter().copied().collect(),
+                min_track_width: None,
+                max_track_width: None,
+            });
+        };
+        let area = |margin: Nm| antenna_keepout(def, fp.position, fp.rotation, fp.side, margin);
+        if let (Some(own), Some(wide)) = (area(0), area(mm(ANTENNA_MARGIN_MM))) {
+            // The pads beside the antenna end at its line: leave them their tracks.
+            let own = own.inflate(-p.constraints.min_clearance.max(mm(0.2)));
+            if own.width() > 0 && own.height() > 0 {
+                add("antenna", "antenna area", own, &[Tracks, Vias, Zones]);
+            }
+            add("antenna-margin", "antenna margin", wide, &[Zones]);
+        } else if chip_antenna(def) {
+            let f = &def.footprint;
+            let half = Point::new(f.courtyard_half_w, f.courtyard_half_h);
+            let corners = [Point::new(-half.x, -half.y), half];
+            let turn = |c: Point| fp.position.plus(turned(c, fp.rotation, fp.side));
+            if let Some(r) = Rect::from_points(&corners.map(turn)) {
+                add("antenna", "antenna area", r, &[Zones]);
+            }
+        }
+    }
+    out
+}
+
+/// An antenna that is a part of its own, not a socket for one.
+fn chip_antenna(def: &ComponentDef) -> bool {
+    let id = identity(def);
+    let socket = ["CONN", "U.FL", "UFL", "IPEX", "SMA", "SWITCH", "MODULE"];
+    id.contains("ANTENNA") && def.footprint.pads.len() < 8 && !socket.iter().any(|k| id.contains(k))
+}
+
+/// Every region in force: those of the project and [`part_keepouts`].
+pub fn regions(p: &Project) -> Vec<Region> {
+    let drawn = p.pcb.regions.values().cloned();
+    drawn.chain(part_keepouts(p)).collect()
 }
 
 /// Pads of `fp` on `net`, supply pins first when the symbol types them. The flag says whether
@@ -1015,7 +1076,7 @@ pub fn analyze(p: &Project) -> Analysis {
             "roles are inferred from the library category, then reference-designator prefixes and net names (heuristic)",
             "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
             "mating faces and antenna ends are inferred from the pad pattern and a courtyard symmetric about the origin; state the library rating board_edge_offset (mm) to fix the overhang",
-            "antenna keep-outs are checked for parts only: add a keep-out region (AddRegion) for tracks, vias and zones",
+            "antenna areas keep out parts here, and tracks, vias and pours in DRC-021; the 5 mm margin is an EAK default, not the maker's figure",
             "not evaluated: switching-node separation, analog/digital partitioning, differential pairs, escape feasibility, copper area",
             "a clean result is not a certification; run DRC / MECH / DFM for verification",
         ],
