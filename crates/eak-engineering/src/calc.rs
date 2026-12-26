@@ -13,9 +13,30 @@ fn pos(name: &str, v: f64) -> Result<f64, CalcError> {
     }
 }
 
-/// Parse an engineering value such as `10k`, `4k7`, `2R2`, `100n`, `4.7u`, `1M`.
+/// Parse an engineering value such as `10k`, `4k7`, `2R2`, `0.5mR`, `100n`, `4.7u`, `1M`. What
+/// follows it (`100k 1%`, `100nF/50V`, `1u X7R`) is not part of the number.
 pub fn parse_value(s: &str) -> Option<f64> {
-    let s = s.trim().trim_end_matches(['Ω', 'F', 'H', 'V', 'A']).trim();
+    let s = s.trim();
+    let s = match s.split_once('/') {
+        Some((value, rating)) if rating.trim_end().ends_with('V') => value.trim(),
+        _ => s,
+    };
+    let (first, rest) = s.split_once(char::is_whitespace).unwrap_or((s, ""));
+    let unit = rest.split_whitespace().next().unwrap_or("");
+    // `10 k` and `10 kΩ`: the multiplier belongs to the number.
+    if !unit.is_empty() && unit.chars().count() <= 2 && unit.chars().all(char::is_alphabetic) {
+        return parse_token(&format!("{first}{unit}"));
+    }
+    parse_token(first)
+}
+
+fn parse_token(s: &str) -> Option<f64> {
+    let s = s.trim_end_matches(['Ω', 'F', 'H', 'V', 'A']);
+    // `0.5mR`: an R after a multiplier is the unit.
+    let s = match s.strip_suffix(['R', 'r']) {
+        Some(v) if v.ends_with(['m', 'k', 'K', 'M', 'u', 'µ']) => v,
+        _ => s,
+    };
     if s.is_empty() {
         return None;
     }
@@ -205,6 +226,14 @@ mod tests {
         assert!((parse_value("4.7u").unwrap() - 4.7e-6).abs() < 1e-18);
         assert_eq!(parse_value("1M"), Some(1e6));
         assert_eq!(parse_value("330"), Some(330.0));
+        // Regression: values with a tolerance or a rating behind them were "not numeric".
+        assert_eq!(parse_value("100k 1%"), Some(100_000.0));
+        assert_eq!(parse_value("100R 0.1%"), Some(100.0));
+        assert_eq!(parse_value("0.5mR"), Some(0.0005));
+        assert_eq!(parse_value("100nF/50V"), parse_value("100n"));
+        assert_eq!(parse_value("470n 50V X7R"), parse_value("470n"));
+        assert_eq!(parse_value("10 k"), Some(10_000.0));
+        assert_eq!(parse_value("1/4"), None);
         assert_eq!(parse_value("abc"), None);
         assert_eq!(parse_value(""), None);
     }

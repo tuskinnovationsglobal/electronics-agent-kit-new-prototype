@@ -91,13 +91,15 @@ High speed: stack-up, impedance widths, planes, pairs, buses, the rest.
 
 **ERC**
 - ERC-001 unconnected pin: wire it, or `SetNoConnect` if the datasheet allows it to float.
-- ERC-003 nothing drives a power net: add a power port where the supply enters, or connect the regulator output.
+- ERC-003 nothing feeds a power net: connect the regulator output, or the connector, battery or test point where the supply enters. A power port only names it.
 - ERC-004, ERC-014 outputs fighting: split the net, or use open-drain parts or a diode-OR.
 - ERC-006, ERC-007 designators: run `Annotate`.
 - ERC-010 no decoupling: add the datasheet's capacitor at that supply pin.
 - ERC-011, ERC-022 rating: choose a higher-rated part, or declare the missing voltage.
 - ERC-012 supply and ground crossed: the pin map or label is wrong; read `get_component` again.
 - ERC-026 to ERC-032 review rules (missing local capacitor, I2C pull-up, floating enable or reset, USB-C CC resistors, crystal load, regulator capacitors, LED resistor): add the part the datasheet asks for. UNKNOWN means supply the missing rating, not that it passed.
+- ERC-034 a name with one pin: correct the spelling, or bring the net to its connector or test point.
+- ERC-035 no programming access: add a debug or UART header.
 - Any other rule: follow `suggested_fix`. If you disagree, tell the person why.
 
 **Readability**

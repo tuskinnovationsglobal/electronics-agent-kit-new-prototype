@@ -489,7 +489,7 @@ pub enum LabelKind {
     /// Ordinary net label.
     #[default]
     Net,
-    /// Power port: declares the net as a driven supply (satisfies power-input pins).
+    /// Power port: names a supply net and draws it as a port. It is no source (ADR-0103).
     Power,
 }
 
@@ -1436,7 +1436,7 @@ pub enum RuleSeverity {
 /// the checks' rule tables by an eak-validation test, so the engine can refuse a configuration for
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
-    ("ERC", 32),
+    ("ERC", 35),
     ("DRC", 38),
     ("DFM", 10),
     ("MECH", 5),
@@ -1444,7 +1444,7 @@ pub const RULE_FAMILIES: [(&str, u32); 5] = [
 ];
 
 /// Numbers inside a family that no check declares yet.
-pub const RESERVED_RULES: [&str; 0] = [];
+pub const RESERVED_RULES: [&str; 1] = ["ERC-033"];
 
 /// Whether some check declares `id` (see [`RULE_FAMILIES`]).
 pub fn known_rule_id(id: &str) -> bool {

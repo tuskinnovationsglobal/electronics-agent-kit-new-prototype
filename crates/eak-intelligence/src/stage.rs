@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 
 /// Gate in front of `SyncSchematicToPcb`.
 pub const PCB_SYNC: &str = "pcb_sync";
+/// Warnings that hold the PCB gate like errors: a net that goes nowhere, and a board nobody can
+/// program (ADR-0103). They stay warnings while the schematic is being drawn.
+pub const HOLDING: [&str; 2] = ["ERC-034", "ERC-035"];
 /// Findings quoted in a refusal message.
 const QUOTED: usize = 3;
 
@@ -22,6 +25,7 @@ const QUOTED: usize = 3;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GateCheck {
     pub check: &'static str,
+    /// Findings that hold the gate.
     pub errors: usize,
     /// The harness tool call that shows this check's findings.
     pub run: &'static str,
@@ -35,7 +39,7 @@ pub struct Gate {
     /// No check behind the gate has an error. Not a claim that the design is correct.
     pub clear: bool,
     pub checks: Vec<GateCheck>,
-    /// The error-level findings that hold the gate.
+    /// The findings that hold the gate.
     pub findings: Vec<Finding>,
     /// Identifies this project and exactly these findings; a waiver names it.
     pub fingerprint: String,
@@ -50,13 +54,16 @@ impl Gate {
                 "ERC" => "erc",
                 _ => "readability",
             };
+            let mut held = report.findings;
+            held.retain(|f| {
+                f.severity == Severity::Error || HOLDING.contains(&f.rule_id.as_str())
+            });
             rows.push(GateCheck {
                 check,
-                errors: report.errors,
+                errors: held.len(),
                 run,
             });
-            let errors = report.findings.into_iter();
-            findings.extend(errors.filter(|f| f.severity == Severity::Error));
+            findings.extend(held);
         }
         Gate {
             gate,
@@ -74,7 +81,7 @@ impl Gate {
             .checks
             .iter()
             .filter(|c| c.errors > 0)
-            .map(|c| format!("{} has {} error(s), see {}", c.check, c.errors, c.run))
+            .map(|c| format!("{} has {} finding(s) to fix, see {}", c.check, c.errors, c.run))
             .collect();
         let quoted: Vec<String> = self
             .findings
@@ -219,6 +226,26 @@ mod tests {
         let clear = pcb_sync(e.project());
         assert!(clear.clear, "{clear:?}");
         assert!(refusal(&Command::SyncSchematicToPcb, e.project()).is_none());
+    }
+
+    #[test]
+    fn a_name_that_goes_nowhere_holds_the_gate() {
+        let mut e = Engine::in_memory(Project::new("gate"));
+        let r1 = run(&mut e, place("R_0603", 101.6)).remove(0);
+        run(&mut e, no_connect(&r1, "1"));
+        let label = Command::LabelPin {
+            symbol_id: r1,
+            pin: "2".into(),
+            name: "NRST".into(),
+            kind: Default::default(),
+            scope: Default::default(),
+            power_style: None,
+        };
+        run(&mut e, label);
+        let g = pcb_sync(e.project());
+        assert!(!g.clear);
+        assert_eq!(g.checks[0].errors, 1, "{g:?}");
+        assert_eq!(g.findings[0].rule_id, "ERC-034");
     }
 
     #[test]

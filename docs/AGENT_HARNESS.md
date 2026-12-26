@@ -258,10 +258,10 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
 
 ## Board flow (DESK method; heuristics, not a certification)
 
-1. Mark where each supply enters the board: library connector pins are passive, so put a power
-   port (the PWR_FLAG equivalent) on the connector pin of every external rail and of GND:
-   `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Otherwise
-   ERC-003 reports "nothing drives it"; its fix text names the exact command.
+1. Mark where each supply enters the board: a connector pin, a battery or a test point on the
+   rail. A power port only names the net and draws it as a supply:
+   `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Without a source
+   ERC-003 reports that nothing feeds the rail.
 2. `SetBoardOutline`, `SyncSchematicToPcb`, `AutoPlace`, `render_board` (look at the placement and fix it).
    Keep copper out from under antennas (`AddRegion`) and pour the plane layers (`AddZone`) before you
    route. Then `AutoRoute` and `render_board` again.

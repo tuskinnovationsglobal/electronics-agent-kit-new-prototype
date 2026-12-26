@@ -572,11 +572,17 @@ pub(crate) fn release_data(p: &Project) -> Vec<Step> {
     out
 }
 
+/// Warnings that hold the PCB gate (ADR-0103).
+fn holds_like_an_error(f: &Finding) -> bool {
+    eak_intelligence::stage::HOLDING.contains(&f.rule_id.as_str())
+}
+
 /// The first error of `r` with the call that fixes it, or the check that shows it.
 fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option<Step> {
-    let f = r.findings.iter().find(|f| f.severity == Severity::Error)?;
+    let error = r.findings.iter().find(|f| f.severity == Severity::Error);
+    let f = error.or_else(|| r.findings.iter().find(|f| holds_like_an_error(f)))?;
     let advice = f.suggested_fix.as_deref().unwrap_or("");
-    let why = format!("{} error(s); first {}: {}. {advice}", r.errors, f.id, f.message);
+    let why = format!("{} error(s) in {}; first to fix {}: {}. {advice}", r.errors, r.check, f.id, f.message);
     if let Some(call) = fix(p, f) {
         let tool = call["tool"].as_str().unwrap_or_default().to_string();
         // The same repair twice in a row changes nothing: show the findings instead.
