@@ -425,16 +425,22 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .layer-manager > * { min-width: 0; }
 .layer-manager select, .layer-manager input:not([type="checkbox"]):not([type="radio"]) { max-width: 100%; }
 .table-scroll { overflow-x: auto; }
-/* The panel is about 240 px wide: six columns share it, so no column is cut. */
+/* The panel is about 240 px wide: six columns share it, so no column is cut. The fields are that
+   narrow, so they carry no spinner and no drop-down arrow: either would cover the value, and a
+   click on the middle of a field would land on the spinner and change the number. */
 .layer-manager .stackup { table-layout: fixed; min-width: 220px; }
-.layer-manager .stackup th, .layer-manager .stackup td { padding: var(--s-half) 1px; overflow-wrap: anywhere; vertical-align: bottom; }
-.layer-manager .stackup th { font-size: var(--fs-xs); }
-.layer-manager .stackup th:nth-child(1) { width: 17%; }
+.layer-manager .stackup th, .layer-manager .stackup td { padding: var(--s-half) 1px; vertical-align: bottom; }
+.layer-manager .stackup th { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.layer-manager .stackup td:first-child { font-size: var(--fs-xs); white-space: nowrap; }
+.layer-manager .stackup th:nth-child(1) { width: 19%; }
 .layer-manager .stackup th:nth-child(2) { width: 21%; }
-.layer-manager .stackup th:nth-child(3) { width: 12%; }
-.layer-manager .stackup th:nth-child(4) { width: 17%; }
+.layer-manager .stackup th:nth-child(3) { width: 11%; }
+.layer-manager .stackup th:nth-child(4) { width: 16%; }
 .layer-manager .stackup th:nth-child(5) { width: 13%; }
 .layer-manager .stackup td select, .layer-manager .stackup td input[type="number"] { width: 100%; min-width: 0; padding: 0 2px; font-size: var(--fs-xs); }
+.layer-manager .stackup td select { appearance: none; -webkit-appearance: none; background-image: none; text-overflow: ellipsis; }
+.layer-manager .stackup td input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.layer-manager .stackup td input[type="number"]::-webkit-inner-spin-button, .layer-manager .stackup td input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .route-blocked { stroke: var(--c-route-blocked); stroke-width: 0.15; stroke-dasharray: 0.3 0.3; pointer-events: none; }
 .track.preview.fixed { opacity: 0.8; stroke-dasharray: none; }
 
