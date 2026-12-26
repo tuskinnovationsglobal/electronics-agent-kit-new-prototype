@@ -10,6 +10,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { matches, SHORTCUTS } from "./design/shortcuts";
 import { applyTheme, loadTheme, type Theme } from "./design/theme";
+import { useApprovals } from "./agents/approvals";
+import { ApprovalsBar, ApprovalsDialog } from "./agents/ApprovalsDialog";
+import "./agents/approvals.css";
 import { onEnd } from "./agents/signIn";
 import { ModelSettings, type ConnectStart } from "./ModelSettings";
 import type { HomeTarget } from "./home/homeFacts";
@@ -51,6 +54,9 @@ export function App() {
   /** The open project's revision as the editors show it; `opened` stays the snapshot of opening. */
   const [live, setLive] = useState<{ id: string; revision: number } | null>(null);
   const onRevision = useCallback((id: string, revision: number) => setLive({ id, revision }), []);
+  // Agents wait for a person whatever workspace is shown (ADR-0131).
+  const approvals = useApprovals(opened?.project.id ?? null, live?.revision ?? null);
+  const [approving, setApproving] = useState(false);
   useRegistryVersion();
   const apps = listWorkspaces("app");
   const active = current === "home" || apps.some((a) => a.id === current) ? current : "eda";
@@ -131,7 +137,7 @@ export function App() {
     showWorkspace: show,
   });
 
-  const appAreas: ShellArea[] = apps.map((a) => ({ id: a.id, label: a.navLabel ?? a.label, icon: a.icon, title: a.title ?? a.label, shortcut: a.shortcut, current: active === a.id, run: () => show(a.id) }));
+  const appAreas: ShellArea[] = apps.map((a) => ({ id: a.id, label: a.navLabel ?? a.label, icon: a.icon, title: a.title ?? a.label, shortcut: a.shortcut, current: active === a.id, waiting: a.id === AGENTS_AREA ? approvals.pending.length : 0, run: () => show(a.id) }));
   const rail = (
     <ActivityBar
       project={{ title: opened ? `Project: ${opened.project.name}` : "Project Home", current: homeShown && !opened, run: () => show("eda") }}
@@ -194,6 +200,8 @@ export function App() {
           </div>
         ))}
       {tour === "floating" && opened && active === "eda" && <Tour floating onClose={closeTour} />}
+      {!approving && <ApprovalsBar pending={approvals.pending} onOpen={() => setApproving(true)} />}
+      {approving && <ApprovalsDialog approvals={approvals} onClose={() => setApproving(false)} />}
       {prefs && <SettingsDialog actions={null} theme={theme} onTheme={toggleTheme} onModel={(start) => (setPrefs(false), setSettings({ start }))} onTerminal={() => (setPrefs(false), show(TERMINAL_AREA))} onClose={() => setPrefs(false)} />}
       {settings && <ModelSettings start={settings.start} onClose={() => setSettings(null)} />}
     </div>

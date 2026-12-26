@@ -1,0 +1,21 @@
+{
+  "name": "R11 approval requests",
+  "description": "Approval requests (ADR-0131) in the real window. SETUP: two scripted agent sessions reach the app through its harness endpoint. One places a part; the other tries to delete it and is refused with a request id, then gives its reason. The request appears as a bar over the editor and as a count on the Agents entry; the dialog names the part, its owner and the reason; the person approves; the agent reads the decision and its unchanged command then runs. Denial, void, single use and the refusal of self-approval are covered by crates/eak-harness/src/approval.rs, src-tauri/tests/approvals.rs and src/agents/approvals.test.tsx.",
+  "steps": [
+    {"id":"home","do":"wait","title":"Project Home visible","selector":"main.home h1","timeout":60000},
+    {"id":"fixture","do":"fixture-project","title":"Create fixture project","name":"R11 Approvals Fixture","folder":"r11-approvals-fixture"},
+    {"id":"open","do":"click","title":"Open fixture from Recent projects","selector":"button.home-row","text":"R11 Approvals Fixture","expect":"nav[aria-label=\"Application menu\"]"},
+    {"id":"r11-draw","do":"fixture-agent-design","title":"R11: one agent draws a part (SETUP)","folder":"r11-approvals-fixture","agent":"r11-drawer","session":"r11-draw","tool":"PlaceSymbol","args":{"component_id":"C_0805","position":{"x":20000000,"y":40000000},"value":"100n"},"save":"part=created.0","shot":false},
+    {"id":"r11-none","do":"count","title":"R11: nothing waits for approval yet","selector":"[data-approvals-bar]","equals":0,"shot":false},
+    {"id":"r11-ask","do":"fixture-agent-design","title":"R11: another agent's deletion is refused and becomes a request (SETUP)","folder":"r11-approvals-fixture","agent":"r11-asker","session":"r11-ask","tool":"DeleteSymbol","args":{"symbol_id":"$saved:part"},"refused":"approval_required","save":"request=details.request.id","shot":false},
+    {"id":"r11-why","do":"fixture-agent-calls","title":"R11: the agent gives its reason (SETUP)","folder":"r11-approvals-fixture","mode":"apply","agent":"r11-asker","session":"r11-ask","calls":[{"tool":"approval_status","args":{"id":"$saved:request","reason":"not in the specification"}}],"shot":false},
+    {"id":"r11-bar","do":"wait","title":"R11: the request appears over the editor","selector":"[data-approvals-bar]","text":"Delete 1 symbol"},
+    {"id":"r11-badge","do":"wait","title":"R11: the Agents entry counts it","selector":"button[data-nav=\"agents\"] .ab-count","text":"1","shot":false},
+    {"id":"r11-review","do":"click","title":"R11: Review names the object and the reason","selector":"[data-approvals-bar] button","text":"Review","expect":"[role=\"dialog\"][aria-label=\"Approval requests\"] [data-approval]","expectText":"not in the specification"},
+    {"id":"r11-approve","do":"click","title":"R11: the person approves","selector":"[role=\"dialog\"][aria-label=\"Approval requests\"] button.danger","text":"Approve deletion","expect":"[role=\"dialog\"][aria-label=\"Approval requests\"] p[role=\"status\"]","expectText":"Approved once"},
+    {"id":"r11-gone","do":"count","title":"R11: the bar is gone","selector":"[data-approvals-bar]","equals":0,"shot":false},
+    {"id":"r11-told","do":"fixture-agent-calls","title":"R11: the agent receives the decision (SETUP)","folder":"r11-approvals-fixture","mode":"apply","agent":"r11-asker","session":"r11-ask","calls":[{"tool":"approval_status","args":{"id":"$saved:request"},"save":"by=request.decided_by"}],"shot":false},
+    {"id":"r11-delete","do":"fixture-agent-design","title":"R11: the same command now runs, once (SETUP)","folder":"r11-approvals-fixture","agent":"r11-asker","session":"r11-ask","tool":"DeleteSymbol","args":{"symbol_id":"$saved:part"},"save":"used=approval_request.id","shot":false},
+    {"id":"r11-close","do":"key","title":"R11: Escape closes the dialog","keys":"Escape","gone":"[role=\"dialog\"][aria-label=\"Approval requests\"]"}
+  ]
+}
