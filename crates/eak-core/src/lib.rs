@@ -6,6 +6,7 @@
 //! * `geom`     – exact integer geometry (nanometres).
 //! * `library`  – native component / symbol / footprint definitions.
 //! * `graphic`  – drawing primitives for symbol bodies and sheets (schema v3, ADR-0040).
+//! * `courtyard` – real courtyard shapes, hollow bodies and footprint keep-outs (schema v16, ADR-0121).
 //! * `libmeta`  – library identity, scope, maturity, catalogue and committed-definition references (ADR-0035).
 //! * `sexpr`    – bounded S-expression reader for library interchange files (import groundwork).
 //! * `ir`       – project, schematic, PCB, constraints, manufacturing config.
@@ -24,6 +25,7 @@
 
 pub mod budget;
 pub mod builtin;
+pub mod courtyard;
 pub mod datasheet;
 pub mod geom;
 pub mod graphic;
@@ -44,6 +46,7 @@ pub mod sexpr;
 pub mod units;
 pub mod version;
 
+pub use courtyard::*;
 pub use geom::{Nm, Point, Rect, Rotation};
 pub use graphic::{Graphic, LineStyle, Stroke};
 pub use ir::*;

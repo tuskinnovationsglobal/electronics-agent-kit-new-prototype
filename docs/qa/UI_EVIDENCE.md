@@ -131,3 +131,5 @@ Example (after `pcb` in `a1-menus.json`):
 Builds and runs happen in GitHub Actions only for this project. The script itself needs Linux,
 an X server, `tauri-driver`, `WebKitWebDriver`, `xdotool`, ImageMagick and Node 20+; see the
 workflow for the exact steps and environment (`EAK_APP`, `UI_SCENARIO`, `UI_OUT`).
+
+`scenarios/l6-layer-view.json` (PCB layer view) runs under `ui-evidence/l6`: a synthetic 6-layer oscilloscope-style board (`apps/desktop/src/render/sixLayerScope.json`) is built through the engine (`e2e/six-layer.mjs`); layer tabs, eye boxes and Edit › Delete selection are real X input. Each `layer-pixels` row samples the window at known board points and compares them with the Layers panel's colour inputs and the canvas background (`e2e/layer-view.mjs`): the board interior is untinted, the active layer is at full strength, other layers are dimmed, a hidden layer is gone. A screenshot counts only after the canvas frame counter is still and the window shows a marker (6 px, bottom right corner) set after that frame, so it cannot be a stale frame. To run one scenario alone, start the workflow by hand with `only` set to its file name without `.json`.

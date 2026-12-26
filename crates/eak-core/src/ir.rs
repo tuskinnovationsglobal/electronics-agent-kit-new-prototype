@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 
 pub type Id = String;
 
@@ -646,6 +646,13 @@ impl Side {
             Side::Bottom => CopperLayer::Bottom,
         }
     }
+
+    pub fn other(self) -> Side {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+        }
+    }
 }
 
 /// Copper foil thickness per ounce of weight (1 oz/ft² ≈ 34.8 µm).
@@ -1254,7 +1261,7 @@ pub struct Pcb {
     /// Keep-out and constraint regions (schema v4, ADR-0042).
     #[serde(default)]
     pub regions: BTreeMap<Id, crate::pcb_objects::Region>,
-    /// The floorplan: which sheets' parts go where (schema v16, ADR-0132).
+    /// The floorplan: which sheets' parts go where (schema v17, ADR-0132).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub floor_zones: BTreeMap<Id, crate::pcb_objects::FloorZone>,
     /// Text on silk or documentation layers (schema v4).
@@ -1443,7 +1450,7 @@ pub struct Constraints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
     /// Share of an area, in percent, that courtyards may take before it counts as full in the area
-    /// budget (schema v16, ADR-0132); absent = EAK's default.
+    /// budget (schema v17, ADR-0132); absent = EAK's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub courtyard_fill_limit_pct: Option<f64>,
     /// Circuits kept apart by insulation, by name (ADR-0110). Nets named here are assigned; the
@@ -1490,7 +1497,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 36),
-    ("DRC", 47),
+    ("DRC", 48),
     ("DFM", 12),
     ("MECH", 5),
     ("SRC", 12),

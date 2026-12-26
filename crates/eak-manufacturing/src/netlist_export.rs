@@ -102,7 +102,7 @@ pub fn ipc_d_356(p: &Project, status: &str) -> String {
                 PadKind::Smd => (
                     327,
                     " ".repeat(6),
-                    if fp.side == Side::Top {
+                    if pad.side_on(fp.side) == Side::Top {
                         1
                     } else {
                         bottom_access

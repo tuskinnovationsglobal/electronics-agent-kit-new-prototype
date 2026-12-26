@@ -9,6 +9,7 @@
 //! onto the board is placed whichever command, undo or import moved it. Everything that leaves
 //! waiting parts out (pictures, extents, geometry checks) asks here and counts them openly.
 
+use crate::courtyard::{CourtyardLoop, CourtyardRegion};
 use crate::geom::{point_in_polygon, polygon_area2, segments_intersect, Point, Rect};
 use crate::ir::{FootprintInstance, Id, Project, Sheet};
 use crate::library::FootprintDef;
@@ -70,7 +71,14 @@ impl BoardArea {
 
 /// Area of a footprint's courtyard (mm²); `None` for a part without a footprint to speak of (no
 /// courtyard and no pad), whose area is unknown, not zero.
+/// A hole in a real courtyard (the inside of a shield can) is room for other parts.
 pub fn courtyard_area_mm2(f: &FootprintDef) -> Option<f64> {
+    if !f.courtyard.is_empty() {
+        let mm2 = |l: &CourtyardLoop| polygon_area2(&l.flat()).unsigned_abs() as f64 / 2e12;
+        let one = |r: &CourtyardRegion| mm2(&r.outline) - r.holes.iter().map(mm2).sum::<f64>();
+        let area: f64 = f.courtyard.iter().map(one).sum();
+        return (area > 0.0).then_some(area);
+    }
     let r = local_box(f)?;
     let (w, h) = match (f.courtyard_half_w > 0, f.courtyard_half_h > 0) {
         (true, true) => (f.courtyard_half_w * 2, f.courtyard_half_h * 2),
@@ -246,5 +254,13 @@ mod tests {
         );
         f.pads.clear();
         assert_eq!(courtyard_area_mm2(&f), None);
+
+        // The real shape counts, less the room inside it.
+        let square = |side: i64| CourtyardLoop::rect(Rect::centered(Point::new(0, 0), side, side));
+        f.courtyard = vec![CourtyardRegion {
+            outline: square(10_000_000),
+            holes: vec![square(8_000_000)],
+        }];
+        assert_eq!(courtyard_area_mm2(&f), Some(36.0));
     }
 }
