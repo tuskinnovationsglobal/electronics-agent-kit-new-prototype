@@ -6,8 +6,8 @@ use eak_core::geom::to_mm;
 use eak_core::Project;
 use eak_engineering::copper::ItemKind;
 use eak_engineering::current::{net_currents, Basis, CopperCheck, NetCurrent};
-use eak_engineering::power_path::{self, Kind};
 use eak_engineering::ipc;
+use eak_engineering::power_path::{self, Kind};
 use std::collections::BTreeMap;
 
 /// A transistor rated for at least this much (A) is there to switch power.
@@ -49,8 +49,18 @@ pub(crate) fn weak_findings(
         if let Some(t) = p.pcb.tracks.get(id).filter(|_| w.kind == ItemKind::Track) {
             let oz = p.pcb.board.stackup.copper_oz(t.layer).unwrap_or(0.0);
             let Ok(need) = ipc::trace_width_mm(w.needs_a, !t.layer.is_outer(), oz, rise) else {
-                let message = format!("current sizing for {} failed: no copper weight on {}", w.net, t.layer.name());
-                f.push(finding("DRC-008", Error, message, vec![id.clone()], Some(t.a)));
+                let message = format!(
+                    "current sizing for {} failed: no copper weight on {}",
+                    w.net,
+                    t.layer.name()
+                );
+                f.push(finding(
+                    "DRC-008",
+                    Error,
+                    message,
+                    vec![id.clone()],
+                    Some(t.a),
+                ));
                 continue;
             };
             let message = format!(
@@ -131,7 +141,12 @@ pub(crate) fn undeclared(p: &Project, f: &mut Vec<Finding>) {
         }
     }
     for c in &path.converters {
-        for end in c.switch.iter().chain(&c.outputs).filter(|_| c.output_max_a.is_some_and(|a| a >= 2.0)) {
+        for end in c
+            .switch
+            .iter()
+            .chain(&c.outputs)
+            .filter(|_| c.output_max_a.is_some_and(|a| a >= 2.0))
+        {
             let n = nets.entry(&end.net).or_default();
             n.0.push(&c.refdes);
             n.1.push(&c.part);
@@ -162,8 +177,8 @@ pub(crate) fn undeclared(p: &Project, f: &mut Vec<Finding>) {
             finding("ERC-033", severity, message, objects, at)
                 .key(net)
                 .fix(format!(
-                    "Set the continuous current: SetNetCurrent {{\"net\": \"{net}\", \"amps\": ...}}."
-                )),
+                "Set the continuous current: SetNetCurrent {{\"net\": \"{net}\", \"amps\": ...}}."
+            )),
         );
     }
 }
