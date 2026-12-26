@@ -12,19 +12,20 @@ use crate::design::{append_jsonl, read_jsonl, FLOW_DIR};
 use crate::flow::{self, Facts, Release};
 use crate::proposal::ApplyMode;
 use crate::tools::{ErrorCode, Fail};
+use eak_core::Project;
 use eak_intelligence::stage::{
     carries_pcb_sync, pcb_sync, unchecked_edit_before_sync, Gate, PCB_SYNC,
 };
+use eak_manufacturing::GateWaiver;
 use eak_runtime::{store, Command, Engine};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
 
 /// The harness tool that reports the stage.
 pub const TOOL: &str = "design_stage";
 const RELEASE: &str = "release";
 /// Waivers, one JSON object per line, in the project's `design-flow` folder.
-const WAIVERS: &str = "stage-waivers.jsonl";
+pub(crate) const WAIVERS: &str = "stage-waivers.jsonl";
 /// Findings quoted in a refusal or a status; the total is always given.
 const SHOWN: usize = 20;
 
@@ -67,8 +68,19 @@ fn waiver(dir: Option<&Path>, gate: &str, fingerprint: &str) -> Option<Value> {
 
 /// Hold a PCB synchronisation until the schematic is verified: ERC evidence for the schematic as
 /// it stands (ADR-0036) and no ERC or readability error now, unless a person waived them.
-pub(crate) fn guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Result<(), Fail> {
-    flow::routing_guard(engine.project(), command)?;
+/// An automatic routing run is narrowed to what the routing gate lets through (ADR-0122); the
+/// answer says what is held back, or is null.
+pub(crate) fn guard(
+    engine: &Engine,
+    ctx: &CallContext,
+    command: &mut Command,
+) -> Result<Value, Fail> {
+    let held = crate::routing_gate::admit(engine.project(), engine.dir(), command)?;
+    sync_guard(engine, ctx, command)?;
+    Ok(held)
+}
+
+fn sync_guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Result<(), Fail> {
     if !carries_pcb_sync(command) {
         return Ok(());
     }
@@ -233,16 +245,14 @@ pub(crate) fn status(engine: &Engine, full: bool) -> Value {
         "pcb_verified"
     };
     let next = flow::step(engine, &Facts::of(p), verified, released);
-    let holds: Vec<Value> = flow::routing_holds(p, None)
-        .iter()
-        .map(|s| s.json(p))
-        .collect();
+    let routing = crate::routing_gate::Gate::of(p, engine.dir(), None).json();
     let mut sync = gate_json(engine, &sync, full);
     sync["clear"] = json!(sync["clear"] == json!(true) && evidence.is_none());
     sync["evidence_missing"] = json!(evidence);
     sync["waiver"] = json!(waived);
     let mut release = rel.json(engine, full);
     release["waiver"] = json!(accepted);
+    release["routing_waivers"] = json!(routing_waivers(engine.dir(), p));
     // A budget is for planning: once every part stands on the board, the placement answers it.
     let planning = !p.schematic.symbols.is_empty()
         && (p.pcb.footprints.is_empty() || !p.unplaced().is_empty());
@@ -258,19 +268,26 @@ pub(crate) fn status(engine: &Engine, full: bool) -> Value {
         "controlled_impedance": impedance_layers(p),
         "gates": {
             "pcb_sync": sync,
-            "routing": {"gate": "routing", "clear": holds.is_empty(), "blocked_by": holds},
+            "routing": routing,
             "release": release,
         },
         "note": "a gate is clear only when every check behind it ran and none failed; clear is not engineering sign-off",
     })
 }
 
+/// What a person waived at the routing gate, for gate reports and the release manifest (ADR-0122).
+/// It changes no verdict: DRC and the release gate still judge the finding.
+pub fn routing_waivers(dir: Option<&Path>, p: &Project) -> Vec<GateWaiver> {
+    crate::routing_gate::waivers(dir, p)
+}
+
 /// `eak gate waive <FINGERPRINT> <REASON>`: a person accepts the findings that hold the PCB gate,
-/// or the checks behind the release gate that could not run.
+/// or the checks behind the release gate that could not run. With finding ids or `part:REF` in place of
+/// the fingerprint: the placement findings that hold the routing gate (ADR-0122).
 /// Refused unless stdin is an interactive terminal and the typed phrase matches. Returns the
 /// process exit code.
 pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
-    use std::io::{BufRead, IsTerminal};
+    use std::io::IsTerminal;
     let Some(dir) = ctx.project.dir.as_ref() else {
         eprintln!("eak gate waive: no project (pass --project)");
         return 2;
@@ -278,6 +295,9 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
     if !std::io::stdin().is_terminal() {
         eprintln!("eak gate waive: needs an interactive terminal; a waiver is a human step and is not available to agents, MCP or `eak call`");
         return 1;
+    }
+    if crate::routing_gate::names_findings(fp) {
+        return crate::routing_gate::waive_cli(ctx, dir, fp, reason);
     }
     let env = crate::route::invoke(ctx, TOOL, &json!({"full": true}));
     let gates = &env["result"]["gates"];
@@ -322,17 +342,10 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         println!("  {rule}: {message}");
     }
     println!("This records YOUR decision to go on in spite of this. It fixes and checks nothing.");
-    let phrase = format!("waive {fp}");
-    print!("Type '{phrase}' to go ahead: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != phrase {
-        eprintln!("not waived");
-        return 1;
-    }
-    let who = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "unknown".into());
+    let who = match crate::approval::confirmed("gate waive", &format!("waive {fp}")) {
+        Ok(who) => who,
+        Err(code) => return code,
+    };
     let entry = json!({
         "ts_ms": store::now_ms() as u64,
         "gate": name,
@@ -340,7 +353,7 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         "project_id": env["project"]["id"],
         "revision": gate["revision"],
         "reason": reason,
-        "approved_by": format!("human:{who}"),
+        "approved_by": who,
         "via": "eak gate waive (interactive terminal)",
     });
     match append_jsonl(&dir.join(FLOW_DIR).join(WAIVERS), &entry) {
@@ -446,18 +459,18 @@ mod tests {
         let mut line =
             json!({"gate": PCB_SYNC, "fingerprint": g.fingerprint, "approved_by": "agent:x"});
         assert!(append_jsonl(&file, &line).is_ok());
-        let sync = Command::SyncSchematicToPcb;
-        assert!(guard(&e, &ctx, &sync).is_err(), "an agent cannot waive");
+        let mut sync = Command::SyncSchematicToPcb;
+        assert!(guard(&e, &ctx, &mut sync).is_err(), "an agent cannot waive");
         line["approved_by"] = json!("human:reviewer");
         assert!(append_jsonl(&file, &line).is_ok());
-        assert!(guard(&e, &ctx, &sync).is_ok());
+        assert!(guard(&e, &ctx, &mut sync).is_ok());
         assert_eq!(status(&e, false)["stage"], "schematic_verified");
         // One more unconnected part: new findings, so the old decision no longer covers them.
         let at = json!({"x": 152_400_000, "y": 101_600_000});
         let args = json!({"component_id": "R_0603", "position": at});
         call(&mut e, &ctx, "PlaceSymbol", args);
         run_erc(&mut e, &ctx);
-        assert!(guard(&e, &ctx, &sync).is_err());
+        assert!(guard(&e, &ctx, &mut sync).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
 

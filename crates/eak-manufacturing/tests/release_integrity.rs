@@ -4,8 +4,8 @@
 
 use eak_core::Project;
 use eak_manufacturing::{
-    compile, footprint_blockers, part_blockers, release_gates, statement_of, status_of,
-    verify_package_for, PackageStatus,
+    compile, compile_with_waivers, footprint_blockers, part_blockers, release_gates, statement_of,
+    status_of, verify_package_for, GateWaiver, PackageStatus,
 };
 use eak_runtime::{fixtures, Actor, Command, CommandRequest, Engine};
 use eak_validation::{dfm, drc, erc, mech, CheckState, Outcome};
@@ -72,6 +72,41 @@ fn unverified_footprints_block_release_and_name_the_parts() {
         assert!(blocking.contains(b), "{b} not in {blocking:?}");
     }
     assert_eq!(status_of(&blocking), PackageStatus::Draft);
+}
+
+/// ADR-0122: the manifest names what a person waived at the routing gate, and the waiver changes
+/// neither the status nor the reasons of the package.
+#[test]
+fn a_routing_waiver_is_on_the_manifest_and_releases_nothing() {
+    let e = board(true);
+    let p = e.project();
+    let reports = [
+        erc::run(p),
+        drc::run(p),
+        mech::run(p),
+        dfm::run(p, &dfm::fabricator_standard()),
+    ];
+    let refs: Vec<_> = reports.iter().collect();
+    let dir = std::env::temp_dir().join(format!("eak-waiver-{}", p.id));
+    let waiver = GateWaiver {
+        gate: "routing".into(),
+        finding: "DRC-007-0123456789ab".into(),
+        message: "courtyards of A1 and A2 overlap".into(),
+        reason: "the part is a ring".into(),
+        waived_by_person: "human:reviewer".into(),
+        ts_ms: 1,
+        revision: 1,
+        active: true,
+    };
+    let plain = compile(p, &refs, &dir).unwrap();
+    let with = compile_with_waivers(p, &refs, std::slice::from_ref(&waiver), &dir).unwrap();
+    assert_eq!(with.status, plain.status);
+    assert_eq!(with.blocking_reasons, plain.blocking_reasons);
+    assert_eq!(with.routing_waivers, [waiver]);
+    let text = std::fs::read_to_string(dir.join("manifest.json")).unwrap();
+    assert!(text.contains("\"waived_by_person\": \"human:reviewer\""));
+    assert!(plain.routing_waivers.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

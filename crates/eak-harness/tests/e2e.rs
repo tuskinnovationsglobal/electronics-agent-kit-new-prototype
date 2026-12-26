@@ -237,16 +237,18 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     let (_, task) = eak(&dir, &["call", "agent_task_status"]);
     assert_eq!(task["result"]["session_task"]["phase"], "blocked", "{task}");
     // A waiver is a person's step: refused without an interactive terminal.
-    let waive = ["gate", "waive", "0123456789abcdef", "good enough"];
-    let refused = Command::new(env!("CARGO_BIN_EXE_eak"))
-        .args(["--project", dir.to_str().unwrap()])
-        .args(waive)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(refused.status.code(), Some(1));
-    let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(said.contains("interactive terminal"), "{said}");
+    // So is one for a placement finding that holds the router (ADR-0122).
+    for what in ["0123456789abcdef", "DRC-007-0123456789ab", "part:R1"] {
+        let refused = Command::new(env!("CARGO_BIN_EXE_eak"))
+            .args(["--project", dir.to_str().unwrap()])
+            .args(["gate", "waive", what, "good enough"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(refused.status.code(), Some(1));
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("interactive terminal"), "{said}");
+    }
     // ERC evidence is revision-bound; the outline change before it is not a schematic change.
     let (_, erc) = eak(&dir, &["check", "erc"]);
     assert_eq!(erc["category"], "validation", "{erc}");
@@ -503,6 +505,9 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
     assert_eq!(result["views"].as_array().unwrap().len(), 2, "{v}");
     assert_eq!(result["drawn_bbox"]["max"]["x"], 9000000);
     assert!(result["unplaced"]["count"].is_u64(), "{v}");
+    let args = r#"{"view": "top", "region": {"min": {"x": 0, "y": 0}, "max": {"x": 9000000, "y": 9000000}}}"#;
+    let (code, v) = eak(&dir, &["call", "render_board", args]);
+    assert_eq!(code, 0, "{v}");
     let (_, v) = eak(&dir, &["call", "render_board", r#"{"region": [0, 0, 9]}"#]);
     assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
     let (_, v) = eak(&dir, &["call", "render_board", r#"{"png_size": 9}"#]);

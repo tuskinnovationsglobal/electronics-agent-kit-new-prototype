@@ -26,6 +26,7 @@ mod nets;
 mod pairs;
 pub mod partial;
 pub mod pin_pad;
+pub mod placement;
 mod plane_return;
 mod plane_webs;
 mod power_tree;

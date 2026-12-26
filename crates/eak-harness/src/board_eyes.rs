@@ -25,7 +25,7 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
         props(
             json!({
                 "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or layer:NAME with F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline. Several: separate with commas. Default: top, bottom and all"},
-                "region": {"type": "array", "items": {"type": "integer"}, "description": "crop to [x0, y0, x1, y1] in nm, y up"},
+                "region": {"type": ["array", "object"], "items": {"type": "integer"}, "description": "crop to [x0, y0, x1, y1] in nm, y up"},
                 "nets": {"type": "array", "items": {"type": "string"}, "description": "crop to these nets and highlight them"},
                 "include_unplaced": {"type": "boolean", "description": "show the parts parked beside the board too"},
                 "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "png"]}, "description": "default: both"},
@@ -133,12 +133,12 @@ fn region(
     waiting: &BTreeSet<Id>,
 ) -> Result<Option<Rect>, Fail> {
     if let Some(v) = args.get("region").filter(|v| !v.is_null()) {
-        let four: Result<[i64; 4], _> = serde_json::from_value(v.clone());
-        return match four {
-            Ok([x0, y0, x1, y1]) if x0 != x1 && y0 != y1 => {
-                let ends = [Point::new(x0, y0), Point::new(x1, y1)];
-                Ok(Rect::from_points(&ends))
-            }
+        // The corners as four numbers, or as `min` and `max` like the region of `run_check`.
+        let four = serde_json::from_value::<[i64; 4]>(v.clone()).ok();
+        let four = four.map(|[x0, y0, x1, y1]| [Point::new(x0, y0), Point::new(x1, y1)]);
+        let named = || serde_json::from_value::<Rect>(v.clone()).ok();
+        return match four.or_else(|| named().map(|r| [r.min, r.max])) {
+            Some([a, b]) if a.x != b.x && a.y != b.y => Ok(Rect::from_points(&[a, b])),
             _ => Err(invalid(
                 "region is [x0, y0, x1, y1]: opposite corners in nm",
             )),

@@ -36,3 +36,15 @@
 /* Border and title block, laid out by the engine exactly as on the exported page. */
 .sheet-frame line { stroke: var(--c-sheet-line); }
 .canvas .sheet-frame text { fill: var(--c-text); }
+/* A highlighted net: everything that is not on it steps back a little. */
+.net-active [data-wire-id]:not(.net-hi):not(.selected), .net-active .label:not(.net-hi):not(.selected), .net-active .symbol:not(.net-on):not(.selected),
+.net-active .sheet-graphic, .net-active .junction:not(.net-hi) { opacity: 0.45; }
+.junction.net-hi { fill: var(--info); }
+/* Pin table and net members in the Properties tab. */
+.pin-table { width: calc(100% - 2 * var(--s-2)); margin: 0 var(--s-2); border-collapse: collapse; font-size: var(--fs-sm); }
+.pin-table th { text-align: left; font-weight: 400; color: var(--fg-dim); }
+.pin-table th, .pin-table td { padding: var(--s-half) var(--s-half) var(--s-half) 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.inspector button.link { all: unset; cursor: pointer; font-family: var(--mono); color: var(--accent); }
+.inspector button.link:hover, .inspector button.link:focus-visible { text-decoration: underline; }
+.net-pins { list-style: none; margin: 0 var(--s-2); padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-half) var(--s-2); font-size: var(--fs-sm); }
+.probe-row { margin: var(--s-1) var(--s-2); }

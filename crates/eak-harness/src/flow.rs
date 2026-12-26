@@ -1,6 +1,7 @@
 //! What to do next, and what an edit changed (ADR-0102). `step` walks the design in the order a
 //! senior engineer works and returns the first thing that is not done, as one call with its
-//! arguments. `routing_guard` holds the router until placement and the engineering data are there.
+//! arguments. [`crate::routing_gate`] holds the router until placement and the engineering data are
+//! there.
 //! `release` is the exporter's own verdict: the harness has no second opinion about what a DRAFT
 //! is. `Watch` compares the checks before and after an edit.
 //!
@@ -8,20 +9,22 @@
 //! in `fill_in`; the argument check refuses it until it is replaced.
 
 use crate::design::{fingerprint, stored_spec};
-use crate::tools::{find_spec, Category, ErrorCode, Fail};
+use crate::routing_gate::Gate;
+use crate::tools::{find_spec, Category};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::pcb_objects::RegionObject;
 use eak_core::{CopperLayer, CourtyardLoop, LayerKind, Point, Project};
 use eak_engineering::area_budget::Fit;
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::courtyards::{self, Clash};
+use eak_engineering::courtyards;
 use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
 use eak_engineering::{netlist, power, power_path, routing_intel, sinks};
-use eak_runtime::{store, Command, Engine};
+use eak_runtime::{store, Engine};
+use eak_validation::placement;
 use eak_validation::report::project_hash;
 use eak_validation::{
-    dfm, drc, erc, gates, readability, suggested_current, CheckState, Finding, FixKind, GateState,
-    Report, Severity,
+    dfm, drc, erc, gates, readability, suggested_current, CheckState, Finding, GateState, Report,
+    Severity,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,14 +123,19 @@ pub(crate) fn headline(errors: usize, warnings: usize, unchecked: usize) -> Stri
 #[derive(Debug, Clone)]
 pub(crate) struct Step {
     pub(crate) name: &'static str,
-    tool: String,
-    arguments: Value,
-    why: String,
-    fill_in: Vec<&'static str>,
+    pub(crate) tool: String,
+    pub(crate) arguments: Value,
+    pub(crate) why: String,
+    pub(crate) fill_in: Vec<&'static str>,
 }
 
 impl Step {
-    fn new(name: &'static str, tool: &str, arguments: Value, why: impl Into<String>) -> Step {
+    pub(crate) fn new(
+        name: &'static str,
+        tool: &str,
+        arguments: Value,
+        why: impl Into<String>,
+    ) -> Step {
         Step {
             name,
             tool: tool.into(),
@@ -163,7 +171,7 @@ impl Step {
     }
 }
 
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     let shown: Vec<&str> = names.iter().take(12).map(String::as_str).collect();
     match names.len() - shown.len() {
         0 => shown.join(", "),
@@ -196,7 +204,7 @@ pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
             json!({"symbol_id": object, "pin": "<pin>", "use": "<input|output>"}),
         ),
         "DRC-004" => step("AutoRoute", json!({})),
-        "DRC-007" => Some(overlap_step(p, "fix", f, String::new())),
+        "DRC-007" => overlap_step(p, f),
         "DRC-010" | "DRC-011" => step("SyncSchematicToPcb", json!({})),
         "DRC-013" => step("StitchZones", json!({})),
         "DRC-008" | "DRC-027" => pin_currents(p, &object).and_then(|a| step("Batch", a)),
@@ -321,7 +329,7 @@ fn loaded_nets(p: &Project) -> Vec<String> {
 
 /// Data the router cannot do without: voltage and current of the power nets, impedance of the
 /// fast pairs. With `only`, for those nets alone.
-fn missing_data(p: &Project, only: Option<&[String]>) -> Vec<Step> {
+pub(crate) fn missing_data(p: &Project, only: Option<&[String]>) -> Vec<Step> {
     let c = &p.constraints;
     let wanted = |n: &String| only.is_none_or(|o| o.contains(n));
     let supply: Vec<String> = loaded_nets(p).into_iter().filter(wanted).collect();
@@ -386,7 +394,7 @@ fn parts_area(p: &Project) -> (f64, f64) {
     (area, longest)
 }
 
-fn outline_step(p: &Project) -> Step {
+pub(crate) fn outline_step(p: &Project) -> Step {
     let (area, longest) = parts_area(p);
     let up5 = |v: f64| ((v / 5.0).ceil() * 5.0).max(20.0);
     // 4:3, and never narrower than the longest part with room beside it.
@@ -398,45 +406,36 @@ fn outline_step(p: &Project) -> Step {
     Step::new("outline", "SetBoardOutline", json!({"points": points}), why)
 }
 
-/// Footprints whose centre is not on the board, by designator.
-fn off_board(p: &Project) -> Vec<(&str, &str)> {
-    let outline = p.pcb.board.outline_path();
-    let fps = p.pcb.footprints.values().filter(|f| !f.locked);
-    let mut out: Vec<(&str, &str)> = fps
-        .filter(|f| !point_in_polygon(f.position, &outline))
-        .map(|f| (f.refdes.as_str(), f.id.as_str()))
-        .collect();
-    out.sort_unstable();
-    out
-}
-
-fn move_step(name: &'static str, id: &str, why: String) -> Step {
+pub(crate) fn move_step(name: &'static str, id: &str, why: String) -> Step {
     let args = json!({"footprint_id": id, "position": {"x": "<nm>", "y": "<nm>"}});
     Step::new(name, "MoveFootprint", args, why).fill(&["position"])
 }
 
-/// The call that deals with a courtyard conflict: move a part (the inner one when it is too tall
-/// for its shield), or give a frame that its library draws filled its real shape.
-fn overlap_step(p: &Project, name: &'static str, f: &Finding, why: String) -> Step {
-    let parts = courtyards::courtyards(p);
-    let pair: Vec<_> = parts
-        .iter()
-        .filter(|s| f.objects.iter().any(|o| o == s.id))
-        .cloned()
-        .collect();
-    let meeting = courtyards::meetings(&pair).into_iter().next();
-    if let Some(Clash::TooTall { inner, .. }) = meeting.as_ref().map(|m| &m.clash) {
-        return move_step(name, inner, why);
+/// The call that deals with a courtyard conflict, for the `fix` of its finding.
+fn overlap_step(p: &Project, f: &Finding) -> Option<Step> {
+    let (found, _) = placement::overlaps(p);
+    let o = found.into_iter().find(|o| o.finding.id == f.id)?;
+    Some(match &o.enclosed {
+        Some(e) => shape_step(p, "fix", e, e.advice.clone())?,
+        None => move_step("fix", &o.mover, String::new()),
+    })
+}
+
+/// The call for a part whose courtyard holds others: give a frame that its library draws filled its
+/// real shape (ADR-0121). With too few parts inside to tell, read the library part first: a part is
+/// never told to leave a frame it may belong in (ADR-0122).
+pub(crate) fn shape_step(
+    p: &Project,
+    name: &'static str,
+    e: &placement::Enclosed,
+    why: String,
+) -> Option<Step> {
+    let component = &p.pcb.footprints.get(&e.outer)?.component_id;
+    if !e.frame {
+        let args = json!({"component_id": component});
+        return Some(Step::new(name, "describe_part", args, why));
     }
-    let frames = courtyards::filled_frames(&parts);
-    let framed = f.objects.iter().find_map(|id| {
-        let def = p.library.get(&p.pcb.footprints.get(id)?.component_id)?;
-        Some((id, *frames.get(id)?, def))
-    });
-    let Some((id, inside, def)) = framed else {
-        let id = f.objects.first().map_or("", String::as_str);
-        return move_step(name, id, why);
-    };
+    let def = p.library.get(component)?;
     let mut definition = json!(def);
     let outline = CourtyardLoop::rect(def.footprint.courtyard_box());
     definition["footprint"]["courtyard"] = json!([{
@@ -444,59 +443,9 @@ fn overlap_step(p: &Project, name: &'static str, f: &Finding, why: String) -> St
         "holes": [{"points": "<corners of the inner edge of the wall, nm>"}],
     }]);
     definition["footprint"]["body_cavity"] = json!({"clear_height": "<nm, from the datasheet>"});
-    let hint = courtyards::filled_frame_hint(p, id, inside);
-    let why = match why.is_empty() {
-        true => hint,
-        false => format!("{why}. {hint}"),
-    };
     let args = json!({"definition": definition});
-    Step::new(name, "UpsertComponentDefinition", args, why)
-        .fill(&["footprint.courtyard.holes", "footprint.body_cavity"])
-}
-
-/// What is wrong with the placement, as the call that goes on from there.
-fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
-    let off = off_board(p);
-    if let Some((first, id)) = off.first() {
-        let names: Vec<String> = off.iter().map(|(r, _)| r.to_string()).collect();
-        let why = format!(
-            "{} part(s) are not on the board: {}",
-            off.len(),
-            listed(&names)
-        );
-        if off.len() == p.pcb.footprints.len() {
-            return Some(Step::new("placement", "AutoPlace", json!({}), why));
-        }
-        if last != "AutoPlace" {
-            let args = json!({"only_unplaced": true});
-            return Some(Step::new("placement", "AutoPlace", args, why));
-        }
-        let why = format!("{why}. AutoPlace found no room for them: move {first} yourself, enlarge the board with SetBoardOutline, or allow passives below with AutoPlace {{\"bottom_passives\":true}}");
-        return Some(move_step("placement", id, why));
-    }
-    let overlap = facts.board_findings("DRC-007");
-    let f = overlap.first()?;
-    let why = format!("{} ({})", f.message, f.id);
-    let all = format!("{} overlap(s) in all", overlap.len());
-    // One part behind many overlaps is the one to move, or to correct in the library.
-    let causes = facts.drc.iter().flat_map(|r| &r.causes);
-    let mut shared = causes.filter(|c| {
-        f.trace.cause.as_ref() == Some(&c.id) && c.findings > 1 && c.objects.len() == 1
-    });
-    let Some(c) = shared.next() else {
-        return Some(overlap_step(p, "placement", f, format!("{why}; {all}")));
-    };
-    let id = &c.objects[0];
-    let hollow = p.pcb.footprints.get(id).is_some_and(|fp| {
-        let def = p.library.get(&fp.component_id);
-        def.is_some_and(|d| d.footprint.cavity().is_some())
-    });
-    if c.fix_kind == FixKind::Library || hollow {
-        let why = format!("{}; {all}", c.title);
-        return Some(overlap_step(p, "placement", f, why));
-    }
-    let why = format!("{}. {} {all}", c.title, c.fix);
-    Some(move_step("placement", id, why))
+    let step = Step::new(name, "UpsertComponentDefinition", args, why);
+    Some(step.fill(&["footprint.courtyard.holes", "footprint.body_cavity"]))
 }
 
 /// The ground net with the most pins.
@@ -602,7 +551,7 @@ fn outer_pour(p: &Project) -> Option<Step> {
 }
 
 /// A multilayer board in which no layer is a plane: every signal lacks its return path.
-fn stackup_step(p: &Project) -> Option<Step> {
+pub(crate) fn stackup_step(p: &Project) -> Option<Step> {
     let layers = &p.pcb.board.stackup.layers;
     if layers.len() < 4 || layers.iter().any(|l| l.kind == LayerKind::Plane) {
         return None;
@@ -803,7 +752,8 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
         }
         return Step::new("sync", "SyncSchematicToPcb", json!({}), why);
     }
-    if let Some(s) = placement(p, facts, &last).or_else(|| planes(p)) {
+    let gate = Gate::of(p, engine.dir(), None);
+    if let Some(s) = gate.placement_step(&last).or_else(|| planes(p)) {
         return s;
     }
     let open = facts.board_findings("DRC-004");
@@ -857,72 +807,6 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     }
     let why = "the outputs of this revision are written: report what was exported, what is unverified and what needs a person";
     Step::new("report", "run_gates", json!({}), why)
-}
-
-/// Whether a command is, or (in a batch) contains, an automatic routing run; its nets, or `None`
-/// for all of them.
-fn routes(c: &Command) -> Option<Option<Vec<String>>> {
-    match c {
-        // A dry run writes nothing: it may be asked for at any time.
-        c if c.is_dry_run() => None,
-        Command::AutoRoute { nets, .. } => Some(nets.clone().filter(|n| !n.is_empty())),
-        Command::RouteDiffPair { pair, .. } => Some(Some(vec![pair.clone()])),
-        Command::Batch { commands, .. } => commands.iter().find_map(routes),
-        _ => None,
-    }
-}
-
-/// What holds the router, first thing first.
-pub(crate) fn routing_holds(p: &Project, only: Option<&[String]>) -> Vec<Step> {
-    if p.pcb.board.outline.len() < 3 {
-        return vec![outline_step(p)];
-    }
-    if p.pcb.footprints.is_empty() {
-        let why = "there is no part on the board";
-        return vec![Step::new("sync", "SyncSchematicToPcb", json!({}), why)];
-    }
-    let mut out = vec![];
-    let facts = Facts::of(p);
-    let stale = facts.board_findings("DRC-010");
-    if let Some(f) = stale.first() {
-        let why = format!("{} ({})", f.message, f.id);
-        out.push(Step::new("sync", "SyncSchematicToPcb", json!({}), why));
-    }
-    out.extend(placement(p, &facts, ""));
-    out.extend(stackup_step(p));
-    out.extend(missing_data(p, only));
-    out
-}
-
-/// Hold `AutoRoute` until every part has its place and the router knows what the nets carry.
-pub(crate) fn routing_guard(p: &Project, command: &Command) -> Result<(), Fail> {
-    let Some(mut only) = routes(command) else {
-        return Ok(());
-    };
-    // A pair is routed whole, whichever member the call names.
-    if let Some(nets) = &mut only {
-        let named = p.constraints.diff_pairs.iter();
-        let named = named.filter(|d| nets.iter().any(|n| d.has(n)));
-        let both: Vec<String> = named
-            .flat_map(|d| [d.positive.clone(), d.negative.clone()])
-            .collect();
-        nets.extend(both);
-    }
-    let holds = routing_holds(p, only.as_deref());
-    let Some(first) = holds.first() else {
-        return Ok(());
-    };
-    let why: Vec<&str> = holds.iter().map(|s| s.why.as_str()).collect();
-    let next = match first.fill_in.is_empty() {
-        true => "send the call in `try`, then route again",
-        false => "replace the values in <> in the call in `try`, send it, then route again",
-    };
-    Err(Fail(
-        ErrorCode::Precondition,
-        format!("routing refused: {}", why.join("; ")),
-        json!({"gate": "routing", "stage": "pcb", "blocked_by": why, "next": next,
-               "try": first.call(p), "fill_in": first.fill_in}),
-    ))
 }
 
 /// The release verdict: what the exporter would write on the package.
@@ -1404,19 +1288,25 @@ mod tests {
             };
             p.pcb.footprints.insert(id, fp);
         }
-        let s = placement(&p, &Facts::compute(&p), "")
-            .expect("a step")
-            .json(&p);
+        let next = |p: &Project| Gate::of(p, None, None).placement_step("");
+        let s = next(&p).expect("a step").json(&p);
         assert_eq!(s["tool"], "UpsertComponentDefinition", "{s}");
         let f = &s["arguments"]["definition"]["footprint"];
         assert!(f["courtyard"][0]["holes"][0]["points"].is_string(), "{f}");
         assert!(s["why"].as_str().unwrap().contains("drawn filled"), "{s}");
-        // Fewer parts inside: an ordinary overlap, so a part moves.
-        p.pcb.footprints.remove("fp3");
-        let s = placement(&p, &Facts::compute(&p), "")
-            .expect("a step")
-            .json(&p);
+        // Fewer parts inside: it may be a solid part, so the library part is read first.
+        let mut two = p.clone();
+        two.pcb.footprints.remove("fp2");
+        let s = next(&two).expect("a step").json(&two);
+        assert_eq!(s["tool"], "describe_part", "{s}");
+        assert_eq!(s["arguments"]["component_id"], "FRAME", "{s}");
+        // One that stands on the pads of the large part has to move, not the large part.
+        for id in ["fp1", "fp3"] {
+            p.pcb.footprints.remove(id);
+        }
+        let s = next(&p).expect("a step").json(&p);
         assert_eq!(s["tool"], "MoveFootprint", "{s}");
+        assert_eq!(s["arguments"]["footprint_id"], "fp2", "{s}");
     }
 
     #[test]

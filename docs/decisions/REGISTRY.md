@@ -40,6 +40,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
 - **ADR 0127:** currents by sink, ERC-036, **schema version 15** (`fable/r7-sink-currents`).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
+- **ADR 0122:** the routing gate is quick, local and waivable by a person (engine stream R2).
 - **ADR 0132:** parts without a place, compact parking, area budget, floorplan zones, **schema version 18** (branch `fable/r12-floor-zones`).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 - **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).

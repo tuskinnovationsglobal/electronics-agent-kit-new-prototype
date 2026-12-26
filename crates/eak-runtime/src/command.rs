@@ -747,6 +747,9 @@ pub enum Command {
         /// A routed net whose length the pair should have.
         #[serde(default)]
         match_to: Option<String>,
+        /// See [`AutoRouteOptions::hold`]; a pair that is held itself never gets here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold: Option<RouteHold>,
     },
     /// Lengthen the tracks of a routed net, or of the short nets of a length group, with bumps
     /// (ADR-0126). Nothing is shortened.
@@ -1057,6 +1060,73 @@ pub struct AutoRouteOptions {
     /// Answer with what the run would do and write nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    /// What the routing gate holds back from this run (ADR-0122). The harness sets it; it is in no
+    /// tool schema, and it only ever takes nets and room away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<RouteHold>,
+}
+
+/// Nets and areas an automatic run leaves alone because of an open placement finding (ADR-0122).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteHold {
+    /// Nets with a pad on a part the finding names.
+    pub nets: Vec<String>,
+    pub areas: Vec<HeldArea>,
+}
+
+/// No new track or via enters this area.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldArea {
+    /// The finding it belongs to.
+    pub finding: String,
+    /// Empty = every copper layer.
+    pub layers: Vec<CopperLayer>,
+    pub outline: Vec<Point>,
+}
+
+impl RouteHold {
+    /// Whether an area for `net` with this outline would touch what is held.
+    fn meets(&self, net: &str, outline: &[Point]) -> bool {
+        let Some(b) = Rect::from_points(outline) else {
+            return false;
+        };
+        let mut held = self
+            .areas
+            .iter()
+            .filter_map(|a| Rect::from_points(&a.outline));
+        self.nets.iter().any(|n| n == net) || held.any(|a| a.intersects(&b))
+    }
+
+    /// The nets the run may route: those asked for (or all) without the held ones.
+    fn allowed(&self, p: &Project, asked: &Option<Vec<String>>) -> Vec<String> {
+        let all: BTreeSet<String> = match asked {
+            Some(nets) => nets.iter().cloned().collect(),
+            None => p
+                .pcb
+                .footprints
+                .values()
+                .flat_map(|f| f.pad_nets.values().cloned())
+                .collect(),
+        };
+        all.into_iter().filter(|n| !self.nets.contains(n)).collect()
+    }
+
+    /// Draw the held areas as keep-outs on the router's copy of the board.
+    fn block(&self, board: &mut Project) {
+        for (i, a) in self.areas.iter().enumerate() {
+            let id = format!("route_hold_{i}");
+            let region = Region {
+                id: id.clone(),
+                name: format!("open placement finding {}", a.finding),
+                outline: a.outline.clone(),
+                layers: a.layers.clone(),
+                forbid: [RegionObject::Tracks, RegionObject::Vias].into(),
+                min_track_width: None,
+                max_track_width: None,
+            };
+            board.pcb.regions.insert(id, region);
+        }
+    }
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -4999,12 +5069,21 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "set a board outline before routing".into(),
                 ));
             }
-            let settings = route_options(p, nets, options)?;
+            let mut settings = route_options(p, nets, options)?;
             // Areas for the nets that carry the load come first, so that the router works around
             // them. Only when the whole board is routed: a filtered call touches its nets, or its
             // region, alone.
+            let hold = options.hold.clone().unwrap_or_default();
             if nets.is_none() && options.region.is_none() {
                 for pour in eak_engineering::power_pour::plan(p) {
+                    if hold.meets(&pour.net, &pour.outline) {
+                        warnings.push(format!(
+                            "power pour: {} on {} was not drawn: an open placement finding holds that net or area",
+                            pour.net,
+                            pour.layer.name()
+                        ));
+                        continue;
+                    }
                     let id = new_id("zon");
                     warnings.push(format!(
                         "power pour: {} on {}, {:.1} A ({}) needs {:.1} mm of copper; DRC-008 checks its necks",
@@ -5028,7 +5107,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
             // No track may end up in the antenna area of a part (DRC-021).
-            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let mut board = eak_engineering::placement_intel::with_part_keepouts(p);
+            hold.block(&mut board);
+            if !hold.nets.is_empty() {
+                settings.nets = Some(hold.allowed(p, nets));
+            }
             let res = router::route(&board, &settings);
             let mut report = res.report();
             report.dry_run = options.dry_run;
@@ -5233,6 +5316,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             layer,
             via_points,
             match_to,
+            hold,
         } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
@@ -5262,7 +5346,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 max_seconds: None,
             };
             // No track may end up in the antenna area of a part (DRC-021).
-            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let mut board = eak_engineering::placement_intel::with_part_keepouts(p);
+            hold.iter().for_each(|h| h.block(&mut board));
             let res = router::route_pair(&board, &ask).map_err(|why| {
                 CommandError::Precondition(format!(
                     "the pair of {pair} was not routed, and nothing was written: {why}"
