@@ -266,7 +266,8 @@ impl<'a> NetPaths<'a> {
     fn way(&self, i: usize, j: usize) -> Length {
         let tree = &self.trees[i];
         let mut out = Length::default();
-        let (mut at, mut layer, mut via) = (j, None, None);
+        let mut at = j;
+        let (mut layer, mut via): (Option<usize>, Option<Point>) = (None, None);
         while let Some((before, piece)) = tree.prev[at] {
             let step = tree.dist[at] - tree.dist[before];
             if piece != usize::MAX {

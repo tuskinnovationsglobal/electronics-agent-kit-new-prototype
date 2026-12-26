@@ -2443,9 +2443,9 @@ fn unhide(g: &mut Grid, env: &Env, hidden: &BTreeSet<String>, placed: &[&Placed]
         let copper = env.geo.copper.iter();
         let left = copper.filter(|o| stack.index_of(o.layer) == Some(l) && !is_hidden(o, hidden));
         let left = left.map(|o| (&o.shape, env.net_ids.get(&o.net).copied().unwrap_or(MULTI)));
-        let new = placed.iter().flat_map(|pl| {
-            let own = pl.shapes.iter().filter(|(sl, _)| *sl == l);
-            own.map(|(_, s)| (s, pl.id))
+        let new = placed.iter().flat_map(move |pl| {
+            let own = pl.shapes.iter().filter(move |(sl, _)| *sl == l);
+            own.map(move |(_, s)| (s, pl.id))
         });
         let shut = env.track_keepouts.iter().filter(|k| k.layers[l]);
         let shut = shut.map(|k| (&k.shape, MULTI));

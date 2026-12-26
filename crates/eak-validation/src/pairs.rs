@@ -262,8 +262,8 @@ fn check_pair(
                 at,
             ));
         }
-        let of = |net: &str| p.pcb.vias.values().filter(|v| v.net == net).map(|v| v.diameter);
-        let widest = of(&pair.positive).chain(of(&pair.negative)).max().unwrap_or(0);
+        let own = p.pcb.vias.values().filter(|v| pair.has(&v.net));
+        let widest = own.map(|v| v.diameter).max().unwrap_or(0);
         let pitch = pair.width.unwrap_or(0) + pair.gap.unwrap_or(0);
         // Two vias side by side are at least a via and a gap apart.
         let most = (2 * pitch).max(widest + 2 * pair.gap.unwrap_or(widest)) as f64;
