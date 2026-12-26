@@ -30,6 +30,8 @@
 //!   ERC/DRC delta and applied by a person as one checkpointed `Batch`.
 //! * `weft`     – WEFT orchestration (ADR-0053): agent registry, delegated tasks, typed
 //!   messages and review verdicts in one journal; proposal conflict detection.
+//! * `ownership`, `approval`, `approval_request` – whose an object is, what an agent may delete, and
+//!   the requests a person decides in the app (ADR-0131).
 //! * `agent_files` – the `AGENTS.md` / `CLAUDE.md` notes in a project folder.
 //! * `cli`      – the `eak` command line.
 
@@ -37,6 +39,7 @@ pub mod activity;
 pub mod agent_files;
 pub mod agent_task;
 pub(crate) mod approval;
+pub mod approval_request;
 pub mod board_eyes;
 pub mod circuit_block;
 pub mod cli;
@@ -56,6 +59,7 @@ pub mod listing;
 pub mod make_part;
 pub mod mcp;
 pub mod memory;
+pub(crate) mod ownership;
 pub mod parts;
 pub mod proposal;
 mod quick;

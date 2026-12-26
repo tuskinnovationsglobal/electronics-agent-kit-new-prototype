@@ -1405,7 +1405,9 @@ mod tests {
         b.e = Engine::in_memory(eak_bench::big_board::build(0));
         assert!(!small(b.e.project()));
         let t = b.e.project().pcb.tracks.values().next().unwrap().clone();
-        let short = json!({"layer": "bottom", "a": t.a, "b": {"x": t.a.x + 4_000_000, "y": t.a.y}, "net": "SHORTED"});
+        let net = if t.net == "GND" { "+3V3" } else { "GND" };
+        let end = json!({"x": t.a.x + 4_000_000, "y": t.a.y});
+        let short = json!({"layer": "bottom", "a": t.a, "b": end, "net": net});
         let r = b.ok("AddTrack", short.clone());
         let d = &r["delta"];
         assert!(d["not_computed"].is_null(), "{d}");
@@ -1435,7 +1437,7 @@ mod tests {
             first["nets"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("SHORTED")),
+                .contains(&json!(net)),
             "{r}"
         );
         assert_eq!(b.e.project().revision, revision);
