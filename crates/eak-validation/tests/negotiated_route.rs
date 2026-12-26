@@ -959,17 +959,14 @@ fn balls_with_room_between_them_fan_out_beside_the_ball() {
     assert_eq!(count(&commit(&p, &res), "DRC-036"), 0);
 }
 
-/// 40 A from a small pad: no track can carry it, so the report asks for a copper area.
+/// 5 A along a strip too narrow for the 2.8 mm track it needs: the report asks for a copper area.
 #[test]
 fn a_current_no_track_can_carry_asks_for_a_pour() {
-    let mut p = empty("bms", 60.0, 40.0, layers(2, &[]));
-    let ends = [
-        (10.0, 20.0, "BAT"),
-        (50.0, 20.0, "BAT"),
-        (10.0, 24.0, "SIG"),
-    ];
-    pads(&mut p, "J1", Side::Top, (3.0, 3.0), &ends);
-    p.constraints.net_currents_a.insert("BAT".into(), 40.0);
+    let mut p = empty("bms", 60.0, 3.0, layers(2, &[]));
+    let ends = [(10.0, 1.5, "BAT"), (50.0, 1.5, "BAT")];
+    pads(&mut p, "J1", Side::Top, (1.5, 1.5), &ends);
+    p.constraints.temp_rise_c = 10.0;
+    p.constraints.net_currents_a.insert("BAT".into(), 5.0);
     let res = default_route(&p);
     let f = &res
         .outcomes
@@ -979,9 +976,9 @@ fn a_current_no_track_can_carry_asks_for_a_pour() {
         .failures[0];
     assert_eq!(f.reason, FailReason::PourNeeded, "{f:?}");
     let pour = f.pour.as_ref().unwrap();
-    assert!(pour.width > 3_000_000 && pour.vias > 1, "{pour:?}");
+    assert!(pour.width > 2_500_000 && pour.vias > 1, "{pour:?}");
     let area = eak_core::Rect::from_points(&pour.outline).unwrap();
-    assert!(area.contains(Point::mm(10.0, 20.0)) && area.contains(Point::mm(50.0, 20.0)));
+    assert!(area.contains(Point::mm(10.0, 1.5)) && area.contains(Point::mm(50.0, 1.5)));
     // The zone it asks for joins the net.
     let zone = eak_core::Zone {
         id: "z".into(),
@@ -1100,7 +1097,7 @@ fn a_run_without_time_returns_what_it_has() {
     assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
 }
 
-/// A 20 A net that has no way out, among a hundred tracks from an earlier run: every try to push
+/// A net of 18.8 mm wide tracks that has no way out, among a hundred tracks from an earlier run: every try to push
 /// them aside went over the whole board for every cell, which took more than ten minutes.
 #[test]
 fn a_wide_net_among_old_tracks_does_not_hang() {
@@ -1127,7 +1124,9 @@ fn a_wide_net_among_old_tracks_does_not_hang() {
         .map(|k| (8.0 + 7.5 * k as f64, 40.0, "VOUT"))
         .collect();
     pads(&mut p, "J1", Side::Top, (1.0, 0.3), &load);
-    p.constraints.net_currents_a.insert("VOUT".into(), 20.0);
+    let mut wide = p.constraints.default_class.clone();
+    (wide.name, wide.nets, wide.track_width) = ("load".into(), vec!["VOUT".into()], 18_800_000);
+    p.constraints.net_classes.push(wide);
     let begun = std::time::Instant::now();
     let res = default_route(&p);
     assert!(!res.failed_connections.is_empty());
