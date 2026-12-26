@@ -416,6 +416,9 @@ pub struct RouteResult {
     /// The search effort limit ended the negotiation early.
     #[serde(default)]
     pub effort_exhausted: bool,
+    /// The time limit ended the search with connections open.
+    #[serde(default)]
+    pub time_limited: bool,
     /// See `RouteReport`.
     #[serde(default)]
     pub crossing_region: Vec<String>,
@@ -923,6 +926,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         }
         last = left;
     }
+    run.result.time_limited = !open.is_empty() && opts.late();
     if opts.vias_in_pads {
         note_vias_on_pads(p, &pads, &mut run.result);
     } else if !open.is_empty() && guarded(p, &pads).contains(&true) {

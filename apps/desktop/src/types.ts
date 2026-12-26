@@ -433,6 +433,7 @@ export type Command =
   | { type: "DeleteLengthGroup"; name: string }
   | { type: "SetViaSpans"; spans: ViaSpanRule[] }
   | { type: "SetNetCurrent"; net: string; amps: number | null }
+  | { type: "SetPinCurrent"; symbol_id: Id; pins: string[]; amps: number | null; flow?: "sink" | "source" }
   | { type: "SetNetVoltage"; net: string; volts: number | null }
   | { type: "SetRuleConfig"; rule_id: string; config: RuleConfig | null }
   | { type: "SetClearanceCell"; a: ObjectClass; b: ObjectClass; clearance: Nm | null }
@@ -1521,6 +1522,8 @@ export interface Constraints {
   default_class: NetClass;
   net_classes?: NetClass[];
   net_currents_a?: Record<string, number>;
+  /** Current of single pins, by symbol id and pin number (schema v15, ADR-0127). */
+  pin_currents?: Record<string, Record<string, { amps: number; flow?: "sink" | "source" }>>;
   net_voltages_v?: Record<string, number>;
   temp_rise_c: number;
   max_component_height?: Nm | null;
