@@ -222,11 +222,16 @@ export function screwTerminal(c: Ctx) {
 }
 
 /** Board tails of a shell: signals flat behind it, mounting legs through or on the board. */
-function tails(t: Ctx, signals: LocalPad[], mounts: LocalPad[], shell: MaterialKey, legTop: number) {
+function tails(t: Ctx, signals: LocalPad[], mounts: LocalPad[], shell: MaterialKey, legTop: number, side = Infinity) {
   for (const q of signals) foot(t, q, M("tin"), 0.12, 0.72);
   for (const q of mounts) {
     if (q.drill !== null) lead(t, q, shell, legTop, leadWidth(q, 1.2), true);
-    else t.s.prism(shell, q.x, q.y, 0, 0.3, [q.sx * 0.7, q.sy * 0.7]);
+    else {
+      t.s.prism(shell, q.x, q.y, 0, 0.3, [q.sx * 0.7, q.sy * 0.7]);
+      // A mounting ear beside the shell is folded out of it.
+      const gap = Math.abs(q.x) - side;
+      if (gap > 0) t.s.prism(shell, Math.sign(q.x) * (side + gap / 2 - 0.05), q.y, CLEAR, 0.3, [gap + 0.1, q.sy * 0.7]);
+    }
   }
 }
 
@@ -282,7 +287,7 @@ export function shell(c: Ctx) {
       for (const z of k.both ? [g.z - g.h / 2 - 0.02, g.z + g.h / 2] : [g.z - g.h / 2 - 0.02]) s.prism(M("gold"), x, ty0 + 0.4 + (ty1 - ty0) * 0.25, z, z + 0.02, [step * 0.5, (ty1 - ty0) * 0.5]);
     }
   });
-  tails(t, signals, mounts, M("steel"), Math.min(1.2, k.h * 0.4));
+  tails(t, signals, mounts, M("steel"), Math.min(1.2, k.h * 0.4), k.w / 2);
 }
 
 /** Block connector with a shaped mouth: USB-B, RJ45, barrel jack, 3.5 mm jack. */

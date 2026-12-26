@@ -122,7 +122,14 @@ export function battery(c: Ctx) {
   const one = p.pads[0];
   const angle = Math.atan2(one.y, one.x);
   s.strip(M("steel"), [[r + 0.9, 0.5], [r + 0.9, cell + 1.35], [r * 0.35, cell + 1.15]], 0.25, Math.min(4, r * 0.5), 0, 0, angle);
-  for (const q of p.pads) foot(c, q, M("tin"), 0.35, 0.7, 1.2);
+  for (const q of p.pads) {
+    const [at, along] = [Math.hypot(q.x, q.y), Math.abs(q.x) >= Math.abs(q.y)];
+    const [len, wid] = along ? [q.sx, q.sy] : [q.sy, q.sx];
+    const inner = at - len / 2;
+    foot(c, q, M("tin"), 0.35, 0.7, 1.2);
+    // Solder tab out of the holder's side, down onto its pad.
+    if (q.drill === null && inner > r + 1) s.strip(M("tin"), [[r + 0.7, 0.6], [inner + 0.15, 0.6], [inner + 0.6, 0.2], [at, 0.2]], 0.3, wid * 0.7, 0, 0, Math.atan2(q.y, q.x));
+  }
 }
 
 /** Leaded fuse: a 5 x 20 mm glass tube in clips, or a moulded holder. */
