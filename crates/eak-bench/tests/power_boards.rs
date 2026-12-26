@@ -108,7 +108,9 @@ fn overloaded_power_parts_fail() {
         let head = format!("{part} ");
         let r = erc::run(p);
         let mut all = r.findings.into_iter();
-        all.find(|f| f.rule_id == rule && f.message.starts_with(&head))
+        all.find(|f| {
+            f.rule_id == rule && f.severity != Severity::Info && f.message.starts_with(&head)
+        })
     };
     for q in ["Q1", "Q2"] {
         let f = find(&p, "ERC-023", q).unwrap_or_else(|| panic!("no current finding for {q}"));
