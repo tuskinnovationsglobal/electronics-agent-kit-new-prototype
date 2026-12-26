@@ -2477,6 +2477,37 @@ impl Canvas {
         if good.is_none() && port {
             self.blocked = Some(net);
         }
+        if good.is_none() && port {
+            // DEBUG
+            let q = |p: Point| (p.x / G, p.y / G);
+            eprintln!(
+                "DBG blocked {} tips {:?} wires {:?}",
+                label.name,
+                c.tips.iter().map(|t| q(t.0)).collect::<Vec<_>>(),
+                c.wires.iter().map(|w| (q(w.a), q(w.b))).collect::<Vec<_>>()
+            );
+            eprintln!(
+                "DBG placed {:?}",
+                self.placed
+                    .iter()
+                    .map(|x| (x.part, q(x.at), x.pose.0))
+                    .collect::<Vec<_>>()
+            );
+            eprintln!(
+                "DBG wires {:?}",
+                self.wires
+                    .iter()
+                    .map(|w| (w.net, q(w.a), q(w.b)))
+                    .collect::<Vec<_>>()
+            );
+            eprintln!(
+                "DBG labels {:?}",
+                self.labels
+                    .iter()
+                    .map(|(l, _)| (l.name.clone(), q(l.position)))
+                    .collect::<Vec<_>>()
+            );
+        }
         if let Some(position) = good.or(places.first().copied()) {
             let l = at(position);
             let ink = draw::draw_label(&l);
