@@ -297,9 +297,13 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
         ("project_id", "optional check"),
         ("expected_revision", "current revision"),
         (crate::tools::PLANNED_AT, "planned on, if older"),
+        ("max_seconds", "then return what is finished"),
     ] {
-        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
-            p["description"] = json!(text);
+        let shared = schema.pointer_mut(&format!("/properties/{key}"));
+        if let Some(p) = shared.and_then(Value::as_object_mut) {
+            p.insert("description".into(), json!(text));
+            // `describe_tool` has the range, and a call is checked against it.
+            p.remove("minimum");
         }
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
