@@ -11,7 +11,7 @@ pub(crate) fn rule_info() -> RuleInfo {
     rule(
         RULE,
         "Protected copper",
-        "no track or via of another net splits a pour of a net with a declared current of 1 A or more, or any pour but ground over at most a quarter of the board, into more pieces of 2 mm² or more; no track of another net runs between the pads of a two-pad series part of a declared pair or a net with a target impedance",
+        "no track or via of another net splits a pour of a net with a known current of 1 A or more, or any pour but ground over at most a quarter of the board, into more pieces of 2 mm² or more; no track of another net runs between the pads of a two-pad series part of a declared pair or a net with a target impedance",
         "EAK default (engineering judgement, not a standard value)",
     )
 }

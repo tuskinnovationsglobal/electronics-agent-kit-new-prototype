@@ -2,14 +2,16 @@
 //!
 //! * **Pours that carry a load.** A pour on a signal layer is refilled around every new track, so a
 //!   track laid across it cuts it in two without breaking a spacing rule. Protected are the pours of
-//!   nets with a declared current, and pours of any other net but ground over at most a quarter of
+//!   nets with a known current (`current::net_currents`), and pours of any other net but ground over at most a quarter of
 //!   the board. Pads inside such a pour may be left for [`ESCAPE_NM`], to a via for instance.
 //! * **The gap under a series part of a controlled net**, such as the coupling capacitors of a pair:
 //!   a track between its pads runs across the signal.
 
 use crate::board::BoardGeometry;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
+use crate::current::net_currents;
 use crate::placement_intel::is_ground;
+use crate::power_path;
 use crate::reference::controlled_nets;
 use eak_core::{CopperLayer, Id, LayerKind, Nm, Point, Project};
 use std::collections::BTreeSet;
@@ -80,10 +82,10 @@ fn area_mm2(outline: &[Point]) -> f64 {
 
 /// The protected pours of the board.
 fn pours(p: &Project) -> Vec<&eak_core::Zone> {
-    let c = &p.constraints;
+    let currents = net_currents(p, &power_path::of_board(p));
     let board = area_mm2(&p.pcb.board.outline);
     let plane = |l: CopperLayer| p.pcb.board.stackup.kind_of(l) == Some(LayerKind::Plane);
-    let loaded = |net: &str| c.net_currents_a.get(net).is_some_and(|a| *a >= 1.0);
+    let loaded = |net: &str| currents.get(net).is_some_and(|c| c.amps >= 1.0);
     let zones = p.pcb.zones.values().filter(|z| z.outline.len() >= 3);
     zones
         .filter(|z| !z.net.is_empty() && !is_ground(&z.net) && !plane(z.layer))

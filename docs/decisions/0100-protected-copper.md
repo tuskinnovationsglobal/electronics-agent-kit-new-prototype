@@ -6,7 +6,7 @@
   spacing rule was broken; the bus was cut and nothing reported it. On a third a slow net ran under
   the coupling capacitors of two USB 3 pairs.
 - **Decision:**
-  - **Protected pours:** on signal layers, the pours of nets with a declared current of 1 A or more, and
+  - **Protected pours:** on signal layers, the pours of nets with a known current (ADR-0088) of 1 A or more, and
     of any other net but ground over at most a quarter of the board. Tracks of other nets keep out.
     They may leave a pad inside such a pour for 1 mm, to a via for instance; vias may stand in it.
   - **Gaps under series parts** with two pads, of a declared pair or a net with a target impedance, are
