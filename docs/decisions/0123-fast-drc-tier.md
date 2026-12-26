@@ -24,7 +24,7 @@
     them, it is refused whole. **It is off by default:** a batch may be one step of a rebuild that passes through a
     bad state, and existing callers would start to fail. The guide tells agents to send
     `["DRC-002","DRC-003"]` with every batch that draws copper.
-  - **Parts beside the board** (courtyard and pads wholly outside the box round the outline) are left out of the geometry rules
+  - **Parts beside the board** (`Project::unplaced()`, ADR-0132) are left out of the geometry rules
     and reported by one DRC-005 error that names them. Connectivity, netlist, current and requirement
     rules still see them, so their nets stay unrouted and the gates stay closed.
 - **Options considered:**

@@ -30,8 +30,9 @@ COMMANDS:
   guide                         print the agent guide
   playbook                      print the engineering playbook and its decision tree
   stage                         the design stage, what holds each gate, what to do next
-  gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
-                                interactive terminal only)
+  gate waive <FP> <REASON>      go ahead in spite of the PCB gate; with a finding id or
+                                part:REF, let the router pass a placement finding
+                                (a person, in an interactive terminal only)
   allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
                                 (a person, in an interactive terminal only)
   approvals [list]              deletions agents ask a person for; approve them in the EAK app
@@ -294,7 +295,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 (Some("waive"), Some(fp), Some(reason)) if !reason.is_empty() => {
                     crate::stage::waive_cli(&ctx, &fp, &reason.join(" "))
                 }
-                _ => usage("gate waive <FINGERPRINT> <REASON>"),
+                _ => usage("gate waive <FINGERPRINT|FINDING[,FINDING...]|part:REF> <REASON>"),
             };
         }
         "allow-destructive" => return crate::approval::allow_cli(&ctx, a(1).as_deref()),

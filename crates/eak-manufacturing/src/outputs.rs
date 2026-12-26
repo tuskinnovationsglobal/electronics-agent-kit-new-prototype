@@ -193,6 +193,7 @@ pub fn export(
         hardware_validation: HardwareValidation::NotValidated,
         gates,
         blocking_reasons: blocking,
+        routing_waivers: vec![],
         files: entries,
         statement: statement_of(status),
         not_verified: not_verified(),

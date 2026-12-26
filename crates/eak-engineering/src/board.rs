@@ -9,7 +9,7 @@
 use crate::copper::{self, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use crate::fill_view::{self, FillView};
 use crate::silk::{self, Stroke};
-use eak_core::{Id, Nm, PadKind, Point, Project, Rect, Side};
+use eak_core::{Id, Nm, PadKind, Point, Project, Side};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -97,30 +97,10 @@ pub fn holes(p: &Project) -> Vec<Hole> {
     out
 }
 
-/// Parts that have a footprint but no place yet: courtyard and pads lie wholly beside the box round
-/// the board outline, as a schematic-to-PCB synchronisation leaves them. None without an outline. A
-/// part that reaches over the edge is placed, and the edge rule judges it.
+/// Parts that have a footprint but no place yet: [`Project::unplaced`], the one definition of it
+/// (ADR-0132).
 pub fn not_placed(p: &Project) -> BTreeSet<Id> {
-    let outline = p.pcb.board.outline_path();
-    let Some(board) = Rect::from_points(&outline).filter(|_| outline.len() >= 3) else {
-        return BTreeSet::new();
-    };
-    let off = p.pcb.footprints.values().filter(|fp| {
-        let Some(def) = p.library.get(&fp.component_id) else {
-            return !board.contains(fp.position);
-        };
-        let d = &def.footprint;
-        let (w, h) = fp
-            .rotation
-            .apply_size(d.courtyard_half_w * 2, d.courtyard_half_h * 2);
-        let mut area = Rect::centered(fp.position, w, h);
-        for pad in &d.pads {
-            let (w, h) = fp.rotation.apply_size(pad.size_x, pad.size_y);
-            area = area.union(&Rect::centered(p.pad_position(fp, pad), w, h));
-        }
-        !area.touches(&board)
-    });
-    off.map(|fp| fp.id.clone()).collect()
+    p.unplaced()
 }
 
 /// The silkscreen legend of both sides, as fabricated (`silk::legend`).
