@@ -13,10 +13,22 @@ permissions:
   contents: read
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a run in progress finishes (a newer push waits its turn), so main always gets
+  # completed results during a merge sprint; on a branch a newer push supersedes the run.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  # Formatting alone, so its diff is readable in about a minute instead of after the whole build.
+  fmt:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
   windows:
     runs-on: windows-latest
     timeout-minutes: 90
@@ -29,7 +41,7 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           # One cache for every branch's Windows job, saved from main only.
@@ -60,10 +72,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: apps/desktop
         run: npm run build
-      - run: cargo fmt --all -- --check
-        if: ${{ !cancelled() }}
-      # A formatting failure still fails the job, but clippy and the tests run anyway so one
-      # round reports everything. --no-fail-fast does the same across test crates.
+      # Formatting is the `fmt` job above. --no-fail-fast reports every failing test crate in one round.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         if: ${{ !cancelled() }}
       - run: cargo test --workspace --locked --no-fail-fast

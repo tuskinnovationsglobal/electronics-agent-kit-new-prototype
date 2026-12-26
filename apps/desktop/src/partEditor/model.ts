@@ -77,8 +77,20 @@ export const normPad = (p: PadDef): PadDef => ({
   ...(p.kind === "tht" && p.plated === false ? { plated: false } : {}),
   mask_expansion: p.mask_expansion ?? null,
   paste_expansion: p.kind === "smd" ? (p.paste_expansion ?? null) : null,
+  ...(p.kind === "smd" && p.side === "back" ? { side: "back" as const } : {}),
 });
-export const normFootprint = (f: FootprintDef): FootprintDef => ({ name: f.name, pads: f.pads.map(normPad), courtyard_half_w: f.courtyard_half_w, courtyard_half_h: f.courtyard_half_h, body_height: f.body_height ?? null });
+export const normFootprint = (f: FootprintDef): FootprintDef => ({
+  name: f.name,
+  pads: f.pads.map(normPad),
+  courtyard_half_w: f.courtyard_half_w,
+  courtyard_half_h: f.courtyard_half_h,
+  body_height: f.body_height ?? null,
+  // The editor does not draw these; it keeps them, or saving would flatten the part (ADR-0121).
+  ...(f.body_height_assumed ? { body_height_assumed: true } : {}),
+  ...(f.courtyard?.length ? { courtyard: f.courtyard } : {}),
+  ...(f.body_cavity ? { body_cavity: f.body_cavity } : {}),
+  ...(f.keepouts?.length ? { keepouts: f.keepouts } : {}),
+});
 const normMap = (m: Record<string, string[]>) =>
   Object.fromEntries(
     Object.entries(m)
