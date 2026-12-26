@@ -395,8 +395,9 @@ impl Coupler<'_> {
             }
             others.push(pl.clone());
         }
-        let mut other = pair[1].tracks();
-        if !other.all(|(l, a, b, w)| self.apart(0, &pair[..1], (l, w), &[a, b])) {
+        let other: Vec<_> = pair[1].tracks().collect();
+        let clear = |&(l, a, b, w): &_| self.apart(0, &pair[..1], (l, w), &[a, b]);
+        if !other.iter().all(clear) {
             let why = "PAIR_GAP: the members come closer than the pair gap".to_string();
             return Err((None, (PairFail::NoEscape, why)));
         }
