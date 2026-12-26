@@ -556,7 +556,11 @@ fn a_fill_keeps_the_pair_rule_to_other_copper_and_drc_002_measures_it() {
     let r = drc::run_with(&p, &before);
     let found = errors(&r, "DRC-002");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].message.contains("net pair rule"), "{}", found[0].message);
+    assert!(
+        found[0].message.contains("net pair rule"),
+        "{}",
+        found[0].message
+    );
     let (have, need) = figures(found[0]);
     assert!((0.4..0.7).contains(&have) && need == 1.5, "{have} {need}");
     // A clearance-matrix cell counts the same way.
@@ -568,7 +572,9 @@ fn a_fill_keeps_the_pair_rule_to_other_copper_and_drc_002_measures_it() {
     });
     assert!(errors(&drc::run(&p), "DRC-002").is_empty());
     let r = drc::run_with(&p, &before);
-    assert!(errors(&r, "DRC-002")[0].message.contains("clearance matrix"));
+    assert!(errors(&r, "DRC-002")[0]
+        .message
+        .contains("clearance matrix"));
 }
 
 #[test]
@@ -609,7 +615,9 @@ fn parts_across_a_tested_barrier_need_a_rating_or_a_safety_class() {
     };
     assert!(reason(&check(None, false), "DRC-029").contains("isolation_voltage"));
     let low = check(Some(1000.0), false);
-    assert!(errors(&low, "DRC-029")[0].message.contains("rated for 1000 V"));
+    assert!(errors(&low, "DRC-029")[0]
+        .message
+        .contains("rated for 1000 V"));
     let good = check(Some(5000.0), false);
     assert!(errors(&good, "DRC-029").is_empty(), "{:?}", good.findings);
     assert!(!reason(&good, "DRC-029").contains("isolation_voltage"));
@@ -643,5 +651,8 @@ fn joining_two_domains_by_name_is_an_error() {
     let found = errors(&r, "ERC-005");
     assert_eq!(found.len(), 1);
     let said = &found[0].message;
-    assert!(said.contains("isolation domains ANALOG and LOGIC"), "{said}");
+    assert!(
+        said.contains("isolation domains ANALOG and LOGIC"),
+        "{said}"
+    );
 }

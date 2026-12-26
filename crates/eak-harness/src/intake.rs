@@ -757,9 +757,7 @@ mod tests {
             json!({"net": "vbus", "amps": 3}),
         );
         assert_eq!(r["result"]["resolved"][0]["used"], "VBUS");
-        let domain = |net: &str| {
-            json!({"domain": {"name": "HOT", "nets": [net], "working_v_rms": 48.0, "ovc": 1}})
-        };
+        let domain = |net: &str| json!({"domain": {"name": "HOT", "nets": [net], "working_v_rms": 48.0, "ovc": 1}});
         let (m, _) = refused(&mut e, &ctx, "SetIsolationDomain", domain("NOPE"));
         assert!(m.contains("domain.nets[0]"), "{m}");
         ok(&mut e, &ctx, "SetIsolationDomain", domain("vbus"));

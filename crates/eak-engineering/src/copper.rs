@@ -419,8 +419,13 @@ pub fn object_class(p: &Project, it: &CopperItem) -> ObjectClass {
 /// DRC-002 rule (net classes, net-pair rule, voltage and insulation, clearance-matrix cell) and
 /// the zone's own clearance. The fill keeps it and DRC-002 checks it.
 pub fn item_clearance(c: &Constraints, z: &Zone, net: &str, class: ObjectClass) -> f64 {
-    clearance::between(c, (z.net.as_str(), ObjectClass::Zone), (net, class), z.layer)
-        .max(z.clearance as f64)
+    clearance::between(
+        c,
+        (z.net.as_str(), ObjectClass::Zone),
+        (net, class),
+        z.layer,
+    )
+    .max(z.clearance as f64)
 }
 
 /// The smallest gap (nm) between the filled copper of two fills on one layer and the middle of

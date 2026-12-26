@@ -133,7 +133,10 @@ pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Findin
         .collect();
     let isolation = if domains.len() > 1 {
         let domains: Vec<&str> = domains.into_iter().collect();
-        format!("; this joins the isolation domains {}", domains.join(" and "))
+        format!(
+            "; this joins the isolation domains {}",
+            domains.join(" and ")
+        )
     } else {
         String::new()
     };

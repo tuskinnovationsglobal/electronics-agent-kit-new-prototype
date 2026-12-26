@@ -317,7 +317,10 @@ fn across_barriers(p: &Project, rules: &Voltages, f: &mut Vec<Finding>) -> Vec<S
         let Some((need, x, y)) = test.filter(|_| !isolation::is_y_capacitor(def)) else {
             continue;
         };
-        let ratings = def.ratings.iter().filter(|r| r.name.starts_with("isolation_voltage"));
+        let ratings = def
+            .ratings
+            .iter()
+            .filter(|r| r.name.starts_with("isolation_voltage"));
         let volts = ratings.map(|r| match r.unit.to_ascii_lowercase().starts_with("kv") {
             true => r.value * 1000.0,
             false => r.value,
@@ -685,7 +688,11 @@ pub(crate) fn check(
         let safety = barrier
             .is_some_and(|b| b.insulation != InsulationKind::Functional || b.test_v_rms.is_some());
         // An ordinary capacitor may fail short, which joins the circuits.
-        let severity = if capacitor && safety { Severity::Error } else { Severity::Warning };
+        let severity = if capacitor && safety {
+            Severity::Error
+        } else {
+            Severity::Warning
+        };
         f.push(
             finding(
                 "DRC-029",
