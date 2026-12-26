@@ -54,6 +54,16 @@ impl Series {
             .unwrap_or(v))
     }
 
+    /// The largest series value that is not above `v`.
+    pub fn at_most(self, v: f64) -> Result<f64, BlockError> {
+        let all = self.around(v)?;
+        Ok(all
+            .into_iter()
+            .rev()
+            .find(|x| *x <= v * (1.0 + 1e-9))
+            .unwrap_or(v))
+    }
+
     /// The smallest series value that is not below `v`.
     pub fn at_least(self, v: f64) -> Result<f64, BlockError> {
         let all = self.around(v)?;
@@ -79,12 +89,20 @@ fn with_prefix(v: f64, prefixes: &[(f64, &str)]) -> String {
 
 /// Resistor value text, e.g. `5.1k`.
 pub fn ohm_text(v: f64) -> String {
+    if v < 0.1 {
+        return with_prefix(v, &[(1e-3, "m")]);
+    }
     with_prefix(v, &[(1e6, "M"), (1e3, "k"), (1.0, "")])
 }
 
 /// Capacitor value text, e.g. `100n`.
 pub fn farad_text(v: f64) -> String {
     with_prefix(v, &[(1e-6, "u"), (1e-9, "n"), (1e-12, "p")])
+}
+
+/// Inductor value text, e.g. `4.7u`.
+pub fn henry_text(v: f64) -> String {
+    with_prefix(v, &[(1e-3, "m"), (1e-6, "u"), (1e-9, "n")])
 }
 
 /// Frequency text, e.g. `16MHz`.
@@ -107,6 +125,8 @@ mod tests {
         assert!(close(Series::E24.nearest(1850.0).unwrap(), 1800.0));
         assert!(close(Series::E24.at_least(130.0).unwrap(), 130.0));
         assert!(close(Series::E24.at_least(131.0).unwrap(), 150.0));
+        assert!(close(Series::E24.at_most(465.0).unwrap(), 430.0));
+        assert!(close(Series::E24.at_most(100.0).unwrap(), 100.0));
         assert!(close(Series::E24.at_least(9500.0).unwrap(), 10_000.0));
         assert!(close(Series::E96.nearest(31_000.0).unwrap(), 30_900.0));
         assert!(close(Series::E6.nearest(100e-9).unwrap(), 100e-9));
@@ -122,6 +142,7 @@ mod tests {
             (1e6, "1M"),
             (49_900.0, "49.9k"),
             (0.22, "0.22"),
+            (0.01, "10m"),
         ] {
             assert_eq!(ohm_text(v), text);
             assert!(close(parse_value(text).unwrap(), v));
