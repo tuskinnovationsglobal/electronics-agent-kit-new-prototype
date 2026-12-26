@@ -36,8 +36,6 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
 pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Report {
     let c = &p.constraints;
     let mut f: Vec<Finding> = Vec::new();
-    // Arc edges (schema v4) are checked on the flattened outline (chord error ≤ 10 µm).
-    let outline = &geo.outline;
     clock.lap("outline");
     let off = not_placed(p);
     // DRC-008 / DRC-027: what has to flow between the power parts of each net.

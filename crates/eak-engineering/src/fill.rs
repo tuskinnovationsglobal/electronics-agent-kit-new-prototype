@@ -8,9 +8,9 @@
 
 use crate::clearance;
 use crate::copper::{
-    adaptive_fill_pitch, core_center, drop_slivers, item_clearance, object_class, poly_boundary_dist, relief_rule,
-    remove_dead_islands, zone_clearance, zone_outranks, CopperItem, Core, ItemKind, ReliefMode,
-    ReliefRule, Shape, Spoke, ThermalRelief, ZoneFill, DIAG_SPOKE_DIRS, SPOKE_DIRS,
+    adaptive_fill_pitch, core_center, drop_slivers, item_clearance, object_class, poly_boundary_dist,
+    relief_rule, remove_dead_islands, zone_clearance, zone_outranks, CopperItem, Core, ItemKind,
+    ReliefMode, ReliefRule, Shape, Spoke, ThermalRelief, ZoneFill, DIAG_SPOKE_DIRS, SPOKE_DIRS,
 };
 use crate::spatial::CopperIndex;
 use eak_core::geom::point_in_polygon;
