@@ -1458,10 +1458,16 @@ impl<'a> Router<'a> {
             limit: self.reach(),
         };
         // A pad of a net with a plane gets a via of its own, not a track to the next pad's, unless
-        // the nearest place for one is far.
+        // the nearest place for one is far. The balls of a grid share vias, which leaves room for
+        // the tracks out of it.
+        let mut groups = job.groups.iter().enumerate();
+        let ball = groups.any(|(g, x)| {
+            let on = |a: &Point| self.env.balls.iter().any(|b| a.dist(*b) < 1_000.0);
+            find(uf, g) == from && x.pads.iter().any(on)
+        });
         let stack = &self.env.p.pcb.board.stackup;
         let layer = |g: &PourGoal| stack.kind_of(self.env.layers[g.plane]);
-        let own = if pours.iter().any(|g| layer(g) == Some(LayerKind::Plane)) {
+        let own = if !ball && pours.iter().any(|g| layer(g) == Some(LayerKind::Plane)) {
             let direct = Query { to: &[], ..query };
             let (end, steps) = search(&self.world, &direct, &mut self.scratch);
             self.work += steps;

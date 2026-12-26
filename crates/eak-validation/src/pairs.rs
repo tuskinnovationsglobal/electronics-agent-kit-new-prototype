@@ -236,9 +236,8 @@ fn check_neighbours(
         let up = net.to_ascii_uppercase();
         (up.contains("TX"), up.contains("RX"))
     };
-    let quiet = |net: &str| {
-        net.is_empty() || is_ground(net) || p.pcb.zones.values().any(|z| z.net == net)
-    };
+    let quiet =
+        |net: &str| net.is_empty() || is_ground(net) || p.pcb.zones.values().any(|z| z.net == net);
     let mut nets: BTreeMap<&str, Vec<&Track>> = BTreeMap::new();
     for t in p.pcb.tracks.values() {
         if !pair.has(&t.net) && !quiet(&t.net) {

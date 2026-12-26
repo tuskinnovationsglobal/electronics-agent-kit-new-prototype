@@ -656,6 +656,8 @@ struct Env<'a> {
     /// SMD pads vias keep off, with their plane: with `RouterOptions::vias_in_pads` only the ones
     /// narrower than a via.
     no_via_pads: &'a [(usize, Shape)],
+    /// Centres of the balls of ball grids.
+    balls: &'a [Point],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
@@ -1396,6 +1398,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         })
         .filter_map(|(pad, _)| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
+    let ball = |x: &&SmdPad| x.usage == PadUse::Ball;
+    let balls: Vec<Point> = pads.iter().filter(ball).map(|x| x.shape().bbox().center()).collect();
     for (_, s) in &no_via_pads {
         base.forbid_via(s, max_via_d / 2.0);
     }
@@ -1500,6 +1504,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         via_keepouts: &via_keepouts,
         guards: &guards,
         no_via_pads: &no_via_pads,
+        balls: &balls,
         inflate,
         hole_min,
         via_hole_inflate,
