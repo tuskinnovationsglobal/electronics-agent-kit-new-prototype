@@ -1551,6 +1551,29 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        // A supply pin that no capacitor will be wired to gets its port now, further out, before
+        // parts close it in.
+        let row = |k: usize| {
+            let on = |n: usize| {
+                b.decaps
+                    .iter()
+                    .filter(|(_, j)| anchor.nets[*j] == Some(n))
+                    .count()
+            };
+            anchor.nets[k].is_some_and(|n| on(n) != 1)
+        };
+        for (k, (at, out)) in outline.tips.iter().enumerate() {
+            let Some(n) = anchor.nets[k].filter(|n| self.nets[*n].common && row(k)) else {
+                continue;
+            };
+            if !c.is_wired(*at, n) {
+                let label = self.label_of(n)?;
+                let pin = Comp::pin(*at, *out);
+                if !c.stub(&pin, n, &label, STUB_LIMIT / 2, false) {
+                    c.stub(&pin, n, &label, STUB_LIMIT, true);
+                }
+            }
+        }
         for h in &mut c.holds {
             h.seg.b = step(h.seg.a, h.out, HOLD);
         }
