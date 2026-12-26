@@ -36,7 +36,7 @@ reviewed its results, and no output of it may be called ready for manufacture.**
 | Outputs | Gerber, Excellon, BOM, CPL, IPC-D-356 and JSON netlists, schematic PDF/SVG. Bound to a revision and labelled DRAFT while any gate blocks |
 | Exchange | KiCad board and schematic export (`eak export-kicad`), which lists what it leaves out; Specctra `.dsn` export and `.ses` import |
 | Simulation | ngspice `.op` and `.tran`, if installed; generic models only ([scope](docs/engineering/SIMULATION_SCOPE.md)); never evidence for a gate |
-| Agent tools | `eak` CLI and `eak-mcp`: 204 tools, 38 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
+| Agent tools | `eak` CLI and `eak-mcp`: 204 tools, 44 listed by default, the rest through `find_tools`. `render_schematic` and `render_board` give agents pictures to look at |
 | Agent workflow | Built-in [playbook](docs/agents/PLAYBOOK.md). Agents cannot update the PCB while ERC or readability has errors, nor export a non-draft package without clean ERC and DRC. Only a person can waive the PCB gate |
 | Desktop app | Simplified shell with 5 navigation entries; proposals to review; embedded terminal. The Agents panel picks a ready agent, and Claude Code and Codex answer in the chat; OpenCode, Gemini CLI and Kimi Code open in a terminal. It reads check results made by the CLI. 126 IPC commands |
 | Model providers | 12 cloud adapters, Ollama, LM Studio and custom endpoints; keys in the OS credential store |
@@ -53,7 +53,7 @@ ERC, DRC, DFM, MECH and SRC rule tables). Every report lists its own rules, `not
 
 | ERC | DRC | DFM | MECH | SRC (sourcing) | FP (footprint) | PP (pin-to-pad) | SCH (readability) |
 |---|---|---|---|---|---|---|---|
-| 32 | 35 | 10 | 5 | 12 | 9 | 5 | 15 |
+| 34 | 35 | 10 | 5 | 12 | 9 | 5 | 15 |
 
 Free IDs: [docs/decisions/REGISTRY.md](docs/decisions/REGISTRY.md).
 

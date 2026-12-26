@@ -13,7 +13,7 @@ your agent name and session, and lets EAK's deterministic validators (not you) j
 | MCP (stdio) | `eak mcp` or `eak-mcp` — e.g. `claude mcp add eak -- eak mcp` |
 | Any tool by name | `eak call <TOOL> '<ARGS_JSON>' --json` |
 
-List every tool with `eak tools --json`. MCP `tools/list` shows a core set (ADR-0083): find the rest
+`eak tools` names every tool on one line, `eak tools <NAME>` gives one schema. MCP `tools/list` shows a core set (ADR-0083): find the rest
 with `find_tools`, read a schema with `describe_tool`, and run any tool with `call_tool`. Start the
 server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full reference:
 `docs/ENGINEERING_API.md`.
@@ -21,19 +21,26 @@ server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full refer
 How to engineer with these tools, and what to do about each kind of finding, is in the playbook:
 `eak playbook`, or `guide {"topic":"playbook"}`.
 
-## Stages and gates (ADR-0083)
+## Stages and gates (ADR-0083, ADR-0102)
 
-`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate and
-which tool to run next. Two gates are enforced for agents:
+`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate, and in
+`next` the one call to make now: `tool`, `arguments` and `why`. Send it as it is. When `fill_in` is
+present, first replace the values in `<>`: they are figures only the designer knows, and EAK does not
+make them up. Three gates are enforced for agents:
 
 | Gate | Holds | Clear when |
 |---|---|---|
 | `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
-| `release` | `export_manufacturing {"draft":false}` | ERC and DRC have no error |
+| `routing` | `AutoRoute`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
+| `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
-A refusal is `precondition` with `details.gate`, the failing `checks` with the tool to `run`, and the
-findings. Disabling a rule does not open a gate. Only a person can waive `pcb_sync`, in an
-interactive terminal: `eak gate waive <FINGERPRINT> <REASON>`. A new error needs a new decision.
+A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a
+rule does not open a gate. Only a person can waive, in an interactive terminal:
+`eak gate waive <FINGERPRINT> <REASON>`. That covers `pcb_sync` findings, and release checks that could
+not run; a failing release check cannot be waived.
+
+Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
+there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call.
 
 ## Project context
 
@@ -46,7 +53,6 @@ Inside an EAK terminal session these are exported; flags and tool arguments over
 | `EAK_SESSION_ID` | your session id, recorded in the journal (`--session`) |
 | `EAK_AGENT_NAME` | your agent name, recorded in the journal (`--agent`) |
 | `EAK_HARNESS_SOCKET`, `EAK_HARNESS_TOKEN_FILE` | the desktop app's harness endpoint (informational; the CLI finds it from `<project>/.harness.json`) |
-| `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` | user opt-in for destructive commands (`--allow-destructive`): `DeleteSymbol`, `DeleteSheet`, `DeleteFootprint`, `DeleteZone`, `DeleteRegion`, `DeleteBoardCutout`, `DeleteRequirementItem`, `ClearRouting`, and a `Batch` containing one. Deleting a single wire, label, track, via, text or dimension needs no opt-in |
 | `EAK_HARNESS_APPLY_MODE=propose` | propose mode (`--propose`, ADR-0051): design tools build a proposal the user reviews and applies in EAK; the project does not change |
 
 There is no global "active project": every call names its project, and every response echoes
@@ -121,7 +127,7 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `add_circuit_block` (the `AddCircuitBlock` command: a computed USB-C, LDO, MCU, I2C, LED, crystal, reset or divider circuit; `docs/agents/CIRCUIT_BLOCKS.md`), `import_ses`, `import_kicad_part`, `make_part` (a part from a package name and a pin table), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
-| `manufacturing` | writes `output/rev-N/` only | `export_manufacturing` |
+| `manufacturing` | writes `output/rev-N/` or, for a draft, `output/rev-N-DRAFT-not-for-fabrication/`; nothing while a check has errors | `export_manufacturing` |
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
 | `knowledge` | none for the design; `knowledge_import` writes only `knowledge/index.json` | `knowledge_search`, `knowledge_lookup`, `knowledge_cite`, `knowledge_import` (ADR-0024): advisory text with source/page/revision/hash, **never a validation result** |
@@ -251,19 +257,20 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
 
 ## Board flow (DESK method; heuristics, not a certification)
 
-1. Mark where each supply enters the board: library connector pins are passive, so put a power
-   port (the PWR_FLAG equivalent) on the connector pin of every external rail and of GND:
-   `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Otherwise
-   ERC-003 reports "nothing drives it"; its fix text names the exact command.
-2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, `render_board` (look at the placement and fix it),
-   then `AutoRoute` (signals and power) and `render_board` again.
+1. Mark where each supply enters the board: a connector pin, a battery or a test point on the
+   rail. A power port only names the net and draws it as a supply:
+   `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Without a source
+   ERC-003 reports that nothing feeds the rail.
+2. `SetBoardOutline`, `SyncSchematicToPcb`, `AutoPlace`, `render_board` (look at the placement and fix it).
+   Keep copper out from under antennas (`AddRegion`) and pour the plane layers (`AddZone`) before you
+   route. Then `AutoRoute` and `render_board` again.
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted.
-3. Pour GND on **every** copper layer (`AddZone` per layer over the board), then
+3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then
    `StitchZones {"net":"GND"}`: escape via + short track for each GND SMD pad the pour of its
    own layer does not reach, and a stitching via for each pour island without one. Islands that
    touch no GND copper are dropped from the fill as dead copper.
-4. `run_check all`, then `run_gates`; fix what they report and repeat. Nothing here certifies
+4. `run_check all`; fix what it reports, supply what `not_checked` asks for, and repeat. Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
    capabilities (1-2 layers); `"eak_multilayer"` holds a 3-6 layer board to EAK's own defaults,
    which are no fabricator's figures. Without the argument the profile the project declares (`SetManufacturing`,
@@ -283,8 +290,8 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (re-read, re-plan, retry), `approval_required` (destructive command without the
-user's opt-in), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
+`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what you did not draw;
+a person runs `eak allow-destructive`), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
 `internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision.
 
