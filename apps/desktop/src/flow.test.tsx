@@ -82,7 +82,8 @@ beforeEach(() => {
         return proj;
       case "current_project":
         if (!proj) throw new Error("no project is open");
-        return proj;
+        // A new object on every read, as over the real IPC (views memoise on the snapshot).
+        return structuredClone(proj);
       case "close_project":
       case "close_project_by_id":
         lastClosed = proj;

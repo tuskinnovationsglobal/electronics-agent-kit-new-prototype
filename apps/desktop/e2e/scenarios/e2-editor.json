@@ -176,18 +176,18 @@
       "shot": false
     },
     {
-      "id": "fx-deselect",
-      "do": "menu",
-      "title": "FX: Edit › Clear selection",
-      "menu": "Edit",
-      "item": "Clear selection",
-      "shot": false
-    },
-    {
       "id": "fx-no-selbar",
       "do": "absent",
-      "title": "FX: no selection bar while nothing is selected",
+      "title": "FX: Esc cleared the selection: no selection bar",
       "selector": "section[aria-label=\"Schematic view\"] [role=\"group\"][aria-label=\"Selection\"]"
+    },
+    {
+      "id": "a5-right-panel",
+      "do": "menu",
+      "menu": "View",
+      "item": "Show Properties",
+      "expect": "section[aria-label=\"Properties\"]",
+      "title": "View › Show Properties opens the right panel (closed by default in the schematic; a pick would open it too)"
     },
     {
       "id": "fx-canvas-before",
@@ -252,14 +252,6 @@
       "shot": false
     },
     {
-      "id": "a5-right-panel",
-      "do": "menu",
-      "menu": "View",
-      "item": "Show Properties",
-      "expect": "section[aria-label=\"Properties\"]",
-      "title": "View › Show Properties opens the right panel (closed by default in the schematic)"
-    },
-    {
       "id": "a5-label-tool",
       "do": "menu",
       "title": "A5: Place › Net / power label: the inspector shows the Label tool's options",
@@ -307,16 +299,8 @@
     {
       "id": "a5-esc",
       "do": "key",
-      "title": "A5: Esc clears the canvas selection (Edit › Clear selection clears the workspace selection)",
+      "title": "A5: Esc clears the selection: the inspector shows the document (sheet size)",
       "keys": "Escape",
-      "shot": false
-    },
-    {
-      "id": "a5-clear",
-      "do": "menu",
-      "title": "A5: Edit › Clear selection: the inspector shows the document (sheet size)",
-      "menu": "Edit",
-      "item": "Clear selection",
       "expect": "section[aria-label=\"Properties\"][data-mode=\"document\"] [data-field=\"size\"]"
     },
     {

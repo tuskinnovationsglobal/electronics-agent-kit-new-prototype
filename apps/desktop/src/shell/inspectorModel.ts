@@ -13,6 +13,7 @@ import { trackEdit, widthFromMm } from "../routeTool";
 import type { Command, CopperLayer, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { trackLengthNm, viaLayerNames } from "../pcbNet";
+import type { NetHighlight } from "../tools/schematic/nets";
 import { moveSymbolsTo } from "../tools/schematic/selection";
 import { sheetsInOrder } from "./sheets";
 
@@ -55,6 +56,10 @@ export interface EditorContext {
   selection: SelectionRef;
   /** The sheet the schematic editor shows (document mode). */
   sheetId?: Id | null;
+  /** The single pin picked (schematic); `selection` is then empty. */
+  pin?: { symbolId: Id; pin: string } | null;
+  /** The net the editor highlights: the picked wire's, label's or pin's, or one shown from elsewhere. */
+  net?: NetHighlight | null;
   /**
    * Editing operations the editor offers the action registry (slice B3), by registry action id:
    * whether each can run now (or why not) and how to run it. The state is part of what is
@@ -199,7 +204,7 @@ type LibraryPart = NonNullable<Snapshot["project"]["library"]>[string] & {
   /** Symbol pin number to pad numbers. */
   pin_map?: Record<string, string[]>;
 };
-const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId] as LibraryPart | undefined;
+export const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId] as LibraryPart | undefined;
 /** "Maker MPN" from the part's library definition, or "not set". */
 const mpnText = (s: Snapshot, componentId: string) => {
   const d = defOf(s, componentId);
@@ -267,7 +272,8 @@ function symbolFields(s: Snapshot, ids: Id[]): PropModel {
         },
       },
       { id: "mirror", label: "Mirrored", ...common(syms.map((y) => (y.mirror ? "yes" : "no"))) },
-      { id: "footprint", label: "Footprint", ...common(syms.map((y) => (Object.values(s.project.pcb.footprints).some((f) => f.symbol_id === y.id) ? "on the PCB" : "not on the PCB yet"))) },
+      { id: "footprint", label: "Footprint", ...common(syms.map((y) => defOf(s, y.component_id)?.footprint?.name || "none in the library part")) },
+      { id: "on-pcb", label: "On the PCB", ...common(syms.map((y) => (Object.values(s.project.pcb.footprints).some((f) => f.symbol_id === y.id) ? "yes" : "not yet"))) },
       { id: "mpn", label: "Manufacturer / MPN", ...common(syms.map((y) => mpnText(s, y.component_id))) },
       unavailable("supplier", "Supplier part"),
       unavailable("bom", "In BOM / in PCB"),

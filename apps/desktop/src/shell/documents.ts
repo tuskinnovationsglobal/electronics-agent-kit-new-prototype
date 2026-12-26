@@ -106,14 +106,18 @@ export function closeDoc(st: DocState, id: string): DocState {
   return { open, active };
 }
 
-/** The documents that are drawn: the active one, plus its schematic/PCB counterpart when split view is on. */
-export function visibleDocs(st: DocState, docs: Doc[], split: boolean): Doc[] {
+/**
+ * The documents that are drawn: the active one, plus its schematic/PCB counterpart when split view is
+ * on: `beside` (the sheet used last) when it is open, else the first open one.
+ */
+export function visibleDocs(st: DocState, docs: Doc[], split: boolean, beside: string | null = null): Doc[] {
   const byId = new Map(docs.map((d) => [d.id, d]));
   const active = st.active ? byId.get(st.active) : undefined;
   if (!active) return [];
   const board = (k: DocKind) => k === "schematic" || k === "pcb";
   if (!split || !board(active.kind)) return [active];
-  const other = st.open.map((id) => byId.get(id)).find((d) => d && board(d.kind) && d.kind !== active.kind);
+  const others = st.open.map((id) => byId.get(id)).filter((d) => d && board(d.kind) && d.kind !== active.kind);
+  const other = others.find((d) => d?.id === beside) ?? others[0];
   if (!other) return [active];
   return active.kind === "schematic" ? [active, other] : [other, active];
 }
