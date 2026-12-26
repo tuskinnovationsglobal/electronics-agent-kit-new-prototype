@@ -30,7 +30,6 @@ use eak_validation::memo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// File (inside the project folder) recording every harness call: who, what, outcome, revision.
