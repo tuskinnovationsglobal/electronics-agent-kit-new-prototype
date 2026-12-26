@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Stand-in for a coding agent CLI in the t2 UI evidence scenario: no model, no network. It runs
 // one `eak` command as an agent would, shows activity for a while, then waits for the person.
-const { execFileSync } = require("node:child_process");
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 
 console.log(`Test agent (not Claude Code), recorded as ${process.env.EAK_AGENT_NAME ?? "nothing"}`);
-const notes = require("node:fs").readFileSync("AGENTS.md", "utf8").split("\n")[0];
+const notes = fs.readFileSync("AGENTS.md", "utf8").split("\n")[0];
 console.log(`AGENTS.md: ${notes}`);
 execFileSync("eak", ["exec", "0", JSON.stringify({ type: "AddSheet", name: "Agent sheet" })], { stdio: "ignore" });
 console.log("Added a sheet with eak exec");

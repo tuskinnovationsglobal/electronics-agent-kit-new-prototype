@@ -142,7 +142,7 @@ crates: [docs/DEVELOPER_OVERVIEW.md](docs/DEVELOPER_OVERVIEW.md#repository-map).
 
 ## Development
 
-Work on a branch and open a pull request. Builds and tests run on GitHub Actions, and 40 scenarios drive
+Work on a branch and open a pull request. Builds and tests run on GitHub Actions, and 42 scenarios drive
 the app in a real window there ([docs/qa/UI_EVIDENCE.md](docs/qa/UI_EVIDENCE.md)).
 Rules: [AGENTS.md](AGENTS.md). Setup: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 Direction: [ROADMAP.md](ROADMAP.md). Changes: [CHANGELOG.md](CHANGELOG.md).
