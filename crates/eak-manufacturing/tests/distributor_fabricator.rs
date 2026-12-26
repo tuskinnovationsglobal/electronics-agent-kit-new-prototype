@@ -296,6 +296,7 @@ fn bom_csv_neutralises_formula_injection() {
         actor: Actor::human(),
     };
     b.run(Command::SetSymbolValue {
+        tolerance_pct: None,
         symbol_id: id,
         value: "=HYPERLINK(\"http://x\")".into(),
     })

@@ -30,3 +30,55 @@
 - **Consequences:** Solder mask, plating and etch taper are still not modelled, and an edge-coupled pair
   over one plane on an inner layer stays UNKNOWN. The tests compare with Cohn's exact solution (IRE
   Trans. MTT-2, 1954) and with a finite-difference field solution written for the test.
+
+## 2. How a circuit uses a pin
+- **Context:** A library calls an MCU pin bidirectional, because it can be. In one circuit it only reads
+  a signal, and ERC-014 warned about every output that drives such a pin.
+- **Decision:**
+  - `SymbolInstance.pin_uses` (schema v17) holds, per pin number, `input`, `output`, `bidirectional` or
+    `open_drain`. `SetPinUse {symbol_id, pin, use}` sets it, null removes it.
+  - The library stays the limit: only a bidirectional pin has a choice. An input declared an output is
+    refused; a wrong library type is corrected in the library part.
+  - `SymbolInstance::pin_type` is the one place that applies a use. The netlist carries its result, so
+    ERC-004, ERC-014, ERC-015 and the review rules follow it. An agent may declare a use: it moves the
+    checks to that use and switches none off (an output against an output is ERC-004, an error).
+  - Without a declaration, the output of a part in the category Amplifier into a bidirectional pin is
+    not reported: it is an analogue signal, and the pin can only be measuring it. The report says so.
+- **Consequences:** The firmware is not checked against the declaration.
+
+## 3. Outputs of converters, and what feeds a rail
+- **Context:** ERC-031 followed the switch pin through one inductor or diode, so a SEPIC, Ćuk or Zeta
+  converter had no recognised output. ERC-003 called a rail behind a filter resistor, or behind the
+  inductor of a converter whose switch pin is typed as an output, "fed by nothing".
+- **Decision:**
+  - When nothing is found directly, the search crosses a capacitor from the switch node. Behind it, an
+    inductor to ground with a diode is a SEPIC; a diode to ground with an inductor is a Ćuk or Zeta. The
+    bootstrap capacitor is never taken for one. A coupled inductor counts when one net is left for the
+    output.
+  - A person can declare the output net: `eak converter-output <REF> <NET>` in an interactive terminal
+    (`SetConverterOutput`, stored as `converter_output`). It is refused for agents. The net must exist, not
+    be ground, input or switch node, and be reachable from the converter through power parts. The
+    declaration waives nothing: ERC-031 checks the capacitors of that net.
+  - ERC-003 passes resistors up to 100 Ω (10 Ω before), takes the switch node or output of a converter as
+    a source, except for that converter's own input, and names the resistor when a source reaches the
+    rail only through a larger one. That stays an error.
+
+## 4. Tolerance of a value
+- **Decision:** `SymbolInstance.tolerance_pct` (schema v17). `49.9 1%`, `10k ±0.1%` or `100n +/-10%` typed
+  as a value is split into value and tolerance; `SetSymbolValue` also takes `tolerance_pct`. Drawings, the
+  KiCad export and the parts lists show both together, and parts of different tolerance are different lines.
+  The parts list names a library part whose `tolerance` rating is worse than asked for.
+- **Migration:** only the version number changes. A tolerance inside an older value text stays there and
+  is read from it.
+
+## 5. Axes, lookups and inferred voltages
+- **Axes:** y points up on sheets, symbols, footprints and the board. Every position argument, `get_board`,
+  the guide and the playbook say so. Gerber, drill, placement, DSN and STEP files keep it. Pictures and KiCad
+  files count y downwards, and so does the `offset_mm` of a 3D model.
+- **Lookups:** a part or net id nobody has is refused with up to five of the most alike (`details.nearest`),
+  measured by shared letter pairs. Nothing is chosen for the caller.
+- **Inferred voltages:** DRC-002 already bounds the voltage of an undeclared net from the supplies of the
+  parts on it. `get_netlist` now shows that bound as `inferred_voltage` with the net it comes from, next to
+  the declared `voltage_v`. It is not stored as a voltage and no rule reads it as declared: a shortfall that
+  rests on it stays UNKNOWN. Writing the bound into the project would turn a guess into a declaration and
+  could pass a creepage check nobody answered for.
