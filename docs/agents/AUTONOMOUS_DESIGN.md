@@ -123,7 +123,7 @@ Never guess pin numbers: read them from `get_component` (U1 pins: 1 PGND, 2 VIN,
 `eak design validate` → expect findings such as `rail-current-undeclared:VIN`,
 `rail-unrouted:+5V` and ERC errors for unconnected pins (EN, BOOT, VCC). Each has a
 `suggested_fix`; write the next plan with `"addresses": ["rail-current-undeclared:VIN", ...]`.
-Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint`, `render_board`, `AddTrack`
+Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint` / `MoveFootprints`, `render_board`, `AddTrack`
 (or `AutoRoute`), `AddZone`, re-validating after each apply until `errors` is 0.
 
 ### 5. Claims, report, approval

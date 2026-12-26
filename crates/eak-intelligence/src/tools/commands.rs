@@ -2019,8 +2019,9 @@ pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
     };
     obj.remove("type");
     if let Some(schema) = command_schema(name) {
-        let used = super::arguments::check(schema, &Value::Object(obj), false)
-            .map_err(|r| r.message(name))?;
+        let mut sent = Value::Object(obj);
+        super::arguments::one_region(name, &mut sent);
+        let used = super::arguments::check(schema, &sent, false).map_err(|r| r.message(name))?;
         obj = used.as_object().cloned().unwrap_or_default();
     }
     obj.insert("type".into(), json!(name));
