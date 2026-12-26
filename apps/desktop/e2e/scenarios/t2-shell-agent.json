@@ -14,6 +14,6 @@
     { "id": "t2-journal", "do": "wait", "title": "T2: its edit is live in the header, recorded as claude-code", "selector": "[data-testid=\"agent-task\"]", "text": "T2 Agent: rev 1 · Generating schematic · claude-code" },
     { "id": "t2-waiting", "do": "wait", "title": "T2: when its screen stands still, the Agents list says waiting for input", "selector": ".term-agent .sess-state", "text": "waiting for input", "timeout": 45000 },
     { "id": "t2-not-idle", "do": "absent", "title": "T2: the tab does not say idle", "selector": "[role=\"tab\"] .sess-state", "text": "idle", "shot": false },
-    { "id": "t2-close", "do": "click", "title": "T2: closing asks in words that fit every system", "selector": "button.sess-x", "expect": "[role=\"alertdialog\"][aria-label=\"Confirm close\"]", "expectText": "Close Claude Code? This stops claude. Unsaved work in it is lost." }
+    { "id": "t2-close", "do": "click", "title": "T2: closing asks in words that fit every system", "selector": "button[aria-label=\"Close tab Claude Code\"]", "expect": "[role=\"alertdialog\"][aria-label=\"Confirm close\"]", "expectText": "Close tab “Claude Code”? This stops claude. Unsaved work in it is lost." }
   ]
 }
