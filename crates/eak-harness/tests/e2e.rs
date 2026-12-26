@@ -597,9 +597,13 @@ fn cli_routes_through_the_app_endpoint_when_the_project_is_open() {
     assert_eq!(v["error"]["code"], "auth_failed");
     // App gone + lock still held by the app's engine: the CLI reports the lock, never opens a second writer.
     drop(servers);
-    let (code, v) = eak(&dir, &["info"]);
+    let (code, v) = eak(&dir, &["check", "erc"]);
     assert_eq!(code, 1);
     assert_eq!(v["error"]["code"], "project_locked", "{v}");
+    // Reading needs no lock (ADR-0104).
+    let (code, v) = eak(&dir, &["info"]);
+    assert_eq!(code, 0, "{v}");
+    assert!(v["busy"].is_string(), "{v}");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -611,11 +615,16 @@ fn the_lock_of_a_killed_process_is_taken_over() {
     let dir = root.join("k.eak");
     drop(eak_runtime::Engine::create(&dir, "Killed").unwrap());
     std::fs::write(dir.join(".lock"), "4000000000").unwrap();
+    // Reading works at once; the first call that needs the lock takes it over.
     let (code, v) = eak(&dir, &["info"]);
     assert_eq!(code, 0, "{v}");
+    assert!(dir.join(".lock").exists(), "a read tool leaves the lock alone");
+    let (_, v) = eak(&dir, &["check", "erc"]);
+    assert_eq!(v["ok"], true, "{v}");
     let said = v["recovered"]["message"].as_str().unwrap();
     assert!(said.contains("saved nothing"), "{v}");
-    let (_, v) = eak(&dir, &["info"]);
+    assert!(!dir.join(".lock").exists());
+    let (_, v) = eak(&dir, &["check", "erc"]);
     assert!(v["recovered"].is_null(), "{v}");
     let _ = std::fs::remove_dir_all(root);
 }

@@ -84,7 +84,20 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
             }
         }
     }
-    // 2. Direct engine under the project lock.
+    // 2. Reading needs no lock: a long or killed analysis never keeps anybody out.
+    if spec.category == Category::Read {
+        return match Engine::snapshot(&dir) {
+            Ok(mut engine) => {
+                let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);
+                if matches!(store::inspect_lock(&dir), LockState::OpenElsewhere { .. }) {
+                    v["busy"] = json!("another EAK process is working on this project; this is the last saved revision, and edits wait until that process ends");
+                }
+                v
+            }
+            Err(e) => envelope_error(tool, &ctx, ErrorCode::Storage, &e, Value::Null),
+        };
+    }
+    // 3. Direct engine under the project lock.
     let start = Instant::now();
     loop {
         // A lock whose holder is provably gone is taken over (ADR-0104); every other lock holds.

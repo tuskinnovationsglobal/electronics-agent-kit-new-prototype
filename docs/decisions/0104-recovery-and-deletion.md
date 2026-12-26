@@ -16,6 +16,8 @@ none and opened the release export. A package around a part that does not exist 
   journal is reconciled as before and the answer has a `recovered` note that says whether the last edit
   was saved. One process at a time may remove a stale lock. A live or unverifiable holder is never
   overridden. This also covers a killed process, which cannot run a signal handler.
+- **Reading.** Tools of the `read` category open the last saved revision without the lock and never commit, so
+  a long or killed analysis keeps nobody out. The answer has a `busy` note while another process works.
 - **`eak recover`** says who holds the project and does the same by hand. Only a person at an interactive
   terminal can remove a lock that cannot be verified, or accept an edit whose outcome is unknown.
 - **Long calls.** The CLI writes a line to stderr every 15 seconds. A call of a minute or more is repeated
