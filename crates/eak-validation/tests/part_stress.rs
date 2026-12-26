@@ -25,6 +25,8 @@ fn on<'a>(r: &'a Report, rule: &str, refdes: &str) -> Vec<&'a Finding> {
     r.findings
         .iter()
         .filter(|f| f.rule_id == rule && f.message.starts_with(&head))
+        // The note on ratings no check reads is not a verdict on the part.
+        .filter(|f| f.severity != Severity::Info)
         .collect()
 }
 
@@ -63,10 +65,22 @@ fn voltage_rating_passes_warns_fails_and_is_unknown_without_a_rating() {
     assert_eq!(r.state_of("ERC-022"), CheckState::Unknown);
     let why = reason(&r, "ERC-022");
     assert!(why.contains("J2: no voltage rating"), "{why}");
-    // U1 spans three nets: 20 V across them only bounds its pins, so it is UNKNOWN, not FAIL
-    // (without J1's rating, which 20 V would fail outright).
+    // The rating of U1 is for its input, and 20 V stand on that pin: an error, although U1 spans
+    // three nets (without J1's rating, which 20 V would fail outright).
     let mut q = reference(5.0, 0.01);
     q.constraints.net_voltages_v.insert("+5V".into(), 20.0);
+    let r = erc::run(&q);
+    let e = on(&r, "ERC-022", "U1");
+    assert_eq!(e.len(), 1, "{:?}", r.findings);
+    assert_eq!(e[0].severity, Severity::Error);
+    // A rating that names no pin: 20 V across three nets only bounds its pins, so it is UNKNOWN.
+    let u1 = q.schematic.symbols.values().find(|s| s.refdes == "U1");
+    let id = u1.unwrap().component_id.clone();
+    for r in &mut q.library.get_mut(&id).unwrap().ratings {
+        if r.name.starts_with("input_voltage") {
+            r.name = "voltage_max".into();
+        }
+    }
     let r = erc::run(&q);
     assert!(on(&r, "ERC-022", "U1").is_empty());
     let why = reason(&r, "ERC-022");

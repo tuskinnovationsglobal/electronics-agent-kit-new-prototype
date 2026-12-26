@@ -77,6 +77,7 @@ pub struct Converter {
     pub switch: Option<End>,
     /// Supply outputs, for one without a switch pin.
     pub outputs: Vec<End>,
+    pub grounds: Vec<End>,
     /// Rated output current (A).
     pub output_max_a: Option<f64>,
 }
@@ -98,6 +99,15 @@ pub struct RailCap {
     pub net: String,
     pub pad: String,
     pub ground_pad: String,
+}
+
+/// A part the load current of one net passes, with its pads on that net.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trunk {
+    pub part: Id,
+    pub pads: Vec<String>,
+    /// The most it can take (A), when a rating bounds it.
+    pub limit_a: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -295,6 +305,11 @@ fn converter(v: &View) -> Option<Converter> {
         // Beside a switch pin a supply output is the converter's own bias rail.
         outputs: if switch.is_some() { vec![] } else { outputs },
         switch,
+        grounds: v
+            .ends(|_| true)
+            .into_iter()
+            .filter(|e| is_ground(&e.net))
+            .collect(),
         output_max_a,
     })
 }
@@ -463,27 +478,44 @@ impl PowerPath {
         out
     }
 
-    /// The pads of `net` the load current enters or leaves through, as (part, pad).
-    pub fn trunk_pads(&self, net: &str) -> Vec<(Id, String)> {
-        let elements = self.elements.iter();
-        let mut ends: Vec<(&Id, &End)> = elements
-            .flat_map(|e| e.ends().map(|x| (&e.part, x)))
-            .collect();
+    /// The parts the load current of `net` enters or leaves through, with their pads on it. A
+    /// connector with many different nets carries signals, unless it gives `net` several pins.
+    pub fn trunk_terminals(&self, net: &str) -> Vec<Trunk> {
+        let mut out: BTreeMap<Id, Trunk> = BTreeMap::new();
+        let mut add = |part: &Id, end: &End, limit_a: Option<f64>| {
+            if end.net != net {
+                return;
+            }
+            // Two pins of one part on the net: the larger limit holds for both.
+            let t = out.entry(part.clone()).or_insert_with(|| Trunk {
+                part: part.clone(),
+                pads: vec![],
+                limit_a,
+            });
+            t.pads.extend(end.pads.iter().cloned());
+            t.limit_a = match (t.limit_a, limit_a) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                _ => None,
+            };
+        };
+        for e in &self.elements {
+            for x in e.ends() {
+                add(&e.part, x, None);
+            }
+        }
         for c in &self.converters {
-            let all = c.inputs.iter().chain(&c.switch).chain(&c.outputs);
-            ends.extend(all.map(|x| (&c.part, x)));
+            for x in c.inputs.iter().chain(&c.switch).chain(&c.outputs) {
+                add(&c.part, x, c.output_max_a);
+            }
         }
         for t in &self.terminals {
-            ends.extend(t.ends.iter().map(|x| (&t.part, x)));
+            for x in &t.ends {
+                if t.ends.len() <= 3 || x.pads.len() > 1 {
+                    add(&t.part, x, None);
+                }
+            }
         }
-        let mut out: Vec<(Id, String)> = ends
-            .into_iter()
-            .filter(|(_, x)| x.net == net)
-            .flat_map(|(part, x)| x.pads.iter().map(move |pad| (part.clone(), pad.clone())))
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+        out.into_values().collect()
     }
 }
 
@@ -548,10 +580,10 @@ mod tests {
         let bridges = path.half_bridges();
         assert_eq!(bridges.len(), 1);
         assert_eq!((&*bridges[0].1.refdes, &*bridges[0].2.refdes), ("Q1", "Q2"));
-        let trunk = path.trunk_pads("VBAT");
-        assert!(trunk.contains(&("fp_J1".into(), "1".into())));
-        assert!(trunk.contains(&("fp_Q1".into(), "5".into())));
-        assert!(trunk.iter().all(|(part, _)| part != "fp_C1"));
+        let trunk = path.trunk_terminals("VBAT");
+        let parts: Vec<&str> = trunk.iter().map(|t| t.part.as_str()).collect();
+        assert_eq!(parts, ["fp_J1", "fp_Q1"], "a capacitor is not on the way");
+        assert_eq!(trunk[1].pads, ["5", "6", "7", "8"]);
     }
 
     #[test]
