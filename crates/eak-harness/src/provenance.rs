@@ -698,7 +698,6 @@ mod tests {
             json!({"check": "erc", "rules": ["DRC-001"]}),
         );
         assert_eq!(bad["error"]["code"], "invalid_arguments", "{bad}");
-
     }
 
     #[test]

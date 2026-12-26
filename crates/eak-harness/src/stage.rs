@@ -410,14 +410,14 @@ mod tests {
     #[test]
     fn a_layer_without_an_impedance_model_is_named_before_routing() {
         let (root, mut e, ctx, _) = blocked("impedance");
-        assert_eq!(status(&e)["controlled_impedance"], Value::Null);
+        assert_eq!(status(&e, false)["controlled_impedance"], Value::Null);
         let args = json!({"count": 4, "reset": true});
         let r = call(&mut e, &ctx, "SetLayerCount", args);
         assert_eq!(r["ok"], true, "{r}");
         let pair = json!({"positive": "N_R1_1", "negative": "N_R1_2", "target_zdiff_ohm": 100.0});
         let r = call(&mut e, &ctx, "SetDiffPair", json!({"rule": pair}));
         assert_eq!(r["ok"], true, "{r}");
-        let v = status(&e)["controlled_impedance"].clone();
+        let v = status(&e, false)["controlled_impedance"].clone();
         assert_eq!(v["targets"][0]["ohm"], 100.0, "{v}");
         let bare = &v["layers_without_a_differential_model"];
         assert_eq!(bare, &json!([]), "{v}");
@@ -425,7 +425,7 @@ mod tests {
         let args = json!({"count": 2, "reset": true});
         let r = call(&mut e, &ctx, "SetLayerCount", args);
         assert_eq!(r["ok"], true, "{r}");
-        let v = status(&e)["controlled_impedance"].clone();
+        let v = status(&e, false)["controlled_impedance"].clone();
         let bare = &v["layers_without_a_differential_model"];
         assert_eq!(bare[0]["layer"], "F.Cu", "{v}");
         let _ = std::fs::remove_dir_all(root);
