@@ -59,6 +59,8 @@ use eak_core::{
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 mod diffpair;
 mod negotiate;
@@ -523,6 +525,25 @@ pub struct RouterOptions {
     /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped, and
     /// always when the project declares that (`ManufacturingConfig::vias_filled_capped`).
     pub vias_in_pads: bool,
+    /// Seconds after which the search stops and what is routed is returned. Boards that need less
+    /// route the same on every machine.
+    pub max_seconds: u64,
+    /// When `max_seconds` are over; set by `route`.
+    #[doc(hidden)]
+    pub deadline: Option<Instant>,
+}
+
+impl RouterOptions {
+    fn late(&self) -> bool {
+        self.deadline.is_some_and(|t| Instant::now() >= t)
+    }
+}
+
+static PROGRESS: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Have `tell` called with a line of text after each pass of every later run in this process.
+pub fn on_progress(tell: fn(&str)) {
+    let _ = PROGRESS.set(tell);
 }
 
 impl Default for RouterOptions {
@@ -539,6 +560,8 @@ impl Default for RouterOptions {
             patience: 4,
             effort: 400,
             vias_in_pads: false,
+            max_seconds: 120,
+            deadline: None,
         }
     }
 }
@@ -724,6 +747,7 @@ const RETRIES: usize = 2;
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut opts = opts.clone();
     opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
+    opts.deadline = Instant::now().checked_add(Duration::from_secs(opts.max_seconds));
     let mut first: BTreeSet<String> = BTreeSet::new();
     let (mut run, mut open) = settle(p, &opts, &first);
     // Another order is worth less than a second search of the same size.
@@ -738,7 +762,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     for _ in 0..RETRIES {
         let known = first.len();
         first.extend(last.iter().map(|(net, _)| net.clone()));
-        let spent = run.result.effort_exhausted;
+        let spent = run.result.effort_exhausted || opts.late();
         if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
             break;
         }
@@ -952,7 +976,7 @@ fn settle(
             .filter(|(net, f)| f.reason == FailReason::PourSplit && !load(net))
             .map(|(net, _)| net.clone())
             .collect();
-        if split.is_empty() {
+        if split.is_empty() || opts.late() {
             break;
         }
         let again = RouterOptions {
@@ -1554,7 +1578,7 @@ fn route_once(
         let coupled_run = negotiate::start(&env, &nets, &placed);
         let left = coupled_run.open();
         let mut fuller = None;
-        if left > 0 && !escaped.is_empty() {
+        if left > 0 && !escaped.is_empty() && !env.opts.late() {
             // A coupled pair is never worth an open connection.
             let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
             let extra = |x: &Placed| x.conn == usize::MAX && finished.contains(&x.net);
@@ -1705,7 +1729,7 @@ fn route_once(
     }
     if result.effort_exhausted {
         notes.insert(
-            "the search effort limit was reached: a larger `effort` may connect more".into(),
+            "the search stopped at its effort or time limit: a larger `effort` and `max_seconds` may connect more".into(),
         );
     }
     result.replaced_tracks = moved_ids(placed.iter()).into_iter().collect();

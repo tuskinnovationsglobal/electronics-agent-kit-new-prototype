@@ -862,6 +862,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("grid", nullable(nm("routing grid pitch, 25000 to 1000000; omit to let the router choose by board size"))),
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
+                    ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120"))),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",
@@ -1482,6 +1483,7 @@ pub fn command_samples() -> Vec<Command> {
                 grid: Some(100_000),
                 max_passes: Some(10),
                 effort: Some(100),
+                max_seconds: Some(60),
                 layers: Some(vec![CopperLayer::Top]),
                 directions: Some(vec![eak_engineering::router::LayerDirection {
                     layer: CopperLayer::Top,

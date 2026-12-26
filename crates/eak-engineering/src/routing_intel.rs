@@ -322,6 +322,16 @@ pub fn undeclared_groups(p: &Project) -> Vec<(String, Vec<String>)> {
             out.entry(base.to_string()).or_default().push(net.clone());
         }
     }
+    // The pairs of one interface, such as the lanes of an HDMI connector.
+    const LANES: [&str; 8] = ["HDMI", "TMDS", "LVDS", "MIPI", "CSI", "DSI", "CAM", "PCIE"];
+    for d in &p.constraints.diff_pairs {
+        let up = d.positive.to_ascii_uppercase();
+        let lane = |c: char| c.is_ascii_digit();
+        if let Some(at) = up.find(lane).filter(|_| LANES.iter().any(|w| up.contains(w))) {
+            let nets = out.entry(d.positive[..at].to_string()).or_default();
+            nets.extend([d.positive.clone(), d.negative.clone()]);
+        }
+    }
     let groups = &p.constraints.length_groups;
     let covered = |net: &String| groups.iter().any(|g| g.nets.contains(net));
     out.retain(|_, nets| nets.len() >= 4 && !nets.iter().any(covered));

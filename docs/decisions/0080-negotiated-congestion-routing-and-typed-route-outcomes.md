@@ -57,6 +57,9 @@
     connections stay open. The balls of a grid without room for a via between them are exempt.
   - **When connections stay open, their nets are routed first** and the others around them, up to two
     more runs with a quarter of the effort each, unless the first used its effort up. The run with the fewest open connections is kept.
+  - **`max_seconds`** (default 120): the search then stops, routes what is left once around the rest
+    and returns, with the open connections named. A board that needs less time routes the same on every
+    machine; a slower one may not. The `eak` CLI prints a line for each pass to stderr.
   - **`pour_needed`:** a net whose declared current needs more copper than a track from its pad can
     have is reported with the `AddZone` arguments and the number of vias. The router lays no pours.
 - **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**

@@ -811,6 +811,9 @@ pub struct AutoRouteOptions {
     /// not depend on the machine).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<u64>,
+    /// Seconds after which the search stops with what it has routed (default 120).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_seconds: Option<u64>,
     /// Signal layers to route on; unset = all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<CopperLayer>>,
@@ -876,6 +879,7 @@ fn route_options(
         grid: o.grid,
         max_passes: o.max_passes.unwrap_or(d.max_passes),
         effort: o.effort.unwrap_or(d.effort),
+        max_seconds: o.max_seconds.unwrap_or(d.max_seconds),
         layers: o.layers.clone(),
         directions: o.directions.clone().unwrap_or_default(),
         ..d

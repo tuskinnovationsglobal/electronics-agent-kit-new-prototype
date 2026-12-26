@@ -7,6 +7,7 @@ fn main() {
         println!("eak-mcp {}", eak_core::version::build_version());
         return;
     }
+    eak_engineering::router::on_progress(|line| eprintln!("{line}"));
     args.push("mcp".into());
     std::process::exit(eak_harness::cli::main_with(args));
 }

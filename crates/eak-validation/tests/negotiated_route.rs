@@ -1060,3 +1060,17 @@ fn a_bus_named_like_a_memory_interface_is_asked_for() {
     });
     assert!(!asked(&p));
 }
+
+/// Without time to negotiate every net still gets its one try, and nothing breaks a rule.
+#[test]
+fn a_run_without_time_returns_what_it_has() {
+    let p = fine_rows(layers(2, &[]));
+    let hurried = RouterOptions {
+        max_seconds: 0,
+        ..Default::default()
+    };
+    let res = router::route(&p, &hurried);
+    assert!(res.effort_exhausted);
+    assert!(!res.tracks.is_empty());
+    assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
+}

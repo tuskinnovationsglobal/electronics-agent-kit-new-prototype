@@ -927,7 +927,7 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
     if pitch < QUICK_PITCH {
         // Most small boards do not need the finest grid, which has four times the points.
         let quick = start_at(env, nets, fixed, QUICK_PITCH, MAX_BOXES);
-        if quick.open() == 0 {
+        if quick.open() == 0 || env.opts.late() {
             return quick;
         }
         // A second opinion: one box is slower, but takes other routes among equally long ones.
@@ -1679,7 +1679,7 @@ impl<'a> Router<'a> {
                 }
                 let route = self.build(j, mode);
                 self.put(j, route);
-                if self.work > self.budget {
+                if self.spent(self.budget) {
                     break;
                 }
             }
@@ -1693,8 +1693,15 @@ impl<'a> Router<'a> {
                 wire_length_nm: (s.wire_length_mm * 1e6) as i64,
                 vias: s.vias,
             };
+            if let Some(tell) = super::PROGRESS.get() {
+                tell(&format!(
+                    "AutoRoute: {} nets on a {:.3} mm grid, pass {pass}: {conflicts} in conflict",
+                    self.jobs.len(),
+                    self.world.field.pitch as f64 / 1e6
+                ));
+            }
             passes.push(s);
-            if conflicts == 0 || self.work > self.budget {
+            if conflicts == 0 || self.spent(self.budget) {
                 break;
             }
             if !stagnation.record(record) {
@@ -1703,6 +1710,11 @@ impl<'a> Router<'a> {
             pressure = (pressure * PRESSURE_GROWTH).min(PRESSURE_MAX);
         }
         (passes, false)
+    }
+
+    /// Whether `limit` grid steps or the time of the run are used up.
+    fn spent(&self, limit: u64) -> bool {
+        self.work > limit || self.env.opts.late()
     }
 
     /// Raise the history cost of the places where `old`, a route of job `j` that is no longer in
@@ -1769,7 +1781,7 @@ impl<'a> Router<'a> {
                 if job.route.open.iter().all(|&e| job.dead[e]) {
                     continue;
                 }
-                if self.work > limit {
+                if self.spent(limit) {
                     return;
                 }
                 let old = self.take(j);
@@ -1825,7 +1837,7 @@ impl<'a> Router<'a> {
         for _ in 0..CLEANUP_ROUNDS {
             let mut gone: Vec<Rect> = vec![];
             for j in 0..self.jobs.len() {
-                if self.work > limit {
+                if self.spent(limit) {
                     return;
                 }
                 let route = &self.jobs[j].route;
@@ -1936,7 +1948,7 @@ impl<'a> Router<'a> {
             ripups: self.ripups,
             stagnated,
             pitch: self.world.field.pitch,
-            exhausted: self.work > self.budget,
+            exhausted: self.spent(self.budget),
         }
     }
 

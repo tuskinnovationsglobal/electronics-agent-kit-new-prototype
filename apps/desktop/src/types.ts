@@ -467,6 +467,7 @@ export type Command =
       grid?: number;
       max_passes?: number;
       effort?: number;
+      max_seconds?: number;
       layers?: CopperLayer[];
       directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
     }
