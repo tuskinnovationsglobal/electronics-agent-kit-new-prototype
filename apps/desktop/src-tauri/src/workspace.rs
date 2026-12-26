@@ -23,12 +23,13 @@ use std::path::{Component, Path, PathBuf};
 pub const MAX_READ_BYTES: u64 = 512 * 1024;
 
 /// Top-level names the engine owns inside a project folder.
-const ENGINE_OWNED: [&str; 6] = [
+const ENGINE_OWNED: [&str; 7] = [
     store::PROJECT_FILE,
     store::JOURNAL_FILE,
     ".lock",
     "checkpoints",
     "evidence",
+    eak_harness::cache::DIR,
     // Supplier and assembly records, written only by `Engine::write_project_record` (ADR-0039).
     "sourcing",
 ];

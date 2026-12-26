@@ -23,6 +23,7 @@ libstore.rs:personal and imported library store (outside any project)
 models.rs:model-provider settings in the app config folder
 resources.rs:resource-policy settings in the app config folder
 terminal.rs:test fixtures only
+turn_tests.rs:test fixtures only
 workspace.rs:project file explorer; engine-owned names are refused (ENGINE_OWNED)
 "
 

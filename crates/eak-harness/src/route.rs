@@ -5,7 +5,7 @@
 use crate::approval_request;
 use crate::context::CallContext;
 use crate::endpoint::{self, ClientError};
-use crate::tools::{self, envelope_error, Category, ErrorCode};
+use crate::tools::{self, envelope_error, Category, ErrorCode, Queued};
 use eak_runtime::store::{self, EntryState, LockState};
 use eak_runtime::Engine;
 use serde_json::{json, Value};
@@ -115,8 +115,9 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
             }
         }
     }
-    // 2. Reading needs no lock: a long or killed analysis never keeps anybody out.
-    if spec.category == Category::Read {
+    // 2. Reads, checks and analysis work on the last saved revision without the lock: they wait for
+    // nobody and keep nobody out (ADR-0104, ADR-0124).
+    if tools::reads_only(&spec) {
         return match Engine::snapshot(&dir) {
             Ok(mut engine) => {
                 let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);
@@ -130,26 +131,39 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
     }
     // 3. Direct engine under the project lock.
     let start = Instant::now();
+    let mut queued = Queued {
+        depth: Some(0),
+        ..Default::default()
+    };
     loop {
         // A lock whose holder is provably gone is taken over (ADR-0104); every other lock holds.
         let abandoned = matches!(store::inspect_lock(&dir), LockState::Interrupted { .. });
         match Engine::open(&dir, abandoned) {
             Ok(mut engine) => {
                 let note = abandoned.then(|| recovered(&engine));
-                let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);
+                if queued.blocked_by.is_some() {
+                    queued.waited = start.elapsed();
+                }
+                engine.describe_work(&format!("{tool} by {}", ctx.agent));
+                let mut v = tools::handle_queued(&mut engine, &ctx, "direct", tool, args, &queued);
                 if let Some(note) = note {
                     v["recovered"] = note;
                 }
                 return v;
             }
             Err(e) if e.contains("locked") => {
+                if queued.blocked_by.is_none() {
+                    let holder = store::lock_work(&dir);
+                    queued.blocked_by = holder.or(Some("another EAK process".into()));
+                    queued.depth = None;
+                }
                 if start.elapsed() > LOCK_WAIT {
                     return envelope_error(
                         tool,
                         &ctx,
                         ErrorCode::ProjectLocked,
                         &e,
-                        json!({"next": "another EAK process is working on this project, probably a long call (AutoRoute): wait, then call design_stage {}. If nothing is running, a person runs `eak recover` in a terminal"}),
+                        json!({"blocked_by": queued.blocked_by, "queued_ms": start.elapsed().as_millis() as u64, "next": "another EAK process is working on this project, probably a long call (AutoRoute): wait, then call design_stage {}. If nothing is running, a person runs `eak recover` in a terminal"}),
                     );
                 }
                 std::thread::sleep(Duration::from_millis(100));

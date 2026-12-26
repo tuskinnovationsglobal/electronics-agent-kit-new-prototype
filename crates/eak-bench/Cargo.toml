@@ -16,5 +16,8 @@ eak-validation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+eak-harness.workspace = true
+
 [lints]
 workspace = true
