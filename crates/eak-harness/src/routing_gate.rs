@@ -1032,7 +1032,9 @@ mod tests {
         assert_eq!(call["tool"], "UpsertComponentDefinition", "{call}");
         // Two parts inside: too few to tell, so the library part is read before anything moves.
         let mut two = p.clone();
-        two.pcb.footprints.retain(|id, _| id != "fp_3" && id != "fp_4");
+        two.pcb
+            .footprints
+            .retain(|id, _| id != "fp_3" && id != "fp_4");
         let step = Gate::of(&two, None, None).placement_step("").unwrap();
         assert_eq!(step.tool, "describe_part");
         assert!(step.why.contains("If SH1 is a frame"), "{}", step.why);
