@@ -60,10 +60,24 @@ pub fn read_tools() -> Vec<ReadTool> {
             "analyze_routing",
             "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs (declared ones are routed coupled where they fit, and length matched), per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
             obj(
-                &[(
-                    "preview",
-                    json!({"type": "boolean", "description": "dry-run the router (default true); false returns only the analysis"}),
-                )],
+                &[
+                    ("preview", boolean("dry-run the router (default true); false returns only the analysis")),
+                    ("max_seconds", nullable(integer("seconds the dry run may take; default 60"))),
+                ],
+                &[],
+            ),
+            true,
+        ),
+        tool(
+            "analyze_unrouted",
+            "Why each open connection is open, without routing or writing anything, at any stage: every net is tried alone against the copper on the board. Per net: routed (true = it finds a way alone, with the length and vias it takes), or for each connection the reason (blocked_by_routes with the nets whose tracks are in the way, pad_not_escapable, no_path, layer_not_allowed, budget_exhausted, pour_needed), the place and the obstacle. Nets the time did not reach are in not_evaluated, not counted as blocked. AutoRoute with dry_run says what a whole run would do.",
+            obj(
+                &[
+                    ("nets", nullable(array(string("net name"), "only these nets"))),
+                    ("region", nullable(route_region())),
+                    ("layers", nullable(array(copper_layer(), "signal layers to route on"))),
+                    ("max_seconds", nullable(integer("seconds it may take; default 30"))),
+                ],
                 &[],
             ),
             true,
@@ -435,7 +449,11 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         "analyze_routing" => Ok(analyze_routing(
             p,
             args.get("preview").and_then(Value::as_bool).unwrap_or(true),
+            args.get("max_seconds")
+                .and_then(Value::as_u64)
+                .unwrap_or(60),
         )),
+        "analyze_unrouted" => analyze_unrouted(p, args),
         "verify_routing" => Ok(verify_routing(p)),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
@@ -531,8 +549,35 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
     Some(r)
 }
 
+/// Per-net diagnosis of the open connections, on the board as it is.
+fn analyze_unrouted(p: &Project, args: &Value) -> Result<Value, String> {
+    use eak_runtime::command::{route_options, AutoRouteOptions};
+    if p.pcb.board.outline.len() < 3 {
+        return Ok(json!({
+            "revision": p.revision,
+            "not_evaluated": "the board has no outline yet; draw it with SetBoardOutline",
+        }));
+    }
+    let take = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let bad = |e: serde_json::Error| e.to_string();
+    let nets: Option<Vec<String>> = serde_json::from_value(take("nets")).map_err(bad)?;
+    let options = AutoRouteOptions {
+        region: serde_json::from_value(take("region")).map_err(bad)?,
+        layers: serde_json::from_value(take("layers")).map_err(bad)?,
+        max_seconds: serde_json::from_value(take("max_seconds")).map_err(bad)?,
+        ..Default::default()
+    };
+    let options = route_options(p, &nets, &options).map_err(|e| e.to_string())?;
+    let board = eak_engineering::placement_intel::with_part_keepouts(p);
+    let found = eak_engineering::router::diagnose(&board, &options);
+    let mut out = serde_json::to_value(&found).map_err(bad)?;
+    out["revision"] = json!(p.revision);
+    out["note"] = json!("each net was tried alone: nets that are routable here can still get in each other's way in one run. Nothing was written, and this is no check of the board");
+    Ok(out)
+}
+
 /// Routing analysis: priority order, pairs, per-net width/via, and (optionally) a dry-run route.
-fn analyze_routing(p: &Project, preview: bool) -> Value {
+fn analyze_routing(p: &Project, preview: bool, max_seconds: u64) -> Value {
     use eak_engineering::{copper, priority, router, routing_intel as ri};
     let conn = copper::analyse(p);
     let mut todo = conn.ratsnest.clone();
@@ -578,7 +623,11 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         out["preview"] = json!({"skipped": "set a board outline before routing"});
         return out;
     }
-    let res = router::route(p, &router::RouterOptions::default());
+    let options = router::RouterOptions {
+        max_seconds: Some(max_seconds),
+        ..Default::default()
+    };
+    let res = router::route(p, &options);
     out["preview"] = json!({
         "routed_connections": res.routed_connections,
         "failed_connections": res.failed_connections.iter().take(20).map(|(net, a, b, why)| {
@@ -654,6 +703,8 @@ mod tests {
         let a = run("analyze_routing", &json!({}), &p).unwrap().unwrap();
         assert_eq!(a["unrouted_connections"], json!(0));
         assert!(a["preview"]["skipped"].is_string());
+        let u = run("analyze_unrouted", &json!({}), &p).unwrap().unwrap();
+        assert!(u["not_evaluated"].is_string(), "{u}");
         let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
         assert!(v["not_implemented"].as_array().unwrap().len() >= 4);
     }

@@ -7,6 +7,7 @@
 
 use crate::command::{apply, Command, CommandError, OperationClass};
 use crate::delta::{self, Change};
+use crate::route_checkpoint;
 use crate::store::{self, EntryKind, EntryState, JournalEntry, ProjectLock, RecoveryReport};
 use eak_core::{Id, Project};
 use serde::{Deserialize, Serialize};
@@ -425,7 +426,13 @@ impl Engine {
                     }
                 }
                 let mut next = self.project.clone();
-                let applied = apply(&mut next, &req.command)?;
+                let dir = self.dir.as_deref();
+                let applied = route_checkpoint::guarded(dir, &self.project, &req.command, || {
+                    apply(&mut next, &req.command)
+                })?;
+                if req.command.is_dry_run() {
+                    return Ok((next, applied, vec![]));
+                }
                 let problems = eak_core::integrity::check(&next);
                 if !problems.is_empty() {
                     return Err(CommandError::Integrity(problems.join("; ")));
@@ -438,6 +445,12 @@ impl Engine {
                 Ok((next, applied, changes))
             })();
         match result {
+            // Nothing changed, so nothing is written and nothing can be undone.
+            Ok((_, applied, _)) if req.command.is_dry_run() => {
+                resp.accepted = true;
+                resp.warnings = applied.warnings;
+                resp.route = applied.route;
+            }
             Ok((next, applied, changes)) => {
                 let actor = req.actor.label();
                 if let Err(e) = self.commit(next, EntryKind::Do, None, &op, &actor, &name, &changes)

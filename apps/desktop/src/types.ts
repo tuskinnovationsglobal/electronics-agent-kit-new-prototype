@@ -472,6 +472,10 @@ export type Command =
       max_seconds?: number;
       layers?: CopperLayer[];
       directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
+      region?: { rect?: { min: Point; max: Point }; outline?: Point[]; layers?: CopperLayer[] };
+      keep_existing?: boolean;
+      allow_partial?: boolean;
+      dry_run?: boolean;
     }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }

@@ -85,7 +85,7 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
         }
     }
     // 2. Reading needs no lock: a long or killed analysis never keeps anybody out.
-    if spec.category == Category::Read {
+    if spec.category == Category::Read || tools::is_dry_run(tool, args) {
         return match Engine::snapshot(&dir) {
             Ok(mut engine) => {
                 let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);

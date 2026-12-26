@@ -1128,7 +1128,11 @@ fn a_wide_net_among_old_tracks_does_not_hang() {
     (wide.name, wide.nets, wide.track_width) = ("load".into(), vec!["VOUT".into()], 18_800_000);
     p.constraints.net_classes.push(wide);
     let begun = std::time::Instant::now();
-    let res = default_route(&p);
+    let may_push = RouterOptions {
+        keep_existing: false,
+        ..Default::default()
+    };
+    let res = router::route(&p, &may_push);
     assert!(!res.failed_connections.is_empty());
     let took = begun.elapsed().as_secs();
     assert!(took < 60, "{took} s");

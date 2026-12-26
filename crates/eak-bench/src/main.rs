@@ -92,6 +92,13 @@ fn case_command(args: &[String]) -> Result<(), String> {
         Mode::Autoplace
     };
     let file = Path::new(file);
+    // The case's log says where the time goes.
+    static BEGUN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    BEGUN.get_or_init(Instant::now);
+    eak_engineering::router::on_progress(|line| {
+        let at = BEGUN.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
+        eprintln!("{at:8.1} s  {line}");
+    });
     let (result, project) = run_case(&board, mode, |so_far| {
         if let Err(e) = write_json(file, so_far) {
             eprintln!("{e}");

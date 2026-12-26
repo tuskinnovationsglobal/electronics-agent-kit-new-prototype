@@ -282,16 +282,27 @@ struct Maps {
 }
 
 /// Which fixed obstacles go into a map (some are left out to explain a failure).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Parts {
     copper: bool,
     keepouts: bool,
+    /// Tracks and vias, also those placed earlier in this run; only with `copper`.
+    tracks: bool,
 }
 
 const ALL_PARTS: Parts = Parts {
     copper: true,
     keepouts: true,
+    tracks: true,
 };
+const NO_TRACKS: Parts = Parts {
+    copper: true,
+    keepouts: true,
+    tracks: false,
+};
+
+/// Maps with some obstacles left out, by profile.
+type OtherMaps = BTreeMap<(usize, Parts), Maps>;
 
 /// Copper of a net that was there before this run (or that the pair router placed).
 struct Piece {
@@ -465,6 +476,7 @@ struct World {
     turn: [u32; 5],
     /// Squared least distance in cells between two vias of one route.
     via_apart: f64,
+    clock: Clock,
 }
 
 impl World {
@@ -520,6 +532,7 @@ impl World {
             via_in_pad: units(VIA_IN_PAD_NM),
             turn: [0, units(60_000.0), units(150_000.0), units(600_000.0), 0],
             via_apart: ((env.hole_min + drill) / pitch as f64).powi(2),
+            clock: env.opts.clock.clone(),
             slots,
         }
     }
@@ -645,6 +658,9 @@ fn goal_boxes(
     }
 }
 
+/// Steps of a search between two looks at the clock.
+const CLOCK_STEPS: u64 = 1_024;
+
 /// A* from any of `from` to any of `to` or onto a pour. Returns the end and the steps taken.
 fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     let n = w.n;
@@ -704,7 +720,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
         }
         s.done[st] = epoch;
         steps += 1;
-        if steps > q.limit {
+        if steps > q.limit || (steps.is_multiple_of(CLOCK_STEPS) && w.clock.over()) {
             return (End::Budget, steps);
         }
         let (slot, i) = (st / n, st % n);
@@ -929,6 +945,7 @@ pub(super) fn start<'a>(env: &'a Env<'a>, nets: &[String], fixed: &'a [Placed]) 
         min: Point::default(),
         max: Point::default(),
     });
+    let board = scope::field_box(board, env.region);
     if let Some(pitch) = env.opts.grid {
         return start_at(env, nets, fixed, pitch, MAX_BOXES);
     }
@@ -982,6 +999,66 @@ impl Pending<'_> {
     }
 }
 
+pub(super) struct Diagnosed {
+    pub outcomes: Vec<NetOutcome>,
+    /// Nets there was no time for.
+    pub not_evaluated: Vec<String>,
+    pub pitch: Nm,
+}
+
+/// Each of `nets` tried alone against the copper on the board: nothing is placed.
+pub(super) fn diagnose(env: &Env, nets: &[String]) -> Diagnosed {
+    let board = Rect::from_points(&env.geo.outline).unwrap_or(Rect {
+        min: Point::default(),
+        max: Point::default(),
+    });
+    let board = scope::field_box(board, env.region);
+    let pitch = auto_pitch(&board, env.routable.len());
+    let pitch = env.opts.grid.unwrap_or(pitch.max(QUICK_PITCH));
+    let mut router = Router::new(env, nets, &[], pitch);
+    let mut out = Diagnosed {
+        outcomes: vec![],
+        not_evaluated: vec![],
+        pitch,
+    };
+    let mut other_maps = BTreeMap::new();
+    for j in 0..router.jobs.len() {
+        let net = router.jobs[j].net.clone();
+        if env.opts.late() {
+            out.not_evaluated.push(net);
+            continue;
+        }
+        let route = router.build(j, HARD);
+        // Nothing else was placed, so what is open now is closed by what is on the board.
+        for &e in &route.open {
+            router.jobs[j].dead[e] = !router.jobs[j].starved[e];
+        }
+        router.world.serial += 1;
+        let mut scratch = std::mem::replace(&mut router.scratch, Scratch::new(0));
+        let failures: Vec<RouteFailure> = route
+            .open
+            .iter()
+            .map(|&e| {
+                let f = router.explain(j, e, &[], &mut other_maps, &mut scratch);
+                router.or_pour(j, e, f)
+            })
+            .collect();
+        router.scratch = scratch;
+        let length: f64 = route.prims.iter().map(|p| p.a.dist(p.b)).sum();
+        out.outcomes.push(NetOutcome {
+            net,
+            routed: failures.is_empty(),
+            connections: router.jobs[j].edges.len(),
+            length_mm: (length / 1e3).round() / 1e3,
+            vias: route.prims.iter().filter(|p| p.via).count(),
+            failures,
+        });
+    }
+    out.outcomes.sort_by(|a, b| a.net.cmp(&b.net));
+    out.not_evaluated.sort();
+    out
+}
+
 fn find(uf: &mut [usize], mut x: usize) -> usize {
     while uf[x] != x {
         uf[x] = uf[uf[x]];
@@ -1007,12 +1084,14 @@ impl<'a> Router<'a> {
             min: Point::default(),
             max: Point::default(),
         });
+        let bb = scope::field_box(bb, env.region);
         let pads = || {
             env.geo
                 .copper
                 .iter()
                 .filter(|i| i.kind == ItemKind::Pad)
                 .map(|i| core_center(&i.shape.core))
+                .filter(|p| env.opts.inside(*p))
         };
         let origin = Point::new(
             bb.min.x + best_phase(pads().map(|p| p.x), bb.min.x, pitch),
@@ -1170,8 +1249,9 @@ impl<'a> Router<'a> {
             });
             if i < m {
                 g.pieces.push(first + i);
-                if found[i].2 {
-                    g.pads.push(core_center(&found[i].1.core));
+                let center = core_center(&found[i].1.core);
+                if found[i].2 && env.opts.inside(center) {
+                    g.pads.push(center);
                 }
             } else {
                 g.islands.push(islands[i - m]);
@@ -1348,6 +1428,10 @@ impl<'a> Router<'a> {
 
     /// Route every open connection of job `j` (whose copper is not in the maps).
     fn build(&mut self, j: usize, mode: Mode) -> Route {
+        if self.world.clock.over() {
+            self.jobs[j].starved.fill(true);
+            return self.route_of(j, vec![], (0..self.jobs[j].edges.len()).collect());
+        }
         self.world.serial += 1;
         let groups = self.jobs[j].groups.len();
         let mut uf: Vec<usize> = (0..groups).collect();
@@ -1734,6 +1818,9 @@ impl<'a> Router<'a> {
                 ));
             }
             passes.push(s);
+            if self.env.opts.hooks.due() {
+                self.save(|r, j| r.clashes(j).is_empty());
+            }
             if conflicts == 0 || self.spent(self.budget) {
                 break;
             }
@@ -1743,6 +1830,56 @@ impl<'a> Router<'a> {
             pressure = (pressure * PRESSURE_GROWTH).min(PRESSURE_MAX);
         }
         (passes, false)
+    }
+
+    /// Hand the nets that are complete and pass `good` to `Hooks::save`, with the routes placed
+    /// before this negotiation.
+    fn save(&self, good: impl Fn(&Self, usize) -> bool) {
+        let mut placed: Vec<Placed> = self.fixed.to_vec();
+        for j in 0..self.jobs.len() {
+            let route = &self.jobs[j].route;
+            if route.open.is_empty() && !route.legs.is_empty() && good(self, j) {
+                placed.extend(route.legs.iter().map(|leg| self.placed_leg(j, leg)));
+            }
+        }
+        let unfinished = |net: &str| {
+            let mut jobs = self.jobs.iter().filter(|j| j.net == net);
+            jobs.any(|j| !j.route.open.is_empty() || j.route.legs.is_empty())
+        };
+        placed.retain(|pl| !unfinished(&pl.net));
+        let nets: BTreeSet<&String> = placed.iter().map(|pl| &pl.net).collect();
+        let nets = nets.into_iter().cloned().collect();
+        let (tracks, vias) = super::copper_of(placed.iter(), self.env.layers);
+        self.env
+            .opts
+            .hooks
+            .save(&Checkpoint { nets, tracks, vias });
+    }
+
+    /// One leg of job `j` as copper.
+    fn placed_leg(&self, j: usize, leg: &Leg) -> Placed {
+        let (env, job) = (self.env, &self.jobs[j]);
+        let profile = &self.profiles[job.profile];
+        let spec = &env.specs[&job.net];
+        let through = leg.vias.iter().filter(|v| v.1 == 0);
+        let blind = leg.vias.iter().filter(|v| v.1 > 0);
+        let mut pl = Placed {
+            conn: usize::MAX,
+            net: job.net.clone(),
+            id: env.net_ids[&job.net],
+            widths: profile.widths.clone(),
+            via_drill: spec.via_drill,
+            via_diameter: spec.via_diameter,
+            segs: leg.segs.clone(),
+            necks: leg.necks_as(profile.neck),
+            vias: through.map(|v| v.0).collect(),
+            blind: blind.map(|v| (v.0, profile.spans[v.1])).collect(),
+            shapes: vec![],
+            pair: false,
+            moved: None,
+        };
+        pl.shapes = placed_shapes(&pl, env.layers.len());
+        pl
     }
 
     /// Most steps of one search: the whole grid, or a short way once the run has spent twice its
@@ -1809,6 +1946,10 @@ impl<'a> Router<'a> {
             // Whatever is left of an unrouted job's empty route is not in the maps.
             let route = self.build(j, HARD);
             self.put(j, route);
+            if self.env.opts.hooks.due() {
+                // Nothing conflicts any more.
+                self.save(|_, _| true);
+            }
         }
     }
 
@@ -1827,6 +1968,9 @@ impl<'a> Router<'a> {
                 }
                 if self.spent(limit) {
                     return;
+                }
+                if self.env.opts.hooks.due() {
+                    self.save(|_, _| true);
                 }
                 let old = self.take(j);
                 let mut before = old.open.len();
@@ -1911,38 +2055,12 @@ impl<'a> Router<'a> {
     fn finish(mut self, passes: Vec<PassSummary>, stagnated: bool) -> Outcome {
         let env = self.env;
         self.world.serial += 1;
-        let nl = env.layers.len();
         let mut placed: Vec<Placed> = self.fixed.to_vec();
         let mut open: Vec<Open> = vec![];
         for j in 0..self.jobs.len() {
             let job = &self.jobs[j];
-            let profile = &self.profiles[job.profile];
-            let spec = &env.specs[&job.net];
             for leg in &job.route.legs {
-                let through: Vec<Point> =
-                    leg.vias.iter().filter(|v| v.1 == 0).map(|v| v.0).collect();
-                let blind: Vec<(Point, SpanRule)> = leg
-                    .vias
-                    .iter()
-                    .filter(|v| v.1 > 0)
-                    .map(|v| (v.0, profile.spans[v.1]))
-                    .collect();
-                let mut pl = Placed {
-                    conn: usize::MAX,
-                    net: job.net.clone(),
-                    id: env.net_ids[&job.net],
-                    widths: profile.widths.clone(),
-                    via_drill: spec.via_drill,
-                    via_diameter: spec.via_diameter,
-                    segs: leg.segs.clone(),
-                    necks: leg.necks_as(profile.neck),
-                    vias: through,
-                    blind,
-                    shapes: vec![],
-                    pair: false,
-                    moved: None,
-                };
-                pl.shapes = placed_shapes(&pl, nl);
+                let pl = self.placed_leg(j, leg);
                 // The exact check: nothing that fails it is returned.
                 if let Some(why) = conflict(env, &pl, &placed) {
                     let (a, b) = leg.segs.first().map_or_else(
@@ -1972,7 +2090,7 @@ impl<'a> Router<'a> {
                 placed.push(pl);
             }
         }
-        let mut other_maps: BTreeMap<(usize, bool), Maps> = BTreeMap::new();
+        let mut other_maps: OtherMaps = BTreeMap::new();
         let mut scratch = std::mem::replace(&mut self.scratch, Scratch::new(0));
         for j in 0..self.jobs.len() {
             for e in self.jobs[j].route.open.clone() {
@@ -2002,7 +2120,7 @@ impl<'a> Router<'a> {
         j: usize,
         e: usize,
         placed: &[Placed],
-        other_maps: &mut BTreeMap<(usize, bool), Maps>,
+        other_maps: &mut OtherMaps,
         scratch: &mut Scratch,
     ) -> RouteFailure {
         let env = self.env;
@@ -2115,23 +2233,39 @@ impl<'a> Router<'a> {
                 return f;
             }
         }
+        // Would there be a way without the tracks and vias that were there before?
+        let laid = |it: &CopperItem| matches!(it.kind, ItemKind::Track | ItemKind::Via);
+        if env.geo.copper.iter().any(|it| laid(it) && it.net != net) || !self.fixed.is_empty() {
+            let maps = self.maps_without(k, NO_TRACKS, other_maps);
+            if let Some(f) = self.probe(j, &ends, maps, soft, scratch) {
+                let route = self.route_of(j, vec![self.leg(j, a, &f, &ends[0], &ends[1])], vec![]);
+                let (names, first) = self.laid_in_the_way(k, &net, &route);
+                if !names.is_empty() {
+                    let place = first.map_or_else(String::new, |(l, p)| {
+                        format!(", first at {}", super::at(env, l, p))
+                    });
+                    let mut f = fail(
+                        FailReason::BlockedByRoutes,
+                        format!(
+                            "BLOCKED: tracks or vias already there, of {}, close the path{place}; without them there is one. Take them out (DeleteTrack, DeleteVia, or ClearRouting with the net) and route them again after this net",
+                            names.join(", ")
+                        ),
+                    );
+                    f.blocked_by = names;
+                    f.at = first.map(|x| x.1);
+                    f.layer = first.map(|x| env.layers[x.0]);
+                    return f;
+                }
+            }
+        }
         // Fixed obstacles close it. Without the keep-outs, is there a way?
         for copper in [true, false] {
             let parts = Parts {
                 copper,
                 keepouts: false,
+                tracks: copper,
             };
-            let maps = other_maps.entry((k, copper)).or_insert_with(|| {
-                let (field, slots) = (&self.world.field, &self.world.slots);
-                let (track, via) =
-                    fixed_maps(env, field, slots, &self.profiles[k], self.fixed, parts);
-                Maps {
-                    routes: vec![vec![0; self.world.n]; track.len()],
-                    routes_via: vec![vec![0; self.world.n]; via.len()],
-                    track,
-                    via,
-                }
-            });
+            let maps = self.maps_without(k, parts, other_maps);
             let Some(f) = self.probe(j, &ends, maps, soft, scratch) else {
                 continue;
             };
@@ -2216,10 +2350,90 @@ impl<'a> Router<'a> {
             out.layer = first.map(|x| env.layers[x.0]);
             return out;
         }
-        fail(
-            FailReason::NoPath,
-            "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]".into(),
-        )
+        let detail = match env.region {
+            Some(_) => "NO_LEGAL_PATH: no path inside the region even without anything in the way: an end lies too close to the region's boundary or the board edge, or the region is cut in two; make the region larger",
+            None => "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]",
+        };
+        fail(FailReason::NoPath, detail.into())
+    }
+
+    /// The maps of profile `k` with only the obstacles in `parts`.
+    fn maps_without<'m>(
+        &self,
+        k: usize,
+        parts: Parts,
+        other_maps: &'m mut OtherMaps,
+    ) -> &'m Maps {
+        other_maps.entry((k, parts)).or_insert_with(|| {
+            let (field, slots) = (&self.world.field, &self.world.slots);
+            let (track, via) =
+                fixed_maps(self.env, field, slots, &self.profiles[k], self.fixed, parts);
+            Maps {
+                routes: vec![vec![0; self.world.n]; track.len()],
+                routes_via: vec![vec![0; self.world.n]; via.len()],
+                track,
+                via,
+            }
+        })
+    }
+
+    /// Nets of the tracks and vias that were there before (or that the pair router placed) which
+    /// `route` of a net of profile `k` runs into, and the first place.
+    fn laid_in_the_way(
+        &self,
+        k: usize,
+        net: &str,
+        route: &Route,
+    ) -> (Vec<String>, Option<(usize, Point)>) {
+        let env = self.env;
+        let group = self.profiles[k].group;
+        let stack = &env.p.pcb.board.stackup;
+        let laid = env.geo.copper.iter().filter_map(|it| {
+            let class = match it.kind {
+                ItemKind::Track => ObjectClass::Track,
+                ItemKind::Via => ObjectClass::Via,
+                _ => return None,
+            };
+            Some((stack.index_of(it.layer)?, &it.shape, it.net.as_str(), class))
+        });
+        let pairs = self.fixed.iter().flat_map(|pl| {
+            let class = |s: &Shape| match s.core {
+                Core::Segment(a, b) if a == b => ObjectClass::Via,
+                _ => ObjectClass::Track,
+            };
+            let shapes = pl.shapes.iter();
+            shapes.map(move |(l, s)| (*l, s, pl.net.as_str(), class(s)))
+        });
+        let all: Vec<(usize, &Shape, &str, ObjectClass)> =
+            laid.chain(pairs).filter(|x| x.2 != net).collect();
+        let (mut names, mut first): (Vec<String>, Option<(usize, Point)>) = (vec![], None);
+        for p in &route.prims {
+            let class = if p.via {
+                ObjectClass::Via
+            } else {
+                ObjectClass::Track
+            };
+            let me = Shape {
+                core: Core::Segment(p.a, p.b),
+                radius: p.half,
+            };
+            for &(l, shape, other, what) in &all {
+                if !(p.lo..=p.hi).contains(&l) {
+                    continue;
+                }
+                let gap = range_gap(env, (l, l), (group, class), (env.rules.of(other), what));
+                // As far as the grid keeps away.
+                let need = on_grid(gap + p.half, self.world.field.pitch) - p.half;
+                let near = p.bb.inflate(need.ceil() as Nm + 1);
+                if near.intersects(&shape.bbox()) && distance(&me, shape) < need {
+                    first.get_or_insert((l, core_center(&shape.core)));
+                    if !names.iter().any(|n| n == other) {
+                        names.push(other.to_string());
+                    }
+                }
+            }
+        }
+        (names, first)
     }
 
     /// `f`, or the copper area to add where the declared current of job `j` is too much for a track.
@@ -2672,6 +2886,16 @@ fn fixed_maps(
             close(map, &core, r, CLOSED);
         }
     }
+    // The region of the run.
+    for (a, b) in env.region.into_iter().flat_map(ring_segments) {
+        let core = Core::Segment(a, b);
+        for (map, &l) in track.iter_mut().zip(slots) {
+            close(map, &core, on_grid(half(l), field.pitch), CLOSED);
+        }
+        for (map, s) in via.iter_mut().zip(&profile.spans) {
+            close(map, &core, s.diameter as f64 / 2.0, CLOSED);
+        }
+    }
     if parts.keepouts {
         // Keep-outs (DRC-021) and regions whose width limits the track breaks (DRC-022).
         for k in env.track_keepouts {
@@ -2705,7 +2929,9 @@ fn fixed_maps(
     }
 
     // Copper (DRC-002).
-    for (it, class) in env.geo.copper.iter().zip(env.classes) {
+    let laid = |it: &CopperItem| matches!(it.kind, ItemKind::Track | ItemKind::Via);
+    let copper = env.geo.copper.iter().zip(env.classes);
+    for (it, class) in copper.filter(|(it, _)| parts.tracks || !laid(it)) {
         if let Some(l) = env.p.pcb.board.stackup.index_of(it.layer) {
             let to = (&mut track, &mut via);
             close_copper(
@@ -2715,7 +2941,9 @@ fn fixed_maps(
             );
         }
     }
-    close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    if parts.tracks {
+        close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    }
     // Areas tracks of other nets keep out of (DRC-041), but for the surroundings of pads.
     for g in env.guards {
         let Some(k) = slots.iter().position(|&s| env.layers[s] == g.layer) else {
@@ -2748,7 +2976,9 @@ fn fixed_maps(
         c.matrix_cell(ObjectClass::Hole, k)
             .map_or(c.min_clearance, |m| m.max(c.min_clearance)) as f64
     };
-    for h in &env.geo.holes {
+    // Via drills go with their vias.
+    let holes = env.geo.holes.iter();
+    for h in holes.filter(|h| parts.tracks || !env.p.pcb.vias.contains_key(&h.object_id)) {
         // A slot blocks its whole length.
         let Shape { core, radius: r } = h.shape();
         let id = map_id(env, &h.net);
@@ -2859,6 +3089,11 @@ fn inside_board(env: &Env, field: &Field) -> Vec<bool> {
     fill(&env.geo.outline, true);
     for cut in &env.geo.cutouts {
         fill(cut, false);
+    }
+    if let Some(ring) = env.region {
+        for (i, on) in out.iter_mut().enumerate() {
+            *on = *on && point_in_polygon(field.center(i), ring);
+        }
     }
     out
 }

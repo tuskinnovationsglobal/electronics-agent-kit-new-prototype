@@ -63,6 +63,25 @@ pub fn point(desc: &str) -> Value {
 pub fn points(desc: &str) -> Value {
     array(point("vertex"), desc)
 }
+/// `RouteRegion`: where a routing run may work.
+pub fn route_region() -> Value {
+    let corners = obj(&[("min", point("corner")), ("max", point("corner"))], &["min", "max"]);
+    let mut v = obj(
+        &[
+            ("rect", nullable(corners)),
+            ("outline", nullable(points("polygon, instead of rect"))),
+            (
+                "layers",
+                nullable(array(copper_layer(), "layers for new tracks")),
+            ),
+        ],
+        &[],
+    );
+    v["description"] = json!(
+        "route only between pads whose centres are inside this rectangle or polygon and keep new copper in it; of a net that crosses the boundary, the part inside"
+    );
+    v
+}
 pub fn rotation() -> Value {
     enumeration(&["R0", "R90", "R180", "R270"], "quarter-turn rotation")
 }

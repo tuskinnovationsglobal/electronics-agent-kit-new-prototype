@@ -1057,6 +1057,15 @@ pub fn analyse(p: &Project) -> Connectivity {
 
 /// Connectivity of `items` joined through the zone `fills` built from them.
 pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
+    analyse_among(items, fills, &|_| true)
+}
+
+/// The same, counting and joining only the pads whose centre is `wanted`.
+pub(crate) fn analyse_among(
+    items: &[CopperItem],
+    fills: &[ZoneFill],
+    wanted: &dyn Fn(Point) -> bool,
+) -> Connectivity {
     // Node layout: items, then one node per (fill, island).
     let mut island_node: BTreeMap<(usize, u32), usize> = BTreeMap::new();
     let mut n = items.len();
@@ -1138,7 +1147,9 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
     for (i, it) in items.iter().enumerate() {
         if it.kind == ItemKind::Pad && !it.net.is_empty() {
             let c = core_center(&it.shape.core);
-            net_pads.entry(it.net.clone()).or_default().push((i, c));
+            if wanted(c) {
+                net_pads.entry(it.net.clone()).or_default().push((i, c));
+            }
         }
     }
     let mut conn = Connectivity {
