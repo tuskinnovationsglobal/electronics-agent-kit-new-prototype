@@ -340,3 +340,51 @@ fn a_circuit_block_reports_its_parts_and_values_when_proposed_and_when_applied()
     assert_eq!(n, 2);
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// ADR-0123: a proposed batch is held to its `reject_if_new` on the copy the session sees, its own
+/// earlier steps included, and a refused one leaves no step behind.
+#[test]
+fn a_proposed_batch_is_held_to_the_rules_it_names() {
+    let root = temp_dir("guard");
+    let dir = root.join("board.eak");
+    let (code, v) = eak(&dir, false, &["new", dir.to_str().unwrap(), "Guard"]);
+    assert_eq!(code, 0, "{v}");
+    let mm = |x: i64, y: i64| json!({"x": x * 1_000_000, "y": y * 1_000_000});
+    let corners = [mm(0, 0), mm(30, 0), mm(30, 20), mm(0, 20)];
+    let outline = json!({"type": "SetBoardOutline", "points": corners});
+    let track = |net: &str, a: Value, b: Value| {
+        json!({"type": "AddTrack", "layer": "top", "a": a, "b": b, "net": net})
+    };
+    propose(&dir, 0, outline);
+    propose(&dir, 0, track("A", mm(5, 10), mm(20, 10)));
+    let batch = |rules: Value| {
+        let steps = [
+            track("B", mm(5, 15), mm(10, 15)),
+            track("B", mm(10, 15), mm(10, 5)),
+        ];
+        json!({"type": "Batch", "commands": steps, "reject_if_new": rules}).to_string()
+    };
+    // The second track crosses the one proposed before.
+    let guarded = batch(json!(["DRC-003"]));
+    let (code, v) = eak(&dir, true, &["exec", "0", &guarded]);
+    assert_ne!(code, 0, "{v}");
+    let details = &v["error"]["details"];
+    assert_eq!(details["gate"], "reject_if_new", "{v}");
+    assert_eq!(details["findings"][0]["nets"], json!(["A", "B"]), "{v}");
+    let steps = || {
+        let (_, v) = eak(&dir, true, &["call", "proposal_list"]);
+        v["result"]["proposals"][0]["steps"].clone()
+    };
+    assert_eq!(steps(), 2);
+    // A rule no batch can be held to is refused, not ignored.
+    let unknown = batch(json!(["DRC-999"]));
+    let (_, v) = eak(&dir, true, &["exec", "0", &unknown]);
+    assert!(v["error"].to_string().contains("DRC-999"), "{v}");
+    assert_eq!(steps(), 2);
+    // A rule it does not break lets it through.
+    let other = batch(json!(["DRC-006"]));
+    propose(&dir, 0, serde_json::from_str(&other).unwrap());
+    assert_eq!(steps(), 4);
+    assert_eq!(rev(&eak(&dir, false, &["info"]).1), 0);
+    let _ = std::fs::remove_dir_all(root);
+}

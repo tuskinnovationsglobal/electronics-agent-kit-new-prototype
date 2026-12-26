@@ -69,6 +69,13 @@ fn one_blocking_call_is_enough_and_a_job_can_be_asked_about() {
 #[test]
 fn a_cancelled_job_stops_and_is_no_pass() {
     let (root, dir) = project("cancel");
+    let spec = json!({"title": "5 V supply", "design_class": "buck_converter",
+        "rails": [{"net": "+5V", "role": "output", "v_min": 4.9, "v_nom": 5.0, "v_max": 5.1,
+                   "i_max_a": 1.0}],
+        "acceptance": [{"id": "erc", "description": "no error", "metric": "erc_errors",
+                        "max": 0}]});
+    let (_, v) = call(&dir, "design_spec_set", json!({ "spec": spec }));
+    assert_eq!(v["ok"], true, "{v}");
     let files = jobs(&dir);
     std::fs::write(files.join(format!("{ID}.cancel")), "true").unwrap();
     let mut ctx = CallContext::from_env();
@@ -79,6 +86,8 @@ fn a_cancelled_job_stops_and_is_no_pass() {
         ("run_check", json!({"check": "all"})),
         ("render_schematic", json!({})),
         ("thermal_analysis", json!({})),
+        ("analyze_length_matching", json!({})),
+        ("design_validate", json!({})),
     ] {
         let v = handle(&mut e, &ctx, "direct", tool, &args);
         let r = &v["result"];
@@ -86,6 +95,66 @@ fn a_cancelled_job_stops_and_is_no_pass() {
         assert_eq!((&r["partial"], &r["errors"]), (&json!(true), &Value::Null));
         assert_eq!(r["complete"], false, "{v}");
     }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Parts in rows on two layers, each pin wired to a far part: seconds of routing.
+fn tangle(parts: usize) -> eak_core::Project {
+    use eak_core::{FootprintInstance, Point, Project, Rotation, Side};
+    let mut p = Project::new("tangle");
+    let corners = [(0.0, 0.0), (80.0, 0.0), (80.0, 60.0), (0.0, 60.0)];
+    p.pcb.board.outline = corners.map(|(x, y)| Point::mm(x, y)).to_vec();
+    let def = eak_core::builtin::get("R_0603").unwrap();
+    for i in 0..parts {
+        let id = format!("R{i}");
+        let nets = [("1", i), ("2", (i * 37 + 11) % parts)];
+        let part = FootprintInstance {
+            id: id.clone(),
+            symbol_id: String::new(),
+            component_id: def.id.clone(),
+            refdes: id.clone(),
+            position: Point::mm(4.0 + (i % 18) as f64 * 4.2, 3.0 + (i / 18) as f64 * 4.0),
+            rotation: Rotation::R0,
+            side: Side::Top,
+            pad_nets: nets.map(|(pad, n)| (pad.into(), format!("N{n}"))).into(),
+            locked: false,
+        };
+        p.pcb.footprints.insert(id, part);
+    }
+    p.library.insert(def.id.clone(), def);
+    p
+}
+
+/// The router looks at the budget of its call, so `job_cancel` ends a dry run in its search.
+#[test]
+fn a_cancelled_job_stops_the_router() {
+    let (root, dir) = project("router");
+    eak_runtime::store::write_project(&dir, &tangle(230)).unwrap();
+    let args = json!({"wait_s": 0, "max_seconds": 570});
+    let (code, v) = call(&dir, "analyze_routing", args);
+    assert_eq!(code, 5, "{v}");
+    let id = v["result"]["job_id"].as_str().unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        let (_, v) = call(&dir, "job_status", json!({ "job_id": id }));
+        assert_eq!(v["result"]["state"], "running", "{v}");
+        if v["result"]["progress"]["phase"] == "routing dry run" {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 120, "{v}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (_, v) = call(&dir, "job_cancel", json!({ "job_id": id }));
+    assert_eq!(v["error"], Value::Null, "{v}");
+    let asked = std::time::Instant::now();
+    let (_, v) = call(&dir, "job_status", json!({"job_id": id, "wait_s": 120}));
+    let took = asked.elapsed();
+    let _ = writeln!(std::io::stderr(), "TIMING router stopped after {took:?}");
+    assert_eq!(v["result"]["state"], "cancelled", "{v}");
+    let answer = &v["result"]["answer"]["result"];
+    assert_eq!(answer["partial"], true, "{v}");
+    assert_eq!(answer["stopped_in"], "routing dry run", "{v}");
+    assert!(took.as_secs() < 30, "{took:?}");
     let _ = std::fs::remove_dir_all(root);
 }
 

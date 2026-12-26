@@ -1392,10 +1392,15 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
 
 type Assessment = (Value, Vec<CriterionResult>, Vec<Finding>, Value, Vec<Value>);
 
-/// Run every check and evaluate the spec; shared by validate and report.
-fn assess(engine: &mut Engine, root: &Path) -> Result<Assessment, Fail> {
+/// Every check, once there is a spec to hold them against.
+fn all_checks(engine: &mut Engine, root: &Path) -> Result<Value, Fail> {
+    load_spec(root)?;
+    run_checks(engine, "all", &json!({}))
+}
+
+/// Evaluate the spec on the result of [`all_checks`]; shared by validate and report.
+fn assess(engine: &Engine, root: &Path, checks: Value) -> Result<Assessment, Fail> {
     let (spec, stored) = load_spec(root)?;
-    let checks = run_checks(engine, "all", &json!({}))?;
     let p = engine.project();
     let simulated = engine.dir().is_some_and(|d| simulated_at(d, p.revision));
     let (criteria, mut findings) = evaluate(p, &spec, &check_totals(&checks), simulated);
@@ -1414,7 +1419,15 @@ fn error_count(checks: &Value, criteria: &[CriterionResult], findings: &[Finding
 }
 
 fn validate(engine: &mut Engine, ctx: &CallContext, root: &Path) -> Result<Value, Fail> {
-    let (checks, criteria, findings, stored, components) = assess(engine, root)?;
+    let mut checks = all_checks(engine, root)?;
+    if checks["partial"] == json!(true) {
+        // The criteria need the whole checks: nothing is evaluated or stored on a part of them.
+        if let Some(missing) = checks["not_covered"].as_array_mut() {
+            missing.push(json!("the acceptance criteria"));
+        }
+        return Ok(checks);
+    }
+    let (checks, criteria, findings, stored, components) = assess(engine, root, checks)?;
     let revision = engine.project().revision;
     let errors = error_count(&checks, &criteria, &findings);
     let mut out = json!({
@@ -1567,7 +1580,8 @@ fn label_name(l: Label) -> String {
 }
 
 fn report(engine: &mut Engine, root: &Path) -> Result<Value, Fail> {
-    let (checks, criteria, findings, stored, components) = assess(engine, root)?;
+    let checks = all_checks(engine, root)?;
+    let (checks, criteria, findings, stored, components) = assess(engine, root, checks)?;
     let p = engine.project();
     let revision = p.revision;
     let simulated = engine.dir().is_some_and(|d| simulated_at(d, revision));

@@ -254,6 +254,16 @@ fn an_open_grid_at_0_8_mm_fans_out_completely_and_cleanly() {
     assert_eq!(done.count(), vias);
 }
 
+/// ADR-0124: a plan that is stopped is no plan.
+#[test]
+fn a_fan_out_plan_ends_with_its_time_limit() {
+    use eak_core::budget::{self, Budget, Stopped};
+    let p = bga(0.8, 0.4, (0.2, 0.4), 0.1, 0);
+    let limit = Budget::new(Some(std::time::Duration::from_millis(1)));
+    let r = budget::run(&limit, || fanout::plan(&p, &request()).is_ok());
+    assert_eq!(r, Err(Stopped::TimeLimit));
+}
+
 #[test]
 fn a_via_goes_into_the_ball_only_when_the_fabricator_fills_it() {
     // 0.5 mm pitch: no via fits between the balls.
