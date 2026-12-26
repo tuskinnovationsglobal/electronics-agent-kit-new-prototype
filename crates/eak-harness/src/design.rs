@@ -1014,7 +1014,8 @@ fn component_evidence(
         let mut checks = vec![];
         for r in &def.ratings {
             // A supply limit is compared directly with the rail, never derated.
-            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str());
+            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str())
+                || rating::INPUT_VOLTAGE_RATINGS.contains(&r.name.as_str());
             let (quantity, applied) = if hard {
                 ("supply voltage", v_applied)
             } else if mental::VOLTAGE_RATINGS.contains(&r.name.as_str()) {

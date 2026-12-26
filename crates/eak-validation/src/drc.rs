@@ -141,8 +141,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
                             )
                             .mm_min(to_mm(t.width), req)
                             .fix(format!(
-                                "Widen track {} to at least {:.3} mm for {:.2} A, or correct the declared current of {} if it is overstated. This rule checks each track on its own, and the width comes from an IPC-2221 table that is not verified against the standard.",
-                                t.id, req, amps, t.net
+                                "Widen track {} to at least {:.3} mm for {:.2} A, or share the current over a pour or a second layer. This rule checks each track on its own, and the width comes from an IPC-2221 table that is not verified against the standard.",
+                                t.id, req, amps
                             )),
                         );
                     }
@@ -1093,7 +1093,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-011", "Missing footprints", "", "EAK"),
         rule("DRC-012", "Dangling tracks", "", "EAK"),
         rule("DRC-013", "Zone islands", "", "EAK"),
-        rule("DRC-014", "Thermal-relief spokes", format!("4 axis spokes per same-net pad; gap = zone clearance; spoke = net-class track width (≥ {}); ≥ {MIN_SPOKES} must land in fill; a spoke that cannot be min track width wide is left out of the fill; connected spoke width vs the current of the part, for pads in the current path; pads of parts carrying 2 A or more join solidly", mm(c.min_track_width as f64)), "EAK relief geometry; current sizing IPC-2221 (via DESK audit; verified_against_standard = false)"),
+        rule("DRC-014", "Thermal-relief spokes", format!("4 axis spokes per same-net pad; gap = zone clearance; spoke = net-class track width (≥ {}); ≥ {MIN_SPOKES} must land in fill; a spoke that cannot be min track width wide is left out of the fill; self-heating of the spoke necks at the current of the part, for pads in the current path; pads of parts carrying 2 A or more join solidly", mm(c.min_track_width as f64)), "EAK relief geometry; neck heating by steady conduction to both ends (textbook physics, not a standard)"),
         rule("DRC-015", "Silkscreen over soldermask openings", format!("legend ink ≥ {} from pad openings (mask expansion {})", mm(silk::MASK_CLEARANCE as f64), mm(p.manufacturing.mask_expansion as f64)), "EAK default (common fabricator practice, not an IPC value; unverified)"),
         rule("DRC-016", "Copper on layers of the stackup", "tracks, zones and via spans must use layers the stackup has", "EAK"),
         rule("DRC-017", "Plane layers carry a zone", "every plane layer needs at least one zone, and a routed board of more than two layers at least one ground zone", "EAK"),
@@ -1539,6 +1539,21 @@ pub const SILK_TO_EDGE_MIN: Nm = silk::EDGE_CLEARANCE;
 /// Minimum number of relief spokes that must land in zone fill.
 pub const MIN_SPOKES: usize = 2;
 
+/// Hottest point of relief necks of `width_mm` in total and `length_mm` long, above the copper at
+/// both their ends: ΔT = ρ·J²·L² / (8·k). A neck is far too short for the IPC-2221 formula, which
+/// describes a long track that loses its heat to the air. `None` without copper.
+fn neck_rise_c(amps: f64, width_mm: f64, oz: f64, length_mm: f64) -> Option<f64> {
+    /// Resistivity of copper at 100 °C, and its thermal conductivity.
+    const RHO_OHM_M: f64 = 2.26e-8;
+    const K_W_PER_M_K: f64 = 385.0;
+    let area_m2 = width_mm * 1e-3 * oz * 34.8e-6;
+    if area_m2 <= 0.0 {
+        return None;
+    }
+    let density = amps / area_m2;
+    Some(RHO_OHM_M * (density * length_mm * 1e-3).powi(2) / (8.0 * K_W_PER_M_K))
+}
+
 /// DRC-014 for one zone fill: spoke count, spoke width and current capacity per relief.
 fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
     let c = &p.constraints;
@@ -1596,31 +1611,24 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
         if n == 0 {
             continue;
         }
-        match ipc::trace_width_mm(
-            amps,
-            !fill.layer.is_outer(),
-            p.pcb.board.stackup.copper_oz(fill.layer).unwrap_or(0.0),
-            c.temp_rise_c,
-        ) {
-            Ok(req) => {
-                let have = to_mm(rel.connected_width());
-                if have + 1e-9 < req {
-                    f.push(finding(
-                        "DRC-014",
-                        // Warning, not error: per-pad current is unknown, and the full net
-                        // current is only an upper bound (e.g. every decoupling-cap pad on a
-                        // 3 A pour). Widen the zone net class to raise the spoke width.
-                        Warning,
-                        format!("thermal relief of {name} has {n} spoke(s) totalling {have:.3} mm but {amps:.2} A on {} needs ≥ {req:.3} mm if all of it flows through this pad: verify the pad current or widen the {} net class (IPC-2221 applied to the spoke cross-section; table not verified against standard text)", fill.net, fill.net),
-                        objs.clone(),
-                        Some(rel.center),
-                    ));
-                }
-            }
-            Err(e) => f.push(finding(
+        let oz = p.pcb.board.stackup.copper_oz(fill.layer).unwrap_or(0.0);
+        let gap = p.pcb.zones.get(&fill.zone_id).map_or(0, |z| z.clearance);
+        let have = to_mm(rel.connected_width());
+        match neck_rise_c(amps, have, oz, to_mm(gap)) {
+            Some(rise) if rise <= c.temp_rise_c => {}
+            Some(rise) => f.push(finding(
+                "DRC-014",
+                // Warning, not error: with the parts of the net unknown, the full net current is
+                // only an upper bound on what this pad carries.
+                Warning,
+                format!("thermal relief of {name} has {n} spoke(s) totalling {have:.3} mm: {amps:.2} A on {} heats their necks by {rise:.0} °C (allowed {} °C) if all of it flows through this pad; widen the {} net class", fill.net, c.temp_rise_c, fill.net),
+                objs.clone(),
+                Some(rel.center),
+            )),
+            None => f.push(finding(
                 "DRC-014",
                 Error,
-                format!("current sizing for the thermal relief of {name} failed: {e}"),
+                format!("the copper weight of {} is not known: the relief of {name} cannot be sized", fill.layer.name()),
                 objs.clone(),
                 Some(rel.center),
             )),
@@ -1941,13 +1949,19 @@ mod tests {
         assert_eq!(f.len(), 1, "{f:?}");
         assert_eq!(f[0].severity, Warning);
         assert!(f[0].message.contains("J1.1") && f[0].message.contains("1 of 4"));
-        // Declaring 5 A on GND flags the single ~0.3 mm spoke against IPC-2221 (a warning:
-        // the per-pad share of the net current is unknown).
+        // Regression: 5 A was held to the width of a long track. The neck is a fraction of a
+        // millimetre long and stays cold.
         p.constraints.net_currents_a.insert("GND".into(), 5.0);
+        assert_eq!(drc014(&p).len(), 1);
+        // 0.3 mm of 1 oz copper, 0.2 mm long, 10 A: 2.26e-8 (9.58e8 x 2e-4)^2 / (8 x 385).
+        let rise = neck_rise_c(10.0, 0.3, 1.0, 0.2).unwrap();
+        assert!((rise - 0.269).abs() < 0.002, "{rise}");
+        // A current no neck can carry is still reported.
+        p.constraints.net_currents_a.insert("GND".into(), 500.0);
         let f = drc014(&p);
         assert!(
             f.iter()
-                .any(|x| x.severity == Warning && x.message.contains("5.00 A")),
+                .any(|x| x.severity == Warning && x.message.contains("500.00 A")),
             "{f:?}"
         );
     }

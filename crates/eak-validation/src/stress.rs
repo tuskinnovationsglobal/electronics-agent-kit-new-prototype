@@ -12,7 +12,9 @@ use eak_engineering::netlist::Netlist;
 use eak_engineering::power::{is_reference_net, net_voltage};
 use eak_engineering::power_path::{self, Kind};
 use eak_engineering::rating::{derating, CURRENT_RATINGS, POWER_RATINGS, VOLTAGE_RATINGS};
-use eak_engineering::rating::{RECOMMENDED_SUPPLY_RATINGS, SUPPLY_VOLTAGE_RATINGS};
+use eak_engineering::rating::{
+    is_known, INPUT_VOLTAGE_RATINGS, RECOMMENDED_SUPPLY_RATINGS, SUPPLY_VOLTAGE_RATINGS,
+};
 use eak_engineering::rating::{THETA_JA_RATINGS, TJ_MAX_RATINGS};
 use eak_engineering::verify::{self, part_rating, Verdict};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +94,13 @@ const SUPPLY: Stress = Stress {
     quantity: "supply voltage",
     unit: "V",
     names: SUPPLY_VOLTAGE_RATINGS,
+};
+const INPUT: Stress = Stress {
+    rule: "ERC-022",
+    key: "input",
+    quantity: "input voltage",
+    unit: "V",
+    names: INPUT_VOLTAGE_RATINGS,
 };
 /// A maker's standoff voltage is a working voltage: no derating.
 const STANDOFF: Stress = Stress {
@@ -300,6 +309,134 @@ fn check_supply(
     why
 }
 
+/// The voltage at the input of a converter: on its pins named VIN or IN, or on every supply pin
+/// when none has such a name.
+fn input_rail(
+    p: &Project,
+    nl: &Netlist,
+    s: &SymbolInstance,
+    def: &ComponentDef,
+    nc: &BTreeSet<(&str, &str)>,
+) -> Result<f64, String> {
+    let named = |pin: &&eak_core::SymbolPin| {
+        let name = pin.name.to_ascii_uppercase();
+        matches!(name.as_str(), "IN" | "VI") || name.contains("VIN")
+    };
+    let supply = |pin: &&eak_core::SymbolPin| pin.electrical_type == PinType::PowerIn;
+    let pins = || def.symbol.pins.iter();
+    let mut found: Vec<_> = pins().filter(named).collect();
+    if found.is_empty() {
+        found = pins().filter(supply).collect();
+    }
+    let nets: BTreeSet<&str> = found
+        .iter()
+        .filter(|pin| !nc.contains(&(s.id.as_str(), pin.number.as_str())))
+        .filter_map(|pin| nl.pin_net.get(&(s.id.clone(), pin.number.clone())))
+        .map(String::as_str)
+        .filter(|n| !is_reference_net(n))
+        .collect();
+    let mut top: Option<f64> = None;
+    for net in &nets {
+        let Some(v) = net_voltage(&p.constraints, net) else {
+            return Err(format!("no declared voltage on {net}"));
+        };
+        top = Some(top.map_or(v, |t| t.max(v)));
+    }
+    top.ok_or_else(|| "no connected input pin".to_string())
+}
+
+/// Whether every other pin on `net` belongs to a capacitor: no direct current flows there.
+fn only_capacitors(p: &Project, nl: &Netlist, net: &str, but: &str) -> bool {
+    let others = nl.pin_net.iter().filter(|((id, _), n)| n.as_str() == net && id != but);
+    let mut parts = others.map(|((id, _), _)| {
+        let s = p.schematic.symbols.get(id);
+        s.and_then(|s| p.library.get(&s.component_id)).map(|d| d.category.as_str())
+    });
+    let mut any = false;
+    parts.all(|c| {
+        any = true;
+        c == Some("Capacitor")
+    }) && any
+}
+
+/// ERC-022: a clamp that lets more through, at its rated pulse, than a part on its rail stands.
+fn clamp_above_limits(
+    p: &Project,
+    nl: &Netlist,
+    s: &SymbolInstance,
+    def: &ComponentDef,
+    f: &mut Vec<Finding>,
+) {
+    let Some(clamp) = rated(def, &["clamping_voltage_max"], "V") else {
+        return;
+    };
+    let own = nl.pin_net.iter().filter(|((id, _), n)| *id == s.id && !is_reference_net(n));
+    let nets: BTreeSet<&String> = own.map(|(_, n)| n).collect();
+    let mut weakest: Option<(f64, &SymbolInstance)> = None;
+    for ((id, number), net) in &nl.pin_net {
+        let part = p.schematic.symbols.get(id).filter(|_| nets.contains(net));
+        let Some((part, d)) = part.and_then(|x| Some((x, p.library.get(&x.component_id)?))) else {
+            continue;
+        };
+        let mut pins = d.symbol.pins.iter();
+        if !pins.any(|x| x.number == *number && x.electrical_type == PinType::PowerIn) {
+            continue;
+        }
+        // The absolute limit where the library has one.
+        let limit = rated(d, &["input_voltage_abs_max"], "V")
+            .or_else(|| rated(d, &["supply_voltage_abs_max"], "V"))
+            .or_else(|| rated(d, INPUT_VOLTAGE_RATINGS, "V"))
+            .or_else(|| rated(d, SUPPLY_VOLTAGE_RATINGS, "V"));
+        if let Some(l) = limit.filter(|l| weakest.is_none_or(|w| *l < w.0)) {
+            weakest = Some((l, part));
+        }
+    }
+    let Some((limit, part)) = weakest.filter(|w| clamp > w.0) else {
+        return;
+    };
+    let message = format!(
+        "{} clamps at up to {clamp} V, but {} on the same rail stands {limit} V",
+        s.refdes, part.refdes
+    );
+    let objects = vec![s.id.clone(), part.id.clone()];
+    f.push(
+        finding("ERC-022", Warning, message, objects, Some(s.position))
+            .key("clamp")
+            .measured(clamp, "V")
+            .required(Bound::Max, limit, "V")
+            .fix("The clamping voltage holds at the rated pulse current; at a smaller surge it is lower. Choose a clamp with a lower clamping voltage, or a part that stands more."),
+    );
+}
+
+/// Ratings whose name no check reads, one finding per library part in use.
+fn unread_ratings(p: &Project, f: &mut Vec<Finding>) {
+    let mut seen = BTreeSet::new();
+    for s in p.schematic.symbols.values() {
+        let Some(def) = p.library.get(&s.component_id) else {
+            continue;
+        };
+        if !seen.insert(&s.component_id) {
+            continue;
+        }
+        let names = def.ratings.iter().map(|r| r.name.as_str());
+        let unread: Vec<&str> = names.filter(|n| !is_known(n)).collect();
+        if unread.is_empty() {
+            continue;
+        }
+        let message = format!(
+            "{} ({}): no check uses the rating {}",
+            s.refdes,
+            def.id,
+            unread.join(", ")
+        );
+        f.push(
+            finding("ERC-022", Info, message, vec![s.id.clone()], Some(s.position))
+                .key("unread")
+                .fix("If it is a limit, enter it under a name the checks read: voltage_max, vds_max, vce_max, reverse_voltage_max, input_voltage_max, supply_voltage_max, reverse_standoff_voltage, current_max, saturation_current, drain_current_max, forward_current_max, power_max. Otherwise check it by hand."),
+        );
+    }
+}
+
 /// The current through one part, or through one contact of a connector (`kind` is `None`).
 struct Through {
     kind: Option<Kind>,
@@ -447,6 +584,8 @@ pub(crate) fn check(
         // Across exactly two nets the difference is the voltage on the part; with more it bounds
         // every pin pair, and the rating may cover only one of them.
         let exact = nets.len() == 2;
+        // The highest declared voltage of its nets against ground.
+        let most = if lo <= hi { hi.max(0.0) - lo.min(0.0) } else { 0.0 };
         let mut why: Vec<(&'static str, Option<String>)> = vec![];
         if def.category == "Capacitor" {
             // ERC-011 checks the value; here only whether it could.
@@ -464,8 +603,19 @@ pub(crate) fn check(
                 let v = check_supply(s, def, span, one_rail, f);
                 why.extend(v.into_iter().map(|w| ("ERC-022", Some(w))));
             }
-            if !supply || has(def, VOLTAGE_RATINGS) {
+            let input = has(def, INPUT_VOLTAGE_RATINGS);
+            if input {
+                let rail = input_rail(p, nl, s, def, &nc);
+                why.push(("ERC-022", evaluate(s, def, &INPUT, rail, true, f)));
+            }
+            if !(supply || input) || has(def, VOLTAGE_RATINGS) {
+                let fuse = def.category == "Fuse" || s.refdes.starts_with('F') && !s.refdes.starts_with("FB");
                 let v = match blocks.get(s.id.as_str()) {
+                    // A blown fuse has the whole rail across it.
+                    _ if fuse => {
+                        let v = evaluate(s, def, &VOLTAGE, Ok(most), true, f);
+                        v.or_else(|| Some(format!("{}: {}", s.refdes, across.clone().err()?)))
+                    }
                     Some(v) if !exact => evaluate(s, def, &VOLTAGE, Ok(*v), true, f),
                     _ => evaluate(s, def, &VOLTAGE, across.clone(), exact, f),
                 };
@@ -474,9 +624,11 @@ pub(crate) fn check(
         }
         if has(def, &["reverse_standoff_voltage"]) {
             // A clamp has to stand the rail it hangs on without conducting.
-            let most = nets.iter().filter_map(|n| p.constraints.net_voltages_v.get(*n));
-            let most = most.fold(0.0, |m: f64, v| m.max(v.abs()));
+            // A declared rail may already be too high while another net is not declared.
             let v = evaluate(s, def, &STANDOFF, Ok(most), true, f);
+            let open = || Some(format!("{}: {}", s.refdes, across.clone().err()?));
+            let v = v.or_else(open);
+            clamp_above_limits(p, nl, s, def, f);
             why.push(("ERC-022", v));
         }
         let prefix: String = s
@@ -509,6 +661,9 @@ pub(crate) fn check(
             let shunt = own.filter(|t| t.kind == Some(Kind::Shunt));
             let power = match (parse_value(&s.value).filter(|r| *r > 0.0), across) {
                 (Some(r), _) if shunt.is_some() => Ok(shunt.map_or(0.0, |t| t.amps * t.amps * r)),
+                (Some(_), _) if nets.iter().any(|n| only_capacitors(p, nl, n, &s.id)) => {
+                    Err("in series with a capacitor: its power depends on the frequency".into())
+                }
                 (Some(r), _) if r <= power_path::SHUNT_MAX_OHM => {
                     Err("a shunt without a known current".into())
                 }
@@ -528,6 +683,7 @@ pub(crate) fn check(
             }
         }
     }
+    unread_ratings(p, f);
     unknown
         .into_iter()
         .map(|(rule, mut why)| {

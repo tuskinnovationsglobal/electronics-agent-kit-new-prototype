@@ -151,12 +151,15 @@ pub(crate) fn limitations(
     out
 }
 
+/// The parts (id, reference) with a contact on one net, and what is not declared there.
+type Contacts = (Vec<(String, String)>, Vec<&'static str>);
+
 /// Relay and other switch contacts, by net: the parts, and what is not declared. What a contact
 /// switches comes from outside the board and may be mains: nothing here can guess it.
-fn contacts(p: &Project) -> BTreeMap<String, (Vec<(String, String)>, Vec<&'static str>)> {
+fn contacts(p: &Project) -> BTreeMap<String, Contacts> {
     let nl = eak_engineering::netlist::build(p);
     let c = &p.constraints;
-    let mut out: BTreeMap<String, (Vec<(String, String)>, Vec<&'static str>)> = BTreeMap::new();
+    let mut out: BTreeMap<String, Contacts> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         let Some(def) = p.library.get(&s.component_id) else {
             continue;
