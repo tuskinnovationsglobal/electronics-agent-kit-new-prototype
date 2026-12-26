@@ -467,6 +467,7 @@ export type Command =
       effort?: number;
       layers?: CopperLayer[];
       directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
+      vias_in_pads?: boolean;
     }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }

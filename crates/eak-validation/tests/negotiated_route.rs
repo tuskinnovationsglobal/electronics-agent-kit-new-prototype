@@ -562,7 +562,7 @@ fn vias_keep_off_smd_pads_and_one_placed_there_is_reported() {
 
 /// Walls on Top close in one pad, so a via on it is the only way out.
 #[test]
-fn a_via_goes_on_a_pad_when_the_connection_stays_open_without() {
+fn a_via_goes_on_a_pad_only_when_vias_are_filled() {
     let mut p = empty("boxed", 20.0, 10.0, layers(2, &[]));
     let ends = [(5.0, 5.0, "SIG"), (15.0, 5.0, "SIG")];
     pads(&mut p, "J1", Side::Top, (1.2, 1.2), &ends);
@@ -571,7 +571,17 @@ fn a_via_goes_on_a_pad_when_the_connection_stays_open_without() {
     wall(&mut p, "east", (5.8, 6.2), (3.8, 6.2), &top);
     wall(&mut p, "south", (3.8, 6.2), (3.8, 4.2), &top);
     wall(&mut p, "north", (3.8, 6.2), (5.8, 6.2), &top);
+    // Not without being told so.
     let res = default_route(&p);
+    assert_eq!(res.failed_connections.len(), 1);
+    assert!(res.vias.is_empty());
+    let told = |n: &String| n.contains("vias_in_pads");
+    assert!(res.notes.iter().any(told), "{:?}", res.notes);
+    let filled = RouterOptions {
+        vias_in_pads: true,
+        ..Default::default()
+    };
+    let res = router::route(&p, &filled);
     assert_complete(&p, &res);
     assert!(res.notes.iter().any(|n| n.contains("DRC-036")));
     assert!(count(&commit(&p, &res), "DRC-036") >= 1);
@@ -911,4 +921,50 @@ fn a_fast_pair_nobody_declared_is_named() {
     });
     let res = default_route(&p);
     assert!(!res.notes.iter().any(|n| n.contains("not declared: routed")));
+
+/// At 0.8 mm pitch a via fits between four balls: none touches a ball.
+#[test]
+fn balls_with_room_between_them_fan_out_beside_the_ball() {
+    let balls: Vec<Balls> = vec![
+        ("A", (2, 2), (3, 3)),
+        ("B", (3, 2), (2, 3)),
+        ("C", (2, 3), (3, 2)),
+        ("D", (3, 3), (2, 2)),
+    ];
+    let mut p = ball_grids(&balls);
+    for def in p.library.values_mut() {
+        for pad in &mut def.footprint.pads {
+            pad.shape = eak_core::library::PadShape::Circle;
+        }
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert!(!res.vias.is_empty());
+    assert_eq!(count(&commit(&p, &res), "DRC-036"), 0);
+}
+
+/// 40 A from a small pad: no track can carry it, so the report asks for a copper area.
+#[test]
+fn a_current_no_track_can_carry_asks_for_a_pour() {
+    let mut p = empty("bms", 60.0, 40.0, layers(2, &[]));
+    let ends = [(10.0, 20.0, "BAT"), (50.0, 20.0, "BAT"), (10.0, 24.0, "SIG")];
+    pads(&mut p, "J1", Side::Top, (3.0, 3.0), &ends);
+    p.constraints.net_currents_a.insert("BAT".into(), 40.0);
+    let res = default_route(&p);
+    let f = &res.outcomes.iter().find(|o| o.net == "BAT").unwrap().failures[0];
+    assert_eq!(f.reason, FailReason::PourNeeded, "{f:?}");
+    let pour = f.pour.as_ref().unwrap();
+    assert!(pour.width > 3_000_000 && pour.vias > 1, "{pour:?}");
+    let area = eak_core::Rect::from_points(&pour.outline).unwrap();
+    assert!(area.contains(Point::mm(10.0, 20.0)) && area.contains(Point::mm(50.0, 20.0)));
+    // The zone it asks for joins the net.
+    let zone = eak_core::Zone {
+        id: "z".into(),
+        layer: pour.layer,
+        net: pour.net.clone(),
+        outline: pour.outline.clone(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("z".into(), zone);
+    assert!(copper::analyse(&p).ratsnest.is_empty());
 }

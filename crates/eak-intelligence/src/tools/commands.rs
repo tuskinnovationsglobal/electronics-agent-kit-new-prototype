@@ -855,7 +855,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
@@ -876,6 +876,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                             "preferred directions; other layers alternate horizontal and vertical",
                         )),
                     ),
+                    ("vias_in_pads", nullable(boolean("allow vias on SMD pads; only when the fabricator fills and caps them (extra cost). Default false"))),
                 ],
                 &[],
             ),
@@ -892,7 +893,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetDesignRules { .. } => (
             D::Constraints,
-            "Change design rules; omitted fields are unchanged.",
+            "Change design rules; omitted fields are unchanged. The default via size is set with UpsertNetClass on the class named Default.",
             obj(
                 &[
                     ("min_track_width", nullable(nm("minimum track width"))),
@@ -911,7 +912,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         UpsertNetClass { .. } => (
             D::Constraints,
-            "Add or replace a net class (moves listed nets out of other classes).",
+            "Add or replace a net class (moves listed nets out of other classes). The class named Default holds for every net in no other class: use it to set the default track width, clearance and via size.",
             obj(
                 &[
                     ("class", net_class()),
@@ -1487,6 +1488,7 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
+                vias_in_pads: Some(true),
             },
         },
         StitchZones {

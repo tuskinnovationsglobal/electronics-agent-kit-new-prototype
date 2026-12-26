@@ -133,6 +133,23 @@ pub enum FailReason {
     BudgetExhausted,
     /// The net's pour joined the pads until other routes cut it apart.
     PourSplit,
+    /// The declared current needs more copper than a track from the pad can carry
+    /// (`RouteFailure::pour`).
+    PourNeeded,
+}
+
+/// Copper area that carries a net no track can: the arguments of `AddZone`, and the vias.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PourRequest {
+    pub net: String,
+    pub layer: CopperLayer,
+    /// Rectangle around the net's pads, inside the board: a start, to be shaped around other nets.
+    pub outline: Vec<Point>,
+    pub amps: f64,
+    /// Width of copper the current needs on that layer.
+    pub width: Nm,
+    /// Parallel vias where the current changes layer.
+    pub vias: u32,
 }
 
 /// One open connection after routing.
@@ -149,6 +166,9 @@ pub struct RouteFailure {
     pub at: Option<Point>,
     #[serde(default)]
     pub layer: Option<CopperLayer>,
+    /// The copper area to add, for `FailReason::PourNeeded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pour: Option<PourRequest>,
     pub detail: String,
 }
 
@@ -499,6 +519,8 @@ pub struct RouterOptions {
     /// Work limit in millions of grid steps. Counted, not timed, so results do not depend on
     /// the speed of the machine.
     pub effort: u64,
+    /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped.
+    pub vias_in_pads: bool,
 }
 
 impl Default for RouterOptions {
@@ -514,6 +536,7 @@ impl Default for RouterOptions {
             max_passes: 30,
             patience: 4,
             effort: 400,
+            vias_in_pads: false,
         }
     }
 }
@@ -603,9 +626,8 @@ struct Env<'a> {
     edges: &'a [(Point, Point)],
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
-    /// SMD pads vias keep off, with their plane, and the nets that need not.
+    /// SMD pads vias keep off unless `RouterOptions::vias_in_pads`, with their plane.
     no_via_pads: &'a [(usize, Shape)],
-    on_pads: OnPads<'a>,
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
@@ -698,26 +720,38 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     res
 }
 
+/// Runs with the nets that stayed open routed first, when the first run leaves some open.
+const RETRIES: usize = 2;
+
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
-    let (mut run, mut open) = settle(p, opts, OnPads::Never);
+    let mut first: BTreeSet<String> = BTreeSet::new();
+    let (mut run, mut open) = settle(p, opts, &first);
     if run.nets.is_empty() {
         run.result.pair_outcomes = pair_outcomes(p, &run.result);
         return run.result;
     }
     let geo = BoardGeometry::build(p);
     let pads = smd_pads(p, &geo.copper);
-    if !open.is_empty() && pads.iter().any(|x| x.usage == PadUse::Ordinary) {
-        let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
-        for on_pads in [OnPads::Nets(&nets), OnPads::Any] {
-            let (next, left) = settle(p, opts, on_pads);
-            if left.len() < open.len() {
-                (run, open) = (next, left);
-            }
-            if open.is_empty() {
-                break;
-            }
+    let mut last = open.clone();
+    for _ in 0..RETRIES {
+        let known = first.len();
+        first.extend(last.iter().map(|(net, _)| net.clone()));
+        if open.is_empty() || first.len() == known || first.len() == run.nets.len() {
+            break;
         }
+        let (next, left) = settle(p, opts, &first);
+        if left.len() < open.len() {
+            (run, open) = (next, left.clone());
+        }
+        last = left;
+    }
+    if opts.vias_in_pads {
         note_vias_on_pads(p, &pads, &mut run.result);
+    } else if !open.is_empty() && guarded(p, &pads).contains(&true) {
+        run.result.notes.push(
+            "vias were kept off SMD pads. If the fabricator fills and caps vias in pads, AutoRoute with vias_in_pads may close more connections"
+                .into(),
+        );
     }
 
     let mut res = run.result;
@@ -882,31 +916,14 @@ fn pair_note(o: &PairOutcome) -> String {
     s
 }
 
-/// Which nets may put vias on SMD pads.
-#[derive(Clone, Copy)]
-enum OnPads<'a> {
-    Never,
-    Nets(&'a BTreeSet<String>),
-    Any,
-}
-
-impl OnPads<'_> {
-    fn allows(self, net: &str) -> bool {
-        match self {
-            OnPads::Never => false,
-            OnPads::Nets(nets) => nets.contains(net),
-            OnPads::Any => true,
-        }
-    }
-}
-
-/// One run with its split pours repaired, and the connections it leaves open.
+/// One run with its split pours repaired, and the connections it leaves open. The nets `first` are
+/// routed before the others.
 fn settle(
     p: &Project,
     opts: &RouterOptions,
-    on_pads: OnPads,
+    first: &BTreeSet<String>,
 ) -> (Run, Vec<(String, RouteFailure)>) {
-    let mut run = route_once(p, opts, true, on_pads);
+    let mut run = route_once(p, opts, true, first);
     if run.nets.is_empty() {
         return (run, vec![]);
     }
@@ -925,7 +942,7 @@ fn settle(
             nets: Some(split.into_iter().collect()),
             ..opts.clone()
         };
-        let more = route_once(&after, &again, false, on_pads).result;
+        let more = route_once(&after, &again, false, first).result;
         if more.tracks.is_empty() && more.vias.is_empty() {
             break;
         }
@@ -937,11 +954,37 @@ fn settle(
     (run, open)
 }
 
+/// Which of `pads` vias keep off as long as no connection stays open for it: ordinary pads, and the
+/// balls of a grid that has room for a via between four of them (dog-bone fan-out). A finer grid has
+/// no other way out than a via in the ball, and thermal pads need their vias.
+fn guarded(p: &Project, pads: &[SmdPad]) -> Vec<bool> {
+    let center = |x: &SmdPad| x.shape().bbox().center();
+    let dog_bone = |x: &SmdPad| -> bool {
+        let same = |o: &&SmdPad| {
+            o.usage == PadUse::Ball && o.footprint() == x.footprint() && o.item.sub != x.item.sub
+        };
+        let others = pads.iter().filter(same).map(|o| center(o).dist(center(x)));
+        let pitch = others.fold(f64::INFINITY, f64::min);
+        let spec = intel::net_spec(p, &x.item.net);
+        let ball = x.shape().bbox().width() as f64 / 2.0;
+        let need = ball + spec.via_diameter as f64 / 2.0 + spec.clearance as f64;
+        pitch.is_finite() && pitch * std::f64::consts::FRAC_1_SQRT_2 >= need
+    };
+    pads.iter()
+        .map(|x| match x.usage {
+            PadUse::Ordinary => true,
+            PadUse::Ball => dog_bone(x),
+            PadUse::Thermal => false,
+        })
+        .collect()
+}
+
 /// Say in the notes which nets got a via on an SMD pad.
 fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
+    let guard = guarded(p, pads);
     let stack = &p.pcb.board.stackup;
     let on_pad = |v: &&RoutedVia| {
-        let mut own = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
+        let mut own = pads.iter().zip(&guard).filter(|x| *x.1).map(|x| x.0);
         own.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to)))
     };
     let nets: BTreeSet<String> = result
@@ -952,7 +995,7 @@ fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
         .collect();
     for net in nets {
         result.notes.push(format!(
-            "{net}: a via is on an SMD pad, as more connections stay open without [DRC-036]"
+            "{net}: a via is on an SMD pad: order filled and capped vias [DRC-036]"
         ));
     }
 }
@@ -1028,6 +1071,7 @@ fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure
                     blocked_by: vec![],
                     at: Some(a),
                     layer: None,
+                    pour: None,
                     detail: format!(
                         "POUR_SPLIT: the pour of {net} no longer joins these pads once the other routes are in place"
                     ),
@@ -1036,6 +1080,37 @@ fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure
             (net, failure)
         })
         .collect()
+}
+
+/// The copper area net `net` needs, if its declared current asks for more than its class width.
+fn pour_request(env: &Env, net: &str, l: usize) -> Option<PourRequest> {
+    let spec = env.specs.get(net)?;
+    let class = env.p.constraints.class_for(net);
+    let width = env.widths(net)[l];
+    let amps = spec.current_a.filter(|_| width > class.track_width)?;
+    let own = env.geo.copper.iter().filter(|it| it.net == net);
+    let corners: Vec<Point> = own
+        .map(|it| it.shape.bbox())
+        .flat_map(|b| [b.min, b.max])
+        .collect();
+    let board = Rect::from_points(&env.geo.outline)?;
+    let board = board.inflate(-env.p.constraints.board_edge_clearance);
+    let area = Rect::from_points(&corners)?.inflate(1_000_000);
+    let (x0, y0) = (area.min.x.max(board.min.x), area.min.y.max(board.min.y));
+    let (x1, y1) = (area.max.x.min(board.max.x), area.max.y.min(board.max.y));
+    Some(PourRequest {
+        net: net.to_string(),
+        layer: env.layers[l],
+        outline: vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        amps,
+        width,
+        vias: spec.vias_needed,
+    })
 }
 
 /// One routing run before its result is analysed.
@@ -1049,8 +1124,13 @@ struct Run {
 }
 
 /// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
-/// `on_pads`: the nets whose vias may touch SMD pads, at a price.
-fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPads) -> Run {
+/// `first`: nets routed before the others, which then go around them.
+fn route_once(
+    p: &Project,
+    opts: &RouterOptions,
+    may_shove: bool,
+    first: &BTreeSet<String>,
+) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -1250,14 +1330,15 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             via_keepouts.push(k);
         }
     }
-    // Vias keep off SMD pads (DRC-036). Balls and thermal pads are left out: a ball grid may have
-    // no other way out, and a thermal pad needs its vias.
-    let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
+    // Vias keep off SMD pads (DRC-036).
+    let pads = smd_pads(p, &geo.copper);
+    let no_via_pads: Vec<(usize, Shape)> = pads
         .iter()
-        .filter(|pad| pad.usage == PadUse::Ordinary)
-        .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
+        .zip(guarded(p, &pads))
+        .filter(|(_, keep)| *keep)
+        .filter_map(|(pad, _)| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
-    if !matches!(on_pads, OnPads::Any) {
+    if !opts.vias_in_pads {
         for (_, s) in &no_via_pads {
             base.forbid_via(s, max_via_d / 2.0);
         }
@@ -1362,7 +1443,6 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
         no_via_pads: &no_via_pads,
-        on_pads,
         inflate,
         hole_min,
         via_hole_inflate,
@@ -1445,6 +1525,16 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
                 }
             }
         }
+    }
+    let ahead: Vec<String> = nets.iter().filter(|n| first.contains(*n)).cloned().collect();
+    if !ahead.is_empty() && ahead.len() < nets.len() {
+        let out = negotiate::start(&env, &ahead, &placed).finish();
+        // Nets that do not even fit alone take their turn with the others.
+        let stuck: BTreeSet<&str> = out.open.iter().map(|o| o.net.as_str()).collect();
+        nets.retain(|n| !first.contains(n) || stuck.contains(n.as_str()));
+        let whole = |pl: &Placed| !stuck.contains(pl.net.as_str());
+        placed.extend(out.placed.iter().filter(|pl| whole(pl)).cloned());
+        result.ripups += out.ripups;
     }
     if !nets.is_empty() {
         let coupled_run = negotiate::start(&env, &nets, &placed);
@@ -2242,7 +2332,7 @@ fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
 
 /// The first via of `pl` that touches an SMD pad it has to keep off (DRC-036).
 fn via_on_pad(env: &Env, pl: &Placed) -> Option<String> {
-    if env.on_pads.allows(&pl.net) {
+    if env.opts.vias_in_pads {
         return None;
     }
     let through = pl.vias.iter();

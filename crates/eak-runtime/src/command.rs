@@ -817,6 +817,9 @@ pub struct AutoRouteOptions {
     /// Preferred directions; other layers alternate horizontal and vertical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directions: Option<Vec<router::LayerDirection>>,
+    /// Allow vias on SMD pads: only for boards made with filled and capped vias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vias_in_pads: Option<bool>,
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -878,6 +881,7 @@ fn route_options(
         effort: o.effort.unwrap_or(d.effort),
         layers: o.layers.clone(),
         directions: o.directions.clone().unwrap_or_default(),
+        vias_in_pads: o.vias_in_pads.unwrap_or(d.vias_in_pads),
         ..d
     })
 }
@@ -4411,6 +4415,32 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .find_map(|c| c.target_z0_ohm);
             }
             p.constraints.net_classes.retain(|c| c.name != class.name);
+            // The default class is not in the list: it holds for every net in no other class.
+            let default = &mut p.constraints.default_class;
+            if class.name.trim().eq_ignore_ascii_case(&default.name) {
+                let nets = std::mem::take(&mut class.nets);
+                for other in p.constraints.net_classes.iter_mut() {
+                    other.nets.retain(|x| !nets.contains(x));
+                }
+                let name = default.name.clone();
+                p.constraints.net_classes.retain(|c| c.name != name);
+                let target = match (*clear_target_z0, class.target_z0_ohm) {
+                    (false, None) => p.constraints.default_class.target_z0_ohm,
+                    (_, z) => z,
+                };
+                let nets = std::mem::take(&mut p.constraints.default_class.nets);
+                p.constraints.default_class = NetClass {
+                    name,
+                    nets,
+                    target_z0_ohm: target,
+                    ..class
+                };
+                return Ok(Applied {
+                    created,
+                    warnings,
+                    route,
+                });
+            }
             for n in &class.nets {
                 for other in p.constraints.net_classes.iter_mut() {
                     other.nets.retain(|x| x != n);

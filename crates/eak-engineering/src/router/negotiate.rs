@@ -153,8 +153,6 @@ struct Profile {
     neck: Nm,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
-    /// The vias may touch SMD pads.
-    on_pads: bool,
 }
 
 /// The search grid.
@@ -1024,7 +1022,6 @@ impl<'a> Router<'a> {
                 widths: env.widths(net),
                 neck: s.neck_or_none(),
                 spans: spans_of(env, s),
-                on_pads: env.on_pads.allows(net),
             };
             let k = profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
@@ -1910,6 +1907,7 @@ impl<'a> Router<'a> {
                             blocked_by: vec![],
                             at: Some(a),
                             layer: leg.segs.first().map(|s| env.layers[s.0]),
+                            pour: None,
                             detail: format!("CLEARANCE_CONFLICT: {why}"),
                         },
                     });
@@ -1960,6 +1958,7 @@ impl<'a> Router<'a> {
             blocked_by: vec![],
             at: None,
             layer: None,
+            pour: None,
             detail,
         };
         let soft = Mode {
@@ -1999,6 +1998,18 @@ impl<'a> Router<'a> {
                         blocker(env, l, at, &net, placed)
                     ),
                 );
+                if let Some(pour) = pour_request(env, &net, l) {
+                    f.reason = FailReason::PourNeeded;
+                    f.detail = format!(
+                        "POUR_NEEDED: {:.1} A needs {} of copper, more than a track from the pad {} can have. Join the pads with a copper area: AddZone on {} with the outline in `pour`, shaped around other nets, on more layers if it is too narrow, with at least {} via(s) wherever the current changes layer",
+                        pour.amps,
+                        mm(pour.width as f64),
+                        super::at(env, l, at),
+                        pour.layer.name(),
+                        pour.vias
+                    );
+                    f.pour = Some(pour);
+                }
                 f.at = Some(at);
                 f.layer = Some(env.layers[l]);
                 return f;
@@ -2598,7 +2609,7 @@ fn fixed_maps(
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
     // No via on an SMD pad, also not on one of its own net (DRC-036).
-    let off_pads = env.no_via_pads.iter().filter(|_| !profile.on_pads);
+    let off_pads = env.no_via_pads.iter().filter(|_| !env.opts.vias_in_pads);
     for (l, s) in off_pads {
         for (map, sp) in via.iter_mut().zip(&profile.spans) {
             if (sp.lo..=sp.hi).contains(l) {
