@@ -12,7 +12,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | ERC rule | ERC-036 | From ERC-040: open stacks | **ERC-037** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-021 | none | **SCH-022** |
-| ADR | 0131 | 0116 to 0135: open pull requests | **0136** |
+| ADR | 0135 | 0116 to 0133: open pull requests | **0136** |
 | IR schema version | 18 | none | **19** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
@@ -49,6 +49,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0135:** replicating the layout of a channel (`ReplicateLayout`, `plan_replication`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
+- **ADR 0134:** `LayoutSchematic` around kept symbols (2026-12-27).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

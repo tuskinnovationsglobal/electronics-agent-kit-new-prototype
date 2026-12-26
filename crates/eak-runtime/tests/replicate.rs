@@ -2,10 +2,13 @@
 
 use eak_core::*;
 use eak_engineering::copper;
+use eak_runtime::engine::{Approval, Plan};
 use eak_runtime::fixtures::parts_on_sheets;
 use eak_runtime::replicate::{plan, ChannelAnchor, ChannelParts, LayoutKind, Replicate};
 use eak_runtime::replicate::{Collision, Replication};
-use eak_runtime::{Actor, Command as C, CommandError, CommandRequest, CommandResponse, Engine};
+use eak_runtime::{
+    Actor, Command as C, CommandError, CommandRequest, CommandResponse, Engine, OperationClass,
+};
 use std::io::Write;
 use std::time::Instant;
 
@@ -471,6 +474,39 @@ fn locked_parts_stay_and_only_what_is_included_is_copied() {
     assert!(p.pcb.zones.values().any(|z| z.outline[0] == first));
     let mut texts = p.pcb.texts.values();
     assert!(texts.any(|t| t.text == "R41" && t.position == Point::mm(8.0, 68.5)));
+}
+
+/// A source part that somebody else moved after the plan was made (ADR-0125).
+#[test]
+fn a_plan_is_refused_when_the_source_changed_since() {
+    let mut e = Engine::in_memory(channels(2));
+    let made = e.project().revision;
+    let send = |e: &mut Engine, name: &str, command: C, plan: Option<Plan>| {
+        let request = CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::agent_in_session(name, name),
+            command,
+            approval: Some(Approval {
+                approved_by: "test".into(),
+                max_class: OperationClass::EngineeringImpacting,
+                note: String::new(),
+            }),
+        };
+        e.execute_planned(request, plan)
+    };
+    let away = C::MoveFootprint {
+        footprint_id: "fp_C1".into(),
+        position: Point::mm(20.0, 88.0),
+        rotation: None,
+        side: None,
+    };
+    assert!(send(&mut e, "a", away, None).accepted);
+    let ask = C::ReplicateLayout(Box::new(below(1)));
+    let r = send(&mut e, "b", ask, Some(Plan::at(made)));
+    match r.error {
+        Some(CommandError::Conflict { objects, .. }) => assert_eq!(objects[0].id, "fp_C1"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

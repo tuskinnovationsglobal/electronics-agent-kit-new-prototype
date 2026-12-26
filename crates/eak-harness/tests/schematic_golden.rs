@@ -140,6 +140,8 @@ fn drawn_as_expected(name: &str, mut a: Agent) {
         a.size(297, 210);
         let r = a.run(C::LayoutSchematic {
             sheet_id: Some(sheet_id),
+            keep: vec![],
+            only: None,
         });
         for w in &r.warnings {
             println!("{name}: {w}");
@@ -505,7 +507,11 @@ fn a_design_on_two_sheets() {
 fn a_power_path() {
     let mut a = power_path();
     a.size(297, 210);
-    a.run(C::LayoutSchematic { sheet_id: None });
+    a.run(C::LayoutSchematic {
+        sheet_id: None,
+        keep: vec![],
+        only: None,
+    });
     let p = a.e.project();
     // One function: no fuse, terminal or transistor is an island of its own.
     let titles = p.schematic.graphics.keys();
@@ -526,7 +532,11 @@ fn a_crowded_sheet() {
 fn every_part_stands_in_the_frame_of_its_function() {
     let mut a = usb_mcu_board();
     a.size(297, 210);
-    a.run(C::LayoutSchematic { sheet_id: None });
+    a.run(C::LayoutSchematic {
+        sheet_id: None,
+        keep: vec![],
+        only: None,
+    });
     let p = a.e.project().clone();
     let frames: Vec<draw::Bounds> = draw::draw_sheet(&p, None)
         .iter()
@@ -541,7 +551,11 @@ fn every_part_stands_in_the_frame_of_its_function() {
     }
     // Laying it out again, by either command, finds nothing to do.
     for command in [
-        C::LayoutSchematic { sheet_id: None },
+        C::LayoutSchematic {
+            sheet_id: None,
+            keep: vec![],
+            only: None,
+        },
         C::TidySheet { sheet_id: None },
     ] {
         let r = a.e.execute(CommandRequest {

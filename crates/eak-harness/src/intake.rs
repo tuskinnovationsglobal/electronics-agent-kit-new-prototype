@@ -402,6 +402,11 @@ impl<'a> Names<'a> {
             self.symbol(args, symbol, path)?;
             self.pin(args, symbol, pin, path)?;
         }
+        if tool == "LayoutSchematic" {
+            for key in ["keep", "only"] {
+                self.symbols(args, key, path)?;
+            }
+        }
         self.footprint(args, path)?;
         self.sheet(args, path)?;
         self.component(tool, args, path)?;
@@ -461,6 +466,20 @@ impl<'a> Names<'a> {
         let all = self.p.schematic.symbols.values();
         let known: Vec<_> = all.map(|s| (s.id.clone(), s.refdes.clone())).collect();
         self.id(args, key, path, "symbol", &known, "list_symbols")
+    }
+
+    /// Each entry of a list of symbols.
+    fn symbols(&mut self, args: &mut Value, key: &str, path: &str) -> Result<(), Fail> {
+        let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        for (i, item) in list.iter_mut().enumerate() {
+            let mut one = json!({"": item.take()});
+            let done = self.symbol(&mut one, "", &format!("{path}{key}[{i}]"));
+            *item = one[""].take();
+            done?;
+        }
+        Ok(())
     }
 
     fn footprint(&mut self, args: &mut Value, path: &str) -> Result<(), Fail> {
@@ -988,6 +1007,12 @@ mod tests {
         let args = json!({"symbol_id": "r1", "pin": "1", "name": "VIN"});
         let r = ok(&mut e, &ctx, "LabelPin", args);
         assert_eq!(r["result"]["resolved"][0]["sent"], "r1", "{r}");
+        let args = json!({"keep": ["R1", "R7"]});
+        let (m, _) = refused(&mut e, &ctx, "LayoutSchematic", args);
+        assert!(m.contains("keep[1]: no symbol \"R7\""), "{m}");
+        let args = json!({"only": ["R2"]});
+        let r = ok(&mut e, &ctx, "LayoutSchematic", args);
+        assert_eq!(r["result"]["resolved"][0]["field"], "only[0]", "{r}");
         let args = json!({"symbol_id": "R7", "pin": "1", "name": "VIN"});
         let (m, err) = refused(&mut e, &ctx, "LabelPin", args);
         assert!(m.contains("no symbol \"R7\""), "{m}");

@@ -13,13 +13,13 @@
 //! that assumption is named.
 
 use crate::copper::{CopperItem, ItemKind, ZoneFill};
-use crate::pathres::{resistors, solve_for, Network, Resistors};
+use crate::pathres::{self, pad_at, pad_label, resistors, solve_for, Network, Resistors};
 use crate::placement_intel::{classify, Role as PartRole};
 use crate::power;
 use crate::power_path::{self, Kind, PowerPath};
 use eak_core::library::SymbolPin;
-use eak_core::{ComponentDef, FootprintInstance, Id, PinFlow, PinType, Project};
-use std::collections::BTreeMap;
+use eak_core::{ComponentDef, FootprintInstance, Id, PinFlow, PinType, Point, Project};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A resistor of at least this many ohms takes no load current, when no voltage says how much.
 const HIGH_OHM: f64 = 1000.0;
@@ -312,6 +312,18 @@ pub struct Demand {
 impl Demand {
     /// The current of `net` (A) told apart by its parts. An error says why it cannot be.
     pub fn of(ends: Vec<End>, total_a: f64) -> Result<Demand, String> {
+        let d = Demand::split(ends, total_a, true)?;
+        if d.unknown.len() > MAX_UNKNOWN {
+            return Err(format!(
+                "{} parts draw from it and nobody declared how much each takes",
+                d.unknown.len()
+            ));
+        }
+        Ok(d)
+    }
+
+    /// The same with every load, or without the small ones.
+    fn split(ends: Vec<End>, total_a: f64, leave_small: bool) -> Result<Demand, String> {
         let best = ends.iter().map(|e| e.feeds).min();
         let Some(best) = best.filter(|f| *f != Feeds::Never) else {
             return Err("no part on it is known to feed it".into());
@@ -339,7 +351,7 @@ impl Demand {
             small <= SMALL_SHARE * total_a
         });
         let drop = drop.count();
-        if drop < unknown.len() || !fixed.is_empty() {
+        if leave_small && (drop < unknown.len() || !fixed.is_empty()) {
             unknown.drain(..drop);
         }
         let only_source = |e: &End| sources.len() == 1 && sources[0] == *e;
@@ -356,12 +368,6 @@ impl Demand {
         let room: f64 = unknown.iter().map(|x| x.1).sum();
         if rest_a > 0.0 && room < rest_a {
             unknown.iter_mut().for_each(|x| x.1 *= rest_a / room);
-        }
-        if unknown.len() > MAX_UNKNOWN {
-            return Err(format!(
-                "{} parts draw from it and nobody declared how much each takes",
-                unknown.len()
-            ));
         }
         Ok(Demand {
             sources,
@@ -418,6 +424,159 @@ fn poured(order: &[(f64, f64)], rest: f64) -> f64 {
         }
     }
     sum
+}
+
+/// The drop from the supply of a net to one pad of a load (V), over every split of the current
+/// nobody declared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadDrop {
+    pub part: Id,
+    /// `U1.3`.
+    pub to: String,
+    pub at: Point,
+    pub least_v: f64,
+    pub most_v: f64,
+}
+
+/// The drops of a net.
+#[derive(Debug, Clone)]
+pub struct Drops {
+    /// Pads of the supply, as `U2.1+U2.2`.
+    pub from: String,
+    pub loads: Vec<LoadDrop>,
+    /// Parts whose undeclared current leaves the split open.
+    pub open: Vec<String>,
+}
+
+/// Pads of a load and their nodes.
+type Pads = Vec<(String, usize)>;
+
+/// The current of `net` its loads are declared to draw together (A).
+pub fn declared_a(p: &Project, path: &PowerPath, net: &str) -> f64 {
+    let ends = ends(p, path, net).into_iter();
+    let loads = ends.filter(|e| e.feeds != Feeds::Surely);
+    loads.filter_map(|e| e.amps).sum()
+}
+
+/// The drop from the supply of `net` to every load, each drawing its own current. `items` are all
+/// its copper items; it has no pour. An error says which input is missing.
+pub fn drops(
+    p: &Project,
+    path: &PowerPath,
+    net: &str,
+    items: &[&CopperItem],
+    total_a: f64,
+) -> Result<Drops, String> {
+    let c = &p.constraints;
+    let ambient = c
+        .ambient_temp_c
+        .ok_or("missing input: ambient temperature")?;
+    let temp_k = ambient + c.temp_rise_c + 273.15;
+    let mut all = ends(p, path, net);
+    // The only part with a supply output on the net feeds it, a connector too.
+    let outputs = pathres::source_pads(p, net);
+    if let (1, Some(part)) = (outputs.len(), outputs.keys().next()) {
+        let undeclared = all
+            .iter_mut()
+            .filter(|e| e.part == *part && e.amps.is_none());
+        undeclared.for_each(|e| e.feeds = Feeds::Surely);
+    }
+    let demand = Demand::split(all, total_a, false)?;
+    let feeders: BTreeSet<&str> = demand.sources.iter().map(|e| e.refdes.as_str()).collect();
+    if feeders.len() != 1 {
+        let all: Vec<&str> = feeders.into_iter().collect();
+        return Err(format!(
+            "missing input: source pad (any of {} may feed the net; declare which with SetPinCurrent)",
+            all.join(", ")
+        ));
+    }
+    let Resistors {
+        mut dsu,
+        pad_node,
+        res,
+    } = resistors(p, items, &[], temp_k, c.via_plating_um).map_err(|e| e.1)?;
+    let pads = |e: &End| -> Pads {
+        let node = |pad: &String| pad_node.get(&(e.part.clone(), pad.clone())).copied();
+        let found = e.pads.iter().filter_map(|x| Some((x.clone(), node(x)?)));
+        found.collect()
+    };
+    // The supply is one conductor inside its part.
+    let source: Vec<(String, usize)> = demand.sources.iter().flat_map(&pads).collect();
+    let Some(first) = source.first().map(|x| x.1) else {
+        return Err("missing input: source pad (the supply has no pad on the copper)".into());
+    };
+    source.iter().for_each(|x| dsu.union(first, x.1));
+    let fixed = demand.fixed.iter().map(|x| (x, true));
+    let loads = fixed.chain(demand.unknown.iter().map(|x| (x, false)));
+    let loads: Vec<(&(End, f64), bool, Pads)> =
+        loads.map(|(x, known)| (x, known, pads(&x.0))).collect();
+    for ((e, _), _, nodes) in &loads {
+        if e.joined {
+            nodes.windows(2).for_each(|w| dsu.union(w[0].1, w[1].1));
+        }
+    }
+    let mut index: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut at = |x: usize| {
+        let root = dsu.find(x);
+        let next = index.len();
+        *index.entry(root).or_insert(next)
+    };
+    let ground = at(first);
+    let edges: Vec<(usize, usize)> = res.iter().map(|r| (at(r.a), at(r.b))).collect();
+    let nodes: Vec<Vec<usize>> = loads
+        .iter()
+        .map(|(_, _, nodes)| nodes.iter().map(|x| at(x.1)).collect())
+        .collect();
+    let mut g: Network = vec![vec![]; index.len()];
+    for ((a, b), r) in edges.iter().zip(&res).filter(|(e, _)| e.0 != e.1) {
+        g[*a].push((*b, 1.0 / r.ohm));
+        g[*b].push((*a, 1.0 / r.ohm));
+    }
+    // The voltages one ampere of each load makes, shared evenly by its pads.
+    let mut ohms: Vec<Vec<f64>> = vec![];
+    for own in &nodes {
+        eak_core::budget::checkpoint();
+        let mut amps = vec![0.0; g.len()];
+        for n in own {
+            amps[*n] += 1.0 / own.len() as f64;
+        }
+        let v = solve_for(&g, &[ground], amps, 1e-10);
+        ohms.push(v.ok_or("the network solver did not converge")?);
+    }
+    let mut out = vec![];
+    for (((e, _), _, names), own) in loads.iter().zip(&nodes) {
+        for ((pad, _), n) in names.iter().zip(own) {
+            let mut fixed_v = 0.0;
+            let mut split: Vec<(f64, f64)> = vec![];
+            for (((_, amps), known, _), v) in loads.iter().zip(&ohms) {
+                match known {
+                    true => fixed_v += amps * v[*n],
+                    false => split.push((v[*n], *amps)),
+                }
+            }
+            split.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let least_v = fixed_v + poured(&split, demand.rest_a);
+            split.reverse();
+            out.push(LoadDrop {
+                part: e.part.clone(),
+                to: pad_label(p, &e.part, pad),
+                at: pad_at(p, &e.part, pad),
+                least_v,
+                most_v: fixed_v + poured(&split, demand.rest_a),
+            });
+        }
+    }
+    let from: Vec<String> = demand
+        .sources
+        .iter()
+        .flat_map(|e| e.pads.iter().map(|pad| pad_label(p, &e.part, pad)))
+        .collect();
+    let open: BTreeSet<&str> = demand.unknown.iter().map(|x| x.0.refdes.as_str()).collect();
+    Ok(Drops {
+        from: from.join("+"),
+        loads: out,
+        open: open.into_iter().map(String::from).collect(),
+    })
 }
 
 /// Solve the copper of a net for the currents of `demand`. `items` are all its copper items and

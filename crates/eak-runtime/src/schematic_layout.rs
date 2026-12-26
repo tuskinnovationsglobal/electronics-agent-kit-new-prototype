@@ -15,17 +15,21 @@
 //! 4. **Prove** that the netlist is the one before. Any difference refuses the command. All work
 //!    happens on a copy.
 //!
+//! Symbols the command keeps (ADR-0134) count as parts of another sheet that happen to be drawn on
+//! this one: they and the wires between them stay, the rest is packed round them, and a net that
+//! goes from one to the other is joined by labels.
+//!
 //! The shapes that must not overlap are those of `eak_engineering::schematic_draw`, the same ones
 //! the readability report measures. The result does not depend on where the parts were, except
 //! that a capacitor drawn at an IC stays with that IC.
 
-use crate::command::{Applied, CommandError};
+use crate::command::{pin_stub, Applied, CommandError};
 use crate::sheet_arrange::{arrange, Cell, HEAD, PAD};
 use crate::tidy::{islands, natural_key, near, prove_unchanged, wires_join};
 use eak_core::geom::{segments_intersect, to_mm};
 use eak_core::*;
 use eak_engineering::decoupling;
-use eak_engineering::netlist::{self, Netlist};
+use eak_engineering::netlist::{self, Netlist, PinRef};
 use eak_engineering::schematic_draw::{self as draw, pos, Bounds, Pos, Role, Shape};
 use eak_validation::{readability, Severity};
 use std::cmp::Reverse;
@@ -145,15 +149,56 @@ fn runs_through(b: &Bounds, s: &Seg) -> bool {
     b.length_inside(pos(s.a), pos(s.b)) > 0.0
 }
 
+/// The symbols of `sheet` that stay where they are: those in `keep`, or all but those in `only`.
+pub(crate) fn kept_symbols(
+    p: &Project,
+    sheet: &Id,
+    keep: &[Id],
+    only: Option<&[Id]>,
+) -> Result<BTreeSet<Id>, CommandError> {
+    if !keep.is_empty() && only.is_some() {
+        return Err(CommandError::Invalid(
+            "layout: give `keep` or `only`, not both".into(),
+        ));
+    }
+    let symbols = &p.schematic.symbols;
+    for id in keep.iter().chain(only.unwrap_or_default()) {
+        let Some(s) = symbols.get(id) else {
+            return Err(CommandError::NotFound(format!("symbol {id}")));
+        };
+        if s.sheet_id != *sheet {
+            return Err(CommandError::Invalid(format!(
+                "layout: {} is on sheet {}, not on sheet {sheet} that is laid out",
+                s.refdes, s.sheet_id
+            )));
+        }
+    }
+    let Some(only) = only else {
+        return Ok(keep.iter().cloned().collect());
+    };
+    let here = symbols.values().filter(|s| s.sheet_id == *sheet);
+    let stays = here.filter(|s| !only.contains(&s.id));
+    Ok(stays.map(|s| s.id.clone()).collect())
+}
+
 /// Re-draw `sheet`. The project changes only when the whole layout succeeds.
 pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, CommandError> {
+    layout_around(p, sheet, &BTreeSet::new())
+}
+
+/// Re-draw what is on `sheet` apart from the symbols in `kept` and the wiring between them.
+pub(crate) fn layout_around(
+    p: &mut Project,
+    sheet: &Id,
+    kept: &BTreeSet<Id>,
+) -> Result<Applied, CommandError> {
     // Larger parts that follow each other are drawn wired as one function; each on its own when
     // that finds no place or has an error.
     let mut best: Option<(usize, Project, Applied)> = None;
     let mut failed = None;
     for chained in [true, false] {
         let mut next = p.clone();
-        match draw_again(&mut next, sheet, true, chained) {
+        match draw_again(&mut next, sheet, kept, true, chained) {
             Ok(done) => {
                 let errors = readability::run(&next, Some(sheet)).report.errors;
                 if best.as_ref().is_none_or(|b| errors < b.0) {
@@ -244,6 +289,7 @@ struct Plan {
 fn draw_again(
     p: &mut Project,
     sheet: &Id,
+    kept: &BTreeSet<Id>,
     may_split: bool,
     chained: bool,
 ) -> Result<Applied, CommandError> {
@@ -251,6 +297,12 @@ fn draw_again(
     if !p.schematic.symbols.values().any(|s| on(&s.sheet_id)) {
         return Err(CommandError::NothingTo(
             "lay out: sheet has no symbols".into(),
+        ));
+    }
+    let moves = |s: &SymbolInstance| on(&s.sheet_id) && !kept.contains(&s.id);
+    if !p.schematic.symbols.values().any(moves) {
+        return Err(CommandError::NothingTo(
+            "lay out: every symbol of the sheet is kept".into(),
         ));
     }
     let bus = p.schematic.buses.values().any(|b| on(&b.sheet_id));
@@ -261,7 +313,7 @@ fn draw_again(
     }
     let before = netlist::build(p);
     let geometry = islands(p, sheet);
-    let ctx = Ctx::new(p, sheet, &before, &geometry)?;
+    let ctx = Ctx::new(p, sheet, kept, &before, &geometry)?;
     let (blocks, canvases) = ctx.draw_blocks(chained)?;
     for (canvas, block) in canvases.iter().zip(&blocks) {
         if let Some(net) = canvas.blocked {
@@ -274,10 +326,16 @@ fn draw_again(
 
     let mut next = p.clone();
     let assumed = ctx.record_served(&blocks, &mut next);
-    let old = take_wiring(&mut next, &geometry);
+    let old = take_wiring(&mut next, &geometry, kept);
+    let named = ctx.name_kept(&mut next, sheet, &before)?;
+    // The frame round a kept part stays with it.
+    let stays = |id: &str| {
+        let lead = id.strip_prefix(FRAME).or_else(|| id.strip_prefix(TITLE));
+        lead.is_some_and(|lead| kept.contains(lead))
+    };
     next.schematic
         .graphics
-        .retain(|id, g| !(on(&g.sheet_id) && drawn_by_layout(id)));
+        .retain(|id, g| !(on(&g.sheet_id) && drawn_by_layout(id)) || stays(id));
     let units = ctx.units(&blocks);
     let sizes: Vec<(u8, Bounds)> = blocks
         .iter()
@@ -300,7 +358,7 @@ fn draw_again(
     let compose = |plans: &[Plan]| -> Result<(Project, Vec<Id>, Vec<Id>), CommandError> {
         let mut q = next.clone();
         let mut old = Some(old.clone());
-        let (mut created, mut sheets) = (vec![], vec![sheet.clone()]);
+        let (mut created, mut sheets) = (named.clone(), vec![sheet.clone()]);
         for (n, plan) in plans.iter().enumerate() {
             if n > 0 {
                 let id = add_sheet(&mut q, sheet, &sheets[n - 1]);
@@ -355,7 +413,7 @@ fn draw_again(
     let has = (own.width, own.height);
     let larger = |s: &(Nm, Nm)| s.0 >= has.0 && s.1 >= has.1 && *s != has;
     let whole = |size: (Nm, Nm)| {
-        let frames = frames_on(&next, &own, size, &cells)?;
+        let frames = frames_on(&next, &own, size, &cells, kept)?;
         let units = (0..cells.len()).collect();
         Some(vec![Plan {
             size,
@@ -373,7 +431,7 @@ fn draw_again(
     if result.is_none() && may_split {
         let size = SHEETS.into_iter().rfind(larger).unwrap_or(has);
         // Nets named by local labels cannot leave their sheet: then the proof fails.
-        result = split(&next, &own, size, &cells).and_then(|plans| compose(&plans).ok());
+        result = split(&next, &own, size, &cells, kept).and_then(|plans| compose(&plans).ok());
     }
     if result.is_none() {
         for size in LARGE_SHEETS.into_iter().filter(larger) {
@@ -396,6 +454,7 @@ fn draw_again(
 
     let mut warnings = joined_supplies(&before);
     warnings.extend(assumed);
+    warnings.extend(ctx.drawn_apart());
     let crowded: BTreeSet<&str> = canvases
         .iter()
         .flat_map(|c| &c.crowded)
@@ -432,7 +491,7 @@ fn draw_again(
         ));
         // Each sheet on its own, so that laying one out again finds nothing to do.
         for id in &sheets {
-            if let Ok(done) = draw_again(&mut next, id, false, chained) {
+            if let Ok(done) = draw_again(&mut next, id, kept, false, chained) {
                 created.extend(done.created);
                 warnings.extend(done.warnings);
             }
@@ -470,19 +529,25 @@ fn joined_supplies(nets: &Netlist) -> Vec<String> {
 const TITLE_TEXT: f64 = 2.0;
 
 /// The frames of `cells` on `sheet` when that has `size`.
-fn frames_on(next: &Project, sheet: &Sheet, size: (Nm, Nm), cells: &[Cell]) -> Option<Vec<Bounds>> {
+fn frames_on(
+    next: &Project,
+    sheet: &Sheet,
+    size: (Nm, Nm),
+    cells: &[Cell],
+    kept: &BTreeSet<Id>,
+) -> Option<Vec<Bounds>> {
     let sheet = Sheet {
         width: size.0,
         height: size.1,
         ..sheet.clone()
     };
-    let (area, fixed) = free_area(next, &sheet);
+    let (area, fixed) = free_area(next, &sheet, kept);
     let (block, drawings) = fixed.split_first()?;
     let done = arrange(cells, area, *block, drawings);
     if done.is_some() || drawings.is_empty() {
         return done;
     }
-    // Around a drawing of the user, wherever there is room.
+    // Around a drawing of the user or a kept part, wherever there is room.
     let sizes: Vec<(u8, Bounds)> = cells
         .iter()
         .map(|c| (c.rank, Bounds::new(0.0, 0.0, c.w, c.h)))
@@ -494,7 +559,13 @@ fn frames_on(next: &Project, sheet: &Sheet, size: (Nm, Nm), cells: &[Cell]) -> O
 
 /// The units in rank order over as many sheets of `size` as they need, the first one `sheet`
 /// itself. `None` when one alone does not fit.
-fn split(next: &Project, sheet: &Sheet, size: (Nm, Nm), cells: &[Cell]) -> Option<Vec<Plan>> {
+fn split(
+    next: &Project,
+    sheet: &Sheet,
+    size: (Nm, Nm),
+    cells: &[Cell],
+    kept: &BTreeSet<Id>,
+) -> Option<Vec<Plan>> {
     let mut rest: Vec<usize> = (0..cells.len()).collect();
     rest.sort_by_key(|&i| (cells[i].rank, i));
     let mut empty = next.clone();
@@ -504,7 +575,7 @@ fn split(next: &Project, sheet: &Sheet, size: (Nm, Nm), cells: &[Cell]) -> Optio
         let on = if plans.is_empty() { next } else { &empty };
         let (n, frames) = (1..=rest.len()).rev().find_map(|n| {
             let some: Vec<Cell> = rest[..n].iter().map(|&i| cells[i]).collect();
-            Some((n, frames_on(on, sheet, size, &some)?))
+            Some((n, frames_on(on, sheet, size, &some, kept)?))
         })?;
         let units = rest.drain(..n).collect();
         plans.push(Plan {
@@ -593,13 +664,29 @@ struct OldWiring {
     labels: Vec<NetLabel>,
 }
 
-fn take_wiring(next: &mut Project, geometry: &Netlist) -> OldWiring {
+/// What joins kept parts stays: an island that has only those as it is, one that goes on to a part
+/// that moves cut back to them.
+fn take_wiring(next: &mut Project, geometry: &Netlist, kept: &BTreeSet<Id>) -> OldWiring {
     let mut old = OldWiring {
         wires: vec![],
         labels: vec![],
     };
     for net in geometry.nets.values().filter(|n| !n.pins.is_empty()) {
+        let at = |q: &PinRef| {
+            let s = next.schematic.symbols.get(&q.symbol_id)?;
+            next.pin_position(s, &q.pin)
+        };
+        let (stay, go): (Vec<_>, Vec<_>) =
+            net.pins.iter().partition(|q| kept.contains(&q.symbol_id));
+        let go: Vec<Point> = go.into_iter().filter_map(at).collect();
+        let stay: Vec<Point> = stay.into_iter().filter_map(at).collect();
         let s = &mut next.schematic;
+        if !stay.is_empty() {
+            if !go.is_empty() {
+                cut_back(s, net, &stay, &go, &mut old);
+            }
+            continue;
+        }
         let wires = net.wire_ids.iter().filter_map(|id| s.wires.remove(id));
         old.wires.extend(wires);
         let labels = net.label_ids.iter().filter_map(|id| s.labels.remove(id));
@@ -608,6 +695,65 @@ fn take_wiring(next: &mut Project, geometry: &Netlist) -> OldWiring {
     old.wires.sort_by(|a, b| a.id.cmp(&b.id));
     old.labels.sort_by(|a, b| a.id.cmp(&b.id));
     old
+}
+
+/// Cut the wiring of an island back to what joins the pins at `stay` and the labels that are nearer
+/// to them than to the pins at `go`.
+fn cut_back(
+    s: &mut Schematic,
+    net: &netlist::Net,
+    stay: &[Point],
+    go: &[Point],
+    old: &mut OldWiring,
+) {
+    let nearest = |q: Point, to: &[Point]| {
+        let all = to.iter().map(|t| q.dist(*t));
+        all.fold(f64::INFINITY, f64::min)
+    };
+    let mut held = stay.to_vec();
+    for id in &net.label_ids {
+        let Some(at) = s.labels.get(id).map(|l| l.position) else {
+            continue;
+        };
+        if nearest(at, stay) <= nearest(at, go) {
+            held.push(at);
+        } else {
+            old.labels.extend(s.labels.remove(id));
+        }
+    }
+    let mut wires: Vec<Wire> = net
+        .wire_ids
+        .iter()
+        .filter_map(|id| s.wires.remove(id))
+        .collect();
+    // Each wire reaches from the first to the last thing on it, until nothing hangs loose.
+    loop {
+        let span = |(i, w): (usize, &Wire)| {
+            let mut on: Vec<Point> = held
+                .iter()
+                .copied()
+                .filter(|q| near(*q, w.a, w.b))
+                .collect();
+            for (j, o) in wires.iter().enumerate() {
+                if i != j {
+                    on.extend([o.a, o.b].into_iter().filter(|q| near(*q, w.a, w.b)));
+                    on.extend([w.a, w.b].into_iter().filter(|q| near(*q, o.a, o.b)));
+                }
+            }
+            let far = |q: &Point| w.a.dist(*q);
+            let first = on.iter().copied().min_by(|x, y| far(x).total_cmp(&far(y)));
+            let last = on.iter().copied().max_by(|x, y| far(x).total_cmp(&far(y)));
+            let ends = first.zip(last).filter(|(a, b)| a != b);
+            (ends != Some((w.a, w.b))).then_some((i, ends))
+        };
+        let loose = wires.iter().enumerate().find_map(span);
+        match loose {
+            None => break,
+            Some((i, Some((a, b)))) => (wires[i].a, wires[i].b) = (a, b),
+            Some((i, None)) => old.wires.push(wires.remove(i)),
+        }
+    }
+    s.wires.extend(wires.into_iter().map(|w| (w.id.clone(), w)));
 }
 
 /// Whether two labels say the same, wherever they are.
@@ -684,8 +830,9 @@ fn put_wiring(
 }
 
 /// The part of the sheet a layout may use, and what is in the way on it: the title block, texts,
-/// and wiring that reaches no pin. `next` no longer holds the wiring that is drawn again.
-fn free_area(next: &Project, sheet: &Sheet) -> (Bounds, Vec<Bounds>) {
+/// wiring that reaches no pin, and the kept parts with their wiring and frames. `next` no longer
+/// holds the wiring that is drawn again.
+fn free_area(next: &Project, sheet: &Sheet, kept: &BTreeSet<Id>) -> (Bounds, Vec<Bounds>) {
     let size = draw::page_size(sheet);
     let page = draw::border(size);
     let own = draw::border((to_mm(sheet.width), to_mm(sheet.height)));
@@ -693,9 +840,12 @@ fn free_area(next: &Project, sheet: &Sheet) -> (Bounds, Vec<Bounds>) {
     let rows = draw::title_rows(sheet.format.as_ref()).len();
     let mut fixed = vec![draw::title_block(size, rows).0];
     let mut bare = next.clone();
-    bare.schematic.symbols.retain(|_, s| s.sheet_id != sheet.id);
+    bare.schematic
+        .symbols
+        .retain(|id, s| s.sheet_id != sheet.id || kept.contains(id));
     for d in draw::draw_sheet(&bare, Some(&sheet.id)) {
-        if d.object.is_some() && d.role != Role::Drawing {
+        let frame = |id: &String| is_frame(id);
+        if d.object.is_some() && (d.role != Role::Drawing || d.object.as_ref().is_some_and(frame)) {
             fixed.push(d.shape.bounds());
         }
     }
@@ -806,8 +956,10 @@ struct Net {
     /// A ground or a named supply: says nothing about which parts belong together, and is
     /// repeated by ports instead of being wired across a block.
     common: bool,
-    /// Pins on this sheet.
+    /// Pins on this sheet, those of kept parts aside.
     pins: usize,
+    /// It also has pins on kept parts.
+    stays: bool,
     /// It also has pins on another sheet.
     leaves: bool,
     /// A supply that another sheet makes.
@@ -831,6 +983,8 @@ struct Part {
     group: Option<Id>,
     /// Where its pins were, and the piece of wiring each was on.
     old: Vec<(Point, Option<String>)>,
+    /// The kept part it serves as a capacitor. It cannot be drawn there.
+    apart: Option<Id>,
 }
 
 impl Part {
@@ -871,6 +1025,8 @@ impl Block {
 
 struct Ctx<'a> {
     p: &'a Project,
+    /// Symbols of the sheet that stay as they are; they are not among the `parts`.
+    kept: &'a BTreeSet<Id>,
     /// Frames of an earlier layout on this sheet.
     frames: Vec<Rect>,
     nets: Vec<Net>,
@@ -922,6 +1078,7 @@ impl<'a> Ctx<'a> {
     fn new(
         p: &'a Project,
         sheet: &Id,
+        kept: &'a BTreeSet<Id>,
         before: &Netlist,
         geometry: &Netlist,
     ) -> Result<Ctx<'a>, CommandError> {
@@ -938,15 +1095,16 @@ impl<'a> Ctx<'a> {
         }
         let here = |id: &Id| {
             let s = p.schematic.symbols.get(id);
-            s.is_some_and(|s| s.sheet_id == *sheet)
+            s.is_some_and(|s| s.sheet_id == *sheet && !kept.contains(id))
         };
         let mut nets = vec![];
         let mut index: BTreeMap<&str, usize> = BTreeMap::new();
         for n in before.nets.values() {
             let pins: Vec<_> = n.pins.iter().filter(|q| here(&q.symbol_id)).collect();
             let labels = distinct(labels.remove(n.name.as_str()).unwrap_or_default());
+            let stays = n.pins.iter().any(|q| kept.contains(&q.symbol_id));
             // A single pin without a label has nothing to connect to.
-            if pins.is_empty() || (pins.len() == 1 && labels.is_empty()) {
+            if pins.is_empty() || (pins.len() == 1 && labels.is_empty() && !stays) {
                 continue;
             }
             let base = n.name.rsplit('/').next().unwrap_or_default();
@@ -969,6 +1127,7 @@ impl<'a> Ctx<'a> {
                 supply: named || (!ground && fed),
                 common: (ground || named) && !labels.is_empty(),
                 pins: pins.len(),
+                stays,
                 leaves: n.pins.len() > pins.len(),
                 comes_in: n.pins.iter().any(|q| {
                     let part = p.schematic.symbols.get(&q.symbol_id);
@@ -991,6 +1150,11 @@ impl<'a> Ctx<'a> {
                 group_of.extend(symbols.into_iter().map(|id| (id, &g.id)));
             }
         }
+        let served = if kept.is_empty() {
+            BTreeMap::new()
+        } else {
+            decoupling::served_pins(p, before)
+        };
         let mut parts = vec![];
         for s in p.schematic.symbols.values().filter(|s| here(&s.id)) {
             let Some(def) = p.library.get(&s.component_id) else {
@@ -1019,6 +1183,10 @@ impl<'a> Ctx<'a> {
                 category,
                 group: group_of.get(&s.id).map(|g| (*g).clone()),
                 old: def.symbol.pins.iter().map(old).collect(),
+                apart: served
+                    .get(&s.id)
+                    .map(|at| at.symbol_id.clone())
+                    .filter(|to| kept.contains(to)),
                 s: s.clone(),
             });
         }
@@ -1035,6 +1203,7 @@ impl<'a> Ctx<'a> {
         let drawings = p.schematic.graphics.values();
         Ok(Ctx {
             p,
+            kept,
             frames: drawings
                 .filter(|g| g.sheet_id == *sheet)
                 .filter_map(frame)
@@ -1068,6 +1237,94 @@ impl<'a> Ctx<'a> {
             scope: NetScope::Global,
             power_style: None,
             orientation: None,
+        })
+    }
+
+    /// Name the wiring that stays at kept parts where its net goes on to parts that are drawn
+    /// again. Returns the ids that are new.
+    fn name_kept(
+        &self,
+        next: &mut Project,
+        sheet: &Id,
+        before: &Netlist,
+    ) -> Result<Vec<Id>, CommandError> {
+        let mut created = vec![];
+        if self.kept.is_empty() {
+            return Ok(created);
+        }
+        // Only what stays is in the way of a label.
+        let mut rest = next.clone();
+        rest.schematic
+            .symbols
+            .retain(|id, s| s.sheet_id != *sheet || self.kept.contains(id));
+        for piece in islands(&rest, sheet).nets.values() {
+            let Some(q) = piece.pins.first().filter(|_| piece.label_ids.is_empty()) else {
+                continue;
+            };
+            let name = before.pin_net.get(&(q.symbol_id.clone(), q.pin.clone()));
+            let net = name.and_then(|name| self.nets.iter().position(|n| n.name == *name));
+            let Some(net) = net else { continue };
+            let free = piece.pins.iter().find_map(|q| {
+                let s = rest.schematic.symbols.get(&q.symbol_id)?;
+                let (end, out) = pin_stub(&rest, s, &q.pin)?;
+                Some((
+                    rest.pin_position(s, &q.pin)?,
+                    end,
+                    LabelOrientation::towards(out),
+                ))
+            });
+            let on_pin = || {
+                let s = rest.schematic.symbols.get(&q.symbol_id)?;
+                let at = rest.pin_position(s, &q.pin)?;
+                Some((at, at, None))
+            };
+            let Some((at, end, out)) = free.or_else(on_pin) else {
+                continue;
+            };
+            let model = self.label_of(net)?;
+            let label = NetLabel {
+                id: new_id("lbl"),
+                sheet_id: sheet.clone(),
+                position: end,
+                orientation: out.filter(|_| model.kind == LabelKind::Net),
+                ..model
+            };
+            created.push(label.id.clone());
+            for q in [&mut *next, &mut rest] {
+                q.schematic.labels.insert(label.id.clone(), label.clone());
+            }
+            if at != end {
+                let wire = Wire {
+                    id: new_id("wir"),
+                    sheet_id: sheet.clone(),
+                    a: at,
+                    b: end,
+                };
+                created.push(wire.id.clone());
+                for q in [&mut *next, &mut rest] {
+                    q.schematic.wires.insert(wire.id.clone(), wire.clone());
+                }
+            }
+        }
+        Ok(created)
+    }
+
+    /// A note on the capacitors that serve a part that stays, so that they stand apart from it.
+    fn drawn_apart(&self) -> Option<String> {
+        let refdes = |id: &Id| {
+            let s = self.p.schematic.symbols.get(id);
+            s.map_or("", |s| s.refdes.as_str())
+        };
+        let all: Vec<String> = self
+            .parts
+            .iter()
+            .filter_map(|q| Some(format!("{} of {}", q.s.refdes, refdes(q.apart.as_ref()?))))
+            .collect();
+        (!all.is_empty()).then(|| {
+            format!(
+                "layout: these capacitors serve a kept part and are drawn apart from it: {}. Keep them too, or lay out both",
+                all.join(", ")
+            )
         })
     }
 
@@ -1444,6 +1701,9 @@ impl<'a> Ctx<'a> {
     /// any pin on the rail when there is none.
     /// An output capacitor of a switching regulator serves the pin its inductor is on.
     fn served(&self, cap: usize, rail: usize, blocks: &[Block]) -> Vec<(usize, usize)> {
+        if self.parts[cap].apart.is_some() {
+            return vec![];
+        }
         let pins = |power_only: bool| {
             let mut v = vec![];
             for (b, block) in blocks.iter().enumerate() {
@@ -2016,7 +2276,7 @@ impl<'a> Ctx<'a> {
                 *inner.entry(*n).or_default() += 1;
             }
         }
-        let leaves = |n: usize| inner[&n] < self.nets[n].pins;
+        let leaves = |n: usize| inner[&n] < self.nets[n].pins || self.nets[n].stays;
         // The connector the power comes in on stands on the left.
         let plug = b.parts().filter(|&i| self.parts[i].connector).min();
         let source = plug.filter(|_| b.rank == 0);

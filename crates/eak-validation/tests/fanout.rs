@@ -254,6 +254,16 @@ fn an_open_grid_at_0_8_mm_fans_out_completely_and_cleanly() {
     assert_eq!(done.count(), vias);
 }
 
+/// ADR-0124: a plan that is stopped is no plan.
+#[test]
+fn a_fan_out_plan_ends_with_its_time_limit() {
+    use eak_core::budget::{self, Budget, Stopped};
+    let p = bga(0.8, 0.4, (0.2, 0.4), 0.1, 0);
+    let limit = Budget::new(Some(std::time::Duration::from_millis(1)));
+    let r = budget::run(&limit, || fanout::plan(&p, &request()).is_ok());
+    assert_eq!(r, Err(Stopped::TimeLimit));
+}
+
 /// ADR-0122: the balls of a held net and the held area get no copper; the others are laid.
 #[test]
 fn a_held_net_and_a_held_area_are_left_out_of_the_fan_out() {

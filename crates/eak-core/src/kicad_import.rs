@@ -29,6 +29,7 @@ use crate::library::{
 };
 use crate::pcb_objects::{arc_points, OutlineArc, RegionObject, ARC_FLATTEN_ERR_NM};
 use crate::sexpr::{parse, Limits, Node, ParseError};
+use crate::symbol_units::{self, Unit};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -627,10 +628,10 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
             let parent = items(base).get(1).and_then(Node::text).unwrap_or("");
             notes.push(format!("drawing and pins come from its parent {parent}"));
         }
-        let mut pins: Vec<SymbolPin> = Vec::new();
         let mut numbers: BTreeSet<String> = BTreeSet::new();
         let mut body: Option<(f64, f64)> = None;
-        let mut graphics: Vec<Graphic> = Vec::new();
+        // Pins and drawing by unit; unit 0 is what all units share.
+        let mut parts: BTreeMap<u32, Unit> = BTreeMap::new();
         let names_hidden = hides(base.child("pin_names"));
         let numbers_hidden = hides(base.child("pin_numbers"));
         let mut units: BTreeSet<u32> = BTreeSet::new();
@@ -652,6 +653,7 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                 );
                 continue;
             }
+            let part = parts.entry(unit.unwrap_or(0)).or_default();
             for g in items(sub) {
                 match g.head() {
                     Some("pin") | None => {}
@@ -674,7 +676,7 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                             Ok(graphic) => {
                                 let problems = graphic.validate();
                                 if problems.is_empty() {
-                                    graphics.push(graphic);
+                                    part.graphics.push(graphic);
                                 } else {
                                     notes
                                         .push(format!("{kind} not drawn: {}", problems.join("; ")));
@@ -744,7 +746,7 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                     .child("length")
                     .and_then(|l| num_at(l, 1))
                     .map_or(0, |l| mm_nm(l).max(0));
-                pins.push(SymbolPin {
+                part.pins.push(SymbolPin {
                     length,
                     orientation,
                     name_visible: !names_hidden,
@@ -756,8 +758,39 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                 });
             }
         }
-        if units.len() > 1 {
-            notes.push(format!("{} units flattened into one symbol", units.len()));
+        let several = units.len() > 1;
+        let (pins, graphics) = if several {
+            let shared = parts.remove(&0).unwrap_or_default();
+            let named = parts.into_iter().map(|(n, own)| Unit {
+                name: symbol_units::unit_name(n),
+                pins: own.pins,
+                graphics: [shared.graphics.clone(), own.graphics].concat(),
+            });
+            let mut all: Vec<Unit> = named.collect();
+            // Every unit shows these pins, but the part has each of them once.
+            all.push(Unit {
+                pins: shared.pins,
+                ..Unit::default()
+            });
+            let one = symbol_units::arrange(&all);
+            notes.extend(one.notes);
+            body = None;
+            (one.pins, one.graphics)
+        } else {
+            let (mut pins, mut graphics) = (vec![], vec![]);
+            for mut part in parts.into_values() {
+                pins.append(&mut part.pins);
+                graphics.append(&mut part.graphics);
+            }
+            (pins, graphics)
+        };
+        if let Some((a, b)) = symbol_units::clash(&pins) {
+            let why = format!(
+                "pins {} ({}) and {} ({}) are on one point: a wire to one would join both",
+                a.number, a.name, b.number, b.name
+            );
+            rejected(&mut report, &name, &why);
+            continue;
         }
         if pins.is_empty() {
             // Mechanical parts (mounting holes) have a drawing and no pins.
@@ -776,7 +809,11 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                 (mx.max(1.27), my.max(1.27))
             }
         };
-        notes.push("coordinates kept as written (y-axis direction not converted)".into());
+        notes.push(if several {
+            "each unit was moved as a whole (y-axis direction not converted)".into()
+        } else {
+            "coordinates kept as written (y-axis direction not converted)".into()
+        });
         let item_id = sanitize_item_id(&name);
         if item_id != name {
             notes.push(format!("item id sanitised to '{item_id}'"));
@@ -1745,6 +1782,114 @@ mod tests {
         assert_eq!(d.pins[1].orientation, PinOrientation::Left);
         // The imported definition is valid as it stands.
         assert!(d.graphics.iter().all(|g| g.validate().is_empty()));
+    }
+
+    /// A made-up quad amplifier: four equal units and one with the supplies.
+    const QUAD: &str = r#"(kicad_symbol_lib (version 20231120) (generator "x")
+      (symbol "QUADAMP" (property "Reference" "U" (at 0 0 0))
+        (symbol "QUADAMP_1_1"
+          (polyline (pts (xy -5.08 5.08) (xy 5.08 0) (xy -5.08 -5.08) (xy -5.08 5.08)) (fill (type background)))
+          (pin output line (at 7.62 0 180) (length 2.54) (name "OUT1") (number "1"))
+          (pin input line (at -7.62 -2.54 0) (length 2.54) (name "IN1-") (number "2"))
+          (pin input line (at -7.62 2.54 0) (length 2.54) (name "IN1+") (number "3")))
+        (symbol "QUADAMP_2_1"
+          (polyline (pts (xy -5.08 5.08) (xy 5.08 0) (xy -5.08 -5.08) (xy -5.08 5.08)) (fill (type background)))
+          (pin input line (at -7.62 2.54 0) (length 2.54) (name "IN2+") (number "5"))
+          (pin input line (at -7.62 -2.54 0) (length 2.54) (name "IN2-") (number "6"))
+          (pin output line (at 7.62 0 180) (length 2.54) (name "OUT2") (number "7")))
+        (symbol "QUADAMP_3_1"
+          (polyline (pts (xy -5.08 5.08) (xy 5.08 0) (xy -5.08 -5.08) (xy -5.08 5.08)) (fill (type background)))
+          (pin output line (at 7.62 0 180) (length 2.54) (name "OUT3") (number "8"))
+          (pin input line (at -7.62 -2.54 0) (length 2.54) (name "IN3-") (number "9"))
+          (pin input line (at -7.62 2.54 0) (length 2.54) (name "IN3+") (number "10")))
+        (symbol "QUADAMP_4_1"
+          (polyline (pts (xy -5.08 5.08) (xy 5.08 0) (xy -5.08 -5.08) (xy -5.08 5.08)) (fill (type background)))
+          (pin input line (at -7.62 2.54 0) (length 2.54) (name "IN4+") (number "12"))
+          (pin input line (at -7.62 -2.54 0) (length 2.54) (name "IN4-") (number "13"))
+          (pin output line (at 7.62 0 180) (length 2.54) (name "OUT4") (number "14")))
+        (symbol "QUADAMP_5_1"
+          (pin power_in line (at -2.54 7.62 270) (length 3.81) (name "V+") (number "4"))
+          (pin power_in line (at -2.54 -7.62 90) (length 3.81) (name "V-") (number "11")))))"#;
+
+    /// Regression: the units kept their own coordinates, so pins 1, 7, 8 and 14 were one point.
+    #[test]
+    fn the_units_of_a_symbol_stand_apart_and_keep_their_order() {
+        let r = import_symbol_lib(QUAD, Limits::default()).unwrap();
+        assert_eq!(r.report.imported(), 1, "{:?}", r.report);
+        let d = &r.symbols[0].def;
+        let numbers: Vec<&str> = d.pins.iter().map(|p| p.number.as_str()).collect();
+        let order = [
+            "1", "2", "3", "5", "6", "7", "8", "9", "10", "12", "13", "14", "4", "11",
+        ];
+        assert_eq!(numbers, order);
+        let places: BTreeSet<Point> = d.pins.iter().map(|p| p.position).collect();
+        assert_eq!(places.len(), 14);
+        // Each unit is below the one before it, its pins as they were to each other, on the grid.
+        let at = |n: &str| d.pins.iter().find(|p| p.number == n).unwrap().position;
+        for (above, unit) in [("1", "7"), ("7", "8"), ("8", "14"), ("14", "4")] {
+            assert!(at(above).y - at(unit).y >= 10_160_000, "{above} {unit}");
+        }
+        for (plus, out) in [("3", "1"), ("5", "7"), ("10", "8"), ("12", "14")] {
+            assert_eq!(at(plus).minus(at(out)), Point::mm(-15.24, 2.54));
+        }
+        assert!(places
+            .iter()
+            .all(|p| p.x % 1_270_000 == 0 && p.y % 1_270_000 == 0));
+        // Every pin ends at the outside, the supplies too, which stood at the top and bottom.
+        let half = 5_080_000;
+        let outside = |p: &SymbolPin| p.position.x.abs() >= half;
+        assert!(d.pins.iter().all(outside), "{:?}", d.pins);
+        assert_eq!(at("4").y, at("11").y);
+        // The units carry their letters, and the report lists their pins.
+        let letters = d.graphics.iter().filter_map(|g| match g {
+            Graphic::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(letters.collect::<Vec<_>>(), ["A", "B", "C", "D", "E"]);
+        let notes = r.report.items[0].notes.join("; ");
+        assert!(
+            notes.contains("5 units") && notes.contains("unit E: 4, 11"),
+            "{notes}"
+        );
+        assert!(r.report.losses().is_empty(), "{:?}", r.report.losses());
+    }
+
+    #[test]
+    fn what_all_units_share_is_drawn_in_each_and_its_pins_once() {
+        let src = r#"(kicad_symbol_lib (symbol "DUAL"
+          (symbol "DUAL_0_1" (rectangle (start -2.54 2.54) (end 2.54 -2.54)))
+          (symbol "DUAL_0_0" (pin power_in line (at 0 5.08 270) (length 2.54) (name "V") (number "5")))
+          (symbol "DUAL_1_1" (pin input line (at -5.08 0 0) (length 2.54) (name "A") (number "1"))
+                             (pin output line (at 5.08 0 180) (length 2.54) (name "Y") (number "2")))
+          (symbol "DUAL_2_1" (pin input line (at -5.08 0 0) (length 2.54) (name "B") (number "3"))
+                             (pin output line (at 5.08 0 180) (length 2.54) (name "Z") (number "4")))))"#;
+        let r = import_symbol_lib(src, Limits::default()).unwrap();
+        let d = &r.symbols[0].def;
+        let boxes = d.graphics.iter();
+        let boxes = boxes.filter(|g| matches!(g, Graphic::Rectangle { .. }));
+        assert_eq!((boxes.count(), d.pins.len()), (2, 5));
+        assert!(symbol_units::clash(&d.pins).is_none());
+    }
+
+    #[test]
+    fn pins_of_different_names_on_one_point_are_refused() {
+        let with = |second: &str| {
+            let src = format!(
+                r#"(kicad_symbol_lib (symbol "X" (symbol "X_1_1"
+                  (pin power_in line (at 0 0 0) (length 2.54) (name "GND") (number "1"))
+                  (pin power_in line (at 0 0 0) (length 2.54) (name "{second}") (number "2")))))"#
+            );
+            import_symbol_lib(&src, Limits::default()).unwrap()
+        };
+        let r = with("VCC");
+        assert!(r.symbols.is_empty());
+        let why = r.report.items[0].notes.join("; ");
+        assert!(
+            why.contains("1 (GND) and 2 (VCC) are on one point"),
+            "{why}"
+        );
+        // Several grounds drawn as one are one net.
+        assert_eq!(with("GND").symbols.len(), 1);
     }
 
     #[test]

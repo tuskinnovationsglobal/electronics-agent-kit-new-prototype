@@ -200,6 +200,13 @@ fn the_layout_accepts_a_mechanical_part() {
     p.schematic.symbols.insert(part.id.clone(), part);
     let mut e = Engine::in_memory(p);
     let sheet_id = Some(sheet_id);
-    run(&mut e, C::LayoutSchematic { sheet_id });
+    run(
+        &mut e,
+        C::LayoutSchematic {
+            sheet_id,
+            keep: vec![],
+            only: None,
+        },
+    );
     assert!(e.project().schematic.symbols.contains_key("sym_hs"));
 }
