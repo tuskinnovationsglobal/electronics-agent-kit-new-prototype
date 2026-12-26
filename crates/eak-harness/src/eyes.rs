@@ -448,13 +448,20 @@ mod tests {
                 Ok(b"drawing".to_vec())
             }),
         };
-        let files = vec![file("a.svg", false), file("b.svg", true), file("c.png", false)];
+        let files = vec![
+            file("a.svg", false),
+            file("b.svg", true),
+            file("c.png", false),
+        ];
         let r = budget::run(&limit, || write(&out, files));
         let Ok(Ok((written, Some((why, missing))))) = r else {
             panic!("the stop was not reported");
         };
         assert_eq!((written.len(), &written[0]["format"]), (1, &json!("svg")));
-        assert_eq!((why, missing), (Stopped::Cancelled, vec!["b.svg".into(), "c.png".into()]));
+        assert_eq!(
+            (why, missing),
+            (Stopped::Cancelled, vec!["b.svg".into(), "c.png".into()])
+        );
         assert!(out.join("a.svg").exists() && !out.join("b.svg").exists());
         let _ = std::fs::remove_dir_all(&out);
     }

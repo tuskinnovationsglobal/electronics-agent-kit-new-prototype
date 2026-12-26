@@ -352,9 +352,7 @@ fn a_proposed_batch_is_held_to_the_rules_it_names() {
     let mm = |x: i64, y: i64| json!({"x": x * 1_000_000, "y": y * 1_000_000});
     let corners = [mm(0, 0), mm(30, 0), mm(30, 20), mm(0, 20)];
     let outline = json!({"type": "SetBoardOutline", "points": corners});
-    let track = |net: &str, a: Value, b: Value| {
-        json!({"type": "AddTrack", "layer": "top", "a": a, "b": b, "net": net})
-    };
+    let track = |net: &str, a: Value, b: Value| json!({"type": "AddTrack", "layer": "top", "a": a, "b": b, "net": net});
     propose(&dir, 0, outline);
     propose(&dir, 0, track("A", mm(5, 10), mm(20, 10)));
     let batch = |rules: Value| {
