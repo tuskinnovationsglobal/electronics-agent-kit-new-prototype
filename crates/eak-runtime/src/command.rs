@@ -1,6 +1,7 @@
 //! Typed design commands. The UI and the AI agent submit exactly these values; there is
 //! no other mutation path into EAK-IR.
 
+use crate::schematic_wires;
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
 };
@@ -194,6 +195,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         no_connects: Vec<String>,
     },
+    /// Move a symbol; its wires and labels follow, so every pin stays on its net. The same holds
+    /// for `RotateSymbol` and `FlipSymbol`. In a `Batch` that edits wires, labels or buses itself
+    /// (`edits_wiring`) nothing follows: the batch says where they go.
     MoveSymbol {
         symbol_id: Id,
         position: Point,
@@ -202,8 +206,8 @@ pub enum Command {
         symbol_id: Id,
         rotation: Rotation,
     },
-    /// Mirror a symbol about a sheet axis through its origin (ADR-0016). Pins move with the body;
-    /// attached wires are not dragged (send a Batch with MoveWire steps first, as for a move).
+    /// Mirror a symbol about a sheet axis through its origin (ADR-0016). Pins move with the body
+    /// and the wires follow, as for a move.
     FlipSymbol {
         symbol_id: Id,
         axis: FlipAxis,
@@ -234,7 +238,8 @@ pub enum Command {
         a: Point,
         b: Point,
     },
-    /// Draw an L-shaped wire between two pins, refusing routes that would touch other pins.
+    /// Wire two pins with horizontal and vertical segments around symbols and other nets; refused
+    /// only when every way touches another net.
     ConnectPins {
         a_symbol: Id,
         a_pin: String,
@@ -1823,7 +1828,17 @@ fn connectivity_proof(p: &Project) -> Vec<String> {
 /// Tracks and vias a caller places itself are accepted wherever they are, so that an agent or
 /// script can place and then check; the routing rules they break come back as warnings.
 pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
+    let before = moved_symbol(cmd).map(|id| (p.clone(), BTreeSet::from([id.clone()])));
     let mut done = apply_step(p, cmd)?;
+    // In a batch the pins may be joined by an earlier step, so there it is only a warning.
+    if matches!(cmd, Command::ConnectPins { .. }) && done.created.is_empty() {
+        return Err(CommandError::NothingTo(done.warnings.join("; ")));
+    }
+    if let Some((before, moved)) = before {
+        let (created, warnings) = schematic_wires::follow(p, &before, &moved)?;
+        done.created.extend(created);
+        done.warnings.extend(warnings);
+    }
     let places = |c: &Command| matches!(c, Command::AddTrack { .. } | Command::AddVia { .. });
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
@@ -1835,6 +1850,44 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         done.warnings.extend(found);
     }
     Ok(done)
+}
+
+/// The symbol whose pins a command moves on the sheet.
+fn moved_symbol(c: &Command) -> Option<&Id> {
+    match c {
+        Command::MoveSymbol { symbol_id, .. }
+        | Command::RotateSymbol { symbol_id, .. }
+        | Command::FlipSymbol { symbol_id, .. } => Some(symbol_id),
+        _ => None,
+    }
+}
+
+/// Commands by which a batch says itself where wires and labels go, as a drag in the app does.
+fn edits_wiring(c: &Command) -> bool {
+    use Command::*;
+    matches!(
+        c,
+        AddWire { .. }
+            | MoveWire { .. }
+            | DeleteWire { .. }
+            | MoveNetLabel { .. }
+            | MoveBus { .. }
+            | MoveBusEntry { .. }
+    )
+}
+
+/// Wire ends on the old pin positions of a symbol, where none of its pins is now.
+fn wire_ends_left(p: &Project, symbol: &str, old: &[Point]) -> usize {
+    let Some(s) = p.schematic.symbols.get(symbol) else {
+        return 0;
+    };
+    let new = connection_points_of(p, s);
+    let wires = p.schematic.wires.values();
+    wires
+        .filter(|w| w.sheet_id == s.sheet_id)
+        .flat_map(|w| [w.a, w.b])
+        .filter(|e| old.contains(e) && !new.contains(e))
+        .count()
 }
 
 fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
@@ -2304,26 +2357,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "move: symbol already at that position".into(),
                 ));
             }
-            let old_pins = connection_points_of(p, &old);
             p.schematic
                 .symbols
                 .get_mut(symbol_id)
                 .expect("checked")
                 .position = *position;
-            let new_pins = connection_points_of(p, &p.schematic.symbols[symbol_id]);
-            // Wire ends left behind on the old pin positions (a batch that rubber-bands the
-            // wires moves them first, so it gets no warning).
-            let left = p
-                .schematic
-                .wires
-                .values()
-                .filter(|w| w.sheet_id == old.sheet_id)
-                .flat_map(|w| [w.a, w.b])
-                .filter(|e| old_pins.contains(e) && !new_pins.contains(e))
-                .count();
-            if left > 0 {
-                warnings.push(format!("{left} wire end(s) stay at the old pin positions and are no longer connected; drag them too or re-check connectivity (ERC)"));
-            }
             if let Some(s) = p.schematic.sheets.get(&old.sheet_id) {
                 if on_page(s, old.position) && !on_page(s, *position) {
                     warnings.push(format!("{} is now outside sheet {}", old.refdes, s.name));
@@ -2503,23 +2541,29 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "connect: pins already coincide".into(),
                 ));
             }
-            let pts = connection_points(p, &sa.sheet_id);
-            let candidates = [Point::new(pb.x, pa.y), Point::new(pa.x, pb.y)];
-            let mut chosen = None;
-            for corner in candidates {
-                let segs: Vec<(Point, Point)> = [(pa, corner), (corner, pb)]
-                    .into_iter()
-                    .filter(|(x, y)| x != y)
-                    .collect();
-                if segs
-                    .iter()
-                    .all(|(x, y)| passes_through(*x, *y, &pts, &[pa, pb]).is_empty())
-                {
-                    chosen = Some(segs);
-                    break;
-                }
+            let nets = schematic_wires::Nets::of(&netlist::build(p));
+            let own = [(a_symbol, a_pin), (b_symbol, b_pin)];
+            let own: BTreeSet<String> = own
+                .into_iter()
+                .filter_map(|(s, pin)| schematic_wires::net_of(&nets, s, pin))
+                .collect();
+            let route = schematic_wires::connect(p, &sa.sheet_id, &nets, &own, pa, pb);
+            let route = route.ok_or_else(|| CommandError::Precondition(format!(
+                "no wire from {0}.{a_pin} reaches {1}.{b_pin} without touching another net: a pin of another net shuts one of them in. Call MoveSymbol on {1} to a place with a free grid step around its pins and connect again, or call LabelPin on both pins with one net name",
+                sa.refdes, sb.refdes
+            )))?;
+            if route.legs.is_empty() {
+                warnings.push(format!(
+                    "{}.{a_pin} and {}.{b_pin} are joined by wires already; nothing was drawn",
+                    sa.refdes, sb.refdes
+                ));
             }
-            let segs = chosen.ok_or_else(|| CommandError::Precondition(format!("every L-shaped route between {}.{a_pin} and {}.{b_pin} crosses another pin; draw the wire manually or use net labels", sa.refdes, sb.refdes)))?;
+            if let Some(over) = &route.over {
+                warnings.push(format!(
+                    "the wire runs over {over}, because there is no way around it; use MoveSymbol to make room, or LayoutSchematic to redraw the sheet"
+                ));
+            }
+            let segs = route.legs;
             for (x, y) in segs {
                 let id = new_id("wir");
                 p.schematic.wires.insert(
@@ -4551,6 +4595,10 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             // Steps run in order on the same working copy; the engine applies the whole
             // batch to a clone, so a failing step leaves the project untouched.
+            let by_hand = commands.iter().any(edits_wiring);
+            // Symbols that consecutive steps move, and the project before them: their wires
+            // follow once all of them are in place.
+            let mut moving: Option<(Project, BTreeSet<Id>)> = None;
             for (i, c) in commands.iter().enumerate() {
                 if matches!(c, Batch { .. }) {
                     return Err(CommandError::Invalid(format!(
@@ -4558,6 +4606,19 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         i + 1
                     )));
                 }
+                let moved = moved_symbol(c);
+                if let Some(id) = moved.filter(|_| !by_hand) {
+                    let (_, ids) = moving.get_or_insert_with(|| (p.clone(), BTreeSet::new()));
+                    ids.insert(id.clone());
+                } else if let Some((before, ids)) = moving.take() {
+                    let (new, told) = schematic_wires::follow(p, &before, &ids)?;
+                    created.extend(new);
+                    warnings.extend(told);
+                }
+                let old_pins = moved
+                    .filter(|_| by_hand)
+                    .and_then(|id| p.schematic.symbols.get(id))
+                    .map(|s| connection_points_of(p, s));
                 let step = apply_step(p, c).map_err(|e| {
                     let msg = format!("batch step {} ({}): {e}", i + 1, c.name());
                     match e {
@@ -4574,6 +4635,17 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         .into_iter()
                         .map(|w| format!("step {} ({}): {w}", i + 1, c.name())),
                 );
+                if let Some(old) = old_pins {
+                    let left = wire_ends_left(p, moved.expect("has pins"), &old);
+                    if left > 0 {
+                        warnings.push(format!("step {} ({}): {left} wire end(s) stay at the old pin positions and are no longer connected, because wires do not follow in a batch that also edits wires; send the move on its own", i + 1, c.name()));
+                    }
+                }
+            }
+            if let Some((before, ids)) = moving {
+                let (new, told) = schematic_wires::follow(p, &before, &ids)?;
+                created.extend(new);
+                warnings.extend(told);
             }
         }
     }

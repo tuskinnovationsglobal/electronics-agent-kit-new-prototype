@@ -289,7 +289,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         MoveSymbol { .. } => (
             D::Schematic,
-            "Move a symbol. Attached wires are not dragged: to drag them, send a Batch with MoveWire steps first and the MoveSymbol last.",
+            "Move a symbol. Its wires and labels follow, so no pin leaves its net; refused when that is not possible. Nothing follows in a Batch that also has AddWire, MoveWire, DeleteWire, MoveNetLabel, MoveBus or MoveBusEntry steps.",
             obj(
                 &[("symbol_id", id("symbol id")), ("position", point("new origin"))],
                 &["symbol_id", "position"],
@@ -297,7 +297,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         RotateSymbol { .. } => (
             D::Schematic,
-            "Set a symbol's rotation.",
+            "Set a symbol's rotation. Its wires and labels follow, as for MoveSymbol.",
             obj(
                 &[("symbol_id", id("symbol id")), ("rotation", rotation())],
                 &["symbol_id", "rotation"],
@@ -358,7 +358,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         ConnectPins { .. } => (
             D::Schematic,
-            "Connect two pins on the same sheet with an L-shaped wire that avoids other pins.",
+            "Wire two pins on the same sheet. The wire finds its way around symbols and other nets, with few corners and crossings, and may end on a wire that already leads to the pin.",
             obj(
                 &[
                     ("a_symbol", id("first symbol id")),
