@@ -2608,6 +2608,24 @@ fn fixed_maps(
         }
     }
     close_placed(env, field, slots, profile, fixed, &mut track, &mut via);
+    // Areas tracks of other nets keep out of (DRC-041), but for the surroundings of pads.
+    for g in env.guards {
+        let Some(k) = slots.iter().position(|&s| env.layers[s] == g.layer) else {
+            continue;
+        };
+        let id = match &g.nets[..] {
+            [net] => map_id(env, net),
+            _ => CLOSED,
+        };
+        let half = half(slots[k]);
+        let grow = if g.pour { 0.0 } else { half };
+        let map = &mut track[k];
+        field.cells(&g.shape.core, g.shape.radius + grow, |i| {
+            if map[i] == 0 && g.holds(field.center(i), half) {
+                map[i] = id;
+            }
+        });
+    }
     // No via on an SMD pad, also not on one of its own net (DRC-036).
     let off_pads = env.no_via_pads.iter().filter(|_| !env.opts.vias_in_pads);
     for (l, s) in off_pads {

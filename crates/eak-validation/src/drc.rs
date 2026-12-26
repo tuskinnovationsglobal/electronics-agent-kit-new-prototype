@@ -1038,6 +1038,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
     // DRC-040: length groups.
     let group_unknown = crate::pairs::check_groups(p, &geo.copper, &mut f);
+    // DRC-041: pours that carry a load, and the gaps under series parts of controlled nets.
+    crate::protected::check(p, geo, &mut f);
     // DRC-039: reference planes and return paths of controlled nets.
     let plane_unknown = crate::reference::check(p, geo, &mut f);
     // DRC-027: via barrel current.
@@ -1154,6 +1156,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     ));
     rules.push(crate::silk_text::rule_info());
     rules.push(crate::reference::rule_info(p));
+    rules.push(crate::protected::rule_info());
     rules.push(crate::pairs::group_rule());
     let not_implemented = vec![
         "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),

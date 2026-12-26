@@ -968,3 +968,73 @@ fn a_current_no_track_can_carry_asks_for_a_pour() {
     p.pcb.zones.insert("z".into(), zone);
     assert!(copper::analyse(&p).ratsnest.is_empty());
 }
+
+/// A 10 A pour from edge to edge between two signal pads: the signal goes under it, or stays open
+/// when it may not. A track laid across it is an error.
+#[test]
+fn a_signal_does_not_cut_a_pour_that_carries_a_load() {
+    let mut p = empty("bus", 40.0, 20.0, layers(2, &[]));
+    let ends = [(5.0, 10.0, "SIG"), (35.0, 10.0, "SIG")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &ends);
+    let load = [(20.0, 3.0, "24V"), (20.0, 17.0, "24V")];
+    pads(&mut p, "J2", Side::Top, (2.0, 2.0), &load);
+    p.constraints.net_currents_a.insert("24V".into(), 10.0);
+    let zone = eak_core::Zone {
+        id: "bus".into(),
+        layer: CopperLayer::Top,
+        net: "24V".into(),
+        outline: [(15.0, 0.0), (25.0, 0.0), (25.0, 20.0), (15.0, 20.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .to_vec(),
+        clearance: 200_000,
+    };
+    p.pcb.zones.insert("bus".into(), zone);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-041"), 0);
+
+    let top_only = RouterOptions {
+        layers: Some(vec![CopperLayer::Top]),
+        ..Default::default()
+    };
+    let res = router::route(&p, &top_only);
+    assert_eq!(res.failed_connections.len(), 1);
+    assert!(res.failed_connections[0].3.contains("24V pour"), "{res:?}");
+
+    let track = Track {
+        id: "cut".into(),
+        layer: CopperLayer::Top,
+        width: 200_000,
+        a: Point::mm(5.0, 10.0),
+        b: Point::mm(35.0, 10.0),
+        net: "SIG".into(),
+        arc_deg: None,
+    };
+    p.pcb.tracks.insert("cut".into(), track);
+    assert_eq!(count(&p, "DRC-041"), 1);
+}
+
+/// The straight way of a slow net leads between the pads of a coupling capacitor of a pair.
+#[test]
+fn a_slow_net_keeps_out_from_under_the_coupling_capacitors_of_a_pair() {
+    let mut p = empty("caps", 30.0, 20.0, layers(2, &[]));
+    declare(&mut p, Some(150_000));
+    let cap = [(14.0, 10.0, "SER_P"), (16.0, 10.0, "OUT_P")];
+    pads(&mut p, "C1", Side::Top, (0.6, 0.6), &cap);
+    let slow = [(15.0, 3.0, "SLOW"), (15.0, 17.0, "SLOW")];
+    pads(&mut p, "J1", Side::Top, (1.0, 1.0), &slow);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-041"), 0);
+    let track = Track {
+        id: "under".into(),
+        layer: CopperLayer::Top,
+        width: 200_000,
+        a: Point::mm(15.0, 3.0),
+        b: Point::mm(15.0, 17.0),
+        net: "SLOW".into(),
+        arc_deg: None,
+    };
+    p.pcb.tracks.insert("under".into(), track);
+    assert_eq!(count(&p, "DRC-041"), 1);
+}

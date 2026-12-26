@@ -15,6 +15,7 @@ pub mod mech;
 mod pairs;
 pub mod pin_pad;
 mod power_tree;
+mod protected;
 pub mod readability;
 mod reference;
 pub mod report;

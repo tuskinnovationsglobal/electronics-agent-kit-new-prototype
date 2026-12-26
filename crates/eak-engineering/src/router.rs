@@ -45,6 +45,7 @@ use crate::clearance;
 use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
 use crate::netlen;
 use crate::pair_rules;
+use crate::protected::{self, Guard};
 use crate::route_rules::FanOut;
 use crate::routing_intel::{
     self as intel, undeclared_pairs, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
@@ -626,6 +627,8 @@ struct Env<'a> {
     edges: &'a [(Point, Point)],
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
+    /// Areas tracks of other nets keep out of (DRC-041).
+    guards: &'a [Guard],
     /// SMD pads vias keep off unless `RouterOptions::vias_in_pads`, with their plane.
     no_via_pads: &'a [(usize, Shape)],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
@@ -801,6 +804,17 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
             )
         })
         .collect();
+    let after = with_routes(p, &res);
+    let cuts = protected::cuts(&after, &crate::copper::items(&after));
+    notes.extend(cuts.iter().map(|c| {
+            format!(
+                "NOT DONE: the {} pour on {} is cut into {} pieces by tracks of {} [DRC-041]",
+                c.net,
+                c.layer.name(),
+                c.pieces,
+                c.by.join(", ")
+            )
+    }));
     notes.extend(told.into_iter().map(pair_note));
     notes.append(&mut res.notes);
     res.notes = notes;
@@ -929,10 +943,13 @@ fn settle(
     }
     let mut after = with_routes(p, &run.result);
     let mut open = open_connections(&after, &mut run);
+    // A thin track is no repair for a pour that carries a load: that connection stays failed.
+    let guards = protected::guards(p, &crate::copper::items(p));
+    let load = |net: &String| guards.iter().any(|g| g.pour && g.nets.contains(net));
     for _ in 0..POUR_REPAIRS {
         let split: BTreeSet<String> = open
             .iter()
-            .filter(|(_, f)| f.reason == FailReason::PourSplit)
+            .filter(|(net, f)| f.reason == FailReason::PourSplit && !load(net))
             .map(|(net, _)| net.clone())
             .collect();
         if split.is_empty() {
@@ -1330,6 +1347,7 @@ fn route_once(
             via_keepouts.push(k);
         }
     }
+    let guards = protected::guards(p, &geo.copper);
     // Vias keep off SMD pads (DRC-036).
     let pads = smd_pads(p, &geo.copper);
     let no_via_pads: Vec<(usize, Shape)> = pads
@@ -1442,6 +1460,7 @@ fn route_once(
         edges: &edges,
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
+        guards: &guards,
         no_via_pads: &no_via_pads,
         inflate,
         hole_min,
@@ -2678,6 +2697,12 @@ fn blocker(env: &Env, l: usize, pt: Point, net: &str, placed: &[Placed]) -> Stri
             layer.name()
         );
     }
+    let guard = env.guards.iter().find(|g| {
+        g.layer == layer && g.nets.iter().all(|n| n != net) && g.holds(pt, env.inflate[l])
+    });
+    if let Some(g) = guard {
+        return g.label.clone();
+    }
     if let Some(pl) = placed.iter().find(|pl| {
         pl.net != net
             && pl
@@ -2873,6 +2898,16 @@ fn violation_hiding(
                     me.label(),
                     layer.name(),
                     k.label
+                ));
+            }
+        }
+        if let (ObjectClass::Track, Core::Segment(a, b)) = (me, &s.core) {
+            let on = env.guards.iter().filter(|g| g.layer == layer);
+            if let Some(g) = on.clone().find(|g| g.crossed(net, (*a, *b), s.radius)) {
+                return Some(format!(
+                    "a track on {} would cross {}",
+                    layer.name(),
+                    g.label
                 ));
             }
         }

@@ -26,6 +26,7 @@
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
+//! * `protected` – pours and gaps under parts that tracks of other nets keep out of (DRC-041).
 //! * `reference` – reference planes and return paths of controlled nets, return vias (DRC-039).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
@@ -52,6 +53,7 @@ pub mod placer;
 pub mod power;
 pub mod priority;
 pub mod rating;
+pub mod protected;
 pub mod reference;
 pub mod route_rules;
 pub mod router;
