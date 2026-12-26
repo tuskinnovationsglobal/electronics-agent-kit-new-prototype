@@ -461,9 +461,7 @@ pub fn export_footprint(fp: &FootprintImport) -> Export {
             ));
         }
         let (kind, layers) = match p.kind {
-            PadKind::Smd if p.side == PadSide::Back => {
-                ("smd", "\"B.Cu\" \"B.Paste\" \"B.Mask\"")
-            }
+            PadKind::Smd if p.side == PadSide::Back => ("smd", "\"B.Cu\" \"B.Paste\" \"B.Mask\""),
             PadKind::Smd => ("smd", "\"F.Cu\" \"F.Paste\" \"F.Mask\""),
             PadKind::Tht if p.plated => ("thru_hole", "\"*.Cu\" \"*.Mask\""),
             PadKind::Tht => ("np_thru_hole", "\"*.Cu\" \"*.Mask\""),

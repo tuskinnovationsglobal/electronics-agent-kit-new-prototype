@@ -236,12 +236,16 @@ fn a_filled_frame_is_imported_as_a_ring_on_request() {
     let args = files.args(&engine, again);
     let v = call(&mut engine, "import_kicad_part", &args);
     assert!(v.to_string().contains("reaches further in"), "{v}");
-    let again = json!({"replace": true, "clear_height_mm": 5.8, "wall_mm": 1.0, "body_height_mm": 6.2});
+    let again =
+        json!({"replace": true, "clear_height_mm": 5.8, "wall_mm": 1.0, "body_height_mm": 6.2});
     let args = files.args(&engine, again);
     let v = call(&mut engine, "import_kicad_part", &args);
     assert_eq!(v["ok"], json!(true), "{v}");
     let f = &engine.project().library["EAK_REG"].footprint;
     assert_eq!(f.courtyard[0].holes.len(), 1);
-    assert_eq!((f.body_height, f.body_height_assumed), (Some(6_200_000), false));
+    assert_eq!(
+        (f.body_height, f.body_height_assumed),
+        (Some(6_200_000), false)
+    );
     assert!(!f.courtyard_area().contains(eak_core::Point::mm(0.0, 0.0)));
 }

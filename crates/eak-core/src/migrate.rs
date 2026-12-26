@@ -1112,7 +1112,13 @@ mod tests {
         let part = crate::builtin::get("R_0603").unwrap();
         old.library.insert(part.id.clone(), part);
         let json = to_json(&old);
-        for new in ["\"courtyard\"", "body_cavity", "keepouts", "assumed", "\"side\""] {
+        for new in [
+            "\"courtyard\"",
+            "body_cavity",
+            "keepouts",
+            "assumed",
+            "\"side\"",
+        ] {
             assert!(!json.contains(new), "{new}");
         }
         let mut v: Value = serde_json::from_str(&json).unwrap();

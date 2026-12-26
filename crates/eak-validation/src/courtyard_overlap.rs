@@ -27,7 +27,9 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
         }
         let name = |id| p.pcb.footprints[id].refdes.clone();
         let (a, b) = (name(&m.a), name(&m.b));
-        let frame = [&m.a, &m.b].into_iter().find_map(|id| Some((id, *frames.get(id)?)));
+        let frame = [&m.a, &m.b]
+            .into_iter()
+            .find_map(|id| Some((id, *frames.get(id)?)));
         let fix = match (&m.clash, frame) {
             (Clash::TooTall { .. }, _) => too_tall_fix(p, m),
             (_, Some((id, inside))) => filled_frame_hint(p, id, inside),

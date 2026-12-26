@@ -272,8 +272,14 @@ pub fn export_step(project: &Project) -> Result<StepExportOutput, StepExportErro
             room.and_then(|c| Some((place(&court)?, place(&c.area)?, c.headroom)))
         {
             // A shield can: four walls, and the lid above the room when there is one.
-            let (ox, oy) = ((to_mm(o.min.x), to_mm(o.max.x)), (to_mm(o.min.y), to_mm(o.max.y)));
-            let (ix, iy) = ((to_mm(i.min.x), to_mm(i.max.x)), (to_mm(i.min.y), to_mm(i.max.y)));
+            let (ox, oy) = (
+                (to_mm(o.min.x), to_mm(o.max.x)),
+                (to_mm(o.min.y), to_mm(o.max.y)),
+            );
+            let (ix, iy) = (
+                (to_mm(i.min.x), to_mm(i.max.x)),
+                (to_mm(i.min.y), to_mm(i.max.y)),
+            );
             boxes = vec![
                 ((ox.0, ix.0), oy, (0.0, sz)),
                 ((ix.1, ox.1), oy, (0.0, sz)),

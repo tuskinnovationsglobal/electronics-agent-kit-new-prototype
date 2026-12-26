@@ -24,8 +24,8 @@ use crate::geom::{
 };
 use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::{
-    FootprintDef, PadDef, PadKind, PadShape, PadSide, PinOrientation, PinType, Slot, SlotAxis, SymbolDef,
-    SymbolPin,
+    FootprintDef, PadDef, PadKind, PadShape, PadSide, PinOrientation, PinType, Slot, SlotAxis,
+    SymbolDef, SymbolPin,
 };
 use crate::pcb_objects::{arc_points, OutlineArc, RegionObject, ARC_FLATTEN_ERR_NM};
 use crate::sexpr::{parse, Limits, Node, ParseError};
@@ -1040,7 +1040,9 @@ fn closed_loops(drawn: Vec<Drawn>) -> Option<Vec<CourtyardLoop>> {
         let start = chain[0].a;
         let mut end = chain[0].b;
         while !near(end, start) {
-            let next = edges.iter().position(|e| near(e.a, end) || near(e.b, end))?;
+            let next = edges
+                .iter()
+                .position(|e| near(e.a, end) || near(e.b, end))?;
             let mut e = edges.remove(next);
             if !near(e.a, end) {
                 e = CourtEdge {
@@ -1109,7 +1111,11 @@ fn nested(mut loops: Vec<CourtyardLoop>) -> Option<Vec<CourtyardRegion>> {
 
 /// The keep-out areas of the footprint (`zone` with `keepout`), Y up. Copper areas are counted as
 /// not imported.
-fn keepouts(root: &Node, report: &mut ImportReport, notes: &mut Vec<String>) -> Vec<FootprintKeepout> {
+fn keepouts(
+    root: &Node,
+    report: &mut ImportReport,
+    notes: &mut Vec<String>,
+) -> Vec<FootprintKeepout> {
     let mut out = vec![];
     for z in root.children("zone") {
         let polygon = z.child("polygon").map(corners_of).unwrap_or_default();
@@ -1145,11 +1151,9 @@ fn keepouts(root: &Node, report: &mut ImportReport, notes: &mut Vec<String>) -> 
                 "F.Cu" => layers.extend([KeepoutLayer::Front]),
                 "B.Cu" => layers.extend([KeepoutLayer::Back]),
                 "F&B.Cu" => layers.extend([KeepoutLayer::Front, KeepoutLayer::Back]),
-                "*.Cu" => layers.extend([
-                    KeepoutLayer::Front,
-                    KeepoutLayer::Back,
-                    KeepoutLayer::Inner,
-                ]),
+                "*.Cu" => {
+                    layers.extend([KeepoutLayer::Front, KeepoutLayer::Back, KeepoutLayer::Inner])
+                }
                 n if n.starts_with("In") && n.ends_with(".Cu") => {
                     layers.extend([KeepoutLayer::Inner])
                 }
@@ -1238,7 +1242,17 @@ fn stated_height(
         // "pad height", "stacking height" and the like are other heights.
         let before = text[..at].trim_end();
         let last = before.rsplit([' ', '(']).next().unwrap_or("");
-        let own = ["", "body", "package", "component", "max", "max.", "maximum", "overall", "total"];
+        let own = [
+            "",
+            "body",
+            "package",
+            "component",
+            "max",
+            "max.",
+            "maximum",
+            "overall",
+            "total",
+        ];
         if !own.contains(&last) && !before.ends_with([',', ';']) {
             continue;
         }
@@ -1456,7 +1470,10 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
     let mut back: Vec<Drawn> = vec![];
     for g in items(&root) {
         let Some(h) = g.head() else { continue };
-        if !matches!(h, "fp_line" | "fp_arc" | "fp_rect" | "fp_circle" | "fp_poly") {
+        if !matches!(
+            h,
+            "fp_line" | "fp_arc" | "fp_rect" | "fp_circle" | "fp_poly"
+        ) {
             continue;
         }
         let layer = layer_of(g);
@@ -1467,7 +1484,11 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             );
             continue;
         }
-        let into = if layer == "B.CrtYd" { &mut back } else { &mut front };
+        let into = if layer == "B.CrtYd" {
+            &mut back
+        } else {
+            &mut front
+        };
         courtyard_graphic(g, into, &mut corners);
     }
     // One shape serves both sides; the side of the part decides.
@@ -1547,12 +1568,7 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
         .and_then(|d| items(d).get(1))
         .and_then(Node::text)
         .map(str::to_string);
-    let height = stated_height(
-        &root,
-        &name,
-        description.as_deref(),
-        model_path.as_deref(),
-    );
+    let height = stated_height(&root, &name, description.as_deref(), model_path.as_deref());
     if let Some((h, place)) = height {
         notes.push(format!(
             "body height {} mm read from {place}; assumed, compare it with the datasheet",
@@ -1933,7 +1949,10 @@ mod tests {
         assert!(f.def.courtyard.is_empty());
         assert_eq!(f.def.courtyard_half_w, 3_000_000);
         let notes = &report.items[0].notes;
-        assert!(notes.iter().any(|n| n.contains("closed loops")), "{notes:?}");
+        assert!(
+            notes.iter().any(|n| n.contains("closed loops")),
+            "{notes:?}"
+        );
     }
 
     /// Regression: the pads on the far side of an edge connector came in on the near one.
@@ -1974,7 +1993,10 @@ mod tests {
             (r#"(property "MAXIMUM_PACKAGE_HEIGHT" "1.2")"#, Some(1.2)),
             (r#"(model "${X}/Relay_10x20mm_H11.5mm.step")"#, Some(11.5)),
             (r#"(model "${X}/CP_Elec_6.3x5.8.wrl")"#, Some(5.8)),
-            (r#"(descr "Coil, 4x4mm, height 2.1 mm, magnetic")"#, Some(2.1)),
+            (
+                r#"(descr "Coil, 4x4mm, height 2.1 mm, magnetic")"#,
+                Some(2.1),
+            ),
             (r#"(descr "Socket, stacking height 4 mm")"#, None),
             (r#"(descr "Coil 4x4mm") (model "${X}/L_4x4.step")"#, None),
         ] {

@@ -3,15 +3,13 @@
 //! A footprint always has a rectangular courtyard about its origin (`courtyard_half_w`,
 //! `courtyard_half_h`). When the real one is not that rectangle (a ring around a shield can, a
 //! circle, an L), [`FootprintDef::courtyard`] holds it and the rectangle is only its envelope.
-//! Arcs and circles are stored exactly and flattened to within [`ARC_FLATTEN_ERR_NM`] for
+//! Arcs and circles are stored exactly and flattened to within [`crate::pcb_objects::ARC_FLATTEN_ERR_NM`] for
 //! geometry.
 
 use crate::geom::{polygon_area2, polygon_self_intersects, Nm, Point, Rect, Rotation};
 use crate::ir::Side;
 use crate::library::{FootprintDef, PadDef, PadKind, PadSide};
-use crate::pcb_objects::{
-    flatten_outline, validate_outline_arcs, OutlineArc, RegionObject, ARC_FLATTEN_ERR_NM,
-};
+use crate::pcb_objects::{flatten_outline, validate_outline_arcs, OutlineArc, RegionObject};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -100,7 +98,11 @@ impl CourtyardLoop {
         let [a, b] = self.points[..] else {
             return None;
         };
-        let half = |k: usize| self.arcs.iter().any(|x| x.edge == k && x.sweep_deg == 180.0);
+        let half = |k: usize| {
+            self.arcs
+                .iter()
+                .any(|x| x.edge == k && x.sweep_deg == 180.0)
+        };
         let whole = self.arcs.len() == 2 && half(0) && half(1) && a.y == b.y && a.x < b.x;
         whole.then(|| (Point::new((a.x + b.x) / 2, a.y), (b.x - a.x) / 2))
     }
@@ -247,10 +249,7 @@ fn passes_through(a: Point, b: Point, r: &Rect) -> bool {
             }
             continue;
         }
-        let (p, q) = (
-            (lo - from) as f64 / d as f64,
-            (hi - from) as f64 / d as f64,
-        );
+        let (p, q) = ((lo - from) as f64 / d as f64, (hi - from) as f64 / d as f64);
         t0 = t0.max(p.min(q));
         t1 = t1.min(p.max(q));
     }
@@ -372,9 +371,9 @@ impl Area {
     }
 
     fn covers(&self, x: f64, y: f64) -> bool {
-        self.regions.iter().any(|r| {
-            in_ring(x, y, &r.outline) && !r.holes.iter().any(|h| in_ring(x, y, h))
-        })
+        self.regions
+            .iter()
+            .any(|r| in_ring(x, y, &r.outline) && !r.holes.iter().any(|h| in_ring(x, y, h)))
     }
 
     /// Whether the area and the inside of `r` have a point in common.
@@ -459,9 +458,7 @@ impl Area {
                 };
                 if side(1.0) != side(-1.0) {
                     let ends = [at(w[0]), at(w[1])];
-                    found.extend(
-                        ends.map(|(x, y)| Point::new(x.round() as Nm, y.round() as Nm)),
-                    );
+                    found.extend(ends.map(|(x, y)| Point::new(x.round() as Nm, y.round() as Nm)));
                 }
             }
         }
@@ -698,7 +695,8 @@ mod tests {
 
     #[test]
     fn two_shapes_overlap_where_they_share_area() {
-        let circle = |x: f64| Area::from_loops([&CourtyardLoop::circle(Point::mm(x, 0.0), mm(2.0))]);
+        let circle =
+            |x: f64| Area::from_loops([&CourtyardLoop::circle(Point::mm(x, 0.0), mm(2.0))]);
         assert!(circle(0.0).overlap(&circle(4.1)).is_none());
         let shared = circle(0.0).overlap(&circle(3.0)).unwrap();
         assert!((shared.min.x - mm(1.0)).abs() <= 20_000, "{shared:?}");
@@ -706,7 +704,10 @@ mod tests {
         // The corners of the bounding boxes meet, the circles do not.
         let corner = Area::from_loops([&CourtyardLoop::circle(Point::mm(3.2, 3.2), mm(2.0))]);
         assert!(!circle(0.0).meets(&corner));
-        assert!(circle(0.0).bbox().unwrap().intersects(&corner.bbox().unwrap()));
+        assert!(circle(0.0)
+            .bbox()
+            .unwrap()
+            .intersects(&corner.bbox().unwrap()));
         // The same shape twice overlaps itself.
         assert!(circle(0.0).meets(&circle(0.0)));
         // A frame around a smaller frame of the same kind.
@@ -782,13 +783,14 @@ mod tests {
 
     #[test]
     fn impossible_shapes_are_named() {
-        let with = |change: fn(&mut FootprintDef)| {
+        type Change = fn(&mut FootprintDef);
+        let with = |change: Change| {
             let mut fp = frame();
             fp.body_height = Some(mm(6.0));
             change(&mut fp);
             fp.shape_problems().join("; ")
         };
-        let cases: [(fn(&mut FootprintDef), &str); 7] = [
+        let cases: [(Change, &str); 7] = [
             (|f| f.courtyard_half_w = mm(9.0), "courtyard_half_w"),
             (
                 |f| f.courtyard[0].holes[0].points[0].x = mm(-12.0),

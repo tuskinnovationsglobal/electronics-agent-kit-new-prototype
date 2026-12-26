@@ -1236,7 +1236,15 @@ mod tests {
         // Copper built from two shapes of one pin is not a short.
         let mut d = part("AMS1117-3.3_SOT-223");
         d.footprint.pads[3].position = d.footprint.pads[1].position;
-        d.footprint.pads[3].size_x = d.footprint.pads[1].size_x;
+        d.footprint.pads[3].size_x = d.footprint.pads[1].size_x + 200_000;
+        assert_eq!(found(&d, "PAD-OVERLAP").0, Level::Pass);
+        // The same shape twice in one place is: the pads of an edge connector that lost their side.
+        d.footprint.pads[3] = PadDef {
+            number: d.footprint.pads[3].number.clone(),
+            ..d.footprint.pads[1].clone()
+        };
+        rejects(&d, "PAD-OVERLAP", "exactly on each other");
+        d.footprint.pads[3].side = crate::library::PadSide::Back;
         assert_eq!(found(&d, "PAD-OVERLAP").0, Level::Pass);
     }
 

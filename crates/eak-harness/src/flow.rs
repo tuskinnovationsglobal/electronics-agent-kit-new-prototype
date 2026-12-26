@@ -1243,7 +1243,11 @@ mod tests {
                 id: id.clone(),
                 symbol_id: format!("sym{k}"),
                 component_id: def.id.clone(),
-                refdes: if k == 0 { "SH1".into() } else { format!("R{k}") },
+                refdes: if k == 0 {
+                    "SH1".into()
+                } else {
+                    format!("R{k}")
+                },
                 position: at(25.0 + x, 20.0),
                 rotation: Default::default(),
                 side: eak_core::Side::Top,
@@ -1252,14 +1256,18 @@ mod tests {
             };
             p.pcb.footprints.insert(id, fp);
         }
-        let s = placement(&p, &Facts::compute(&p), "").expect("a step").json(&p);
+        let s = placement(&p, &Facts::compute(&p), "")
+            .expect("a step")
+            .json(&p);
         assert_eq!(s["tool"], "UpsertComponentDefinition", "{s}");
         let f = &s["arguments"]["definition"]["footprint"];
         assert!(f["courtyard"][0]["holes"][0]["points"].is_string(), "{f}");
         assert!(s["why"].as_str().unwrap().contains("drawn filled"), "{s}");
         // Fewer parts inside: an ordinary overlap, so a part moves.
         p.pcb.footprints.remove("fp3");
-        let s = placement(&p, &Facts::compute(&p), "").expect("a step").json(&p);
+        let s = placement(&p, &Facts::compute(&p), "")
+            .expect("a step")
+            .json(&p);
         assert_eq!(s["tool"], "MoveFootprint", "{s}");
     }
 

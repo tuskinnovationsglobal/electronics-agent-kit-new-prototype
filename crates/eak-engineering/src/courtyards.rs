@@ -274,9 +274,11 @@ pub fn filled_frames(parts: &[Standing]) -> BTreeMap<Id, usize> {
 
 /// What to do about a filled frame, for a finding or a refusal.
 pub fn filled_frame_hint(p: &Project, id: &Id, parts: usize) -> String {
-    let (name, part) = p.pcb.footprints.get(id).map_or(("", ""), |f| {
-        (f.refdes.as_str(), f.component_id.as_str())
-    });
+    let (name, part) = p
+        .pcb
+        .footprints
+        .get(id)
+        .map_or(("", ""), |f| (f.refdes.as_str(), f.component_id.as_str()));
     format!(
         "The courtyard of {name} contains {parts} other parts: library part {part} is probably a shield frame whose courtyard is drawn filled. Give its footprint the real shape instead of moving the parts inside: a \"courtyard\" with a hole, and \"body_cavity\" with the clear_height under the lid."
     )

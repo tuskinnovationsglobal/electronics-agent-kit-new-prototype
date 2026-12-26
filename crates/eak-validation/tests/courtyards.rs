@@ -9,6 +9,7 @@ use eak_core::{
 };
 use eak_engineering::{copper, placement_intel, placer};
 use eak_validation::{drc, mech, CheckState, Report};
+use std::io::Write;
 
 fn rect(w: f64, h: f64) -> CourtyardLoop {
     CourtyardLoop::rect(Rect::centered(Point::new(0, 0), mm(w), mm(h)))
@@ -78,8 +79,14 @@ const INSIDE: [(f64, f64); 4] = [(-6.0, 0.0), (-2.0, 0.0), (2.0, 0.0), (6.0, 4.0
 
 fn on(r: &Report, rule: &str) -> Vec<String> {
     let hits = r.findings.iter().filter(|f| f.rule_id == rule);
-    hits.map(|f| format!("{} | {}", f.message, f.suggested_fix.clone().unwrap_or_default()))
-        .collect()
+    hits.map(|f| {
+        format!(
+            "{} | {}",
+            f.message,
+            f.suggested_fix.clone().unwrap_or_default()
+        )
+    })
+    .collect()
 }
 
 fn state(p: &Project) -> (CheckState, CheckState) {
@@ -116,18 +123,18 @@ fn a_part_taller_than_the_room_is_an_error_with_both_heights() {
         assert!(hit.message.contains("5.90 mm"), "{}", hit.message);
         assert!((hit.measured.as_ref().unwrap().value - 5.9).abs() < 1e-9);
         assert!((hit.required.as_ref().unwrap().value - 5.8).abs() < 1e-9);
-        assert!(hit.suggested_fix.as_ref().unwrap().contains("Move R1 out of SH1"));
+        assert!(hit
+            .suggested_fix
+            .as_ref()
+            .unwrap()
+            .contains("Move R1 out of SH1"));
     }
     assert_eq!(state(&p), (CheckState::Fail, CheckState::Fail));
 }
 
 #[test]
 fn a_missing_height_is_unknown_and_never_a_pass() {
-    for (clear, height) in [
-        (None, Some(mm(1.0))),
-        (Some(mm(5.8)), None),
-        (None, None),
-    ] {
+    for (clear, height) in [(None, Some(mm(1.0))), (Some(mm(5.8)), None), (None, None)] {
         let p = board(&hollow(clear), height, &INSIDE);
         assert_eq!(on(&drc::run(&p), "DRC-007"), Vec::<String>::new());
         assert_eq!(state(&p), (CheckState::Unknown, CheckState::Unknown));
@@ -151,7 +158,10 @@ fn a_part_across_the_wall_still_overlaps() {
     let p = board(&hollow(Some(mm(5.8))), Some(mm(1.0)), &[(-11.0, 0.0)]);
     let hits = on(&drc::run(&p), "DRC-007");
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!(hits[0].contains("courtyards of R1 and SH1 overlap"), "{hits:?}");
+    assert!(
+        hits[0].contains("courtyards of R1 and SH1 overlap"),
+        "{hits:?}"
+    );
     assert_eq!(on(&mech::run(&p), "MECH-002").len(), 1);
 }
 
@@ -167,7 +177,10 @@ fn a_filled_frame_is_named_instead_of_the_parts_inside() {
     // Two parts under a large one are an ordinary overlap.
     let p = board(&frame(), Some(mm(1.0)), &INSIDE[..2]);
     let hits = on(&drc::run(&p), "DRC-007");
-    assert!(hits.iter().all(|h| h.contains("Move or rotate")), "{hits:?}");
+    assert!(
+        hits.iter().all(|h| h.contains("Move or rotate")),
+        "{hits:?}"
+    );
 }
 
 #[test]
@@ -253,7 +266,10 @@ fn the_keep_out_of_a_footprint_binds_others_and_not_its_own_pads() {
     let other = eak_core::builtin::get("R_0603").unwrap();
     add(&mut p, "R9", &other, Point::mm(20.0, 21.5));
     let hits = on(&drc::run(&p), "DRC-021");
-    assert!(!hits.is_empty() && hits.iter().all(|h| h.contains("R9")), "{hits:?}");
+    assert!(
+        !hits.is_empty() && hits.iter().all(|h| h.contains("R9")),
+        "{hits:?}"
+    );
     // On the other side of the board it does not apply.
     p.pcb.footprints.get_mut("fp_R9").unwrap().side = Side::Bottom;
     assert!(on(&drc::run(&p), "DRC-021").is_empty());
@@ -275,6 +291,9 @@ fn the_courtyard_test_is_fast_on_a_large_board() {
     let start = std::time::Instant::now();
     let found = eak_engineering::courtyards::courtyard_overlaps(&p);
     let ms = start.elapsed().as_millis();
-    println!("courtyard_overlaps: 650 parts, {} conflicts, {ms} ms", found.len());
+    // Written past the test harness, so the CI log always shows the measured time.
+    let n = found.len();
+    let mut log = std::io::stderr();
+    let _ = writeln!(log, "courtyard_overlaps: 650 parts, {n} conflicts, {ms} ms");
     assert!(ms < 3_000, "{ms} ms");
 }
