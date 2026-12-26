@@ -21,7 +21,7 @@ import type { Command, FillView, Point, Snapshot } from "../../types";
 import { fit, visibleViewBox, type Size } from "../../viewport";
 import { Canvas2DRenderer, documentColour, SETTLE_MS } from "../canvas2d";
 import { RENDERER_KEY } from "../flag";
-import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS, referenceFourLayerFills } from "../fixtures";
+import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS, referenceFourLayerFills, shieldBoard } from "../fixtures";
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
@@ -42,6 +42,8 @@ const SNAPSHOTS = [...REFERENCE_BOARDS.map((b) => b.name), "ref-four-layer@in2",
 function boardOf(id: string): Snapshot {
   const name = id.split("@")[0];
   if (name === "benchmark") return benchmarkBoard();
+  // Looked at in the editor (no pixel baseline).
+  if (name === "shield") return shieldBoard();
   const b = REFERENCE_BOARDS.find((x) => x.name === name);
   if (!b) throw new Error(`unknown board ${name}`);
   return b.build();

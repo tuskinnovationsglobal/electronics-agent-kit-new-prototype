@@ -353,10 +353,10 @@ pub fn labels(p: &Project, side: Side) -> Labels {
                 .values()
                 .all(|c| rect_clear_of_polygon(r, &c.outline, EDGE_CLEARANCE))
     };
+    let waiting = p.unplaced();
     let mut out = Labels::default();
     for (i, (fp, r, _)) in parts.iter().enumerate() {
-        if fp.refdes.is_empty() || (outline.len() >= 3 && !point_in_polygon(fp.position, &outline))
-        {
+        if fp.refdes.is_empty() || waiting.contains(&fp.id) {
             continue;
         }
         // Only what lies within reach of the slots matters.

@@ -1,4 +1,5 @@
-//! The routing gate (ADR-0122): what holds `AutoRoute`, for which nets and where.
+//! The routing gate (ADR-0122): what holds the commands that lay copper by themselves (`AutoRoute`,
+//! `RouteDiffPair`, `TuneLength`, `ApplyFanout`), for which nets and where.
 //!
 //! Data the router cannot do without (an outline, a board that follows the schematic, planes,
 //! voltages and currents) holds every net asked for. A placement finding (a part off the board, a
@@ -13,9 +14,8 @@ use crate::design::{append_jsonl, fingerprint, read_jsonl, FLOW_DIR};
 use crate::flow::{self, Step};
 use crate::stage::WAIVERS;
 use crate::tools::{ErrorCode, Fail};
-use eak_core::geom::point_in_polygon;
-use eak_core::{CopperLayer, FootprintInstance, Id, Project, Rect, Side};
-use eak_engineering::{courtyards::Standing, netlist};
+use eak_core::{CopperLayer, FootprintInstance, Id, LengthGroupRule, Project, Rect, Side};
+use eak_engineering::netlist;
 use eak_manufacturing::GateWaiver;
 use eak_runtime::command::{HeldArea, RouteHold};
 use eak_runtime::{store, Command};
@@ -125,30 +125,22 @@ fn nets_of(parts: &[&FootprintInstance]) -> BTreeSet<String> {
     nets.filter(|n| !n.is_empty()).cloned().collect()
 }
 
-/// Parts whose centre is not on the board. A locked one stands where a person put it.
+/// Parts with no place on the board yet, by the one definition of ADR-0132: a connector that hangs
+/// over the edge is placed. A locked part stands where a person put it.
 fn off_board(p: &Project) -> Vec<Defect> {
-    let outline = p.pcb.board.outline_path();
-    let Some(board) = Rect::from_points(&outline).filter(|_| outline.len() >= 3) else {
-        return vec![];
-    };
-    let mut off: Vec<&FootprintInstance> = p
-        .pcb
-        .footprints
-        .values()
-        .filter(|f| !f.locked && !point_in_polygon(f.position, &outline))
-        .collect();
+    let waiting = p.unplaced();
+    let parts = waiting.iter().filter_map(|id| p.pcb.footprints.get(id));
+    let mut off: Vec<&FootprintInstance> = parts.filter(|f| !f.locked).collect();
     off.sort_by(|a, b| (&a.refdes, &a.id).cmp(&(&b.refdes, &b.id)));
     off.into_iter()
         .map(|f| {
             let parts = vec![f.id.clone()];
             let id = finding_id(OFF_BOARD, &parts, "");
-            let def = p.library.get(&f.component_id);
-            let court = def.and_then(|d| Standing::court(f, &d.footprint).area.bbox());
-            let court = court.filter(|r| r.intersects(&board));
             Defect {
                 kind: Kind::OffBoard,
                 message: format!("{} is not on the board", f.refdes),
-                area: court.map(|r| area(p, &id, &r, &[f])),
+                // Nothing of it touches the board.
+                area: None,
                 id,
                 parts,
                 refs: vec![f.refdes.clone()],
@@ -561,31 +553,100 @@ impl<'a> Gate<'a> {
     }
 }
 
+/// What a command that lays copper asks of the gate.
+struct Ask<'c> {
+    /// The nets it lays copper for; `None` = every net.
+    nets: Option<Vec<String>>,
+    /// Where the command takes what is held back from it.
+    slot: &'c mut Option<RouteHold>,
+    dry: bool,
+    /// All of it or nothing.
+    whole: bool,
+}
+
+/// `None`: the command does not pass the gate. The test
+/// `every_command_that_lays_copper_is_gated_or_exempt` holds the reason for each that lays copper.
+fn ask<'c>(p: &Project, command: &'c mut Command) -> Option<Ask<'c>> {
+    let ask = match command {
+        Command::AutoRoute { nets, options } => Ask {
+            nets: nets.clone().filter(|n| !n.is_empty()),
+            whole: options.allow_partial == Some(false),
+            dry: options.dry_run,
+            slot: &mut options.hold,
+        },
+        Command::RouteDiffPair { pair, hold, .. } => Ask {
+            nets: Some(vec![pair.clone()]),
+            slot: hold,
+            dry: false,
+            whole: true,
+        },
+        // The members of a group get one common length: without one of them it is another length.
+        Command::TuneLength {
+            net, group, hold, ..
+        } => {
+            let named = |g: &&LengthGroupRule| Some(&g.name) == group.as_ref();
+            let rule = p.constraints.length_groups.iter().find(named);
+            let members = rule.into_iter().flat_map(|g| g.members());
+            Ask {
+                nets: Some(net.iter().chain(members).cloned().collect()),
+                slot: hold,
+                dry: false,
+                whole: true,
+            }
+        }
+        Command::ApplyFanout {
+            footprint_id, hold, ..
+        } => Ask {
+            nets: Some(fanned_nets(p, footprint_id)),
+            slot: hold,
+            dry: false,
+            whole: false,
+        },
+        _ => return None,
+    };
+    *ask.slot = None;
+    // A part or group that does not exist: the command itself says so.
+    let some = ask.nets.as_ref().is_none_or(|n| !n.is_empty());
+    some.then_some(ask)
+}
+
+/// The nets a fan-out of this part lays copper for: those with another pad somewhere.
+fn fanned_nets(p: &Project, part: &Id) -> Vec<String> {
+    let Some(f) = p.pcb.footprints.get(part) else {
+        return vec![];
+    };
+    let mut pads: BTreeMap<&String, usize> = BTreeMap::new();
+    for net in p.pcb.footprints.values().flat_map(|f| f.pad_nets.values()) {
+        *pads.entry(net).or_default() += 1;
+    }
+    let mut nets = nets_of(&[f]);
+    nets.retain(|n| pads.get(n).is_some_and(|k| *k > 1));
+    nets.into_iter().collect()
+}
+
 /// Let an automatic routing run through as far as the gate allows (also inside a batch): refuse
 /// it when nothing it asks for may be routed, otherwise narrow the command to the rest of the
 /// board. Returns what is held back, or null.
 pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> Result<Value, Fail> {
-    // `whole`: all of it or nothing.
-    let (nets, slot, dry, whole) = match command {
-        Command::Batch { commands, .. } => {
-            let mut held = Value::Null;
-            for c in commands {
-                let h = admit(p, dir, c)?;
-                if !h.is_null() {
-                    held = h;
-                }
+    if let Command::Batch { commands, .. } = command {
+        let mut held = Value::Null;
+        for c in commands {
+            let h = admit(p, dir, c)?;
+            if !h.is_null() {
+                held = h;
             }
-            return Ok(held);
         }
-        Command::AutoRoute { nets, options } => {
-            let whole = options.allow_partial == Some(false);
-            let nets = nets.clone().filter(|n| !n.is_empty());
-            (nets, &mut options.hold, options.dry_run, whole)
-        }
-        Command::RouteDiffPair { pair, hold, .. } => (Some(vec![pair.clone()]), hold, false, true),
-        _ => return Ok(Value::Null),
+        return Ok(held);
+    }
+    let Some(Ask {
+        nets,
+        slot,
+        dry,
+        whole,
+    }) = ask(p, command)
+    else {
+        return Ok(Value::Null);
     };
-    *slot = None;
     let only = nets.as_deref();
     // A pair is routed whole, whichever member the call names: the data of both is needed.
     let both = only.map(|nets| {
@@ -1005,6 +1066,251 @@ mod tests {
         assert!(kinds(&["SA"]).contains("+5V"), "{}", kinds(&["SA"]));
     }
 
+    /// What a command does to the copper that connects pads.
+    enum Copper {
+        /// It passes the routing gate.
+        Gated,
+        /// It lays or reshapes copper and does not pass the gate, for this reason.
+        Exempt(&'static str),
+        /// It lays none; it may remove some.
+        None,
+    }
+
+    /// Every command, without a wildcard: a new one does not compile until somebody decides.
+    fn copper(c: &Command) -> Copper {
+        use Command::*;
+        const BY_HAND: &str = "one object at coordinates the caller gives. It is how a finding is \
+            repaired and how a session file is imported, nothing is chosen for the caller, and \
+            DRC and the release gate judge the result";
+        const POUR: &str = "ADR-0122: planes and pours do not pass this gate; a pour is filled \
+            again when a part moves";
+        match c {
+            AutoRoute { .. } | RouteDiffPair { .. } | TuneLength { .. } | ApplyFanout { .. } => {
+                Copper::Gated
+            }
+            AddTrack { .. }
+            | AddVia { .. }
+            | MoveTrack { .. }
+            | EditTrack { .. }
+            | MoveVia { .. } => Copper::Exempt(BY_HAND),
+            AddZone { .. } | EditZone { .. } | StitchZones { .. } => Copper::Exempt(POUR),
+            Batch { .. } => Copper::Exempt("each command in it is judged by itself"),
+            SetProjectName { .. }
+            | AddRequirement { .. }
+            | SetProjectProperty { .. }
+            | SetRequirementField { .. }
+            | ClearRequirementField { .. }
+            | ResolveRequirementConflict { .. }
+            | ClassifyDomain
+            | UpsertRequirementItem { .. }
+            | DeleteRequirementItem { .. }
+            | ImportLibraryComponent { .. }
+            | UpsertComponentDefinition { .. }
+            | SetComponentProperties { .. }
+            | AssignComponentFootprint { .. }
+            | SetPadExpansion { .. }
+            | AddSheet { .. }
+            | RenameSheet { .. }
+            | DeleteSheet { .. }
+            | ReorderSheets { .. }
+            | TidySheet { .. }
+            | AddCircuitBlock { .. }
+            | LayoutSchematic { .. }
+            | PlaceSymbol { .. }
+            | MoveSymbol { .. }
+            | RotateSymbol { .. }
+            | FlipSymbol { .. }
+            | SetSymbolValue { .. }
+            | SetPinUse { .. }
+            | SetConverterOutput { .. }
+            | SetRefdes { .. }
+            | DeleteSymbol { .. }
+            | AddWire { .. }
+            | DeleteWire { .. }
+            | MoveWire { .. }
+            | ConnectPins { .. }
+            | AddNetLabel { .. }
+            | LabelPin { .. }
+            | SetNetLabelScope { .. }
+            | SetNetLabelKind { .. }
+            | SetPowerPortStyle { .. }
+            | SetFieldVisibility { .. }
+            | SetNetLabelOrientation { .. }
+            | SetFieldPlacement { .. }
+            | SetServedPin { .. }
+            | AddBus { .. }
+            | MoveBus { .. }
+            | DeleteBus { .. }
+            | AddBusEntry { .. }
+            | MoveBusEntry { .. }
+            | DeleteBusEntry { .. }
+            | AddSheetGraphic { .. }
+            | MoveSheetGraphic { .. }
+            | DeleteSheetGraphic { .. }
+            | SetSheetFormat { .. }
+            | SetSheetSize { .. }
+            | DeleteNetLabel { .. }
+            | MoveNetLabel { .. }
+            | RenameNetLabel { .. }
+            | Group { .. }
+            | Ungroup { .. }
+            | SetNoConnect { .. }
+            | DeleteNoConnect { .. }
+            | Annotate { .. }
+            | SetBoardOutline { .. }
+            | SetStackup { .. }
+            | SetLayerCount { .. }
+            | SyncSchematicToPcb
+            | SyncSchematicToPcbSelected { .. }
+            | MoveFootprint { .. }
+            | MoveFootprints { .. }
+            | SetFootprintLocked { .. }
+            | DeleteTrack { .. }
+            | DeleteVia { .. }
+            | DeleteZone { .. }
+            | DeleteFootprint { .. }
+            | AddRegion { .. }
+            | DeleteRegion { .. }
+            | UpsertFloorZone { .. }
+            | DeleteFloorZone { .. }
+            | SetCourtyardFillLimit { .. }
+            | AddPcbText { .. }
+            | MovePcbText { .. }
+            | EditPcbText { .. }
+            | DeletePcbText { .. }
+            | AddDimension { .. }
+            | DeleteDimension { .. }
+            | AddBoardCutout { .. }
+            | DeleteBoardCutout { .. }
+            | SetOutlineArc { .. }
+            | AutoPlace { .. }
+            | ClearRouting { .. }
+            | SetDesignRules { .. }
+            | UpsertNetClass { .. }
+            | SetNetCurrent { .. }
+            | SetPinCurrent { .. }
+            | SetNetVoltage { .. }
+            | SetRuleConfig { .. }
+            | SetClearanceCell { .. }
+            | SetNetPairClearance { .. }
+            | SetIsolationDomain { .. }
+            | SetIsolationBarrier { .. }
+            | SetDiffPair { .. }
+            | DeleteDiffPair { .. }
+            | SetLengthGroup { .. }
+            | DeleteLengthGroup { .. }
+            | SetViaSpans { .. }
+            | SetEngineeringInputs { .. }
+            | SetManufacturing { .. }
+            | SetRoutingOptions { .. } => Copper::None,
+        }
+    }
+
+    /// Regression: `ApplyFanout` and `TuneLength` laid copper past the gate.
+    #[test]
+    fn every_command_that_lays_copper_is_gated_or_exempt() {
+        // No outline: nothing that passes the gate goes through.
+        let mut p = overlap_in_a_corner();
+        p.pcb.board.outline.clear();
+        let mut gated = vec![];
+        for mut c in eak_intelligence::tools::commands::command_samples() {
+            let name = c.name();
+            match &mut c {
+                Command::AutoRoute { options, .. } => options.dry_run = false,
+                Command::ApplyFanout { footprint_id, .. } => *footprint_id = "fp_0".into(),
+                _ => {}
+            }
+            let refused = admit(&p, None, &mut c).is_err();
+            match copper(&c) {
+                Copper::Gated => {
+                    assert!(refused, "{name} lays copper and does not pass the gate");
+                    gated.push(name);
+                }
+                Copper::Exempt(why) => assert!(!refused && !why.is_empty(), "{name}"),
+                Copper::None => assert!(!refused, "{name} lays no copper and is held"),
+            }
+        }
+        assert_eq!(gated.len(), 4, "{gated:?}");
+    }
+
+    #[test]
+    fn a_fan_out_and_a_length_are_held_like_a_route() {
+        let mut p = board(&[
+            ("R1", "R_0603", 8.0, 8.0, ["NEAR", "SA"]),
+            ("R2", "R_0603", 8.5, 8.0, ["NEAR", "SB"]),
+            ("R3", "R_0603", 35.0, 25.0, ["FAR", "SC"]),
+            ("R4", "R_0603", 50.0, 25.0, ["SD", "FAR"]),
+            ("R5", "R_0603", 35.0, 34.0, ["NEAR", "FAR"]),
+        ]);
+        let rule = json!({"name": "BUS", "nets": ["FAR", "NEAR"], "tolerance": 100_000});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.length_groups.push(rule);
+        let command = |c: Value| -> Command { serde_json::from_value(c).unwrap() };
+        let fan = |part: &str| command(json!({"type": "ApplyFanout", "footprint_id": part}));
+        let tune = |net: &str| {
+            let to = json!({"type": "TuneLength", "net": net, "target": 30 * MM, "tolerance": MM});
+            command(to)
+        };
+        let group = || command(json!({"type": "TuneLength", "group": "BUS"}));
+
+        // The nets of the overlapping parts wait, and a group waits for its held member.
+        for mut c in [fan("fp_0"), tune("NEAR"), group()] {
+            let Err(Fail(_, why, details)) = admit(&p, None, &mut c) else {
+                panic!("{c:?} went through");
+            };
+            assert!(why.contains("NEAR has a pad"), "{why}");
+            assert!(details["waiver"].is_string(), "{details}");
+        }
+        // Copper elsewhere goes on, and keeps out of the area.
+        for mut c in [fan("fp_2"), tune("FAR")] {
+            let Ok(held) = admit(&p, None, &mut c) else {
+                panic!("{c:?} was refused");
+            };
+            assert_eq!(held["nets_total"], 0, "{held}");
+            assert_eq!(held["areas_kept_clear"], 1, "{held}");
+            let sent = serde_json::to_value(&c).unwrap();
+            assert_eq!(sent["hold"]["areas"].as_array().unwrap().len(), 1, "{sent}");
+        }
+        // A part with both kinds of nets is fanned out in part, and the answer names the rest.
+        let mut c = fan("fp_4");
+        let held = admit(&p, None, &mut c).unwrap_or(Value::Null);
+        assert_eq!(held["nets"], json!(["NEAR"]), "{held}");
+        // In a batch too, and a hold the caller sends along is thrown away.
+        let mut forged = serde_json::to_value(tune("NEAR")).unwrap();
+        forged["hold"] = json!({"nets": [], "areas": []});
+        let mut batch = command(json!({"type": "Batch", "commands": [forged]}));
+        assert!(admit(&p, None, &mut batch).is_err());
+        // Something that does not exist is for the command to refuse.
+        for mut c in [
+            fan("nothing"),
+            command(json!({"type": "TuneLength", "group": "X"})),
+        ] {
+            assert!(matches!(admit(&p, None, &mut c), Ok(Value::Null)));
+        }
+
+        // A person's waiver counts here as well.
+        let dir = std::env::temp_dir().join(format!("eak-gate-{}", uuid::Uuid::new_v4().simple()));
+        assert_eq!(waive(&dir, &p, "part:R1", "seen", "human:reviewer"), Ok(1));
+        for mut c in [fan("fp_0"), tune("NEAR"), group()] {
+            let held = admit(&p, Some(&dir), &mut c).unwrap_or(Value::Null);
+            let by = &held["waived_by_person"][0]["waived_by_person"];
+            assert_eq!(by, "human:reviewer", "{held}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Through the tool: what was held is in the answer.
+        let mut e = Engine::in_memory(overlap_in_a_corner());
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"]}));
+        assert_eq!(r["ok"], true, "{r}");
+        let longer = json!({"net": "FAR", "target": 25 * MM, "tolerance": MM});
+        let r = call(&mut e, "TuneLength", longer);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"]["held"]["areas_kept_clear"], 1, "{r}");
+        let longer = json!({"net": "NEAR", "target": 20 * MM, "tolerance": MM});
+        let r = call(&mut e, "TuneLength", longer);
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+    }
+
     /// A net that has nothing to do with the overlap is routed around it, not through it.
     #[test]
     fn no_track_enters_the_area_of_a_finding() {
@@ -1072,6 +1378,33 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         let r = call(&mut e, "AutoRoute", json!({"nets": ["SIG"]}));
         assert_eq!(r["error"]["details"]["try"]["tool"], "AutoPlace", "{r}");
+    }
+
+    /// Regression: a connector with its centre past the board edge had its nets held, although DRC
+    /// treats it as placed (ADR-0132).
+    #[test]
+    fn a_connector_over_the_board_edge_holds_nothing() {
+        // The board ends at x = 60 mm; the part is about 3 mm wide.
+        let edge = |x: f64| {
+            board(&[
+                ("J1", "R_0603", x, 20.0, ["SIG", "SJ"]),
+                ("R1", "R_0603", 30.0, 20.0, ["SIG", "SR"]),
+            ])
+        };
+        let p = edge(60.4);
+        assert!(p.unplaced().is_empty());
+        let gate = Gate::of(&p, None, None).json();
+        assert!(gate["blockers"].as_array().unwrap().is_empty(), "{gate}");
+        // And the placement of the rest leaves it where it is.
+        let at = p.pcb.footprints["fp_0"].position;
+        let mut e = Engine::in_memory(p);
+        call(&mut e, "AutoPlace", json!({"only_unplaced": true}));
+        assert_eq!(e.project().pcb.footprints["fp_0"].position, at);
+        // Wholly beside the board it is not placed, and its nets wait.
+        let p = edge(80.0);
+        let gate = Gate::of(&p, None, None);
+        assert_eq!(gate.of_kind(Kind::OffBoard).len(), 1, "{}", gate.json());
+        assert!(gate.hold().nets.contains(&"SIG".to_string()));
     }
 
     /// Regression: the hint was to move a part out of the shield it belongs in.

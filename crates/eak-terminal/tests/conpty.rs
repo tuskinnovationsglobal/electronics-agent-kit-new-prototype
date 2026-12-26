@@ -127,6 +127,61 @@ fn a_shell_nobody_looks_at_comes_up_and_restarts() {
     }
 }
 
+/// Regression (field report): after EAK was closed and opened again, a restarted pane had no project
+/// variables, and nothing sent to it ran before a terminal view showed it.
+#[test]
+fn a_restored_pane_restarts_unseen_with_the_variables_of_a_new_one() {
+    use eak_terminal::api::dispatch;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("eak-restored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = dir.join("terminal-sessions.json");
+    {
+        let m = Manager::with_manifest(Arc::new(|_| {}), manifest.clone());
+        m.set_context(Some(dir.clone()), Some("Board".into()), Some("p-1".into()));
+        let env = json!({"SOME_API_KEY": "do-not-persist-4f2a"});
+        let made = json!({"shell": "cmd.exe", "env": env});
+        dispatch(&m, "session.create", made).unwrap();
+        m.shutdown();
+    }
+    let saved = std::fs::read_to_string(&manifest).unwrap();
+    assert!(!saved.contains("do-not-persist-4f2a") && !saved.contains("SOME_API_KEY"));
+
+    let m = Manager::with_manifest(Arc::new(|_| {}), manifest);
+    let old = m.overview().sessions.remove(0);
+    assert_eq!(old.status.state, State::Ended);
+    let restarted = dispatch(&m, "session.restart", json!({"id": old.id})).unwrap();
+    let made = json!({"space": old.space, "shell": "cmd.exe"});
+    let new = dispatch(&m, "session.create", made).unwrap();
+    assert_eq!(restarted["spec"]["env"], new["spec"]["env"]);
+    let env = m.info(old.id).unwrap().spec.env;
+    let names: Vec<&str> = env.iter().map(|v| v.0.as_str()).collect();
+    assert_eq!(names, ["EAK_PROJECT_DIR", "EAK_PROJECT_ID"]);
+
+    let see = |id: u64, want: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !m.read(id, None).unwrap().contains(want) {
+            let text = m.read(id, None).unwrap();
+            assert!(Instant::now() < end, "{want} never appeared:\n{text}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Raw input first, at once: it waits for the shell instead of being typed into nothing.
+    let send = json!({"id": old.id, "text": "echo typed^-early\r"});
+    dispatch(&m, "session.send_input", send).unwrap();
+    see(old.id, "typed-early");
+    let command = "echo ctx:%EAK_PROJECT_ID%:%EAK_SESSION_ID%:end";
+    let new_id = new["id"].as_u64().unwrap();
+    for id in [old.id, new_id] {
+        let run = json!({"id": id, "command": command, "timeout_ms": 60_000});
+        dispatch(&m, "session.run", run).unwrap();
+        see(id, &format!("ctx:p-1:{id}:end"));
+    }
+    m.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A program that shows no prompt is not a shell that came up: nothing is typed into it, and a
 /// create that asked for a ready shell leaves nothing behind.
 #[test]
@@ -145,6 +200,10 @@ fn a_dead_shell_is_reported_and_not_typed_into() {
     assert_eq!(made["status"]["state"], "running", "not idle: {made}");
     let run = json!({"id": made["id"], "command": "echo lost", "timeout_ms": 1_000});
     let e = dispatch(&m, "session.run", run).unwrap_err();
+    assert!(e.contains("not typed"), "{e}");
+    // Raw input answered ok although nothing would ever read it.
+    let send = json!({"id": made["id"], "text": "lost\r"});
+    let e = dispatch(&m, "session.send_input", send).unwrap_err();
     assert!(e.contains("not typed"), "{e}");
     let missing = json!({"command": [r"C:\no\such\program.exe"]});
     assert!(dispatch(&m, "session.create", missing).is_err());

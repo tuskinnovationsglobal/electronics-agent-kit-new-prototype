@@ -8,7 +8,6 @@
 use crate::gates::blocked_by;
 use crate::report::{finding_id, Finding, NotEvaluated, RuleInfo, Severity};
 use crate::state::{CheckState, RuleResult};
-use eak_core::geom::point_in_polygon;
 use eak_core::{FootprintInstance, Id, Point, Project, Rect, Side};
 use eak_engineering::{courtyards, netlist};
 use serde::{Deserialize, Serialize};
@@ -249,7 +248,7 @@ pub(crate) fn assign(
     stitching_pending: bool,
 ) -> Vec<Cause> {
     let mut kinds: Vec<Option<Kind>> = vec![None; findings.len()];
-    let off = unplaced(p);
+    let off = p.unplaced();
     for (f, kind) in findings.iter().zip(&mut kinds) {
         *kind = own_kind(p, f, &off, stitching_pending);
     }
@@ -293,26 +292,8 @@ pub(crate) fn order(causes: &mut [Cause]) {
     });
 }
 
-/// Parts whose centre is not on the board.
-fn unplaced(p: &Project) -> BTreeSet<&str> {
-    let outline = p.pcb.board.outline_path();
-    if outline.len() < 3 {
-        return BTreeSet::new();
-    }
-    let parts = p.pcb.footprints.values();
-    parts
-        .filter(|f| !point_in_polygon(f.position, &outline))
-        .map(|f| f.id.as_str())
-        .collect()
-}
-
 /// The cause a finding has by itself, whatever else the report holds.
-fn own_kind(
-    p: &Project,
-    f: &Finding,
-    off: &BTreeSet<&str>,
-    stitching_pending: bool,
-) -> Option<Kind> {
+fn own_kind(p: &Project, f: &Finding, off: &BTreeSet<Id>, stitching_pending: bool) -> Option<Kind> {
     if let Some(key) = &f.trace.cause_key {
         return Some(Kind::Key(f.rule_id.clone(), key.clone()));
     }
@@ -326,7 +307,7 @@ fn own_kind(
             .iter()
             .filter(|id| p.pcb.footprints.contains_key(*id))
             .peekable();
-        if parts.peek().is_some() && parts.all(|id| off.contains(id.as_str())) {
+        if parts.peek().is_some() && parts.all(|id| off.contains(id)) {
             return Some(Kind::Unplaced);
         }
     }
@@ -600,8 +581,9 @@ fn describe(
             };
             c.fix_kind = FixKind::Edit;
             c.fix = format!("Correct what revision {revision} drew: it was planned against a board that looked different, or without the clearances.");
-            if *revision == p.revision {
-                c.run = Some(json!({"tool": "Undo", "arguments": {}}));
+            // Not a call to run: `Undo` takes back the latest change of whoever calls it (ADR-0125).
+            if let Some(by) = by.as_ref().filter(|_| *revision == p.revision) {
+                c.fix += &format!(" {by} can take it back with Undo.");
             }
             c.introduced_at_revision = Some(*revision);
             c.introduced_by = by;

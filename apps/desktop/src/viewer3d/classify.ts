@@ -16,6 +16,15 @@ export interface LocalPad {
   drill: number | null;
 }
 
+export interface Cavity {
+  /** Closed outlines of the room in the footprint's own frame, mm. */
+  rooms: [number, number][][];
+  /** Free height under the lid, mm; null when the library does not state one. */
+  clear: number | null;
+  /** The library states a hollow body; false when only the courtyard has a hole. */
+  stated: boolean;
+}
+
 /** What the package generator knows about a part. Everything comes from the project. */
 export interface PackageInput {
   footprint: string;
@@ -32,6 +41,8 @@ export interface PackageInput {
   halfH: number;
   /** A frame without a lid (a shield can of two pieces), when the library says so. */
   openTop?: boolean;
+  /** Room for other parts under or inside the body (ADR-0121). */
+  cavity?: Cavity;
   pads: LocalPad[];
 }
 
@@ -56,7 +67,10 @@ const NOMINAL = {
 };
 export type PackageKind = keyof typeof NOMINAL;
 export const PACKAGE_KINDS = Object.keys(NOMINAL) as PackageKind[];
+/** Sheet metal of a shield can, mm. */
+export const SHEET = 0.2;
 function nominal(p: PackageInput, kind: PackageKind): number {
+  if (kind === "shield" && p.cavity?.clear) return p.cavity.clear + SHEET;
   if (kind === "tab-tht" && /HORIZONTAL|TAB ?DOWN|TAB ?UP/i.test(p.footprint)) return 4.6;
   // A leaded choke stands about as tall as it is wide.
   if (kind === "power-inductor" && tht(p)) return Math.max(6, 2 * Math.min(p.halfW, p.halfH));
@@ -297,6 +311,8 @@ function byPads(p: PackageInput, prefix: string): PackageKind | null {
 }
 
 export function classify(p: PackageInput): PackageKind {
+  // The library says the body is hollow: whatever its name, a solid one would bury the parts inside.
+  if (p.cavity?.stated) return "shield";
   if (p.pads.length === 0) return "none";
   const f = words(p.footprint);
   const c = words(p.component);
@@ -310,7 +326,7 @@ export function classify(p: PackageInput): PackageKind {
     byPads(p, prefix) ??
     // A bare chip size without a word on what the part is: the plain ceramic chip.
     (two(p) && smd(p) && chipSize(p) ? "capacitor" : null) ??
-    "generic"
+    (p.cavity ? "shield" : "generic")
   );
 }
 

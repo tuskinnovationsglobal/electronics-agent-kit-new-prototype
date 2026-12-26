@@ -1226,10 +1226,10 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         Batch { .. } => (
             D::Mixed,
-            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps; the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
+            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps (send more as several batches with the same planned_at_revision); the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
             obj(
                 &[
-                    ("commands", array(batch_step(), "steps, applied in order")),
+                    ("commands", batch_steps()),
                     ("label", nullable(string("short history label, e.g. 'Move 3 parts'"))),
                     (
                         "reject_if_new",
@@ -1243,6 +1243,13 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             ),
         ),
     }
+}
+
+/// The steps of a `Batch`, with the limit the engine refuses at.
+fn batch_steps() -> Value {
+    let mut steps = array(batch_step(), "steps, applied in order");
+    steps["maxItems"] = json!(eak_runtime::command::MAX_BATCH);
+    steps
 }
 
 /// One representative value of every `Command` variant (the tool catalogue is built from
@@ -1768,6 +1775,7 @@ pub fn command_samples() -> Vec<Command> {
                 diameter: 450_000,
             }),
             priority_nets: vec!["CLK".into()],
+            hold: None,
         },
         RouteDiffPair {
             pair: "D_P".into(),
@@ -1781,6 +1789,7 @@ pub fn command_samples() -> Vec<Command> {
             group: None,
             target: Some(20_000_000),
             tolerance: Some(100_000),
+            hold: None,
         },
         ClearRouting { net: None },
         SetDesignRules {
@@ -2121,6 +2130,16 @@ mod tests {
         // A malformed step is reported, not dropped.
         let e = decode("Batch", &json!({"commands": [{"type": "MoveSymbol"}]})).unwrap_err();
         assert!(e.contains("Batch"), "{e}");
+        // The published limit is the engine's, in the schema and in the text.
+        let schema = command_schema("Batch").unwrap();
+        let limit = eak_runtime::command::MAX_BATCH;
+        assert_eq!(schema["properties"]["commands"]["maxItems"], json!(limit));
+        let tools = command_tools();
+        let batch = tools.iter().find(|t| t.spec.name == "Batch").unwrap();
+        assert!(batch
+            .spec
+            .description
+            .contains(&format!("at most {limit} steps")));
         // The step enum names every command tool except Batch itself.
         let step = batch_step();
         let names = step["properties"]["type"]["enum"].as_array().unwrap();
