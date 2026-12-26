@@ -1476,9 +1476,11 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
     })
 }
 
-/// Whether a call only asks what `AutoRoute` or `ReplicateLayout` would do: it needs no lock and no open gate.
+/// Whether a call only asks what `AutoRoute`, `StitchZones` or `ReplicateLayout` would do: it needs
+/// no lock and no open gate.
 pub(crate) fn is_dry_run(tool: &str, args: &Value) -> bool {
-    matches!(tool, "AutoRoute" | "ReplicateLayout") && args.get("dry_run") == Some(&json!(true))
+    ["AutoRoute", "StitchZones", "ReplicateLayout"].contains(&tool)
+        && args.get("dry_run") == Some(&json!(true))
 }
 
 fn design(

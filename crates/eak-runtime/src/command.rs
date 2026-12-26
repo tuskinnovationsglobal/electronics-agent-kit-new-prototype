@@ -788,6 +788,13 @@ pub enum Command {
     StitchZones {
         #[serde(default)]
         net: Option<String>,
+        /// Only the pads and pour islands in here, with all new copper inside, as in `AutoRoute`
+        /// (ADR-0126).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<router::RouteRegion>,
+        /// Answer with what the run would do and write nothing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
     },
     // ---- constraints / manufacturing
     /// Change board rules: a `None` field is left unchanged. `max_component_height` is optional
@@ -1145,6 +1152,28 @@ const ROUTE_GRID: std::ops::RangeInclusive<Nm> = 25_000..=1_000_000;
 /// Most cells (all layers) a requested routing grid may have.
 const ROUTE_GRID_CELLS: Nm = 40_000_000;
 
+/// Refuses a layer the board does not have or that takes no tracks.
+fn check_track_layers(
+    stack: &Stackup,
+    named: impl Iterator<Item = CopperLayer>,
+) -> Result<(), CommandError> {
+    for l in named {
+        if stack.index_of(l).is_none() {
+            return Err(CommandError::Invalid(format!(
+                "the board has no layer {}",
+                l.name()
+            )));
+        }
+        if stack.kind_of(l) == Some(LayerKind::Plane) {
+            return Err(CommandError::Invalid(format!(
+                "{} is a plane layer: the router does not route on it",
+                l.name()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The router's options for an `AutoRoute` command, or why they are refused.
 pub fn route_options(
     p: &Project,
@@ -1182,20 +1211,7 @@ pub fn route_options(
     let of_region = o.region.as_ref().and_then(|r| r.layers.as_ref());
     let named = o.layers.iter().chain(of_region).flatten().copied();
     let named = named.chain(o.directions.iter().flatten().map(|d| d.layer));
-    for l in named {
-        if stack.index_of(l).is_none() {
-            return Err(CommandError::Invalid(format!(
-                "the board has no layer {}",
-                l.name()
-            )));
-        }
-        if stack.kind_of(l) == Some(LayerKind::Plane) {
-            return Err(CommandError::Invalid(format!(
-                "{} is a plane layer: the router does not route on it",
-                l.name()
-            )));
-        }
-    }
+    check_track_layers(stack, named)?;
     let layers = match (&o.layers, of_region) {
         (Some(a), Some(b)) => Some(a.iter().filter(|l| b.contains(l)).copied().collect()),
         (a, b) => a.as_ref().or(b).cloned(),
@@ -1258,6 +1274,7 @@ impl Command {
         match self {
             Command::AutoRoute { options, .. } => options.dry_run,
             Command::ReplicateLayout(ask) => ask.dry_run,
+            Command::StitchZones { dry_run, .. } => *dry_run,
             _ => false,
         }
     }
@@ -5285,7 +5302,22 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             warnings.extend(connectivity_proof(p));
         }
-        StitchZones { net } => {
+        StitchZones {
+            net,
+            region,
+            dry_run,
+        } => {
+            if let Some(layers) = region.as_ref().and_then(|r| r.layers.as_ref()) {
+                if layers.is_empty() {
+                    return Err(CommandError::Invalid(
+                        "region.layers leaves no layer for a track".into(),
+                    ));
+                }
+                check_track_layers(&p.pcb.board.stackup, layers.iter().copied())?;
+            }
+            if let Some(r) = region {
+                r.ring().map_err(CommandError::Invalid)?;
+            }
             if !p
                 .pcb
                 .zones
@@ -5297,14 +5329,31 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
-            let returns = add_return_vias(p, None, &mut warnings);
-            let plan = eak_engineering::stitch::plan(p, net.as_deref());
+            let returns = add_return_vias(p, region.as_ref(), &mut warnings);
+            let plan = eak_engineering::stitch::plan_in(p, net.as_deref(), region.as_ref())
+                .map_err(CommandError::Invalid)?;
             if plan.vias.is_empty() && returns.is_empty() {
+                let place = region.as_ref().map_or("", |_| " in the region");
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
-                    "stitch: every pad and pour island is already joined".into()
+                    format!("stitch: every pad and pour island{place} is already joined")
                 } else {
                     format!("stitch: nothing placed; {}", plan.notes.join("; "))
                 }));
+            }
+            if *dry_run {
+                warnings.push(format!(
+                    "dry run, nothing was written: {} via(s) and {} track(s) would be placed",
+                    plan.vias.len() + returns.len(),
+                    plan.tracks.len()
+                ));
+                let places = plan.vias.iter().map(|v| {
+                    let (x, y) = (geom::to_mm(v.position.x), geom::to_mm(v.position.y));
+                    format!("{} ({x:.2},{y:.2})", v.net)
+                });
+                let places: Vec<String> = places.collect();
+                if !places.is_empty() {
+                    warnings.push(format!("stitch: vias in mm: {}", some_of(&places)));
+                }
             }
             for t in plan.tracks {
                 let id = new_id("trk");
@@ -5351,6 +5400,10 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 "stitch: connectivity is not certified here; run run_check drc (DRC-004/013/014)"
                     .into(),
             );
+            if *dry_run {
+                // The engine drops the copy these were laid on.
+                created.clear();
+            }
         }
         RouteDiffPair {
             pair,

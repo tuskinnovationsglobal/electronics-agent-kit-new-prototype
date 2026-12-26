@@ -1010,8 +1010,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         StitchZones { .. } => (
             D::Pcb,
-            "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper.",
-            obj(&[("net", nullable(string("zone net, e.g. GND; omit for every zoned net")))], &[]),
+            "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper. With dry_run it says how many vias it would place, and where, and writes nothing.",
+            obj(
+                &[
+                    ("net", nullable(string("zone net, e.g. GND; omit for every zoned net"))),
+                    ("region", nullable(stitch_region())),
+                    ("dry_run", boolean("only report; writes nothing")),
+                ],
+                &[],
+            ),
         ),
         ApplyFanout { .. } => (
             D::Pcb,
@@ -1778,6 +1785,15 @@ pub fn command_samples() -> Vec<Command> {
         },
         StitchZones {
             net: Some("GND".into()),
+            region: Some(eak_engineering::router::RouteRegion {
+                rect: Some(eak_core::Rect {
+                    min: Point::mm(0.0, 0.0),
+                    max: Point::mm(10.0, 10.0),
+                }),
+                outline: None,
+                layers: Some(vec![CopperLayer::Top]),
+            }),
+            dry_run: true,
         },
         ApplyFanout {
             footprint_id: "f".into(),

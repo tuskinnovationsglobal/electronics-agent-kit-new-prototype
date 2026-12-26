@@ -528,7 +528,12 @@ export type Command =
       dry_run?: boolean;
     }
   | { type: "ClearRouting"; net: string | null }
-  | { type: "StitchZones"; net: string | null }
+  | {
+      type: "StitchZones";
+      net: string | null;
+      region?: { rect?: { min: Point; max: Point }; outline?: Point[]; layers?: CopperLayer[] };
+      dry_run?: boolean;
+    }
   | { type: "AddSheet"; name: string }
   | { type: "RenameSheet"; sheet_id: Id; name: string }
   | { type: "DeleteSheet"; sheet_id: Id }

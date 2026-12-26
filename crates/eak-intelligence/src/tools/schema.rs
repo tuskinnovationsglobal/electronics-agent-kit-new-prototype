@@ -86,6 +86,16 @@ pub fn route_region() -> Value {
     );
     v
 }
+
+/// The same shape for `StitchZones`.
+pub fn stitch_region() -> Value {
+    let mut v = route_region();
+    v["description"] = json!(
+        "stitch only the pads whose centres are inside this rectangle or polygon and the pour islands that reach into it, and keep new copper in it"
+    );
+    v
+}
+
 /// Arguments of `ApplyFanout` and `plan_fanout`.
 pub fn fanout_fields() -> Vec<(&'static str, Value)> {
     let via = obj(
