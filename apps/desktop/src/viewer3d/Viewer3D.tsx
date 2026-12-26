@@ -87,8 +87,6 @@ interface Three {
   hoverTint: THREE.MeshBasicMaterial;
 }
 
-/** Local time as YYYYMMDD-HHMMSS, for image names. */
-const stamp = (d: Date) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, "0")).join("") + "-" + [d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, "0")).join("");
 
 export function Viewer3D({ projectId, revision, active, selected = null, onSelect, onProbe, execute, busy = false, layerColourOf = layerColour, layerHidden, onToggleLayer }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -347,8 +345,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     if (!t || !projectId) return;
     try {
       const png = await t.snapshot();
-      const file = await api.projectFileWriteBytes(projectId, `renders/board-3d-${stamp(new Date())}.png`, Array.from(png));
-      setSaved(`Image saved in the project: ${file.rel}`);
+      const file = await api.exportViewImage(png);
+      if (file) setSaved(`Image saved: ${file.path}`);
     } catch (e) {
       setSaved(`Image not saved: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -614,7 +612,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
         <button type="button" aria-pressed={measuring} onClick={() => setMeasuring((m) => !m)} disabled={noGl !== null} title={noGl ?? "Click two points on the board or a part; the distance is shown in mm"}>
           Measure
         </button>
-        <button type="button" onClick={() => void saveImage()} disabled={noGl !== null || !projectId} title={noGl ?? (projectId ? "Save this view as a PNG in the project's renders folder" : "Open a project first")}>
+        <button type="button" onClick={() => void saveImage()} disabled={noGl !== null || !projectId} title={noGl ?? (projectId ? "Save this view as a PNG; asks where to save" : "Open a project first")}>
           Save image
         </button>
         <span className="v3d-hint" role="status" aria-label="3D status">

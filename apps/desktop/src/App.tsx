@@ -16,6 +16,7 @@ import type { HomeTarget } from "./home/homeFacts";
 import { ProjectHome, saveSession } from "./ProjectHome";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { ActivityBar, AGENTS_AREA, type ShellArea } from "./shell/ActivityBar";
+import { ExportNotice } from "./shell/ExportNotice";
 import { Tour } from "./shell/onboarding/Tour";
 import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
 import { modalOpen } from "./shell/viewState";
@@ -196,6 +197,7 @@ export function App() {
       {tour === "floating" && opened && active === "eda" && <Tour floating onClose={closeTour} />}
       {prefs && <SettingsDialog actions={null} theme={theme} onTheme={toggleTheme} onModel={(start) => (setPrefs(false), setSettings({ start }))} onTerminal={() => (setPrefs(false), show(TERMINAL_AREA))} onClose={() => setPrefs(false)} />}
       {settings && <ModelSettings start={settings.start} onClose={() => setSettings(null)} />}
+      <ExportNotice />
     </div>
   );
 }

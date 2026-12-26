@@ -591,11 +591,6 @@ export interface CheckResult {
   report: Report;
   evidence_path: string | null;
 }
-/** B5 `export_findings`: the file written and the check run it wrote. */
-export interface FindingsExport {
-  path: string;
-  result: CheckResult;
-}
 
 /** Read-only status read from the project folder (src-tauri `recent_projects`); absent when unreadable. */
 export interface ProjectStatus {
@@ -789,10 +784,12 @@ export type BomFormat = "csv" | "xlsx";
 export interface OutputRequest {
   schematic_pdf: boolean;
   schematic_svg: boolean;
+  schematic_png: boolean;
   ipc_d_356: boolean;
   netlist_json: boolean;
 }
 export interface ExportResult {
+  /** Folder of the copy kept with the project. */
   out_dir: string;
   manifest: {
     revision: number;
