@@ -14,6 +14,7 @@
 //! part serves comes from the netlist (ADR-0081). Both are heuristics, so every result carries its
 //! limitations and is never a certification.
 
+use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
     ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Rotation, Side,
@@ -77,6 +78,10 @@ pub struct Plan {
     /// Pads each supporting part must stay close to; the first one decides which part it follows.
     pub anchors: BTreeMap<Id, Vec<AnchorTarget>>,
     pub reasons: BTreeMap<Id, String>,
+    /// Pull towards the anchors, for parts whose place matters more or less than their role says.
+    pub weights: BTreeMap<Id, i64>,
+    /// Connectors the load current enters or leaves through.
+    pub power_connectors: BTreeSet<Id>,
 }
 
 impl Plan {
@@ -427,6 +432,40 @@ fn farads(value: &str) -> Option<f64> {
 
 /// Capacitors from this value up are bulk: they serve a regulator before a logic supply pin.
 const BULK_FARADS: f64 = 0.99e-6;
+/// From this value up a capacitor is a reservoir: it stands behind the ceramics, not at the pin.
+const RESERVOIR_FARADS: f64 = 33e-6;
+/// Pad-to-pin distance allowed for a bulk ceramic and for a reservoir capacitor.
+pub const BULK_MAX_MM: f64 = 6.0;
+pub const RESERVOIR_MAX_MM: f64 = 15.0;
+/// Pull of the parts of a power stage towards each other. A small bypass capacitor (50) still
+/// stands nearest to its pin.
+const W_RECTIFIER: i64 = 48;
+const W_BOOT: i64 = 46;
+const W_BRIDGE: i64 = 45;
+const W_SHUNT: i64 = 44;
+const W_INDUCTOR: i64 = 42;
+const W_BULK: i64 = 44;
+const W_RESERVOIR: i64 = 20;
+
+/// Capacitance of the capacitor on footprint `id`, from its symbol or its library value.
+fn capacitance(p: &Project, id: &str) -> Option<f64> {
+    let fp = p.pcb.footprints.get(id)?;
+    let symbol = p.schematic.symbols.get(&fp.symbol_id);
+    let value = match symbol {
+        Some(s) => &s.value,
+        None => &p.library.get(&fp.component_id)?.default_value,
+    };
+    farads(value)
+}
+
+/// How far a bypass capacitor may stand from the pin it serves, by its value.
+pub fn decap_limit_mm(p: &Project, id: &str) -> f64 {
+    match capacitance(p, id) {
+        Some(f) if f >= RESERVOIR_FARADS => RESERVOIR_MAX_MM,
+        Some(f) if f >= 4.0e-6 => BULK_MAX_MM,
+        _ => DECAP_MAX_MM,
+    }
+}
 
 /// Distance between two parts' symbols on the same schematic sheet (nm).
 fn symbol_distance(p: &Project, a: &str, b: &str) -> i64 {
@@ -446,7 +485,15 @@ fn symbol_distance(p: &Project, a: &str, b: &str) -> i64 {
 /// Which IC supply pin each bypass capacitor of `net` serves. Every IC gets one capacitor of a
 /// kind before any gets a second; bulk values go to regulators first and small values to the
 /// other ICs first; the schematic distance decides between equals.
-fn attribute_decaps(p: &Project, net: &str, caps: &[Id], ics: &[Id]) -> Vec<(Id, AnchorTarget)> {
+/// `stages` are the places a power stage needs its capacitors at: a transistor on the rail it
+/// switches, the output end of an inductor.
+fn attribute_decaps(
+    p: &Project,
+    net: &str,
+    caps: &[Id],
+    ics: &[Id],
+    stages: &[(Id, Vec<String>)],
+) -> Vec<(Id, AnchorTarget)> {
     struct Consumer {
         id: Id,
         pads: Vec<Id>,
@@ -472,22 +519,14 @@ fn attribute_decaps(p: &Project, net: &str, caps: &[Id], ics: &[Id]) -> Vec<(Id,
     if users.iter().any(|u| u.typed) {
         users.retain(|u| u.typed);
     }
-    let bulk = |id: &Id| {
-        let fp = &p.pcb.footprints[id];
-        let value = p
-            .schematic
-            .symbols
-            .get(&fp.symbol_id)
-            .map(|s| s.value.clone())
-            .or_else(|| {
-                p.library
-                    .get(&fp.component_id)
-                    .map(|d| d.default_value.clone())
-            });
-        value
-            .and_then(|v| farads(&v))
-            .is_some_and(|f| f >= BULK_FARADS)
-    };
+    users.extend(stages.iter().map(|(id, pads)| Consumer {
+        id: id.clone(),
+        pads: pads.clone(),
+        typed: true,
+        regulator: true,
+        given: [0, 0],
+    }));
+    let bulk = |id: &Id| capacitance(p, id).is_some_and(|f| f >= BULK_FARADS);
     let mut left: Vec<(&Id, bool)> = caps.iter().map(|c| (c, bulk(c))).collect();
     let mut out = vec![];
     while !left.is_empty() {
@@ -517,6 +556,121 @@ fn attribute_decaps(p: &Project, net: &str, caps: &[Id], ics: &[Id]) -> Vec<(Id,
                 own_pad: pad_on(&p.pcb.footprints[cap], net),
             },
         ));
+    }
+    out
+}
+
+/// Where the capacitors of each rail belong in the power stages: at the supply side of a half bridge
+/// and at the output end of an inductor.
+fn stage_users(path: &PowerPath) -> BTreeMap<String, Vec<(Id, Vec<String>)>> {
+    let mut out: BTreeMap<String, Vec<(Id, Vec<String>)>> = BTreeMap::new();
+    let mut add = |part: &Id, end: &End| {
+        let list = out.entry(end.net.clone()).or_default();
+        if !list.iter().any(|(id, _)| id == part) {
+            list.push((part.clone(), end.pads.clone()));
+        }
+    };
+    for (node, high, _) in path.half_bridges() {
+        if let Some(rail) = high.across(node) {
+            add(&high.part, rail);
+        }
+    }
+    for l in path.elements.iter().filter(|e| e.kind == Kind::Inductor) {
+        for node in l
+            .ends()
+            .into_iter()
+            .filter(|e| path.switch_nodes.contains(&e.net))
+        {
+            if let Some(out) = l.across(&node.net) {
+                if !path.switch_nodes.contains(&out.net) {
+                    add(&l.part, out);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The pad of `pads` in the middle of the row, where a wide joint meets the part.
+fn middle(pads: &[String]) -> String {
+    pads.get(pads.len() / 2).cloned().unwrap_or_default()
+}
+
+fn target(part: &Id, pads: &[String], own: &[String]) -> AnchorTarget {
+    AnchorTarget {
+        footprint_id: part.clone(),
+        pad: middle(pads),
+        own_pad: middle(own),
+    }
+}
+
+/// Anchors of the parts of a power stage, in the order the current runs: the low side at the high
+/// side, the rectifier and the inductor at the switch, parallel transistors side by side, the
+/// shunt at the source it measures.
+fn stage_anchors(path: &PowerPath) -> BTreeMap<Id, (Vec<AnchorTarget>, i64, String)> {
+    let mut out: BTreeMap<Id, (Vec<AnchorTarget>, i64, String)> = BTreeMap::new();
+    for (node, high, low) in path.half_bridges() {
+        let (Some(a), Some(b)) = (high.on(node), low.on(node)) else {
+            continue;
+        };
+        let why = format!("closes the switching loop of {node} with {}", high.refdes);
+        let weight = if low.kind == Kind::Diode {
+            W_RECTIFIER
+        } else {
+            W_BRIDGE
+        };
+        let anchor = vec![target(&high.part, &a.pads, &b.pads)];
+        out.entry(low.part.clone()).or_insert((anchor, weight, why));
+    }
+    for e in &path.elements {
+        if out.contains_key(&e.part) {
+            continue;
+        }
+        let node = e
+            .ends()
+            .into_iter()
+            .find(|x| path.switch_nodes.contains(&x.net));
+        let found = match (e.kind, node) {
+            (Kind::Inductor, Some(own)) => path.driver(&own.net).map(|(part, end)| {
+                let why = format!("inductor at the switching node {}", own.net);
+                (vec![target(part, &end.pads, &own.pads)], W_INDUCTOR, why)
+            }),
+            (Kind::Diode, Some(own)) => path.driver(&own.net).map(|(part, end)| {
+                let why = format!("rectifier at the switching node {}", own.net);
+                (vec![target(part, &end.pads, &own.pads)], W_RECTIFIER, why)
+            }),
+            (Kind::Shunt, _) => {
+                let mut fets = path.elements.iter().filter(|x| x.kind == Kind::Transistor);
+                fets.find_map(|x| {
+                    let own = e
+                        .ends()
+                        .into_iter()
+                        .find(|o| !is_ground(&o.net) && x.on(&o.net).is_some())?;
+                    let why = format!("current shunt of {}", x.refdes);
+                    Some((
+                        vec![target(&x.part, &x.on(&own.net)?.pads, &own.pads)],
+                        W_SHUNT,
+                        why,
+                    ))
+                })
+            }
+            (Kind::Transistor, _) => {
+                // The second of two transistors in parallel stands beside the first.
+                let twin = path.elements.iter().find(|x| {
+                    x.kind == Kind::Transistor
+                        && x.refdes < e.refdes
+                        && (&x.a.net, &x.b.net) == (&e.a.net, &e.b.net)
+                });
+                twin.map(|x| {
+                    let why = format!("in parallel with {}", x.refdes);
+                    (vec![target(&x.part, &x.a.pads, &e.a.pads)], W_BRIDGE, why)
+                })
+            }
+            _ => None,
+        };
+        if let Some(found) = found.filter(|(t, _, _)| t.iter().all(|t| t.footprint_id != e.part)) {
+            out.insert(e.part.clone(), found);
+        }
     }
     out
 }
@@ -588,6 +742,18 @@ pub fn plan(p: &Project) -> Plan {
                 }))
     };
 
+    let path = power_path::of_board(p);
+    let stage_rails = stage_users(&path);
+    let stages = stage_anchors(&path);
+    let shunts: BTreeSet<&str> = path
+        .elements
+        .iter()
+        .filter(|e| e.kind == Kind::Shunt)
+        .flat_map(|e| e.ends().map(|x| x.net.as_str()))
+        .filter(|n| !is_ground(n))
+        .collect();
+    out.power_connectors = power_connectors(&path);
+
     let mut rail_caps: BTreeMap<String, Vec<Id>> = BTreeMap::new();
     let mut anchors: Vec<(Id, Option<Role>, Vec<AnchorTarget>, String)> = vec![];
     for id in &ids {
@@ -604,6 +770,26 @@ pub fn plan(p: &Project) -> Plan {
         let grounded = fp.pad_nets.values().any(|n| is_ground(n));
         let kind = prefix(&fp.refdes);
         let signals: Vec<String> = nets.iter().filter(|n| !is_rail(n)).cloned().collect();
+        if let Some((targets, weight, why)) = stages.get(id) {
+            out.weights.insert(id.clone(), *weight);
+            anchors.push((id.clone(), None, targets.clone(), why.clone()));
+            continue;
+        }
+        // The bootstrap capacitor bridges two pins of its converter, one of them the switch.
+        let boot = path.converters.iter().find(|c| {
+            let on = |n: &String| p.pcb.footprints[&c.part].pad_nets.values().any(|x| x == n);
+            let node = c.switch.as_ref().map(|s| &s.net);
+            kind == "C"
+                && nets.len() == 2
+                && nets.iter().all(on)
+                && nets.iter().any(|n| Some(n) == node)
+        });
+        if let Some(c) = boot {
+            out.weights.insert(id.clone(), W_BOOT);
+            let near = pads_on(fp, std::slice::from_ref(&c.part), &nets);
+            anchors.push((id.clone(), None, near, "bootstrap capacitor".to_string()));
+            continue;
+        }
         match role {
             Role::Passive if kind == "C" && grounded && nets.len() == 1 => {
                 let net = &nets[0];
@@ -611,7 +797,9 @@ pub fn plan(p: &Project) -> Plan {
                 if !load.is_empty() {
                     let why = format!("crystal load capacitor on {net}");
                     anchors.push((id.clone(), Some(Role::CrystalLoadCapacitor), load, why));
-                } else if is_rail(net) && !pads_on(fp, &ics, &nets).is_empty() {
+                } else if stage_rails.contains_key(net)
+                    || (is_rail(net) && !pads_on(fp, &ics, &nets).is_empty())
+                {
                     rail_caps.entry(net.clone()).or_default().push(id.clone());
                 } else {
                     let mut near = pads_on(fp, &ics, &nets);
@@ -632,7 +820,13 @@ pub fn plan(p: &Project) -> Plan {
                 anchors.push((id.clone(), None, near, why));
             }
             Role::Passive => {
-                let mut near = pads_on(fp, &ics, &signals);
+                // A sense resistor belongs to the amplifier, not to the transistor at the shunt.
+                let far = signals.iter().filter(|n| !shunts.contains(n.as_str()));
+                let far: Vec<String> = far.cloned().collect();
+                let mut near = pads_on(fp, &ics, if far.is_empty() { &signals } else { &far });
+                if near.is_empty() {
+                    near = pads_on(fp, &ics, &signals);
+                }
                 if near.is_empty() {
                     near = pads_on(fp, &connectors, &signals);
                 }
@@ -661,8 +855,15 @@ pub fn plan(p: &Project) -> Plan {
         }
     }
     for (net, caps) in &rail_caps {
-        for (id, target) in attribute_decaps(p, net, caps, &ics) {
+        let users = stage_rails.get(net).map_or(&[][..], Vec::as_slice);
+        for (id, target) in attribute_decaps(p, net, caps, &ics, users) {
             let why = format!("decoupling on {net}");
+            // The smallest capacitor stands nearest to the pin, the reservoir furthest.
+            match capacitance(p, &id) {
+                Some(f) if f >= RESERVOIR_FARADS => out.weights.insert(id.clone(), W_RESERVOIR),
+                Some(f) if f >= 4.0e-6 => out.weights.insert(id.clone(), W_BULK),
+                _ => None,
+            };
             anchors.push((id, Some(Role::DecouplingCapacitor), vec![target], why));
         }
     }
@@ -677,6 +878,22 @@ pub fn plan(p: &Project) -> Plan {
         out.anchors.insert(id, targets);
     }
     out
+}
+
+/// Connectors with a ground and one or two more nets, one of them on the power path or a rail: the
+/// supply enters or the load leaves there.
+fn power_connectors(path: &PowerPath) -> BTreeSet<Id> {
+    let carries = |net: &str| {
+        path.elements.iter().any(|e| e.on(net).is_some())
+            || path.converters.iter().any(|c| {
+                let mut ends = c.inputs.iter().chain(&c.switch).chain(&c.outputs);
+                ends.any(|e| e.net == net)
+            })
+    };
+    let feeds = path.terminals.iter().filter(|t| {
+        t.ends.len() <= 3 && t.ends.iter().any(|e| !is_ground(&e.net) && carries(&e.net))
+    });
+    feeds.map(|t| t.part.clone()).collect()
 }
 
 /// Absolute position of `pad` on footprint `id` if the footprint stood at `pos`/`rot`.
@@ -827,13 +1044,14 @@ pub fn analyze(p: &Project) -> Analysis {
             continue;
         };
         let dmm = d / 1_000_000.0;
-        let ok = (role == Role::DecouplingCapacitor).then_some(dmm <= DECAP_MAX_MM);
+        let limit = decap_limit_mm(p, id);
+        let ok = (role == Role::DecouplingCapacitor).then_some(dmm <= limit);
         if ok == Some(false) {
             a.findings.push(Finding {
                 rule: "PLACE-DECAP-DISTANCE".into(),
                 refdes: fp.refdes.clone(),
                 message: format!(
-                    "{} is {dmm:.2} mm from {anchor_ref}.{} (limit {DECAP_MAX_MM} mm); run AutoPlace or move it",
+                    "{} is {dmm:.2} mm from {anchor_ref}.{} (limit {limit} mm); run AutoPlace or move it with MoveFootprint",
                     fp.refdes, c.pad
                 ),
             });
@@ -915,6 +1133,8 @@ pub fn analyze(p: &Project) -> Analysis {
     }
     a.clusters.sort_by(|x, y| x.ic.cmp(&y.ic));
     thermal(p, &mut a);
+    power_stage(p, &mut a);
+    mounting_holes(p, &pl, &mut a);
     explain(p, &pl, &mut a);
     a
 }
@@ -1161,6 +1381,166 @@ fn airwire(p: &Project) -> (f64, Vec<NetLength>) {
     nets.sort_by(|a, b| b.airwire_mm.total_cmp(&a.airwire_mm));
     nets.truncate(5);
     (total, nets)
+}
+
+/// Longest allowed path round the switching loop of a discrete stage: supply capacitor, high side,
+/// low side and back, pad to pad outside the parts. Its area sets the ringing at every edge. Two
+/// SO-8 transistors, a 1210 shunt and a 1210 capacitor in one row measure about 28 mm.
+pub const POWER_LOOP_MAX_MM: f64 = 30.0;
+/// Longest allowed distance from the switch to the inductor and from the inductor to the nearest
+/// output capacitor, pad centre to pad centre.
+pub const SWITCH_NODE_MAX_MM: f64 = 12.0;
+/// A mounting hole further than this from the nearest corner, along both edges, holds nothing down.
+const CORNER_MAX_MM: f64 = 10.0;
+
+/// Shortest pad-to-pad distance (mm) between two groups of pads.
+fn gap_mm(p: &Project, a: (&str, &[String]), b: (&str, &[String])) -> Option<f64> {
+    let points = |(id, pads): (&str, &[String])| -> Vec<Point> {
+        let Some(fp) = p.pcb.footprints.get(id) else {
+            return vec![];
+        };
+        let def = p.library.get(&fp.component_id);
+        let own = def.iter().flat_map(|d| &d.footprint.pads);
+        own.filter(|x| pads.contains(&x.number))
+            .map(|x| p.pad_position(fp, x))
+            .collect()
+    };
+    let (from, to) = (points(a), points(b));
+    let all = from.iter().flat_map(|x| to.iter().map(|y| x.dist(*y)));
+    all.min_by(f64::total_cmp).map(|d| d / 1e6)
+}
+
+/// The switching loops and nodes of the power stages, measured.
+fn power_stage(p: &Project, a: &mut Analysis) {
+    let path = power_path::of_board(p);
+    let mut finding = |rule: &str, refdes: &str, message: String| {
+        a.findings.push(Finding {
+            rule: rule.into(),
+            refdes: refdes.into(),
+            message,
+        });
+    };
+    let shunt = |net: &str| {
+        let mut all = path.elements.iter().filter(|e| e.kind == Kind::Shunt);
+        all.find_map(|e| Some((e, e.on(net)?, e.across(net)?)))
+    };
+    for (node, high, low) in path.half_bridges() {
+        let (Some(rail), Some(hs), Some(ls), Some(back)) = (
+            high.across(node),
+            high.on(node),
+            low.on(node),
+            low.across(node),
+        ) else {
+            continue;
+        };
+        // Through the shunt when the low side returns through one.
+        let (ret, extra) = match shunt(&back.net) {
+            Some((e, near, far)) => {
+                let d = gap_mm(p, (&low.part, &back.pads), (&e.part, &near.pads));
+                ((&e.part, &far.pads), d.unwrap_or(0.0))
+            }
+            None => ((&low.part, &back.pads), 0.0),
+        };
+        let middle = gap_mm(p, (&high.part, &hs.pads), (&low.part, &ls.pads)).unwrap_or(0.0);
+        let round = path
+            .caps
+            .iter()
+            .filter(|c| c.net == rail.net)
+            .filter_map(|c| {
+                let pad = [c.pad.clone()];
+                let ground = [c.ground_pad.clone()];
+                let up = gap_mm(p, (&c.part, &pad), (&high.part, &rail.pads))?;
+                let down = gap_mm(p, (ret.0, ret.1), (&c.part, &ground))?;
+                Some((up + middle + extra + down, c))
+            });
+        match round.min_by(|x, y| x.0.total_cmp(&y.0)) {
+            Some((d, cap)) if d > POWER_LOOP_MAX_MM => finding(
+                "PLACE-POWER-LOOP",
+                &high.refdes,
+                format!(
+                    "the switching loop {} - {} - {} of {node} is {d:.1} mm round (limit {POWER_LOOP_MAX_MM} mm): put the three side by side (MoveFootprint, or AutoPlace)",
+                    cap.refdes, high.refdes, low.refdes
+                ),
+            ),
+            Some(_) => {}
+            None => finding(
+                "PLACE-POWER-LOOP",
+                &high.refdes,
+                format!(
+                    "no capacitor from {} to ground closes the switching loop of {} and {}: add a ceramic one in the schematic",
+                    rail.net, high.refdes, low.refdes
+                ),
+            ),
+        }
+    }
+    for l in path.elements.iter().filter(|e| e.kind == Kind::Inductor) {
+        let ends = l.ends().into_iter();
+        for own in ends.filter(|e| path.switch_nodes.contains(&e.net)) {
+            let Some(output) = l.across(&own.net) else {
+                continue;
+            };
+            let d = path
+                .driver(&own.net)
+                .and_then(|(part, end)| gap_mm(p, (part, &end.pads), (&l.part, &own.pads)));
+            if let Some(d) = d.filter(|d| *d > SWITCH_NODE_MAX_MM) {
+                finding(
+                    "PLACE-SWITCH-NODE",
+                    &l.refdes,
+                    format!(
+                        "{} is {d:.1} mm from the switch on {} (limit {SWITCH_NODE_MAX_MM} mm): this copper radiates, move the inductor to the switch",
+                        l.refdes, own.net
+                    ),
+                );
+            }
+            let caps = path.caps.iter().filter(|c| c.net == output.net);
+            let near = caps
+                .filter_map(|c| {
+                    let pad = [c.pad.clone()];
+                    gap_mm(p, (&c.part, &pad), (&l.part, &output.pads))
+                })
+                .min_by(f64::total_cmp);
+            if let Some(d) = near.filter(|d| *d > SWITCH_NODE_MAX_MM) {
+                finding(
+                    "PLACE-OUTPUT-CAP",
+                    &l.refdes,
+                    format!(
+                        "the nearest output capacitor of {} on {} is {d:.1} mm away (limit {SWITCH_NODE_MAX_MM} mm): move one to the output end of the inductor",
+                        l.refdes, output.net
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Mounting holes away from the corners.
+fn mounting_holes(p: &Project, pl: &Plan, a: &mut Analysis) {
+    let Some(bb) = Rect::from_points(&p.pcb.board.outline) else {
+        return;
+    };
+    let mut holes: Vec<_> = p
+        .pcb
+        .footprints
+        .values()
+        .filter(|f| pl.role(&f.id) == Role::MountingHole)
+        .collect();
+    holes.sort_by(|x, y| x.refdes.cmp(&y.refdes));
+    // More holes than corners stand along the edges.
+    for f in holes.iter().take(4) {
+        let dx = (f.position.x - bb.min.x).min(bb.max.x - f.position.x);
+        let dy = (f.position.y - bb.min.y).min(bb.max.y - f.position.y);
+        let d = to_mm(dx.max(dy));
+        if d > CORNER_MAX_MM {
+            a.findings.push(Finding {
+                rule: "PLACE-MOUNT-HOLE".into(),
+                refdes: f.refdes.clone(),
+                message: format!(
+                    "mounting hole {} is {d:.1} mm from the nearest corner (expected <= {CORNER_MAX_MM} mm); move it to a free corner",
+                    f.refdes
+                ),
+            });
+        }
+    }
 }
 
 /// Two heat-generating parts (regulators, power switches, drivers; classified by library
