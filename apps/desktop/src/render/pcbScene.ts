@@ -3,12 +3,18 @@
 //
 // Draw order, back to front (re-implemented from the EasyEDA viewer's PCB stack; EAK has no mask,
 // paste or assembly layers yet, so those slots are empty):
-//   bottom side: zone < copper (tracks, SMD pads) < net names < pad numbers < silk (courtyard, refdes)
-//   < inner layers, deepest first: zone < copper < net names
-//   < top side: zone < copper < net names < pad numbers < silk
-//   < multi-layer (through-hole pads, vias) < multi-layer pad numbers
+//   the inactive copper layers, from the bottom of the board up, each dimmed to `INACTIVE_ALPHA`
+//   < vias that do not reach the active layer (blind, buried), dimmed
+//   < the ACTIVE copper layer, opaque
+//   < multi-layer (through-hole pads, vias reaching the active layer) < multi-layer pad numbers
 //   < board outline < ratsnest < drill holes on top.
-// Layers on the far side of the active copper layer are drawn semi-transparent.
+// Within one copper layer: zone < copper (tracks, SMD pads) < net names < pad numbers < silk
+// (courtyard, refdes; outer layers only).
+// Colour: tracks, SMD pads and zones use their layer's colour from the Layers panel (`colourOf`).
+// Objects on every layer (through-hole pads, vias) use one multi-layer colour, `--c-via`, so they
+// are never mistaken for copper of one layer. Silkscreen keeps its own colour.
+// Net names and pad numbers are drawn live over the composited copper (`canvas2d.ts`), so only the
+// active layer's are built: a buried layer's text must not sit on top of the active copper.
 import { layerKey, viaLayers } from "../layers";
 import type { CopperLayer, FillView, Point, SilkStroke, Snapshot, Zone } from "../types";
 import { mm, toView } from "../viewport";
@@ -25,7 +31,7 @@ export interface PcbSceneOptions {
    */
   hidden: Set<string>;
   colourOf: (l: CopperLayer) => string;
-  /** Active copper layer key: sets which board side is drawn opaque. */
+  /** Active copper layer key: drawn last (on top) and opaque; the other copper layers are dimmed. */
   activeLayer: string;
   /** Unrouted connections to draw as ratsnest, or null to hide them. */
   airwires: [string, Point, Point][] | null;
@@ -78,45 +84,43 @@ export function outlineOp(op: DrawOp): DrawOp {
 
 /** Pad-number and net-name size in screen pixels. */
 export const ANNOTATION_PX = 10;
-/** Layers on the far side of the active layer are drawn at this opacity. */
-export const FAR_SIDE_ALPHA = 0.55;
+/** Every copper layer but the active one is drawn at this opacity. */
+export const INACTIVE_ALPHA = 0.35;
+/** Colour of copper that is on every layer: through-hole pads and vias. */
+export const MULTI_LAYER_COLOUR = "--c-via";
 
-const side = (k: string): "top" | "bottom" | "inner" => (k === "top" || k === "bottom" ? k : "inner");
+/** Copper layer keys back to front: from the bottom of the board up, the active layer last. */
+export function copperDrawOrder(order: CopperLayer[], activeLayer: string): string[] {
+  const keys = order.map(layerKey).reverse();
+  return keys.includes(activeLayer) ? [...keys.filter((k) => k !== activeLayer), activeLayer] : keys;
+}
 
 /** The layer stack for a board with these copper layers (top first). */
 export function pcbLayers(order: CopperLayer[], activeLayer: string): RenderLayer[] {
-  const keys: { key: string; copper: string | null; annotation?: boolean }[] = [];
-  const sideLayers = (k: string, withSilk: boolean) => {
-    keys.push({ key: `${k}:zone`, copper: k }, { key: `${k}:copper`, copper: k }, { key: `${k}:netNames`, copper: k, annotation: true });
-    if (withSilk) keys.push({ key: `${k}:padNumbers`, copper: k, annotation: true }, { key: `${k}:silk`, copper: k });
-  };
-  sideLayers("bottom", true);
-  const inner = order.map(layerKey).filter((k) => side(k) === "inner");
-  for (const k of [...inner].reverse()) sideLayers(k, false);
-  sideLayers("top", true);
-  keys.push(
-    { key: "multi", copper: null },
-    { key: "multi:padNumbers", copper: null, annotation: true },
-    { key: "outline", copper: null },
-    { key: "ratsnest", copper: null },
-    { key: "drill", copper: null },
-  );
-  const activeSide = side(activeLayer);
-  return keys.map((k, i) => {
-    let alpha = 1;
-    if (k.copper !== null) {
-      const s = side(k.copper);
-      if (s === "inner") alpha = k.copper === activeLayer ? 1 : 0.7;
-      else if (activeSide !== "inner" && s !== activeSide) alpha = FAR_SIDE_ALPHA;
+  const layers: RenderLayer[] = [];
+  const push = (key: string, alpha: number, annotation?: boolean) => layers.push({ key, order: layers.length, alpha, annotation });
+  const stack = copperDrawOrder(order, activeLayer);
+  for (const [i, k] of stack.entries()) {
+    const alpha = k === activeLayer ? 1 : INACTIVE_ALPHA;
+    if (i === stack.length - 1) push("multi:off", INACTIVE_ALPHA);
+    push(`${k}:zone`, alpha);
+    push(`${k}:copper`, alpha);
+    push(`${k}:netNames`, alpha, true);
+    if (k === "top" || k === "bottom") {
+      push(`${k}:padNumbers`, alpha, true);
+      push(`${k}:silk`, alpha);
     }
-    return { key: k.key, order: i, alpha, annotation: k.annotation };
-  });
+  }
+  push("multi", 1);
+  push("multi:padNumbers", 1, true);
+  push("outline", 1);
+  push("ratsnest", 1);
+  push("drill", 1);
+  return layers;
 }
 
 /** Zone outline width in view mm. */
 export const ZONE_LINE_MM = 0.08;
-/** Opacity of a zone outline on a layer that is not active. */
-export const ZONE_DIM_ALPHA = 0.6;
 
 /**
  * The fill a zone is drawn with, or null when only its outline is drawn. Both renderers use it: a
@@ -173,18 +177,18 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   const allCopper = o.order.map(layerKey);
 
   // Zones (pours sit under the copper of their layer). A zone is its outline; its engine fill is
-  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board.
+  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board. Off the
+  // active layer the outline is dimmed with the rest of its layer (`INACTIVE_ALPHA`).
   for (const z of Object.values(pcb.zones)) {
     if (!shown(z.layer)) continue;
     const pts = z.outline.map(toView);
     const c = o.colourOf(z.layer);
     const lk = layerKey(z.layer);
-    const active = lk === o.activeLayer;
     const fill = drawnFill(z, o);
     const rects = (fill?.rects ?? []).map(rectBox);
     const ops: DrawOp[] = [];
     if (rects.length) ops.push({ t: "rects", rects, fill: c });
-    ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: active ? 1 : ZONE_DIM_ALPHA });
+    ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: 1 });
     objects.push({
       key: `zone:${z.id}`,
       ref: { kind: "zone", id: z.id },
@@ -196,7 +200,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       pathPts: pts,
       pickLayers: [lk],
       ops,
-      sig: `${pts.join(";")}|${c}|${active ? "active" : "dim"}|fill:${fill ? fillSig(fill) : "none"}`,
+      sig: `${pts.join(";")}|${c}|fill:${fill ? fillSig(fill) : "none"}`,
     });
   }
 
@@ -222,7 +226,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       ops: segs.map(([p, q]): DrawOp => ({ t: "seg", a: p, b: q, width: w, colour: c })),
       sig: `${path.join(";")}|${w}|${c}`,
     });
-    if (t.net) {
+    if (t.net && lk === o.activeLayer) {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const mid: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       objects.push({
@@ -250,13 +254,15 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       const [px, py] = toView(p.position);
       const w = mm(p.size_x);
       const h = mm(p.size_y);
+      const tht = p.kind === "tht";
+      // A bare hole (NPTH) has no copper: it is picked like a pad but only its hole is drawn.
+      const bare = p.plated === false;
+      // Hidden layers: an SMD pad goes with its side, a through-hole pad with the last copper layer.
+      if (tht ? !bare && !o.order.some(shown) : !shown(fside)) continue;
       const r = p.shape === "rect" ? 0 : Math.min(w, h) / 2;
       const pb: Box = { minX: px - w / 2, minY: py - h / 2, maxX: px + w / 2, maxY: py + h / 2 };
       padBoxes.push(pb);
-      const tht = p.kind === "tht";
-      const fill = !tht && fside === "bottom" ? "--c-pad-bottom" : "--c-pad";
-      // A bare hole (NPTH) has no copper: it is picked like a pad but only its hole is drawn.
-      const bare = p.plated === false;
+      const fill = tht ? MULTI_LAYER_COLOUR : o.colourOf(fside);
       const op: DrawOp = { t: "rect", x: pb.minX, y: pb.minY, w, h, radius: r, fill };
       objects.push({
         key: `pad:${f.id}:${p.number}`,
@@ -289,6 +295,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
           sig: `${px},${py},${dr}${p.slot ? `,${hb.minX},${hb.minY}` : ""}${bare ? ",npth" : ""}`,
         });
       }
+      if (!tht && fside !== o.activeLayer) continue;
       objects.push({
         key: `padnum:${f.id}:${p.number}`,
         ref: null,
@@ -307,6 +314,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       bbox: padBoxes.reduce<Box>((acc, b) => union(acc, b), { ...court, minY: court.minY - 1.4 }),
       hit: (hx, hy, tol) => inBox(court, hx, hy, tol) || padBoxes.some((b) => inBox(b, hx, hy, tol)),
       selPoly: rectPoly(grow(court, 0.3)),
+      sideLayer: fside,
       owner: f.id,
       ops: [
         { t: "rect", x: court.minX, y: court.minY, w: 2 * hw, h: 2 * hh, radius: 0, stroke: "--c-courtyard", lineWidth: 0.05 },
@@ -328,10 +336,12 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
     objects.push({ key: `silk:${side}`, ref: null, layerKey: `${side}:silk`, bbox: boxOfPts(pts, mm(strokes[0].width)), hit: () => false, ops, sig: `${strokes.length}:${h}` });
   }
 
-  // Vias: barrel on the multi-layer, hole on the drill layer; pickable on every layer they span.
+  // Vias: barrel on the multi-layer, hole on the drill layer; pickable on every layer they span. A
+  // blind or buried via that does not reach the active layer is dimmed under it, hole included.
   for (const v of Object.values(pcb.vias)) {
     const span = viaLayers(o.order, v.from ?? "top", v.to ?? "bottom");
     if (!span.some(shown)) continue;
+    const reaches = span.some((l) => layerKey(l) === o.activeLayer);
     const [x, y] = toView(v.position);
     const r = mm(v.diameter) / 2;
     const dr = mm(v.drill) / 2;
@@ -339,18 +349,18 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
     objects.push({
       key: `via:${v.id}`,
       ref: { kind: "via", id: v.id },
-      layerKey: "multi",
+      layerKey: reaches ? "multi" : "multi:off",
       bbox: bb,
       hit: (hx, hy, tol) => Math.hypot(hx - x, hy - y) <= r + tol,
       selPoly: rectPoly(bb),
       pickLayers: span.map(layerKey),
-      ops: [{ t: "circle", cx: x, cy: y, r, fill: "--c-via" }],
+      ops: [{ t: "circle", cx: x, cy: y, r, fill: MULTI_LAYER_COLOUR }],
       sig: `${x},${y},${r}`,
     });
     objects.push({
       key: `viadrill:${v.id}`,
       ref: null,
-      layerKey: "drill",
+      layerKey: reaches ? "drill" : "multi:off",
       bbox: { minX: x - dr, minY: y - dr, maxX: x + dr, maxY: y + dr },
       hit: () => false,
       ops: [{ t: "circle", cx: x, cy: y, r: dr, fill: "--bg-canvas" }],
@@ -455,7 +465,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   // left out (their background fill would otherwise hide the pad outline under them).
   const drawn = o.outlineView
     ? objects
-        .filter((ob) => ob.layerKey !== "drill")
+        .filter((ob) => !/^(pad|via)drill:/.test(ob.key))
         .map((ob) => (ob.ref ? { ...ob, ops: ob.ops.map(outlineOp), sig: `outline|${ob.sig}` } : ob))
     : objects;
   let bounds: Box | null = null;

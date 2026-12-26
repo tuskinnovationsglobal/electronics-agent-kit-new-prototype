@@ -167,7 +167,6 @@
   --c-copper-top: #c0392b;
   --c-copper-bottom: #2e86de;
   --c-pad: #c8a24a;
-  --c-pad-bottom: #4f7fb3;
   --c-courtyard: #6b7480;
   --c-via: #b0b0b0;
   --c-airwire: var(--fg);
@@ -237,7 +236,6 @@
   --c-copper-top: #c0392b;
   --c-copper-bottom: #1f6fc2;
   --c-pad: #a67c14;
-  --c-pad-bottom: #3d6a9a;
   --c-courtyard: #8a93a0;
   --c-via: #6b727c;
   --c-preview: #1f6fc2;
