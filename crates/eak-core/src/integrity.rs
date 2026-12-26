@@ -425,6 +425,13 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
             e.push(format!("allowed voltage drop of {net} must be positive"));
         }
     }
+    for (symbol, pins) in &c.pin_currents {
+        for (pin, i) in pins {
+            if !(i.amps.is_finite() && i.amps >= 0.0) {
+                e.push(format!("current of pin {symbol}.{pin} must not be negative"));
+            }
+        }
+    }
     for (part, w) in &c.part_dissipation_w {
         if !(w.is_finite() && *w >= 0.0) {
             e.push(format!("dissipation of {part} must not be negative"));

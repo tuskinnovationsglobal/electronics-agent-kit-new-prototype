@@ -2,7 +2,7 @@
 
 use eak_bench::{power_boards, script};
 use eak_engineering::placement_intel;
-use eak_validation::{drc, erc, Severity};
+use eak_validation::{drc, erc, CheckState, Severity};
 use serde_json::json;
 
 #[test]
@@ -49,7 +49,13 @@ fn routed(name: &str, commands: &[serde_json::Value]) -> eak_core::Project {
 #[test]
 fn power_nets_are_poured_and_exposed_pads_get_vias() {
     for (name, commands) in power_boards::all() {
-        let p = routed(name, &commands);
+        let mut p = routed(name, &commands);
+        // What the converter could deliver is no current of the net: the design has to say it.
+        if name == "buck" {
+            for (net, amps) in [("VIN", 1.5), ("SW", 3.0), ("+5V", 3.0)] {
+                p.constraints.net_currents_a.insert(net.into(), amps);
+            }
+        }
         let poured = |net: &str| p.pcb.zones.values().any(|z| z.net == net);
         let nets = match name {
             "buck" => ["VIN", "SW", "+5V"],
@@ -305,4 +311,54 @@ fn a_resistor_behind_a_capacitor_has_no_direct_current() {
         .findings
         .iter()
         .any(|f| f.rule_id == "ERC-024" && f.message.starts_with("R4 ")));
+}
+
+/// Regression: 0.01 A declared on a 20 A bus cleared every current check without a word.
+#[test]
+fn a_declared_current_far_below_the_design_holds() {
+    let mut p = script::build("half_bridge", &power_boards::half_bridge())
+        .unwrap()
+        .project()
+        .clone();
+    let doubts = |p: &eak_core::Project| {
+        let r = erc::run(p);
+        let mut f = r.findings.clone();
+        f.retain(|f| f.rule_id == "ERC-036");
+        (r.state_of("ERC-036"), f)
+    };
+    for net in ["VBAT", "SW", "SHUNT"] {
+        p.constraints.net_currents_a.insert(net.into(), 20.0);
+    }
+    // A gate signal of 10 mA is nothing to ask about.
+    let signals = ["HO", "LO"];
+    for net in signals {
+        p.constraints.net_currents_a.insert(net.into(), 0.01);
+    }
+    let (state, f) = doubts(&p);
+    assert_eq!((state, f.len()), (CheckState::Pass, 0), "{f:#?}");
+
+    p.constraints.net_currents_a.insert("VBAT".into(), 0.01);
+    let (state, f) = doubts(&p);
+    assert_eq!(state, CheckState::Unknown);
+    assert_eq!(f.len(), 1, "{f:#?}");
+    assert!(f[0].message.starts_with("VBAT is declared to carry 0.01 A"));
+    let (net, amps) = eak_validation::suggested_current(&p, &f[0]).unwrap();
+    assert_eq!(net, "VBAT");
+    assert!(amps.unwrap() >= 10.0, "{amps:?}");
+}
+
+/// Regression: an undeclared power net was said to work with the 3 A of a converter on it.
+#[test]
+fn an_undeclared_power_net_has_no_working_value() {
+    let p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
+    let r = erc::run(&p);
+    let f: Vec<_> = r.findings.iter().filter(|f| f.rule_id == "ERC-033").collect();
+    assert!(!f.is_empty());
+    for f in f {
+        assert!(f.message.contains("unknown"), "{}", f.message);
+        assert!(!f.message.contains("works with"), "{}", f.message);
+    }
 }

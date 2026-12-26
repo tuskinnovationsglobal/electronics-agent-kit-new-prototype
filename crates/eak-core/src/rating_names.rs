@@ -59,6 +59,11 @@ pub const KNOWN: &[(&str, &str, &str)] = &[
     ("isolation_voltage", "V", "isolation test voltage"),
     ("coil_voltage", "V", "nominal coil voltage of a relay"),
     ("current", "A", "rated current of a passive or connector"),
+    (
+        "supply_current_max",
+        "A",
+        "highest current all supply pins of an IC draw together",
+    ),
     ("current_max", "A", "highest current"),
     ("contact_current_max", "A", "current of one contact"),
     ("continuous_current", "A", "continuous current of a switch"),

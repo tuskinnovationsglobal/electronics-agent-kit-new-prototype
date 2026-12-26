@@ -6,15 +6,18 @@
 //! declared value is an assumption and says where it comes from. A net nothing is known about has
 //! no entry: it stays unknown.
 //!
-//! [`weak_copper`] checks routed copper against these currents as a flow through the net: tracks
-//! and vias side by side add up, and a branch to a divider or a bypass capacitor is not asked to
-//! carry the load. A pour counts with the width of its necks. Capacities are IPC-2221 (`crate::ipc`, not verified against the standard text).
+//! [`weak_copper`] checks routed copper against these currents. A declared current is told apart by
+//! the loads of the net, and each track and via is held to what it carries ([`crate::sinks`]). Any
+//! other current, and the necks of pours, are checked as a flow through the net: copper side by side
+//! adds up, and a branch to a divider or a bypass capacitor is not asked to carry the load. A pour
+//! counts with the width of its necks. Capacities are IPC-2221 (`crate::ipc`, not verified against the standard text).
 
 use crate::copper::{distance, CopperItem, ItemKind, ZoneFill};
 use crate::ipc;
 use crate::placement_intel::is_ground;
 use crate::power_path;
 use crate::power_path::{amps_in, Kind, PowerPath};
+use crate::sinks::{self, Demand, End, Place};
 use eak_core::geom::to_mm;
 use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
 use eak_core::{Id, Point, Project};
@@ -31,7 +34,8 @@ pub enum Basis {
     Fuse,
     /// The value of a connector, such as `24V 20A`.
     Connector,
-    /// What a converter can deliver at most. The design may need less.
+    /// What a converter can deliver at most. The design may need less, or on a net the converter
+    /// only taps far more: good enough to lay a pour or to join a pad solidly, never to pass a check.
     ConverterRating,
 }
 
@@ -110,34 +114,28 @@ fn spread(path: &PowerPath, out: &mut BTreeMap<String, NetCurrent>, fixed: &BTre
     }
 }
 
-/// The current of every net the project says something about.
-pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurrent> {
-    let mut out: BTreeMap<String, NetCurrent> = BTreeMap::new();
-    let usable = |a: f64| a.is_finite() && a > 0.0;
-    for (net, &amps) in p.constraints.net_currents_a.iter().filter(|x| usable(*x.1)) {
-        let declared = NetCurrent {
-            amps,
-            basis: Basis::Declared,
-            source: "declared".into(),
-        };
-        out.insert(net.clone(), declared);
-    }
-    let fixed: BTreeSet<String> = out.keys().cloned().collect();
+/// A current the project states for a net.
+struct Stated {
+    net: String,
+    amps: f64,
+    basis: Basis,
+    source: String,
+}
+
+/// What requirement rails, fuses and the text on connectors say, for the nets of `path` and those
+/// with a declared current.
+fn stated(p: &Project, path: &PowerPath) -> Vec<Stated> {
+    let mut out: Vec<Stated> = vec![];
     let mut state = |net: &str, amps: f64, basis: Basis, source: String| {
-        if is_ground(net) || !usable(amps) {
-            return;
-        }
-        // The stronger statement wins, not the larger one.
-        if out.get(net).is_none_or(|o| basis < o.basis) {
-            let current = NetCurrent {
-                amps,
-                basis,
-                source,
-            };
-            out.insert(net.to_string(), current);
-        }
+        out.push(Stated {
+            net: net.to_string(),
+            amps,
+            basis,
+            source,
+        });
     };
-    let mut nets: BTreeSet<&str> = BTreeSet::new();
+    let declared = p.constraints.net_currents_a.keys();
+    let mut nets: BTreeSet<&str> = declared.map(String::as_str).collect();
     nets.extend(
         path.elements
             .iter()
@@ -184,6 +182,39 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
             let source = format!("connector {} \"{}\"", t.refdes, t.value);
             state(net, amps, Basis::Connector, source);
         }
+    }
+    out
+}
+
+/// The current of every net the project says something about.
+pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurrent> {
+    let mut out: BTreeMap<String, NetCurrent> = BTreeMap::new();
+    let usable = |a: f64| a.is_finite() && a > 0.0;
+    for (net, &amps) in p.constraints.net_currents_a.iter().filter(|x| usable(*x.1)) {
+        let declared = NetCurrent {
+            amps,
+            basis: Basis::Declared,
+            source: "declared".into(),
+        };
+        out.insert(net.clone(), declared);
+    }
+    let fixed: BTreeSet<String> = out.keys().cloned().collect();
+    let mut state = |net: &str, amps: f64, basis: Basis, source: String| {
+        if is_ground(net) || !usable(amps) {
+            return;
+        }
+        // The stronger statement wins, not the larger one.
+        if out.get(net).is_none_or(|o| basis < o.basis) {
+            let current = NetCurrent {
+                amps,
+                basis,
+                source,
+            };
+            out.insert(net.to_string(), current);
+        }
+    };
+    for s in stated(p, path) {
+        state(&s.net, s.amps, s.basis, s.source);
     }
     spread(path, &mut out, &fixed);
     // Only where nothing else is known: a converter may be far larger than its load.
@@ -285,13 +316,36 @@ pub struct Weak {
     pub needs_a: f64,
     /// Where, and how wide (mm), for the neck of a pour.
     pub neck: Option<(Point, f64)>,
+    /// Where it stands in its net, when the copper was solved.
+    pub place: Option<Place>,
+    /// The copper beside it could take the rest, but does not by itself: the current divides by
+    /// resistance.
+    pub crowded: bool,
+}
+
+/// Copper of a net that is large enough or not depending on how its loads share the current.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsettled {
+    pub net: String,
+    /// What is too small if the worst split is the true one; `needs_a` is that worst case.
+    pub weak: Vec<Weak>,
+    /// Why the split is not known.
+    pub why: String,
+    /// The loads to declare: symbol id, reference and pins.
+    pub loads: Vec<(Id, String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct CopperCheck {
-    /// Nets whose tracks and vias were judged by the current between their power parts.
+    /// Nets whose copper was judged by the current between their parts.
     pub checked: BTreeSet<String>,
     pub weak: Vec<Weak>,
+    /// At most one for each net.
+    pub unsettled: Vec<Unsettled>,
+    /// By net: parts whose pins were taken to share their current evenly.
+    pub assumed: BTreeMap<String, Vec<String>>,
+    /// By net: why the current of some of its copper is not known. Never a pass.
+    pub unsolved: BTreeMap<String, String>,
 }
 
 /// One net's copper: nodes are objects, zone islands and parts, `capacity` in amps.
@@ -525,8 +579,103 @@ fn loads(p: &Project, net: &str, source: &Id) -> Vec<(Id, String)> {
     out
 }
 
-/// Check the tracks and vias of every net with a known current against what has to flow between
-/// its power parts, or between its only power part and all its loads together.
+type Nodes<'a> = BTreeMap<(ItemKind, &'a str, &'a str), usize>;
+
+/// The copper of one net as a graph, and the node of each object.
+fn graph<'a>(p: &Project, mine: &[&'a CopperItem], fills: &[&ZoneFill]) -> (Graph, Nodes<'a>) {
+    let mut g = Graph {
+        capacity: vec![],
+        links: vec![],
+        objects: vec![],
+        necks: BTreeMap::new(),
+    };
+    // One node per object: an arc is several items, a via or through-hole pad has one per layer.
+    let mut nodes: Nodes = BTreeMap::new();
+    let mut of: Vec<usize> = vec![];
+    for i in mine {
+        let key = (i.kind, i.object_id.as_str(), i.sub.as_str());
+        let k = *nodes.entry(key).or_insert_with(|| {
+            let cap = capacity_a(p, i.kind, &i.object_id).unwrap_or(UNLIMITED);
+            g.node(cap, Some((i.kind, i.object_id.clone())))
+        });
+        of.push(k);
+    }
+    // Only items whose boxes overlap in x can touch.
+    let boxes: Vec<_> = mine.iter().map(|i| i.shape.bbox().inflate(1)).collect();
+    let mut order: Vec<usize> = (0..mine.len()).collect();
+    order.sort_by_key(|&i| (boxes[i].min.x, i));
+    for (k, &a) in order.iter().enumerate() {
+        for &b in &order[k + 1..] {
+            if boxes[b].min.x > boxes[a].max.x {
+                break;
+            }
+            let near = mine[a].layer == mine[b].layer
+                && boxes[a].intersects(&boxes[b])
+                && distance(&mine[a].shape, &mine[b].shape) <= 0.0;
+            if near {
+                g.join(of[a], of[b]);
+            }
+        }
+    }
+    for f in fills {
+        let touching = mine.iter().zip(&of).filter(|(x, _)| x.layer == f.layer);
+        let touching: Vec<(&CopperItem, usize)> = touching.map(|(x, k)| (*x, *k)).collect();
+        let oz = p.pcb.board.stackup.copper_oz(f.layer).unwrap_or(0.0);
+        let amps = |width: f64| {
+            let mil = width * ipc::MIL_PER_MM;
+            ipc::trace_current_a(mil, !f.layer.is_outer(), oz, p.constraints.temp_rise_c)
+        };
+        join_pour(&mut g, f, &touching, amps);
+    }
+    (g, nodes)
+}
+
+/// What each narrow place carries and what it needs (A), by node.
+type Found = BTreeMap<usize, (f64, f64)>;
+
+/// Every narrow place on the way from `from` to `sinks`, not only the first: each one found is taken
+/// as fixed for the next look.
+fn narrow(g: &mut Graph, from: usize, sinks: &[(usize, f64)], limit: f64, found: &mut Found) {
+    let near = g.reach(from);
+    let sinks = sinks.iter().copied();
+    let sinks: Vec<(usize, f64)> = sinks.filter(|(k, _)| *k != from && near[*k]).collect();
+    let want = limit.min(sinks.iter().map(|s| s.1).sum());
+    loop {
+        let (flow, cut) = g.flow(from, &sinks, want);
+        if flow + 1e-6 >= want || cut.is_empty() {
+            break;
+        }
+        for &k in &cut {
+            let has = g.capacity[k];
+            let e = found.entry(k).or_insert((has, 0.0));
+            e.1 = e.1.max(want - (flow - has));
+        }
+        for k in cut {
+            g.capacity[k] = UNLIMITED;
+        }
+    }
+}
+
+fn weak_of(g: &Graph, net: &str, found: &Found) -> Vec<Weak> {
+    let of = |(k, (carries_a, needs_a)): (&usize, &(f64, f64))| {
+        let (kind, object_id) = g.objects[*k].clone()?;
+        Some(Weak {
+            kind,
+            object_id,
+            net: net.into(),
+            carries_a: *carries_a,
+            needs_a: *needs_a,
+            neck: g.necks.get(k).copied(),
+            place: None,
+            crowded: false,
+        })
+    };
+    found.iter().filter_map(of).collect()
+}
+
+/// Check the copper of every net with a known current. A declared current is told apart by the
+/// loads of the net ([`crate::sinks`]); any other is checked against what has to flow between the
+/// power parts of the net, or between its only power part and all its loads together.
 pub fn weak_copper(
     p: &Project,
     path: &PowerPath,
@@ -535,7 +684,27 @@ pub fn weak_copper(
     fills: &[ZoneFill],
 ) -> CopperCheck {
     let mut out = CopperCheck::default();
+    let mut by_net: BTreeMap<&str, Vec<&CopperItem>> = BTreeMap::new();
+    for i in items.iter().filter(|i| currents.contains_key(&i.net)) {
+        by_net.entry(&i.net).or_default().push(i);
+    }
     for (net, current) in currents {
+        let mine = by_net.remove(net.as_str()).unwrap_or_default();
+        let pours: Vec<&ZoneFill> = fills.iter().filter(|f| f.net == *net).collect();
+        // A net may be carried by its pour alone. Pads without any copper between them are DRC-004.
+        let laid = |i: &&CopperItem| matches!(i.kind, ItemKind::Track | ItemKind::Via);
+        if !mine.iter().any(laid) && pours.is_empty() {
+            continue;
+        }
+        // What a converter could deliver says nothing about the load.
+        if current.basis == Basis::ConverterRating {
+            continue;
+        }
+        if current.basis == Basis::Declared {
+            out.checked.insert(net.clone());
+            settle(p, path, net, current.amps, &mine, &pours, &mut out);
+            continue;
+        }
         let terminals = path.trunk_terminals(net);
         // One power part and many small loads: together they take the current.
         let loads = match terminals.as_slice() {
@@ -545,49 +714,7 @@ pub fn weak_copper(
         if terminals.len() < 2 && loads.is_empty() {
             continue;
         }
-        let mine: Vec<&CopperItem> = items.iter().filter(|i| i.net == *net).collect();
-        // A net may be carried by its pour alone. Pads without any copper between them are DRC-004.
-        let laid = |i: &&CopperItem| matches!(i.kind, ItemKind::Track | ItemKind::Via);
-        if !mine.iter().any(laid) && fills.iter().all(|f| f.net != *net) {
-            continue;
-        }
-        let mut g = Graph {
-            capacity: vec![],
-            links: vec![],
-            objects: vec![],
-            necks: BTreeMap::new(),
-        };
-        // One node per object: an arc is several items, a via or through-hole pad has one per layer.
-        let mut nodes: BTreeMap<(ItemKind, &str, &str), usize> = BTreeMap::new();
-        let mut of: Vec<usize> = vec![];
-        for i in &mine {
-            let key = (i.kind, i.object_id.as_str(), i.sub.as_str());
-            let k = *nodes.entry(key).or_insert_with(|| {
-                let cap = capacity_a(p, i.kind, &i.object_id).unwrap_or(UNLIMITED);
-                g.node(cap, Some((i.kind, i.object_id.clone())))
-            });
-            of.push(k);
-        }
-        for (a, x) in mine.iter().enumerate() {
-            for (b, y) in mine.iter().enumerate().skip(a + 1) {
-                let near = x.layer == y.layer
-                    && x.shape.bbox().inflate(1).intersects(&y.shape.bbox())
-                    && distance(&x.shape, &y.shape) <= 0.0;
-                if near {
-                    g.join(of[a], of[b]);
-                }
-            }
-        }
-        for f in fills.iter().filter(|f| f.net == *net) {
-            let touching = mine.iter().zip(&of).filter(|(x, _)| x.layer == f.layer);
-            let touching: Vec<(&CopperItem, usize)> = touching.map(|(x, k)| (*x, *k)).collect();
-            let oz = p.pcb.board.stackup.copper_oz(f.layer).unwrap_or(0.0);
-            let amps = |width: f64| {
-                let mil = width * ipc::MIL_PER_MM;
-                ipc::trace_current_a(mil, !f.layer.is_outer(), oz, p.constraints.temp_rise_c)
-            };
-            join_pour(&mut g, f, &touching, amps);
-        }
+        let (mut g, nodes) = graph(p, &mine, &pours);
         // The pads of one part are joined inside it: a lead frame, a cable.
         let mut ends: Vec<(usize, f64)> = vec![];
         for t in &terminals {
@@ -610,46 +737,332 @@ pub fn weak_copper(
             ends.push((hub, current.amps));
         }
         out.checked.insert(net.clone());
-        let mut found: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
-        for (from, limit) in ends.clone() {
-            let near = g.reach(from);
-            let sinks: Vec<(usize, f64)> = ends
-                .iter()
-                .copied()
-                .filter(|(k, _)| *k != from && near[*k])
-                .collect();
-            let want = limit.min(sinks.iter().map(|s| s.1).sum());
-            // Every narrow place on the way, not only the first: each one found is taken as
-            // fixed for the next look.
-            loop {
-                let (flow, cut) = g.flow(from, &sinks, want);
-                if flow + 1e-6 >= want || cut.is_empty() {
-                    break;
+        let mut found = Found::new();
+        for (from, limit) in &ends {
+            narrow(&mut g, *from, &ends, *limit, &mut found);
+        }
+        out.weak.extend(weak_of(&g, net, &found));
+    }
+    out
+}
+
+/// Judge the copper of a net with a declared current by what each piece of it carries.
+fn settle(
+    p: &Project,
+    path: &PowerPath,
+    net: &str,
+    total: f64,
+    mine: &[&CopperItem],
+    pours: &[&ZoneFill],
+    out: &mut CopperCheck,
+) {
+    // What carries the whole current needs no second look.
+    let mut small: BTreeMap<(ItemKind, Id), f64> = BTreeMap::new();
+    for i in mine {
+        let key = (i.kind, i.object_id.clone());
+        if small.contains_key(&key) {
+            continue;
+        }
+        if let Some(cap) = capacity_a(p, i.kind, &i.object_id).filter(|c| *c < total) {
+            small.insert(key, cap);
+        }
+    }
+    let too_small = |g: &Graph| g.necks.keys().any(|k| g.capacity[*k] < total);
+    let mut built = (!pours.is_empty()).then(|| graph(p, mine, pours));
+    let narrows = built.as_ref().is_some_and(|b| too_small(&b.0));
+    if small.is_empty() && !narrows {
+        return;
+    }
+    let ends = sinks::ends(p, path, net);
+    let named = |ends: Vec<&End>| -> Vec<(Id, String, Vec<String>)> {
+        let of = |e: &End| (e.symbol_id.clone(), e.refdes.clone(), e.pins.clone());
+        ends.into_iter().map(of).collect()
+    };
+    let suspect = |key: &(ItemKind, Id), carries_a: f64, needs_a: f64, place| Weak {
+        kind: key.0,
+        object_id: key.1.clone(),
+        net: net.into(),
+        carries_a,
+        needs_a,
+        neck: None,
+        place,
+        crowded: false,
+    };
+    let plating = p.constraints.via_plating_um.unwrap_or(GENEROUS_PLATING_UM);
+    let open: Vec<&End> = ends.iter().filter(|e| e.amps.is_none()).collect();
+    let open = named(open);
+    let solved = Demand::of(ends, total)
+        .and_then(|d| Ok((sinks::solve(p, mine, pours, &d, plating)?, d)));
+    let (solved, demand) = match solved {
+        Ok(x) => x,
+        Err(why) => {
+            // The total of the net is all there is to go by.
+            let weak = small.iter().map(|(k, cap)| suspect(k, *cap, total, None));
+            let weak: Vec<Weak> = weak.collect();
+            if narrows {
+                out.unsolved.insert(net.into(), why.clone());
+            }
+            if !weak.is_empty() {
+                out.unsettled.push(Unsettled {
+                    net: net.into(),
+                    weak,
+                    why,
+                    loads: open,
+                });
+            }
+            return;
+        }
+    };
+
+    // Whether the copper as a whole can pass the current, whatever way it takes.
+    let (mut g, nodes) = built.take().unwrap_or_else(|| graph(p, mine, pours));
+    let places = |g: &mut Graph, e: &End, amps: f64| -> Vec<(usize, f64)> {
+        let node = |pad: &String| nodes.get(&(ItemKind::Pad, e.part.as_str(), pad.as_str()));
+        let pads: Vec<usize> = e.pads.iter().filter_map(node).copied().collect();
+        if !e.joined {
+            let each = amps / pads.len().max(1) as f64;
+            return pads.into_iter().map(|k| (k, each)).collect();
+        }
+        let hub = g.node(UNLIMITED, None);
+        pads.into_iter().for_each(|k| g.join(hub, k));
+        vec![(hub, amps)]
+    };
+    let whole = demand.total_a();
+    let mut from: Vec<(usize, f64)> = vec![];
+    for e in &demand.sources {
+        let hub = End {
+            joined: true,
+            ..e.clone()
+        };
+        from.extend(places(&mut g, &hub, e.amps.unwrap_or(whole)));
+    }
+    let mut fixed: Vec<(usize, f64)> = vec![];
+    for (e, amps) in &demand.fixed {
+        fixed.extend(places(&mut g, e, *amps));
+    }
+    let mut unknown: Vec<Vec<(usize, f64)>> = vec![];
+    for (e, most) in &demand.unknown {
+        // A connector that may be a supply too has its place already.
+        let twin = demand.sources.iter().position(|s| s == e);
+        unknown.push(match twin {
+            Some(k) => vec![(from[k].0, *most)],
+            None => places(&mut g, e, *most),
+        });
+    }
+    let capacity = g.capacity.clone();
+    let mut found = Found::new();
+    let all: Vec<(usize, f64)> = fixed
+        .iter()
+        .chain(unknown.iter().flatten())
+        .copied()
+        .collect();
+    for (hub, limit) in &from {
+        narrow(&mut g, *hub, &all, *limit, &mut found);
+    }
+    let certain = weak_of(&g, net, &found);
+    let jointly: BTreeSet<(ItemKind, &Id)> =
+        certain.iter().map(|w| (w.kind, &w.object_id)).collect();
+
+    let mut unsettled: Vec<Weak> = vec![];
+    let mut away = 0;
+    for (key, cap) in &small {
+        let Some(s) = solved.segments.get(key) else {
+            // A piece without a resistor joins nothing: a dangling end, or copper apart.
+            away += 1;
+            continue;
+        };
+        let place = Some(s.place);
+        if s.least_a > cap * (1.0 + 1e-6) {
+            let mut w = suspect(key, *cap, s.least_a, place);
+            w.crowded = !jointly.contains(&(key.0, &key.1));
+            out.weak.push(w);
+        } else if s.most_a > cap * (1.0 + 1e-6) {
+            unsettled.push(suspect(key, *cap, s.most_a, place));
+        }
+    }
+    // A neck of a pour that one split passes and another does not.
+    if narrows && unknown.len() > 1 {
+        let mut worst: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+        for (hub, limit) in &from {
+            for load in unknown.iter().filter(|l| l.iter().all(|x| x.0 != *hub)) {
+                let most: f64 = load.iter().map(|x| x.1).sum();
+                if most <= 0.0 {
+                    continue;
                 }
-                for &k in &cut {
-                    let has = g.capacity[k];
-                    let e = found.entry(k).or_insert((has, 0.0));
-                    e.1 = e.1.max(want - (flow - has));
-                }
-                for k in cut {
-                    g.capacity[k] = UNLIMITED;
+                g.capacity.clone_from(&capacity);
+                let mut one = fixed.clone();
+                one.extend(load);
+                let mut here = Found::new();
+                narrow(&mut g, *hub, &one, *limit, &mut here);
+                for (k, (has, needs)) in here {
+                    let e = worst.entry(k).or_insert((has, 0.0));
+                    e.1 = e.1.max(needs);
                 }
             }
         }
-        for (k, (carries_a, needs_a)) in found {
-            if let Some((kind, object_id)) = g.objects[k].clone() {
-                out.weak.push(Weak {
-                    kind,
-                    object_id,
-                    net: net.clone(),
-                    carries_a,
-                    needs_a,
-                    neck: g.necks.get(&k).copied(),
+        worst.retain(|k, _| g.necks.contains_key(k) && !found.contains_key(k));
+        unsettled.extend(weak_of(&g, net, &worst));
+    }
+    let necks = certain.into_iter().filter(|w| w.kind == ItemKind::Zone);
+    out.weak.extend(necks);
+    if !unsettled.is_empty() {
+        let why = match demand.unknown.len() {
+            0 | 1 => "it may enter the net at several places".to_string(),
+            n => format!("nobody declared how its {n} loads share it"),
+        };
+        out.unsettled.push(Unsettled {
+            net: net.into(),
+            weak: unsettled,
+            why,
+            loads: named(demand.open_ends()),
+        });
+    }
+    let even = demand.even();
+    if !even.is_empty() {
+        out.assumed.insert(net.into(), even);
+    }
+    let mut unknown = vec![];
+    if !solved.apart.is_empty() {
+        let some: Vec<&str> = solved.apart.iter().take(8).map(String::as_str).collect();
+        unknown.push(format!(
+            "{} pad(s) are not joined to its supply yet ({})",
+            solved.apart.len(),
+            some.join(", ")
+        ));
+    }
+    if away > 0 {
+        unknown.push(format!(
+            "{away} track(s) or via(s) join no supply to a load, so what they carry is not known"
+        ));
+    }
+    if !unknown.is_empty() {
+        out.unsolved.insert(net.into(), unknown.join("; "));
+    }
+}
+
+/// What the design itself says about the current of a net.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evidence {
+    pub amps: f64,
+    pub source: String,
+    /// Below this share of `amps` a declared current contradicts the evidence.
+    pub floor: f64,
+    /// The figure is what the design has to carry, not what a part could.
+    pub required: bool,
+}
+
+/// Rating of the part `id` (symbol or footprint) under one of `names`, in amperes.
+fn rated(p: &Project, id: &str, names: &[&str]) -> Option<f64> {
+    let part = p.schematic.symbols.get(id).map(|s| &s.component_id);
+    let part = part.or_else(|| p.pcb.footprints.get(id).map(|f| &f.component_id))?;
+    let mut all = p.library.get(part)?.ratings.iter();
+    let good = |v: f64| v.is_finite() && v > 0.0;
+    all.find(|r| r.unit == "A" && names.contains(&r.name.as_str()) && good(r.value))
+        .map(|r| r.value)
+}
+
+/// What the requirements and the parts of each net say about its current, the strongest first. A
+/// rating says what a part could carry, so only a declared current far below it is suspicious.
+pub fn evidence(p: &Project, path: &PowerPath) -> BTreeMap<String, Vec<Evidence>> {
+    /// A connector or transistor rated for at least this much (A) is there to carry power.
+    const POWER_PART_A: f64 = 10.0;
+    /// A shunt that drops less than this (V) measures nothing.
+    const SHUNT_MIN_V: f64 = 0.0005;
+    let mut out: BTreeMap<String, Vec<Evidence>> = BTreeMap::new();
+    let mut add = |net: &str, amps: f64, source: String, floor: f64, required: bool| {
+        if !is_ground(net) && amps.is_finite() && amps > 0.0 {
+            let list = out.entry(net.to_string()).or_default();
+            if list.iter().all(|e| e.source != source) {
+                list.push(Evidence {
+                    amps,
+                    source,
+                    floor,
+                    required,
                 });
             }
         }
+    };
+    let mut said = stated(p, path);
+    said.sort_by_key(|s| s.basis);
+    for s in said {
+        let floor = match s.basis {
+            Basis::Connector => 0.3,
+            Basis::Fuse => 0.2,
+            _ => 0.95,
+        };
+        let required = s.basis == Basis::Requirement;
+        add(&s.net, s.amps, s.source, floor, required);
+    }
+    for t in &path.terminals {
+        let Some(each) = rated(p, &t.part, &["current", "current_max"]) else {
+            continue;
+        };
+        for end in t.ends.iter().filter(|e| t.ends.len() <= 3 || e.pads.len() > 1) {
+            let amps = each * end.pads.len().max(1) as f64;
+            if amps >= POWER_PART_A {
+                let source = format!("connector {} rated {amps} A", t.refdes);
+                add(&end.net, amps, source, 0.02, false);
+            }
+        }
+    }
+    for e in &path.elements {
+        let ohm = p.schematic.symbols.get(&e.part);
+        let ohm = ohm.and_then(|s| power_path::ohms(&s.value));
+        for end in e.ends() {
+            match (e.kind, e.rating_a, ohm) {
+                (Kind::Transistor, Some(amps), _) if amps >= POWER_PART_A => {
+                    let source = format!("transistor {} rated {amps} A", e.refdes);
+                    add(&end.net, amps, source, 0.01, false);
+                }
+                (Kind::Shunt, _, Some(ohm)) => {
+                    // 50 mV across a shunt is the usual full scale.
+                    let source = format!("shunt {} of {} mΩ", e.refdes, ohm * 1e3);
+                    add(&end.net, 0.05 / ohm, source, SHUNT_MIN_V / 0.05, false);
+                }
+                _ => {}
+            }
+        }
+    }
+    for c in &path.converters {
+        let Some(amps) = c.output_max_a else { continue };
+        let mut nets: BTreeSet<&str> = c.outputs.iter().map(|e| e.net.as_str()).collect();
+        if let Some(switch) = &c.switch {
+            nets.insert(&switch.net);
+            let coils = path.elements.iter().filter(|e| e.kind == Kind::Inductor);
+            nets.extend(coils.filter_map(|e| Some(e.across(&switch.net)?.net.as_str())));
+        }
+        // What the converter draws says little: only its own side counts.
+        nets.retain(|n| c.inputs.iter().all(|i| i.net != *n));
+        for net in nets {
+            let source = format!("output rating of {} ({amps} A)", c.refdes);
+            add(net, amps, source, 0.02, false);
+        }
     }
     out
+}
+
+/// A declared current far below what the design says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Doubt {
+    pub net: String,
+    pub declared_a: f64,
+    pub evidence: Evidence,
+}
+
+/// Declared currents that the requirements or the parts of the net contradict, one for each net:
+/// the strongest reason.
+pub fn doubts(p: &Project, path: &PowerPath) -> Vec<Doubt> {
+    let evidence = evidence(p, path);
+    let low = |(net, amps): (&String, &f64)| {
+        let mut all = evidence.get(net)?.iter();
+        let e = all.find(|e| *amps < e.floor * e.amps)?;
+        Some(Doubt {
+            net: net.clone(),
+            declared_a: *amps,
+            evidence: e.clone(),
+        })
+    };
+    p.constraints.net_currents_a.iter().filter_map(low).collect()
 }
 
 #[cfg(test)]
@@ -791,8 +1204,12 @@ mod tests {
         assert_eq!(check(&p).len(), 1);
         track(&mut p, "bottom", CopperLayer::Bottom, 0.8, a, b);
         assert!(check(&p).is_empty(), "{:?}", check(&p));
+        // The narrow one takes a fifth, the wide one the rest: only that is too much for it.
         p.pcb.tracks.get_mut("bottom").unwrap().width = mm(0.2);
-        assert_eq!(check(&p).len(), 2);
+        let weak = check(&p);
+        assert_eq!(weak.len(), 1, "{weak:?}");
+        assert_eq!(weak[0].0, "top");
+        assert!((weak[0].1 - 2.4).abs() < 0.01, "{weak:?}");
     }
 
     #[test]
