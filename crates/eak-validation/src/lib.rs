@@ -14,6 +14,7 @@ pub mod footprint;
 pub mod gates;
 mod hardware_room;
 pub mod holes;
+mod insulation;
 pub mod mech;
 mod nets;
 mod pairs;
@@ -35,6 +36,7 @@ mod test_access;
 pub mod thermal;
 mod thermal_pads;
 mod via_on_pour;
+mod zone_clearance;
 
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};

@@ -204,9 +204,10 @@ describe("rule tables", () => {
     expect(matrixCellRule("hole", "th_pad")).toBe("DRC-018");
     expect(matrixCellRule("silk", "outline")).toBe("DRC-020");
     expect(matrixCellRule("zone", "zone")).toBe("DRC-032");
-    expect(matrixCellRule("zone", "track")).toBeNull();
+    expect(matrixCellRule("zone", "track")).toBe("DRC-002");
+    expect(matrixCellRule("zone", "hole")).toBeNull();
     open();
-    expect(screen.getByLabelText("Track to Zone clearance (mm)").getAttribute("title")).toContain("UNKNOWN");
+    expect(screen.getByLabelText("Zone to Hole clearance (mm)").getAttribute("title")).toContain("UNKNOWN");
   });
 
   it("applies a net-to-net clearance", () => {

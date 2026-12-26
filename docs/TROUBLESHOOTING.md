@@ -24,7 +24,7 @@ in the app. Diagnostics lists each interrupted operation as committed, rolled ba
 not delete `recovery.blocked` by hand: that skips the check.
 
 **A project from a newer EAK will not open**
-The IR is at schema v13. `eak-core::migrate` upgrades older files and refuses unknown or newer
+The IR is at schema v14. `eak-core::migrate` upgrades older files and refuses unknown or newer
 ones rather than guess. Open the project with the EAK version that wrote it.
 
 ## Agents and the `eak` CLI / MCP server
