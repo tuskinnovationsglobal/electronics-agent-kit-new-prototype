@@ -19,7 +19,7 @@ const FOUND: usize = 15;
 
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
-    ("project_info", "Id, revision, counts. Call it first: `revision` is expected_revision. Lengths are integer nm (1 mm = 1000000), y up."),
+    ("project_info", "Call it first. expected_revision is `revision`; planned_at_revision the one you planned on. Lengths are integer nm, y up."),
     ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
@@ -32,7 +32,7 @@ const CORE: &[(&str, &str)] = &[
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("Batch", "Several commands as one edit and one undo step, all or nothing. reject_if_new refuses it if it brings new shorts."),
+    ("Batch", "Up to 1000 commands as one edit and one undo step, all or nothing. reject_if_new refuses it if it brings new shorts."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
     ("run_check", "Run erc, drc, mech, dfm or all: a digest by cause, and what was not judged. drc with tier fast takes seconds, opens no gate."),
@@ -57,7 +57,7 @@ const CORE: &[(&str, &str)] = &[
     ("analyze_unrouted", "Why each open net is open, tried alone. Writes nothing and needs no open gate."),
     ("AutoRoute", "Route the open nets, or only `nets` or a `region`. Existing copper stays. Read `held`: what it left out and why."),
     ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
-    ("Undo", "Undo the latest change, whoever made it: look at get_history first."),
+    ("Undo", "Undo your own latest change; what others did stays."),
     ("job_status", "State and answer of a long call that returned a job_id. job_cancel stops one."),
     ("approval_status", "Give the person your reason for a refused deletion and wait for the answer."),
     ("save_checkpoint", "Save a named snapshot before a risky step."),
@@ -317,6 +317,12 @@ const BY_EXAMPLE: &[(&str, &str, &[&str], &str)] = &[
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
     (
+        "StitchZones",
+        "region",
+        &["array", "object"],
+        "as in AutoRoute",
+    ),
+    (
         "Batch",
         "reject_if_new",
         &["array"],
@@ -345,15 +351,12 @@ const BY_EXAMPLE: &[(&str, &str, &[&str], &str)] = &[
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
-    if let Some(p) = schema.pointer_mut("/properties/project_dir") {
-        p["description"] = json!("session default");
-    }
     // The bounds and defaults of these are in describe_tool, and a call is held to them.
     for (key, text) in [
         ("max_seconds", "time limit"),
         ("wait_s", "then answer with a job_id"),
     ] {
-        // For job_status itself `wait_s` means something else.
+        // For the status tools themselves `wait_s` means something else.
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             if !t.name.ends_with("_status") {
                 *p = json!({"type": "integer", "description": text});
@@ -370,12 +373,16 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     if schema["required"].as_array().is_some_and(Vec::is_empty) {
         schema.as_object_mut().map(|o| o.remove("required"));
     }
-    // `project_info`, the first call, says what the revision is; 40 tools carry these.
     if let Some(p) = schema.pointer_mut("/properties/expected_revision") {
         *p = json!({"type": "integer"});
     }
-    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
-        p.remove("description");
+    // `project_info`, the first call, says what these are for; 40 tools carry them.
+    for key in ["project_dir", "project_id", crate::tools::PLANNED_AT] {
+        let shared = schema.pointer_mut(&format!("/properties/{key}"));
+        if let Some(Value::Object(p)) = shared {
+            p.remove("description");
+            p.remove("minimum");
+        }
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }

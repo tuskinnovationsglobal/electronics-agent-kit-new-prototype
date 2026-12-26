@@ -71,7 +71,8 @@ fn board_scale_sync_and_stage() {
         let delta = watch.delta(&e);
         (e, delta)
     });
-    assert!(delta["now"]["drc"].is_string(), "{delta}");
+    // 650 parts are no small board, routed or not.
+    assert_eq!(delta["coverage"]["tier"], "fast", "{delta}");
     let (_, stage) = timed("design_stage", || crate::stage::status(&e, false));
     // The facts are kept for the same project, as they are between two calls of one session.
     timed("facts again", || Facts::of(e.project()));

@@ -6,6 +6,7 @@
 
 use crate::flow;
 use crate::tools::{ErrorCode, Fail};
+use eak_core::budget::{self, Budget};
 use eak_core::{Point, Project, Rect};
 use eak_runtime::command::NewFinding;
 use eak_runtime::Engine;
@@ -18,8 +19,6 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Time the comparison after an edit may take before no further group of rules is started.
-const LIMIT: Duration = Duration::from_millis(2_500);
 /// Findings quoted when a batch is refused.
 const QUOTED: usize = 20;
 
@@ -163,26 +162,71 @@ pub(crate) struct Delta {
     pub(crate) rest: Value,
 }
 
-pub(crate) fn delta(before: &State, p: &Project) -> Delta {
+/// A comparison that did not begin.
+fn no_time() -> fast::Changes {
+    fast::Changes {
+        skipped: fast::RULES.to_vec(),
+        objects: Some(0),
+        ..Default::default()
+    }
+}
+
+/// The findings `p` has in its schematic and `old` has not, and the other way round.
+fn erc_changes(old: &Project, p: &Project) -> (Vec<Finding>, Vec<Finding>) {
+    let of = |p: &Project| {
+        let mut q = p.clone();
+        q.constraints.rules.clear();
+        erc::run(&q).findings
+    };
+    let (mut was, mut is) = (of(old), of(p));
+    let ids = |f: &[Finding]| -> BTreeSet<String> { f.iter().map(|x| x.id.clone()).collect() };
+    let (had, has) = (ids(&was), ids(&is));
+    is.retain(|f| !had.contains(&f.id));
+    was.retain(|f| !has.contains(&f.id));
+    (is, was)
+}
+
+/// Compares `old` with `p` in the time `left`, both states of the board included. What it did not
+/// get to is named, and then the answer says that it is incomplete.
+pub(crate) fn delta(old: &Project, p: &Project, left: Duration) -> Delta {
     let start = Instant::now();
-    let after = state(p);
-    let c = fast::changes(before, &after, &fast::RULES, Some(LIMIT));
-    let (mut new, mut fixed) = (c.new, c.fixed);
-    let old = before.project();
     let schematic = old.schematic != p.schematic;
-    if schematic {
-        let of = |p: &Project| {
-            let mut q = p.clone();
-            q.constraints.rules.clear();
-            erc::run(&q).findings
-        };
-        let (was, is) = (of(old), of(p));
-        let ids = |f: &[Finding]| -> BTreeSet<String> { f.iter().map(|x| x.id.clone()).collect() };
-        let (had, has) = (ids(&was), ids(&is));
-        new.extend(is.into_iter().filter(|f| !had.contains(&f.id)));
-        fixed.extend(was.into_iter().filter(|f| !has.contains(&f.id)));
+    let work = || {
+        // The schematic first: when it changed, that is what the edit was about.
+        let erc = schematic.then(|| budget::part(|| erc_changes(old, p)));
+        let states = budget::part(|| {
+            budget::checkpoint();
+            (state(old), state(p))
+        });
+        let c = states
+            .as_ref()
+            .map(|(before, after)| fast::changes_in_time(before, after, &fast::RULES));
+        let c = c.unwrap_or_else(|_| no_time());
+        // The connections are counted when the rule about them ran; that is the work.
+        let counts = states.ok().map(|(before, after)| {
+            let open = c.ran.contains(&"DRC-004");
+            let open = open.then(|| json!({"before": before.unrouted(), "now": after.unrouted()}));
+            let waiting = json!({"before": before.waiting(), "now": after.waiting()});
+            (waiting, open)
+        });
+        (erc, c, counts)
+    };
+    // Every part above ends by itself, so there is always an answer.
+    let done = budget::run(&Budget::new(Some(left)), work);
+    let (erc, c, counts) =
+        done.unwrap_or_else(|why| (schematic.then_some(Err(why)), no_time(), None));
+    let (mut new, mut fixed) = (c.new, c.fixed);
+    let mut skipped = c.skipped;
+    match erc {
+        Some(Ok((is, was))) => {
+            new.extend(is);
+            fixed.extend(was);
+        }
+        Some(Err(_)) => skipped.push("ERC"),
+        None => {}
     }
     let looked_at = match c.objects {
+        _ if c.ran.is_empty() => "nothing on the board: the time was up".into(),
         Some(n) => {
             format!("the {n} object(s) that changed, zone fills included, and everything near them")
         }
@@ -201,14 +245,20 @@ pub(crate) fn delta(before: &State, p: &Project) -> Delta {
             "looked_at": looked_at,
             "not_run": format!("{not_run}: call run_check when the step is finished"),
         },
-        "not_placed": {"before": before.waiting(), "now": after.waiting()},
     });
-    if c.ran.contains(&"DRC-004") {
-        let open = json!({"before": before.unrouted(), "now": after.unrouted()});
-        rest["unrouted_connections"] = open;
+    if let Some((waiting, open)) = counts {
+        rest["not_placed"] = waiting;
+        if let Some(open) = open {
+            rest["unrouted_connections"] = open;
+        }
     }
-    if !c.skipped.is_empty() {
-        rest["coverage"]["rules_not_run_for_time"] = json!(c.skipped);
+    if !skipped.is_empty() {
+        rest["partial"] = json!(true);
+        rest["summary"] = json!(format!(
+            "INCOMPLETE: the time was up before {}. No new finding here is not a pass: call run_check",
+            skipped.join(", ")
+        ));
+        rest["coverage"]["rules_not_run_for_time"] = json!(skipped);
     }
     rest["seconds"] = json!(start.elapsed().as_secs_f64());
     Delta { new, fixed, rest }

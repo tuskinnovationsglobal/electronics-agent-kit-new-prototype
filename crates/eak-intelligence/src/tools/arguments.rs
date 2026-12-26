@@ -132,7 +132,7 @@ pub fn one_region(tool: &str, args: &mut Value) {
         }
         return;
     }
-    let routes = ["AutoRoute", "analyze_unrouted"].contains(&tool);
+    let routes = ["AutoRoute", "StitchZones", "analyze_unrouted"].contains(&tool);
     if !routes && !["run_check", "render_board"].contains(&tool) {
         return;
     }
@@ -567,6 +567,17 @@ impl Walk {
                 .filter(|_| probe.problems.is_empty())
                 .map(|x| json!([x]));
         };
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
+            let (n, max) = (a.len(), max as usize);
+            if n > max {
+                let calls = n.div_ceil(max);
+                self.refuse(
+                    path,
+                    format!("has {n} items, the limit is {max}: send them as {calls} calls"),
+                );
+                return None;
+            }
+        }
         let used: Vec<Option<Value>> = a
             .iter()
             .enumerate()
@@ -842,6 +853,7 @@ mod tests {
             assert_eq!(read("run_check", form), bare, "{form}");
             assert_eq!(read("render_board", form), bare, "{form}");
             assert_eq!(read("AutoRoute", form), rect, "{form}");
+            assert_eq!(read("StitchZones", form), rect, "{form}");
             assert_eq!(read("analyze_unrouted", form), rect, "{form}");
             let mut batch = json!({"commands": [{"type": "AutoRoute", "region": form}]});
             one_region("Batch", &mut batch);
@@ -900,6 +912,9 @@ mod tests {
         assert_eq!(fixed, Some(json!({"nets": ["GND"]})));
         let (_, fixed) = refused("Batch", json!({"commands": "[{\"type\":\"Annotate\"}]"}));
         assert_eq!(fixed, Some(json!({"commands": [{"type": "Annotate"}]})));
+        let steps = vec![json!({"type": "Annotate"}); 1001];
+        let (m, _) = refused("Batch", json!({ "commands": steps }));
+        assert!(m.contains("the limit is 1000: send them as 2 calls"), "{m}");
     }
 
     #[test]

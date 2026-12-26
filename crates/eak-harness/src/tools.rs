@@ -90,6 +90,7 @@ pub enum ErrorCode {
     ProjectLocked,
     MissingExpectedRevision,
     StaleRevision,
+    Conflict,
     ApprovalRequired,
     NotFound,
     Precondition,
@@ -124,7 +125,7 @@ fn with_common(mut schema: Value, needs_revision: bool, revision_optional: bool)
     if needs_revision || revision_optional {
         props.insert(
             "expected_revision".into(),
-            json!({"type": "integer", "minimum": 0, "description": "project revision this call was planned against; a different current revision is refused with stale_revision"}),
+            json!({"type": "integer", "minimum": 0, "description": "current project revision; when it moved on since you planned the call, send planned_at_revision too"}),
         );
     }
     if needs_revision {
@@ -386,7 +387,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(ToolSpec {
         name: "import_ses".into(),
         category: Category::Design,
-        description: "Parse a Specctra .ses session file and apply its routed tracks and vias through Engine::execute at expected_revision.".into(),
+        description: "Parse a Specctra .ses session file and apply its routed tracks and vias through Engine::execute. planned_at_revision is the revision export_dsn was made at.".into(),
         input_schema: props(
             json!({
                 "expected_revision": {"type": "integer", "minimum": 0},
@@ -734,13 +735,20 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         v.push(s);
     }
     for (name, what) in [
-        ("Undo", "Undo the latest change (any actor)."),
-        ("Redo", "Redo the latest undone change."),
+        ("Undo", "Undo your own latest change. Later changes of others stay; when they rest on it, the undo is refused with conflict and names them. An expected_revision from before their changes is accepted."),
+        ("Redo", "Make the latest change again that you undid yourself. Nobody can redo after a new change was made."),
     ] {
         let mut s = spec(name, Design, what, empty());
         s.class = Some(OperationClass::ReversibleLocal);
         s.rerun_checks = vec!["ERC".into(), "DRC".into(), "MECH".into()];
         v.push(s);
+    }
+    // ADR-0125: every design tool but Undo and Redo, which compare with the change they turn back.
+    for s in v.iter_mut().filter(|s| takes_plan(s)) {
+        s.input_schema["properties"][PLANNED_AT] = json!({
+            "type": "integer", "minimum": 0,
+            "description": "revision whose board or sheet this call was planned on. It is accepted at a later revision when nothing it names, changes or draws over changed since, and otherwise refused with conflict and the objects that did",
+        });
     }
     for s in &mut v {
         let limit = LIMITED.iter().find(|(name, _)| *name == s.name);
@@ -766,6 +774,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     }
     v
 }
+
+/// The revision a call was planned at (ADR-0125).
+pub(crate) const PLANNED_AT: &str = "planned_at_revision";
+
+/// Whether a tool takes `planned_at_revision`.
+pub(crate) fn takes_plan(spec: &ToolSpec) -> bool {
+    spec.category == Category::Design && !TURNS_BACK.contains(&spec.name.as_str())
+}
+
+pub(crate) const TURNS_BACK: [&str; 2] = ["Undo", "Redo"];
 
 /// Tools that stop at a time limit, with the limit in seconds when the caller sets none.
 static LIMITED: [(&str, u64); 10] = [
@@ -881,6 +899,9 @@ pub(crate) fn fail(code: ErrorCode, msg: impl Into<String>) -> Fail {
     Fail(code, msg.into(), Value::Null)
 }
 
+/// Conflicting objects listed in a refusal.
+const CONFLICTS: usize = 20;
+
 pub(crate) fn command_error(e: &CommandError) -> Fail {
     let (code, details) = match e {
         CommandError::NotFound(_) => (ErrorCode::NotFound, Value::Null),
@@ -889,7 +910,18 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         CommandError::StaleRevision { expected, actual } => (
             ErrorCode::StaleRevision,
             json!({"expected_revision": expected, "current_revision": actual,
-                   "hint": "re-read the project (project_info), re-plan against the current revision and retry"}),
+                   "hint": "read what changed (get_history with since_revision), check that the call still fits and send it with the current revision"}),
+        ),
+        CommandError::Conflict {
+            planned_at,
+            actual,
+            objects,
+        } => (
+            ErrorCode::Conflict,
+            json!({"planned_at_revision": planned_at, "current_revision": actual,
+                   "conflicts": objects.iter().take(CONFLICTS).collect::<Vec<_>>(),
+                   "conflicts_total": objects.len(),
+                   "next": format!("look at these objects, plan the part that runs into them again and send the call with expected_revision {actual} and planned_at_revision {actual}; copper that still collides stays refused")}),
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
@@ -923,7 +955,13 @@ fn expected_revision(args: &Value) -> Result<u64, Fail> {
 /// Strip the harness-level keys before decoding command / simulation arguments.
 fn command_args(args: &Value) -> Value {
     let mut m = args.as_object().cloned().unwrap_or_default();
-    for k in ["expected_revision", "project_dir", "project_id"] {
+    for k in [
+        "expected_revision",
+        PLANNED_AT,
+        crate::intake::PLAN,
+        "project_dir",
+        "project_id",
+    ] {
         m.remove(k);
     }
     Value::Object(m)
@@ -1109,6 +1147,9 @@ fn log_call(
         "revision_before": out.pointer("/result/revision_before"),
         "revision_after": out.pointer("/result/revision_after"),
         "checks": checks,
+        // Recognises the same call sent again after a refusal (ADR-0125).
+        "call_sha256": crate::intake::fingerprint(tool, args),
+        "planned_at": crate::intake::planned_at(args),
         // `ms` is the time of the work alone, like `exec_ms`; waiting is `queued_ms`.
         "ms": out["timing"]["exec_ms"],
         "exec_ms": out["timing"]["exec_ms"],
@@ -1319,11 +1360,13 @@ fn file_import(
     args: &Value,
 ) -> Result<Option<(eak_runtime::Command, Value)>, Fail> {
     if name == crate::parts::IMPORT {
-        let (command, notes) = crate::parts::build(args, engine.project(), engine.dir())?;
+        let built = crate::parts::build(args, engine.project(), engine.dir());
+        let (command, notes) = built.map_err(|e| taken_since(engine, args, e))?;
         return Ok(Some((command, json!({"import": notes}))));
     }
     if name == crate::make_part::MAKE {
-        let (command, notes) = crate::make_part::build(args, engine.project())?;
+        let built = crate::make_part::build(args, engine.project());
+        let (command, notes) = built.map_err(|e| taken_since(engine, args, e))?;
         return Ok(Some((command, json!({"part": notes}))));
     }
     if name == "import_ses" {
@@ -1336,6 +1379,29 @@ fn file_import(
         return Ok(Some((command, extra)));
     }
     Ok(None)
+}
+
+/// A part name that was free when the call was planned and that somebody has taken since is a
+/// conflict, not a mistake in the arguments.
+fn taken_since(engine: &Engine, args: &Value, e: Fail) -> Fail {
+    let planned = match crate::intake::plan_of(args) {
+        Some(p) => Some(p.made_at),
+        None => crate::intake::planned_at(args),
+    };
+    let (Some(id), Some(planned)) = (e.2["component_id"].as_str(), planned) else {
+        return e;
+    };
+    let Some((revision, actor)) = engine.part_changed_since(planned, id) else {
+        return e;
+    };
+    let now = engine.project().revision;
+    Fail(
+        ErrorCode::Conflict,
+        format!("conflict: part {id} was added at revision {revision} by {actor}, after this call was planned at revision {planned}: use that part (get_component), choose another component_id or pass replace=true"),
+        json!({"planned_at_revision": planned, "current_revision": now, "conflicts_total": 1,
+               "conflicts": [{"kind": "part", "id": id, "revision": revision, "actor": actor}],
+               "next": format!("get_component {{\"component_id\":{}}}", json!(id))}),
+    )
 }
 
 /// Adds the fields of `extra` to a tool result.
@@ -1410,9 +1476,10 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
     })
 }
 
-/// Whether a call only asks what `AutoRoute` would do: it needs no lock and no open gate.
+/// Whether a call only asks what `AutoRoute` or `StitchZones` would do: it needs no lock and no open
+/// gate.
 pub(crate) fn is_dry_run(tool: &str, args: &Value) -> bool {
-    tool == "AutoRoute" && args.get("dry_run") == Some(&json!(true))
+    ["AutoRoute", "StitchZones"].contains(&tool) && args.get("dry_run") == Some(&json!(true))
 }
 
 fn design(
@@ -1431,11 +1498,11 @@ fn design(
     let (watch, resp) = match spec.name.as_str() {
         "Undo" => (
             Some(Watch::new(engine.project())),
-            engine.undo(expected, &actor),
+            engine.undo_own(expected, &actor),
         ),
         "Redo" => (
             Some(Watch::new(engine.project())),
-            engine.redo(expected, &actor),
+            engine.redo_own(expected, &actor),
         ),
         name => {
             let mut command = match file_import(engine, name, args)? {
@@ -1455,7 +1522,7 @@ fn design(
             let admission = crate::approval::admit(engine, ctx, &command)?;
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             let before = (!command.is_dry_run()).then(|| Watch::new(engine.project()));
-            let resp = engine.execute(CommandRequest {
+            let request = CommandRequest {
                 expected_revision: expected,
                 actor,
                 command,
@@ -1464,7 +1531,8 @@ fn design(
                     max_class: admission.max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
-            });
+            };
+            let resp = engine.execute_planned(request, crate::intake::plan_of(args));
             permission = admission.settle(engine, ctx, &resp);
             (before, resp)
         }
@@ -1488,6 +1556,10 @@ fn design(
         return Ok(v);
     };
     v["rerun_checks"] = json!(spec.rerun_checks);
+    if let Some(p) = crate::intake::plan_of(args).filter(|p| p.made_at < resp.revision_before) {
+        // Compared with the changes made since, and nothing stood in the way.
+        v[PLANNED_AT] = json!(p.made_at);
+    }
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }

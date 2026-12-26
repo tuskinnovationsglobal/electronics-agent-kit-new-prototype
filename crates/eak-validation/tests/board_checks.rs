@@ -326,6 +326,56 @@ fn a_row_of_vias_slots_the_plane_and_a_full_row_cuts_it() {
     );
 }
 
+/// An edit is judged by the plane it cuts at once, and only the rows it touched are looked at: what
+/// changed near them is what two whole runs differ by.
+#[test]
+fn an_edit_that_perforates_a_plane_is_told_at_once() {
+    use eak_validation::fast::{changes, Focus, State, RULES};
+    use std::collections::BTreeSet;
+    const RULE: &str = "DRC-043";
+    let ids = |f: &[Finding]| -> BTreeSet<String> { f.iter().map(|x| x.id.clone()).collect() };
+    let mut p = board();
+    let row = |p: &mut Project, name: &str, range: std::ops::Range<i32>, y: f64| {
+        for i in range {
+            via(p, &format!("{name}{i:02}"), "24V", 1.0 + f64::from(i), y);
+        }
+    };
+    // A finished row, and one that is too short to matter.
+    row(&mut p, "old", 0..10, 5.0);
+    row(&mut p, "new", 0..4, 20.0);
+    via(&mut p, "g", "GND", 30.5, 21.0);
+    let mut before = State::new(&p);
+    let mut news = vec![];
+    for step in 0..6 {
+        match step {
+            0 => row(&mut p, "new", 4..58, 20.0),
+            // Far from both rows.
+            1 => via(&mut p, "far", "24V", 50.0, 35.0),
+            // One of the row goes, so the row is another one.
+            2 => drop(p.pcb.vias.remove("new30")),
+            3 => p.pcb.vias.get_mut("g").unwrap().position = Point::mm(30.5, 30.0),
+            4 => p.pcb.zones.get_mut("plane").unwrap().clearance = 100_000,
+            _ => p.pcb.vias.retain(|id, _| !id.starts_with("new")),
+        }
+        let after = State::new(&p);
+        let whole = |s: &State| ids(&s.check(&Focus::all(), &[RULE]).findings);
+        let (was, is) = (whole(&before), whole(&after));
+        let c = changes(&before, &after, &RULES);
+        let mine = |f: &[Finding]| -> BTreeSet<String> {
+            let f: Vec<Finding> = f.iter().filter(|f| f.rule_id == RULE).cloned().collect();
+            ids(&f)
+        };
+        assert_eq!(mine(&c.new), &is - &was, "new after step {step}");
+        assert_eq!(mine(&c.fixed), &was - &is, "fixed after step {step}");
+        news.push(mine(&c.new).len());
+        let full = drc::run(&p);
+        let full: Vec<Finding> = of(&full, RULE).into_iter().cloned().collect();
+        assert_eq!(ids(&full), is, "step {step}");
+        before = after;
+    }
+    assert_eq!((news[0], news[1]), (1, 0), "{news:?}");
+}
+
 /// Audit p07, D2: vias of a 5 V pour centred on its edge, one of them carrying 1.9 A.
 #[test]
 fn a_via_on_the_edge_of_its_pour_is_reported() {

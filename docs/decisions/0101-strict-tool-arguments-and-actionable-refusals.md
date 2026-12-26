@@ -29,8 +29,8 @@
   where its id or number belongs, and a net name may differ in case. The result lists each under
   `resolved`. Null for an optional field counts as omitted.
 - **One rectangle, three forms** (added 2026-12-27). `render_board` drew `[x0, y0, x1, y1]`, `run_check` took
-  `{min, max}` and a routing run `{rect: {min, max}}`. `render_board`, `run_check`, `AutoRoute` (also in a batch or a
-  plan) and `analyze_unrouted` now take all three. Only the routing tools take `outline` and `layers`.
+  `{min, max}` and a routing run `{rect: {min, max}}`. `render_board`, `run_check`, `AutoRoute` and `StitchZones` (also in
+  a batch or a plan) and `analyze_unrouted` now take all three. Only the last three take `outline` and `layers`.
 - **Long answers.** `affected` and `created` list 20 ids when there are more than 40, with the count
   in `affected_total` and `created_total`.
 

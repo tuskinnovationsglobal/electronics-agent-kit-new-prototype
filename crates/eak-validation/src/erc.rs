@@ -91,6 +91,7 @@ fn evaluate(p: &Project) -> Report {
     }
 
     for net in nl.nets.values() {
+        eak_core::budget::checkpoint();
         let connected = net.pins.len() + net.label_ids.len() > 1;
         let net_key = format!("net:{}", net.name);
         for pin in &net.pins {
@@ -628,9 +629,12 @@ fn evaluate(p: &Project) -> Report {
         );
     }
     bus_and_port_checks(p, &nl, &mut f);
+    eak_core::budget::checkpoint();
     let stress_unknown = crate::stress::check(p, &nl, &mut f);
     let tj_unknown = crate::stress::junction(p, &mut f);
+    eak_core::budget::checkpoint();
     let review_unknown = crate::design_review::check(p, &nl, &mut f);
+    eak_core::budget::checkpoint();
     crate::current::undeclared(p, &mut f);
     let doubt = crate::current::doubtful(p, &mut f);
 

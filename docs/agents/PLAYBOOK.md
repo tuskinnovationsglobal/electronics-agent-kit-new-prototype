@@ -70,7 +70,7 @@ Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002",
 5. Critical nets: declare `SetDiffPair` (USB, Ethernet, LVDS, HDMI, PCIe) or `UpsertNetClass` with an impedance. `RouteDiffPair` lays one pair on the layer you name, `TuneLength` matches a net or a `SetLengthGroup`. Converter loops and crystals: short, by hand.
 6. Sense lines: from the shunt's own pads (Kelvin), as a pair, away from the load current. Parallel FETs: equal copper length and a gate resistor each.
 7. `AutoRoute` for the rest, by `nets` or `region`; try with `dry_run`. Existing copper stays unless `keep_existing` is false; `allow_partial` false writes all or nothing.
-8. Read `held`: a courtyard overlap or a part off the board leaves out its nets and its area. `analyze_unrouted` explains open nets.
+8. Read `held`: a courtyard overlap leaves out its nets and its area, a part off the board its nets. `analyze_unrouted` explains open nets.
 9. Ground on the outer layers, then `StitchZones`.
 10. While you work, `run_check` with drc and `tier` fast takes seconds, but opens no gate. Finish with a whole drc, and look at `render_board`.
 
@@ -139,7 +139,8 @@ Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002",
 - An older `revision` in an answer: somebody changed the design while it ran. Check again before you rely on it.
 
 **Refused calls**
-- `stale_revision`: others changed the project. Compare what changed (`get_history` with `since_revision`) with your plan. Never put the new revision into an old call that draws copper: it may land on theirs.
+- `stale_revision`: send the call in `details.try`; it carries `planned_at_revision`, so EAK compares it with what changed. Never put only a new revision into copper planned earlier.
+- `conflict`: others changed the listed objects since you planned. Look at them and plan that part again.
 - `reject_if_new`: nothing was written. Change the steps that made the listed findings.
 - `precondition` with a gate: run the tool it names and fix the findings.
-- `approval_required`: the refusal opened a request for the person, with an id. Give your reason and wait with `approval_status`; do other work and do not send the command again until it is approved. A yes in chat is not an approval, and you cannot pass one on. Another agent's tracks, vias, wires and labels go without one only when the same command replaces them, or at most 5 per owner and hour.
+- `approval_required`: the refusal opened a request for the person, with an id. Give your reason and wait with `approval_status`; do other work and do not send the command again until it is approved. A yes in chat is not an approval, and you cannot pass one on. Another agent's tracks, vias, wires and labels go without one only when the same command replaces them, or at most 5 per owner and hour. `Undo` takes back only your own latest change.

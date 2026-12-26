@@ -58,7 +58,7 @@ impl RouteRegion {
 }
 
 /// Whether a round or bar of `radius` along `a`-`b` lies wholly inside `ring`.
-pub(super) fn holds(ring: &[Point], (a, b): (Point, Point), radius: f64) -> bool {
+pub(crate) fn holds(ring: &[Point], (a, b): (Point, Point), radius: f64) -> bool {
     point_in_polygon(a, ring)
         && point_in_polygon(b, ring)
         && super::ring_segments(ring)

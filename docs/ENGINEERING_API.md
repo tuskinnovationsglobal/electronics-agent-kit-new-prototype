@@ -80,7 +80,7 @@ blocking reasons, files with hashes). A package with failing gates is a draft.
 limit they answer `partial: true` with `errors: null`: not a pass. They and `AutoRoute` take `wait_s` and then
 answer with a `job_id` for `job_status` and `job_cancel`.
 
-**Regions**: `render_board`, `run_check`, `AutoRoute` and `analyze_unrouted` take a rectangle as
+**Regions**: `render_board`, `run_check`, `AutoRoute`, `StitchZones` and `analyze_unrouted` take a rectangle as
 `[x0, y0, x1, y1]`, `{min, max}` or `{rect: {min, max}}`, in nm.
 
 **Agents** (ADR-0129): `agent_launch`, `agent_list`, `agent_send`, `agent_read`, `agent_wait`, `agent_stop`.

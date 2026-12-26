@@ -110,15 +110,19 @@ pub(crate) fn build(args: &Value, project: &Project) -> Result<(Command, Value),
     let replace = spec["replace"].as_bool() == Some(true);
     if let Some(o) = spec.as_object_mut() {
         o.remove("replace");
-        o.remove("expected_revision");
+        for k in [
+            "expected_revision",
+            crate::tools::PLANNED_AT,
+            crate::intake::PLAN,
+        ] {
+            o.remove(k);
+        }
     }
     let spec: PartSpec = serde_json::from_value(spec).map_err(|e| invalid(e.to_string()))?;
     let id = &spec.component_id;
     let taken = project.library.contains_key(id) || eak_core::builtin::get(id).is_some();
     if taken && !replace {
-        return Err(invalid(format!(
-            "part {id} exists; choose another component_id or pass replace=true"
-        )));
+        return Err(crate::parts::taken_name(id));
     }
     let sources = spec.ratings.iter().filter_map(|r| r.source.as_deref());
     let mut texts = sources.chain(spec.pin_source.as_deref());
