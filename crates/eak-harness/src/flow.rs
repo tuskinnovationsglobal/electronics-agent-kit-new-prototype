@@ -13,10 +13,12 @@ use crate::routing_gate::Gate;
 use crate::tools::{find_spec, Category};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::pcb_objects::RegionObject;
-use eak_core::{CopperLayer, LayerKind, Point, Project};
+use eak_core::{CopperLayer, CourtyardLoop, LayerKind, Point, Project};
+use eak_engineering::courtyards;
 use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
 use eak_engineering::{netlist, power, power_path, routing_intel, sinks};
 use eak_runtime::{store, Engine};
+use eak_validation::placement;
 use eak_validation::report::project_hash;
 use eak_validation::{
     dfm, drc, erc, gates, readability, suggested_current, CheckState, Finding, GateState, Report,
@@ -191,14 +193,7 @@ pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
         ),
         "ERC-006" | "ERC-007" => step("Annotate", json!({})),
         "DRC-004" => step("AutoRoute", json!({})),
-        // A part inside a frame stays there: the frame's courtyard is what is wrong (ADR-0122).
-        "DRC-007" => match crate::routing_gate::enclosing_part(p, &f.id) {
-            Some(part) => step("describe_part", json!({"component_id": part})),
-            None => step(
-                "MoveFootprint",
-                json!({"footprint_id": object, "position": {"x": "<nm>", "y": "<nm>"}}),
-            ),
-        },
+        "DRC-007" => overlap_step(p, f),
         "DRC-010" | "DRC-011" => step("SyncSchematicToPcb", json!({})),
         "DRC-013" => step("StitchZones", json!({})),
         "DRC-008" | "DRC-027" => pin_currents(p, &object).and_then(|a| step("Batch", a)),
@@ -376,7 +371,7 @@ fn parts_area(p: &Project) -> (f64, f64) {
         if let Some(def) = p.library.get(&s.component_id) {
             let w = to_mm(def.footprint.courtyard_half_w * 2);
             let h = to_mm(def.footprint.courtyard_half_h * 2);
-            area += w * h;
+            area += courtyards::land_mm2(&def.footprint);
             longest = longest.max(w).max(h);
         }
     }
@@ -398,6 +393,43 @@ pub(crate) fn outline_step(p: &Project) -> Step {
 pub(crate) fn move_step(name: &'static str, id: &str, why: String) -> Step {
     let args = json!({"footprint_id": id, "position": {"x": "<nm>", "y": "<nm>"}});
     Step::new(name, "MoveFootprint", args, why).fill(&["position"])
+}
+
+/// The call that deals with a courtyard conflict, for the `fix` of its finding.
+fn overlap_step(p: &Project, f: &Finding) -> Option<Step> {
+    let (found, _) = placement::overlaps(p);
+    let o = found.into_iter().find(|o| o.finding.id == f.id)?;
+    Some(match &o.enclosed {
+        Some(e) => shape_step(p, "fix", e, e.advice.clone())?,
+        None => move_step("fix", &o.mover, String::new()),
+    })
+}
+
+/// The call for a part whose courtyard holds others: give a frame that its library draws filled its
+/// real shape (ADR-0121). With too few parts inside to tell, read the library part first: a part is
+/// never told to leave a frame it may belong in (ADR-0122).
+pub(crate) fn shape_step(
+    p: &Project,
+    name: &'static str,
+    e: &placement::Enclosed,
+    why: String,
+) -> Option<Step> {
+    let component = &p.pcb.footprints.get(&e.outer)?.component_id;
+    if !e.frame {
+        let args = json!({"component_id": component});
+        return Some(Step::new(name, "describe_part", args, why));
+    }
+    let def = p.library.get(component)?;
+    let mut definition = json!(def);
+    let outline = CourtyardLoop::rect(def.footprint.courtyard_box());
+    definition["footprint"]["courtyard"] = json!([{
+        "outline": outline,
+        "holes": [{"points": "<corners of the inner edge of the wall, nm>"}],
+    }]);
+    definition["footprint"]["body_cavity"] = json!({"clear_height": "<nm, from the datasheet>"});
+    let args = json!({"definition": definition});
+    let step = Step::new(name, "UpsertComponentDefinition", args, why);
+    Some(step.fill(&["footprint.courtyard.holes", "footprint.body_cavity"]))
 }
 
 /// The ground net with the most pins.
@@ -1129,6 +1161,52 @@ mod tests {
                 "{pair:?} in {steps:?}"
             );
         }
+    }
+
+    /// Regression: the next step moved the parts out of a shield frame whose library courtyard is
+    /// drawn filled, one by one.
+    #[test]
+    fn a_filled_frame_is_corrected_instead_of_the_parts_inside() {
+        let mut p = Project::new("frame");
+        let at = Point::mm;
+        p.pcb.board.outline = vec![at(0.0, 0.0), at(50.0, 0.0), at(50.0, 40.0), at(0.0, 40.0)];
+        let part = eak_core::builtin::get("R_0603").unwrap();
+        let mut frame = part.clone();
+        frame.id = "FRAME".into();
+        frame.footprint.courtyard_half_w = 12 * MM;
+        frame.footprint.courtyard_half_h = 8 * MM;
+        for (k, x) in [0.0, -6.0, 0.0, 6.0].into_iter().enumerate() {
+            let def = if k == 0 { &frame } else { &part };
+            p.library.insert(def.id.clone(), def.clone());
+            let id = format!("fp{k}");
+            let fp = eak_core::FootprintInstance {
+                id: id.clone(),
+                symbol_id: format!("sym{k}"),
+                component_id: def.id.clone(),
+                refdes: if k == 0 {
+                    "SH1".into()
+                } else {
+                    format!("R{k}")
+                },
+                position: at(25.0 + x, 20.0),
+                rotation: Default::default(),
+                side: eak_core::Side::Top,
+                locked: false,
+                pad_nets: Default::default(),
+            };
+            p.pcb.footprints.insert(id, fp);
+        }
+        let next = |p: &Project| Gate::of(p, None, None).placement_step("");
+        let s = next(&p).expect("a step").json(&p);
+        assert_eq!(s["tool"], "UpsertComponentDefinition", "{s}");
+        let f = &s["arguments"]["definition"]["footprint"];
+        assert!(f["courtyard"][0]["holes"][0]["points"].is_string(), "{f}");
+        assert!(s["why"].as_str().unwrap().contains("drawn filled"), "{s}");
+        // Fewer parts inside: it may be a solid part, so the library part is read first.
+        p.pcb.footprints.remove("fp3");
+        let s = next(&p).expect("a step").json(&p);
+        assert_eq!(s["tool"], "describe_part", "{s}");
+        assert_eq!(s["arguments"]["component_id"], "FRAME", "{s}");
     }
 
     #[test]

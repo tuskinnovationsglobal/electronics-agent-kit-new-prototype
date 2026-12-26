@@ -26,7 +26,7 @@ fixes each, and a route laid without them is wrong wherever it is.
 
 1. every net with a pad on a part the finding names, as a whole net, and the other member of its declared
    pair. When that part moves, the tracks of these nets are the ones that become wrong.
-2. an area: the box both courtyards claim, or the courtyard of a part whose centre is off the board but which
+2. an area: the box around what both courtyards claim, or the courtyard of a part whose centre is off the board but which
    reaches onto it. No new track or via enters it, on the side of the parts, or on every layer when one
    of them has holes. No automatic power pour is drawn over it.
 
@@ -44,10 +44,12 @@ finding is gone. DRC reports each overlap as an error, and the release gate does
 **Everything at once.** `details.blockers` groups all blockers by kind with a count and the first five.
 Parts inside a courtyard are a group of their own, so that they do not hide a real overlap.
 
-**Hints.** A part that lies wholly inside another courtyard and touches none of its pads is never told to
-move out. The call offered reads the enclosing library part. From three such parts on, the text names the
-library courtyard as the likely cause; below that it names both possibilities, because a small part under
-a solid body looks the same.
+**Hints.** Shapes are those of ADR-0121. A part inside a frame whose library courtyard is drawn filled (it
+holds three parts or more) is never told to move out: the call offered is the library part with the real
+shape to fill in. With one or two parts inside and clear of its pads, a frame and a solid body look the same,
+so the call offered reads the library part and the text names both possibilities. In a shield with a known
+shape only a part that is too tall is told to move. A pair that cannot be judged for want of a height holds
+no net; `not_judged` lists it, DRC-007 stays UNKNOWN and the release stays held.
 
 **Waiver.** `eak gate waive <FINDING[,FINDING...]|part:REF> <REASON>` accepts placement findings.
 
@@ -74,7 +76,7 @@ a solid body looks the same.
 
 ## Consequences
 
-- When real courtyard shapes arrive, `placement::overlaps` is the one place to change.
+- DRC-007, the gate and the `fix` of a finding read the same `placement::overlaps`.
 - As in ADR-0104, an agent that drives a pseudo terminal or writes the file could forge a waiver. This is a
   policy with a record, not a sandbox.
 - A batch is judged on the state before it, so a move and a route belong in two calls.

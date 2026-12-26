@@ -15,11 +15,11 @@ use crate::stage::WAIVERS;
 use crate::tools::{ErrorCode, Fail};
 use eak_core::geom::point_in_polygon;
 use eak_core::{CopperLayer, FootprintInstance, Id, Project, Rect, Side};
-use eak_engineering::netlist;
+use eak_engineering::{courtyards::Standing, netlist};
 use eak_manufacturing::GateWaiver;
 use eak_runtime::command::{HeldArea, RouteHold};
 use eak_runtime::{store, Command};
-use eak_validation::placement::{self, FRAME_PARTS};
+use eak_validation::placement::{self, Enclosed};
 use eak_validation::report::{finding_id, project_hash};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,7 +49,7 @@ struct Wide {
 enum Kind {
     OffBoard,
     Overlap,
-    /// A part inside the courtyard of another one and clear of its pads.
+    /// A part on the courtyard of another one whose library shape may be what is wrong.
     Enclosing,
 }
 
@@ -74,8 +74,10 @@ struct Defect {
     refs: Vec<String>,
     nets: BTreeSet<String>,
     area: Option<HeldArea>,
+    /// The part to move, when moving is the answer.
+    mover: Id,
     /// For [`Kind::Enclosing`]: the part whose courtyard holds the other one.
-    outer: Option<Id>,
+    enclosed: Option<Enclosed>,
     advice: String,
 }
 
@@ -84,8 +86,8 @@ struct State {
     before: Vec<Wide>,
     defects: Vec<Defect>,
     after: Vec<Wide>,
-    /// Parts whose courtyard encloses at least [`FRAME_PARTS`] others.
-    frames: BTreeSet<Id>,
+    /// Pairs whose fit is not known for want of a height: not held, and not a pass either.
+    unknown: Vec<String>,
 }
 
 /// Copper layers a part keeps busy: its own side, or all of them when it has holes.
@@ -140,7 +142,9 @@ fn off_board(p: &Project) -> Vec<Defect> {
         .map(|f| {
             let parts = vec![f.id.clone()];
             let id = finding_id(OFF_BOARD, &parts, "");
-            let court = placement::courtyard(p, f).filter(|r| r.intersects(&board));
+            let def = p.library.get(&f.component_id);
+            let court = def.and_then(|d| Standing::court(f, &d.footprint).area.bbox());
+            let court = court.filter(|r| r.intersects(&board));
             Defect {
                 kind: Kind::OffBoard,
                 message: format!("{} is not on the board", f.refdes),
@@ -149,15 +153,16 @@ fn off_board(p: &Project) -> Vec<Defect> {
                 parts,
                 refs: vec![f.refdes.clone()],
                 nets: nets_of(&[f]),
-                outer: None,
+                mover: f.id.clone(),
+                enclosed: None,
                 advice: String::new(),
             }
         })
         .collect()
 }
 
-fn overlaps(p: &Project, frames: &mut BTreeSet<Id>) -> Vec<Defect> {
-    placement::overlaps(p)
+fn overlaps(found: Vec<placement::Overlap>, p: &Project) -> Vec<Defect> {
+    found
         .into_iter()
         .map(|o| {
             let parts: Vec<&FootprintInstance> = o
@@ -165,9 +170,6 @@ fn overlaps(p: &Project, frames: &mut BTreeSet<Id>) -> Vec<Defect> {
                 .iter()
                 .filter_map(|id| p.pcb.footprints.get(id))
                 .collect();
-            if let Some(e) = o.enclosed.as_ref().filter(|e| e.parts >= FRAME_PARTS) {
-                frames.insert(e.outer.clone());
-            }
             Defect {
                 kind: match o.enclosed {
                     Some(_) => Kind::Enclosing,
@@ -177,8 +179,12 @@ fn overlaps(p: &Project, frames: &mut BTreeSet<Id>) -> Vec<Defect> {
                 refs: parts.iter().map(|f| f.refdes.clone()).collect(),
                 nets: nets_of(&parts),
                 parts: o.parts.to_vec(),
-                outer: o.enclosed.map(|e| e.outer),
-                advice: o.finding.suggested_fix.unwrap_or_default(),
+                mover: o.mover,
+                advice: match &o.enclosed {
+                    Some(e) => e.advice.clone(),
+                    None => o.finding.suggested_fix.unwrap_or_default(),
+                },
+                enclosed: o.enclosed,
                 message: o.finding.message,
                 id: o.finding.id,
             }
@@ -212,9 +218,9 @@ impl State {
                 step: Step::new("sync", "SyncSchematicToPcb", json!({}), why),
             });
         }
-        let mut frames = BTreeSet::new();
         let mut defects = off_board(p);
-        defects.extend(overlaps(p, &mut frames));
+        let (found, unknown) = placement::overlaps(p);
+        defects.extend(overlaps(found, p));
         if outlined {
             let step = flow::stackup_step(p);
             after.extend(step.map(|s| one("no_plane_layer", s)));
@@ -234,7 +240,7 @@ impl State {
             before,
             defects,
             after,
-            frames,
+            unknown,
         }
     }
 
@@ -327,7 +333,7 @@ impl<'a> Gate<'a> {
     fn defect_step(&self, kind: Kind, last: &str) -> Option<Step> {
         let open = self.of_kind(kind);
         let first = open.first()?;
-        let id = first.parts.first()?;
+        let id = &first.mover;
         let total = open.len();
         Some(match kind {
             Kind::OffBoard => {
@@ -347,28 +353,20 @@ impl<'a> Gate<'a> {
                 }
             }
             Kind::Overlap => {
-                let mut why = format!(
-                    "{} ({}); {total} overlap(s) in all",
-                    first.message, first.id
+                let why = format!(
+                    "{} ({}); {total} overlap(s) in all. {}",
+                    first.message, first.id, first.advice
                 );
-                let frame = first.parts.iter().find(|x| self.state.frames.contains(*x));
-                let mover = first.parts.iter().find(|x| Some(*x) != frame).unwrap_or(id);
-                if let Some(frame) = frame {
-                    why.push_str(&format!(
-                        ". {} belongs inside {}: move it clear of the pads and the wall, not out of it",
-                        self.name(mover),
-                        self.name(frame)
-                    ));
-                }
-                flow::move_step("placement", mover, why)
+                flow::move_step("placement", id, why)
             }
             Kind::Enclosing => {
                 let mut per: BTreeMap<&Id, usize> = BTreeMap::new();
-                for d in &open {
-                    *per.entry(d.outer.as_ref()?).or_default() += 1;
+                for e in open.iter().filter_map(|d| d.enclosed.as_ref()) {
+                    *per.entry(&e.outer).or_default() += 1;
                 }
                 let (outer, _) = per.iter().max_by_key(|(_, n)| **n)?;
-                let shown = open.iter().find(|d| d.outer.as_ref() == Some(*outer))?;
+                let of = |d: &&&Defect| d.enclosed.as_ref().is_some_and(|e| e.outer == **outer);
+                let shown = open.iter().find(of)?;
                 let names: Vec<String> = per
                     .iter()
                     .map(|(id, n)| format!("{} with {n}", self.name(id)))
@@ -380,9 +378,7 @@ impl<'a> Gate<'a> {
                     flow::listed(&names),
                     shown.advice
                 );
-                let component = &self.p.pcb.footprints.get(*outer)?.component_id;
-                let args = json!({"component_id": component});
-                Step::new("placement", "describe_part", args, why)
+                flow::shape_step(self.p, "placement", shown.enclosed.as_ref()?, why)?
             }
         })
     }
@@ -482,8 +478,8 @@ impl<'a> Gate<'a> {
     fn how_to_waive(&self) -> Option<String> {
         let open = self.open();
         let first = open.first()?;
-        let part = first.outer.clone().or(first.parts.first().cloned());
-        let part = self.name(&part.unwrap_or_default());
+        let outer = first.enclosed.as_ref().map(|e| &e.outer);
+        let part = self.name(outer.unwrap_or(&first.mover));
         Some(format!(
             "a person can waive this with: eak gate waive {} \"<reason>\", or part:{part} for every placement finding of that part, typed in an interactive terminal. You cannot. A waiver lets the router go on; DRC and the release gate still report the finding, and it ends when one of the parts moves or changes",
             first.id
@@ -518,6 +514,10 @@ impl<'a> Gate<'a> {
             "blockers": self.blockers(), "waived_by_person": self.waivers_json(),
             "waiver": self.how_to_waive(),
         });
+        if !self.state.unknown.is_empty() {
+            let some: Vec<&String> = self.state.unknown.iter().take(FIRST).collect();
+            v["not_judged"] = json!({"count": self.state.unknown.len(), "first": some});
+        }
         if state == "held_in_part" {
             let hold = self.hold();
             v["nets_held"] = json!(hold.nets.iter().take(NETS).collect::<Vec<_>>());
@@ -617,16 +617,6 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
     });
     options.hold = Some(hold);
     Ok(answer)
-}
-
-/// The library part whose courtyard encloses the other part of DRC-007 finding `id`, if that is
-/// what the finding is about.
-pub(crate) fn enclosing_part(p: &Project, id: &str) -> Option<String> {
-    let found = placement::overlaps(p).into_iter();
-    let outer = found
-        .filter(|o| o.finding.id == id)
-        .find_map(|o| o.enclosed)?;
-    Some(p.pcb.footprints.get(&outer.outer)?.component_id.clone())
 }
 
 /// Every routing waiver a person recorded for this project, for gate reports and the release
@@ -750,7 +740,7 @@ mod tests {
     use super::*;
     use crate::proposal::ApplyMode;
     use crate::tools::handle;
-    use eak_core::{Point, Track, Zone};
+    use eak_core::{BodyCavity, CourtyardLoop, CourtyardRegion, Point, Track, Zone};
     use eak_runtime::{Actor, CommandRequest, Engine};
     use std::io::Write;
     use std::time::Instant;
@@ -1028,31 +1018,58 @@ mod tests {
         let d = &r["error"]["details"];
         assert_eq!(d["blockers"][0]["kind"], "parts_inside_a_courtyard");
         assert_eq!(d["blockers"][0]["count"], 4);
-        assert_eq!(d["try"]["tool"], "describe_part");
-        assert_eq!(d["try"]["arguments"]["component_id"], "FRAME");
+        assert_eq!(d["try"]["tool"], "UpsertComponentDefinition");
+        assert_eq!(d["try"]["arguments"]["definition"]["id"], "FRAME");
         let why = d["blocked_by"][0].as_str().unwrap();
-        assert!(
-            why.contains("likely cause is the library courtyard"),
-            "{why}"
-        );
-        // The call it offers works as it is, and nets outside the frame are routed.
-        let offered = &d["try"]["arguments"];
-        let r = call(&mut e, "describe_part", offered.clone());
-        assert_eq!(r["ok"], true, "{r}");
+        assert!(why.contains("shield frame whose courtyard is drawn filled"));
+        // Nets outside the frame are routed.
         let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"]}));
         assert_eq!(r["ok"], true, "{r}");
         // The finding itself carries the same advice.
         let drc = eak_validation::drc::run(&p);
         let f = drc.findings.iter().find(|f| f.rule_id == "DRC-007");
         let call = flow::fix(&p, f.unwrap()).unwrap();
-        assert_eq!(call["tool"], "describe_part", "{call}");
-        // On a pad of the frame it does have to move, but not out.
-        let mut p = p;
-        p.pcb.footprints.get_mut("fp_1").unwrap().position = Point::mm(6.0, 20.0);
-        let gate = Gate::of(&p, None, None);
-        let step = gate.defect_step(Kind::Overlap, "").unwrap();
-        assert_eq!(step.arguments["footprint_id"], "fp_1");
-        assert!(step.why.contains("not out of it"), "{}", step.why);
+        assert_eq!(call["tool"], "UpsertComponentDefinition", "{call}");
+        // Two parts inside: too few to tell, so the library part is read before anything moves.
+        let mut two = p.clone();
+        two.pcb.footprints.retain(|id, _| id != "fp_3" && id != "fp_4");
+        let step = Gate::of(&two, None, None).placement_step("").unwrap();
+        assert_eq!(step.tool, "describe_part");
+        assert!(step.why.contains("If SH1 is a frame"), "{}", step.why);
+        // With its real shape and enough room the parts inside hold nothing, and one that is too
+        // tall is the only one to move.
+        let mut ring = p;
+        let def = ring.library.get_mut("FRAME").unwrap();
+        let half = |h: i64| CourtyardLoop::rect(Rect::centered(Point::new(0, 0), h, h));
+        def.footprint.courtyard = vec![CourtyardRegion {
+            outline: half(20 * MM),
+            holes: vec![half(16 * MM)],
+        }];
+        def.footprint.body_cavity = Some(BodyCavity {
+            clear_height: Some(3 * MM),
+            ..Default::default()
+        });
+        let low = ring.library.get_mut("R_0603").unwrap();
+        low.footprint.body_height = Some(MM);
+        assert!(Gate::of(&ring, None, None).open().is_empty());
+        ring.library
+            .get_mut("R_0603")
+            .unwrap()
+            .footprint
+            .body_height = Some(4 * MM);
+        let gate = Gate::of(&ring, None, None);
+        assert_eq!(gate.of_kind(Kind::Overlap).len(), 4);
+        let step = gate.placement_step("").unwrap();
+        assert_eq!(step.arguments["footprint_id"], "fp_1", "{}", step.why);
+        // An unknown height holds nothing here, and is said.
+        ring.library
+            .get_mut("R_0603")
+            .unwrap()
+            .footprint
+            .body_height = None;
+        let gate = Gate::of(&ring, None, None);
+        assert!(gate.open().is_empty());
+        assert_eq!(gate.json()["not_judged"]["count"], 4);
     }
 
     #[test]

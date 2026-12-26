@@ -551,6 +551,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             if d - it.shape.radius > 0.0 {
                 continue;
             }
+            // The pads of a part stand in the keep-out it brings.
+            if it.kind == ItemKind::Pad
+                && placement_intel::keepout_owner(r) == Some(it.object_id.as_str())
+            {
+                continue;
+            }
             let label = it.label();
             let what = match it.kind {
                 ItemKind::Track => RegionObject::Tracks,
@@ -790,8 +796,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
 
     f.extend(crate::silk_text::check(p));
 
-    // DRC-007: courtyard overlaps on the same side.
-    f.extend(crate::placement::overlaps(p).into_iter().map(|o| o.finding));
+    let courtyards_unknown = crate::courtyard_overlap::check(p, &mut f);
 
     // DRC-010 / DRC-011: schematic ↔ PCB consistency.
     let nl = netlist::build(p);
@@ -1007,6 +1012,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let pads_unknown = crate::thermal_pads::check(p, geo, &taps, &mut f);
     let marking_unknown = crate::connector_text::check(p, &mut f);
     crate::via_on_pour::check(p, geo, &mut f);
+    crate::stacked_pads::check(p, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
@@ -1015,7 +1021,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
         rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
         rule("DRC-006", "Drill size / annular ring", format!("drill ≥ {}, ring ≥ {}", mm(c.min_drill as f64), mm(c.min_annular_ring as f64)), "Project constraints"),
-        rule("DRC-007", "Courtyard overlap", "", "EAK"),
+        rule("DRC-007", "Courtyard overlap", crate::courtyard_overlap::PARAMETERS, "EAK (ADR-0121)"),
         rule("DRC-008", "Track and pour current capacity", format!("the current each track carries from the supplies to the loads of its net, ΔT {} °C, IPC-2221 k 0.048 on outer / 0.024 on inner layers, copper weight of each track's own layer ({})", c.temp_rise_c, p.pcb.board.stackup.layers.iter().map(|l| format!("{} {} oz", l.layer.name(), l.copper_oz)).collect::<Vec<_>>().join(", ")), "IPC-2221 (via DESK audit; verified_against_standard = false)"),
         rule("DRC-009", "Board outline", "closed simple polygon", "EAK"),
         rule("DRC-010", "Schematic/PCB net consistency", "", "EAK"),
@@ -1121,6 +1127,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(crate::thermal_pads::rule_info());
     rules.push(crate::connector_text::rule_info());
     rules.push(crate::via_on_pour::rule_info());
+    rules.push(crate::stacked_pads::rule_info());
     let not_implemented = vec![
         "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1213,6 +1220,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         (crate::hardware_room::RULE, hardware_unknown),
         (crate::thermal_pads::RULE, pads_unknown),
         (crate::connector_text::RULE, marking_unknown),
+        ("DRC-007", courtyards_unknown),
     ] {
         if let Some(why) = why {
             report = report.degrade(rule, CheckState::Unknown, &why);

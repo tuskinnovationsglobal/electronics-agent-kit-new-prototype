@@ -2,21 +2,22 @@
 //! differ from the schematic (DRC-010). DRC reports them, and the routing gate asks for them alone
 //! (ADR-0122): it has to answer at once, and a full DRC fills every zone first.
 
+use crate::courtyard_overlap::{conflicts, Conflict};
 use crate::report::{finding, Finding, Severity::Error};
-use eak_core::{FootprintInstance, Id, Project, Rect};
+use eak_core::{Id, Project, Rect};
+use eak_engineering::courtyards::{courtyards, Clash, Standing};
 use eak_engineering::netlist::Netlist;
 use std::collections::BTreeMap;
 
-/// From this many enclosed parts on, a courtyard is taken for a filled frame.
-pub const FRAME_PARTS: usize = 3;
-
-/// Two parts on the same side whose courtyards overlap.
+/// Two parts in each other's way, as DRC-007 reports them.
 #[derive(Debug, Clone)]
 pub struct Overlap {
     pub parts: [Id; 2],
-    /// The box both courtyards claim.
+    /// The box around what both claim.
     pub area: Rect,
-    /// Set when one part stands wholly inside the courtyard of the other and clear of its pads.
+    /// The part to move, when moving is the answer: the inner one if it is too tall for a shield.
+    pub mover: Id,
+    /// Set when the shape of the larger part may be what is wrong, not the place of the other one.
     pub enclosed: Option<Enclosed>,
     pub finding: Finding,
 }
@@ -24,111 +25,81 @@ pub struct Overlap {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enclosed {
     pub outer: Id,
-    pub inner: Id,
-    /// Parts that stand inside `outer` in this way.
-    pub parts: usize,
+    /// `outer` holds so many parts that its library courtyard is taken for a frame drawn filled.
+    pub frame: bool,
+    pub advice: String,
 }
 
-/// The courtyard of a placed part, as a box.
-pub fn courtyard(p: &Project, fp: &FootprintInstance) -> Option<Rect> {
-    let def = &p.library.get(&fp.component_id)?.footprint;
-    let (w, h) = fp
-        .rotation
-        .apply_size(def.courtyard_half_w * 2, def.courtyard_half_h * 2);
-    Some(Rect::centered(fp.position, w, h))
-}
-
-fn common(a: &Rect, b: &Rect) -> Rect {
-    let mut r = *a;
-    r.min.x = a.min.x.max(b.min.x);
-    r.min.y = a.min.y.max(b.min.y);
-    r.max.x = a.max.x.min(b.max.x);
-    r.max.y = a.max.y.min(b.max.y);
-    r
-}
-
-/// Whether `inner` lies in the courtyard of `fp` and touches none of its pads.
-fn encloses(p: &Project, fp: &FootprintInstance, outer: &Rect, inner: &Rect) -> bool {
-    if outer == inner || !(outer.contains(inner.min) && outer.contains(inner.max)) {
+/// Whether `inner` lies wholly on the solid courtyard of `outer` and touches none of its pads.
+fn encloses(p: &Project, outer: &Standing, inner: &Standing) -> bool {
+    let (Some(big), Some(small)) = (outer.area.bbox(), inner.area.bbox()) else {
+        return false;
+    };
+    let within = big != small && big.contains(small.min) && big.contains(small.max);
+    if !within || outer.cavity.is_some() || outer.area.outside(&inner.area).is_some() {
         return false;
     }
+    let Some(fp) = p.pcb.footprints.get(outer.id) else {
+        return false;
+    };
     let Some(def) = p.library.get(&fp.component_id) else {
         return false;
     };
     !def.footprint.pads.iter().any(|pad| {
         let (w, h) = fp.rotation.apply_size(pad.size_x, pad.size_y);
-        Rect::centered(p.pad_position(fp, pad), w, h).intersects(inner)
+        Rect::centered(p.pad_position(fp, pad), w, h).intersects(&small)
     })
 }
 
-/// Every pair of parts on one side whose courtyards overlap.
-pub fn overlaps(p: &Project) -> Vec<Overlap> {
-    let placed: Vec<(&FootprintInstance, Rect)> = p
-        .pcb
-        .footprints
-        .values()
-        .filter_map(|f| Some((f, courtyard(p, f)?)))
-        .collect();
-    let mut pairs = vec![];
-    let mut inside: BTreeMap<&str, usize> = BTreeMap::new();
-    for (i, (a, ra)) in placed.iter().enumerate() {
-        for (b, rb) in &placed[i + 1..] {
-            if a.side != b.side || !ra.intersects(rb) {
-                continue;
+/// Every conflict DRC-007 reports, and in words the pairs it could not judge.
+pub fn overlaps(p: &Project) -> (Vec<Overlap>, Vec<String>) {
+    let parts = courtyards(p);
+    let (found, unknown) = conflicts(p, &parts);
+    let standing = |id: &Id| parts.iter().find(|s| s.id == id);
+    let one = |c: Conflict| {
+        let m = c.meeting;
+        let mover = match &m.clash {
+            Clash::TooTall { inner, .. } => inner.clone(),
+            _ => m.a.clone(),
+        };
+        let enclosed = match (&m.clash, c.frame) {
+            (Clash::Overlap, Some(outer)) => Some(Enclosed {
+                outer,
+                frame: true,
+                advice: c.finding.suggested_fix.clone().unwrap_or_default(),
+            }),
+            (Clash::Overlap, None) => {
+                let (a, b) = (standing(&m.a), standing(&m.b));
+                a.zip(b).and_then(|(a, b)| {
+                    let (outer, inner) = match (encloses(p, a, b), encloses(p, b, a)) {
+                        (true, _) => (a, b),
+                        (_, true) => (b, a),
+                        _ => return None,
+                    };
+                    Some(Enclosed {
+                        outer: outer.id.into(),
+                        frame: false,
+                        advice: advice(p, outer.id, inner.id),
+                    })
+                })
             }
-            let outer = if encloses(p, a, ra, rb) {
-                Some((*a, *b))
-            } else if encloses(p, b, rb, ra) {
-                Some((*b, *a))
-            } else {
-                None
-            };
-            if let Some((outer, _)) = outer {
-                *inside.entry(outer.id.as_str()).or_default() += 1;
-            }
-            pairs.push((*a, *b, *ra, common(ra, rb), outer));
+            _ => None,
+        };
+        Overlap {
+            parts: [m.a, m.b],
+            area: m.region,
+            mover,
+            enclosed,
+            finding: c.finding,
         }
-    }
-    pairs
-        .into_iter()
-        .map(|(a, b, ra, area, outer)| {
-            let enclosed = outer.map(|(o, i)| Enclosed {
-                outer: o.id.clone(),
-                inner: i.id.clone(),
-                parts: inside[o.id.as_str()],
-            });
-            let fix = match (outer, &enclosed) {
-                (Some((o, i)), Some(e)) => enclosed_advice(o, i, e.parts),
-                _ => format!(
-                    "Move or rotate {} or {} until their courtyards no longer overlap, or place one of them on the other side of the board.",
-                    a.refdes, b.refdes
-                ),
-            };
-            let finding = finding(
-                "DRC-007",
-                Error,
-                format!("courtyards of {} and {} overlap", a.refdes, b.refdes),
-                vec![a.id.clone(), b.id.clone()],
-                Some(ra.center()),
-            )
-            .fix(fix);
-            Overlap {
-                parts: [a.id.clone(), b.id.clone()],
-                area,
-                enclosed,
-                finding,
-            }
-        })
-        .collect()
+    };
+    (found.into_iter().map(one).collect(), unknown)
 }
 
-fn enclosed_advice(outer: &FootprintInstance, inner: &FootprintInstance, parts: usize) -> String {
-    let (o, part) = (&outer.refdes, &outer.component_id);
-    if parts >= FRAME_PARTS {
-        format!("{o} encloses {parts} parts and none of them touches its pads, so the likely cause is the library courtyard of {part}: a frame, shield or socket drawn as a filled rectangle. Correct that courtyard (import the part again, or edit its footprint); do not move the parts out of {o}.")
-    } else {
-        format!("{} stands inside the courtyard of {o} and clear of its pads. If {o} is a frame, shield or socket, correct the library courtyard of {part}; if {o} has a solid body there, one of the two has to move.", inner.refdes)
-    }
+fn advice(p: &Project, outer: &str, inner: &str) -> String {
+    let (o, i) = (&p.pcb.footprints[outer], &p.pcb.footprints[inner]);
+    let (outer, inner, part) = (&o.refdes, &i.refdes, &o.component_id);
+    format!("{inner} stands inside the courtyard of {outer} and clear of its pads. If {outer} is a frame, shield or socket, correct the library courtyard of {part}; if {outer} has a solid body there, one of the two has to move.")
 }
 
 /// Parts whose pad nets differ from the schematic netlist `nl` (DRC-010).
