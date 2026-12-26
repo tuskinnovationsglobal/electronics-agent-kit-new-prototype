@@ -32,8 +32,9 @@ revision, session and findings: that is the iteration record.
 Rules:
 * Never write project files. The only design write is `design_apply` (or the single-command design
   tools); both go through `Engine::execute`.
-* Plan against the revision you read. A stale plan is refused with `stale_revision`: re-read,
-  re-plan.
+* Plan against the revision you read. A stale `design_plan` is refused with
+  `stale_revision`: re-read, re-plan. The design tools take `planned_at_revision` and then refuse only
+  what others changed (`conflict`).
 * Ids created by a plan (symbols, footprints) are only known after it is applied: read them with
   `list_symbols` and use them in the next plan.
 * Labels come from EAK. Do not write "verified" yourself; report the label `design_report` gives.

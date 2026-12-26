@@ -44,6 +44,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0122:** the routing gate is quick, local and waivable by a person (engine stream R2).
 - **ADR 0132:** parts without a place, compact parking, area budget, floorplan zones, **schema version 18** (branch `fable/r12-floor-zones`).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0125:** a plan is compared with the objects that changed, undo per actor (branch `fable/r5-object-conflicts`).
 - **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).
 - **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).

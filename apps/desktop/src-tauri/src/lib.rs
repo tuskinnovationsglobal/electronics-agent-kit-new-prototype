@@ -850,6 +850,46 @@ pub fn close_project(s: &Session) -> Result<(), String> {
     Ok(())
 }
 
+/// How long the end of the app waits for an edit that is still running.
+const LAST_EDIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The app ends normally: end every terminal, then close every project. The process exits without
+/// dropping its state, so a project left open here keeps its `.lock` and is offered for recovery at
+/// the next start, as after a crash. Terminals go first: an agent in one of them would otherwise take
+/// the freed project and be killed while it holds it.
+pub fn end_session(s: &Session, terminals: Option<&eak_terminal::Manager>) {
+    if let Some(t) = terminals {
+        t.shutdown();
+    }
+    if let Err(e) = close_all_projects(s, LAST_EDIT_WAIT) {
+        eprintln!("eak-desktop: projects not closed: {e}");
+    }
+}
+
+/// Close every open project. An edit that does not end within `wait`, or one that panicked, leaves
+/// the projects locked: they were interrupted, and the next open has to recover them.
+fn close_all_projects(s: &Session, wait: std::time::Duration) -> Result<(), String> {
+    let end = std::time::Instant::now() + wait;
+    let mut guard = loop {
+        match s.engine.try_lock() {
+            Ok(g) => break g,
+            Err(TryLockError::Poisoned(_)) => return Err("an earlier edit failed".into()),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() >= end => {
+                return Err("an edit is still running".into())
+            }
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+        }
+    };
+    guard.active = None;
+    for gone in std::mem::take(&mut guard.engines) {
+        s.advertise(None, gone.dir().map(Path::to_path_buf));
+    }
+    s.release_shared();
+    Ok(())
+}
+
 pub fn current_project(s: &Session) -> Result<Snapshot, String> {
     s.with_engine(|e| snapshot(e))
 }
@@ -2382,11 +2422,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("EAK desktop failed to start")
         .run(|app, event| {
-            // Hang up every terminal session on exit; the saved layout lists them as ended
-            // next time, because processes cannot outlive the app.
+            // The window was closed (or the app quits another way). The saved layout lists the
+            // terminals as ended next time, because processes cannot outlive the app.
             if let tauri::RunEvent::Exit = event {
-                if let Some(t) = app.try_state::<terminal::TerminalState>() {
-                    t.manager.shutdown();
+                let terminals = app.try_state::<terminal::TerminalState>();
+                let manager = terminals.as_ref().map(|t| &*t.manager);
+                if let Some(s) = app.try_state::<Session>() {
+                    end_session(&s, manager);
                 }
             }
         });
