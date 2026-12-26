@@ -565,7 +565,8 @@ impl<'a> Gate<'a> {
 /// it when nothing it asks for may be routed, otherwise narrow the command to the rest of the
 /// board. Returns what is held back, or null.
 pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> Result<Value, Fail> {
-    let (nets, options) = match command {
+    // `whole`: all of it or nothing.
+    let (nets, slot, dry, whole) = match command {
         Command::Batch { commands, .. } => {
             let mut held = Value::Null;
             for c in commands {
@@ -576,14 +577,28 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
             }
             return Ok(held);
         }
-        Command::AutoRoute { nets, options } => (nets, options),
+        Command::AutoRoute { nets, options } => {
+            let whole = options.allow_partial == Some(false);
+            let nets = nets.clone().filter(|n| !n.is_empty());
+            (nets, &mut options.hold, options.dry_run, whole)
+        }
+        Command::RouteDiffPair { pair, hold, .. } => (Some(vec![pair.clone()]), hold, false, true),
         _ => return Ok(Value::Null),
     };
-    options.hold = None;
-    let only = nets.as_deref().filter(|n| !n.is_empty());
-    let gate = Gate::of(p, dir, only);
+    *slot = None;
+    let only = nets.as_deref();
+    // A pair is routed whole, whichever member the call names: the data of both is needed.
+    let both = only.map(|nets| {
+        let pairs = p.constraints.diff_pairs.iter();
+        let named = pairs.filter(|d| nets.iter().any(|n| d.has(n)));
+        let members = named.flat_map(|d| [d.positive.clone(), d.negative.clone()]);
+        let mut all: Vec<String> = nets.iter().cloned().chain(members).collect();
+        all.sort();
+        all.dedup();
+        all
+    });
+    let gate = Gate::of(p, dir, both.as_deref());
     // A dry run writes nothing, so it is answered in any case and says what a real one would meet.
-    let dry = options.dry_run;
     let stop = |asked: &[String]| match dry {
         true => Ok(json!({
             "a_run_now": "refused", "because": gate.blockers(), "waiver": gate.how_to_waive(),
@@ -616,7 +631,7 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
         return stop(only.unwrap_or_default());
     }
     // All or nothing was asked for, and a part of it is held.
-    if options.allow_partial == Some(false) && !held.is_empty() {
+    if whole && !held.is_empty() {
         let held: Vec<String> = held.into_iter().cloned().collect();
         return stop(&held);
     }
@@ -629,7 +644,7 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
         "waiver": gate.how_to_waive(),
         "note": "these nets were not routed and no track or via was laid in the areas of these findings. The routing gate stays closed for them until the findings are fixed",
     });
-    options.hold = Some(hold);
+    *slot = Some(hold);
     Ok(answer)
 }
 
@@ -956,6 +971,38 @@ mod tests {
         let hold = Gate::of(&p, None, None).hold();
         assert!(hold.nets.contains(&"SC".to_string()), "{:?}", hold.nets);
         assert!(!hold.nets.contains(&"FAR".to_string()));
+        // The command that routes a pair waits too, whichever member it names. A pair elsewhere
+        // goes on, with the area of the finding kept clear.
+        let rule = json!({"positive": "FAR", "negative": "SD"});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.diff_pairs.push(rule);
+        let mut e = Engine::in_memory(p.clone());
+        let r = call(&mut e, "RouteDiffPair", json!({"pair": "SC"}));
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+        let far = json!({"type": "RouteDiffPair", "pair": "FAR"});
+        let mut far: Command = serde_json::from_value(far).unwrap();
+        assert!(admit(&p, None, &mut far).is_ok());
+        let Command::RouteDiffPair { hold, .. } = far else {
+            unreachable!()
+        };
+        assert_eq!(hold.unwrap().areas.len(), 1);
+        // A supply on one member without its data holds the call that names the other one.
+        let mut p = board(&[
+            ("R1", "R_0603", 8.0, 8.0, ["+5V", "SA"]),
+            ("R2", "R_0603", 30.0, 8.0, ["+5V", "SA"]),
+        ]);
+        let rule = json!({"positive": "SA", "negative": "+5V"});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.diff_pairs.push(rule);
+        let kinds = |nets: &[&str]| {
+            let c = json!({"type": "AutoRoute", "nets": nets});
+            let mut c: Command = serde_json::from_value(c).unwrap();
+            let Err(Fail(_, message, _)) = admit(&p, None, &mut c) else {
+                return String::new();
+            };
+            message
+        };
+        assert!(kinds(&["SA"]).contains("+5V"), "{}", kinds(&["SA"]));
     }
 
     /// A net that has nothing to do with the overlap is routed around it, not through it.

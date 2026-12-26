@@ -70,3 +70,21 @@ reach. What stands under the grid is decided earlier, at placement. So there is 
   plan is made again with them there, and the placement is offered only if fewer balls stay blocked.
 - **`ApplyFanout`** (command) lays the plan as `AddTrack` and `AddVia` steps in one edit.
 - The layer of a ball is an estimate from the tracks that fit between vias, and the plan says so.
+
+## One pair, one net
+
+A person routes the critical pairs first and by intent. `AutoRoute` offered no way to say where, and length
+matching ran only as a by-product of a run. Both use the router's own pair and serpentine code:
+
+- **`RouteDiffPair`** (command) routes one declared pair coupled or refuses with the reason; it never falls back
+  to two single nets. `layer` holds the coupled part to one layer, `via_points` say where it changes to that
+  layer and back. `match_to` gives it the length of a routed net or pair with bumps in the common centreline,
+  so both members grow alike. It is a routing run, so the routing gate holds it.
+- **`TuneLength`** (command) adds bumps to the tracks of a routed net or a length group, up to a target and
+  within a tolerance, both measured from driver to receiver as DRC-040 does. A net that stays outside is
+  reported with how far off it is and how much would fit. Nothing is shortened, and one member of a pair is
+  never lengthened alone.
+- **`analyze_length_matching`** (read tool) works from pin positions before routing: which pairs arrive with their
+  members swapped (also the placement finding `PLACE-PAIR-SWAPPED`), and whether a length group is likely to
+  fit. The area its bumps need is compared with the free room round its pins; the limits (35 % and 70 %) are
+  EAK defaults and the answer is an estimate, never a passed check.

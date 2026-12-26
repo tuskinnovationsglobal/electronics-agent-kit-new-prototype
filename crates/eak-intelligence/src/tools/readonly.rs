@@ -84,6 +84,12 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "analyze_length_matching",
+            "What the placement means for pairs and length groups, before routing; nothing is written. Every declared differential pair with the two parts it runs between and whether its members arrive swapped (they would have to cross). Every length group with the length of each net (from pin positions, or along its tracks once routed), the length each has to gain, the area that takes against the free room round the pins, and feasibility: likely, tight, unlikely, or unknown with what is missing. Estimates, no check: move parts while it is cheap.",
+            obj(&[], &[]),
+            true,
+        ),
+        tool(
             "plan_fanout",
             "Fan-out plan of a ball grid, before or after placement is fixed; nothing is written. Per connected ball: its ring, how it escapes (on its own layer, by a via beside it, by a via in it), the exact via position and the layer it leaves on, in routing order. Also how many tracks fit per channel and layer, and every ball that cannot escape with the pads or tracks in the way, which includes parts on the other side. When parts under the grid block balls, `suggestion` gives a placement of them and the via shift that lets more out, checked by planning again. ApplyFanout lays the plan.",
             obj(&fanout_fields(), &["footprint_id"]),
@@ -606,6 +612,15 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         }
         "analyze_unrouted" => analyze_unrouted(p, args),
         "plan_fanout" => plan_fanout(p, args),
+        "analyze_length_matching" => {
+            let plan = eak_engineering::length_plan::analyze(p);
+            serde_json::to_value(&plan)
+                .map(|mut v| {
+                    v["revision"] = json!(p.revision);
+                    v
+                })
+                .map_err(|e| e.to_string())
+        }
         "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),

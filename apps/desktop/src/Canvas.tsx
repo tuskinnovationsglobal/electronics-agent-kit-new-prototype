@@ -46,6 +46,8 @@ interface Props {
    * the Canvas2D renderer, takes the row's height. The schematic keeps the bare SVG.
    */
   boxed?: boolean;
+  /** Whether a double-click at this view point fits the drawing (default: always, outside tools). */
+  fitOnDoubleClick?: (x: number, y: number, e: ReactMouseEvent<SVGSVGElement>) => boolean;
   /** Right-click on the canvas (the editor opens its context menu; slice B3). */
   onContextMenu?: (e: ReactMouseEvent<SVGSVGElement>) => void;
 }
@@ -72,7 +74,7 @@ interface PointerSample {
   buttons: number;
 }
 
-export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo, onDrag, onDropTarget, underlay, overlay, scene, onContextMenu, mirror = false, boxed = false }: Props) {
+export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo, onDrag, onDropTarget, underlay, overlay, scene, onContextMenu, fitOnDoubleClick, mirror = false, boxed = false }: Props) {
   const mirrorRef = useRef(mirror);
   mirrorRef.current = mirror;
   /** Pane x of a client x: measured from the right edge while the view is mirrored. */
@@ -263,8 +265,9 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
         // Middle button: no browser auto-scroll, the drag pans the view instead.
         if (e.button === 1) e.preventDefault();
       }}
-      onDoubleClick={() => {
-        if (!tool) setVb(fit(bounds));
+      onDoubleClick={(e) => {
+        const p = fitOnDoubleClick ? toView(e) : null;
+        if (!tool && !(p && fitOnDoubleClick && !fitOnDoubleClick(p[0], p[1], e))) setVb(fit(bounds));
       }}
       onContextMenu={onContextMenu}
       onDragEnter={(e) => {
