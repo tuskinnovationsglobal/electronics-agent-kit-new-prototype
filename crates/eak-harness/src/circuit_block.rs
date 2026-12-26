@@ -86,6 +86,7 @@ mod tests {
             kind: NetKind::Signal,
             port: port.map(String::from),
             voltage_v: None,
+            current_a: None,
             existing: false,
             pins: vec![PlanPin {
                 part: 0,
