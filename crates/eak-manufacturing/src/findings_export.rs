@@ -146,6 +146,7 @@ mod tests {
             measured: None,
             required: None,
             suggested_fix: Some("Wire it".into()),
+            trace: Default::default(),
         }];
         let csv = findings_csv(&r);
         let lines: Vec<&str> = csv.lines().collect();

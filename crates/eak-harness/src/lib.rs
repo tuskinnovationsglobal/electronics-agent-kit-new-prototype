@@ -73,6 +73,7 @@ pub(crate) mod ownership;
 pub mod parts;
 pub(crate) mod person;
 pub mod proposal;
+pub mod provenance;
 mod quick;
 pub mod rework;
 pub mod route;

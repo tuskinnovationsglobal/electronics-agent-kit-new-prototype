@@ -100,6 +100,7 @@ mod tests {
             revision_after: after,
             actor: "agent".into(),
             command: "X".into(),
+            commands: vec![],
             changes: paths
                 .iter()
                 .map(|p| Change {

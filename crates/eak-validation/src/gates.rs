@@ -77,6 +77,123 @@ impl GateReport {
     }
 }
 
+/// Warnings that hold the PCB gate like errors: a net that goes nowhere, and a board nobody can
+/// program (ADR-0105). They stay warnings while the schematic is being drawn.
+pub const HOLDING: [&str; 2] = ["ERC-034", "ERC-035"];
+
+/// The rules behind each gate that reads findings, with the severity from which one fails it.
+const GATE_RULES: &[(&str, &[(&str, Severity)])] = &[
+    (
+        "no_shorts",
+        &[("DRC-003", Severity::Error), ("DRC-032", Severity::Error)],
+    ),
+    (
+        "required_pads_connected",
+        &[("DRC-004", Severity::Error), ("DRC-011", Severity::Error)],
+    ),
+    (
+        "net_connectivity",
+        &[("DRC-010", Severity::Error), ("DRC-012", Severity::Warning)],
+    ),
+    (
+        "clearances",
+        &[
+            ("DRC-002", Severity::Error),
+            ("DRC-029", Severity::Error),
+            ("DRC-018", Severity::Error),
+            ("DRC-034", Severity::Error),
+            ("DRC-005", Severity::Error),
+            ("DRC-032", Severity::Error),
+        ],
+    ),
+    (
+        "annular_ring",
+        &[
+            ("DRC-006", Severity::Error),
+            ("DRC-019", Severity::Error),
+            ("DRC-035", Severity::Error),
+        ],
+    ),
+    ("board_outline", &[("DRC-009", Severity::Error)]),
+    (
+        "stackup",
+        &[
+            ("DRC-016", Severity::Warning),
+            ("DRC-017", Severity::Warning),
+            ("DRC-033", Severity::Error),
+        ],
+    ),
+    (
+        "copper_continuity",
+        &[
+            ("DRC-013", Severity::Warning),
+            ("DRC-014", Severity::Warning),
+        ],
+    ),
+    (
+        "electrical_constraints",
+        &[
+            ("DRC-008", Severity::Error),
+            ("DRC-014", Severity::Error),
+            ("DRC-028", Severity::Error),
+        ],
+    ),
+    (
+        "part_ratings",
+        &[
+            ("ERC-011", Severity::Error),
+            ("ERC-022", Severity::Error),
+            ("ERC-023", Severity::Error),
+            ("ERC-024", Severity::Error),
+        ],
+    ),
+    (
+        "mechanical_fit",
+        &[
+            ("MECH-001", Severity::Error),
+            ("MECH-002", Severity::Error),
+            ("MECH-003", Severity::Error),
+            ("MECH-004", Severity::Error),
+            ("MECH-005", Severity::Error),
+        ],
+    ),
+];
+
+fn rules_of(gate: &str) -> &'static [(&'static str, Severity)] {
+    GATE_RULES
+        .iter()
+        .find(|(id, _)| *id == gate)
+        .map_or(&[], |(_, rules)| rules)
+}
+
+/// The gates a finding holds (ADR-0128): the stage gates `pcb_sync`, `routing` and `release`, and
+/// the gates of [`evaluate`]. `severity` is the one at default settings.
+pub fn blocked_by(rule: &str, severity: Severity) -> Vec<&'static str> {
+    let error = severity == Severity::Error;
+    let (erc, sch) = (rule.starts_with("ERC-"), rule.starts_with("SCH-"));
+    let mut out = vec![];
+    if (erc || sch) && (error || HOLDING.contains(&rule)) {
+        out.push("pcb_sync");
+    }
+    if ["DRC-007", "DRC-010"].contains(&rule) {
+        out.push("routing");
+    }
+    let hit = |(id, min): &(&str, Severity)| *id == rule && severity >= *min;
+    let mut gates: Vec<&str> = GATE_RULES
+        .iter()
+        .filter(|(_, rules)| rules.iter().any(hit))
+        .map(|(gate, _)| *gate)
+        .collect();
+    if error && rule.starts_with("DFM-") {
+        gates.push("fabricator_capability");
+    }
+    if (error && !sch) || !gates.is_empty() {
+        out.push("release");
+    }
+    out.extend(gates);
+    out
+}
+
 fn short(hash: &str) -> &str {
     &hash[..hash.len().min(12)]
 }
@@ -143,13 +260,13 @@ fn from_findings(
     gate_from(id, title, r, rule_ids, hits, required)
 }
 
-/// Required gate over `rules` of `r`: `FAIL` on an error finding, else `UNKNOWN` when any of the
+/// Required gate over its rules in `r`: `FAIL` on an error finding, else `UNKNOWN` when any of the
 /// rules could not be evaluated.
-fn rules_gate(id: &str, title: &str, r: &Report, rules: &[&str]) -> Gate {
-    let at_error: Vec<_> = rules.iter().map(|&rule| (rule, Severity::Error)).collect();
-    let mut g = from_findings(id, title, r, &at_error, true);
+fn rules_gate(id: &str, title: &str, r: &Report) -> Gate {
+    let rules = rules_of(id);
+    let mut g = from_findings(id, title, r, rules, true);
     for rr in &r.rule_results {
-        if rules.contains(&rr.rule_id.as_str()) && rr.state == CheckState::Unknown {
+        if rules.iter().any(|(id, _)| rr.rule_id == *id) && rr.state == CheckState::Unknown {
             let why = format!("{} is UNKNOWN: {}", rr.rule_id, rr.reason);
             unknown_unless_failed(&mut g, why);
         }
@@ -262,7 +379,6 @@ fn apply_rule_config(p: &Project, gates: &mut [Gate]) {
 /// Evaluate every gate for the current revision. `fab` is the fabricator capability profile
 /// the board is meant for; without one the capability gate is `UNKNOWN`.
 pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
-    use Severity::{Error, Warning};
     // Gates run every rule at its default severity (ADR-0046): a severity override in the
     // project changes how findings are shown, never whether a gate passes.
     let at_defaults = {
@@ -279,7 +395,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "no_shorts",
         "No short circuits between nets",
         &drc,
-        &[("DRC-003", Error), ("DRC-032", Error)],
+        rules_of("no_shorts"),
         true,
     );
     if !has_copper {
@@ -291,7 +407,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "required_pads_connected",
         "Every required pad connected (no unrouted connections, no missing footprints)",
         &drc,
-        &[("DRC-004", Error), ("DRC-011", Error)],
+        rules_of("required_pads_connected"),
         true,
     );
     if !has_footprints {
@@ -306,7 +422,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "net_connectivity",
         "Board connectivity matches the schematic; no dangling copper",
         &drc,
-        &[("DRC-010", Error), ("DRC-012", Warning)],
+        rules_of("net_connectivity"),
         true,
     );
     if !has_footprints {
@@ -321,14 +437,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "clearances",
         "Track, pad, via and zone clearances (net class, voltages, insulation, holes, board edge)",
         &drc,
-        &[
-            ("DRC-002", Error),
-            ("DRC-029", Error),
-            ("DRC-018", Error),
-            ("DRC-034", Error),
-            ("DRC-005", Error),
-            ("DRC-032", Error),
-        ],
+        rules_of("clearances"),
         true,
     );
     if !has_copper {
@@ -344,14 +453,16 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         unknown_unless_failed(&mut g, format!("{} is UNKNOWN: {}", rr.rule_id, rr.reason));
     }
     // Net-class clearance applies to every net; the voltage part only to declared nets.
-    g.reasons.extend(drc::undeclared_nets_not_evaluated(p));
+    let undeclared = drc::undeclared_nets_not_evaluated(p);
+    let short = undeclared.iter().map(|t| crate::report::shortened(t));
+    g.reasons.extend(short);
     gates.push(g);
 
     gates.push(from_findings(
         "annular_ring",
         "Drill sizes, slot dimensions, annular rings and hole spacing",
         &drc,
-        &[("DRC-006", Error), ("DRC-019", Error), ("DRC-035", Error)],
+        rules_of("annular_ring"),
         true,
     ));
 
@@ -359,7 +470,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "board_outline",
         "Closed, simple board outline",
         &drc,
-        &[("DRC-009", Error)],
+        rules_of("board_outline"),
         true,
     ));
 
@@ -367,11 +478,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "stackup",
         "Valid layer stackup, layer assignments and via spans",
         &drc,
-        &[
-            ("DRC-016", Warning),
-            ("DRC-017", Warning),
-            ("DRC-033", Error),
-        ],
+        rules_of("stackup"),
         true,
     );
     let st_errors = p.pcb.board.stackup.validate();
@@ -392,7 +499,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "copper_continuity",
         "Copper zones: no isolated islands, thermal-relief spokes connect",
         &drc,
-        &[("DRC-013", Warning), ("DRC-014", Warning)],
+        rules_of("copper_continuity"),
         true,
     ));
 
@@ -404,7 +511,7 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "electrical_constraints",
         "Declared electrical constraints met (track and relief current capacity, DC voltage drop)",
         &drc,
-        &[("DRC-008", Error), ("DRC-014", Error), ("DRC-028", Error)],
+        rules_of("electrical_constraints"),
         true,
     );
     // A declared allowed drop the copper model could not evaluate is never passed.
@@ -469,7 +576,6 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "part_ratings",
         "Part voltage, current and power ratings hold under the declared net conditions",
         &erc::run(&at_defaults),
-        &["ERC-011", "ERC-022", "ERC-023", "ERC-024"],
     ));
 
     // Mechanical fit (MECH-001..005): height limits, body collisions, 3D data, the declared
@@ -479,7 +585,6 @@ pub fn evaluate(p: &Project, fab: Option<&FabProfile>) -> GateReport {
         "mechanical_fit",
         "Part heights, body collisions and enclosure mounting holes within the declared limits",
         &mech::run(&at_defaults),
-        &["MECH-001", "MECH-002", "MECH-003", "MECH-004", "MECH-005"],
     ));
 
     // Return-path continuity: advisory (a signal-integrity concern, not a fabrication fault),

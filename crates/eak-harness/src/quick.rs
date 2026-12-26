@@ -9,6 +9,7 @@ use crate::tools::{ErrorCode, Fail};
 use eak_core::{Point, Project, Rect};
 use eak_runtime::command::NewFinding;
 use eak_runtime::Engine;
+use eak_validation::digest::{self, Query};
 use eak_validation::fast::{self, State};
 use eak_validation::partial::{self, Scope};
 use eak_validation::{erc, Finding};
@@ -22,15 +23,16 @@ const LIMIT: Duration = Duration::from_millis(2_500);
 /// Findings quoted when a batch is refused.
 const QUOTED: usize = 20;
 
-/// The arguments of `run_check`.
+/// The arguments of `run_check` that narrow a run; `tools::check_args` adds those that choose what
+/// is shown.
 pub(crate) fn schema() -> Value {
     let texts = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
     let corner = json!({"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
                         "required": ["x", "y"], "additionalProperties": false});
     json!({
-        "check": {"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"},
+        "check": {"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"]},
         "tier": {"type": "string", "enum": ["fast", "full"], "description": "drc. fast: shorts, clearance, board edge, holes and connectivity in seconds, the rest reported as not run. Default full"},
-        "rules": texts("drc: only these rules"),
+        "rules": texts("only these rules; a drc then runs in part"),
         "nets": texts("drc: only on these nets"),
         "objects": texts("drc: only on these object ids"),
         "region": {"type": "object", "properties": {"min": corner.clone(), "max": corner}, "required": ["min", "max"],
@@ -76,12 +78,19 @@ pub(crate) fn partial_check(engine: &Engine, args: &Value) -> Result<Option<Valu
         objects: texts(args, "objects"),
     };
     let since = args["since_revision"].as_u64();
-    if scope.is_full() && since.is_none() {
+    // Every other check runs whole, and `rules` chooses what is shown of it.
+    let narrowed = Scope {
+        rules: vec![],
+        ..scope.clone()
+    };
+    if narrowed.is_full() && since.is_none() && (check != "drc" || scope.rules.is_empty()) {
         return Ok(None);
     }
     if check != "drc" {
         return Err(invalid(
-            format!("tier, rules, nets, objects, region and since_revision are for the check drc, not {check}"),
+            format!(
+                "tier, nets, objects, region and since_revision are for the check drc, not {check}"
+            ),
             json!({"check": "drc", "tier": "fast"}),
         ));
     }
@@ -97,9 +106,17 @@ pub(crate) fn partial_check(engine: &Engine, args: &Value) -> Result<Option<Valu
         )),
     };
     let earlier = earlier.as_ref().map(|(p, r)| (p, *r));
-    let report =
-        partial::run(engine.project(), &scope, earlier).map_err(|e| invalid(e, retry.clone()))?;
-    let coverage = report.coverage.as_ref();
+    let mut query = Query::from_args(args).map_err(|e| invalid(e, retry.clone()))?;
+    // The run itself is held to them.
+    query.rules.clear();
+    let mut reports = [
+        partial::run(engine.project(), &scope, earlier).map_err(|e| invalid(e, retry.clone()))?
+    ];
+    crate::provenance::annotate(engine.dir(), engine.project(), &mut reports);
+    crate::tools::known_filters(&reports, &query)?;
+    let [mut report] = reports;
+    let coverage = report.coverage.clone();
+    let coverage = coverage.as_ref();
     let statement = coverage.map_or("", |c| c.statement.as_str());
     let ran = |id: &str| coverage.is_some_and(|c| c.rules_run.iter().any(|r| r == id));
     let mut not_checked = flow::not_checked(&report);
@@ -114,12 +131,11 @@ pub(crate) fn partial_check(engine: &Engine, args: &Value) -> Result<Option<Valu
         "seconds": start.elapsed().as_secs_f64(),
         "note": "a partial run is not stored as evidence and no gate accepts it",
     });
-    let mut r = serde_json::to_value(&report).unwrap_or(Value::Null);
-    if let Some(m) = r.as_object_mut() {
-        // One line a rule that did not run says nothing the coverage does not.
-        m.remove("rules");
-        m.remove("rule_results");
-    }
+    // What did not run is in the coverage, once.
+    report.causes.retain(|c| c.findings > 0);
+    report.not_evaluated.retain(|n| ran(&n.rule_id));
+    let mut r = digest::report(&report, &query);
+    r["coverage"] = json!(coverage);
     out["reports"] = json!([r]);
     Ok(Some(out))
 }

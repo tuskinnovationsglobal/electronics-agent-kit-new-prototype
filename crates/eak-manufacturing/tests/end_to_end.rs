@@ -366,6 +366,7 @@ fn unknown_mechanical_fit_keeps_the_package_draft() {
         measured: None,
         required: None,
         suggested_fix: None,
+        trace: Default::default(),
     });
     let out = compile(e.project(), &[&a, &b, &m, &d], &dir).unwrap();
     assert_eq!(out.status, PackageStatus::Draft);

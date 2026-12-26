@@ -1264,6 +1264,16 @@ impl Command {
             .unwrap_or_default()
     }
 
+    /// The commands inside a batch, each named once; empty for any other command.
+    pub fn inner_names(&self) -> Vec<String> {
+        let Command::Batch { commands, .. } = self else {
+            return vec![];
+        };
+        let names: std::collections::BTreeSet<String> =
+            commands.iter().map(Command::name).collect();
+        names.into_iter().collect()
+    }
+
     /// The approval class. A deletion is `Destructive` when it removes work that one or two
     /// commands cannot put back: a part or its placement, a sheet, a copper pour, an area rule, a
     /// board cut-out, a requirement item, or all routing. Deleting one connection or drawing (a

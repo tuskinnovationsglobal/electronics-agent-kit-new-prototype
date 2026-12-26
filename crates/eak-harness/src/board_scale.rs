@@ -72,7 +72,7 @@ fn board_scale_sync_and_stage() {
         (e, delta)
     });
     assert!(delta["now"]["drc"].is_string(), "{delta}");
-    let (_, stage) = timed("design_stage", || crate::stage::status(&e));
+    let (_, stage) = timed("design_stage", || crate::stage::status(&e, false));
     // The facts are kept for the same project, as they are between two calls of one session.
     timed("facts again", || Facts::of(e.project()));
     println!("  together {} ms", (whole + stage).as_millis());

@@ -510,6 +510,7 @@ impl Engine {
         op: &str,
         actor: &str,
         command: &str,
+        commands: Vec<String>,
         changes: &[Change],
     ) -> Result<(), CommandError> {
         let unlocked = self.dir.is_some() && self._lock.is_none();
@@ -528,6 +529,7 @@ impl Engine {
                 revision_after: next.revision,
                 actor: actor.into(),
                 command: command.into(),
+                commands,
                 changes: changes.to_vec(),
                 timestamp_ms: store::now_ms(),
             };
@@ -553,6 +555,7 @@ impl Engine {
         let op = op_id();
         let class = req.command.class();
         let name = req.command.name();
+        let inner = req.command.inner_names();
         let before_rev = self.project.revision;
         let mut resp = CommandResponse {
             op_id: op.clone(),
@@ -617,8 +620,17 @@ impl Engine {
             }
             Ok((next, applied, changes)) => {
                 let actor = req.actor.label();
-                if let Err(e) = self.commit(next, EntryKind::Do, None, &op, &actor, &name, &changes)
-                {
+                let result = self.commit(
+                    next,
+                    EntryKind::Do,
+                    None,
+                    &op,
+                    &actor,
+                    &name,
+                    inner,
+                    &changes,
+                );
+                if let Err(e) = result {
                     resp.error = Some(e);
                     self.emit(
                         "command_failed",
@@ -726,6 +738,7 @@ impl Engine {
             &op,
             &actor.label(),
             what,
+            vec![],
             &[],
         ) {
             let stack = if is_undo {
@@ -886,6 +899,7 @@ impl Engine {
             &op,
             &actor.label(),
             "RestoreCheckpoint",
+            vec![],
             &changes,
         ) {
             resp.error = Some(e);

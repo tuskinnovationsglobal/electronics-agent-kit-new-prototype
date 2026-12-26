@@ -265,6 +265,7 @@ mod tests {
                 revision_after: 1,
                 actor: actor.into(),
                 command: "Batch".into(),
+                commands: vec![],
                 changes: vec![Change {
                     path: path.split('.').map(String::from).collect(),
                     key: Some(id.as_str().unwrap().into()),
