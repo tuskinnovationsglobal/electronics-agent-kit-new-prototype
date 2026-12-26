@@ -94,6 +94,8 @@ const BEND: u32 = 5;
 const CROSS: u32 = 20;
 /// Longest way round a part to join two of its own pins, instead of naming both (cost).
 const ROUND_LIMIT: u32 = 60;
+/// Free space around a larger part that joins the function of another one, mm.
+const AIR: f64 = 7.0;
 /// Longest wire inside a block, and longest wire between two pins of one supply (cost).
 const WIRE_LIMIT: u32 = 220;
 const SUPPLY_LIMIT: u32 = 24;
@@ -2426,12 +2428,18 @@ impl<'a> Ctx<'a> {
             .into_iter()
             .map(|pose| (pose, self.outline(part, pose)))
             .collect();
-        for window in [WINDOW, 4 * WINDOW] {
+        let large = nets.len() > 2;
+        for (window, air) in [(WINDOW, AIR), (4 * WINDOW, AIR), (4 * WINDOW, 0.0)] {
+            // Larger parts of one function stand apart, with room for what goes between them.
+            let crowds = |o: &Outline, at: Point| {
+                let b = moved(o.hull(), pos(at)).inflate(air);
+                large && air > 0.0 && c.boxes.iter().any(|x| x.overlaps(&b))
+            };
             let mut first: Option<(usize, Point)> = None;
-            let large = self.parts[part].nets.len() != 2 && self.on_path(part);
+            let path = self.parts[part].nets.len() != 2 && self.on_path(part);
             let flows = match source {
                 Some(plug) if plug == part => -1.0,
-                _ if self.in_series(part) || large || self.parts[part].antenna => 1.0,
+                _ if self.in_series(part) || path || self.parts[part].antenna => 1.0,
                 _ => 0.0,
             };
             let spots = self.spots(c, nets, &targets, &poses, window, flows);
@@ -2446,7 +2454,7 @@ impl<'a> Ctx<'a> {
                         continue;
                     }
                     let (pose, outline) = &poses[spot.pose];
-                    if !c.fits(outline, spot.at, nets) {
+                    if crowds(outline, spot.at) || !c.fits(outline, spot.at, nets) {
                         continue;
                     }
                     first.get_or_insert((spot.pose, spot.at));

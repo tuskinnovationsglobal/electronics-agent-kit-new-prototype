@@ -43,11 +43,13 @@ eak call add_circuit_block '{
   warning names the other net. Bind it to join them: `"net_bindings": {"reset": "NRST"}`. The
   same goes for the `out` port of `reset_button`, which is `<button>_OUT` until you bind it.
 * `position` (top-left corner) and `sheet_id` are optional: EAK takes the first free area of the
-  first sheet. When there is none the call is refused; add a sheet and pass its id.
+  first sheet. When there is none the sheet grows (A4, A3, A2, A1) and a warning says so. Without a
+  `position`, on a sheet where nobody placed parts by hand, the whole sheet is laid out again
+  (ADR-0110), so the block comes out as a finished drawing.
 * `passive_size` (default 0603) is a minimum: a part grows where its power or voltage rating
   needs it.
-* To tidy a finished sheet run `LayoutSchematic` (ADR-0076). It re-places every part on the sheet, so
-  use it once at the end, not after each block.
+* After placing other parts yourself run `LayoutSchematic` (ADR-0076) once at the end. It re-places
+  every part on the sheet.
 
 The response has `circuit_block`: `parts` (refdes, symbol id, value), `ports` (each port with its net
 name and the pins on it; label a pin elsewhere with exactly that name to join it), `nets` (name, port, pins),
