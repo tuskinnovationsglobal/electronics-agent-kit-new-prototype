@@ -2,7 +2,7 @@
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
-use eak_core::{CopperLayer, DiffPairRule, Point, Project, Stackup, Track, Zone, FR4_ER};
+use eak_core::{CopperLayer, DiffPairRule, LayerKind, Point, Project, Stackup, Track, Zone, FR4_ER};
 use eak_engineering::impedance;
 use eak_validation::{drc, CheckState, Report};
 
@@ -106,6 +106,56 @@ fn skew_gap_and_impedance_pass_and_fail() {
     assert!((skew.measured.as_ref().unwrap().value - 0.5).abs() < 1e-6);
     let zf = r.findings.iter().find(|f| f.rule_id == "DRC-026").unwrap();
     assert!((zf.measured.as_ref().unwrap().value - z).abs() < 1e-6);
+}
+
+/// The pair on In2 of a six-layer board whose dielectrics alternate between `er` (prepreg) and 4.5
+/// (core), with ground on the planes around it.
+fn inner_board(er: f64) -> Project {
+    let mut rule = pair();
+    rule.gap = Some(mm(0.15));
+    let mut p = board(20.0, rule);
+    let mut st = Stackup::multilayer(6, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER);
+    st.layers[3].kind = LayerKind::Plane;
+    for i in [0, 2, 4] {
+        st.layers[i].er = er;
+    }
+    p.pcb.board.stackup = st;
+    for t in p.pcb.tracks.values_mut() {
+        t.layer = CopperLayer::Inner(2);
+    }
+    let mut below = p.pcb.zones["gnd"].clone();
+    below.id = "gnd3".into();
+    below.layer = CopperLayer::Inner(3);
+    p.pcb.zones.insert("gnd3".into(), below);
+    p
+}
+
+/// Regression: an inner layer with a core on one side and a prepreg on the other left DRC-026
+/// UNKNOWN, "mixed dielectric is not modelled".
+#[test]
+fn a_pair_between_core_and_prepreg_is_judged() {
+    let mut p = inner_board(4.3);
+    let st = &p.pcb.board.stackup;
+    let g = impedance::geometry(st, CopperLayer::Inner(2)).unwrap();
+    let z = impedance::zdiff(g, mm(0.15), mm(0.15)).ohm().unwrap();
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z);
+    let r = drc::run(&p);
+    assert_eq!(states(&r)[2], CheckState::Pass, "{}", reason(&r, "DRC-026"));
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z * 1.3);
+    assert_eq!(states(&drc::run(&p))[2], CheckState::Fail);
+}
+
+/// Two dielectrics too far apart stay UNKNOWN, and the layer is named before a track is laid.
+#[test]
+fn a_layer_that_cannot_be_modelled_is_named_before_routing() {
+    let mut p = inner_board(2.2);
+    p.constraints.diff_pairs[0].target_zdiff_ohm = Some(100.0);
+    p.pcb.tracks.clear();
+    let r = drc::run(&p);
+    assert_eq!(states(&r)[2], CheckState::Unknown);
+    let why = reason(&r, "DRC-026");
+    assert!(why.contains("a member has no tracks"), "{why}");
+    assert!(why.contains("In2.Cu") && why.contains("mixed"), "{why}");
 }
 
 /// A target impedance without tolerance or skew limit is judged with EAK's defaults.

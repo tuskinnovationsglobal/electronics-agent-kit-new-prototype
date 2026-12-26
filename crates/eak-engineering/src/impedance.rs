@@ -17,7 +17,18 @@
 //!   microstrip `Zdiff = 2 Z0 (1 - 0.48 exp(-0.96 s/h))`, stripline `Zdiff = 2 Z0 (1 - 0.347 exp(-2.9 s/b))`;
 //! * edge-coupled offset stripline: eq. 4-10 applied to the symmetric line each plane would make
 //!   on its own (`b = 2 h1 + t` and `b = 2 h2 + t`), the two halves in parallel. This superposition
-//!   is EAK's own step, not a published equation; it equals eq. 4-10 when the planes are equidistant.
+//!   is EAK's own step, not a published equation; it equals eq. 4-10 when the planes are equidistant;
+//! * an inner layer between two dielectrics (a core on one side, a prepreg on the other, ADR-0130):
+//!   the equations above with an effective permittivity. A quasi-TEM line has
+//!   `Z0 = Z0(air) / sqrt(er_eff)`, `er_eff = C / C(air)`. With the strip in the boundary plane of the
+//!   two dielectrics the capacitances to the two planes add, so `er_eff` is the mean of the two
+//!   permittivities weighted with the capacitance of each side (each side half of the symmetric line
+//!   its plane would make, eq. 4-5). For equal distances and a thin strip this is exact:
+//!   `(er1 + er2) / 2`, because the boundary is a line of symmetry of the field. Dielectrics one
+//!   behind the other on the way to one plane are capacitors in series: `sum(d) / sum(d / er)`.
+//!   Capacitance never falls when a permittivity rises (Thomson's theorem), so the impedance lies
+//!   between those of the whole cross-section filled with the highest and with the lowest one: that
+//!   range is given with the value. Above [`MAX_ER_RATIO`] between them the answer is `Unknown`.
 //!
 //! `h` is the dielectric to the reference plane, `t` the copper thickness (oz x 34.8 µm), `b` the
 //! plane-to-plane spacing, `s` the edge-to-edge gap. All come from the EAK-IR stack-up; a missing
@@ -48,6 +59,14 @@ pub const DIFF_MICROSTRIP: &str =
     "IPC-2141A eq. 4-9 edge-coupled microstrip: Zdiff = 2 Z0 (1 - 0.48 exp(-0.96 s/h))";
 pub const DIFF_STRIPLINE: &str =
     "IPC-2141A eq. 4-10 edge-coupled stripline: Zdiff = 2 Z0 (1 - 0.347 exp(-2.9 s/b))";
+pub const MIXED_DIELECTRIC: &str =
+    "effective permittivity of the dielectrics above and below, weighted with the capacitance to each plane (ADR-0130)";
+pub const MIXED_COVER: &str =
+    "middle of the values for the lowest and the highest permittivity around the track (ADR-0130)";
+/// Largest ratio between the permittivities around a track that is modelled. The value is then
+/// known to within about 10 %, no worse than the closed-form equations themselves; a core and a
+/// prepreg of the FR-4 family are near 1.05, a hydrocarbon laminate on FR-4 near 1.3.
+pub const MAX_ER_RATIO: f64 = 1.44;
 pub const DIFF_OFFSET_STRIPLINE: &str =
     "edge-coupled offset stripline: IPC-2141A eq. 4-10 for each plane, halves in parallel (EAK superposition)";
 
@@ -73,6 +92,26 @@ pub enum Geometry {
         t_mm: f64,
         er: f64,
     },
+    /// Inner layer between two planes with different dielectrics towards them: `h1` and `er1` to
+    /// the nearer plane, `h2` and `er2` to the farther one.
+    MixedStripline {
+        h1_mm: f64,
+        h2_mm: f64,
+        t_mm: f64,
+        er1: f64,
+        er2: f64,
+        /// Lowest and highest permittivity of any dielectric between the planes.
+        er_min: f64,
+        er_max: f64,
+    },
+    /// Embedded microstrip whose cover is not the dielectric it stands on.
+    MixedEmbeddedMicrostrip {
+        h_mm: f64,
+        surface_mm: f64,
+        t_mm: f64,
+        er_min: f64,
+        er_max: f64,
+    },
 }
 
 /// An impedance figure or the reason it cannot be given.
@@ -83,6 +122,10 @@ pub enum Estimate {
         ohm: f64,
         formula: String,
         geometry: Geometry,
+        /// Between two dielectrics: the lowest and highest value their permittivities allow. The
+        /// tolerance of the equation itself comes on top.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range_ohm: Option<[f64; 2]>,
     },
     /// Not computed: `missing` names the input that is absent or outside the model.
     Unknown { missing: String },
@@ -107,6 +150,9 @@ pub enum Sizing {
         achieved_ohm: f64,
         formula: String,
         geometry: Geometry,
+        /// As in [`Estimate::Known`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range_ohm: Option<[f64; 2]>,
     },
     Unknown {
         missing: String,
@@ -141,7 +187,10 @@ fn dielectric_below(l: &StackupLayer) -> Result<(f64, f64), String> {
 struct Reach {
     /// Distance to the nearest plane, or to the dielectric surface if there is none.
     mm: f64,
+    /// Of the dielectrics on the way, one behind the other.
     er: f64,
+    er_min: f64,
+    er_max: f64,
     plane: bool,
     /// The plane is the very next copper layer.
     adjacent: bool,
@@ -150,42 +199,41 @@ struct Reach {
 /// Walk from inner layer `i` to the nearest plane, across signal layers, or to the surface.
 fn reach(st: &Stackup, i: usize, up: bool) -> Result<Reach, String> {
     let end = if up { 0 } else { st.layers.len() - 1 };
-    let (mut j, mut mm, mut er) = (i, 0.0, None);
-    while j != end {
+    let (mut j, mut mm) = (i, 0.0);
+    // Dielectric thickness, the same over permittivity, and the extremes.
+    let (mut depth, mut series) = (0.0, 0.0);
+    let (mut er_min, mut er_max) = (f64::INFINITY, 0.0f64);
+    let mut plane = false;
+    while j != end && !plane {
         let owner = if up { j - 1 } else { j };
         j = if up { j - 1 } else { j + 1 };
         let (gap, e) = dielectric_below(&st.layers[owner])?;
-        if let Some(first) = er.filter(|x: &f64| (x - e).abs() > 1e-9) {
-            return Err(mixed(st.layers[i].layer, first, e));
-        }
-        er = Some(e);
         mm += gap;
-        if st.layers[j].kind == LayerKind::Plane {
-            return Ok(Reach {
-                mm,
-                er: e,
-                plane: true,
-                adjacent: j.abs_diff(i) == 1,
-            });
-        }
-        if j != end {
+        depth += gap;
+        series += gap / e;
+        er_min = er_min.min(e);
+        er_max = er_max.max(e);
+        plane = st.layers[j].kind == LayerKind::Plane;
+        if !plane && j != end {
             mm += copper_mm(&st.layers[j]);
         }
     }
+    if series <= 0.0 {
+        return Err("a dielectric next to the layer".into());
+    }
+    let one = er_max - er_min <= ONE_ER;
     Ok(Reach {
         mm,
-        er: er.ok_or("a dielectric next to the layer")?,
-        plane: false,
-        adjacent: false,
+        er: if one { er_max } else { depth / series },
+        er_min,
+        er_max,
+        plane,
+        adjacent: plane && j.abs_diff(i) == 1,
     })
 }
 
-fn mixed(layer: CopperLayer, a: f64, b: f64) -> String {
-    format!(
-        "one permittivity around {}: {a} and {b} (mixed dielectric is not modelled)",
-        layer.name()
-    )
-}
+/// Permittivities this close are the same.
+const ONE_ER: f64 = 1e-9;
 
 impl Geometry {
     /// Distance to the nearest reference plane (mm).
@@ -193,8 +241,104 @@ impl Geometry {
         match *self {
             Geometry::Microstrip { h_mm, .. } | Geometry::EmbeddedMicrostrip { h_mm, .. } => h_mm,
             Geometry::Stripline { b_mm, t_mm, .. } => (b_mm - t_mm) / 2.0,
-            Geometry::OffsetStripline { h1_mm, .. } => h1_mm,
+            Geometry::OffsetStripline { h1_mm, .. } | Geometry::MixedStripline { h1_mm, .. } => {
+                h1_mm
+            }
+            Geometry::MixedEmbeddedMicrostrip { h_mm, .. } => h_mm,
         }
+    }
+
+    /// The lowest and highest permittivity around the track, where there is more than one.
+    pub fn mixed(&self) -> Option<(f64, f64)> {
+        match *self {
+            Geometry::MixedStripline { er_min, er_max, .. }
+            | Geometry::MixedEmbeddedMicrostrip { er_min, er_max, .. } => Some((er_min, er_max)),
+            _ => None,
+        }
+    }
+
+    /// The same cross-section with `er` everywhere, where there is more than one permittivity.
+    fn filled_with(&self, er: f64) -> Geometry {
+        match *self {
+            Geometry::MixedStripline {
+                h1_mm, h2_mm, t_mm, ..
+            } => between_planes(h1_mm, h2_mm, t_mm, er),
+            Geometry::MixedEmbeddedMicrostrip {
+                h_mm,
+                surface_mm,
+                t_mm,
+                ..
+            } => Geometry::EmbeddedMicrostrip {
+                h_mm,
+                surface_mm,
+                t_mm,
+                er,
+            },
+            g => g,
+        }
+    }
+}
+
+/// Stripline: symmetric when the two planes are within 10 % of equal distance, else offset.
+fn between_planes(h1_mm: f64, h2_mm: f64, t_mm: f64, er: f64) -> Geometry {
+    if h2_mm - h1_mm <= 0.1 * h2_mm {
+        return Geometry::Stripline {
+            b_mm: h1_mm + h2_mm + t_mm,
+            t_mm,
+            er,
+        };
+    }
+    Geometry::OffsetStripline {
+        h1_mm,
+        h2_mm,
+        t_mm,
+        er,
+    }
+}
+
+/// An estimate between two dielectrics: `f` for the effective permittivity, with the values for the
+/// lowest and the highest one as its range.
+fn between_dielectrics(
+    g: Geometry,
+    width_nm: Nm,
+    (er_min, er_max): (f64, f64),
+    f: impl Fn(Geometry) -> Estimate,
+) -> Estimate {
+    let ends = (f(g.filled_with(er_max)), f(g.filled_with(er_min)));
+    let (lowest, highest) = match ends {
+        (Estimate::Known { ohm: a, .. }, Estimate::Known { ohm: b, .. }) => (a, b),
+        (Estimate::Unknown { missing }, _) | (_, Estimate::Unknown { missing }) => {
+            return Estimate::Unknown { missing }
+        }
+    };
+    let (er, how) = match g {
+        Geometry::MixedStripline {
+            h1_mm,
+            h2_mm,
+            t_mm,
+            er1,
+            er2,
+            ..
+        } => {
+            let w = width_nm as f64 / 1e6;
+            let side = |h: f64| 1.0 / stripline_ln(2.0 * h + t_mm, w, t_mm);
+            let (c1, c2) = (side(h1_mm), side(h2_mm));
+            ((er1 * c1 + er2 * c2) / (c1 + c2), MIXED_DIELECTRIC)
+        }
+        // How much of the field the cover takes depends on the width: the middle of the range.
+        _ => {
+            let root = 2.0 / (1.0 / er_min.sqrt() + 1.0 / er_max.sqrt());
+            (root * root, MIXED_COVER)
+        }
+    };
+    match f(g.filled_with(er)) {
+        Estimate::Known { ohm, formula, .. } => Estimate::Known {
+            ohm,
+            formula: format!("{formula}; er {er:.3}: {how}"),
+            geometry: g,
+            range_ohm: Some([lowest, highest]),
+        },
+        unknown => unknown,
     }
 }
 
@@ -236,32 +380,49 @@ pub fn geometry(st: &Stackup, layer: CopperLayer) -> Result<Geometry, String> {
             st.layers[i + 1].layer.name()
         ));
     }
-    if (up.er - down.er).abs() > 1e-9 {
-        return Err(mixed(layer, up.er, down.er));
+    let (er_min, er_max) = (up.er_min.min(down.er_min), up.er_max.max(down.er_max));
+    if er_max / er_min > MAX_ER_RATIO {
+        return Err(format!(
+            "permittivities around {} within a factor of {MAX_ER_RATIO} of each other: {er_min} and {er_max} (mixed dielectric is modelled up to that)",
+            layer.name()
+        ));
     }
-    let er = up.er;
+    let one = er_max - er_min <= ONE_ER;
     if !(up.plane && down.plane) {
         let (plane, cover) = if up.plane { (up, down) } else { (down, up) };
-        return Ok(Geometry::EmbeddedMicrostrip {
-            h_mm: plane.mm,
-            surface_mm: plane.mm + t_mm + cover.mm,
-            t_mm,
-            er,
+        let (h_mm, surface_mm) = (plane.mm, plane.mm + t_mm + cover.mm);
+        return Ok(match one {
+            true => Geometry::EmbeddedMicrostrip {
+                h_mm,
+                surface_mm,
+                t_mm,
+                er: er_max,
+            },
+            false => Geometry::MixedEmbeddedMicrostrip {
+                h_mm,
+                surface_mm,
+                t_mm,
+                er_min,
+                er_max,
+            },
         });
     }
-    let (h1_mm, h2_mm) = (up.mm.min(down.mm), up.mm.max(down.mm));
-    if h2_mm - h1_mm <= 0.1 * h2_mm {
-        return Ok(Geometry::Stripline {
-            b_mm: h1_mm + h2_mm + t_mm,
-            t_mm,
-            er,
-        });
+    let (near, far) = if up.mm <= down.mm {
+        (up, down)
+    } else {
+        (down, up)
+    };
+    if one {
+        return Ok(between_planes(near.mm, far.mm, t_mm, er_max));
     }
-    Ok(Geometry::OffsetStripline {
-        h1_mm,
-        h2_mm,
+    Ok(Geometry::MixedStripline {
+        h1_mm: near.mm,
+        h2_mm: far.mm,
         t_mm,
-        er,
+        er1: near.er,
+        er2: far.er,
+        er_min,
+        er_max,
     })
 }
 
@@ -274,6 +435,9 @@ fn stripline_ln(b: f64, w: f64, t: f64) -> f64 {
 pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
     if width_nm <= 0 {
         return unknown("a positive track width");
+    }
+    if let Some(ends) = g.mixed() {
+        return between_dielectrics(g, width_nm, ends, |g| z0(g, width_nm));
     }
     let w = width_nm as f64 / 1e6;
     match g {
@@ -292,6 +456,7 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
                 ohm: 87.0 / (er + 1.41).sqrt() * (5.98 * h / (0.8 * w + t)).ln(),
                 formula: MICROSTRIP.into(),
                 geometry: g,
+                range_ohm: None,
             }
         }
         Geometry::Stripline {
@@ -310,6 +475,7 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
                 ohm: 60.0 / er.sqrt() * stripline_ln(b, w, t),
                 formula: STRIPLINE.into(),
                 geometry: g,
+                range_ohm: None,
             }
         }
         Geometry::OffsetStripline {
@@ -331,6 +497,7 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
                 ohm: 80.0 / er.sqrt() * ln * (1.0 - h1 / (4.0 * h2)),
                 formula: OFFSET_STRIPLINE.into(),
                 geometry: g,
+                range_ohm: None,
             }
         }
         Geometry::EmbeddedMicrostrip {
@@ -352,7 +519,12 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
                 ohm: 56.0 / covered.sqrt() * (5.98 * h / (0.8 * w + t)).ln(),
                 formula: EMBEDDED_MICROSTRIP.into(),
                 geometry: g,
+                range_ohm: None,
             }
+        }
+        // Handled above.
+        Geometry::MixedStripline { .. } | Geometry::MixedEmbeddedMicrostrip { .. } => {
+            unknown("one permittivity")
         }
     }
 }
@@ -402,6 +574,9 @@ pub fn zdiff(g: Geometry, width_nm: Nm, gap_nm: Nm) -> Estimate {
     if gap_nm <= 0 {
         return unknown("a positive pair gap");
     }
+    if let Some(ends) = g.mixed() {
+        return between_dielectrics(g, width_nm, ends, |g| zdiff(g, width_nm, gap_nm));
+    }
     let s = gap_nm as f64 / 1e6;
     let (ohm, formula, single) = match (z0(g, width_nm), g) {
         (Estimate::Known { ohm, .. }, Geometry::Microstrip { h_mm, .. }) => (
@@ -441,12 +616,16 @@ pub fn zdiff(g: Geometry, width_nm: Nm, gap_nm: Nm) -> Estimate {
         (Estimate::Known { .. }, Geometry::EmbeddedMicrostrip { .. }) => {
             return unknown("a second plane: edge-coupled embedded microstrip is not modelled")
         }
+        (_, Geometry::MixedStripline { .. } | Geometry::MixedEmbeddedMicrostrip { .. }) => {
+            return unknown("one permittivity")
+        }
         (u, _) => return u,
     };
     Estimate::Known {
         ohm,
         formula: format!("{formula}; single-ended {single}"),
         geometry: g,
+        range_ohm: None,
     }
 }
 
@@ -489,12 +668,14 @@ fn sized(r: Result<(Nm, Estimate), String>) -> Sizing {
                 ohm,
                 formula,
                 geometry,
+                range_ohm,
             },
         )) => Sizing::Known {
             value,
             achieved_ohm: ohm,
             formula,
             geometry,
+            range_ohm,
         },
         Ok((_, Estimate::Unknown { missing })) | Err(missing) => Sizing::Unknown { missing },
     }
@@ -508,6 +689,9 @@ fn width_range(g: Geometry) -> (Nm, Nm) {
         | Geometry::EmbeddedMicrostrip { h_mm: h, .. }
         | Geometry::OffsetStripline { h1_mm: h, .. } => (mm(0.1 * h) + 1_000, mm(2.0 * h)),
         Geometry::Stripline { b_mm, .. } => (10_000, mm(0.35 * b_mm) - 1_000),
+        // The range of the cross-section does not depend on the permittivity.
+        Geometry::MixedStripline { er_max, .. }
+        | Geometry::MixedEmbeddedMicrostrip { er_max, .. } => width_range(g.filled_with(er_max)),
     }
 }
 
@@ -646,6 +830,36 @@ pub fn pair_for(
             )
         })
     })
+}
+
+/// The signal layers of `st` on which no width gives a known impedance (differential for `pair`),
+/// each with what is missing. The stack-up alone decides it, before any track is laid.
+pub fn unmodelled(st: &Stackup, pair: bool) -> Vec<(CopperLayer, String)> {
+    let signal = st.layers.iter().filter(|l| l.kind == LayerKind::Signal);
+    signal
+        .filter_map(|l| {
+            let est = match geometry(st, l.layer) {
+                Err(missing) => return Some((l.layer, missing)),
+                Ok(g) if pair => zdiff(g, width_range(g).0, MAX_SIZED_GAP),
+                Ok(g) => z0(g, width_range(g).0),
+            };
+            match est {
+                Estimate::Known { .. } => None,
+                Estimate::Unknown { missing } => Some((l.layer, missing)),
+            }
+        })
+        .collect()
+}
+
+/// `unmodelled` in one sentence, or `None` when every signal layer has a model.
+pub fn unmodelled_text(st: &Stackup, pair: bool) -> Option<String> {
+    let layers = unmodelled(st, pair);
+    let each: Vec<String> = layers
+        .iter()
+        .map(|(l, missing)| format!("{} (needs {missing})", l.name()))
+        .collect();
+    let text = each.join(" or on ");
+    (!text.is_empty()).then(|| format!("the stack-up gives no impedance on {text}"))
 }
 
 /// What to work out for every signal layer of a stack-up.
@@ -935,10 +1149,194 @@ mod tests {
         st.layers[2].dielectric_after_um *= 3;
         let g = geometry(&st, CopperLayer::Inner(2)).unwrap();
         assert!(matches!(g, Geometry::OffsetStripline { .. }), "{g:?}");
-        // Two dielectrics around the track are not modelled.
-        st.layers[2].er = 3.5;
+        // A fluoropolymer under FR-4: the two are too far apart to say.
+        st.layers[2].er = 2.2;
         assert!(geometry(&st, CopperLayer::Inner(2))
             .unwrap_err()
             .contains("mixed"));
+        assert_eq!(unmodelled(&st, true).len(), 1);
+        assert!(unmodelled_text(&st, true).unwrap().contains("In2.Cu"));
+    }
+
+    fn mixed(h1_mm: f64, h2_mm: f64, t_mm: f64, er1: f64, er2: f64) -> Geometry {
+        Geometry::MixedStripline {
+            h1_mm,
+            h2_mm,
+            t_mm,
+            er1,
+            er2,
+            er_min: er1.min(er2),
+            er_max: er1.max(er2),
+        }
+    }
+
+    /// The ordinary six-layer build: In2 has a 4.5 core on one side and a 4.3 prepreg on the other.
+    fn core_and_prepreg() -> Stackup {
+        let mut st = Stackup::multilayer(6, 1_600_000, 1.0, 0.5, "FR-4", FR4_ER);
+        for (i, l) in st.layers.iter_mut().enumerate() {
+            l.kind = match i {
+                1 | 3 | 4 => LayerKind::Plane,
+                _ => LayerKind::Signal,
+            };
+            l.er = if i % 2 == 0 { 4.3 } else { 4.5 };
+        }
+        st
+    }
+
+    /// Regression: this gave no impedance at all, "mixed dielectric is not modelled".
+    #[test]
+    fn a_layer_between_core_and_prepreg_has_an_impedance_and_its_range() {
+        let st = core_and_prepreg();
+        let layer = CopperLayer::Inner(2);
+        let g = geometry(&st, layer).unwrap();
+        assert!(matches!(g, Geometry::MixedStripline { .. }), "{g:?}");
+        let Estimate::Known {
+            ohm,
+            range_ohm: Some([low, high]),
+            formula,
+            ..
+        } = z0(g, 120_000)
+        else {
+            panic!("{:?}", z0(g, 120_000));
+        };
+        assert!(low < ohm && ohm < high, "{low} {ohm} {high}");
+        // sqrt(4.5 / 4.3) = 1.023.
+        assert!((high / low - 1.023).abs() < 0.001, "{low} {high}");
+        assert!(formula.contains("ADR-0130"), "{formula}");
+        let limits = PairLimits {
+            width: None,
+            gap: None,
+            min_width: 90_000,
+            min_gap: 100_000,
+            prefer_width: 120_000,
+        };
+        let pair = pair_for(&st, layer, 100.0, &limits).unwrap();
+        assert!((pair.achieved_ohm - 100.0).abs() < 2.0, "{pair:?}");
+        assert!(unmodelled(&st, true).is_empty());
+    }
+
+    /// Reference: S. B. Cohn, "Characteristic Impedance of the Shielded-Strip Transmission Line",
+    /// IRE Trans. MTT-2, 1954 (exact for a thin centred strip). With a different dielectric in each
+    /// half the field of the empty line still meets the boundary conditions, so its permittivity is
+    /// the mean of the two.
+    #[test]
+    fn a_centred_line_between_two_dielectrics_agrees_with_the_exact_solution() {
+        for (er1, er2) in [(4.5, 4.3), (4.4, 3.66), (3.2, 4.5)] {
+            for w in [0.1, 0.2, 0.3] {
+                let z = z0(mixed(0.5, 0.5, 1e-6, er1, er2), (w * 1e6) as Nm);
+                let exact = exact_stripline(w, 1.0, (er1 + er2) / 2.0);
+                let z = z.ohm().unwrap();
+                assert!((z / exact - 1.0).abs() < 0.05, "{er1}/{er2} {w}: {z} {exact}");
+            }
+        }
+    }
+
+    /// Capacitance (relative) of a thin strip `w` wide, `h1` under the upper and `h2` over the
+    /// lower plane, all in cells: Laplace's equation by finite differences, the charge by energy.
+    /// It shares nothing with the closed form.
+    fn field_solution(w: usize, h1: usize, h2: usize, er1: f64, er2: f64) -> f64 {
+        // Half of the cross-section: the middle of the strip is a line of symmetry.
+        let (rows, cols) = (h1 + h2 + 1, w / 2 + 4 * (h1 + h2));
+        let on_strip = |r: usize, c: usize| r == h1 && c <= w / 2;
+        let mut v = vec![vec![0.0f64; cols]; rows];
+        for x in v[h1].iter_mut().take(w / 2 + 1) {
+            *x = 1.0;
+        }
+        // Permittivity of the cells above and below row r.
+        let above = |r: usize| if r <= h1 { er1 } else { er2 };
+        for _ in 0..4_000 {
+            let mut change = 0.0f64;
+            for r in 1..rows - 1 {
+                let (up, down) = (above(r), above(r + 1));
+                for c in 0..cols - 1 {
+                    if on_strip(r, c) {
+                        continue;
+                    }
+                    let left = v[r][if c == 0 { 1 } else { c - 1 }];
+                    let across = (up + down) / 2.0 * (left + v[r][c + 1]);
+                    let sum = up * v[r - 1][c] + down * v[r + 1][c] + across;
+                    let step = 1.8 * (sum / (2.0 * (up + down)) - v[r][c]);
+                    v[r][c] += step;
+                    change = change.max(step.abs());
+                }
+            }
+            if change < 1e-9 {
+                break;
+            }
+        }
+        let mut energy = 0.0;
+        for r in 0..rows - 1 {
+            for c in 0..cols - 1 {
+                let (a, b) = (v[r][c], v[r][c + 1]);
+                let (d, e) = (v[r + 1][c], v[r + 1][c + 1]);
+                let sq = (a - b).powi(2) + (d - e).powi(2) + (a - d).powi(2) + (b - e).powi(2);
+                energy += above(r + 1) * sq / 2.0;
+            }
+        }
+        energy
+    }
+
+    /// The effective permittivity against the field solution of offset lines, where no exact
+    /// formula exists, and the range against its promise.
+    #[test]
+    fn an_offset_line_between_two_dielectrics_agrees_with_a_field_solution() {
+        for (w, h1, h2) in [(10, 10, 20), (16, 10, 30), (8, 12, 12)] {
+            for (er1, er2) in [(4.3, 4.5), (4.5, 3.3), (3.3, 4.5)] {
+                let field = field_solution(w, h1, h2, er1, er2);
+                let er_field = field / field_solution(w, h1, h2, 1.0, 1.0);
+                let scale = |cells: usize| cells as f64 / 100.0;
+                let g = mixed(scale(h1), scale(h2), 1e-6, er1, er2);
+                let Estimate::Known {
+                    ohm,
+                    range_ohm: Some([low, high]),
+                    ..
+                } = z0(g, (scale(w) * 1e6) as Nm)
+                else {
+                    panic!("{g:?} is inside the model");
+                };
+                // Z0 goes with 1/sqrt(er): the permittivity the model used.
+                let used = er1.max(er2) * (low / ohm).powi(2);
+                let off = (used / er_field).sqrt() - 1.0;
+                let at = format!("w {w} h {h1}/{h2} er {er1}/{er2}: {used} vs {er_field}");
+                assert!(off.abs() < 0.03, "{at}");
+                let by_field = low * (er1.max(er2) / er_field).sqrt();
+                assert!(low <= by_field && by_field <= high, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cover_of_another_dielectric_gives_the_middle_of_the_range() {
+        let g = |er_min, er_max| Geometry::MixedEmbeddedMicrostrip {
+            h_mm: 0.2,
+            surface_mm: 0.5,
+            t_mm: 0.035,
+            er_min,
+            er_max,
+        };
+        let Estimate::Known {
+            ohm,
+            range_ohm: Some([low, high]),
+            ..
+        } = z0(g(4.3, 4.5), 300_000)
+        else {
+            panic!("inside the model");
+        };
+        // The hand calculation of the uniform line above is the lower end.
+        assert!((low - 39.21).abs() < 0.05, "{low}");
+        assert!((ohm - (low + high) / 2.0).abs() < 0.01, "{low} {ohm} {high}");
+    }
+
+    /// Dielectrics one behind the other on the way to a plane are capacitors in series.
+    #[test]
+    fn a_signal_layer_in_between_joins_two_dielectrics_in_series() {
+        let mut st = core_and_prepreg();
+        st.layers[3].kind = LayerKind::Signal;
+        let Ok(Geometry::MixedStripline { er1, er2, .. }) = geometry(&st, CopperLayer::Inner(2))
+        else {
+            panic!("In2 is between the planes In1 and In4");
+        };
+        assert_eq!(er1, 4.5);
+        assert!(4.3 < er2 && er2 < 4.5, "{er2}");
     }
 }
