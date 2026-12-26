@@ -34,6 +34,8 @@ export interface ManufacturingConfig {
   surface_finish: string;
   solder_mask_color: string;
   mask_expansion: Nm;
+  /** The fabricator fills and caps the vias, so they may stand in SMD pads (schema v13). */
+  vias_filled_capped?: boolean;
 }
 
 // ---- Schema v3 schematic primitives (ADR-0040). Optional: older projects have none.
@@ -467,7 +469,6 @@ export type Command =
       effort?: number;
       layers?: CopperLayer[];
       directions?: { layer: CopperLayer; direction: "horizontal" | "vertical" | "any" }[];
-      vias_in_pads?: boolean;
     }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }

@@ -876,7 +876,6 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                             "preferred directions; other layers alternate horizontal and vertical",
                         )),
                     ),
-                    ("vias_in_pads", nullable(boolean("allow vias on SMD pads; only when the fabricator fills and caps them (extra cost). Default false"))),
                 ],
                 &[],
             ),
@@ -1488,7 +1487,6 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
-                vias_in_pads: Some(true),
             },
         },
         StitchZones {

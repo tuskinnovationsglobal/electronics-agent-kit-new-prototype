@@ -817,9 +817,6 @@ pub struct AutoRouteOptions {
     /// Preferred directions; other layers alternate horizontal and vertical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directions: Option<Vec<router::LayerDirection>>,
-    /// Allow vias on SMD pads: only for boards made with filled and capped vias.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vias_in_pads: Option<bool>,
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -881,7 +878,6 @@ fn route_options(
         effort: o.effort.unwrap_or(d.effort),
         layers: o.layers.clone(),
         directions: o.directions.clone().unwrap_or_default(),
-        vias_in_pads: o.vias_in_pads.unwrap_or(d.vias_in_pads),
         ..d
     })
 }

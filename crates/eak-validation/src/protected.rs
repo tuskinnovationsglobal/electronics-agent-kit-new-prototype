@@ -11,7 +11,7 @@ pub(crate) fn rule_info() -> RuleInfo {
     rule(
         RULE,
         "Protected copper",
-        "no track of another net splits a pour of a net with a declared current of 1 A or more, or any pour but ground over at most a quarter of the board, into more pieces of 2 mm² or more; no track of another net runs between the pads of a two-pad series part of a declared pair or a net with a target impedance",
+        "no track or via of another net splits a pour of a net with a declared current of 1 A or more, or any pour but ground over at most a quarter of the board, into more pieces of 2 mm² or more; no track of another net runs between the pads of a two-pad series part of a declared pair or a net with a target impedance",
         "EAK default (engineering judgement, not a standard value)",
     )
 }
@@ -26,7 +26,7 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
                 RULE,
                 Error,
                 format!(
-                    "the {net} pour on {layer} is cut into {} pieces by tracks of {by}: its current cannot cross",
+                    "the {net} pour on {layer} is cut into {} pieces by tracks or vias of {by}: its current cannot cross",
                     c.pieces
                 ),
                 objects,
@@ -34,7 +34,7 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             )
             .key(&c.zone)
             .fix(format!(
-                "Take the tracks of {by} out of the {net} pour: clear those nets and run AutoRoute again, which routes them around it or on another layer."
+                "Take the tracks and vias of {by} out of the {net} pour: clear those nets and run AutoRoute again, which routes them around it or on another layer."
             )),
         );
     }

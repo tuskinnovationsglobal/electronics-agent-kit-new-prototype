@@ -10,6 +10,8 @@
     guide.
   - **`AutoRoute`** lengthens the short nets of a group with serpentines once every net is routed,
     clear of all other copper, and names each net that stays short.
+  - A data bus of four or more nets named like ULPI, RGMII, GMII, DDR, SDRAM, FMC or DQ that is in no
+    group gets a DRC-040 warning asking for one. Names prove nothing, so nothing is declared for it.
   - **DRC-040** compares the lengths, measured as for pairs (ADR-0089). A miss is an error; a net
     that is not routed end to end makes it UNKNOWN.
 - **Consequences:**

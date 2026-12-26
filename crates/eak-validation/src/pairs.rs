@@ -12,7 +12,7 @@ use eak_engineering::netlen::{lengths, pair_lengths, NetPaths};
 use eak_engineering::pair_rules;
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::MIN_COUPLED_PCT;
-use eak_engineering::routing_intel::undeclared_pairs;
+use eak_engineering::routing_intel::{undeclared_groups, undeclared_pairs};
 use std::collections::BTreeMap;
 
 /// Below this a pair with a target impedance is two single tracks: an error.
@@ -56,7 +56,7 @@ pub(crate) fn group_rule() -> RuleInfo {
     rule(
         "DRC-040",
         "Length group",
-        "track lengths of the nets of a declared length group, between the two parts they share that are farthest apart (branches and vias not counted), differ by at most the declared tolerance",
+        "track lengths of the nets of a declared length group, between the two parts they share that are farthest apart (branches and vias not counted), differ by at most the declared tolerance; a data bus named like ULPI, RGMII, GMII, DDR, SDRAM or FMC is declared as a group (warning)",
         "Project length-group declarations (ADR-0099)",
     )
 }
@@ -68,6 +68,20 @@ pub(crate) fn check_groups(
     f: &mut Vec<Finding>,
 ) -> Option<String> {
     let mut unknown = vec![];
+    for (base, nets) in undeclared_groups(p) {
+        let msg = format!(
+            "{base}* ({} nets) is named like a bus with matched lengths and is no length group: its lengths are not controlled",
+            nets.len()
+        );
+        f.push(
+            finding("DRC-040", Warning, msg, vec![], None)
+                .key(&format!("{base}-undeclared"))
+                .fix(format!(
+                    "Declare {} and the clock or strobe of the bus with SetLengthGroup and the tolerance of the interface, then clear those nets and run AutoRoute again.",
+                    nets.join(", ")
+                )),
+        );
+    }
     for g in &p.constraints.length_groups {
         let paths: Vec<NetPaths> = g.nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
         let lengths = lengths(&paths);

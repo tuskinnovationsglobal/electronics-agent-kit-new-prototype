@@ -391,13 +391,13 @@ fn a_wide_track_necks_down_at_fine_pitch_pads_only() {
     assert!(length(&narrow) < 0.25 * length(&all));
     assert_eq!(count(&commit(&p, &res), "DRC-001"), 0);
 
-    // A declared current that needs the full width is not narrowed.
+    // Also with a declared current that needs more than the pads let out: they are branches.
     for k in 0..6 {
         p.constraints.net_currents_a.insert(format!("N{k}"), 1.5);
     }
     let res = default_route(&p);
-    assert!(res.tracks.iter().all(|t| t.width >= 300_000));
-    assert!(!res.failed_connections.is_empty());
+    assert!(res.tracks.iter().any(|t| t.width == 150_000));
+    assert!(res.tracks.iter().any(|t| t.width > 300_000));
 }
 
 /// "50 ohm" on a net class is enough: the tracks get the width the stack-up asks for.
@@ -575,16 +575,16 @@ fn a_via_goes_on_a_pad_only_when_vias_are_filled() {
     let res = default_route(&p);
     assert_eq!(res.failed_connections.len(), 1);
     assert!(res.vias.is_empty());
-    let told = |n: &String| n.contains("vias_in_pads");
+    let told = |n: &String| n.contains("vias_filled_capped");
     assert!(res.notes.iter().any(told), "{:?}", res.notes);
-    let filled = RouterOptions {
-        vias_in_pads: true,
-        ..Default::default()
-    };
-    let res = router::route(&p, &filled);
+    p.manufacturing.vias_filled_capped = true;
+    let res = default_route(&p);
     assert_complete(&p, &res);
     assert!(res.notes.iter().any(|n| n.contains("DRC-036")));
-    assert!(count(&commit(&p, &res), "DRC-036") >= 1);
+    let mut done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-036"), 0);
+    done.manufacturing.vias_filled_capped = false;
+    assert!(count(&done, "DRC-036") >= 1);
 }
 
 /// A pair on an otherwise empty board whose gap is below the clearance of its net class.
@@ -1037,4 +1037,26 @@ fn a_slow_net_keeps_out_from_under_the_coupling_capacitors_of_a_pair() {
     };
     p.pcb.tracks.insert("under".into(), track);
     assert_eq!(count(&p, "DRC-041"), 1);
+}
+
+/// A memory bus nobody declared is asked for, until it is a length group.
+#[test]
+fn a_bus_named_like_a_memory_interface_is_asked_for() {
+    let mut p = empty("sdram", 40.0, 30.0, layers(2, &[]));
+    let nets = ["SDRAM_D0", "SDRAM_D1", "SDRAM_D2", "SDRAM_D3"];
+    let row = |x: f64| [0, 1, 2, 3].map(|k| (x, 5.0 + 5.0 * k as f64, nets[k]));
+    pads(&mut p, "U1", Side::Top, (0.6, 0.6), &row(5.0));
+    pads(&mut p, "U2", Side::Top, (0.6, 0.6), &row(25.0));
+    let asked = |p: &Project| {
+        let report = drc::run(p);
+        let mut found = report.findings.iter().filter(|f| f.rule_id == "DRC-040");
+        found.any(|f| f.message.contains("SDRAM_D*"))
+    };
+    assert!(asked(&p));
+    p.constraints.length_groups.push(eak_core::LengthGroupRule {
+        name: "DATA".into(),
+        nets: nets.map(String::from).to_vec(),
+        tolerance: 1_000_000,
+    });
+    assert!(!asked(&p));
 }

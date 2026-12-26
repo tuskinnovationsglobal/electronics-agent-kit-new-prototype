@@ -1152,7 +1152,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(rule(
         "DRC-036",
         "Via in SMD pad",
-        "no via copper on a surface-mount pad, of any net; on an exposed (thermal) pad or a tab the hole lies wholly inside or wholly outside",
+        "no via copper on a surface-mount pad, of any net (error); on an exposed (thermal) pad or a tab the hole lies wholly inside or wholly outside (warning); not judged when the board's vias are declared filled and capped",
         "EAK default (common assembly practice; unverified)",
     ));
     rules.push(crate::silk_text::rule_info());

@@ -520,7 +520,8 @@ pub struct RouterOptions {
     /// Work limit in millions of grid steps. Counted, not timed, so results do not depend on
     /// the speed of the machine.
     pub effort: u64,
-    /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped.
+    /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped, and
+    /// always when the project declares that (`ManufacturingConfig::vias_filled_capped`).
     pub vias_in_pads: bool,
 }
 
@@ -721,8 +722,12 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
 const RETRIES: usize = 2;
 
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
+    let mut opts = opts.clone();
+    opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
     let mut first: BTreeSet<String> = BTreeSet::new();
-    let (mut run, mut open) = settle(p, opts, &first);
+    let (mut run, mut open) = settle(p, &opts, &first);
+    // Another order is worth less than a second search of the same size.
+    opts.effort = (opts.effort / 4).max(1);
     if run.nets.is_empty() {
         run.result.pair_outcomes = pair_outcomes(p, &run.result);
         return run.result;
@@ -733,10 +738,11 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     for _ in 0..RETRIES {
         let known = first.len();
         first.extend(last.iter().map(|(net, _)| net.clone()));
-        if open.is_empty() || first.len() == known || first.len() == run.nets.len() {
+        let spent = run.result.effort_exhausted;
+        if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
             break;
         }
-        let (next, left) = settle(p, opts, &first);
+        let (next, left) = settle(p, &opts, &first);
         if left.len() < open.len() {
             (run, open) = (next, left.clone());
         }
@@ -746,7 +752,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         note_vias_on_pads(p, &pads, &mut run.result);
     } else if !open.is_empty() && guarded(p, &pads).contains(&true) {
         run.result.notes.push(
-            "vias were kept off SMD pads. If the fabricator fills and caps vias in pads, AutoRoute with vias_in_pads may close more connections"
+            "vias were kept off SMD pads. If the fabricator fills and caps them, declare it with SetManufacturing (vias_filled_capped): AutoRoute may then close more connections"
                 .into(),
         );
     }
@@ -802,7 +808,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let cuts = protected::cuts(&after, &crate::copper::items(&after));
     notes.extend(cuts.iter().map(|c| {
             format!(
-                "NOT DONE: the {} pour on {} is cut into {} pieces by tracks of {} [DRC-041]",
+                "NOT DONE: the {} pour on {} is cut into {} pieces by tracks or vias of {} [DRC-041]",
                 c.net,
                 c.layer.name(),
                 c.pieces,
@@ -1052,7 +1058,8 @@ fn with_routes(p: &Project, res: &RouteResult) -> Project {
 fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure)> {
     let ratsnest = crate::copper::analyse(after).ratsnest;
     for (net, n) in per_net(&ratsnest) {
-        if !run.before.contains_key(&net) {
+        // Whole before the run, or in fewer pieces: the run opened it.
+        if run.before.get(&net).is_none_or(|was| n > *was) {
             run.nets.entry(net).or_insert(n);
         }
     }

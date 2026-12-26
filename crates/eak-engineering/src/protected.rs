@@ -155,21 +155,21 @@ fn pieces(fill: &ZoneFill) -> usize {
     cells[1..].iter().filter(large).count()
 }
 
-/// Pours that tracks of other nets split into more pieces than the pads and vias leave them in.
+/// Pours that tracks and vias of other nets split into more pieces than the pads leave them in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cut {
     pub zone: Id,
     pub net: String,
     pub layer: CopperLayer,
     pub pieces: usize,
-    /// Tracks of other nets inside the pour.
+    /// Tracks and vias of other nets inside the pour.
     pub tracks: Vec<Id>,
     /// Their nets.
     pub by: Vec<String>,
     pub at: Point,
 }
 
-/// The protected pours cut by tracks of other nets.
+/// The protected pours cut by tracks and vias of other nets.
 pub fn cuts(p: &Project, copper: &[CopperItem]) -> Vec<Cut> {
     let mut out = vec![];
     for z in pours(p) {
@@ -178,7 +178,7 @@ pub fn cuts(p: &Project, copper: &[CopperItem]) -> Vec<Cut> {
             radius: 0.0,
         };
         let inside = |it: &&CopperItem| {
-            it.kind == ItemKind::Track
+            matches!(it.kind, ItemKind::Track | ItemKind::Via)
                 && it.layer == z.layer
                 && it.net != z.net
                 && distance(&it.shape, &shape) <= 0.0

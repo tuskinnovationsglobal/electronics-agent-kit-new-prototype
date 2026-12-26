@@ -1724,6 +1724,10 @@ pub struct ManufacturingConfig {
     pub solder_mask_color: String,
     /// Solder mask expansion around pads.
     pub mask_expansion: Nm,
+    /// The fabricator fills and caps the vias (IPC-4761 type VII), so they may stand in SMD pads
+    /// (schema v13).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vias_filled_capped: bool,
 }
 
 impl Default for ManufacturingConfig {
@@ -1733,6 +1737,7 @@ impl Default for ManufacturingConfig {
             surface_finish: "HASL".into(),
             solder_mask_color: "Green".into(),
             mask_expansion: 50_000,
+            vias_filled_capped: false,
         }
     }
 }

@@ -1921,6 +1921,7 @@ impl<'a> Router<'a> {
         for j in 0..self.jobs.len() {
             for e in self.jobs[j].route.open.clone() {
                 let failure = self.explain(j, e, &placed, &mut other_maps, &mut scratch);
+                let failure = self.or_pour(j, e, failure);
                 open.push(Open {
                     net: self.jobs[j].net.clone(),
                     failure,
@@ -1992,24 +1993,13 @@ impl<'a> Router<'a> {
                 let mut f = fail(
                     FailReason::PadNotEscapable,
                     format!(
-                        "PAD_NOT_ESCAPABLE: no {} track can leave the pad {}: {}",
+                        "PAD_NOT_ESCAPABLE: no {} track can leave the pad {}: {}{}",
                         mm(env.widths(&net)[l] as f64),
                         super::at(env, l, at),
-                        blocker(env, l, at, &net, placed)
+                        blocker(env, l, at, &net, placed),
+                        self.class_that_fits(j, g)
                     ),
                 );
-                if let Some(pour) = pour_request(env, &net, l) {
-                    f.reason = FailReason::PourNeeded;
-                    f.detail = format!(
-                        "POUR_NEEDED: {:.1} A needs {} of copper, more than a track from the pad {} can have. Join the pads with a copper area: AddZone on {} with the outline in `pour`, shaped around other nets, on more layers if it is too narrow, with at least {} via(s) wherever the current changes layer",
-                        pour.amps,
-                        mm(pour.width as f64),
-                        super::at(env, l, at),
-                        pour.layer.name(),
-                        pour.vias
-                    );
-                    f.pour = Some(pour);
-                }
                 f.at = Some(at);
                 f.layer = Some(env.layers[l]);
                 return f;
@@ -2166,6 +2156,62 @@ impl<'a> Router<'a> {
         fail(
             FailReason::NoPath,
             "NO_LEGAL_PATH: no path even on an empty board: an end lies outside the board or within the edge / cut-out clearance [DRC-005]".into(),
+        )
+    }
+
+    /// `f`, or the copper area to add where the declared current of job `j` is too much for a track.
+    fn or_pour(&self, j: usize, e: usize, mut f: RouteFailure) -> RouteFailure {
+        /// Tracks wider than this are laid as areas.
+        const WIDEST_TRACK: Nm = 1_000_000;
+        let (env, job) = (self.env, &self.jobs[j]);
+        let pieces = &job.groups[job.edges[e].0].pieces;
+        let l = pieces.first().map_or(0, |&p| self.pieces[p].plane);
+        let pour = pour_request(env, &job.net, l).filter(|x| x.width >= WIDEST_TRACK);
+        let track = matches!(
+            f.reason,
+            FailReason::PadNotEscapable | FailReason::NoPath | FailReason::BlockedByRoutes
+        );
+        let Some(pour) = pour.filter(|_| track) else {
+            return f;
+        };
+        f.reason = FailReason::PourNeeded;
+        f.detail = format!(
+            "POUR_NEEDED: {:.1} A needs {} of copper, and no track that wide joins the pads. Use a copper area: AddZone on {} with the outline in `pour`, shaped around other nets, on more layers if it is too narrow, with at least {} via(s) wherever the current changes layer ({})",
+            pour.amps,
+            mm(pour.width as f64),
+            pour.layer.name(),
+            pour.vias,
+            f.detail
+        );
+        f.pour = Some(pour);
+        f
+    }
+
+    /// For a pad closer to its neighbours than the clearance: the net class it needs.
+    fn class_that_fits(&self, j: usize, group: usize) -> String {
+        let (env, job) = (self.env, &self.jobs[j]);
+        let pads = job.groups[group].pieces.iter().map(|&p| &self.pieces[p]);
+        let Some(q) = pads.clone().find(|q| q.pad) else {
+            return String::new();
+        };
+        let layer = env.layers[q.plane];
+        let other = |it: &&CopperItem| {
+            it.kind == ItemKind::Pad && it.layer == layer && it.net != job.net
+        };
+        let copper = env.geo.copper.iter().filter(other);
+        let gap = copper
+            .map(|it| distance(&it.shape, &q.shape))
+            .fold(f64::INFINITY, f64::min);
+        let class = env.p.constraints.class_for(&job.net);
+        let bb = q.shape.bbox();
+        let least = env.p.constraints.min_clearance as f64;
+        if gap >= class.clearance as f64 || gap < least {
+            return String::new();
+        }
+        format!(
+            "; the next pad is {} away: a net class for these nets with a clearance of at most that and tracks of at most {} fits (UpsertNetClass)",
+            mm(gap),
+            mm(bb.width().min(bb.height()).min(class.track_width) as f64)
         )
     }
 

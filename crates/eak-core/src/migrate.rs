@@ -49,8 +49,8 @@
 //!   new and absent means a round, plated hole, exactly the v11 meaning. Only the version number
 //!   changes; a v12 file is refused by v11 builds, which would silently drill a slot round and
 //!   plate a bare hole.
-//! * v12 → v13 (ADR-0099): `constraints.length_groups` is new and absent means none, exactly the
-//!   v12 meaning. Only the version number changes; a v13 file is refused by v12 builds, which would
+//! * v12 → v13 (ADR-0099): `constraints.length_groups` and `manufacturing.vias_filled_capped` are
+//!   new; absent means none and not filled, exactly the v12 meaning. Only the version number changes; a v13 file is refused by v12 builds, which would
 //!   silently drop the declared groups.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};

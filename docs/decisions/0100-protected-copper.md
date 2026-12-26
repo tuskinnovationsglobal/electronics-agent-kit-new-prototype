@@ -13,8 +13,8 @@
     closed to all other nets on the layer of the pads.
   - A connection with no other way stays failed and names the pour. A pour cut all the same is noted
     first, and AutoRoute does not mend it with a thin track.
-  - **DRC-041** reports a protected pour that tracks of other nets leave in more pieces of 2 mm² or more
-    than pads and vias do (error), and a track under a series part of a controlled net (warning).
+  - **DRC-041** reports a protected pour that tracks and vias of other nets leave in more pieces of
+    2 mm² or more than the pads do (error), and a track under a series part of a controlled net (warning).
 - **Consequences:** the 1 A, 1 mm, 2 mm² and quarter-board figures are EAK defaults, not standard values.
   A pour that is only narrowed is not reported by this rule. Ground pours are not protected: DRC-039
   judges them where a controlled net needs them.

@@ -539,6 +539,7 @@ pub fn manufacturing() -> Value {
                 "mask_expansion",
                 nm("solder mask expansion around pads (≥ 0)"),
             ),
+            ("vias_filled_capped", boolean("the fabricator fills and caps the vias (IPC-4761 type VII, extra cost): only then may vias stand in SMD pads (AutoRoute, DRC-036). Default false")),
         ],
         &[
             "fabricator_profile",

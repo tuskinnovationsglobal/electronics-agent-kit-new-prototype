@@ -259,9 +259,13 @@ pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
     f
 }
 
-/// DRC-036: vias that touch an SMD pad, of any net, once for each pad and via. Exposed pads and
-/// tabs are left out where the hole lies wholly inside: those vias are there on purpose.
+/// DRC-036: vias that touch an SMD pad, of any net, once for each pad and via: an error unless the
+/// board's vias are filled and capped. Exposed pads and tabs are left out where the hole lies wholly
+/// inside: those vias are there on purpose.
 pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
+    if p.manufacturing.vias_filled_capped {
+        return vec![];
+    }
     let stack = &p.pcb.board.stackup;
     let pads = smd_pads(p, &g.copper);
     let mut f = Vec::new();
@@ -285,14 +289,14 @@ pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
             f.push(
                 finding(
                     "DRC-036",
-                    Warning,
+                    if thermal { Warning } else { Error },
                     format!("via {} ({}) {what} SMD {label}", v.id, v.net),
                     vec![v.id.clone(), pad.footprint().clone()],
                     Some(v.position),
                 )
                 .key(&label)
                 .fix(format!(
-                    "Move via {} off the pad and join it with a short track, or have it filled and capped.",
+                    "Move via {} off the pad and join it with a short track, or have the vias filled and capped and declare that with SetManufacturing (vias_filled_capped).",
                     v.id
                 )),
             );

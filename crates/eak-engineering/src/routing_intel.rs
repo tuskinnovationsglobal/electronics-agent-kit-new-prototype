@@ -305,6 +305,29 @@ pub fn undeclared_pairs(p: &Project) -> Vec<(String, String, &'static str)> {
     out
 }
 
+/// Parallel buses among the nets of the board whose names say a fast interface with matched lengths,
+/// and that no length group covers: the common part of the name and the nets. Prompts only.
+pub fn undeclared_groups(p: &Project) -> Vec<(String, Vec<String>)> {
+    const FAST: [&str; 7] = ["ULPI", "RGMII", "GMII", "DDR", "SDRAM", "FMC", "DQ"];
+    let mut pads: BTreeMap<&String, usize> = BTreeMap::new();
+    for net in p.pcb.footprints.values().flat_map(|f| f.pad_nets.values()) {
+        *pads.entry(net).or_default() += 1;
+    }
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (net, _) in pads.into_iter().filter(|(_, n)| *n >= 2) {
+        let base = net.trim_end_matches(|c: char| c.is_ascii_digit());
+        let up = base.to_ascii_uppercase();
+        let data = up.ends_with('D') || up.ends_with("DQ") || up.ends_with("DATA");
+        if base.len() < net.len() && data && FAST.iter().any(|w| up.contains(w)) {
+            out.entry(base.to_string()).or_default().push(net.clone());
+        }
+    }
+    let groups = &p.constraints.length_groups;
+    let covered = |net: &String| groups.iter().any(|g| g.nets.contains(net));
+    out.retain(|_, nets| nets.len() >= 4 && !nets.iter().any(covered));
+    out.into_iter().collect()
+}
+
 /// The partner of `net` in `pairs`, if any.
 pub fn partner_of<'a>(net: &str, pairs: &'a [(String, String)]) -> Option<&'a str> {
     pairs.iter().find_map(|(a, b)| {
@@ -338,9 +361,10 @@ pub struct NetSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layer_widths: Vec<(CopperLayer, Nm)>,
     /// Narrowest track that may leave an outer-layer pad the full width does not fit out of, up
-    /// to `route_rules::FAN_OUT_NM` from the pad: never below the board minimum, the declared
-    /// current or, without an impedance target, half the class width. Equal to `track_width` when
-    /// the track may not be narrowed.
+    /// to `route_rules::FAN_OUT_NM` from the pad: never below the board minimum or, without an
+    /// impedance target, half the class width. The current declared for the whole net does not
+    /// count: a small pad is a branch, and DRC-008 judges the copper. Equal to `track_width` when the
+    /// track may not be narrowed.
     #[serde(default)]
     pub neck_width: Nm,
     pub clearance: Nm,
@@ -500,15 +524,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         Some(_) => 0,
         None => class.track_width / 2,
     };
-    let carries = match current {
-        None => Some(0),
-        Some(a) => ipc::trace_width_mm(a, false, thinnest(true).unwrap_or(1.0), c.temp_rise_c)
-            .ok()
-            .map(nm_ceil),
-    };
-    let neck_width = carries.map_or(width, |need| {
-        need.max(half).max(c.min_track_width).min(width)
-    });
+    let neck_width = half.max(c.min_track_width).min(width);
     if current.is_none() {
         notes.push(
             "no declared current: class width kept (not current-sized; declare net_currents_a to size it)".into(),
