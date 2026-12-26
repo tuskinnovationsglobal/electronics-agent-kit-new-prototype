@@ -1,4 +1,4 @@
-// The installs and sign-ins in progress (ADR-0089). Kept outside the components: a sign-in goes on
+// The installs and sign-ins in progress (ADR-0115). Kept outside the components: a sign-in goes on
 // while the person is in the browser, in the Terminal workspace or has closed Settings.
 //
 // A coding agent runs its own install or login command in a terminal tab; the backend then asks the

@@ -1,5 +1,5 @@
 // Settings › AI tools (remap W2-E, Traycer review §11.3 item 8). First the ways to sign in, the same
-// list as in the Agents workspace (ADR-0089). Then one row per coding-agent CLI with the facts its
+// list as in the Agents workspace (ADR-0115). Then one row per coding-agent CLI with the facts its
 // own commands report (found / version / signed in / connected to this project / reason) and real
 // actions: Connect and Disconnect register or remove EAK's MCP server through the tool's own CLI. A state EAK cannot read is shown as "unknown", never as "yes"; a tool
 // that is not installed is "Not found". Working with an agent happens in the Agents panel (ADR-0075).

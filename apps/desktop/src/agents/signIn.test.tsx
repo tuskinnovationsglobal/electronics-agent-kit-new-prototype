@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Ways to connect an agent (ADR-0089) against a mocked Tauri IPC: every state a row can have, that
+// Ways to connect an agent (ADR-0115) against a mocked Tauri IPC: every state a row can have, that
 // "Connected" needs a check, the wait for an agent's own login, and the browser sign-in to OpenRouter.
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

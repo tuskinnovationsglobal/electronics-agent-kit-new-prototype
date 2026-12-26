@@ -1,4 +1,4 @@
-// What the sign-in list says about each agent and provider (ADR-0089). "Connected" is said only
+// What the sign-in list says about each agent and provider (ADR-0115). "Connected" is said only
 // when the agent's own status command, or a connection test, said so.
 import type { Tone } from "../design/ui";
 import type { ToolStatus } from "../settings/aiTools";

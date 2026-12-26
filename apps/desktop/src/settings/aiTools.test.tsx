@@ -1,7 +1,7 @@
 // Settings › AI tools rows against a mocked Tauri IPC (remap W2-E): a tool that is not installed
 // reads "Not found" with every action unavailable and a reason; an installed tool shows its
 // version and the sign-in state its own command reported ("unknown" stays "unknown"); Connect
-// calls exactly the registered agent command; the ways to sign in come first (ADR-0089); Model
+// calls exactly the registered agent command; the ways to sign in come first (ADR-0115); Model
 // settings opens from here.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";

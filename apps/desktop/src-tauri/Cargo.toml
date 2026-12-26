@@ -36,7 +36,7 @@ serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["sync"] }
 # OS credential storage for model API keys (owner-approved; keys are never stored anywhere else).
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-# Browser sign-in to a model provider (ADR-0089): SHA-256 for PKCE, and random numbers from the OS.
+# Browser sign-in to a model provider (ADR-0115): SHA-256 for PKCE, and random numbers from the OS.
 sha2.workspace = true
 getrandom = "0.3"
 
