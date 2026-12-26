@@ -35,6 +35,9 @@ fn join(edges: &mut [Vec<Edge>], a: usize, b: usize, piece: usize, length: f64) 
     edges[b].push((a, piece, length));
 }
 
+/// Part and number of a pad, and its shape on each layer.
+type Pad<'a> = ((&'a str, &'a str), Vec<(usize, &'a Shape)>);
+
 struct Tree {
     dist: Vec<f64>,
     /// Previous node, and the piece in between (`usize::MAX` for a joint).
@@ -71,7 +74,7 @@ impl<'a> NetPaths<'a> {
         pieces: &[Piece],
         vias: &[Barrel],
     ) -> NetPaths<'a> {
-        let mut pads: Vec<((&str, &str), Vec<(usize, &Shape)>)> = vec![];
+        let mut pads: Vec<Pad> = vec![];
         let own = copper.iter().filter(|it| it.net == net);
         for it in own.filter(|it| it.kind == ItemKind::Pad) {
             let Some(l) = stack.index_of(it.layer) else {
@@ -140,7 +143,7 @@ impl<'a> NetPaths<'a> {
             let others = |j: &usize| *j != k && pieces[*j].0 == l;
             let mut met = held.contains(&node);
             for j in (0..pieces.len()).filter(others) {
-                for (other, p) in on[j][..2].to_vec() {
+                for (other, p) in on[j][..2].iter().copied() {
                     if p.dist(at) <= TOUCH_NM {
                         met = true;
                         if node < other {
