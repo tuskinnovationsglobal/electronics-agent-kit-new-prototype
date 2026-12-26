@@ -772,6 +772,11 @@ pub fn reads_only(spec: &ToolSpec) -> bool {
         || READS.contains(&spec.name.as_str())
 }
 
+/// [`reads_only`], or a call that only asks what a routing run would do.
+pub fn lock_free(spec: &ToolSpec, args: &Value) -> bool {
+    reads_only(spec) || is_dry_run(&spec.name, args)
+}
+
 /// How a call got its turn.
 #[derive(Debug, Clone, Default)]
 pub struct Queued {
@@ -1119,6 +1124,13 @@ fn propose_mode(
     args: &Value,
 ) -> Option<Result<Value, Fail>> {
     match spec.category {
+        // Nothing to propose: answered for what the session sees.
+        Category::Design if is_dry_run(&spec.name, args) => {
+            let (mut view, _) = crate::proposal::session_view(engine, ctx)?;
+            let mut args = args.clone();
+            args["expected_revision"] = json!(view.project().revision);
+            Some(design(&mut view, ctx, spec, &args))
+        }
         Category::Design => Some(propose_design(engine, ctx, spec, args)),
         Category::Rework if spec.name == "rework_apply" => Some(Err(Fail(
             ErrorCode::Precondition,
@@ -1317,6 +1329,11 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
     })
 }
 
+/// Whether a call only asks what `AutoRoute` would do: it needs no lock and no open gate.
+pub(crate) fn is_dry_run(tool: &str, args: &Value) -> bool {
+    tool == "AutoRoute" && args.get("dry_run") == Some(&json!(true))
+}
+
 fn design(
     engine: &mut Engine,
     ctx: &CallContext,
@@ -1325,7 +1342,8 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
-    let watch = crate::flow::Watch::new(engine.project());
+    let dry_run = is_dry_run(&spec.name, args);
+    let watch = (!dry_run).then(|| crate::flow::Watch::new(engine.project()));
     let mut plan = None;
     let mut extra = Value::Null;
     let mut permission = Value::Null;
@@ -1371,6 +1389,9 @@ fn design(
     }
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+    let Some(watch) = watch else {
+        return Ok(v);
+    };
     v["rerun_checks"] = json!(spec.rerun_checks);
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);

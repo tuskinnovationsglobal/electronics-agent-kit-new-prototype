@@ -963,6 +963,19 @@ pub struct AutoRouteOptions {
     /// Preferred directions; other layers alternate horizontal and vertical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directions: Option<Vec<router::LayerDirection>>,
+    /// Route only between pads whose centres lie inside, and keep new copper inside (ADR-0126).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<router::RouteRegion>,
+    /// Never move copper that is already there (default true). False: tracks of less important
+    /// nets may be pushed aside for a connection that finds no other way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_existing: Option<bool>,
+    /// Keep what was routed when some connections stay open (default true). False: all or nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_partial: Option<bool>,
+    /// Answer with what the run would do and write nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -971,7 +984,7 @@ const ROUTE_GRID: std::ops::RangeInclusive<Nm> = 25_000..=1_000_000;
 const ROUTE_GRID_CELLS: Nm = 40_000_000;
 
 /// The router's options for an `AutoRoute` command, or why they are refused.
-fn route_options(
+pub fn route_options(
     p: &Project,
     nets: &Option<Vec<String>>,
     o: &AutoRouteOptions,
@@ -1000,7 +1013,12 @@ fn route_options(
             "max_passes and effort must be at least 1".into(),
         ));
     }
-    let named = o.layers.iter().flatten().copied();
+    let ring = match &o.region {
+        Some(r) => Some(r.ring().map_err(CommandError::Invalid)?),
+        None => None,
+    };
+    let of_region = o.region.as_ref().and_then(|r| r.layers.as_ref());
+    let named = o.layers.iter().chain(of_region).flatten().copied();
     let named = named.chain(o.directions.iter().flatten().map(|d| d.layer));
     for l in named {
         if stack.index_of(l).is_none() {
@@ -1016,6 +1034,15 @@ fn route_options(
             )));
         }
     }
+    let layers = match (&o.layers, of_region) {
+        (Some(a), Some(b)) => Some(a.iter().filter(|l| b.contains(l)).copied().collect()),
+        (a, b) => a.as_ref().or(b).cloned(),
+    };
+    if layers.as_ref().is_some_and(|l: &Vec<_>| l.is_empty()) {
+        return Err(CommandError::Invalid(
+            "layers and region.layers leave no layer to route on".into(),
+        ));
+    }
     let d = router::RouterOptions::default();
     Ok(router::RouterOptions {
         nets: nets.clone(),
@@ -1023,8 +1050,10 @@ fn route_options(
         max_passes: o.max_passes.unwrap_or(d.max_passes),
         effort: o.effort.unwrap_or(d.effort),
         max_seconds: o.max_seconds.or(d.max_seconds),
-        layers: o.layers.clone(),
+        layers,
         directions: o.directions.clone().unwrap_or_default(),
+        region: ring,
+        keep_existing: o.keep_existing.unwrap_or(d.keep_existing),
         ..d
     })
 }
@@ -1062,6 +1091,11 @@ pub enum OperationClass {
 }
 
 impl Command {
+    /// A routing run that only says what it would do.
+    pub fn is_dry_run(&self) -> bool {
+        matches!(self, Command::AutoRoute { options, .. } if options.dry_run)
+    }
+
     /// `Annotate` with its default options: number the unannotated symbols across each sheet.
     pub fn annotate() -> Command {
         Command::Annotate {
@@ -1129,6 +1163,7 @@ impl Command {
             | SetRoutingOptions { .. }
             | Group { .. }
             | Ungroup { .. } => ReversibleLocal,
+            _ if self.is_dry_run() => ReadOnly,
             // Forcing a smaller stack deletes the copper on the layers it removes.
             SetLayerCount { force: true, .. } => Destructive,
             RenameSheet { .. }
@@ -2036,8 +2071,13 @@ fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<P
 }
 
 /// Place the return vias controlled nets need at their layer changes (DRC-039); returns their ids.
-fn add_return_vias(p: &mut Project, warnings: &mut Vec<String>) -> Vec<Id> {
-    let (vias, notes) = eak_engineering::reference::return_vias(p);
+fn add_return_vias(
+    p: &mut Project,
+    region: Option<&router::RouteRegion>,
+    warnings: &mut Vec<String>,
+) -> Vec<Id> {
+    let (mut vias, notes) = eak_engineering::reference::return_vias(p);
+    vias.retain(|v| region.is_none_or(|r| r.holds(v.position, v.diameter as f64 / 2.0)));
     if !vias.is_empty() {
         warnings.push(format!(
             "router: {} return via(s) placed beside layer changes of controlled nets",
@@ -4545,9 +4585,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "set a board outline before routing".into(),
                 ));
             }
+            let settings = route_options(p, nets, options)?;
             // Areas for the nets that carry the load come first, so that the router works around
-            // them. Only when the whole board is routed: a filtered call touches its nets alone.
-            if nets.is_none() {
+            // them. Only when the whole board is routed: a filtered call touches its nets, or its
+            // region, alone.
+            if nets.is_none() && options.region.is_none() {
                 for pour in eak_engineering::power_pour::plan(p) {
                     let id = new_id("zon");
                     warnings.push(format!(
@@ -4573,8 +4615,24 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             // No track may end up in the antenna area of a part (DRC-021).
             let board = eak_engineering::placement_intel::with_part_keepouts(p);
-            let res = router::route(&board, &route_options(p, nets, options)?);
-            route = Some(res.report());
+            let res = router::route(&board, &settings);
+            let mut report = res.report();
+            report.dry_run = options.dry_run;
+            route = Some(report);
+            if !res.resumed.is_empty() {
+                warnings.push(format!(
+                    "router: {} net(s) taken over from a run that was stopped before it could write them: {}",
+                    res.resumed.len(),
+                    some_of(&res.resumed)
+                ));
+            }
+            if !res.crossing_region.is_empty() {
+                warnings.push(format!(
+                    "router: {} net(s) have pads on both sides of the region; only the connections between pads inside it were attempted: {}",
+                    res.crossing_region.len(),
+                    some_of(&res.crossing_region)
+                ));
+            }
             if res.routed_connections == 0
                 && res.failed_connections.is_empty()
                 && created.is_empty()
@@ -4597,6 +4655,31 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                         open.into_iter().collect::<Vec<_>>().join(", ")
                     ),
                 }));
+            }
+            if options.dry_run {
+                warnings.push(format!(
+                    "dry run, nothing was written: {} connection(s) would be routed, {} would stay open",
+                    res.routed_connections,
+                    res.failed_connections.len()
+                ));
+                warnings.extend(res.notes.iter().take(10).map(|n| format!("router: {n}")));
+                return Ok(Applied {
+                    created: vec![],
+                    warnings,
+                    route,
+                });
+            }
+            if options.allow_partial == Some(false) && !res.failed_connections.is_empty() {
+                let open: BTreeSet<String> =
+                    res.failed_connections.iter().map(|f| f.0.clone()).collect();
+                let open: Vec<String> = open.into_iter().collect();
+                return Err(CommandError::Precondition(format!(
+                    "allow_partial is false and {} of {} connection(s) stay open, of {}: nothing was written. The first: {}. AutoRoute with dry_run true, or analyze_unrouted, gives the reason for each",
+                    res.failed_connections.len(),
+                    res.failed_connections.len() + res.routed_connections,
+                    some_of(&open),
+                    res.failed_connections[0].3
+                )));
             }
             if res.tracks.is_empty() && res.vias.is_empty() && created.is_empty() {
                 // Every attempt failed: the empty change would otherwise surface as a bare
@@ -4701,7 +4784,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for note in res.notes.iter().take(10) {
                 warnings.push(format!("router: {note}"));
             }
-            created.extend(add_return_vias(p, &mut warnings));
+            created.extend(add_return_vias(p, options.region.as_ref(), &mut warnings));
             warnings.push(
                 "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
                     .into(),
@@ -4729,7 +4812,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
-            let returns = add_return_vias(p, &mut warnings);
+            let returns = add_return_vias(p, None, &mut warnings);
             let plan = eak_engineering::stitch::plan(p, net.as_deref());
             if plan.vias.is_empty() && returns.is_empty() {
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
@@ -5239,6 +5322,12 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 if matches!(c, Batch { .. }) {
                     return Err(CommandError::Invalid(format!(
                         "batch step {}: batches do not nest",
+                        i + 1
+                    )));
+                }
+                if c.is_dry_run() {
+                    return Err(CommandError::Invalid(format!(
+                        "batch step {}: a dry run writes nothing, so it has no place in a batch; send AutoRoute with dry_run on its own",
                         i + 1
                     )));
                 }

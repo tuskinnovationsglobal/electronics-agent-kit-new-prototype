@@ -916,7 +916,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. What is routed is kept when the time runs out or connections stay open. Copper that is already there is not moved unless keep_existing is false. With dry_run nothing is written and no gate has to be open. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
@@ -924,6 +924,10 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
                     ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120, or 0.4 for each pad with a net if that is more"))),
+                    ("region", nullable(route_region())),
+                    ("keep_existing", nullable(boolean("default true: never move copper that is there; false lets less important tracks be pushed aside"))),
+                    ("allow_partial", nullable(boolean("default true: keep what was routed; false: write nothing unless every connection is routed"))),
+                    ("dry_run", boolean("only report what would be routed; writes nothing")),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",
@@ -1616,6 +1620,17 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
+                region: Some(eak_engineering::router::RouteRegion {
+                    rect: Some(eak_core::Rect {
+                        min: Point::mm(0.0, 0.0),
+                        max: Point::mm(10.0, 10.0),
+                    }),
+                    outline: None,
+                    layers: Some(vec![CopperLayer::Top]),
+                }),
+                keep_existing: Some(false),
+                allow_partial: Some(false),
+                dry_run: true,
             },
         },
         StitchZones {

@@ -289,6 +289,23 @@ fn full_entry(t: &ToolSpec) -> Value {
     json!({"name": t.name, "description": text, "inputSchema": t.input_schema})
 }
 
+/// Nested arguments a core entry explains by example: tool, argument, JSON type, text. The whole
+/// schema is in `describe_tool`, and every call is checked against it.
+const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
+    (
+        "AutoRoute",
+        "region",
+        "object",
+        r#"route only inside {"rect":{"min":{"x":0,"y":0},"max":{"x":0,"y":0}}} or {"outline":[{"x":0,"y":0},...]}, in nm; optional "layers""#,
+    ),
+    (
+        "AutoRoute",
+        "directions",
+        "array",
+        r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
+    ),
+];
+
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
@@ -299,6 +316,11 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);
+        }
+    }
+    for (_, key, kind, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            *p = json!({"type": [kind, "null"], "description": text});
         }
     }
     // Its name says it; 40 tools carry it.

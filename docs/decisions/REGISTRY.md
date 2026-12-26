@@ -33,6 +33,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0115:** sign-in without a key (#269).
 - **ADR 0120:** exports ask where to save (desktop).
 - **ADR 0121:** real courtyards, hollow bodies and pad sides (branch `fable/r1-courtyard-shapes`).
+- **ADR 0126:** what a routing run may touch and how long it takes (branch `fable/r6-autoroute-regions`).
 - **ADR 0130:** impedance between two dielectrics, declared pin use, converter outputs, value tolerance (engine stream R10).
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).

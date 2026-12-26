@@ -70,6 +70,20 @@ pub fn read_tools() -> Vec<ReadTool> {
             true,
         ),
         tool(
+            "analyze_unrouted",
+            "Why each open connection is open, without routing or writing anything, at any stage: every net is tried alone against the copper on the board. Per net: routed (true = it finds a way alone, with the length and vias it takes), or for each connection the reason (blocked_by_routes with the nets whose tracks are in the way, pad_not_escapable, no_path, layer_not_allowed, budget_exhausted, pour_needed), the place and the obstacle. Nets the time did not reach are in not_evaluated, not counted as blocked. AutoRoute with dry_run says what a whole run would do.",
+            obj(
+                &[
+                    ("nets", nullable(array(string("net name"), "only these nets"))),
+                    ("region", nullable(route_region())),
+                    ("layers", nullable(array(copper_layer(), "signal layers to route on"))),
+                    ("max_seconds", nullable(integer("seconds it may take; default 30"))),
+                ],
+                &[],
+            ),
+            true,
+        ),
+        tool(
             "verify_routing",
             "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (length-matched groups, impedance, return paths, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
             obj(&[], &[]),
@@ -584,6 +598,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
                 analyze_routing(p, preview, seconds)
             }))
         }
+        "analyze_unrouted" => analyze_unrouted(p, args),
         "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
@@ -680,6 +695,33 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
     Some(r)
 }
 
+/// Per-net diagnosis of the open connections, on the board as it is.
+fn analyze_unrouted(p: &Project, args: &Value) -> Result<Value, String> {
+    use eak_runtime::command::{route_options, AutoRouteOptions};
+    if p.pcb.board.outline.len() < 3 {
+        return Ok(json!({
+            "revision": p.revision,
+            "not_evaluated": "the board has no outline yet; draw it with SetBoardOutline",
+        }));
+    }
+    let take = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let bad = |e: serde_json::Error| e.to_string();
+    let nets: Option<Vec<String>> = serde_json::from_value(take("nets")).map_err(bad)?;
+    let options = AutoRouteOptions {
+        region: serde_json::from_value(take("region")).map_err(bad)?,
+        layers: serde_json::from_value(take("layers")).map_err(bad)?,
+        max_seconds: serde_json::from_value(take("max_seconds")).map_err(bad)?,
+        ..Default::default()
+    };
+    let options = route_options(p, &nets, &options).map_err(|e| e.to_string())?;
+    let board = eak_engineering::placement_intel::with_part_keepouts(p);
+    let found = eak_engineering::router::diagnose(&board, &options);
+    let mut out = serde_json::to_value(&found).map_err(bad)?;
+    out["revision"] = json!(p.revision);
+    out["note"] = json!("each net was tried alone: nets that are routable here can still get in each other's way in one run. Nothing was written, and this is no check of the board");
+    Ok(out)
+}
+
 /// Time of the dry run unless the caller sets one. AutoRoute, which keeps its result, may take
 /// longer: 0.4 s for every pad made this analysis run for 15 minutes on a board of 650 parts.
 const DRY_RUN_S: u64 = 60;
@@ -741,7 +783,7 @@ fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
     // The router ends by itself when the call is stopped; what it has then is no answer to keep.
     eak_core::budget::checkpoint();
     let took = start.elapsed().as_secs_f64();
-    let limited = took >= seconds as f64;
+    let limited = res.time_limited || took >= seconds as f64;
     out["preview"] = json!({
         "routed_connections": res.routed_connections,
         "failed_connections": res.failed_connections.iter().take(20).map(|(net, a, b, why)| {
@@ -840,6 +882,8 @@ mod tests {
         let a = run("analyze_routing", &json!({}), &p).unwrap().unwrap();
         assert_eq!(a["unrouted_connections"], json!(0));
         assert!(a["preview"]["skipped"].is_string());
+        let u = run("analyze_unrouted", &json!({}), &p).unwrap().unwrap();
+        assert!(u["not_evaluated"].is_string(), "{u}");
         let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
         assert!(v["not_implemented"].as_array().unwrap().len() >= 4);
     }

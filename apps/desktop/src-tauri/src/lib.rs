@@ -732,7 +732,7 @@ pub fn harness_call(
     let ctx = &req.context;
     let wanted = ctx.project.dir.as_deref();
     let spec = eak_harness::tools::find_spec(&req.tool);
-    let reads = spec.is_some_and(|t| eak_harness::reads_only(&t));
+    let reads = spec.is_some_and(|t| eak_harness::lock_free(&t, &req.args));
     if let Some(mut engine) = wanted.filter(|_| reads).and_then(|dir| s.reading(dir)) {
         return eak_harness::handle(&mut engine, ctx, "app", &req.tool, &req.args);
     }

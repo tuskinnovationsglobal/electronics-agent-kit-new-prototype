@@ -317,7 +317,18 @@ fn a_priority_net_shoves_a_lower_priority_track_aside_and_stays_drc_clean() {
     track(&mut p, "sig_top", CopperLayer::Top, a, b);
     track(&mut p, "sig_bot", CopperLayer::Bottom, a, b);
 
-    let res = router::route(&p, &RouterOptions::default());
+    // By default nothing that is there moves, and the answer names what is in the way.
+    let kept = router::route(&p, &RouterOptions::default());
+    assert!(kept.replaced_tracks.is_empty());
+    let why = &kept.outcomes[0].failures[0];
+    assert_eq!(why.reason, router::FailReason::BlockedByRoutes, "{why:?}");
+    assert_eq!(why.blocked_by, ["SIG"], "{why:?}");
+
+    let may_push = RouterOptions {
+        keep_existing: false,
+        ..Default::default()
+    };
+    let res = router::route(&p, &may_push);
     assert!(
         res.failed_connections.is_empty(),
         "{:?}",
