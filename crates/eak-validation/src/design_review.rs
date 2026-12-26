@@ -725,9 +725,9 @@ fn rails<'a>(c: &Ctx<'a>, part: &Part<'a>) -> Rails<'a> {
             .collect();
         for net in &switch_nets {
             for cap in c.parts_on(net, Kind::Capacitor) {
-                let node = c.other_end(cap, net).filter(|n| {
-                    !c.is_ground(n) && !boot.contains(n) && !r.inputs.contains_key(n)
-                });
+                let node = c
+                    .other_end(cap, net)
+                    .filter(|n| !c.is_ground(n) && !boot.contains(n) && !r.inputs.contains_key(n));
                 let inner = |n: &str| switch_nets.contains(n) || r.inputs.contains_key(n);
                 for (out, by) in node.into_iter().flat_map(|n| behind_coupling(c, n, inner)) {
                     let cap = &cap.s.refdes;
@@ -746,7 +746,8 @@ fn rails<'a>(c: &Ctx<'a>, part: &Part<'a>) -> Rails<'a> {
         Some(net) => match declared_output(c, part, &r.inputs, &switch_nets, net) {
             Ok(net) => {
                 found.entry(net).or_insert_with(|| DECLARED.to_string());
-                r.unknown.retain(|why| !why.contains("no output pin recognised"));
+                r.unknown
+                    .retain(|why| !why.contains("no output pin recognised"));
             }
             Err(why) => r.unknown.push(why),
         },

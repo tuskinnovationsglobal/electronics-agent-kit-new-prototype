@@ -665,7 +665,11 @@ fn a_declared_output_is_checked_and_an_impossible_one_is_unknown() {
         u1.converter_output = Some(net.into());
     };
     declare(&mut p, "VOUT");
-    one(&p, "ERC-031", &["U1 output net VOUT", "declared by a person"]);
+    one(
+        &p,
+        "ERC-031",
+        &["U1 output net VOUT", "declared by a person"],
+    );
     declare(&mut p, "GONE");
     unknown(&p, "ERC-031", "there is no such net");
     declare(&mut p, "VIN");
