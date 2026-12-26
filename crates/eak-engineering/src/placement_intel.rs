@@ -165,8 +165,14 @@ pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
         Role::Switch
     } else if category == "led" || has("indicator") || id.starts_with("LED") {
         Role::Indicator
-    } else if has("crystal") {
-        Role::Crystal
+    } else if has("crystal") || base == Role::Crystal {
+        // An oscillator has a supply pin: it is an active part with a capacitor of its own.
+        let powered = |pin: &eak_core::SymbolPin| pin.electrical_type == PinType::PowerIn;
+        if def.symbol.pins.iter().any(powered) {
+            Role::Ic
+        } else {
+            Role::Crystal
+        }
     } else if ["ESD", "TVS", "USBLC"].iter().any(|k| id.contains(k)) {
         Role::Protection
     } else if has("resistor") || has("capacitor") || has("inductor") {
@@ -896,8 +902,9 @@ pub fn plan(p: &Project) -> Plan {
         match role {
             Role::Passive if kind == "C" && grounded && nets.len() == 1 => {
                 let net = &nets[0];
+                // A capacitor on a supply rail loads no crystal.
                 let load = pads_on(fp, &crystals, &nets);
-                if !load.is_empty() {
+                if !load.is_empty() && !is_rail(net) {
                     let why = format!("crystal load capacitor on {net}");
                     anchors.push((id.clone(), Some(Role::CrystalLoadCapacitor), load, why));
                 } else if stage_rails.contains_key(net)
@@ -1238,6 +1245,7 @@ pub fn analyze(p: &Project) -> Analysis {
     thermal(p, &mut a);
     power_stage(p, &mut a);
     mounting_holes(p, &pl, &mut a);
+    use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
     a
 }
@@ -1616,6 +1624,48 @@ fn power_stage(p: &Project, a: &mut Analysis) {
     }
 }
 
+/// Parts crowded into one part of the board: the middle of them stands more than this share of the
+/// board's side away from the middle of the board.
+const OFF_MIDDLE_MAX: f64 = 0.2;
+
+fn use_of_board(p: &Project, pl: &Plan, a: &mut Analysis) {
+    let outline = p.pcb.board.outline_path();
+    let Some(bb) = Rect::from_points(&outline) else {
+        return;
+    };
+    let mut extent: Option<Rect> = None;
+    let mut parts = 0;
+    for fp in p.pcb.footprints.values() {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        if pl.role(&fp.id) == Role::MountingHole || !point_in_polygon(fp.position, &outline) {
+            continue;
+        }
+        let half = Point::new(def.footprint.courtyard_half_w, def.footprint.courtyard_half_h);
+        let half = fp.rotation.apply(half);
+        let r = Rect::centered(fp.position, half.x.abs() * 2, half.y.abs() * 2);
+        extent = Some(extent.map_or(r, |e| e.union(&r)));
+        parts += 1;
+    }
+    let Some(e) = extent.filter(|_| parts >= 8) else {
+        return;
+    };
+    let (c, m) = (e.center(), bb.center());
+    let off = |d: Nm, side: Nm| d.abs() as f64 / side.max(1) as f64;
+    let (x, y) = (off(c.x - m.x, bb.width()), off(c.y - m.y, bb.height()));
+    if x.max(y) > OFF_MIDDLE_MAX {
+        a.findings.push(Finding {
+            rule: "PLACE-BOARD-USE".into(),
+            refdes: String::new(),
+            message: format!(
+                "the parts fill {:.0} x {:.0} mm on one side of a {:.0} x {:.0} mm board; run AutoPlace, or make the board smaller (SetBoardOutline)",
+                to_mm(e.width()), to_mm(e.height()), to_mm(bb.width()), to_mm(bb.height())
+            ),
+        });
+    }
+}
+
 /// Mounting holes away from the corners.
 fn mounting_holes(p: &Project, pl: &Plan, a: &mut Analysis) {
     let Some(bb) = Rect::from_points(&p.pcb.board.outline) else {
@@ -1628,6 +1678,24 @@ fn mounting_holes(p: &Project, pl: &Plan, a: &mut Analysis) {
         .filter(|f| pl.role(&f.id) == Role::MountingHole)
         .collect();
     holes.sort_by(|x, y| x.refdes.cmp(&y.refdes));
+    // Two holes at one corner leave another corner without support.
+    let mut corners: BTreeMap<(bool, bool), &str> = BTreeMap::new();
+    let middle = bb.center();
+    for f in holes.iter().take(4) {
+        let corner = (f.position.x > middle.x, f.position.y > middle.y);
+        if let Some(first) = corners.get(&corner) {
+            a.findings.push(Finding {
+                rule: "PLACE-MOUNT-HOLE".into(),
+                refdes: f.refdes.clone(),
+                message: format!(
+                    "mounting holes {first} and {} stand in the same quarter of the board; move {} to a free corner",
+                    f.refdes, f.refdes
+                ),
+            });
+        } else {
+            corners.insert(corner, &f.refdes);
+        }
+    }
     // More holes than corners stand along the edges.
     for f in holes.iter().take(4) {
         let dx = (f.position.x - bb.min.x).min(bb.max.x - f.position.x);

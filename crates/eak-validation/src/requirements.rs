@@ -319,8 +319,12 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
         .measured((density_mw_cm2 * 1e3).round() / 1e3, "mW/cm2")
         .required(Bound::Max, limit_mw_cm2, "mW/cm2");
         finding.suggested_fix = Some(
-            "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
-                .into(),
+            if heat.parts.values().any(|(_, source)| *source == "linear regulator") {
+                "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
+            } else {
+                "Increase board copper/area, add thermal vias/heatsinking, or choose parts with lower losses."
+            }
+            .into(),
         );
         f.push(finding);
         return None;

@@ -62,15 +62,32 @@ struct Ctx<'a> {
     /// The board with everything this plan has placed so far.
     board: BoardRules<'a>,
     placed: Vec<Placed>,
-    /// Pours of the nets that carry the load: a via of another net could cut them.
-    power_pours: Vec<ZoneFill>,
+    /// The pours of the board as they are with the vias placed so far.
+    pours: Vec<ZoneFill>,
+    /// Nets that carry the load: no via of another net goes through their pours at all.
+    strong: BTreeSet<String>,
 }
 
 impl Ctx<'_> {
-    /// Whether a via of `net` at `c` stays out of the power pours of other nets.
-    fn leaves_power_pours(&self, net: &str, c: Point) -> bool {
-        let mut others = self.power_pours.iter().filter(|f| f.net != net);
-        others.all(|f| cell_value(f, c) == 0)
+    /// Whether a via of `net` at `c` leaves the pours of the other nets in one piece. `radius`
+    /// reaches from the middle of the via to the pour round it.
+    fn keeps_pours_whole(&self, net: &str, c: Point, radius: f64) -> bool {
+        let mut others = self.pours.iter().filter(|f| f.net != net);
+        others.all(|f| {
+            if self.strong.contains(&f.net) {
+                return cell_value(f, c) == 0;
+            }
+            hole_keeps_pour_whole(f, c, radius)
+        })
+    }
+
+    /// Take the copper round a new via of `net` out of the pours of the other nets.
+    fn cut_pours(&mut self, net: &str, c: Point, radius: f64) {
+        for f in self.pours.iter_mut().filter(|f| f.net != net) {
+            for i in cells_near(f, c, radius) {
+                f.cells[i] = 0;
+            }
+        }
     }
 
     /// A through via of `net` with radius `r` at `c`: `rules` (its obstacles) keep it clear, and
@@ -82,7 +99,7 @@ impl Ctx<'_> {
         };
         self.board.outline.len() >= 3
             && rules.clear(c, c, 0.0)
-            && self.leaves_power_pours(net, c)
+            && self.keeps_pours_whole(net, c, r + cl)
             && self
                 .board
                 .copper
@@ -197,16 +214,82 @@ const MAX_POWER_VIAS: u32 = 16;
 /// Furthest a via that carries the current of a pad stands from the pad's edge.
 const CURRENT_REACH_MM: f64 = 3.0;
 
-/// Fills of the nets known to carry a strong current, ground left out: it has planes to spare.
-fn power_pours(p: &Project, copper: &[CopperItem]) -> Vec<ZoneFill> {
+/// Nets known to carry a strong current on an outer pour, ground left out.
+fn strong_nets(p: &Project) -> BTreeSet<String> {
     let path = crate::power_path::of_board(p);
     let currents = crate::current::net_currents(p, &path);
-    let strong = |net: &str| {
-        !crate::power::is_reference_net(net)
-            && currents.get(net).is_some_and(|c| c.amps >= crate::current::SOLID_FROM_A)
+    let plane = |net: &str| {
+        let mut zones = p.pcb.zones.values().filter(|z| z.net == net);
+        zones.any(|z| !z.layer.is_outer())
     };
-    let zones = p.pcb.zones.values().filter(|z| strong(&z.net));
-    zones.filter_map(|z| fill_zone_raw(p, &z.id, copper)).collect()
+    let strong = currents.into_iter().filter(|(net, c)| {
+        c.amps >= crate::current::SOLID_FROM_A
+            && !crate::power::is_reference_net(net)
+            && !plane(net)
+    });
+    strong.map(|(net, _)| net).collect()
+}
+
+/// Cells of `f` whose middle is within `radius` of `c`.
+fn cells_near(f: &ZoneFill, c: Point, radius: f64) -> Vec<usize> {
+    let reach = (radius / f.pitch as f64).ceil() as i64;
+    let (col, row) = ((c.x - f.origin.x).div_euclid(f.pitch), (c.y - f.origin.y).div_euclid(f.pitch));
+    let mut out = vec![];
+    for r in (row - reach).max(0)..=(row + reach).min(f.rows as i64 - 1) {
+        for k in (col - reach).max(0)..=(col + reach).min(f.cols as i64 - 1) {
+            if f.cell_center(k as usize, r as usize).dist(c) <= radius {
+                out.push(r as usize * f.cols + k as usize);
+            }
+        }
+    }
+    out
+}
+
+/// Whether the copper round a hole of `radius` at `c` stays connected within a few millimetres of
+/// it. A longer way round may exist, but then the pour is a thin loop there.
+fn hole_keeps_pour_whole(f: &ZoneFill, c: Point, radius: f64) -> bool {
+    let gone: BTreeSet<usize> = cells_near(f, c, radius + f.pitch as f64).into_iter().collect();
+    if gone.iter().all(|i| f.cells[*i] == 0) {
+        return true;
+    }
+    let window = cells_near(f, c, radius + 2e6);
+    let left: BTreeSet<usize> =
+        window.into_iter().filter(|i| f.cells[*i] != 0 && !gone.contains(i)).collect();
+    // The copper that touched the hole must be one piece without it.
+    let next = |i: usize| {
+        let (k, r) = (i % f.cols, i / f.cols);
+        let mut v = vec![];
+        if k > 0 {
+            v.push(i - 1);
+        }
+        if k + 1 < f.cols {
+            v.push(i + 1);
+        }
+        if r > 0 {
+            v.push(i - f.cols);
+        }
+        if r + 1 < f.rows {
+            v.push(i + f.cols);
+        }
+        v
+    };
+    let filled = gone.iter().filter(|i| f.cells[**i] != 0);
+    let rim: BTreeSet<usize> =
+        filled.flat_map(|i| next(*i)).filter(|j| left.contains(j)).collect();
+    let Some(first) = rim.first() else {
+        // The hole would take a whole piece of copper away.
+        return false;
+    };
+    let mut seen = BTreeSet::from([*first]);
+    let mut queue = VecDeque::from([*first]);
+    while let Some(i) = queue.pop_front() {
+        for j in next(i) {
+            if left.contains(&j) && seen.insert(j) {
+                queue.push_back(j);
+            }
+        }
+    }
+    rim.is_subset(&seen)
 }
 
 /// Points on a `step` grid around the middle of `area`, nearest to the middle first.
@@ -250,7 +333,13 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
     let mut ctx = Ctx {
         board: BoardRules::new(p),
         placed: vec![],
-        power_pours: power_pours(p, &copper),
+        pours: p
+            .pcb
+            .zones
+            .keys()
+            .filter_map(|id| fill_zone_raw(p, id, &copper))
+            .collect(),
+        strong: strong_nets(p),
     };
     let power = solid_pads(p);
     let surface = smd_pads(p, &copper);
@@ -287,6 +376,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
         let via_at = |ctx: &mut Ctx, out: &mut StitchPlan, c: Point| {
             let board = &mut ctx.board;
             board.add_via(net, c, spec.via_drill, spec.via_diameter);
+            ctx.cut_pours(net, c, r + cl);
             ctx.placed.push((
                 net.clone(),
                 None,
@@ -391,7 +481,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             let fits = |ctx: &Ctx, c: Point, on_pad: bool| {
                 let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
                 if on_pad {
-                    via.clear(c, c, 0.0) && ctx.leaves_power_pours(net, c)
+                    via.clear(c, c, 0.0) && ctx.keeps_pours_whole(net, c, r + cl)
                 } else {
                     ctx.via_ok(&via, net, c, r, cl)
                 }
@@ -771,5 +861,29 @@ mod tests {
         // Nothing left to do on a second run.
         let again = super::plan(&q, Some("GND"));
         assert!(again.vias.is_empty(), "{:?}", again.vias);
+    }
+
+    /// Regression: ground vias cut two power planes, and the call only spoke about ground.
+    #[test]
+    fn a_hole_that_cuts_a_pour_is_refused() {
+        let fill = |cells: Vec<u32>, cols: usize| ZoneFill {
+            zone_id: "z".into(),
+            net: "1V8".into(),
+            layer: CopperLayer::Inner(2),
+            pitch: 100_000,
+            origin: Point::new(0, 0),
+            rows: cells.len() / cols,
+            cols,
+            cells,
+            islands: 1,
+            removed_islands: 0,
+            reliefs: vec![],
+        };
+        // 8 x 8 mm of copper: a hole of 0.5 mm radius leaves it whole.
+        let c = Point::mm(4.0, 4.0);
+        assert!(hole_keeps_pour_whole(&fill(vec![1; 6400], 80), c, 500_000.0));
+        // The same place in a 0.8 mm wide strip cuts it.
+        let strip = (0..6400).map(|i| u32::from((36..44).contains(&(i / 80)))).collect();
+        assert!(!hole_keeps_pour_whole(&fill(strip, 80), c, 500_000.0));
     }
 }
