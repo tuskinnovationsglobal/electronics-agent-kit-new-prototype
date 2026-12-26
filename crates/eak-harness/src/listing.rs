@@ -292,8 +292,18 @@ fn full_entry(t: &ToolSpec) -> Value {
 /// Nested arguments a core entry explains by example: tool, argument, JSON type, text. The whole
 /// schema is in `describe_tool`, and every call is checked against it.
 const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
-    ("AutoRoute", "region", "object", r#"route only inside {"rect":{"min":{"x":0,"y":0},"max":{"x":0,"y":0}}} or {"outline":[{"x":0,"y":0},...]}, in nm; optional "layers""#),
-    ("AutoRoute", "directions", "array", r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#),
+    (
+        "AutoRoute",
+        "region",
+        "object",
+        r#"route only inside {"rect":{"min":{"x":0,"y":0},"max":{"x":0,"y":0}}} or {"outline":[{"x":0,"y":0},...]}, in nm; optional "layers""#,
+    ),
+    (
+        "AutoRoute",
+        "directions",
+        "array",
+        r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
+    ),
 ];
 
 /// A core entry: the arguments every tool shares are named without their long descriptions.
