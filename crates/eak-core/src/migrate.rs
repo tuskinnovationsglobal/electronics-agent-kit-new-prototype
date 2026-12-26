@@ -55,9 +55,12 @@
 //! * v13 → v14 (ADR-0099): `constraints.length_groups` and `manufacturing.vias_filled_capped` are
 //!   new; absent means none and not filled, exactly the v13 meaning. Only the version number changes; a v14 file is refused by v13 builds, which would
 //!   silently drop the declared groups.
-//! * v14 → v15 (ADR-0132): `pcb.floor_zones` and `constraints.courtyard_fill_limit_pct` are new;
-//!   absent means no floorplan and EAK's default limit. Only the version number changes; a v15 file
-//!   is refused by v14 builds, which would silently drop the floorplan.
+//! * v14 → v15 (ADR-0127): `constraints.pin_currents` is new; absent means that no pin has a current
+//!   of its own and the current of the net holds, exactly the v14 meaning. Only the version number
+//!   changes; a v15 file is refused by v14 builds, which would silently drop the declared currents.
+//! * v15 → v16 (ADR-0132): `pcb.floor_zones` and `constraints.courtyard_fill_limit_pct` are new;
+//!   absent means no floorplan and EAK's default limit. Only the version number changes; a v16 file
+//!   is refused by v15 builds, which would silently drop the floorplan.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -90,9 +93,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // Every step from v6 to v15 only adds optional data: the version number is all that changes.
-    if found <= 14 {
-        raw["schema_version"] = Value::from(15);
+    // Every step from v6 to v16 only adds optional data: the version number is all that changes.
+    if found <= 15 {
+        raw["schema_version"] = Value::from(16);
     }
     Ok(raw)
 }
@@ -1101,16 +1104,41 @@ mod tests {
         assert!(from_json(&to_json(&p)).is_err());
     }
 
-    /// v14 → v15 (ADR-0132): a v14 project has no floorplan and saves without the keys; a declared
-    /// one round-trips, and broken ones are refused.
+    /// v14 → v15 (ADR-0127): a v14 project has no pin currents and keeps its net currents; declared
+    /// ones round-trip, and a negative one is refused.
     #[test]
-    fn v15_floor_zones_migrate_and_round_trip() {
-        let old = Project::new("v14-board");
+    fn v15_pin_currents_migrate_and_round_trip() {
+        use crate::{PinCurrent, PinFlow};
+        let mut old = Project::new("v14-board");
+        old.constraints.net_currents_a.insert("+1V0".into(), 2.0);
         let json = to_json(&old);
-        assert!(!json.contains("floor_zones") && !json.contains("courtyard_fill_limit_pct"));
+        assert!(!json.contains("pin_currents"));
         let mut v: Value = serde_json::from_str(&json).unwrap();
         v["schema_version"] = Value::from(14);
         let mut p = from_json(&v.to_string()).expect("v14 project loads");
+        assert_eq!(p, old);
+        let pins = p.constraints.pin_currents.entry("sym_u1".into());
+        let load = PinCurrent {
+            amps: 0.05,
+            flow: PinFlow::Sink,
+        };
+        pins.or_default().insert("H7".into(), load);
+        assert_eq!(from_json(&to_json(&p)).expect("v15 project loads"), p);
+        let pins = p.constraints.pin_currents.get_mut("sym_u1").unwrap();
+        pins.get_mut("H7").unwrap().amps = -1.0;
+        assert!(from_json(&to_json(&p)).is_err());
+    }
+
+    /// v15 → v16 (ADR-0132): a v15 project has no floorplan and saves without the keys; a declared
+    /// one round-trips, and broken ones are refused.
+    #[test]
+    fn v16_floor_zones_migrate_and_round_trip() {
+        let old = Project::new("v15-board");
+        let json = to_json(&old);
+        assert!(!json.contains("floor_zones") && !json.contains("courtyard_fill_limit_pct"));
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(15);
+        let mut p = from_json(&v.to_string()).expect("v15 project loads");
         assert_eq!(p, old);
         let zone = crate::pcb_objects::FloorZone {
             id: "flz_1".into(),
@@ -1125,7 +1153,7 @@ mod tests {
         };
         p.pcb.floor_zones.insert("flz_1".into(), zone);
         p.constraints.courtyard_fill_limit_pct = Some(60.0);
-        assert_eq!(from_json(&to_json(&p)).expect("v15 project loads"), p);
+        assert_eq!(from_json(&to_json(&p)).expect("v16 project loads"), p);
         let mut bad = p.clone();
         let z = bad.pcb.floor_zones.get_mut("flz_1").unwrap();
         z.sheets = vec!["gone".into()];
@@ -1138,12 +1166,12 @@ mod tests {
     }
 
     #[test]
-    fn v1_through_v15_round_trip_and_idempotency() {
-        // v1 fixture upgrades cleanly through v2..v15 and is idempotent on re-migration.
+    fn v1_through_v16_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v16 and is idempotent on re-migration.
         let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
-        let migrated = migrate(v1_val).expect("v1 migrates to v15");
+        let migrated = migrate(v1_val).expect("v1 migrates to v16");
         assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));
-        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v15");
+        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v16");
         assert_eq!(migrated, remigrated);
 
         let project = from_json(&migrated.to_string()).expect("migrated v1 loads as Project");
@@ -1158,7 +1186,7 @@ mod tests {
         for ver in 2..=SCHEMA_VERSION {
             let mut val: Value = serde_json::from_str(&v2_json).unwrap();
             val["schema_version"] = Value::from(ver);
-            let up = migrate(val).expect("version migrates to v15");
+            let up = migrate(val).expect("version migrates to v16");
             assert_eq!(up["schema_version"], Value::from(SCHEMA_VERSION));
             let up2 = migrate(up.clone()).expect("re-migrate is idempotent");
             assert_eq!(up, up2);

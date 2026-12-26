@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = 16;
 
 pub type Id = String;
 
@@ -1254,7 +1254,7 @@ pub struct Pcb {
     /// Keep-out and constraint regions (schema v4, ADR-0042).
     #[serde(default)]
     pub regions: BTreeMap<Id, crate::pcb_objects::Region>,
-    /// The floorplan: which sheets' parts go where (schema v15, ADR-0132).
+    /// The floorplan: which sheets' parts go where (schema v16, ADR-0132).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub floor_zones: BTreeMap<Id, crate::pcb_objects::FloorZone>,
     /// Text on silk or documentation layers (schema v4).
@@ -1381,6 +1381,11 @@ pub struct Constraints {
     /// Declared continuous current per net (A) – drives IPC-2221 width checks.
     #[serde(default)]
     pub net_currents_a: BTreeMap<String, f64>,
+    /// Declared current of single pins (schema v15, ADR-0127), by symbol id and pin number: what a
+    /// load draws or a source delivers there. The copper of a net is judged by these where they are
+    /// known, and by the total of the net where they are not.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin_currents: BTreeMap<Id, BTreeMap<String, PinCurrent>>,
     /// Declared peak working voltage per net (V) – drives voltage clearance checks.
     #[serde(default)]
     pub net_voltages_v: BTreeMap<String, f64>,
@@ -1438,7 +1443,7 @@ pub struct Constraints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
     /// Share of an area, in percent, that courtyards may take before it counts as full in the area
-    /// budget (schema v15, ADR-0132); absent = EAK's default.
+    /// budget (schema v16, ADR-0132); absent = EAK's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub courtyard_fill_limit_pct: Option<f64>,
     /// Circuits kept apart by insulation, by name (ADR-0110). Nets named here are assigned; the
@@ -1448,6 +1453,25 @@ pub struct Constraints {
     /// The insulation each pair of domains needs (ADR-0110), one entry per pair, `a < b`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub isolation_barriers: Vec<IsolationBarrier>,
+}
+
+/// Which way the current of a pin runs, seen from the net.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinFlow {
+    /// The pin draws the current from the net: a load.
+    #[default]
+    Sink,
+    /// The pin delivers it to the net: a supply.
+    Source,
+}
+
+/// Highest continuous current of one pin (schema v15, ADR-0127). Zero says that the pin only senses.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PinCurrent {
+    pub amps: f64,
+    #[serde(default)]
+    pub flow: PinFlow,
 }
 
 /// Report severity a rule override may set (EasyEDA's ladder maps onto it: Fatal and Error
@@ -1465,7 +1489,7 @@ pub enum RuleSeverity {
 /// the checks' rule tables by an eak-validation test, so the engine can refuse a configuration for
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
-    ("ERC", 35),
+    ("ERC", 36),
     ("DRC", 47),
     ("DFM", 12),
     ("MECH", 5),
@@ -1742,6 +1766,7 @@ impl Default for Constraints {
             },
             net_classes: vec![],
             net_currents_a: BTreeMap::new(),
+            pin_currents: BTreeMap::new(),
             net_voltages_v: BTreeMap::new(),
             temp_rise_c: 10.0,
             max_component_height: None,

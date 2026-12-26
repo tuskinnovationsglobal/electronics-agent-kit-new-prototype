@@ -9,8 +9,8 @@ use eak_engineering::board::BoardGeometry;
 use eak_manufacturing::board_render::{self, Marker, Options, View};
 use eak_manufacturing::picture;
 use eak_runtime::store;
-use eak_validation::drc;
 use eak_validation::report::Severity;
+use eak_validation::{drc, memo};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -214,7 +214,7 @@ pub(crate) fn render(
     };
     let mut drc_result = Value::Null;
     if flag(args, "show_drc", false)? {
-        let report = drc::run_with(p, &geo);
+        let report = memo::result("drc", "", p, || drc::run_with(p, &geo));
         let mut listed = vec![];
         let mut unplaced = vec![];
         for f in &report.findings {

@@ -33,4 +33,6 @@ pub use circuit_block::plan_circuit_block;
 pub use command::{
     sync_changes, AnnotateOrder, AnnotateScope, Command, CommandError, OperationClass, SyncChange,
 };
-pub use engine::{Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine, Event};
+pub use engine::{
+    Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine, Event, Reader,
+};

@@ -19,15 +19,17 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
+use eak_core::budget::{self, Budget, Stopped};
 use eak_core::Project;
 use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::{Actor, Approval, CommandError, CommandRequest, Engine, OperationClass};
+use eak_validation::memo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// File (inside the project folder) recording every harness call: who, what, outcome, revision.
 pub const CALL_LOG: &str = "harness-calls.jsonl";
@@ -701,7 +703,83 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         s.rerun_checks = vec!["ERC".into(), "DRC".into(), "MECH".into()];
         v.push(s);
     }
+    for s in &mut v {
+        let limit = LIMITED.iter().find(|(name, _)| *name == s.name);
+        if let (Some((_, seconds)), Some(props)) =
+            (limit, s.input_schema["properties"].as_object_mut())
+        {
+            props.insert(
+                "max_seconds".into(),
+                json!({"type": "integer", "minimum": 1, "maximum": MAX_SECONDS, "default": seconds,
+                       "description": "stop after this time and return what was finished, marked partial"}),
+            );
+        }
+    }
     v
+}
+
+/// Tools that stop at a time limit, with the limit in seconds when the caller sets none.
+static LIMITED: [(&str, u64); 10] = [
+    ("run_check", 300),
+    ("run_gates", 300),
+    (crate::stage::TOOL, 300),
+    ("verify_routing", 300),
+    ("render_board", 300),
+    ("analyze_routing", 180),
+    ("analyze_placement", 120),
+    ("get_connectivity", 120),
+    ("power_analysis", 120),
+    (crate::eyes::READABILITY, 120),
+];
+/// Below the ten minutes a client of the app's endpoint waits for its answer.
+const MAX_SECONDS: u64 = 570;
+
+/// The time limit of this call.
+fn time_limit(tool: &str, args: &Value) -> Option<u64> {
+    let (_, default) = LIMITED.iter().find(|(name, _)| *name == tool)?;
+    let asked = args.get("max_seconds").and_then(Value::as_u64);
+    Some(asked.unwrap_or(*default).clamp(1, MAX_SECONDS))
+}
+
+/// Tools outside the reading categories that change no design either.
+const READS: [&str; 18] = [
+    "design_spec_schema",
+    "design_procedure",
+    "design_spec_get",
+    "design_validate",
+    "design_iteration_log",
+    "design_report",
+    "rework_inspect",
+    "knowledge_search",
+    "knowledge_lookup",
+    "knowledge_cite",
+    "agent_task_status",
+    "proposal_status",
+    "proposal_list",
+    "weft_agents",
+    "weft_inbox",
+    "weft_tasks",
+    "weft_conflicts",
+    "weft_history",
+];
+
+/// Whether the tool works on a snapshot of the last committed revision: it takes no project lock,
+/// waits for nobody and keeps nobody waiting (ADR-0124). It may write records about the revision it
+/// read, never the design.
+pub fn reads_only(spec: &ToolSpec) -> bool {
+    use Category::{Discovery, Read, Simulation, Validation};
+    matches!(spec.category, Read | Validation | Simulation | Discovery)
+        || READS.contains(&spec.name.as_str())
+}
+
+/// How a call got its turn.
+#[derive(Debug, Clone, Default)]
+pub struct Queued {
+    pub waited: Duration,
+    /// Calls ahead of this one; `None` when another process held the project and cannot tell.
+    pub depth: Option<usize>,
+    /// The tool and agent that held the project when this call arrived.
+    pub blocked_by: Option<String>,
 }
 
 pub fn find_spec(name: &str) -> Option<ToolSpec> {
@@ -791,10 +869,30 @@ pub fn handle(
     tool: &str,
     args: &Value,
 ) -> Value {
-    let start = std::time::Instant::now();
+    let queued = Queued {
+        depth: Some(0),
+        ..Default::default()
+    };
+    handle_queued(engine, ctx, route, tool, args, &queued)
+}
+
+/// [`handle`] for a call that may have waited for its turn: the wait is reported and logged.
+pub fn handle_queued(
+    engine: &mut Engine,
+    ctx: &CallContext,
+    route: &str,
+    tool: &str,
+    args: &Value,
+    queued: &Queued,
+) -> Value {
+    let start = Instant::now();
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
-    let result = match &spec {
+    let limit = time_limit(tool, args);
+    let budget = Budget::new(limit.map(Duration::from_secs));
+    let shelf = spec.as_ref().is_some_and(reads_only);
+    let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
+    let mut call = || match &spec {
         None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
             Some(id) if *id != engine.project().id => Err(Fail(
@@ -814,6 +912,12 @@ pub fn handle(
             }),
         },
     };
+    let (result, uses) = crate::cache::scoped(shelf.as_deref(), || match limit {
+        // Only tools that say so in their schema are ever stopped.
+        Some(_) => budget::run(&budget, call),
+        None => Ok(call()),
+    });
+    let result = result.unwrap_or_else(|why| Ok(unfinished(tool, why, limit, &budget.phase())));
     let mut out = json!({
         "tool": tool,
         "category": spec.as_ref().map(|s| s.category),
@@ -844,9 +948,47 @@ pub fn handle(
         }
     }
     crate::agent_task::record(engine, ctx, tool, args, &out, call_rev);
+    if !uses.is_empty() {
+        out["cached"] = json!(uses.iter().all(|u| u.cached));
+        out["compute_ms"] = json!(uses.iter().map(|u| u.compute_ms).sum::<u64>());
+        out["computed_at_ms"] = json!(uses.iter().map(|u| u.computed_at_ms).min());
+    }
     let took = start.elapsed();
-    log_call(engine, ctx, tool, ok, code, &out, took);
+    out["timing"] = json!({
+        "queued_ms": queued.waited.as_millis() as u64,
+        "exec_ms": took.as_millis() as u64,
+        "queue_depth": queued.depth,
+        "blocked_by": queued.blocked_by,
+    });
+    log_call(engine, ctx, tool, args, ok, code, &out);
     out
+}
+
+/// The answer of a tool that was stopped: what it does not say is not a pass.
+fn unfinished(tool: &str, why: Stopped, limit: Option<u64>, phase: &str) -> Value {
+    json!({
+        "partial": true,
+        "complete": false,
+        "clear": false,
+        "errors": null,
+        "outcome": "INCOMPLETE",
+        "summary": format!("INCOMPLETE: {tool} was stopped and says nothing about the design"),
+        "stopped_by": stopped_by(why),
+        "stopped_in": phase,
+        "max_seconds": limit,
+        "covered": [],
+        "not_covered": [tool],
+        "next": CONTINUE,
+    })
+}
+
+const CONTINUE: &str = "call it again, with a larger max_seconds if it stops in the same place: checks that were finished are kept and not repeated";
+
+fn stopped_by(why: Stopped) -> &'static str {
+    match why {
+        Stopped::TimeLimit => "time_limit",
+        Stopped::Cancelled => "cancelled",
+    }
 }
 
 /// Every refusal names the call to make next.
@@ -866,10 +1008,10 @@ fn log_call(
     engine: &Engine,
     ctx: &CallContext,
     tool: &str,
+    args: &Value,
     ok: bool,
     code: Option<ErrorCode>,
     out: &Value,
-    took: std::time::Duration,
 ) {
     let Some(dir) = engine.dir() else { return };
     let checks = out
@@ -880,6 +1022,8 @@ fn log_call(
             .map(|x| json!({"check": x["check"], "errors": x["errors"], "warnings": x["warnings"]}))
             .collect::<Vec<_>>()
         });
+    let message = out.pointer("/error/message").and_then(Value::as_str);
+    let message = message.map(|m| m.chars().take(300).collect::<String>());
     let line = json!({
         "ts_ms": store::now_ms(),
         "session": ctx.session_id,
@@ -892,13 +1036,19 @@ fn log_call(
         "revision_before": out.pointer("/result/revision_before"),
         "revision_after": out.pointer("/result/revision_after"),
         "checks": checks,
-        "ms": took.as_millis() as u64,
+        // `ms` is the time of the work alone, like `exec_ms`; waiting is `queued_ms`.
+        "ms": out["timing"]["exec_ms"],
+        "exec_ms": out["timing"]["exec_ms"],
+        "queued_ms": out["timing"]["queued_ms"],
+        "queue_depth": out["timing"]["queue_depth"],
+        "blocked_by": out["timing"]["blocked_by"],
+        "cached": out["cached"],
+        "partial": out.pointer("/result/partial"),
+        "error_message": message,
+        // Tells equal calls from different ones without writing down what was sent.
+        "args_sha256": crate::design::fingerprint(args),
     });
-    let res = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(CALL_LOG))
-        .and_then(|mut f| writeln!(f, "{line}"));
+    let res = store::append_line(&dir.join(CALL_LOG), &line.to_string());
     if let Err(e) = res {
         eprintln!("eak-harness: call log not written: {e}");
     }
@@ -1266,30 +1416,53 @@ fn report_json(r: &eak_validation::Report, evidence: Option<&Path>) -> Value {
     v
 }
 
+const CHECKS: [&str; 4] = ["erc", "drc", "mech", "dfm"];
+
+fn report_of(check: &str, p: &Project) -> eak_validation::Report {
+    budget::phase(check);
+    match check {
+        "erc" => eak_validation::erc::run(p),
+        "drc" => eak_validation::drc::run(p),
+        "mech" => eak_validation::mech::run(p),
+        _ => eak_validation::dfm::run(p, &crate::flow::profile(p)),
+    }
+}
+
 pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
-    vec![
-        eak_validation::erc::run(p),
-        eak_validation::drc::run(p),
-        eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &crate::flow::profile(p)),
-    ]
+    CHECKS.iter().map(|c| report_of(c, p)).collect()
 }
 
 pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail> {
     let p = engine.project();
-    let reports = match check {
-        "erc" => vec![eak_validation::erc::run(p)],
-        "drc" => vec![eak_validation::drc::run(p)],
-        "mech" => vec![eak_validation::mech::run(p)],
-        "dfm" => vec![eak_validation::dfm::run(p, &crate::flow::profile(p))],
-        "all" => all_reports(p),
-        other => {
-            return Err(fail(
-                ErrorCode::InvalidArguments,
-                format!("check must be erc, drc, mech, dfm or all, got {other:?}"),
-            ))
+    let wanted: Vec<&str> = CHECKS
+        .into_iter()
+        .filter(|c| check == "all" || check == *c)
+        .collect();
+    if wanted.is_empty() {
+        return Err(fail(
+            ErrorCode::InvalidArguments,
+            format!("check must be erc, drc, mech, dfm or all, got {check:?}"),
+        ));
+    }
+    // The DRC is the long one: it goes last, so a time limit still leaves the others.
+    let mut order = wanted.clone();
+    order.sort_by_key(|c| *c == "drc");
+    let mut done = std::collections::BTreeMap::new();
+    let mut stopped = None;
+    for c in order {
+        match budget::part(|| report_of(c, p)) {
+            Ok(r) => {
+                done.insert(c, r);
+            }
+            Err(why) => stopped = stopped.or(Some(why)),
         }
-    };
+    }
+    let missing: Vec<&str> = wanted
+        .iter()
+        .copied()
+        .filter(|c| !done.contains_key(c))
+        .collect();
+    let reports: Vec<_> = wanted.iter().filter_map(|c| done.remove(c)).collect();
     let mut out = vec![];
     for r in &reports {
         let path = match engine.dir() {
@@ -1310,6 +1483,27 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
     let errors: usize = reports.iter().map(|r| r.errors).sum();
     let warnings: usize = reports.iter().map(|r| r.warnings).sum();
     let not_checked: Vec<Value> = reports.iter().flat_map(crate::flow::not_checked).collect();
+    if let Some(why) = stopped {
+        let covered: Vec<&str> = reports.iter().map(|r| r.check.as_str()).collect();
+        return Ok(json!({
+            "partial": true,
+            "complete": false,
+            "revision": engine.project().revision,
+            "summary": format!(
+                "INCOMPLETE: {} did not finish; {errors} error(s) and {warnings} warning(s) so far. Not a pass",
+                missing.join(", ")
+            ),
+            "stopped_by": stopped_by(why),
+            "covered": covered,
+            "not_covered": missing,
+            "not_checked": not_checked,
+            "errors": null,
+            "errors_so_far": errors,
+            "warnings_so_far": warnings,
+            "reports": out,
+            "next": CONTINUE,
+        }));
+    }
     Ok(json!({
         "revision": engine.project().revision,
         "summary": crate::flow::headline(errors, warnings, not_checked.len()),
@@ -1588,7 +1782,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "units": UNITS,
         })),
         "get_connectivity" => {
-            let c = eak_engineering::copper::analyse(p);
+            let c: eak_engineering::copper::Connectivity =
+                memo::result(name, "", p, || eak_engineering::copper::analyse(p));
             let mut v =
                 serde_json::to_value(&c).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
             v["revision"] = json!(p.revision);
@@ -1623,9 +1818,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 json!({"sha256": fab.sha256(), "problems": fab.problems(), "verified": fab.verified, "profile": fab}),
             )
         }
-        "power_analysis" => {
-            crate::engineering::power_analysis(p).map_err(|e| fail(ErrorCode::Internal, e))
-        }
+        "power_analysis" => memo::result(name, "", p, || crate::engineering::power_analysis(p))
+            .map_err(|e| fail(ErrorCode::Internal, e)),
         "export_dsn" => {
             let dsn = eak_engineering::specctra::export_dsn(p)
                 .map_err(|e| fail(ErrorCode::Precondition, e.to_string()))?;
@@ -1803,4 +1997,41 @@ pub fn list_tools_json() -> Value {
         }
     }
     json!({"count": tools.len(), "by_category": by_cat, "tools": tools})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_check_is_never_a_pass() {
+        let mut e = Engine::in_memory(Project::new("stopped"));
+        let over = Budget::new(Some(Duration::ZERO));
+        let r = budget::run(&over, || run_checks(&mut e, "all"));
+        let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
+        assert_eq!(v["partial"], true, "{v}");
+        assert_eq!(v["not_covered"], json!(CHECKS));
+        assert_eq!(v["errors"], Value::Null);
+        assert_eq!(v["reports"], json!([]));
+        let v = unfinished("run_gates", Stopped::TimeLimit, Some(1), "drc");
+        assert_eq!(v["clear"], false);
+        assert_eq!(v["errors"], Value::Null);
+        assert_eq!(v["stopped_by"], "time_limit");
+    }
+
+    #[test]
+    fn every_limited_tool_exists_and_says_so() {
+        for (name, seconds) in LIMITED.iter() {
+            let s = find_spec(name).unwrap_or_else(|| panic!("{name}"));
+            let limit = &s.input_schema["properties"]["max_seconds"];
+            assert_eq!(limit["default"], *seconds, "{name}");
+            assert!(reads_only(&s), "{name}");
+        }
+        for name in READS {
+            assert!(find_spec(name).is_some(), "{name}");
+        }
+        for name in ["AutoRoute", "Undo", "export_manufacturing", "design_apply"] {
+            assert!(!reads_only(&find_spec(name).unwrap()), "{name}");
+        }
+    }
 }
