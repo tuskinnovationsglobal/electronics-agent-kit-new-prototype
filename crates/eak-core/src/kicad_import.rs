@@ -473,8 +473,8 @@ pub fn symbol_index(src: &str) -> Vec<(String, Range<usize>)> {
             }
             b'(' => {
                 let rest = &b[i + 1..];
-                let symbol = rest.starts_with(b"symbol")
-                    && rest.get(6).is_some_and(u8::is_ascii_whitespace);
+                let symbol =
+                    rest.starts_with(b"symbol") && rest.get(6).is_some_and(u8::is_ascii_whitespace);
                 if depth == 1 && symbol {
                     start = Some(i);
                 }
@@ -1103,10 +1103,7 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
         // A circle is its centre and a point on it.
         if let ("fp_circle", [centre, on]) = (h, &pts[..]) {
             let r = (centre.0 - on.0).hypot(centre.1 - on.1);
-            pts = vec![
-                (centre.0 - r, centre.1 - r),
-                (centre.0 + r, centre.1 + r),
-            ];
+            pts = vec![(centre.0 - r, centre.1 - r), (centre.0 + r, centre.1 + r)];
         }
         court.extend(pts);
     }

@@ -25,7 +25,10 @@ fn version(name: &str) -> Vec<u32> {
 
 /// Folders a KiCad installer uses, newest version first.
 fn candidates() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::env::var_os(ENV_SHARE).into_iter().map(PathBuf::from).collect();
+    let mut out: Vec<PathBuf> = std::env::var_os(ENV_SHARE)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     for root in ["ProgramFiles", "LOCALAPPDATA"] {
         let Some(root) = std::env::var_os(root).map(PathBuf::from) else {
             continue;
@@ -36,7 +39,11 @@ fn candidates() -> Vec<PathBuf> {
                 .filter_map(|e| e.file_name().into_string().ok())
                 .collect();
             versions.sort_by_key(|v| std::cmp::Reverse(version(v)));
-            out.extend(versions.iter().map(|v| root.join(v).join("share").join("kicad")));
+            out.extend(
+                versions
+                    .iter()
+                    .map(|v| root.join(v).join("share").join("kicad")),
+            );
         }
     }
     out.extend(
@@ -51,7 +58,10 @@ fn candidates() -> Vec<PathBuf> {
 }
 
 fn words(text: &str) -> Vec<String> {
-    text.to_lowercase().split_whitespace().map(String::from).collect()
+    text.to_lowercase()
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
 /// The text of a property inside one symbol: `(property "Description" "..."`.
@@ -103,16 +113,25 @@ impl Stock {
 
     pub fn symbol_file(&self, id: &str) -> Result<(PathBuf, String), String> {
         let (library, name) = halves(id)?;
-        let path = self.share.join("symbols").join(format!("{library}.kicad_sym"));
+        let path = self
+            .share
+            .join("symbols")
+            .join(format!("{library}.kicad_sym"));
         if !path.is_file() {
-            return Err(format!("no symbol library {library} in {}", self.share.display()));
+            return Err(format!(
+                "no symbol library {library} in {}",
+                self.share.display()
+            ));
         }
         Ok((path, name.to_string()))
     }
 
     pub fn footprint_file(&self, id: &str) -> Result<PathBuf, String> {
         let (library, name) = halves(id)?;
-        let folder = self.share.join("footprints").join(format!("{library}.pretty"));
+        let folder = self
+            .share
+            .join("footprints")
+            .join(format!("{library}.pretty"));
         let path = folder.join(format!("{name}.kicad_mod"));
         if !path.is_file() {
             return Err(format!("no footprint {id} in {}", self.share.display()));
@@ -123,7 +142,8 @@ impl Stock {
     /// The footprint a symbol names in its Footprint property.
     pub fn footprint_of(&self, id: &str) -> Result<String, String> {
         let (path, name) = self.symbol_file(id)?;
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let small = symbol_text(&text, &name).ok_or_else(|| format!("no symbol {id}"))?;
         // The symbol comes first and its parents after it, so the first property is its own.
         let footprint = property(&small, "Footprint");
@@ -140,7 +160,12 @@ impl Stock {
         let query = words(query);
         let mut hits: Vec<(usize, Value)> = vec![];
         let entries = std::fs::read_dir(self.share.join("symbols"));
-        let mut files: Vec<PathBuf> = entries.into_iter().flatten().flatten().map(|e| e.path()).collect();
+        let mut files: Vec<PathBuf> = entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         files.sort();
         for path in files {
             let library = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");

@@ -3,8 +3,8 @@
 //! library edit. The part is always recorded as unverified, with its licence and source, and
 //! everything the importer dropped is reported.
 
-use crate::tools::{fail, props, str_schema, ErrorCode, Fail};
 use crate::kicad_stock::{Stock, LICENCE};
+use crate::tools::{fail, props, str_schema, ErrorCode, Fail};
 use eak_core::kicad_import::{
     import_footprint, import_symbol_lib, sanitize_item_id, symbol_index, symbol_text,
 };
@@ -134,7 +134,10 @@ fn infer_category(prefix: Option<&str>, library: &str, name: &str) -> Option<&'s
         ("oscillator", "Timing"),
         ("mechanical", "Mechanical"),
     ];
-    match prefix.unwrap_or("").trim_end_matches(|c: char| c.is_ascii_digit()) {
+    match prefix
+        .unwrap_or("")
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+    {
         "R" | "RN" => return Some("Resistor"),
         "C" => return Some("Capacitor"),
         "L" => return Some("Inductor"),
@@ -151,7 +154,9 @@ fn infer_category(prefix: Option<&str>, library: &str, name: &str) -> Option<&'s
         "H" | "MH" => return Some("Mechanical"),
         _ => {}
     }
-    let hit = from_file.iter().find(|(start, _)| library.starts_with(start));
+    let hit = from_file
+        .iter()
+        .find(|(start, _)| library.starts_with(start));
     hit.map(|(_, category)| *category)
 }
 
@@ -166,7 +171,11 @@ fn choose(
         .iter()
         .find(|i| i.status == ImportStatus::Rejected && Some(i.name.as_str()) == name);
     if let Some(i) = refused {
-        return Err(invalid(format!("{} cannot be imported: {}", i.name, i.notes.join(", "))));
+        return Err(invalid(format!(
+            "{} cannot be imported: {}",
+            i.name,
+            i.notes.join(", ")
+        )));
     }
     let names: Vec<String> = symbols.iter().map(|s| s.name.clone()).collect();
     let found = match name {
@@ -195,14 +204,21 @@ fn one_symbol(text: &str, name: Option<String>) -> Result<(String, Option<String
         // The start of the name, then shorter starts, until something is like it.
         let like = |k: usize| {
             let start: String = n.to_lowercase().chars().take(k).collect();
-            let found = names.iter().filter(|x| x.to_lowercase().starts_with(&start));
+            let found = names
+                .iter()
+                .filter(|x| x.to_lowercase().starts_with(&start));
             found.cloned().collect::<Vec<_>>()
         };
-        let near = (3..=n.chars().count()).rev().map(like).find(|v| !v.is_empty());
+        let near = (3..=n.chars().count())
+            .rev()
+            .map(like)
+            .find(|v| !v.is_empty());
         names = near.unwrap_or(names);
     }
     names.truncate(SHOWN);
-    let missing = name.map_or(String::new(), |n| format!("no symbol {n} in this library; "));
+    let missing = name.map_or(String::new(), |n| {
+        format!("no symbol {n} in this library; ")
+    });
     Err(invalid(format!(
         "{missing}set symbol_name to one of: {} ({total} symbols in the file)",
         names.join(", ")
@@ -234,7 +250,10 @@ fn from_stock(args: &Value) -> Result<Value, Fail> {
     let shown = stock.folder().display();
     for (key, value) in [
         ("licence", LICENCE.to_string()),
-        ("source", format!("KiCad library {shown}: {id}, {footprint}")),
+        (
+            "source",
+            format!("KiCad library {shown}: {id}, {footprint}"),
+        ),
     ] {
         if text(args, key)?.is_none() {
             full[key] = json!(value);
@@ -305,9 +324,9 @@ pub(crate) fn build(
     let mut pin_map = pinmap::suggest_by_number(&symbol.def, &footprint.def);
     pin_map.extend(pin_map_argument(args)?);
     let given = text(args, "category")?;
-    let file = Path::new(&symbol_path).file_stem();
-    let file = file.and_then(|s| s.to_str()).unwrap_or("");
-    let inferred = infer_category(symbol.refdes_prefix.as_deref(), file, &symbol.name);
+    let library_file = Path::new(&symbol_path).file_stem();
+    let library_file = library_file.and_then(|s| s.to_str()).unwrap_or("");
+    let inferred = infer_category(symbol.refdes_prefix.as_deref(), library_file, &symbol.name);
     let category_note = match (&given, inferred) {
         (Some(_), _) => "as given".to_string(),
         (None, Some(c)) => format!("{c}, inferred from the reference letters and the library file; pass category if that is wrong"),
