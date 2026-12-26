@@ -199,6 +199,22 @@ fn a_track_is_brought_to_a_length() {
     assert!(far.contains("there is room for about"), "{far}");
 }
 
+/// ADR-0122: no bump is laid in an area that an open placement finding holds.
+#[test]
+fn a_track_does_not_grow_into_a_held_area() {
+    let mut p = pair_board();
+    run(&mut p, json!({"type": "AutoRoute", "nets": ["CLK"]})).unwrap();
+    let board = [(0.0, 0.0), (60.0, 0.0), (60.0, 30.0), (0.0, 30.0)];
+    let area = json!({"finding": "DRC-007-x", "layers": [], "outline": board.map(|(x, y)| Point::mm(x, y))});
+    let mut tune =
+        json!({"type": "TuneLength", "net": "CLK", "target": 60_000_000, "tolerance": 100_000});
+    tune["hold"] = json!({"nets": [], "areas": [area]});
+    let why = run(&mut p, tune.clone()).unwrap_err();
+    assert!(why.contains("there is room for about 0.000 mm"), "{why}");
+    tune["hold"] = json!(null);
+    run(&mut p, tune).unwrap();
+}
+
 fn group(tolerance: Option<i64>) -> LengthGroupRule {
     LengthGroupRule {
         name: "BUS".into(),
