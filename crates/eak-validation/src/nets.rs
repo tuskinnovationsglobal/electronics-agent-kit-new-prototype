@@ -2,16 +2,19 @@
 //! somewhere (ERC-003), names that reach a single pin (ERC-034), and a microcontroller that nobody
 //! can program (ERC-035).
 
+use crate::design_review::{converter_drives, input_name, kind_of, leading_value, Kind};
 use crate::erc::is_ground_net;
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
-use eak_core::{geom::to_mm, ComponentDef, PinType, Point, Project};
-use eak_engineering::calc::parse_value;
+use eak_core::{geom::to_mm, ComponentDef, Id, PinType, Point, Project};
 use eak_engineering::netlist::{self, Net, Netlist};
 use eak_engineering::placement_intel::is_power;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// A series resistor up to this (ohm) passes a supply; above it, it is a pull-up or a divider.
-const SUPPLY_RESISTOR_OHM: f64 = 10.0;
+/// A series resistor up to this (ohm) passes a supply (inrush and filter resistors); above it, it is
+/// a pull-up or a divider.
+const SUPPLY_RESISTOR_OHM: f64 = 100.0;
+/// The same for a part with several resistors, whose pins are not told apart.
+const NETWORK_OHM: f64 = 10.0;
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     vec![
@@ -55,14 +58,22 @@ fn is_entry(def: &ComponentDef) -> bool {
     )
 }
 
-/// Whether a series part hands a supply on from one of its nets to another.
-fn passes_supply(p: &Project, symbol_id: &str, def: &ComponentDef) -> bool {
-    if def.category == "Resistor" {
-        let value = p.schematic.symbols.get(symbol_id).map(|s| s.value.as_str());
-        return value
-            .and_then(parse_value)
-            .is_some_and(|ohm| ohm <= SUPPLY_RESISTOR_OHM);
-    }
+/// What a part does with a supply on one of its nets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Series {
+    /// Hands it on: a small resistor, an inductor, a ferrite, a fuse.
+    Plain,
+    /// Hands it on one way or at times: a diode, a transistor, a switch, a coupling capacitor.
+    Switched,
+    /// A resistor too large for a supply.
+    Large,
+    No,
+}
+
+fn series(p: &Project, nl: &Netlist, symbol_id: &str, def: &ComponentDef) -> Series {
+    let Some(s) = p.schematic.symbols.get(symbol_id) else {
+        return Series::No;
+    };
     let through = [
         "inductor",
         "ferrite",
@@ -76,39 +87,130 @@ fn passes_supply(p: &Project, symbol_id: &str, def: &ComponentDef) -> bool {
         "transformer",
         "shunt",
     ];
-    is(def, &through)
+    match kind_of(s, def) {
+        Kind::Resistor => {
+            let limit = match def.symbol.pins.len() {
+                0..=2 => SUPPLY_RESISTOR_OHM,
+                _ => NETWORK_OHM,
+            };
+            match leading_value(&s.value) {
+                Some(ohm) if ohm <= limit => Series::Plain,
+                _ => Series::Large,
+            }
+        }
+        Kind::Inductor | Kind::Ferrite | Kind::Fuse => Series::Plain,
+        Kind::Diode | Kind::Transistor | Kind::Switch => Series::Switched,
+        Kind::Capacitor if couples(p, nl, symbol_id, def) => Series::Switched,
+        _ if is(def, &through) => Series::Switched,
+        _ => Series::No,
+    }
 }
 
-/// Whether something feeds `net`: a power output, a connector or battery, or a series part (diode,
-/// inductor, fuse, transistor, small resistor) from another net that is fed. A power port only
-/// names the net.
-pub(crate) fn driven(p: &Project, nl: &Netlist, net: &Net) -> bool {
-    let mut seen: BTreeSet<&str> = BTreeSet::from([net.name.as_str()]);
-    let mut open = vec![net];
-    while let Some(n) = open.pop() {
+/// Whether a capacitor carries the energy of a SEPIC, Zeta or Cuk converter: an inductor on both
+/// of its nets, neither of them ground.
+fn couples(p: &Project, nl: &Netlist, symbol_id: &str, def: &ComponentDef) -> bool {
+    let coil = |id: &str| {
+        let s = p.schematic.symbols.get(id);
+        let def = part(p, id);
+        s.zip(def)
+            .is_some_and(|(s, d)| kind_of(s, d) == Kind::Inductor)
+    };
+    def.symbol.pins.iter().all(|q| {
+        let name = nl.pin_net.get(&(symbol_id.to_string(), q.number.clone()));
+        let net = name.and_then(|n| nl.nets.get(n));
+        net.is_some_and(|n| {
+            !is_ground_net(&n.name)
+                && !n.has_power_port
+                && n.pins.iter().any(|x| coil(&x.symbol_id))
+        })
+    })
+}
+
+/// How a supply net gets its supply.
+pub(crate) enum Feed {
+    Fed,
+    /// Only through resistors too large for a supply, by reference designator and value.
+    Behind(Vec<String>),
+    Nothing,
+}
+
+/// Whether something feeds `net`: a power output, the output or switch node of a converter, a
+/// connector or battery, or a series part (diode, inductor, fuse, transistor, small resistor) from
+/// another net that is fed. A power port only names the net.
+pub(crate) fn feed(p: &Project, nl: &Netlist, net: &Net) -> Feed {
+    let mut large = BTreeMap::new();
+    if fed(p, nl, net, &mut large) {
+        return Feed::Fed;
+    }
+    large.retain(|far, _| {
+        let far = nl.nets.get(*far);
+        far.is_some_and(|n| fed(p, nl, n, &mut BTreeMap::new()))
+    });
+    if large.is_empty() {
+        return Feed::Nothing;
+    }
+    Feed::Behind(large.into_values().collect())
+}
+
+/// Whether a source is on `net` or behind its series parts. `large` collects the nets behind
+/// resistors that do not pass a supply, each with its resistor.
+fn fed<'a>(
+    p: &Project,
+    nl: &'a Netlist,
+    net: &'a Net,
+    large: &mut BTreeMap<&'a str, String>,
+) -> bool {
+    // With each net, whether only plain series parts lead to it from `net`.
+    let mut seen: BTreeSet<(&str, bool)> = BTreeSet::from([(net.name.as_str(), true)]);
+    let mut open = vec![(net, true)];
+    while let Some((n, plain)) = open.pop() {
         for pin in &n.pins {
             if pin.electrical_type == PinType::PowerOut {
                 return true;
             }
-            let Some(def) = part(p, &pin.symbol_id) else {
+            let (Some(s), Some(def)) = (
+                p.schematic.symbols.get(&pin.symbol_id),
+                part(p, &pin.symbol_id),
+            ) else {
                 continue;
             };
             // Imported regulators often have untyped output pins.
             let untyped = pin.electrical_type == PinType::Passive && def.category == "Power";
+            // An output behind a filter feeds the net; on the net itself it is ERC-014's.
+            let filtered = pin.electrical_type == PinType::Output && plain && n.name != net.name;
             if untyped || is_entry(def) {
                 return true;
             }
-            if !passes_supply(p, &pin.symbol_id, def) {
+            // The inductor of a boost converter leads from its input to its switch node, which does
+            // not feed that input.
+            let own_input = || {
+                let nets = seen.iter().filter_map(|(name, _)| nl.nets.get(*name));
+                nets.flat_map(|x| &x.pins).any(|q| {
+                    let input = q.electrical_type == PinType::PowerIn || input_name(&q.pin_name);
+                    q.symbol_id == pin.symbol_id && input
+                })
+            };
+            if (filtered || converter_drives(s, def, &pin.pin_name)) && !own_input() {
+                return true;
+            }
+            let kind = series(p, nl, &pin.symbol_id, def);
+            if kind == Series::No {
                 continue;
             }
             for other in &def.symbol.pins {
                 let key = (pin.symbol_id.clone(), other.number.clone());
                 let next = nl.pin_net.get(&key).and_then(|name| nl.nets.get(name));
-                let Some(next) = next.filter(|x| !is_ground_net(&x.name)) else {
+                let Some(next) = next.filter(|x| x.name != n.name && !is_ground_net(&x.name))
+                else {
                     continue;
                 };
-                if seen.insert(next.name.as_str()) {
-                    open.push(next);
+                if kind == Series::Large {
+                    large.insert(&next.name, format!("{} ({})", s.refdes, s.value_text()));
+                    continue;
+                }
+                let plain = plain && kind == Series::Plain;
+                if seen.insert((next.name.as_str(), plain)) {
+                    open.push((next, plain));
                 }
             }
         }
