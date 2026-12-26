@@ -367,7 +367,7 @@ fn collide(p: &Project, ours: &BTreeSet<String>, theirs: &BTreeSet<String>) -> b
 fn a_plan_is_accepted_only_when_its_geometry_fits_the_board_as_it_is_now() {
     let mut rng = Rng(125);
     let (mut fits, mut refused) = (0, 0);
-    for _ in 0..150 {
+    for _ in 0..250 {
         let mut e = board();
         let planned = e.project().revision;
         let steps: Vec<Value> = (0..1 + rng.below(3)).map(|_| rng.copper("MINE")).collect();
@@ -464,7 +464,7 @@ fn a_symbol_changed_since_is_a_conflict_and_its_neighbour_is_not() {
     let (r1, r2) = (id(&e, "R1"), id(&e, "R2"));
     let value = |id: &str, v: &str| json!({"type": "SetSymbolValue", "symbol_id": id, "value": v});
     let planned = e.project().revision;
-    ok(&mut e, "b", value(&r1, "10k"));
+    ok(&mut e, "b", value(&r1, "47k"));
     let found = conflicts(&mut e, "a", value(&r1, "22k"), planned);
     assert_eq!(found[0].name.as_deref(), Some("R1"));
     accepted(&mut e, "a", value(&r2, "22k"), planned);

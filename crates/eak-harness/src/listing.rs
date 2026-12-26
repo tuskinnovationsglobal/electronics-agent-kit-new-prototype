@@ -295,10 +295,7 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
         ("project_dir", "default: this session's project"),
         ("project_id", "optional check"),
         ("expected_revision", "current revision"),
-        (
-            crate::tools::PLANNED_AT,
-            "revision you planned it on, if older",
-        ),
+        (crate::tools::PLANNED_AT, "planned on, if older"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);

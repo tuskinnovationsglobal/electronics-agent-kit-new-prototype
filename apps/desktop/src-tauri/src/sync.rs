@@ -17,6 +17,10 @@ pub const REVISION_EVENT: &str = "eak://revision-changed";
 /// happen without a revision change (an ERC run or a refused gate).
 pub const AGENT_TASK_EVENT: &str = "eak://agent-task-changed";
 
+/// Tauri event without a payload (ADR-0131): an agent's call changed the approval requests of a
+/// project, so the window reads them again.
+pub const APPROVALS_EVENT: &str = "eak://approvals-changed";
+
 /// The project's whole agent task ledger after a harness call changed it.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentTasksChanged {

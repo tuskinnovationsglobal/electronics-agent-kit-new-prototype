@@ -37,7 +37,7 @@ ones rather than guess. Open the project with the EAK version that wrote it.
 | `app_unreachable` | The app has the project open (`<project>/.harness.json`), but its endpoint returned an error | Restart the app. A record left by an app that has exited is skipped without an error. |
 | `auth_failed` | The harness token was rejected | Use a shell from the app's Terminal workspace, which exports `EAK_HARNESS_TOKEN_FILE`, or restart the app |
 | `project_mismatch` | `EAK_PROJECT_ID` / `--project-id` names a different project | Point `EAK_PROJECT_DIR` at the right folder |
-| `approval_required` | An agent wants to delete something it did not draw | A person runs `eak allow-destructive` in a terminal (ADR-0104) |
+| `approval_required` | An agent wants to delete something that is not its own | Approve or deny the request in the EAK app (the bar at the top, ADR-0131). For many deletions a person can run `eak allow-destructive` in a terminal (ADR-0104) |
 
 All codes are listed in [AGENT_HARNESS.md](AGENT_HARNESS.md#errors). In propose mode
 (`EAK_HARNESS_APPLY_MODE=propose`) the project never changes, so a reply that nothing changed is
