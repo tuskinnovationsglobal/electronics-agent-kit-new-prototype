@@ -618,10 +618,9 @@ pub fn weak_copper(
             continue;
         }
         let mine: Vec<&CopperItem> = items.iter().filter(|i| i.net == *net).collect();
-        if !mine
-            .iter()
-            .any(|i| matches!(i.kind, ItemKind::Track | ItemKind::Via))
-        {
+        // A net may be carried by its pour alone. Pads without any copper between them are DRC-004.
+        let laid = |i: &&CopperItem| matches!(i.kind, ItemKind::Track | ItemKind::Via);
+        if !mine.iter().any(laid) && fills.iter().all(|f| f.net != *net) {
             continue;
         }
         let mut g = Graph {

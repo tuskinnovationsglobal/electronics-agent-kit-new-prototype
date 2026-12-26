@@ -59,6 +59,12 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             assert!(poured(net), "{name}: no pour for {net}");
         }
         let r = drc::run(&p);
+        // Regression: a net carried by its pour alone was skipped without a word.
+        let said = r.limitations.iter().find(|l| l.contains("the way between the power parts of"));
+        let said = said.expect("a limitation that names the nets checked");
+        for net in nets {
+            assert!(said.contains(net), "{name}: {net} is not checked: {said}");
+        }
         let errors: Vec<_> = r
             .findings
             .iter()
