@@ -5,7 +5,7 @@
 
 use eak_core::{
     from_json, to_json, CopperLayer, DiffPairRule, Enclosure, Insulation, InsulationStandard,
-    LengthGroupRule, MountingHoleSpec, Point, Project, ViaSpanRule,
+    LengthGroupRule, MountingHoleSpec, PinFlow, Point, Project, ViaSpanRule,
 };
 use eak_runtime::command::Command as C;
 use eak_runtime::engine::*;
@@ -240,4 +240,42 @@ fn length_groups_are_declared_replaced_and_deleted() {
     };
     ok(&mut e, delete());
     refused(&mut e, delete());
+}
+
+/// Pin currents (schema v15, ADR-0127): declare, clear, refuse, and forget with the part.
+#[test]
+fn pin_currents_are_declared_cleared_and_go_with_the_part() {
+    let mut e = Engine::in_memory(Project::new("pins"));
+    eak_runtime::fixtures::build_schematic(&mut e).unwrap();
+    let part = |e: &Engine| {
+        let mut all = e.project().schematic.symbols.values();
+        all.find(|s| s.refdes == "U1").unwrap().id.clone()
+    };
+    let id = part(&e);
+    let set = |pins: &[&str], amps: Option<f64>, flow: PinFlow| C::SetPinCurrent {
+        symbol_id: id.clone(),
+        pins: pins.iter().map(|p| p.to_string()).collect(),
+        amps,
+        flow,
+    };
+    ok(&mut e, set(&["1", "3"], Some(0.25), PinFlow::Sink));
+    ok(&mut e, set(&["2"], Some(0.5), PinFlow::Source));
+    let mine = e.project().constraints.pin_currents[&id].clone();
+    assert_eq!(mine.len(), 3);
+    assert_eq!((mine["3"].amps, mine["3"].flow), (0.25, PinFlow::Sink));
+    assert_eq!(mine["2"].flow, PinFlow::Source);
+    assert_eq!(&from_json(&to_json(e.project())).unwrap(), e.project());
+    refused(&mut e, set(&["99"], Some(0.1), PinFlow::Sink));
+    refused(&mut e, set(&["1"], Some(-0.1), PinFlow::Sink));
+    refused(&mut e, set(&["1"], Some(f64::NAN), PinFlow::Sink));
+    refused(&mut e, set(&[], Some(0.1), PinFlow::Sink));
+    ok(&mut e, set(&["2"], None, PinFlow::Sink));
+    assert_eq!(e.project().constraints.pin_currents[&id].len(), 2);
+    ok(
+        &mut e,
+        C::DeleteSymbol {
+            symbol_id: id.clone(),
+        },
+    );
+    assert!(e.project().constraints.pin_currents.is_empty());
 }
