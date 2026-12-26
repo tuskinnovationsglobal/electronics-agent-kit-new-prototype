@@ -121,7 +121,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "get_netlist",
-            "Resolved schematic nets (pins per net, power ports, label conflicts, dangling wires).",
+            "Resolved schematic nets (pins per net, power ports, label conflicts, declared or inferred voltage, dangling wires).",
             obj(&[("net", nullable(string("only this net")))], &[]),
             true,
         ),
@@ -319,7 +319,8 @@ fn summary(p: &Project) -> Value {
             json!({
                 "id": s.id, "refdes": s.refdes, "component_id": s.component_id, "value": s.value,
                 "sheet_id": s.sheet_id, "position": s.position, "rotation": s.rotation,
-                "pins": pins, "serves": served.get(&s.id),
+                "pins": pins, "serves": served.get(&s.id), "tolerance_pct": s.tolerance_pct,
+                "pin_uses": s.pin_uses, "converter_output": s.converter_output,
             })
         }).collect::<Vec<_>>(),
         "wires": p.schematic.wires.len(),
@@ -336,7 +337,7 @@ fn summary(p: &Project) -> Value {
         "constraints": p.constraints,
         "manufacturing": p.manufacturing,
         "library": p.library.keys().collect::<Vec<_>>(),
-        "units": "lengths are integer nanometres (1 mm = 1000000)",
+        "units": "lengths are integer nanometres (1 mm = 1000000); x points right and y points up",
     })
 }
 
@@ -423,6 +424,7 @@ fn describe_circuit_block(p: &Project, args: &Value) -> Result<Value, String> {
 
 fn nets(p: &Project, only: Option<&str>) -> Value {
     let nl = netlist::build(p);
+    let derived = eak_engineering::isolation::circuit(p).derived;
     let nets: Vec<Value> = nl
         .nets
         .values()
@@ -436,12 +438,17 @@ fn nets(p: &Project, only: Option<&str>) -> Value {
                 })).collect::<Vec<_>>(),
                 "has_power_port": n.has_power_port,
                 "label_names": n.label_names,
+                "voltage_v": eak_engineering::power::net_voltage(&p.constraints, &n.name),
+                "inferred_voltage": derived.get(&n.name).map(|d| json!({
+                    "low_v": d.low, "high_v": d.high, "from": d.from,
+                })),
             })
         })
         .collect();
     json!({
         "revision": p.revision,
         "nets": nets,
+        "voltage_note": "inferred_voltage is a bound from the supplies of the parts on a net nobody declared (voltage_v null). It is not a declaration: a spacing that falls short on it is UNKNOWN until SetNetVoltage states the voltage",
         "dangling_wire_ends": nl.dangling_wire_ends.iter().map(|(id, pt)| json!({"wire_id": id, "at": pt})).collect::<Vec<_>>(),
     })
 }

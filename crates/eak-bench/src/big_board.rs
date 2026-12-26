@@ -52,6 +52,9 @@ impl Builder {
             mirror: false,
             field_visibility: Default::default(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         let pins = self.p.library[def].symbol.pins.clone();
         for (pin, net) in nets {

@@ -55,8 +55,9 @@ pub fn nullable(v: Value) -> Value {
     json!({"anyOf": [v, {"type": "null"}]})
 }
 
+/// A position or an offset. Every one of them has Y pointing up: sheet, symbol, board and footprint.
 pub fn point(desc: &str) -> Value {
-    let mut p = obj(&[("x", nm("X")), ("y", nm("Y"))], &["x", "y"]);
+    let mut p = obj(&[("x", nm("X")), ("y", nm("Y, up"))], &["x", "y"]);
     p["description"] = Value::String(desc.into());
     p
 }
