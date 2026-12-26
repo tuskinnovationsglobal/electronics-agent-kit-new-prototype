@@ -597,6 +597,8 @@ fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
     };
     let start = std::time::Instant::now();
     let res = router::route(p, &options);
+    // The router ends by itself when the call is stopped; what it has then is no answer to keep.
+    eak_core::budget::checkpoint();
     let took = start.elapsed().as_secs_f64();
     let limited = took >= seconds as f64;
     out["preview"] = json!({
@@ -678,6 +680,18 @@ fn verify_routing(p: &Project) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The router ends by itself when its caller is stopped: such a run must not be kept as whole.
+    #[test]
+    fn a_stopped_routing_analysis_gives_no_result() {
+        use eak_core::budget::{run as limited, Budget, Stopped};
+        let mut p = Project::new("stopped");
+        let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
+        p.pcb.board.outline = corners.map(|(x, y)| eak_core::Point::mm(x, y)).to_vec();
+        let over = Budget::new(Some(std::time::Duration::ZERO));
+        let r = limited(&over, || run("analyze_routing", &json!({}), &p));
+        assert_eq!(r.err(), Some(Stopped::TimeLimit));
+    }
 
     #[test]
     fn routing_tools_work_on_an_empty_project() {
