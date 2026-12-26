@@ -857,7 +857,7 @@ fn pair_note(o: &PairOutcome) -> String {
         s.push_str(match u {
             PairUnmet::Skew => "; FAILED TO MEET its skew limit [DRC-024]",
             PairUnmet::Impedance => "; FAILED TO MEET its impedance tolerance [DRC-026]",
-            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over 60 % of its length [DRC-037]",
+            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over 90 % of its length [DRC-037]",
         });
     }
     for u in &o.not_evaluated {
