@@ -10,7 +10,7 @@ import * as P from "./tools/pcb/selection";
 import * as O from "./tools/pcb/outline";
 import { OutlinePanel } from "./tools/pcb/OutlinePanel";
 import * as D from "./tools/pcb/drawTools";
-import { activeLayerOf, layerCountOptions, layerKey, layerName, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
+import { activeLayerOf, layerCountOptions, layerKey, layerName, padSide, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
 import { stepLayer, useLayerView, type LayerView } from "./layerView";
 import { isLockKind, lockProblem, objectLocked, pickableOn } from "./layerLock";
 import { focusBounds, type Focus } from "./pcbFocus";
@@ -929,7 +929,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
       }
       case "route": {
         // A click anywhere on a pad's copper means that pad (its centre), not only near the centre.
-        const pad = padAt(snapshot.geometry.footprints, fromView(x, y), 0);
+        const pad = padAt(snapshot.geometry.footprints, fromView(x, y), 0, layer);
         if (!draft) {
           if (pad) {
             const why = startProblem(pad, outline);
@@ -990,7 +990,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   };
 
   // While routing, hovering a pad aims the live preview at the pad centre.
-  const hoverPad = hover && tool === "route" && draft ? padAt(snapshot.geometry.footprints, hover, 0) : null;
+  const hoverPad = hover && tool === "route" && draft ? padAt(snapshot.geometry.footprints, hover, 0, layer) : null;
   const hoverSnap = hover ? (hoverPad?.at ?? snapPoint(hover, GRID, targets.map((t) => t.at), CAPTURE).point) : null;
   // Live route proposal from the engine, debounced at pointer rate; stale replies are dropped.
   const hx = hoverSnap?.x;
@@ -1039,7 +1039,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
     const add = (key: string, colour: string, px: number, extra: Partial<OverlayItem> = {}) => {
       const o = byKey.get(key);
       const pts = o?.selPoly ?? o?.pathPts;
-      if (o && pts) items.push({ pts, closed: !!o.selPoly || pts.length > 2, colour, px, ...extra });
+      if (o && pts) items.push({ pts, closed: !!o.selPoly || pts.length > 2, colour, px, ...(o.area ? { area: o.area } : {}), ...extra });
     };
     const fpOfSymbol = new Map(snapshot.geometry.footprints.map((f) => [f.symbol_id, f.id]));
     // The highlighted net: drawn again at full strength over a veil, on every layer that is shown.
@@ -1268,11 +1268,15 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
             transform={dragShift(f)}
             onClick={(e) => (tool !== "select" || e.detail === 0) && report(f.symbol_id)}
           >
-            <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
+            {f.courtyard?.length ? (
+              <path className="courtyard" fillRule="evenodd" d={f.courtyard.map((r) => `M${r.map((p) => toView(p).join(" ")).join("L")}Z`).join("")} />
+            ) : (
+              <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
+            )}
             {sel.includes(f.id) && <rect className="sel-box" x={x - hw - 0.3} y={y - hh - 0.3} width={2 * hw + 0.6} height={2 * hh + 0.6} />}
             {shown(sideOf(f)) &&
               f.pads
-                .filter((p) => p.kind !== "tht")
+                .filter((p) => p.kind !== "tht" && padSide(f, p) === k)
                 .map((p) => <Pad key={p.number} pad={p} active={p.net !== null && (p.net === routeNet || p.net === hiNet)} colour={layerColour(sideOf(f))} />)}
             <text className="refdes" x={x} y={y - hh - 0.5}>
               {f.refdes}
@@ -1280,6 +1284,20 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
           </g>
         );
       });
+  /** SMD pads of the parts on the other side whose copper is on side `k` (ADR-0121). */
+  const farPadEls = (k: string) =>
+    snapshot.geometry.footprints.flatMap((f) => {
+      const pads = f.pads.filter((p) => p.kind !== "tht" && sideOf(f) !== k && padSide(f, p) === k && shown(padSide(f, p)));
+      return pads.length
+        ? [
+            <g key={`far-${f.id}`} className="multi-pads" data-footprint-id={f.id} data-refdes={f.refdes} opacity={dim(k, sel.includes(f.id) || (hiNet !== null && pads.some((p) => p.net === hiNet)))} transform={dragShift(f)} onClick={(e) => (tool !== "select" || e.detail === 0) && report(f.symbol_id)}>
+              {pads.map((p) => (
+                <Pad key={p.number} pad={p} active={p.net !== null && (p.net === routeNet || p.net === hiNet)} colour={layerColour(padSide(f, p))} />
+              ))}
+            </g>,
+          ]
+        : [];
+    });
   /** Through-hole pads: on every copper layer, so over all of them; hidden with the last one. */
   const multiPadEls = () =>
     snapshot.geometry.footprints.flatMap((f) => {
@@ -1635,6 +1653,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
               {k === activeKey && viaEls(false)}
               {trackEls(k)}
               {footprintEls(k)}
+              {farPadEls(k)}
             </Fragment>
           ))}
         {!scene && multiPadEls()}

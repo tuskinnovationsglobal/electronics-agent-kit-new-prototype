@@ -5,6 +5,7 @@
 //! can still be called by its name. `eak mcp --all-tools` or `EAK_MCP_TOOLS=full` lists everything.
 
 use crate::tools::{fail, props, str_schema, Category, ErrorCode, Fail, ToolSpec};
+use eak_intelligence::tools::schema::COPPER_LAYER;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +26,6 @@ const CORE: &[(&str, &str)] = &[
     ("get_component", "One part: pins, footprint, pin map, ratings, provenance."),
     ("import_kicad_part", "Add a part the library lacks from KiCad files the person supplies."),
     ("AddSheet", "Add a sheet. One function per sheet."),
-    ("SetSheetSize", "Set a sheet's paper size."),
     ("list_circuit_blocks", "Ready circuits add_circuit_block can draw, with their required parameters."),
     ("add_circuit_block", "Draw a ready circuit with computed values. Parameters: call_tool describe_circuit_block."),
     ("PlaceSymbol", "Place a part on a sheet, on the 2.54 mm grid."),
@@ -317,6 +317,24 @@ const BY_EXAMPLE: &[(&str, &str, &[&str], &str)] = &[
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
     (
+        "Batch",
+        "reject_if_new",
+        &["array"],
+        r#"["DRC-002","DRC-003"]: refuse it if it brings a new finding of these"#,
+    ),
+    (
+        "ApplyFanout",
+        "via",
+        &["object"],
+        r#"{"drill":200000,"diameter":400000}, nm"#,
+    ),
+    (
+        "import_kicad_part",
+        "pin_map",
+        &["object"],
+        r#"pin to pads where the numbers differ: {"1":["1","EP"]}"#,
+    ),
+    (
         "run_check",
         "region",
         &["array", "object"],
@@ -332,7 +350,7 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     }
     // The bounds and defaults of these are in describe_tool, and a call is held to them.
     for (key, text) in [
-        ("max_seconds", "stop then, with what is finished"),
+        ("max_seconds", "time limit"),
         ("wait_s", "then answer with a job_id"),
     ] {
         // For job_status itself `wait_s` means something else.
@@ -364,6 +382,8 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
 
 /// How a length ends its description in the schemas, and in the listing.
 const LENGTH: (&str, &str) = (" (integer nanometres; 1 mm = 1000000)", ", nm");
+/// A copper layer in the listing.
+const LAYER: &str = r#"top, bottom or {"inner":n}"#;
 
 /// Leave out of the fields of an object what the listing need not repeat.
 fn shorten_fields(schema: &mut Value) {
@@ -387,6 +407,10 @@ fn shorten(v: &mut Value, optional: bool) {
             only["description"] = text.clone();
         }
         *v = only;
+    }
+    if v["description"] == COPPER_LAYER {
+        *v = json!({"type": ["string", "object"], "description": LAYER});
+        return;
     }
     if let Some(Value::String(text)) = v.get_mut("description") {
         *text = text.replace(LENGTH.0, LENGTH.1);
@@ -493,6 +517,7 @@ mod tests {
         assert_eq!(track["required"], whole["required"]);
         let x = &track["properties"]["a"]["properties"]["x"];
         assert_eq!(x, &json!({"type": "integer", "description": "X, nm"}));
+        assert_eq!(track["properties"]["layer"]["description"], LAYER);
         // The schemas still end a length as the listing expects it.
         assert!(!json!(tools).to_string().contains("integer nanometres"));
         let mut field = json!({"type": "object", "required": ["cleared"], "properties": {

@@ -53,6 +53,13 @@ export function polyEdgeDist(pts: Pt[], x: number, y: number): number {
   return d;
 }
 
+/**
+ * Is (x, y) in the area these closed lines bound (outlines and their holes, even-odd), or within
+ * `tol` of one of the lines? The inside of a hole is not in the area.
+ */
+export const inRings = (rings: Pt[][], x: number, y: number, tol = 0): boolean =>
+  rings.filter((r) => inPoly(r, x, y)).length % 2 === 1 || (tol > 0 && rings.some((r) => polyEdgeDist(r, x, y) <= tol));
+
 /** Four corners of an axis-aligned rectangle, clockwise from top-left. */
 export const rectPoly = (b: Box): Pt[] => [
   [b.minX, b.minY],

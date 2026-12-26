@@ -34,7 +34,7 @@ the board (full at 70 %); settle a size in `warnings` **before** you synchronise
 | Gate | Holds | Clear when |
 |---|---|---|
 | `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
-| `routing` | `AutoRoute` and `RouteDiffPair`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
+| `routing` | `AutoRoute`, `RouteDiffPair`, `ApplyFanout` and `TuneLength`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
 | `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
 A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a

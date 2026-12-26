@@ -239,3 +239,39 @@ export const REFERENCE_BOARDS: { name: string; build: () => Snapshot }[] = [
   { name: "ref-four-layer", build: referenceFourLayer },
   { name: "ref-dense", build: referenceDense },
 ];
+
+/**
+ * A shield can over other parts (ADR-0121), and an edge connector with pads on both sides. SH1 is the ring that
+ * `SHIELD-20x15 W1 H6 C5.8` makes: U2 (1.75 mm high), R3 and a track stand in its hollow. J4 has pad 1 on the
+ * top and pad 2 at the same place on the bottom.
+ */
+export function shieldBoard(): Snapshot {
+  const box = (hw: number, hh: number, x = 0, y = 0) => [pt(x - hw, y - hh), pt(x + hw, y - hh), pt(x + hw, y + hh), pt(x - hw, y + hh)];
+  const land = (number: string, x: number, y: number, w: number, h: number, net: string, side?: "bottom"): PadGeom => ({
+    number, kind: "smd", shape: "rect", position: pt(x, y), size_x: Math.round(w * MM), size_y: Math.round(h * MM), drill: null, net, ...(side ? { side } : {}),
+  });
+  const part = (id: string, refdes: string, component_id: string, x: number, y: number, hw: number, hh: number, pads: PadGeom[], courtyard?: Point[][]): Part => ({
+    inst: { id, symbol_id: `sym_${id}`, component_id, refdes, position: pt(x, y), rotation: "R0", side: "top", locked: false },
+    geom: { id, symbol_id: `sym_${id}`, refdes, side: "top", position: pt(x, y), half_w: Math.round(hw * MM), half_h: Math.round(hh * MM), pads, ...(courtyard ? { courtyard } : {}) },
+  });
+  const can = part("fp_can", "SH1", "CAN", 22, 15, 10.25, 7.75, [land("1", 22, 22, 20, 1, "GND"), land("2", 12.5, 15, 1, 12.4, "GND"), land("3", 22, 8, 20, 1, "GND"), land("4", 31.5, 15, 1, 12.4, "GND")], [box(10.25, 7.75, 22, 15), box(8.75, 6.25, 22, 15)]);
+  const edge = part("fp_edge", "J4", "EDGE", 3, 15, 2, 2, [land("1", 3, 15, 2.4, 1.2, "RF"), land("2", 3, 15, 2.4, 1.2, "GND", "bottom")]);
+  const s = snapshot({
+    name: "shield",
+    outline: rect(36, 30),
+    layers: 2,
+    footprints: [can, footprint(1, 22, 15, 8, "top", false, pick(["RF", "GND"])), footprint(2, 16, 11, 2, "top", false, pick(["RF", "GND"])), edge],
+    tracks: [{ id: "trk_in", layer: "top", width: 0.25 * MM, a: pt(25, 19), b: pt(29, 19), net: "RF" }],
+    vias: [],
+    zones: [],
+  });
+  const room = { outline: { points: box(10.25, 7.75) }, holes: [{ points: box(8.75, 6.25) }] };
+  const def = (id: string, name: string, over: object) => [id, { id, name: id, category: "", refdes_prefix: "", default_value: "", symbol: { pins: [] }, footprint: { name, pads: [], courtyard_half_w: MM, courtyard_half_h: MM, body_height: null, ...over } }];
+  (s.project as { library?: unknown }).library = Object.fromEntries([
+    def("CAN", "Shield_20x15mm", { courtyard_half_w: 10.25 * MM, courtyard_half_h: 7.75 * MM, body_height: 6 * MM, body_height_assumed: true, courtyard: [room], body_cavity: { clear_height: 5.8 * MM } }),
+    def("SOIC", "SOIC-8_3.9x4.9mm_P1.27mm", { body_height: 1.75 * MM }),
+    def("R_0603", "R_0603", { body_height: 0.45 * MM }),
+    def("EDGE", "EdgePads", { body_height: 1 * MM }),
+  ]);
+  return s;
+}
