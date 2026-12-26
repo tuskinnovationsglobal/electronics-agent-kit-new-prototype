@@ -1519,6 +1519,13 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 "written_path": written_path,
             }))
         }
+        "search_parts" => {
+            let found = readonly::run("search_parts", args, p);
+            let found = found.unwrap_or_else(|| Err("search_parts is not in this build".into()));
+            let mut found = found.map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
+            crate::kicad_stock::extend_search(&mut found, args);
+            Ok(found)
+        }
         n if n.starts_with("intel_") => {
             crate::intel::read(engine, n, args).map_err(|e| fail(ErrorCode::InvalidArguments, e))
         }

@@ -367,6 +367,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                 )
                 .unwrap();
             }
+            let (numbers, _) = crate::kicad_schematic::kicad_pads(def);
             for pad in &def.footprint.pads {
                 let net_clause = fp
                     .pad_nets
@@ -395,7 +396,7 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
                 writeln!(
                     out,
                     "    (pad {} {kind} {} (at {} {rot}) (size {} {}){drill} (layers {layers}){net_clause})",
-                    quote(&pad.number),
+                    quote(&numbers[&pad.number]),
                     pad_shape_text(pad.shape),
                     xy_down(at),
                     mm_text(pad.size_x),

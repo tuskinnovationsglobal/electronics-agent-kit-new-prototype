@@ -767,7 +767,7 @@ impl ComponentDef {
         let hay = format!(
             "{} {} {} {} {} {} {} {}",
             self.id,
-            self.name,
+            own_words(&self.name),
             self.category,
             self.footprint.name,
             self.manufacturer.as_deref().unwrap_or(""),
@@ -780,6 +780,23 @@ impl ComponentDef {
             .split_whitespace()
             .all(|t| hay.contains(&t.to_lowercase()))
     }
+}
+
+/// A part name without what it says about features inside the part ("internal ..."): a USB bridge with an internal oscillator is not an oscillator.
+fn own_words(name: &str) -> String {
+    let mut out = vec![];
+    let mut aside = false;
+    for word in name.split_whitespace() {
+        let bare = word.trim_end_matches(',').to_lowercase();
+        aside |= ["internal", "integrated", "built-in"].contains(&&*bare);
+        // A comma or a package in brackets ends the aside.
+        aside &= !word.starts_with('(');
+        if !aside {
+            out.push(word);
+        }
+        aside &= !word.ends_with(',');
+    }
+    out.join(" ")
 }
 
 #[cfg(test)]
@@ -842,6 +859,9 @@ mod search_tests {
             .find(|c| c.distributor.is_some())
             .expect("a part with Distributor");
         assert!(with_distributor.matches_query(with_distributor.distributor.as_deref().unwrap()));
+        // A bridge that has an oscillator inside is not one.
+        assert!(!builtin::get("CH340C_SOP-16").unwrap().matches_query("oscillator"));
+        assert!(builtin::get("CH340C_SOP-16").unwrap().matches_query("usb uart sop-16"));
     }
 }
 
