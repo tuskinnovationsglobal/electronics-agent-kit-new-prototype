@@ -24,6 +24,7 @@ import { Tour } from "./shell/onboarding/Tour";
 import { listWorkspaces, useRegistryVersion, type WorkspaceContext } from "./shell/registry";
 import { modalOpen } from "./shell/viewState";
 import "./shell/workspaces";
+import { term } from "./terminal/api";
 import type { OpenProject, Snapshot } from "./types";
 import { Workspace } from "./Workspace";
 
@@ -79,6 +80,14 @@ export function App() {
   useEffect(() => {
     void refreshProjects();
   }, [opened?.project.id, refreshProjects]);
+
+  // The backend binds terminal spaces on the project folder to this project, so their sessions export
+  // EAK_PROJECT_DIR / EAK_PROJECT_ID (docs/AGENT_HARNESS.md). Told here and not by the Terminal
+  // workspace: an agent may start sessions over the terminal API before that was ever shown.
+  const [pDir, pName, pId] = [opened?.dir ?? null, opened?.project.name ?? null, opened?.project.id ?? null];
+  useEffect(() => {
+    void (async () => term.setContext(pDir, pName, pId))().catch(() => {});
+  }, [pDir, pName, pId]);
 
   // Remember which projects are open so Project Home can offer to reopen them next time.
   useEffect(() => {
