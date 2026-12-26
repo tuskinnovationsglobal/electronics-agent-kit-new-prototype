@@ -24,6 +24,9 @@ export function layerColour(l: CopperLayer): string {
   return INNER_COLOURS[(l.inner - 1) % INNER_COLOURS.length];
 }
 
+/** The active layer of this stackup: the chosen one, or the top layer when it no longer exists. */
+export const activeLayerOf = (order: CopperLayer[], key: string): CopperLayer => order.find((o) => layerKey(o) === key) ?? order[0] ?? "top";
+
 /** Copper layers top to bottom; a project without a stackup is a 2-layer board. */
 export function stackLayers(s: Stackup | undefined): { layer: CopperLayer; kind: "signal" | "plane" }[] {
   if (!s || s.layers.length === 0)
