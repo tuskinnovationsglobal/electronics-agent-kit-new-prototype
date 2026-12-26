@@ -371,7 +371,7 @@ fn checkpoint_restore_is_undoable() {
 }
 
 #[test]
-fn connect_pins_refuses_routes_through_other_pins() {
+fn connect_pins_goes_around_other_pins() {
     let mut e = Engine::in_memory(Project::new("x"));
     let a = place(&mut e, "R_0603", 0.0, 0.0); // pins at x = -5.08, 5.08
     let b = place(&mut e, "R_0603", 30.0, 0.0);
@@ -386,8 +386,12 @@ fn connect_pins_refuses_routes_through_other_pins() {
             b_pin: "1".into(),
         },
     );
-    assert!(!r.accepted);
-    assert!(matches!(r.error, Some(CommandError::Precondition(_))));
+    assert!(r.accepted, "{:?}", r.error);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let nets = eak_engineering::netlist::build(e.project()).nets;
+    let mut pins: Vec<usize> = nets.values().map(|n| n.pins.len()).collect();
+    pins.sort_unstable();
+    assert_eq!(pins, [1, 1, 1, 1, 2], "only the two pins are joined");
 }
 
 #[test]
