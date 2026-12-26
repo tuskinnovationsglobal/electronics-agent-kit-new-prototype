@@ -61,11 +61,7 @@ const CORE: &[(&str, &str)] = &[
 ];
 
 /// Tools that belong in the core set and that a build may not have.
-const IF_PRESENT: &[&str] = &[
-    "LayoutSchematic",
-    "search_parts",
-    "describe_part",
-];
+const IF_PRESENT: &[&str] = &["LayoutSchematic", "search_parts", "describe_part"];
 
 fn discovery(name: &str, description: &str, input_schema: Value) -> ToolSpec {
     ToolSpec {
