@@ -563,6 +563,17 @@ pub fn looks_like_ground(name: &str) -> bool {
         || n == "0V"
 }
 
+/// Whether a net name reads as a negative supply (`-12V`, `PACK-`, `VEE`): drawn pointing down.
+pub fn looks_negative(name: &str) -> bool {
+    let n = name.trim().to_ascii_uppercase();
+    n.len() > 1 && (n.starts_with('-') || n.ends_with('-') || n.starts_with("VEE"))
+}
+
+/// Whether a power port stands on its conductor. Grounds and negative supplies hang below it.
+pub fn points_up(l: &NetLabel) -> bool {
+    power_style(l) == PowerStyle::Rail && !looks_negative(&l.name)
+}
+
 /// Glyph a power port draws: its own style, else ground for ground-like names, else a rail.
 pub fn power_style(l: &NetLabel) -> PowerStyle {
     l.power_style.unwrap_or(if looks_like_ground(&l.name) {
@@ -988,11 +999,21 @@ fn label(l: &NetLabel, body: Pos, loose: bool, sink: &mut Sink) {
     let (x, y) = pos(l.position);
     if l.kind == LabelKind::Power {
         let style = power_style(l);
+        let up = points_up(l);
+        let turn = if style == PowerStyle::Rail && !up {
+            -1.0
+        } else {
+            1.0
+        };
         for ((x0, y0), (x1, y1)) in power_glyph(style) {
-            let line = Shape::line((x + x0, y + y0), (x + x1, y + y1), WIRE);
-            sink.push(id, Role::PowerPort, line);
+            let (from, to) = ((x + x0, y + turn * y0), (x + x1, y + turn * y1));
+            sink.push(id, Role::PowerPort, Shape::line(from, to, WIRE));
         }
-        let dy = if style == PowerStyle::Rail { 1.9 } else { -3.8 };
+        let dy = match style {
+            PowerStyle::Rail if up => 1.9,
+            PowerStyle::Rail => -2.9,
+            _ => -3.8,
+        };
         let text = Shape::text((x, y + dy), TEXT, &l.name, Anchor::Middle, true);
         sink.push(id, Role::LabelText, text);
         return;

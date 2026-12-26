@@ -99,7 +99,10 @@ impl Agent {
                 self.run(C::SetNoConnect { symbol_id, pin });
                 continue;
             }
-            let supply = ["GND", "3V3", "5V", "VIN", "VBUS", "24V"].contains(net);
+            let supply = [
+                "GND", "3V3", "5V", "VIN", "VBUS", "24V", "BAT+", "PACK+", "PACK-",
+            ];
+            let supply = supply.contains(net);
             self.run(C::LabelPin {
                 symbol_id,
                 pin,
@@ -380,6 +383,31 @@ fn two_sheets() -> Agent {
     a
 }
 
+/// The switched low side of a battery pack: every part carries the current.
+fn power_path() -> Agent {
+    let mut a = Agent::new("power-path");
+    a.two("J1", "TERM_1x02_P5.08", "", "BAT+", "GND");
+    a.two("FB1", "FB_0805", "", "BAT+", "PACK+");
+    for (n, gate) in [(1, "DSG"), (2, "DSG"), (3, "CHG"), (4, "CHG")] {
+        let pulled = format!("G{n}");
+        let source = if n < 3 { "SHUNT" } else { "PACK-" };
+        a.part(
+            &format!("Q{n}"),
+            "AO3400A_SOT-23",
+            "",
+            &[("1", &pulled), ("2", source), ("3", "FET_MID")],
+        );
+        a.two(&format!("R{n}"), "R_0603", "10", gate, &pulled);
+    }
+    a.two("R5", "R_2512", "5m", "GND", "SHUNT");
+    a.two("R6", "R_0603", "1M", "DSG", "SHUNT");
+    a.two("R7", "R_0603", "1M", "CHG", "PACK-");
+    a.two("C1", "C_0603", "100n", "PACK+", "PACK-");
+    a.two("D1", "SMAJ24A_SMA", "", "PACK+", "PACK-");
+    a.two("J2", "TERM_1x02_P5.08", "", "PACK+", "PACK-");
+    a
+}
+
 /// Everything on one sheet, too much for it.
 fn crowded() -> Agent {
     let mut a = Agent::new("crowded");
@@ -433,6 +461,21 @@ fn a_buck_converter() {
 #[test]
 fn a_design_on_two_sheets() {
     drawn_as_expected("two-sheets", two_sheets());
+}
+
+#[test]
+fn a_power_path() {
+    let mut a = power_path();
+    a.size(297, 210);
+    a.run(C::LayoutSchematic { sheet_id: None });
+    let p = a.e.project();
+    // One function: no fuse, terminal or transistor is an island of its own.
+    let titles = p.schematic.graphics.keys();
+    assert_eq!(titles.filter(|id| id.starts_with("frt_")).count(), 1);
+    // A wire, not two labels, joins the transistors.
+    let mid = p.schematic.labels.values().filter(|l| l.name == "FET_MID");
+    assert!(mid.count() <= 1);
+    drawn_as_expected("power-path", power_path());
 }
 
 #[test]

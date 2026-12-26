@@ -47,6 +47,12 @@ const ROW: usize = 6;
 const ROW_WINDOW: Nm = 64;
 /// Cost, in grid steps, of a part in no line with another one of its block.
 const RAGGED: Nm = 5;
+/// Extra cost of a part of a current path to the left of the part it starts from.
+const BACKWARDS: Nm = 12;
+/// Most pins of a supply that is wired as part of a current path.
+const PATH_PINS: usize = 8;
+/// Longest wire of a supply on a current path.
+const PATH_LIMIT: u32 = 90;
 /// Landscape sheets a crowded layout may move to: A4 and A3, and A2 and A1 when it cannot be
 /// split over several sheets.
 const SHEETS: [(Nm, Nm); 2] = [A4_LANDSCAPE, (420_000_000, 297_000_000)];
@@ -697,6 +703,8 @@ fn pack_in(
 struct Net {
     name: String,
     ground: bool,
+    /// A ground or a negative supply: its ports hang down.
+    down: bool,
     /// Feeds parts: a supply name, a power port, or a power pin on it.
     supply: bool,
     /// A ground or a named supply: says nothing about which parts belong together, and is
@@ -821,6 +829,7 @@ impl<'a> Ctx<'a> {
             nets.push(Net {
                 name: n.name.clone(),
                 ground,
+                down: ground || draw::looks_negative(base),
                 supply: named || (!ground && fed),
                 common: (ground || named) && !labels.is_empty(),
                 pins: pins.len(),
@@ -929,7 +938,105 @@ impl<'a> Ctx<'a> {
         !self.nets[a].ground
             && !self.nets[b].ground
             && (kind.iter().any(|k| q.category.contains(k))
-                || (self.nets[a].common && self.nets[b].common))
+                || (self.bridges(part) && self.nets[a].down == self.nets[b].down))
+    }
+
+    /// Whether a two-pin part is between two supplies.
+    fn bridges(&self, part: usize) -> bool {
+        let rail =
+            |n: &Option<usize>| n.is_some_and(|n| self.nets[n].common && !self.nets[n].ground);
+        let nets = &self.parts[part].nets;
+        nets.len() == 2 && nets.iter().all(rail)
+    }
+
+    /// Whether the current of the design runs through a larger part from pin to pin: a transistor,
+    /// a shunt, or a terminal.
+    fn on_path(&self, part: usize) -> bool {
+        let q = &self.parts[part];
+        let is = |k: &str| q.category.contains(k);
+        let nets: BTreeSet<&usize> = q.nets.iter().flatten().collect();
+        (q.connector && nets.len() <= 2)
+            || q.nets.len() > 2
+                && ["transistor", "mosfet", "resistor", "shunt"]
+                    .into_iter()
+                    .any(is)
+    }
+
+    /// The part in whose block each larger part is drawn, mostly its own: parts on one current
+    /// path are drawn together and wired, and so is a crystal with its IC.
+    fn leads(&self) -> Vec<usize> {
+        let n = self.parts.len();
+        let mut lead: Vec<usize> = (0..n).collect();
+        let path: Vec<usize> = (0..n)
+            .filter(|&i| self.parts[i].is_anchor() && self.on_path(i))
+            .collect();
+        // The parts of the path on each net; none where another large part is on a supply too.
+        let mut on: Vec<Vec<usize>> = vec![vec![]; self.nets.len()];
+        for (k, parts) in on.iter_mut().enumerate() {
+            let net = &self.nets[k];
+            let has = |i: &usize| self.parts[*i].nets.contains(&Some(k));
+            let all: Vec<usize> = (0..n)
+                .filter(|&i| self.parts[i].is_anchor() && has(&i))
+                .collect();
+            let only = all.iter().all(|i| path.contains(i));
+            if !net.ground && (!net.common || only && net.pins <= PATH_PINS) {
+                *parts = all.into_iter().filter(|i| path.contains(i)).collect();
+            }
+        }
+        let mut join = |a: usize, b: usize| {
+            let (x, y) = (lead[a], lead[b]);
+            if self.parts[a].group == self.parts[b].group {
+                for l in lead.iter_mut().filter(|l| **l == x) {
+                    *l = y;
+                }
+            }
+        };
+        for (k, parts) in on.iter().enumerate() {
+            let terminal = |i: &usize| {
+                let nets: BTreeSet<&usize> = self.parts[*i].nets.iter().flatten().collect();
+                nets.len() == 1
+            };
+            if !self.nets[k].common || parts.iter().any(terminal) {
+                for w in parts.windows(2) {
+                    join(w[0], w[1]);
+                }
+            }
+        }
+        for i in 0..n {
+            if let ([Some(a), Some(b)], true) = (&self.parts[i].nets[..], self.in_series(i)) {
+                if let (Some(&x), Some(&y)) = (on[*a].first(), on[*b].first()) {
+                    join(x, y);
+                }
+            }
+        }
+        // Around the part with the most pins, a terminal last.
+        for root in 0..n {
+            let all: Vec<usize> = (0..n).filter(|&i| lead[i] == root).collect();
+            let size = |i: &usize| (!self.parts[*i].connector, self.parts[*i].nets.len());
+            if let Some(&best) = all.iter().max_by_key(|i| (size(i), Reverse(**i))) {
+                for i in all {
+                    lead[i] = n + best;
+                }
+            }
+        }
+        for l in &mut lead {
+            *l -= n;
+        }
+        for i in (0..n).filter(|&i| self.parts[i].crystal && self.parts[i].is_anchor()) {
+            let mine = self.signals(i);
+            let ic = |j: &usize| {
+                let q = &self.parts[*j];
+                let both = self.signals(*j).intersection(&mine).count() > 1;
+                both && q.is_anchor()
+                    && !q.connector
+                    && !q.crystal
+                    && q.group == self.parts[i].group
+            };
+            if let Some(j) = (0..n).find(ic) {
+                lead[i] = lead[j];
+            }
+        }
+        lead
     }
 
     /// The inductors between a switching pin of an IC and a supply: (part, block, pin, supply).
@@ -970,8 +1077,19 @@ impl<'a> Ctx<'a> {
             .get(&q.s.component_id)
             .map_or("Part", |d| d.category.as_str());
         let value = q.s.value.trim();
+        let path = || block.parts().filter(|&i| self.on_path(i));
+        let fets = path().filter(|&i| !self.parts[i].connector).count();
+        let fuse = block
+            .parts()
+            .any(|i| self.parts[i].category.contains("fuse"));
+        let plug = path().find(|&i| self.parts[i].connector);
         let title = match group {
             Some(g) => g.name.clone(),
+            None if path().count() > 1 && (fuse || fets > 1) => "Power path".to_string(),
+            None if fets == 1 && plug.is_some() => {
+                let plug = plug.map_or("", |i| self.parts[i].s.refdes.as_str());
+                format!("Output {plug}")
+            }
             None if !q.connector && q.nets.len() > 4 && !value.is_empty() => {
                 format!("{value} {}", q.s.refdes)
             }
@@ -996,10 +1114,19 @@ impl<'a> Ctx<'a> {
         let n = self.parts.len();
         let mut home: Vec<Option<usize>> = vec![None; n];
         let mut blocks: Vec<Block> = vec![];
+        let leads = self.leads();
         for (i, slot) in home.iter_mut().enumerate() {
-            if self.parts[i].is_anchor() {
+            if self.parts[i].is_anchor() && leads[i] == i {
                 *slot = Some(blocks.len());
                 blocks.push(self.block(i));
+            }
+        }
+        for (i, &lead) in leads.iter().enumerate() {
+            if self.parts[i].is_anchor() && lead != i {
+                if let Some(b) = home[lead] {
+                    home[i] = Some(b);
+                    blocks[b].members.push(i);
+                }
             }
         }
         // A group of two-pin parts is a block too: around its crystal, else the part with the
@@ -1282,7 +1409,7 @@ impl<'a> Ctx<'a> {
     /// first and a connector before an IC. False when there is none.
     fn adopt_series(&self, home: &mut [Option<usize>], blocks: &mut [Block]) -> bool {
         for (i, slot) in home.iter_mut().enumerate() {
-            if slot.is_some() || !self.in_series(i) {
+            if slot.is_some() || !(self.in_series(i) || self.bridges(i)) {
                 continue;
             }
             let score = |b: &Block| -> usize {
@@ -1412,6 +1539,10 @@ impl<'a> Ctx<'a> {
         let turns = [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270];
         let all = turns.map(|r| (r, false));
         let nets = &self.parts[part].nets;
+        if nets.len() != 2 {
+            // Texts of a larger part stay beside it as long as it is upright.
+            return vec![(Rotation::R0, false), (Rotation::R0, true)];
+        }
         if self.in_series(part) {
             let lying = |pose: &Pose| {
                 let o = self.outline(part, *pose);
@@ -1425,7 +1556,7 @@ impl<'a> Ctx<'a> {
         let right = |pose: &Pose| {
             let o = self.outline(part, *pose);
             o.tips.iter().zip(nets).all(|((_, out), net)| match net {
-                Some(n) if self.nets[*n].ground => *out == DOWN,
+                Some(n) if self.nets[*n].down => *out == DOWN,
                 Some(n) if self.nets[*n].common => *out == UP,
                 _ => true,
             })
@@ -1837,7 +1968,13 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
-    /// Place one two-pin part. `serves` is the supply pin a decoupling capacitor belongs to.
+    /// Whether a part stands at a supply of its block, wired to it, instead of having a port.
+    fn follows(&self, part: usize, net: usize) -> bool {
+        let large = self.parts[part].is_anchor() && self.on_path(part);
+        !self.nets[net].ground && (large || self.in_series(part) || self.bridges(part))
+    }
+
+    /// Place one part beside the anchor. `serves` is the supply pin a decoupling capacitor belongs to.
     fn settle(
         &self,
         c: &mut Canvas,
@@ -1849,7 +1986,7 @@ impl<'a> Ctx<'a> {
         for net in nets {
             targets.push(match (net, serves) {
                 (Some(n), Some(pin)) if !self.nets[*n].ground => c.around(*n, pin),
-                (Some(n), None) if !self.nets[*n].common || self.in_series(part) => {
+                (Some(n), None) if !self.nets[*n].common || self.follows(part, *n) => {
                     c.goals(*n, None).into_keys().collect()
                 }
                 _ => vec![],
@@ -1867,7 +2004,8 @@ impl<'a> Ctx<'a> {
             .collect();
         for window in [WINDOW, 4 * WINDOW] {
             let mut first: Option<(usize, Point)> = None;
-            let spots = self.spots(c, nets, &targets, &poses, window);
+            let flows = self.in_series(part) || self.parts[part].nets.len() != 2;
+            let spots = self.spots(c, nets, &targets, &poses, window, flows);
             // All pins wired, else a signal without a way to its net on a label.
             for loose in [false, true] {
                 let mut tried: Vec<Point> = vec![];
@@ -1913,6 +2051,7 @@ impl<'a> Ctx<'a> {
         targets: &[Vec<Point>],
         poses: &[(Pose, Outline)],
         window: Nm,
+        flows: bool,
     ) -> Vec<Spot> {
         let Some(lead) = targets.iter().position(|t| !t.is_empty()) else {
             return vec![];
@@ -1958,8 +2097,11 @@ impl<'a> Ctx<'a> {
                         same && (q.at.x == at.x || q.at.y == at.y)
                     };
                     let ragged = !lines.is_empty() && !lines.iter().any(in_line);
+                    // Current runs from left to right.
+                    let back = flows && cx < 0.0;
+                    let extra = if ragged { RAGGED } else { 0 } + if back { BACKWARDS } else { 0 };
                     out.push(Spot {
-                        cost: cost + 8 * walled as Nm + if ragged { RAGGED } else { 0 },
+                        cost: cost + 8 * walled as Nm + extra,
                         far: ((cx.abs() + cy.abs()) * 10.0) as Nm,
                         pose: k,
                         at,
@@ -1993,7 +2135,9 @@ impl<'a> Ctx<'a> {
                 };
                 let tip = tip.plus(at);
                 if common {
-                    if t.link(tip, *out, n, SUPPLY_LIMIT) {
+                    let near = !self.follows(part, n);
+                    let limit = if near { SUPPLY_LIMIT } else { PATH_LIMIT };
+                    if t.link(tip, *out, n, limit) {
                         continue;
                     }
                     let label = self.label_of(n)?;
@@ -2567,7 +2711,7 @@ impl Canvas {
     ) -> Option<Stub> {
         use LabelOrientation::{Left, Right};
         let port = label.kind == LabelKind::Power;
-        let up = draw::power_style(label) == PowerStyle::Rail;
+        let up = draw::points_up(label);
         // (cost, order, start, direction, length, sideways)
         let mut tries: Vec<(Nm, usize, Point, Dir, Nm, Nm)> = vec![];
         if c.wires.is_empty() {
@@ -2696,7 +2840,8 @@ impl Canvas {
         let roles = [Role::LabelText, Role::PortShape, Role::PowerPort];
         let ink: Vec<Bounds> = roles.into_iter().filter_map(of).collect();
         for b in &ink {
-            let (wide, thin) = (b.inflate(0.15), b.inflate(-0.1));
+            let wide = Bounds::new(b.x0 - 0.5, b.y0 - 0.15, b.x1 + 0.5, b.y1 + 0.15);
+            let thin = b.inflate(-0.1);
             let mut solid = self.boxes.iter().chain(&self.leads);
             let mut lines = self.wires.iter().chain(legs);
             let mut held = self.holds.iter().filter(|h| foreign(&h.seg));

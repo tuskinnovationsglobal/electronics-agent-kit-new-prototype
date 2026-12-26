@@ -895,10 +895,11 @@ fn looks_like_supply(name: &str) -> bool {
 /// conductor leaving the same way is drawn over.
 fn power_ports(v: &View, f: &mut Vec<Finding>) {
     for l in v.labels.iter().filter(|l| l.kind == LabelKind::Power) {
-        let up = draw::power_style(l) == PowerStyle::Rail;
+        let up = draw::points_up(l);
+        let ground = draw::power_style(l) != PowerStyle::Rail;
         let what = if up && draw::looks_like_ground(&l.name) {
             "is a ground drawn as a supply rail, pointing up"
-        } else if !up && looks_like_supply(&l.name) {
+        } else if ground && looks_like_supply(&l.name) {
             "is a supply drawn as a ground, pointing down"
         } else if runs_into(v, l.position, up) {
             if up {
