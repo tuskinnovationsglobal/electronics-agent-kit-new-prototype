@@ -674,7 +674,15 @@ mod tests {
         for (i, x) in [2.0, 36.0].into_iter().enumerate() {
             for layer in [CopperLayer::Bottom, CopperLayer::Inner(1)] {
                 let (a, b) = (Point::mm(x, 2.0), Point::mm(x + 2.0, 2.0));
-                track(&mut p, &format!("gnd{i}{}", layer.name()), "GND", layer, a, b, 200_000);
+                track(
+                    &mut p,
+                    &format!("gnd{i}{}", layer.name()),
+                    "GND",
+                    layer,
+                    a,
+                    b,
+                    200_000,
+                );
             }
         }
         // A 6 mm wide track of another net cuts the bottom pour under the signal on inner 2.

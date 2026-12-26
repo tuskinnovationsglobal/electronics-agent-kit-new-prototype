@@ -1658,7 +1658,10 @@ fn use_of_board(p: &Project, pl: &Plan, a: &mut Analysis) {
         if pl.role(&fp.id) == Role::MountingHole || !point_in_polygon(fp.position, &outline) {
             continue;
         }
-        let half = Point::new(def.footprint.courtyard_half_w, def.footprint.courtyard_half_h);
+        let half = Point::new(
+            def.footprint.courtyard_half_w,
+            def.footprint.courtyard_half_h,
+        );
         let half = fp.rotation.apply(half);
         let r = Rect::centered(fp.position, half.x.abs() * 2, half.y.abs() * 2);
         extent = Some(extent.map_or(r, |e| e.union(&r)));
