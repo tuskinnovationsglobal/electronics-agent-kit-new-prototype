@@ -541,7 +541,7 @@ function padFields(s: Snapshot, keys: string[]): PropModel {
       row("number", "Pad", ({ p }) => p.number),
       row("name", "Pin name", ({ f, p }) => pinName(s, s.project.pcb.footprints[f.id]?.component_id ?? "", p.number) || "none given"),
       row("net", "Net", ({ p }) => p.net ?? "not connected"),
-      row("layers", "Layers", ({ f, p }) => (p.plated === false ? "none: bare hole" : p.kind === "tht" ? copper.join(" · ") : layerName(f.side))),
+      row("layers", "Layers", ({ f, p }) => (p.plated === false ? "none: bare hole" : p.kind === "tht" ? copper.join(" · ") : layerName(p.side ?? f.side))),
       row("size", "Size", ({ p }) => `${fmt(p.size_x)} × ${fmt(p.size_y)} mm, ${p.shape}`),
       row("drill", "Drill", ({ p }) => (p.drill === null ? "none (surface mount)" : `${fmt(p.drill)} mm${p.slot ? " slot" : ""}${p.plated === false ? ", not plated" : ""}`)),
       row("position", "Position", ({ p }) => pt(p.position)),
