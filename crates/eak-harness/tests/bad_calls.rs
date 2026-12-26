@@ -148,7 +148,10 @@ fn a_bad_call_changes_nothing_and_gets_the_same_exact_answer_on_the_cli_and_mcp(
         assert_eq!(same(&cli), same(mcp), "{tool}");
     }
     let info = call(&dir, "project_info", &json!({}));
-    assert_eq!(info["project"]["revision"], 2, "a refused call changes nothing");
+    assert_eq!(
+        info["project"]["revision"], 2,
+        "a refused call changes nothing"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -175,14 +178,24 @@ fn the_command_line_answers_a_slip_in_a_line_or_two() {
     };
     let (code, text) = said(&["stag"]);
     assert_eq!(code, Some(2));
-    assert!(text.contains("unknown command stag; did you mean `eak stage`?"), "{text}");
+    assert!(
+        text.contains("unknown command stag; did you mean `eak stage`?"),
+        "{text}"
+    );
     let (code, text) = said(&["call", "PlaceSymbol", "{component_id: 1}"]);
     assert_eq!(code, Some(2));
-    assert!(text.contains("write the JSON to a file and pass its path"), "{text}");
+    assert!(
+        text.contains("write the JSON to a file and pass its path"),
+        "{text}"
+    );
     assert!(text.lines().count() < 4, "{text}");
     // A file holds the arguments, and the word `call` may be left out.
     let file = root.join("args.json");
-    std::fs::write(&file, "{\"symbol_id\": \"R1\", \"value\": \"1k\", \"expected_revision\": 2}").unwrap();
+    std::fs::write(
+        &file,
+        "{\"symbol_id\": \"R1\", \"value\": \"1k\", \"expected_revision\": 2}",
+    )
+    .unwrap();
     let out = eak(&dir)
         .args(["SetSymbolValue", file.to_str().unwrap()])
         .output()
