@@ -113,6 +113,7 @@ pub fn check(def: &ComponentDef) -> LandReport {
         pitch(&mut c, &def.footprint, &shape);
     }
     ceramic(&mut c, def);
+    ratings(&mut c, def);
     let any = |l: Level| c.0.iter().any(|x| x.level == l);
     let verdict = if any(Level::Error) {
         Verdict::Rejected
@@ -791,7 +792,7 @@ const CERAMIC_X5R: [(&str, [f64; 6]); 6] = [
     ("0603", [100.0, 47.0, 22.0, 10.0, 4.7, 1.0]),
     ("0805", [100.0, 100.0, 47.0, 22.0, 10.0, 4.7]),
     ("1206", [220.0, 220.0, 100.0, 47.0, 22.0, 10.0]),
-    ("1210", [330.0, 330.0, 220.0, 100.0, 47.0, 22.0]),
+    ("1210", [330.0, 330.0, 220.0, 100.0, 22.0, 22.0]),
 ];
 /// The same for X7R, X7S and X7T.
 const CERAMIC_X7R: [(&str, [f64; 6]); 6] = [
@@ -832,6 +833,23 @@ pub fn ceramic_problem(
 pub fn chip_case(name: &str) -> Option<&'static str> {
     let mut words = name.split(|c: char| !c.is_ascii_alphanumeric());
     words.find_map(|w| CERAMIC_X5R.iter().map(|(c, _)| *c).find(|c| *c == w))
+}
+
+/// Ratings no rule reads, and an inductor without the one its converter needs.
+fn ratings(c: &mut Checks, def: &ComponentDef) {
+    let named = def.ratings.iter();
+    let mut found: Vec<(Level, String)> = named
+        .filter_map(|r| crate::rating_names::problem(&r.name, &r.unit))
+        .map(|m| (Level::Warning, m))
+        .collect();
+    let has = |n: &str| def.ratings.iter().any(|r| r.name == n);
+    if def.category == "Inductor" && !has("saturation_current") {
+        found.push((
+            Level::NotChecked,
+            "the inductor has no saturation_current; in a converter it must be above the highest current limit".into(),
+        ));
+    }
+    c.close("RATINGS", found, "every rating has a name the rules read");
 }
 
 fn ceramic(c: &mut Checks, def: &ComponentDef) {

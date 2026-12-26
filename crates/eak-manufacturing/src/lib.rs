@@ -107,7 +107,7 @@ fn sha(data: &[u8]) -> String {
 /// Distributor and manufacturer come from the first component definition of each group.
 pub fn bom_csv(p: &Project) -> String {
     type Row = (Vec<String>, String, String);
-    let mut groups: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String, String), Row> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         let def = p.library.get(&s.component_id);
         let footprint = def.map(|d| d.footprint.name.clone()).unwrap_or_default();

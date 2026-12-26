@@ -28,6 +28,7 @@ pub mod integrity;
 pub mod ir;
 pub mod kicad_import;
 pub mod land_check;
+pub mod rating_names;
 pub mod libmeta;
 pub mod library;
 pub mod migrate;

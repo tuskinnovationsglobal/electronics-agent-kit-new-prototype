@@ -130,6 +130,18 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
         {
             issues.push("not orderable: no manufacturer part number".to_string());
         }
+        // The rating belongs to the library part, the value to the placed symbol: 47 µF does not
+        // become a 50 V part by sitting on a 50 V land.
+        let volts = def.ratings.iter().find(|r| r.name == "voltage");
+        if let (Some(case), Some(v), Some(farad), "Capacitor") = (
+            eak_core::land_check::chip_case(&def.footprint.name),
+            volts,
+            eak_core::units::parse_value(&value),
+            def.category.as_str(),
+        ) {
+            let kind = def.dielectric();
+            issues.extend(eak_core::land_check::ceramic_problem(case, farad, v.value, kind));
+        }
         let record = distributor.as_ref().and_then(|c| {
             records.iter().find(|r| {
                 r.distributor_part
