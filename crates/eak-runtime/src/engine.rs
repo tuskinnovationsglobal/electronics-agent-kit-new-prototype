@@ -12,6 +12,7 @@ use eak_core::{Id, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,14 +121,54 @@ pub struct Event {
 const MAX_EVENTS: usize = 1000;
 const MAX_UNDO: usize = 500;
 
+/// The event stream of one engine. Read-only views of the engine write to the same stream, so a
+/// check that ran beside the writer is seen by whoever follows the project (ADR-0124).
+#[derive(Debug, Default)]
+struct EventLog {
+    events: VecDeque<Event>,
+    seq: u64,
+}
+
+/// One committed state of a project: what a read-only view is made of.
+#[derive(Clone)]
+struct Committed {
+    project: Arc<Project>,
+    dir: Option<PathBuf>,
+    can_undo: bool,
+    can_redo: bool,
+    blocked: Option<String>,
+}
+
+/// Read access to the last committed state of an engine from any thread, also while the engine is
+/// busy with an edit (ADR-0124). Nothing here waits for the engine: the state is replaced in one
+/// step after each commit.
+#[derive(Clone)]
+pub struct Reader {
+    last: Weak<Mutex<Committed>>,
+    log: Weak<Mutex<EventLog>>,
+}
+
+impl Reader {
+    /// A read-only engine at the last committed revision, or `None` when the engine is closed. It
+    /// stays at that revision whatever is committed afterwards, and refuses every commit.
+    pub fn latest(&self) -> Option<Engine> {
+        let (last, log) = (self.last.upgrade()?, self.log.upgrade()?);
+        let state = last.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Some(Engine::view_of(state, log))
+    }
+}
+
 pub struct Engine {
-    project: Project,
+    project: Arc<Project>,
     dir: Option<PathBuf>,
     _lock: Option<ProjectLock>,
     undo: Vec<(String, Vec<Change>)>,
     redo: Vec<(String, Vec<Change>)>,
-    events: VecDeque<Event>,
-    seq: u64,
+    log: Arc<Mutex<EventLog>>,
+    /// What `Reader`s are given.
+    last: Arc<Mutex<Committed>>,
+    /// Set on a read-only view: whether the engine it was taken from could undo and redo.
+    view: Option<(bool, bool)>,
     blocked: Option<String>,
     pub recovery: RecoveryReport,
 }
@@ -139,17 +180,60 @@ fn op_id() -> String {
 impl Engine {
     /// In-memory engine (tests, previews). Nothing is persisted.
     pub fn in_memory(project: Project) -> Engine {
-        Engine {
-            project,
+        let state = Committed {
+            project: Arc::new(project),
             dir: None,
+            can_undo: false,
+            can_redo: false,
+            blocked: None,
+        };
+        let mut e = Engine::view_of(state, Arc::default());
+        e.view = None;
+        e
+    }
+
+    fn view_of(state: Committed, log: Arc<Mutex<EventLog>>) -> Engine {
+        Engine {
+            project: state.project.clone(),
+            dir: state.dir.clone(),
             _lock: None,
             undo: vec![],
             redo: vec![],
-            events: VecDeque::new(),
-            seq: 0,
-            blocked: None,
+            log,
+            view: Some((state.can_undo, state.can_redo)),
+            blocked: state.blocked.clone(),
+            last: Arc::new(Mutex::new(state)),
             recovery: RecoveryReport::default(),
         }
+    }
+
+    /// Read access for other threads that does not wait for this engine.
+    pub fn reader(&self) -> Reader {
+        Reader {
+            last: Arc::downgrade(&self.last),
+            log: Arc::downgrade(&self.log),
+        }
+    }
+
+    /// Leave a note in the lock file on what this engine is doing, for whoever waits for it.
+    pub fn describe_work(&self, work: &str) {
+        if let Some(lock) = &self._lock {
+            lock.describe(work);
+        }
+    }
+
+    fn committed(&self) -> Committed {
+        Committed {
+            project: self.project.clone(),
+            dir: self.dir.clone(),
+            can_undo: self.can_undo(),
+            can_redo: self.can_redo(),
+            blocked: self.blocked.clone(),
+        }
+    }
+
+    fn events(&self) -> MutexGuard<'_, EventLog> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Create a new project folder. Refuses to overwrite an existing project.
@@ -219,11 +303,16 @@ impl Engine {
     /// on it (ADR-0104). The project file is replaced in one step, so it is always whole. Every
     /// commit is refused.
     pub fn snapshot(dir: &Path) -> Result<Engine, String> {
-        let mut e = Engine::in_memory(store::read_project(dir)?);
-        e.dir = Some(dir.to_path_buf());
-        e.blocked = std::fs::read_to_string(dir.join(store::RECOVERY_BLOCK_FILE)).ok();
-        e.rebuild_history();
-        Ok(e)
+        let project = Arc::new(store::read_project(dir)?);
+        let (can_undo, can_redo) = store::undo_state(dir, MAX_UNDO);
+        let state = Committed {
+            project,
+            dir: Some(dir.to_path_buf()),
+            can_undo,
+            can_redo,
+            blocked: std::fs::read_to_string(dir.join(store::RECOVERY_BLOCK_FILE)).ok(),
+        };
+        Ok(Engine::view_of(state, Arc::default()))
     }
 
     fn rebuild_history(&mut self) {
@@ -270,10 +359,10 @@ impl Engine {
         self.dir.as_deref()
     }
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.view.map_or(!self.undo.is_empty(), |v| v.0)
     }
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.view.map_or(!self.redo.is_empty(), |v| v.1)
     }
     pub fn blocked_reason(&self) -> Option<&str> {
         self.blocked.as_deref()
@@ -298,7 +387,8 @@ impl Engine {
         Ok(())
     }
     pub fn events_since(&self, seq: u64) -> Vec<Event> {
-        self.events
+        self.events()
+            .events
             .iter()
             .filter(|e| e.seq > seq)
             .cloned()
@@ -306,9 +396,17 @@ impl Engine {
     }
 
     fn emit(&mut self, kind: &str, op: &str, actor: &str, summary: String) {
-        self.seq += 1;
-        self.events.push_back(Event {
-            seq: self.seq,
+        // Every change of the engine ends in an event, so this is where readers get to see it. A
+        // view has an older state than the engine it came from and never publishes it.
+        if self.view.is_none() {
+            let state = self.committed();
+            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = state;
+        }
+        let mut log = self.events();
+        log.seq += 1;
+        let seq = log.seq;
+        log.events.push_back(Event {
+            seq,
             project_id: self.project.id.clone(),
             op_id: op.into(),
             kind: kind.into(),
@@ -317,8 +415,8 @@ impl Engine {
             revision: self.project.revision,
             timestamp_ms: store::now_ms(),
         });
-        while self.events.len() > MAX_EVENTS {
-            self.events.pop_front();
+        while log.events.len() > MAX_EVENTS {
+            log.events.pop_front();
         }
     }
 
@@ -348,12 +446,13 @@ impl Engine {
         command: &str,
         changes: &[Change],
     ) -> Result<(), CommandError> {
+        let unlocked = self.dir.is_some() && self._lock.is_none();
+        if self.view.is_some() || unlocked {
+            return Err(CommandError::Storage(
+                "this copy of the project was opened for reading only".into(),
+            ));
+        }
         if let Some(dir) = self.dir.clone() {
-            if self._lock.is_none() {
-                return Err(CommandError::Storage(
-                    "this copy of the project was opened for reading only".into(),
-                ));
-            }
             let mut entry = JournalEntry {
                 op_id: op.into(),
                 state: EntryState::Pending,
@@ -380,7 +479,7 @@ impl Engine {
                 CommandError::Storage(format!("project saved but journal commit failed: {e}"))
             })?;
         }
-        self.project = next;
+        self.project = Arc::new(next);
         Ok(())
     }
 
@@ -424,7 +523,7 @@ impl Engine {
                         return Err(CommandError::Precondition(m));
                     }
                 }
-                let mut next = self.project.clone();
+                let mut next = Project::clone(&self.project);
                 let applied = apply(&mut next, &req.command)?;
                 let problems = eak_core::integrity::check(&next);
                 if !problems.is_empty() {

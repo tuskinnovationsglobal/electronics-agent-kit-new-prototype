@@ -37,6 +37,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0127:** currents by sink, ERC-036, **schema version 15** (`fable/r7-sink-currents`).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 
 ## Open pull-request stacks

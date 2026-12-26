@@ -39,6 +39,10 @@ pub(crate) fn is_supply_pin(name: &str) -> bool {
 }
 
 pub fn run(p: &Project) -> Report {
+    crate::memo::report("erc", "", p, || evaluate(p))
+}
+
+fn evaluate(p: &Project) -> Report {
     let nl = netlist::build(p);
     let mut f: Vec<Finding> = Vec::new();
     let nc_pins: BTreeSet<(String, String)> = p
