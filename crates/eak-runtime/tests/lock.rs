@@ -70,3 +70,52 @@ fn foreign_host_garbage_and_missing_folder_are_never_taken_over() {
     let _ = std::fs::remove_dir_all(&d);
     assert!(matches!(inspect_lock(&d), LockState::Unavailable { .. }));
 }
+
+/// Regression (stress test p07): the operating system hands the id of a killed process to another
+/// program, and the project stayed locked for ever.
+#[test]
+#[cfg(any(target_os = "linux", windows))]
+fn a_process_id_that_belongs_to_another_program_now_is_a_holder_that_is_gone() {
+    let d = tmp("reused");
+    let held = acquire_lock(&d, false).unwrap();
+    let text = std::fs::read_to_string(d.join(".lock")).unwrap();
+    drop(held);
+    let mut lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    lines[2] = "some-other-program";
+    std::fs::write(d.join(".lock"), lines.join("\n")).unwrap();
+    assert!(matches!(inspect_lock(&d), LockState::Interrupted { .. }));
+    // Of several that find it, one takes it over.
+    let taken: Vec<bool> = std::thread::scope(|s| {
+        let tries: Vec<_> = (0..8)
+            .map(|_| s.spawn(|| acquire_lock(&d, true).map(std::mem::forget).is_ok()))
+            .collect();
+        tries.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(taken.iter().filter(|ok| **ok).count(), 1, "{taken:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Regression (stress test p06): a killed read tool left the project locked for the next one.
+#[test]
+fn a_snapshot_reads_beside_the_writer_and_never_commits() {
+    use eak_runtime::{Actor, Command, CommandRequest, Engine};
+    let d = tmp("snapshot").join("p.eak");
+    let mut writer = Engine::create(&d, "Snapshot").unwrap();
+    let request = |e: &Engine, text: &str| CommandRequest {
+        expected_revision: e.project().revision,
+        actor: Actor::human(),
+        command: Command::AddRequirement { text: text.into() },
+        approval: None,
+    };
+    let r = writer.execute(request(&writer, "5 V in"));
+    assert!(r.accepted, "{r:?}");
+    let mut reader = Engine::snapshot(&d).unwrap();
+    assert_eq!(reader.project(), writer.project());
+    let r = reader.execute(request(&reader, "another"));
+    assert!(!r.accepted);
+    assert_eq!(reader.project().revision, 1);
+    assert!(d.join(".lock").exists(), "the writer keeps its lock");
+    drop(reader);
+    assert!(d.join(".lock").exists());
+}

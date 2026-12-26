@@ -151,10 +151,12 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     assert_eq!(v["error"]["code"], "missing_expected_revision");
     let (_, v) = eak(&dir, &["--project-id", "prj_other", "info"]);
     assert_eq!(v["error"]["code"], "project_mismatch");
-    // Destructive commands need the user's opt-in.
+    // Deleting what somebody else drew needs a person (ADR-0104).
     let (_, v) = eak(
         &dir,
         &[
+            "--session",
+            "other",
             "exec",
             &rev(&r).to_string(),
             &json!({"type": "DeleteSymbol", "symbol_id": c1}).to_string(),
@@ -220,6 +222,16 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     );
     assert!(task["result"]["session_task"]["starting_revision"].is_u64());
     let r = exec(&dir, rev(&r), json!({"type": "AutoPlace"}));
+    // The router waits until the supplies are declared (ADR-0102).
+    let (_, v) = eak(
+        &dir,
+        &["exec", &rev(&r).to_string(), r#"{"type":"AutoRoute"}"#],
+    );
+    assert_eq!(v["error"]["details"]["gate"], "routing", "{v}");
+    let supply = json!({"type": "Batch", "commands": [
+        {"type": "SetNetVoltage", "net": "VIN", "volts": 5.0},
+        {"type": "SetNetCurrent", "net": "VIN", "amps": 0.1}]});
+    let r = exec(&dir, rev(&r), supply);
     let r = exec(&dir, rev(&r), json!({"type": "AutoRoute"}));
     assert!(r["result"]["rerun_checks"]
         .as_array()
@@ -526,14 +538,14 @@ fn mcp_stdio_round_trip() {
     assert_eq!(env["tool"], "AddRequirement");
     assert_eq!(env["project"]["revision"], 2);
     // Describing one adds it to the listing, which the server announces after the reply.
-    let described = rpc(call("describe_tool", json!({"tool": "SetDiffPair"})));
+    let described = rpc(call("describe_tool", json!({"tool": "SetViaSpans"})));
     let shape = &described["result"]["structuredContent"]["result"]["input_schema"];
     assert!(shape["properties"].is_object(), "{described}");
     let next = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
     assert_eq!(next["method"], "notifications/tools/list_changed");
     let list = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert!(tools.iter().any(|t| t["name"] == "SetDiffPair"));
+    assert!(tools.iter().any(|t| t["name"] == "SetViaSpans"));
     drop(stdin);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(root);
@@ -585,9 +597,38 @@ fn cli_routes_through_the_app_endpoint_when_the_project_is_open() {
     assert_eq!(v["error"]["code"], "auth_failed");
     // App gone + lock still held by the app's engine: the CLI reports the lock, never opens a second writer.
     drop(servers);
-    let (code, v) = eak(&dir, &["info"]);
+    let (code, v) = eak(&dir, &["check", "erc"]);
     assert_eq!(code, 1);
     assert_eq!(v["error"]["code"], "project_locked", "{v}");
+    // Reading needs no lock (ADR-0104).
+    let (code, v) = eak(&dir, &["info"]);
+    assert_eq!(code, 0, "{v}");
+    assert!(v["busy"].is_string(), "{v}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Regression (stress test p07): AutoRoute was killed, and every later call answered
+/// `project_locked` because the lock named a process that no longer existed.
+#[test]
+fn the_lock_of_a_killed_process_is_taken_over() {
+    let root = temp_dir("killed");
+    let dir = root.join("k.eak");
+    drop(eak_runtime::Engine::create(&dir, "Killed").unwrap());
+    std::fs::write(dir.join(".lock"), "4000000000").unwrap();
+    // Reading works at once; the first call that needs the lock takes it over.
+    let (code, v) = eak(&dir, &["info"]);
+    assert_eq!(code, 0, "{v}");
+    assert!(
+        dir.join(".lock").exists(),
+        "a read tool leaves the lock alone"
+    );
+    let (_, v) = eak(&dir, &["check", "erc"]);
+    assert_eq!(v["ok"], true, "{v}");
+    let said = v["recovered"]["message"].as_str().unwrap();
+    assert!(said.contains("saved nothing"), "{v}");
+    assert!(!dir.join(".lock").exists());
+    let (_, v) = eak(&dir, &["check", "erc"]);
+    assert!(v["recovered"].is_null(), "{v}");
     let _ = std::fs::remove_dir_all(root);
 }
 
