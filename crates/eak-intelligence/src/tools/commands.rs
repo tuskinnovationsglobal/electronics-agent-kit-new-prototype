@@ -915,6 +915,11 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper.",
             obj(&[("net", nullable(string("zone net, e.g. GND; omit for every zoned net")))], &[]),
         ),
+        ApplyFanout { .. } => (
+            D::Pcb,
+            "Lay the fan-out of a ball grid as one edit: for every ball that needs one and has room, a via beside it (or in it when vias are declared filled and capped) and the short track to it. Balls that cannot escape are listed in the warnings with what is in the way. plan_fanout shows the same plan first, without writing. Do it before AutoRoute, once the parts under the grid stand.",
+            obj(&fanout_fields(), &["footprint_id"]),
+        ),
         ClearRouting { .. } => (
             D::Pcb,
             "Remove all tracks and vias, or those of one net. DESTRUCTIVE.",
@@ -1570,6 +1575,15 @@ pub fn command_samples() -> Vec<Command> {
         StitchZones {
             net: Some("GND".into()),
         },
+        ApplyFanout {
+            footprint_id: "f".into(),
+            layers: Some(vec![CopperLayer::Top, CopperLayer::Inner(2)]),
+            via: Some(eak_engineering::fanout::ViaSize {
+                drill: 200_000,
+                diameter: 450_000,
+            }),
+            priority_nets: vec!["CLK".into()],
+        },
         ClearRouting { net: None },
         SetDesignRules {
             min_track_width: Some(1),
@@ -1810,7 +1824,8 @@ mod tests {
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
         // and DeleteLengthGroup of ADR-0099, and SetServedPin of ADR-0113); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 110);
+        // ApplyFanout of ADR-0126.
+        assert_eq!(tools.len(), 111);
         for t in &tools {
             assert!(t
                 .spec
