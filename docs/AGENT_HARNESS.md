@@ -53,8 +53,8 @@ one courtyard, that library courtyard is wrong (a frame or shield): correct it, 
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
 there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a
-board with more than 1,200 tracks and vias `delta` holds the fast DRC tier near what changed, and
-`coverage` says which rules ran and what did not.
+board with much on it (tracks, vias, parts, zones) `delta` holds the fast DRC tier near what changed, and
+`coverage` says which rules ran and what did not. `partial`: the time was up, so it is not a pass.
 
 While you place and route, use `run_check {"check":"drc","tier":"fast"}`: shorts, clearance, board edge,
 holes, layers and connectivity in seconds. `rules`, `nets`, `objects`, `region` and `since_revision` narrow

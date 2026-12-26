@@ -972,7 +972,7 @@ pub fn reject_new(before: &Project, after: &Project, rules: &[String]) -> Result
     }
     let wanted = guard_rules(rules)?;
     let (a, b) = (State::new(before), State::new(after));
-    let findings = fast::changes(&a, &b, &wanted, None).new;
+    let findings = fast::changes(&a, &b, &wanted).new;
     if findings.is_empty() {
         return Ok(());
     }
