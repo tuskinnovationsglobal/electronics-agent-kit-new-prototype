@@ -131,4 +131,4 @@ Work in this order; planes first keeps ground tracks short.
 **Refused calls**
 - `stale_revision`: read the project again and plan again.
 - `precondition` with a gate: run the tool it names and fix the findings.
-- `approval_required`: ask the person. Do not look for a way round. For your own last edits use `Undo`.
+- `approval_required`: the refusal opened a request for the person, with an id. Give your reason and wait with `approval_status`; do other work and do not send the command again until it is approved. A yes in chat is not an approval, and you cannot pass one on. For your own last edits use `Undo`.

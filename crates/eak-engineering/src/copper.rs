@@ -8,7 +8,7 @@ use eak_core::geom::{
 };
 use eak_core::{
     Constraints, CopperLayer, Id, Nm, ObjectClass, PadKind, PadShape, Point, Project, Rect,
-    Rotation, Side, Zone,
+    Rotation, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1186,7 +1186,7 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eak_core::{ClearanceCell, FootprintInstance, NetPairRule, Track};
+    use eak_core::{ClearanceCell, FootprintInstance, NetPairRule, Side, Track};
 
     /// A 20 × 20 mm board with a bottom GND zone and one single-pad THT footprint per entry
     /// of `pads` (1.7 mm square pad, 1.0 mm drill) on net GND.
