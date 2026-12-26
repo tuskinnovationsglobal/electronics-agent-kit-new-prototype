@@ -121,8 +121,6 @@ export function pcbLayers(order: CopperLayer[], activeLayer: string): RenderLaye
 
 /** Zone outline width in view mm. */
 export const ZONE_LINE_MM = 0.08;
-/** Opacity of a zone outline on a layer that is not active. */
-export const ZONE_DIM_ALPHA = 0.6;
 
 /**
  * The fill a zone is drawn with, or null when only its outline is drawn. Both renderers use it: a
@@ -179,18 +177,18 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   const allCopper = o.order.map(layerKey);
 
   // Zones (pours sit under the copper of their layer). A zone is its outline; its engine fill is
-  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board.
+  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board. Off the
+  // active layer the outline is dimmed with the rest of its layer (`INACTIVE_ALPHA`).
   for (const z of Object.values(pcb.zones)) {
     if (!shown(z.layer)) continue;
     const pts = z.outline.map(toView);
     const c = o.colourOf(z.layer);
     const lk = layerKey(z.layer);
-    const active = lk === o.activeLayer;
     const fill = drawnFill(z, o);
     const rects = (fill?.rects ?? []).map(rectBox);
     const ops: DrawOp[] = [];
     if (rects.length) ops.push({ t: "rects", rects, fill: c });
-    ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: active ? 1 : ZONE_DIM_ALPHA });
+    ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: 1 });
     objects.push({
       key: `zone:${z.id}`,
       ref: { kind: "zone", id: z.id },
@@ -202,7 +200,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       pathPts: pts,
       pickLayers: [lk],
       ops,
-      sig: `${pts.join(";")}|${c}|${active ? "active" : "dim"}|fill:${fill ? fillSig(fill) : "none"}`,
+      sig: `${pts.join(";")}|${c}|fill:${fill ? fillSig(fill) : "none"}`,
     });
   }
 
