@@ -39,12 +39,12 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 
 - Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` (through `call_tool`) and `add_circuit_block` (the `AddCircuitBlock` command), otherwise the datasheet's reference circuit.
 - Place on a 2.54 mm grid with the IC in the middle, inputs left and outputs right. Leave room for text.
-- Join pins of one block with `ConnectPins`; it finds a way around parts and other nets. After `MoveSymbol`, `RotateSymbol` or `FlipSymbol` the wires follow, so send the move on its own, not with wire edits. Use `LabelPin` for rails, grounds and nets that leave the block. A sheet of parts joined only by labels is a netlist, not a schematic.
+- Join pins of one block with `ConnectPins`; it routes around parts and other nets. Wires follow a moved, turned or flipped symbol: send no wire edits with it. Use `LabelPin` for rails, grounds and nets that leave the block.
 - Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
 - Run `LayoutSchematic` (`TidySheet` on a sheet with buses), then render, look, and run readability and ERC.
-- Look at the picture as a reviewer: can you follow the signal, and would you sign it? A clean report on an ugly sheet is not finished.
+- Look at the picture as a reviewer: can you follow the signal, and would you sign it?
 
 ## 5. Verified schematic, then PCB
 
@@ -71,8 +71,6 @@ Work in this order; planes first keeps ground tracks short.
 6. `AutoRoute` for the rest. It is held while parts overlap or net data is missing.
 7. Ground on the outer layers, then `StitchZones`.
 8. `run_check` with drc and `verify_routing`. Look at `render_board` after placement and routing.
-
-High speed: stack-up, impedance widths, planes, pairs, buses, the rest.
 
 ## 8. Outputs
 
