@@ -328,7 +328,9 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
             .map(|l| l.copper_oz)
             .reduce(f64::min)
     };
-    let outer = current.zip(thinnest(true)).map(|(a, oz)| (a, oz, ipc::trace_width_mm(a, false, oz, c.temp_rise_c)));
+    let outer = current
+        .zip(thinnest(true))
+        .map(|(a, oz)| (a, oz, ipc::trace_width_mm(a, false, oz, c.temp_rise_c)));
     let wide = match outer {
         Some((a, oz, Ok(mm))) if !poured && mm > TRACK_MAX_MM => {
             notes.push(format!(

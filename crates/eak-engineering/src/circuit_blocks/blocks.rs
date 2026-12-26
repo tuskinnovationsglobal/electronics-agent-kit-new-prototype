@@ -346,9 +346,14 @@ fn ldo_regulator(b: &mut Builder, q: &LdoRegulator) -> Result<(), BlockError> {
     let vin_rated = limit("input_voltage_max", "V", vin, "input")?;
     limit("input_voltage_abs_max", "V", vin, "input")?;
     let iout_rated = limit("output_current_max", "A", iout, "output current")?;
-    for (name, found) in [("input_voltage_max", vin_rated), ("output_current_max", iout_rated)] {
+    for (name, found) in [
+        ("input_voltage_max", vin_rated),
+        ("output_current_max", iout_rated),
+    ] {
         if found.is_none() {
-            b.warn(format!("{id} has no {name} rating; that limit was not checked"));
+            b.warn(format!(
+                "{id} has no {name} rating; that limit was not checked"
+            ));
         }
     }
     let headroom = vin_min - vout;

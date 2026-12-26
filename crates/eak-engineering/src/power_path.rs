@@ -305,7 +305,11 @@ fn converter(v: &View) -> Option<Converter> {
         // Beside a switch pin a supply output is the converter's own bias rail.
         outputs: if switch.is_some() { vec![] } else { outputs },
         switch,
-        grounds: v.ends(|_| true).into_iter().filter(|e| is_ground(&e.net)).collect(),
+        grounds: v
+            .ends(|_| true)
+            .into_iter()
+            .filter(|e| is_ground(&e.net))
+            .collect(),
         output_max_a,
     })
 }

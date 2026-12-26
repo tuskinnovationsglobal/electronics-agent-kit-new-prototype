@@ -29,7 +29,8 @@ use eak_core::Project;
 use eak_engineering::{calc, ipc, netlist, rating};
 use eak_intelligence::domain::{classify_text, Status};
 use eak_intelligence::mental;
-use eak_intelligence::tools::{command_tools, decode_command};
+use eak_intelligence::tools::arguments::{check, nearest};
+use eak_intelligence::tools::{command_schema, command_tools, decode_command};
 use eak_runtime::command::MAX_BATCH;
 use eak_runtime::store;
 use eak_runtime::{Actor, Approval, Command, CommandRequest, Engine, OperationClass};
@@ -1014,7 +1015,8 @@ fn component_evidence(
         let mut checks = vec![];
         for r in &def.ratings {
             // A supply limit is compared directly with the rail, never derated.
-            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str());
+            let hard = rating::SUPPLY_VOLTAGE_RATINGS.contains(&r.name.as_str())
+                || rating::INPUT_VOLTAGE_RATINGS.contains(&r.name.as_str());
             let (quantity, applied) = if hard {
                 ("supply voltage", v_applied)
             } else if mental::VOLTAGE_RATINGS.contains(&r.name.as_str()) {
@@ -1129,6 +1131,14 @@ fn spec_set(engine: &Engine, ctx: &CallContext, root: &Path, args: &Value) -> Re
         .get("spec")
         .cloned()
         .ok_or_else(|| invalid("spec is required"))?;
+    let raw = check(&spec_schema()["schema"], &raw, false).map_err(|r| {
+        Fail(
+            ErrorCode::InvalidArguments,
+            r.message("design_spec_set spec"),
+            json!({"problems": r.problems, "corrected_spec": r.corrected,
+                   "next": "design_spec_schema {}"}),
+        )
+    })?;
     let spec: DesignSpec = serde_json::from_value(raw)
         .map_err(|e| invalid(format!("spec: {e} (see design_spec_schema)")))?;
     let (errors, warnings) = check_spec(&spec);
@@ -1175,7 +1185,15 @@ pub(crate) fn decode_step(step: &Value) -> Result<(Command, Option<OperationClas
     if ty == "Batch" {
         return Err("Batch cannot be a plan step: the whole plan is applied as one batch".into());
     }
-    let cmd = decode_command(&ty, &Value::Object(obj))?;
+    let obj = Value::Object(obj);
+    let schema = command_schema(&ty).ok_or_else(|| {
+        let tools = command_tools();
+        let meant = nearest(&ty, tools.iter().map(|t| t.spec.name.as_str()));
+        let hint = meant.map_or(String::new(), |m| format!("; did you mean {m}?"));
+        format!("no command named {ty}{hint}")
+    })?;
+    check(schema, &obj, true).map_err(|r| r.message(&ty))?;
+    let cmd = decode_command(&ty, &obj)?;
     let class = command_tools()
         .into_iter()
         .find(|t| t.spec.name == ty)

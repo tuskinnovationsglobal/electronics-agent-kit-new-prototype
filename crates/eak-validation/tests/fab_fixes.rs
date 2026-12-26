@@ -286,7 +286,8 @@ fn fine_pitch_parts_need_a_flat_finish_and_fiducials() {
     p.manufacturing.surface_finish = "HASL".into();
     let count = |p: &Project| {
         let r = dfm::run(p, &dfm::default_profile(p));
-        let text = |x: &&eak_validation::Finding| x.rule_id == "DFM-011" && !x.message.contains("mask");
+        let text =
+            |x: &&eak_validation::Finding| x.rule_id == "DFM-011" && !x.message.contains("mask");
         r.findings.iter().filter(text).count()
     };
     assert_eq!(count(&p), 2);

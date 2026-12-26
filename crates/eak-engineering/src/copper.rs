@@ -323,7 +323,10 @@ impl ZoneFill {
     }
     /// Islands touched by a shape on the same layer.
     pub fn islands_touching(&self, s: &Shape) -> BTreeSet<u32> {
-        self.cells_under(s).into_iter().map(|i| self.cells[i]).collect()
+        self.cells_under(s)
+            .into_iter()
+            .map(|i| self.cells[i])
+            .collect()
     }
     /// Filled cells whose centre lies in a shape on the same layer.
     pub fn cells_under(&self, s: &Shape) -> Vec<usize> {
@@ -347,7 +350,11 @@ impl ZoneFill {
     /// edge). Steps count 5 straight and 7 diagonally, within a few percent of the true distance.
     pub fn depths(&self) -> Vec<u32> {
         let (w, h) = (self.cols as i64, self.rows as i64);
-        let mut d: Vec<u32> = self.cells.iter().map(|k| if *k == 0 { 0 } else { u32::MAX }).collect();
+        let mut d: Vec<u32> = self
+            .cells
+            .iter()
+            .map(|k| if *k == 0 { 0 } else { u32::MAX })
+            .collect();
         let mut pass = |order: &mut dyn Iterator<Item = i64>, steps: [(i64, i64, u32); 4]| {
             for i in order {
                 let (c, r) = (i % w, i / w);
@@ -363,8 +370,14 @@ impl ZoneFill {
                 }
             }
         };
-        pass(&mut (0..w * h), [(-1, 0, 5), (0, -1, 5), (-1, -1, 7), (1, -1, 7)]);
-        pass(&mut (0..w * h).rev(), [(1, 0, 5), (0, 1, 5), (1, 1, 7), (-1, 1, 7)]);
+        pass(
+            &mut (0..w * h),
+            [(-1, 0, 5), (0, -1, 5), (-1, -1, 7), (1, -1, 7)],
+        );
+        pass(
+            &mut (0..w * h).rev(),
+            [(1, 0, 5), (0, 1, 5), (1, 1, 7), (-1, 1, 7)],
+        );
         d
     }
     pub fn filled_area_mm2(&self) -> f64 {

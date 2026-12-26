@@ -497,7 +497,10 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
             if let Some((f, _)) = near.iter().find(|(f, _)| filled_at(f, pt)) {
                 plane = Some(*f);
                 run = 0;
-            } else if near.iter().any(|(_, outline)| point_in_polygon(pt, outline)) {
+            } else if near
+                .iter()
+                .any(|(_, outline)| point_in_polygon(pt, outline))
+            {
                 if run == 0 {
                     run_start = pt;
                 }
@@ -634,7 +637,12 @@ mod tests {
     #[test]
     fn a_whole_plane_beside_a_cut_pour_is_reference_enough() {
         let square = |x0: f64, x1: f64| {
-            vec![Point::mm(x0, 0.0), Point::mm(x1, 0.0), Point::mm(x1, 20.0), Point::mm(x0, 20.0)]
+            vec![
+                Point::mm(x0, 0.0),
+                Point::mm(x1, 0.0),
+                Point::mm(x1, 20.0),
+                Point::mm(x0, 20.0),
+            ]
         };
         let mut p = Project::new("t");
         p.pcb.board.outline = square(0.0, 40.0);
@@ -662,6 +670,21 @@ mod tests {
             p.pcb.tracks.insert(id.into(), track);
         };
         zone(&mut p, "z_bottom", CopperLayer::Bottom);
+        // Ground copper on both sides of the cut, or the fill drops the pieces as dead copper.
+        for (i, x) in [2.0, 36.0].into_iter().enumerate() {
+            for layer in [CopperLayer::Bottom, CopperLayer::Inner(1)] {
+                let (a, b) = (Point::mm(x, 2.0), Point::mm(x + 2.0, 2.0));
+                track(
+                    &mut p,
+                    &format!("gnd{i}{}", layer.name()),
+                    "GND",
+                    layer,
+                    a,
+                    b,
+                    200_000,
+                );
+            }
+        }
         // A 6 mm wide track of another net cuts the bottom pour under the signal on inner 2.
         let (a, b) = (Point::mm(20.0, 2.0), Point::mm(20.0, 18.0));
         track(&mut p, "cut", "VCC", CopperLayer::Bottom, a, b, 6_000_000);

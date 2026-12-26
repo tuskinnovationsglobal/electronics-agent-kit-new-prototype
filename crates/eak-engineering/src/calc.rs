@@ -192,7 +192,14 @@ mod tests {
 
     #[test]
     fn a_resistance_may_carry_a_prefix_and_an_r() {
-        for (text, want) in [("0.5mR", 0.5e-3), ("10kR", 1e4), ("5mohm", 5e-3), ("2R2", 2.2), ("100R", 100.0), ("100k 1%", 1e5)] {
+        for (text, want) in [
+            ("0.5mR", 0.5e-3),
+            ("10kR", 1e4),
+            ("5mohm", 5e-3),
+            ("2R2", 2.2),
+            ("100R", 100.0),
+            ("100k 1%", 1e5),
+        ] {
             let got = parse_value(text).unwrap();
             assert!((got - want).abs() < want * 1e-9, "{text}: {got}");
         }

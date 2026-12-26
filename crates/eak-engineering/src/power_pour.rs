@@ -148,10 +148,11 @@ fn on_layer(
     let oz = p.pcb.board.stackup.copper_oz(layer).unwrap_or(0.0);
     let on_layer: Vec<&CopperItem> = copper.iter().filter(|i| i.layer == layer).collect();
     let cells_of = |part: &str, pads: &[String]| -> Vec<usize> {
-        let mine = on_layer.iter().filter(|i| {
-            i.kind == ItemKind::Pad && i.object_id == part && pads.contains(&i.sub)
-        });
-        mine.filter_map(|i| grid.cell(i.shape.bbox().center())).collect()
+        let mine = on_layer
+            .iter()
+            .filter(|i| i.kind == ItemKind::Pad && i.object_id == part && pads.contains(&i.sub));
+        mine.filter_map(|i| grid.cell(i.shape.bbox().center()))
+            .collect()
     };
     let mut jobs: Vec<Job> = vec![];
     for (net, current) in currents {
@@ -169,8 +170,9 @@ fn on_layer(
             continue;
         }
         let caps = path.caps.iter().filter(|x| x.net == *net);
-        let mut caps: Vec<Vec<usize>> =
-            caps.map(|x| cells_of(&x.part, std::slice::from_ref(&x.pad))).collect();
+        let mut caps: Vec<Vec<usize>> = caps
+            .map(|x| cells_of(&x.part, std::slice::from_ref(&x.pad)))
+            .collect();
         caps.retain(|t| !t.is_empty());
         let grow = match path.switch_nodes.contains(net) {
             true => GROW_SWITCH_MM,
@@ -203,7 +205,10 @@ fn on_layer(
     for (i, cell) in room.iter_mut().enumerate() {
         let at = grid.centre(i);
         let shut = !point_in_polygon(at, &outline)
-            || p.pcb.cutouts.values().any(|h| point_in_polygon(at, &h.outline))
+            || p.pcb
+                .cutouts
+                .values()
+                .any(|h| point_in_polygon(at, &h.outline))
             || regions.iter().any(|r| {
                 r.forbids(RegionObject::Zones)
                     && r.applies_to(layer)
@@ -272,12 +277,14 @@ fn on_layer(
         };
         let depth = depths(&grid, |i| open(i, &owner));
         let mut joined: Vec<usize> = job.trunk[0].clone();
-        let mut waiting: Vec<(&Vec<usize>, bool)> = job.trunk[1..].iter().map(|t| (t, true)).collect();
+        let mut waiting: Vec<(&Vec<usize>, bool)> =
+            job.trunk[1..].iter().map(|t| (t, true)).collect();
         waiting.extend(job.caps.iter().map(|t| (t, false)));
         let mut way: Vec<usize> = vec![];
         for trunk in [true, false] {
             loop {
-                let goals: Vec<&(&Vec<usize>, bool)> = waiting.iter().filter(|w| w.1 == trunk).collect();
+                let goals: Vec<&(&Vec<usize>, bool)> =
+                    waiting.iter().filter(|w| w.1 == trunk).collect();
                 let reach = match trunk {
                     true => f64::INFINITY,
                     false => mm(CAPACITOR_MM) as f64 / pitch as f64,
@@ -627,7 +634,10 @@ mod tests {
         square_off(&g, &mut mine);
         assert!(mine[1]);
         let ring = trace(&g, &mine);
-        assert!(ring.len() >= 6 && !polygon_self_intersects(&ring), "{ring:?}");
+        assert!(
+            ring.len() >= 6 && !polygon_self_intersects(&ring),
+            "{ring:?}"
+        );
     }
 
     #[test]

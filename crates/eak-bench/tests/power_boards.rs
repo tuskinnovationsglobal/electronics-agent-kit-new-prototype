@@ -59,13 +59,22 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             assert!(poured(net), "{name}: no pour for {net}");
         }
         let r = drc::run(&p);
-        let errors: Vec<_> = r.findings.iter().filter(|f| f.severity == Severity::Error).collect();
+        let errors: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .collect();
         // 20 A through 1 oz copper stays too much at the pads of an SO-8: that must be said.
         let neck = |m: &str| name == "half_bridge" && m.contains("narrows to");
         let others: Vec<_> = errors.iter().filter(|f| !neck(&f.message)).collect();
         assert!(others.is_empty(), "{name}: {others:#?}");
         if name == "buck" {
-            let u1 = p.pcb.footprints.values().find(|f| f.refdes == "U1").unwrap();
+            let u1 = p
+                .pcb
+                .footprints
+                .values()
+                .find(|f| f.refdes == "U1")
+                .unwrap();
             let def = &p.library[&u1.component_id].footprint;
             let pad = def.pads.iter().find(|x| x.number == "9").unwrap();
             let at = p.pad_position(u1, pad);
@@ -85,7 +94,8 @@ fn overloaded_power_parts_fail() {
         .unwrap()
         .project()
         .clone();
-    p.constraints.net_voltages_v.insert("VBAT".into(), 24.0);
+    // A full 24 V battery: above 80 % of the 30 V of the transistors.
+    p.constraints.net_voltages_v.insert("VBAT".into(), 28.0);
     for net in ["VBAT", "SW", "SHUNT"] {
         p.constraints.net_currents_a.insert(net.into(), 30.0);
     }
@@ -98,10 +108,18 @@ fn overloaded_power_parts_fail() {
     for q in ["Q1", "Q2"] {
         let f = find(&p, "ERC-023", q).unwrap_or_else(|| panic!("no current finding for {q}"));
         assert_eq!(f.severity, Severity::Error, "{}", f.message);
-        assert!(find(&p, "ERC-022", q).is_some(), "24 V on the 30 V part {q}");
+        assert!(
+            find(&p, "ERC-022", q).is_some(),
+            "28 V on the 30 V part {q}"
+        );
     }
     // 30 A squared times 1 mOhm is 0.9 W.
-    let id = p.schematic.symbols.values().find(|s| s.refdes == "R5").unwrap();
+    let id = p
+        .schematic
+        .symbols
+        .values()
+        .find(|s| s.refdes == "R5")
+        .unwrap();
     let id = id.component_id.clone();
     let ratings = &mut p.library.get_mut(&id).unwrap().ratings;
     for r in ratings.iter_mut().filter(|r| r.name.starts_with("power")) {
@@ -114,11 +132,21 @@ fn overloaded_power_parts_fail() {
 /// Regression: a bootstrap capacitor was rated against ground instead of the voltage across it.
 #[test]
 fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
-    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
     let volts = &mut p.constraints.net_voltages_v;
     volts.insert("SW".into(), 24.0);
     volts.insert("BOOT".into(), 29.0);
-    let c4 = p.schematic.symbols.values().find(|s| s.refdes == "C4").unwrap().id.clone();
+    let c4 = p
+        .schematic
+        .symbols
+        .values()
+        .find(|s| s.refdes == "C4")
+        .unwrap()
+        .id
+        .clone();
     let of = |p: &eak_core::Project| {
         let r = erc::run(p);
         let on = |f: &&eak_validation::Finding| f.rule_id == "ERC-011" && f.objects.contains(&c4);
@@ -132,7 +160,10 @@ fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
 /// Regression: a clamp with 24 V standoff on a 36 V rail passed.
 #[test]
 fn a_clamp_below_its_rail_is_an_error() {
-    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
     let count = |p: &eak_core::Project| {
         let r = erc::run(p);
         let on = |f: &&eak_validation::Finding| {
@@ -144,4 +175,119 @@ fn a_clamp_below_its_rail_is_an_error() {
     assert_eq!(count(&p), 0);
     p.constraints.net_voltages_v.insert("VIN".into(), 36.0);
     assert_eq!(count(&p), 1);
+}
+
+/// Regression: with every voltage declared, none of these ratings was reported.
+#[test]
+fn every_rating_that_is_too_low_is_an_error() {
+    let cases = [
+        ("half_bridge", "Q1", "vds_max", 20.0, "V", "ERC-022"),
+        (
+            "half_bridge",
+            "Q1",
+            "drain_current_max",
+            1.0,
+            "A",
+            "ERC-023",
+        ),
+        ("half_bridge", "J1", "current", 1.0, "A", "ERC-023"),
+        ("buck", "U1", "input_voltage_max", 10.0, "V", "ERC-022"),
+        ("buck", "U1", "input_voltage_abs_max", 10.0, "V", "ERC-022"),
+        (
+            "buck",
+            "D1",
+            "reverse_standoff_voltage",
+            5.0,
+            "V",
+            "ERC-022",
+        ),
+        ("buck", "L1", "saturation_current", 1.0, "A", "ERC-023"),
+        // L1 made a fuse: a blown one has the whole rail across it.
+        ("buck", "L1", "voltage", 3.0, "V", "ERC-022"),
+    ];
+    let mut missed = vec![];
+    for (board, part, name, value, unit, rule) in cases {
+        let all = power_boards::all();
+        let (_, commands) = all.iter().find(|b| b.0 == board).unwrap();
+        let mut p = script::build(board, commands).unwrap().project().clone();
+        let c = &mut p.constraints;
+        for (net, volts, amps) in [("VIN", 12.0, 1.5), ("+5V", 5.0, 3.0), ("SW", 12.0, 3.0)] {
+            if board == "buck" {
+                c.net_voltages_v.insert(net.into(), volts);
+                c.net_currents_a.insert(net.into(), amps);
+            }
+        }
+        if board == "half_bridge" {
+            c.net_voltages_v.insert("VBAT".into(), 24.0);
+            for net in ["VBAT", "SW", "SHUNT"] {
+                c.net_currents_a.insert(net.into(), 20.0);
+            }
+        }
+        let s = p
+            .schematic
+            .symbols
+            .values()
+            .find(|s| s.refdes == part)
+            .unwrap();
+        let def = p.library.get_mut(&s.component_id).unwrap();
+        let mut rating = def.ratings[0].clone();
+        (rating.name, rating.value, rating.unit) = (name.into(), value, unit.into());
+        def.ratings = vec![rating];
+        if (part, name) == ("L1", "voltage") {
+            def.category = "Fuse".into();
+        }
+        let head = format!("{part} ");
+        let hit = erc::run(&p).findings.into_iter().any(|f| {
+            f.rule_id == rule && f.severity == Severity::Error && f.message.starts_with(&head)
+        });
+        if !hit {
+            missed.push(format!("{board} {part} {name}"));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// Regression: a rating under a name no check reads was ignored without a word.
+#[test]
+fn a_rating_no_check_reads_is_reported() {
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
+    let s = p
+        .schematic
+        .symbols
+        .values()
+        .find(|s| s.refdes == "L1")
+        .unwrap();
+    p.library.get_mut(&s.component_id).unwrap().ratings[0].name = "isat".into();
+    let r = erc::run(&p);
+    assert!(r
+        .findings
+        .iter()
+        .any(|f| f.message.contains("no check uses the rating isat")));
+}
+
+/// Regression: a snubber resistor was given the power it would take without its capacitor.
+#[test]
+fn a_resistor_behind_a_capacitor_has_no_direct_current() {
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
+    // The LED on R4 becomes a capacitor: R4 and it now form a snubber from +5V to ground.
+    let s = p
+        .schematic
+        .symbols
+        .values()
+        .find(|s| s.refdes == "D2")
+        .unwrap();
+    p.library.get_mut(&s.component_id).unwrap().category = "Capacitor".into();
+    p.constraints.net_voltages_v.insert("+5V".into(), 500.0);
+    p.constraints.net_voltages_v.insert("LED".into(), 0.0);
+    let r = erc::run(&p);
+    assert!(!r
+        .findings
+        .iter()
+        .any(|f| f.rule_id == "ERC-024" && f.message.starts_with("R4 ")));
 }

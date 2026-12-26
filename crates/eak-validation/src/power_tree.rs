@@ -256,13 +256,21 @@ pub(crate) fn heat(p: &Project, power: Option<&BoardPower>) -> Heat {
     let mut parts = BTreeMap::new();
     let mut open = BTreeSet::new();
     for (refdes, w) in power.map_or(&[][..], |b| &b.linear_w) {
-        let sum = parts.entry(refdes.clone()).or_insert((0.0, "linear regulator"));
+        let sum = parts
+            .entry(refdes.clone())
+            .or_insert((0.0, "linear regulator"));
         sum.0 += *w;
     }
     for e in &path.elements {
-        let amps = [&e.a, &e.b].into_iter().filter_map(|x| currents.get(&x.net));
+        let amps = [&e.a, &e.b]
+            .into_iter()
+            .filter_map(|x| currents.get(&x.net));
         let amps = amps.map(|c| c.amps).reduce(f64::min);
-        let ohms = p.schematic.symbols.get(&e.part).and_then(|s| power_path::ohms(&s.value));
+        let ohms = p
+            .schematic
+            .symbols
+            .get(&e.part)
+            .and_then(|s| power_path::ohms(&s.value));
         match (e.kind, amps, ohms) {
             (Kind::Shunt, Some(i), Some(r)) => {
                 parts.insert(e.refdes.clone(), (i * i * r, "I²R"));
