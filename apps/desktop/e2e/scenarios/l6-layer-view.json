@@ -33,6 +33,7 @@
     {"id":"l6-select-tool","do":"key","keys":"1","expect":"section[aria-label=\"PCB view\"][data-tool=\"select\"]","shot":false,"title":"L6: Select tool"},
     {"id":"l6-pick-pour","do":"click-board","at":[26.3,7.7],"title":"L6: a real click on the F.Cu pour selects it"},
     {"id":"l6-delete-pour","do":"menu","menu":"Edit","item":"Delete selection","expect":"footer.status span.msg","expectText":"Delete zone → revision","title":"L6: Edit > Delete selection deletes the pour (DeleteZone)"},
+    {"id":"l6-layers-tab","do":"click","selector":"[role=\"tablist\"][aria-label=\"Right panel tabs\"] [role=\"tab\"]","text":"Layers","expect":"ul[aria-label=\"Zones\"]","shot":false,"title":"L6: back to the Layers tab (a pick on the board brings Properties to the front)"},
     {"id":"l6-zone-count","do":"count","title":"L6: five zones left","selector":"ul[aria-label=\"Zones\"] li[data-zone-row]","equals":5},
     {"id":"l6-g-pour-deleted","do":"layer-pixels","state":"F.Cu-pour-deleted","title":"L6 (g): after deleting the F.Cu pour"}
   ]

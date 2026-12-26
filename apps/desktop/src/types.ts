@@ -507,6 +507,8 @@ export type Command =
       dry_run?: boolean;
     }
   | { type: "ApplyFanout"; footprint_id: Id; layers?: CopperLayer[] | null; via?: { drill: Nm; diameter: Nm } | null; priority_nets?: string[] }
+  | { type: "RouteDiffPair"; pair: string; layer?: CopperLayer | null; via_points?: Point[] | null; match_to?: string | null }
+  | { type: "TuneLength"; net?: string | null; group?: string | null; target?: Nm | null; tolerance?: Nm | null }
   | { type: "ClearRouting"; net: string | null }
   | { type: "StitchZones"; net: string | null }
   | { type: "AddSheet"; name: string }

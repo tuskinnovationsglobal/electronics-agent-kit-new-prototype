@@ -1,0 +1,30 @@
+{
+  "name": "S6 PCB select and inspect",
+  "description": "Clicking on the PCB says what was clicked, on the synthetic 6-layer oscilloscope-style board (src/render/sixLayerScope.json) built through the engine. Every pick is a real X click on the canvas at a board point: a part's body fills Properties, a track lights its whole net and lists it, a second click at the same place takes the object below, Esc clears.",
+  "steps": [
+    {"id":"home","do":"wait","title":"Project Home visible","selector":"main.home h1","timeout":60000},
+    {"id":"fixture","do":"fixture-project","title":"Create fixture project","name":"S6 Select Inspect Fixture","folder":"s6-select-inspect-fixture"},
+    {"id":"s6-placement","do":"fixture-six-layer","stage":"placement","title":"SETUP: synthetic 6-layer board, parts and zones","shot":false},
+    {"id":"s6-routing","do":"fixture-six-layer","stage":"routing","title":"SETUP: partial routing on F.Cu, In2.Cu and B.Cu with vias","shot":false},
+    {"id":"open","do":"click","title":"Open fixture from Recent projects","selector":"button.home-row","text":"S6 Select Inspect Fixture","expect":"nav[aria-label=\"Application menu\"]"},
+    {"id":"pcb","do":"menu","title":"Open PCB","menu":"View","item":"Go to PCB editor","expect":"section[aria-label=\"PCB view\"]"},
+    {"id":"s6-layers-tab","do":"wait","title":"S6: the right panel starts on Layers","selector":"[role=\"tablist\"][aria-label=\"Right panel tabs\"] [role=\"tab\"][aria-selected=\"true\"]","text":"Layers"},
+    {"id":"s6-select-tool","do":"key","keys":"1","expect":"section[aria-label=\"PCB view\"][data-tool=\"select\"]","shot":false,"title":"S6: Select tool"},
+    {"id":"s6-part","do":"click-board","at":[74,36],"title":"S6: a click on U2's body fills Properties (the panel comes to the front)","expect":"section[aria-label=\"Properties\"] h3","expectText":"Footprint U2"},
+    {"id":"s6-part-package","do":"wait","title":"S6: U2's footprint name","selector":"section[aria-label=\"Properties\"] [data-field=\"package\"] dd","text":"TSOP"},
+    {"id":"s6-part-value","do":"wait","title":"S6: U2's value","selector":"section[aria-label=\"Properties\"] [data-field=\"value\"] dd","text":"IS42S16400J","shot":false},
+    {"id":"s6-part-net","do":"wait","title":"S6: pad 20 is listed on net SD_D0","selector":"section[aria-label=\"Properties\"] tr[data-pad-row=\"20\"] td:nth-child(3)","text":"SD_D0"},
+    {"id":"s6-part-status","do":"wait","title":"S6: the status bar names U2","selector":"footer.status span","text":"Selected U2","shot":false},
+    {"id":"s6-esc","do":"key","keys":"Escape","expect":"section[aria-label=\"Properties\"][data-mode=\"document\"]","title":"S6: Esc clears the selection"},
+    {"id":"s6-track","do":"click-board","at":[30.3,53],"title":"S6: with F.Cu active, a click on the In2.Cu track lights net CH2_IN","expect":"section[aria-label=\"PCB view\"][data-net=\"CH2_IN\"]"},
+    {"id":"s6-track-length","do":"wait","title":"S6: the net's routed length (J1.3 at 16.08, 49.70 to 20, 53 to 52, 53 mm = 37.12 mm)","selector":"section[aria-label=\"Net details\"] [data-field=\"net-length\"] dd","text":"37.12 mm (tracks only"},
+    {"id":"s6-track-layers","do":"wait","title":"S6: the net's layers","selector":"section[aria-label=\"Net details\"] [data-field=\"net-layers\"] dd","text":"In2.Cu","shot":false},
+    {"id":"s6-track-open","do":"wait","title":"S6: the net's open connections, from the engine","selector":"section[aria-label=\"Net details\"] [data-field=\"net-status\"] dd","text":"unrouted: 1 open connection","timeout":60000,"shot":false},
+    {"id":"s6-track-pads","do":"wait","title":"S6: the net's pads","selector":"ul[aria-label=\"Connected pads\"]","text":"J1.3"},
+    {"id":"s6-track-status","do":"wait","title":"S6: the status bar has the net in short","selector":"footer.status span","text":"Net CH2_IN","shot":false},
+    {"id":"s6-pad-link","do":"click","title":"S6: a listed pad is selected and zoomed to","selector":"ul[aria-label=\"Connected pads\"] button","text":"J1.3","expect":"section[aria-label=\"Properties\"] h3","expectText":"Pad J1.3"},
+    {"id":"s6-fit","do":"menu","menu":"View","item":"Fit to view","title":"S6: Fit to view","shot":false},
+    {"id":"s6-cycle-1","do":"click-board","at":[12,53.52],"title":"S6: a click on the F.Cu track inside J1's courtyard takes the track","expect":"section[aria-label=\"PCB view\"][data-net=\"CH1_IN\"]"},
+    {"id":"s6-cycle-2","do":"click-board","at":[12,53.52],"title":"S6: a second click there takes J1, the part under it","expect":"section[aria-label=\"Properties\"] h3","expectText":"Footprint J1"}
+  ]
+}
