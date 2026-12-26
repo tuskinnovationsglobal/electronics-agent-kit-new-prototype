@@ -23,6 +23,7 @@
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
 //! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
 //!   shared by the route tool and zone stitching.
+//! * `fanout` – fan-out plan of a ball grid: via per ball, layers, blocked balls (ADR-0126).
 //! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
@@ -50,6 +51,7 @@ pub mod courtyards;
 pub mod current;
 pub mod decoupling;
 pub mod domain;
+pub mod fanout;
 pub mod fill;
 pub mod fill_view;
 pub mod hardware;

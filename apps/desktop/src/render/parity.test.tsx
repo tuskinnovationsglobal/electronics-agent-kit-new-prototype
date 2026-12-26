@@ -180,7 +180,7 @@ describe("picking parity with the SVG path (PcbSelect scenarios on the canvas)",
 
   it("R rotates and F flips the selection", () => {
     const { svg } = setup();
-    clickOn(svg, [20, 10]);
+    clickOn(svg, [21.2, 10]); // D1's body, beside its pad
     fireEvent.keyDown(window, { key: "r" });
     fireEvent.keyDown(window, { key: "f" });
     expect(sent).toEqual([

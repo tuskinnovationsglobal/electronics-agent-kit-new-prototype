@@ -808,6 +808,8 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
 /// for all of them.
 fn routes(c: &Command) -> Option<Option<Vec<String>>> {
     match c {
+        // A dry run writes nothing: it may be asked for at any time.
+        c if c.is_dry_run() => None,
         Command::AutoRoute { nets, .. } => Some(nets.clone().filter(|n| !n.is_empty())),
         Command::Batch { commands, .. } => commands.iter().find_map(routes),
         _ => None,
@@ -1358,6 +1360,12 @@ mod tests {
             b.call("Batch", batch)["error"]["details"]["gate"],
             "routing"
         );
+        // Asking what a run would do, or why nets are open, needs no open gate and writes nothing.
+        let dry = b.ok("AutoRoute", json!({"dry_run": true}));
+        assert_eq!(dry["route"]["dry_run"], true, "{dry}");
+        assert!(dry["route"]["routed_connections"].as_u64().unwrap() > 0);
+        let why = b.ok("analyze_unrouted", json!({}));
+        assert!(why["open_connections"].as_u64().unwrap() > 0, "{why}");
         assert_eq!(b.e.project().revision, before);
         // The call it offers is refused as long as the designer has not filled it in.
         let offered = r["error"]["details"]["try"]["arguments"].clone();

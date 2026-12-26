@@ -6,6 +6,7 @@ import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IPC_COMMANDS } from "./api";
+import { dismissSaved } from "./shell/exportSave";
 import { App } from "./App";
 import { fixture } from "./fixture.test-data";
 import { forgetViewports } from "./shell/viewState";
@@ -168,19 +169,25 @@ beforeEach(() => {
         if (args.expected_revision !== proj!.project.revision) throw new Error(`stale revision: command expected ${args.expected_revision}, project is at ${proj!.project.revision}`);
         return { revision: proj!.project.revision, changes: fakeSyncDelta(proj!), warnings: [] };
       case "sync_preview_export":
-        return `/p/evidence/eco-r${String(proj!.project.revision).padStart(6, "0")}.json`;
+        return { id: 1, path: "/home/me/eco.json", is_folder: false, can_open: false, files: 1, record_dir: null, note: null, result: null };
       case "run_check":
         return { report: { check: String(args.check).toUpperCase(), project_id: proj!.project.id, revision: proj!.project.revision, input_sha256: "x", tool: "t", findings: [], outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS", errors: 0, warnings: 0, not_implemented: ["bus checks"], limitations: [] }, evidence_path: null };
       case "export_manufacturing":
-        return exportResult(proj!.project.revision);
+        if (exportRefused) throw exportRefused;
+        return { id: 1, path: "/home/me/Outlined-gerbers-rev1", is_folder: true, can_open: false, files: 3, record_dir: null, note: null, result: exportResult(proj!.project.revision) };
       default:
         { const h = shellCmd(cmd, null); if (h.handled) return h.value; throw new Error(`unmocked ${cmd}`); }
     }
   });
 });
+/** Why the engine refuses the manufacturing export, when it does. */
+let exportRefused: string | null = null;
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  dismissSaved();
+  exportRefused = null;
 });
 
 const toolbar = () => within(screen.getByRole("toolbar", { name: "Main toolbar" }));
@@ -287,7 +294,7 @@ describe("end-to-end flow", () => {
     fireEvent.click(apply());
     // the export lists what was left unchecked; the report itself is recomputed by the engine
     fireEvent.click(within(eco).getByRole("button", { name: "Export report" }));
-    await within(eco).findByText(/Report saved: \/p\/evidence\/eco-r/);
+    await within(eco).findByText(/Report saved: \/home\/me\/eco\.json/);
     expect(ran("sync_preview_export")[0].args).toEqual({ expected_revision: proj!.project.revision, excluded: ["fp+:sym_1", "net:sym_1:1"] });
     // checking the pad net checks its footprint again
     fireEvent.click(net());
@@ -392,6 +399,23 @@ describe("end-to-end flow", () => {
     expect(within(dlg).getByText(/board\.gtl/)).toBeTruthy();
     expect(dlg.textContent).not.toMatch(/is manufacturing-ready|ready for fabrication|release candidate/i);
     expect(ran("export_manufacturing")).toHaveLength(1);
+    const notice = within(screen.getByRole("region", { name: "Export saved" }));
+    expect(notice.getByText("/home/me/Outlined-gerbers-rev1")).toBeTruthy();
+    expect(notice.getByRole("button", { name: "Open folder" })).toBeTruthy();
+  });
+
+  it("5c. a refused export says why in the dialog and shows no confirmation", async () => {
+    proj = blank("Refused", true);
+    exportRefused = "Export refused: ERC 2 error(s).";
+    render(<App />);
+    fireEvent.click((await screen.findAllByText("Refused"))[0]);
+    await screen.findByRole("img", { name: "Schematic canvas" });
+    showDoc("PCB");
+    fireEvent.click(toolbar().getByRole("button", { name: "Export manufacturing files" }));
+    const dlg = await screen.findByRole("dialog", { name: "Export manufacturing files" });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Export" }));
+    expect((await within(dlg).findByRole("alert")).textContent).toContain("ERC 2 error(s)");
+    expect(screen.queryByRole("region", { name: "Export saved" })).toBeNull();
   });
 
   it("6. File menu: Save asks the engine, Close returns Home, the project reopens from Recent", async () => {

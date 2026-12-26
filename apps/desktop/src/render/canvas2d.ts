@@ -554,7 +554,23 @@ export class Canvas2DRenderer implements SceneRenderer {
   }
 
   private drawOverlay(ctx: Ctx, view: ViewTransform) {
-    const { items, moving } = this.overlay;
+    const { items, moving, veil, lit } = this.overlay;
+    if (veil) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = veil;
+      ctx.fillStyle = this.colour("--bg-canvas");
+      ctx.beginPath();
+      ctx.rect(0, 0, Math.ceil(view.width * view.dpr), Math.ceil(view.height * view.dpr));
+      ctx.fill();
+      ctx.restore();
+    }
+    if (lit?.length) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      this.drawShapes(ctx, lit, view, null);
+      ctx.restore();
+    }
     if (moving && moving.owners.size) {
       ctx.save();
       ctx.globalAlpha = 0.85;

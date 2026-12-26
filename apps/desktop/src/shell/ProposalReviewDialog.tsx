@@ -144,7 +144,7 @@ export function ProposalReviewDialog({ revision, initialId, busy, onApplied, onC
     if (!id || !review) return;
     try {
       const file = await api.proposalExport(id, selectionArg(review.steps, chosen));
-      setNote({ ok: true, text: `Report saved: ${file}` });
+      if (file) setNote({ ok: true, text: `Report saved: ${file.path}` });
     } catch (e) {
       setNote({ ok: false, text: `Report not saved: ${message(e)}` });
     }
@@ -301,7 +301,7 @@ export function ProposalReviewDialog({ revision, initialId, busy, onApplied, onC
         <div className="dlg-actions">
           {review && review.proposal.id === id && (
             <>
-              <button type="button" onClick={exportReport} disabled={off} title="Save EAK's review of the checked steps as evidence/proposal-<id>-r<revision>.json in the project">
+              <button type="button" onClick={exportReport} disabled={off} title="Save EAK's review of the checked steps as a JSON file; the project keeps a copy in evidence/">
                 Export report
               </button>
               {confirmDiscard ? (
