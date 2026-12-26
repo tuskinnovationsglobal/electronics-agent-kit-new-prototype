@@ -22,8 +22,14 @@ pub fn schema() -> Value {
     let mm = |d: &str| json!({"type": "number", "description": format!("{d}, mm")});
     let count = |d: &str| json!({"type": "integer", "minimum": 1, "description": d});
     let types = [
-        "input", "output", "bidirectional", "passive", "power_in", "power_out",
-        "open_collector", "no_connect",
+        "input",
+        "output",
+        "bidirectional",
+        "passive",
+        "power_in",
+        "power_out",
+        "open_collector",
+        "no_connect",
     ];
     props(
         json!({

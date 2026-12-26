@@ -101,12 +101,22 @@ const SAME: &[(&str, &[&str])] = &[
 fn limits(unit: &str) -> &'static [&'static str] {
     match unit {
         "V" => &[
-            "voltage", "voltage_max", "vds_max", "vce_max", "reverse_voltage_max",
-            "input_voltage_max", "reverse_standoff_voltage",
+            "voltage",
+            "voltage_max",
+            "vds_max",
+            "vce_max",
+            "reverse_voltage_max",
+            "input_voltage_max",
+            "reverse_standoff_voltage",
         ],
         "A" => &[
-            "current", "current_max", "drain_current_max", "collector_current_max",
-            "forward_current_max", "output_current_max", "continuous_current",
+            "current",
+            "current_max",
+            "drain_current_max",
+            "collector_current_max",
+            "forward_current_max",
+            "output_current_max",
+            "continuous_current",
             "saturation_current",
         ],
         _ => &["power", "power_max"],
@@ -157,7 +167,9 @@ fn fits(d: &ComponentDef, word: &str) -> bool {
 /// Order of full matches: the parts whose ratings are closest above the wanted ones.
 fn excess(d: &ComponentDef, query: &str) -> f64 {
     let wanted = query.split_whitespace().filter_map(quantity);
-    wanted.map(|(v, unit)| margin(d, v, unit).unwrap_or(1e3)).product()
+    wanted
+        .map(|(v, unit)| margin(d, v, unit).unwrap_or(1e3))
+        .product()
 }
 
 struct Range {
@@ -409,10 +421,20 @@ mod tests {
         // The closest rating comes first, and nothing below the wanted one is offered.
         let fets = found(json!({"query": "nmos 60V 30A"}));
         assert_eq!(fets[0], "Q_NMOS_60V_30A_DPAK");
-        assert!(!fets.iter().any(|i| i.contains("_40V_") || i.contains("_20A_")));
+        assert!(!fets
+            .iter()
+            .any(|i| i.contains("_40V_") || i.contains("_20A_")));
         let fuses = found(json!({"query": "fuse"}));
-        assert!(!fuses.is_empty() && !fuses.iter().any(|i| i.contains("TVS") || i.contains("SMAJ")));
-        assert!(!has(&found(json!({"query": "ldo 3.3V"})), "AMS1117-5.0_SOT-223"));
+        assert!(
+            !fuses.is_empty()
+                && !fuses
+                    .iter()
+                    .any(|i| i.contains("TVS") || i.contains("SMAJ"))
+        );
+        assert!(!has(
+            &found(json!({"query": "ldo 3.3V"})),
+            "AMS1117-5.0_SOT-223"
+        ));
     }
 
     #[test]

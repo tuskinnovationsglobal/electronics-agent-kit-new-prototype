@@ -29,8 +29,15 @@ fn a_part_is_made_and_its_assumptions_are_reported() {
     let revision = e.project().revision;
     let v = call(&mut e, "make_part", regulator(revision));
     assert_eq!(v["ok"], json!(true), "{v}");
-    assert_eq!(v["result"]["part"]["thermal_vias"]["pad"], json!("7"), "{v}");
-    assert!(!v["result"]["part"]["assumptions"].as_array().unwrap().is_empty());
+    assert_eq!(
+        v["result"]["part"]["thermal_vias"]["pad"],
+        json!("7"),
+        "{v}"
+    );
+    assert!(!v["result"]["part"]["assumptions"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     // The rating has a name no rule reads.
     assert!(v.to_string().contains("input_voltage_max"), "{v}");
     let def = &e.project().library["REG_X"];
@@ -48,7 +55,11 @@ fn what_is_missing_is_named_and_nothing_changes() {
     for (field, value, want) in [
         ("package", json!({"name": "DFN-6 3x3 P0.65"}), "exposed pad"),
         ("package", json!({"name": "FOO-6"}), "Known names"),
-        ("package", json!({"name": "DFN-8 3x3 P0.5 EP1.6x2"}), "pads without a pin: 8"),
+        (
+            "package",
+            json!({"name": "DFN-8 3x3 P0.5 EP1.6x2"}),
+            "pads without a pin: 8",
+        ),
         ("pins", json!([]), "list every pin"),
         ("pin_source", json!("engineer-verified"), "cannot be marked"),
         ("pads", json!([]), "unknown field"),

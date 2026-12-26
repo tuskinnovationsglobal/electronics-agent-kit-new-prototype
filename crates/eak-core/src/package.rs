@@ -119,7 +119,14 @@ fn pad(number: impl ToString, x: f64, y: f64, w: f64, h: f64) -> PadDef {
     }
 }
 
-fn hole(number: impl ToString, x: f64, y: f64, size: (f64, f64), drill: f64, first: bool) -> PadDef {
+fn hole(
+    number: impl ToString,
+    x: f64,
+    y: f64,
+    size: (f64, f64),
+    drill: f64,
+    first: bool,
+) -> PadDef {
     let shape = match size.0 == size.1 {
         _ if first => PadShape::Rect,
         true => PadShape::Circle,
@@ -233,7 +240,10 @@ impl Ask<'_> {
         let y = self.positive("body_y_mm", y)?.or(default.map(|d| d.1));
         match (x, y) {
             (Some(x), Some(y)) => Ok((x, y)),
-            _ => Err(self.missing("the body size", "body_x_mm and body_y_mm, or 7x7 in the name")),
+            _ => Err(self.missing(
+                "the body size",
+                "body_x_mm and body_y_mm, or 7x7 in the name",
+            )),
         }
     }
 
@@ -326,8 +336,11 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
         ("TESTPAD", _) => test_pad(ask.number(1).unwrap_or(1.5)),
         ("POGO", _) => pogo(&ask),
         ("DIP" | "PDIP", _) => dip(&ask),
-        ("TSOP" | "SOIC" | "SO" | "SOP" | "SSOP" | "TSSOP" | "MSOP" | "VSSOP" | "HSOIC" | "HTSSOP"
-        | "HVSSOP" | "HMSOP", _) => gull_dual(&ask, first),
+        (
+            "TSOP" | "SOIC" | "SO" | "SOP" | "SSOP" | "TSSOP" | "MSOP" | "VSSOP" | "HSOIC"
+            | "HTSSOP" | "HVSSOP" | "HMSOP",
+            _,
+        ) => gull_dual(&ask, first),
         ("QFP" | "LQFP" | "TQFP" | "HTQFP", _) => gull_quad(&ask, first),
         ("QFN" | "VQFN" | "WQFN" | "UQFN" | "TQFN" | "HVQFN" | "LFCSP", _) => {
             leadless(&ask, first, true)
@@ -371,7 +384,13 @@ fn plain(footprint: FootprintDef, basis: &[&str]) -> Package {
 
 /// Vias of 0.3 mm on a 1 mm grid, 0.35 mm inside the pad.
 fn vias(pad: &str, x: f64, y: f64) -> Option<ThermalVias> {
-    let along = |v: f64| if v < 1.0 { 0 } else { ((v - 0.7) / 1.0).floor() as usize + 1 };
+    let along = |v: f64| {
+        if v < 1.0 {
+            0
+        } else {
+            ((v - 0.7) / 1.0).floor() as usize + 1
+        }
+    };
     let (columns, rows) = (along(x), along(y));
     (columns > 0 && rows > 0).then(|| ThermalVias {
         pad: pad.into(),
@@ -473,7 +492,11 @@ fn can(ask: &Ask) -> Result<Package, String> {
         d if d <= 6.6 => (1.9, 3.5, 1.6),
         d if d <= 8.1 => (3.1, 4.2, 2.2),
         d if d <= 10.1 => (4.5, 4.4, 2.2),
-        _ => return Err(format!("no land known for a {d} mm can; give a chip or import the footprint")),
+        _ => {
+            return Err(format!(
+                "no land known for a {d} mm can; give a chip or import the footprint"
+            ))
+        }
     };
     let pads = ends(gap / 2.0 + len, gap / 2.0, width);
     let base = d + 0.3;
@@ -495,7 +518,7 @@ fn radial(ask: &Ask) -> Result<Package, String> {
         _ => 7.5,
     };
     let pitch = ask.pitch(Some(usual))?;
-    let drill = if d <= 8.0 { 0.8 } else { 1.0 };
+    let drill: f64 = if d <= 8.0 { 0.8 } else { 1.0 };
     let size = (drill + 1.0).min(pitch - 0.5);
     if size < drill + 0.5 {
         return Err(format!("{pitch} mm is too close for {drill} mm holes"));
@@ -616,7 +639,14 @@ fn sc70(ask: &Ask) -> Result<Package, String> {
                 pads.remove(4);
                 pads[4].number = "5".into();
             }
-            (if n == 5 { "SOT-353_SC-70-5" } else { "SOT-363_SC-70-6" }, pads)
+            (
+                if n == 5 {
+                    "SOT-353_SC-70-5"
+                } else {
+                    "SOT-363_SC-70-6"
+                },
+                pads,
+            )
         }
         _ => return Err(format!("SC-70 has 3, 5 or 6 leads, not {n}")),
     };
@@ -724,9 +754,21 @@ fn to247() -> Package {
 /// 5 x 6 mm or 3.3 x 3.3 mm power package: source on 1 to 3, gate on 4, one drain land.
 fn power_son(large: bool) -> Package {
     let (name, pitch, lead, drain, body) = if large {
-        ("TDSON-8_5x6mm", 1.27, (-2.9, 0.85, 0.5), (1.05, 4.55, 4.4), (6.0, 5.0))
+        (
+            "TDSON-8_5x6mm",
+            1.27,
+            (-2.9, 0.85, 0.5),
+            (1.05, 4.55, 4.4),
+            (6.0, 5.0),
+        )
     } else {
-        ("TSDSON-8_3.3x3.3mm", 0.65, (-1.5, 0.7, 0.4), (0.6, 2.5, 2.35), (3.3, 3.3))
+        (
+            "TSDSON-8_3.3x3.3mm",
+            0.65,
+            (-1.5, 0.7, 0.4),
+            (0.6, 2.5, 2.35),
+            (3.3, 3.3),
+        )
     };
     let mut pads: Vec<PadDef> = (0..4)
         .map(|i| pad(i + 1, lead.0, pitch * (1.5 - i as f64), lead.1, lead.2))
@@ -799,12 +841,7 @@ fn lead_width(pitch: f64) -> f64 {
 }
 
 /// Adds the exposed pad, number after the last lead, and its via pattern.
-fn expose(
-    p: &mut Package,
-    ep: (f64, f64),
-    number: usize,
-    room: (f64, f64),
-) -> Result<(), String> {
+fn expose(p: &mut Package, ep: (f64, f64), number: usize, room: (f64, f64)) -> Result<(), String> {
     if ep.0 > room.0 + 1e-6 || ep.1 > room.1 + 1e-6 {
         return Err(format!(
             "an exposed pad of {} x {} mm leaves less than 0.2 mm to the leads; there is room for {:.2} x {:.2} mm: check the dimensions (body, exposed pad)",
@@ -864,14 +901,21 @@ fn gull_dual(ask: &Ask, family: &str) -> Result<Package, String> {
         // A body given in the name moves the leads with it.
         None => bx + (span - across),
     };
-    let foot = ask.positive("lead_length_mm", ask.spec.lead_length_mm)?.unwrap_or(foot);
+    let foot = ask
+        .positive("lead_length_mm", ask.spec.lead_length_mm)?
+        .unwrap_or(foot);
     let (outer, inner) = (span / 2.0 + 0.45, span / 2.0 - foot - 0.45);
     if inner <= 0.2 {
-        return Err(format!("a lead span of {span} mm leaves no room between the rows"));
+        return Err(format!(
+            "a lead span of {span} mm leaves no room between the rows"
+        ));
     }
     let ep = ask.exposed()?;
     if ep.is_none() && family.starts_with('H') {
-        return Err(ask.missing("the exposed pad", "ep_x_mm and ep_y_mm, or EP2.5x3 in the name"));
+        return Err(ask.missing(
+            "the exposed pad",
+            "ep_x_mm and ep_y_mm, or EP2.5x3 in the name",
+        ));
     }
     let width = lead_width(pitch);
     let pads = dual(rows, pitch, (outer + inner) / 2.0, outer - inner, width);
@@ -897,7 +941,9 @@ fn gull_quad(ask: &Ask, family: &str) -> Result<Package, String> {
     }
     let (bx, by) = ask.body(None)?;
     let pitch = ask.pitch(None)?;
-    let foot = ask.positive("lead_length_mm", ask.spec.lead_length_mm)?.unwrap_or(0.6);
+    let foot = ask
+        .positive("lead_length_mm", ask.spec.lead_length_mm)?
+        .unwrap_or(0.6);
     // The leads of LQFP and TQFP end 1 mm outside the body.
     let extra = match ask.positive("span_mm", ask.spec.span_mm)? {
         Some(s) => s - bx,
@@ -916,10 +962,19 @@ fn gull_quad(ask: &Ask, family: &str) -> Result<Package, String> {
     }
     let ep = ask.exposed()?;
     if ep.is_none() && family.starts_with('H') {
-        return Err(ask.missing("the exposed pad", "ep_x_mm and ep_y_mm, or EP5x5 in the name"));
+        return Err(ask.missing(
+            "the exposed pad",
+            "ep_x_mm and ep_y_mm, or EP5x5 in the name",
+        ));
     }
     let side = (n / 4, n / 4);
-    let pads = quad(side, pitch, (centre(bx), centre(by)), len, lead_width(pitch));
+    let pads = quad(
+        side,
+        pitch,
+        (centre(bx), centre(by)),
+        len,
+        lead_width(pitch),
+    );
     let (tag, tail) = ep_name(ep);
     let name = format!("{family}-{n}{tag}_{bx}x{by}mm_P{pitch}mm{tail}");
     let mut p = plain(
@@ -948,7 +1003,9 @@ fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
     }
     let (bx, by) = ask.body(None)?;
     let pitch = ask.pitch(None)?;
-    let lead = ask.positive("lead_length_mm", ask.spec.lead_length_mm)?.unwrap_or(0.4);
+    let lead = ask
+        .positive("lead_length_mm", ask.spec.lead_length_mm)?
+        .unwrap_or(0.4);
     let len = lead + 0.4;
     let width = match pitch {
         p if p >= 1.2 => 0.5,
@@ -994,7 +1051,8 @@ fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
         finish(name, pads, (bx, by), if four { 0.9 } else { 0.8 }),
         &["leadless: pads reach 0.35 mm outside the body for a visible fillet and 0.05 mm under the lead's inner end"],
     );
-    p.basis.push(format!("lead length {lead} mm: compare with the drawing"));
+    p.basis
+        .push(format!("lead length {lead} mm: compare with the drawing"));
     if let Some(ep) = ep {
         let room = |body: f64| 2.0 * (centre(body) - len / 2.0) - 0.4;
         let y = if four { room(by) } else { by };
@@ -1032,7 +1090,9 @@ fn omitted(list: &[String]) -> Result<BTreeSet<(usize, usize)>, String> {
         let upper = item.trim().to_uppercase();
         let (a, b) = upper.split_once(':').unwrap_or((&upper, &upper));
         let (Some(a), Some(b)) = (ball(a.trim()), ball(b.trim())) else {
-            return Err(format!("omit: {item:?} is not a ball like C3 or a block like C3:F6"));
+            return Err(format!(
+                "omit: {item:?} is not a ball like C3 or a block like C3:F6"
+            ));
         };
         for row in a.0.min(b.0)..=a.0.max(b.0) {
             out.extend((a.1.min(b.1)..=a.1.max(b.1)).map(|column| (row, column)));
@@ -1086,7 +1146,11 @@ fn grid(ask: &Ask, family: &str, balls: bool) -> Result<Package, String> {
             let x = pitch * (column as f64 - (columns - 1) as f64 / 2.0);
             let y = pitch * ((rows - 1) as f64 / 2.0 - row as f64);
             let mut p = pad(format!("{}{}", row_name(row), column + 1), x, y, size, size);
-            p.shape = if balls { PadShape::Circle } else { PadShape::Rect };
+            p.shape = if balls {
+                PadShape::Circle
+            } else {
+                PadShape::Rect
+            };
             pads.push(p);
         }
     }
@@ -1111,7 +1175,9 @@ fn grid(ask: &Ask, family: &str, balls: bool) -> Result<Package, String> {
         escape: if via >= 0.4 { "dogbone" } else { "via_in_pad" },
         tracks_between_pads: ((channel - 0.1) / 0.2 + 1e-6).floor().max(0.0) as usize,
     });
-    p.basis.push(format!("pads of {size} mm for a pitch of {pitch} mm, not solder-mask defined"));
+    p.basis.push(format!(
+        "pads of {size} mm for a pitch of {pitch} mm, not solder-mask defined"
+    ));
     Ok(p)
 }
 
@@ -1128,7 +1194,11 @@ fn dip(ask: &Ask) -> Result<Package, String> {
     for (i, p) in pads.iter_mut().enumerate() {
         p.kind = PadKind::Tht;
         p.drill = Some(mm(0.8));
-        p.shape = if i == 0 { PadShape::Rect } else { PadShape::Oval };
+        p.shape = if i == 0 {
+            PadShape::Rect
+        } else {
+            PadShape::Oval
+        };
     }
     let body = (row, 1.27 * n as f64);
     Ok(plain(
@@ -1163,7 +1233,12 @@ fn header(ask: &Ask) -> Result<Package, String> {
     }
     let body = (pitch * rows as f64, pitch * n as f64);
     let mut p = plain(
-        finish(format!("PinHeader_{rows}x{n:02}_P{pitch}mm"), pads, body, 3.3 * pitch.max(1.9)),
+        finish(
+            format!("PinHeader_{rows}x{n:02}_P{pitch}mm"),
+            pads,
+            body,
+            3.3 * pitch.max(1.9),
+        ),
         &["square posts; pad 1 is square at the top left, and two-row headers count 1 2 / 3 4"],
     );
     if (size - drill) / 2.0 < 0.25 {
@@ -1181,26 +1256,43 @@ fn terminal(ask: &Ask) -> Result<Package, String> {
         return Err("a terminal block has one row".into());
     }
     let pitch = ask.pitch(None)?;
-    let (drill, size) = match pitch {
+    let (drill, size): (f64, f64) = match pitch {
         p if p >= 9.0 => (1.8, 3.6),
         p if p >= 7.0 => (1.5, 3.0),
         p if p >= 4.9 => (1.3, 2.6),
         p if p >= 3.4 => (1.2, 2.2),
         p => return Err(format!("no terminal block at {p} mm")),
     };
-    let drill = ask.positive("drill_mm", ask.spec.drill_mm)?.unwrap_or(drill);
-    let size = ask.positive("pad_mm", ask.spec.pad_mm)?.unwrap_or(size.max(drill + 1.0));
+    let drill = ask
+        .positive("drill_mm", ask.spec.drill_mm)?
+        .unwrap_or(drill);
+    let size = ask
+        .positive("pad_mm", ask.spec.pad_mm)?
+        .unwrap_or(size.max(drill + 1.0));
     let (length, depth) = (pitch * n as f64, 1.7 * pitch);
-    let depth = ask.positive("body_y_mm", ask.spec.body_y_mm)?.unwrap_or(depth.clamp(7.0, 16.0));
+    let depth = ask
+        .positive("body_y_mm", ask.spec.body_y_mm)?
+        .unwrap_or(depth.clamp(7.0, 16.0));
     let left = pitch * (n - 1) as f64 / 2.0;
     let pads = (0..n)
-        .map(|i| hole(i + 1, -left + pitch * i as f64, 0.0, (size, size), drill, i == 0))
+        .map(|i| {
+            hole(
+                i + 1,
+                -left + pitch * i as f64,
+                0.0,
+                (size, size),
+                drill,
+                i == 0,
+            )
+        })
         .collect();
     let mut p = plain(
         finish(format!("TerminalBlock_1x{n:02}_P{pitch}mm"), pads, (length, depth), 1.6 * pitch.max(5.0)),
         &["pad 1 is square at the left with the wires entering at the bottom; the courtyard is centred on the pins, real bodies sit off centre: compare with the drawing"],
     );
-    p.basis.push(format!("{drill} mm holes assumed for the pin; the current rating is the part's, not the land's"));
+    p.basis.push(format!(
+        "{drill} mm holes assumed for the pin; the current rating is the part's, not the land's"
+    ));
     Ok(p)
 }
 
@@ -1250,7 +1342,8 @@ fn round_pad(name: String, d: f64, mask: Option<f64>, body: f64) -> Result<Packa
 fn fiducial(d: f64) -> Result<Package, String> {
     let clear = (d / 2.0).min(1.0);
     let mut p = round_pad(format!("Fiducial_{d}mm"), d, Some(clear), 2.0 * d)?;
-    p.basis.push("bare copper dot with a mask opening of twice its diameter, no paste".into());
+    p.basis
+        .push("bare copper dot with a mask opening of twice its diameter, no paste".into());
     Ok(p)
 }
 
@@ -1263,7 +1356,9 @@ fn test_pad(d: f64) -> Result<Package, String> {
 fn pogo(ask: &Ask) -> Result<Package, String> {
     let (rows, n) = ask.grid()?;
     let pitch = ask.pitch(Some(2.54))?;
-    let d = ask.positive("pad_mm", ask.spec.pad_mm)?.unwrap_or((0.6 * pitch).min(2.0));
+    let d = ask
+        .positive("pad_mm", ask.spec.pad_mm)?
+        .unwrap_or((0.6 * pitch).min(2.0));
     let mut pads = vec![];
     for i in 0..n {
         for row in 0..rows {

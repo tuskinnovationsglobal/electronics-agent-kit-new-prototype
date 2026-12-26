@@ -682,15 +682,26 @@ fn net_of(e: &Engine, refdes: &str, pin: &str) -> String {
     let s = p.schematic.symbols.values().find(|s| s.refdes == refdes);
     let s = s.unwrap_or_else(|| panic!("no {refdes}"));
     let def = &p.library[&s.component_id];
-    let number = &def.symbol.pins.iter().find(|x| x.name == pin).unwrap().number;
+    let number = &def
+        .symbol
+        .pins
+        .iter()
+        .find(|x| x.name == pin)
+        .unwrap()
+        .number;
     let want = format!("{refdes}.{number}");
-    let hit = topology(e).into_iter().find(|(_, pins)| pins.contains(&want));
+    let hit = topology(e)
+        .into_iter()
+        .find(|(_, pins)| pins.contains(&want));
     hit.map(|h| h.0).unwrap_or_default()
 }
 
 fn part_of(e: &Engine, refdes: &str) -> String {
     let mut all = e.project().schematic.symbols.values();
-    all.find(|s| s.refdes == refdes).unwrap().component_id.clone()
+    all.find(|s| s.refdes == refdes)
+        .unwrap()
+        .component_id
+        .clone()
 }
 
 #[test]

@@ -180,7 +180,9 @@ fn discrete(category: &str, kind: Option<&str>, pins: &[PinSpec]) -> Option<Symb
     let kind = kind.map(str::to_lowercase);
     let kind = kind.as_deref();
     let find = |names: &[&str]| {
-        let hit = pins.iter().find(|p| names.contains(&p.name.to_uppercase().as_str()));
+        let hit = pins
+            .iter()
+            .find(|p| names.contains(&p.name.to_uppercase().as_str()));
         hit.cloned()
     };
     let body = |pins: Vec<SymbolPin>, w: f64, h: f64| SymbolDef {
@@ -338,14 +340,20 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
                 ));
             };
             if !used.insert(*real) {
-                return Err(format!("pad {pad} is on two pins; give each pad to one pin"));
+                return Err(format!(
+                    "pad {pad} is on two pins; give each pad to one pin"
+                ));
             }
         }
         if pin_map.insert(p.number.clone(), pads).is_some() {
             return Err(format!("pin {} is listed twice", p.number));
         }
     }
-    let bare: Vec<&str> = copper.iter().copied().filter(|c| !used.contains(c)).collect();
+    let bare: Vec<&str> = copper
+        .iter()
+        .copied()
+        .filter(|c| !used.contains(c))
+        .collect();
     if !bare.is_empty() {
         let exposed = package.exposed_pad.as_deref();
         let hint = match exposed.filter(|e| bare.contains(e)) {
@@ -357,7 +365,8 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
             some(&bare)
         ));
     }
-    let symbol = discrete(&spec.category, spec.kind.as_deref(), &pins).unwrap_or_else(|| box_of(&pins));
+    let symbol =
+        discrete(&spec.category, spec.kind.as_deref(), &pins).unwrap_or_else(|| box_of(&pins));
     let name = spec.name.clone().unwrap_or_else(|| id.to_string());
     let value = spec.value.clone().or_else(|| spec.mpn.clone());
     let ratings = spec.ratings.iter().map(|r| Rating {
@@ -367,7 +376,10 @@ pub fn part(spec: &PartSpec) -> Result<Made, String> {
         source: r.source.clone().unwrap_or_else(|| "unverified".into()),
         verified: false,
     });
-    let mut notes = vec![format!("land pattern drawn by EAK from the package name {:?}", spec.package.name)];
+    let mut notes = vec![format!(
+        "land pattern drawn by EAK from the package name {:?}",
+        spec.package.name
+    )];
     if let Some(source) = &spec.pin_source {
         notes.push(format!("pins from {source}"));
     }
@@ -458,8 +470,15 @@ mod tests {
             .iter()
             .flat_map(|(_, names)| names.split([',', '(']))
             .map(str::trim)
-            .filter(|n| n.contains('-') || n.ends_with("PAK") || n.len() == 3 || n.contains("LFPAK"))
-            .filter(|n| !n.contains("rows") && !n.contains("pins") && !n.contains("columns") && !n.contains("pad_mm"));
+            .filter(|n| {
+                n.contains('-') || n.ends_with("PAK") || n.len() == 3 || n.contains("LFPAK")
+            })
+            .filter(|n| {
+                !n.contains("rows")
+                    && !n.contains("pins")
+                    && !n.contains("columns")
+                    && !n.contains("pad_mm")
+            });
         let mut seen = 0;
         for name in listed.chain(extra) {
             let mut package = json!({ "name": name });
@@ -478,8 +497,10 @@ mod tests {
             if list.is_empty() {
                 continue;
             }
-            let m = make(json!({"component_id": "T", "category": "IC", "package": package, "pins": list}))
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let m = make(
+                json!({"component_id": "T", "category": "IC", "package": package, "pins": list}),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
             let r = check(&m.def);
             let bad = [r.messages(Level::Error), r.messages(Level::Warning)].concat();
             assert!(bad.is_empty(), "{name}: {bad:?}");

@@ -302,7 +302,12 @@ pub(super) fn buck_converter(b: &mut Builder, q: &BuckConverter) -> Result<(), B
 // ---- input protection
 
 fn channel(def: &ComponentDef) -> Option<char> {
-    let names: Vec<String> = def.symbol.pins.iter().map(|x| x.name.to_uppercase()).collect();
+    let names: Vec<String> = def
+        .symbol
+        .pins
+        .iter()
+        .map(|x| x.name.to_uppercase())
+        .collect();
     let gate = ["G", "S", "D"].iter().all(|n| names.iter().any(|x| x == n));
     if def.category != "Transistor" || !gate {
         return None;
@@ -332,10 +337,17 @@ fn fet(
         None => smallest(b, "drain_current_max", "A", id, |d| {
             channel(d) == Some(kind) && rating(d, "vds_max", "V").is_some_and(|v| v >= vds)
         })
-        .ok_or_else(|| missing(format!("{kind}-channel MOSFET for {vds:.0} V and {id:.0} A")))?,
+        .ok_or_else(|| {
+            missing(format!(
+                "{kind}-channel MOSFET for {vds:.0} V and {id:.0} A"
+            ))
+        })?,
     };
     if channel(&def).is_some_and(|c| c != kind) {
-        return Err(unsupported(&def.id, format!("a {kind}-channel MOSFET is needed")));
+        return Err(unsupported(
+            &def.id,
+            format!("a {kind}-channel MOSFET is needed"),
+        ));
     }
     check_limit(b, &def, "vds_max", "V", volts, "voltage")?;
     check_limit(b, &def, "drain_current_max", "A", amps, "current")?;
@@ -349,7 +361,9 @@ pub(super) fn input_protection(b: &mut Builder, q: &InputProtection) -> Result<(
     let clamped = q.tvs != Some(false);
     let reverse = q.reverse != Some(false);
     if !(fused || clamped || reverse) {
-        return Err(BlockError::Invalid("nothing to draw: fuse, tvs and reverse are all false".into()));
+        return Err(BlockError::Invalid(
+            "nothing to draw: fuse, tvs and reverse are all false".into(),
+        ));
     }
     let transistor = match reverse {
         true => Some(fet(b, &q.mosfet, 'P', vin, amps)?),
@@ -386,15 +400,21 @@ pub(super) fn input_protection(b: &mut Builder, q: &InputProtection) -> Result<(
     };
     if fused {
         let need = amps / current_share("F1");
-        let size = [0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0];
+        let size = [
+            0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0,
+        ];
         let value = size.into_iter().find(|s| *s >= need).ok_or_else(|| {
-            BlockError::Invalid(format!("a {need:.0} A fuse is not a board part; pass fuse: false"))
+            BlockError::Invalid(format!(
+                "a {need:.0} A fuse is not a board part; pass fuse: false"
+            ))
         })?;
         let from = [("I", amps, "A")];
         b.value("fuse", value, "A", "next size above I / 0.75", &from);
         let def = find_part(b.p, q.fuse_part.as_deref().unwrap_or("F_1206"))?;
         if q.fuse_part.is_none() && value > 10.0 {
-            b.warn(format!("a 1206 fuse for {value} A is unusual; name a holder or a larger fuse in fuse_part"));
+            b.warn(format!(
+                "a 1206 fuse for {value} A is unusual; name a holder or a larger fuse in fuse_part"
+            ));
         }
         let f = b.add(def, "fuse", Some(format!("{value}A")));
         let f = b.link(f, None)?;
@@ -403,7 +423,9 @@ pub(super) fn input_protection(b: &mut Builder, q: &InputProtection) -> Result<(
     }
     if let Some(def) = tvs {
         if let Some(clamp) = rating(&def, "clamping_voltage_max", "V") {
-            b.warn(format!("the TVS clamps at up to {clamp} V: everything on this rail must survive that"));
+            b.warn(format!(
+                "the TVS clamps at up to {clamp} V: everything on this rail must survive that"
+            ));
         } else {
             b.warn(format!("{} has no clamping_voltage_max: check that every part on this rail survives the clamping voltage", def.id));
         }
@@ -524,7 +546,9 @@ pub(super) fn half_bridge(b: &mut Builder, q: &HalfBridge) -> Result<(), BlockEr
         b.chain(supply, vec![c], &[], gnd);
     }
     b.note("Draw one half bridge per phase; three make a three-phase stage. The bus also needs bulk capacitance for the ripple current of the whole stage.");
-    b.note("Bootstrap supply: the low side must switch on regularly, so 100 % duty is not possible.");
+    b.note(
+        "Bootstrap supply: the low side must switch on regularly, so 100 % duty is not possible.",
+    );
     b.note("Layout: bus bypass across the two switches, gate loops short, the driver's phase pin joined at the high-side source.");
     b.warn("Dead time, shoot-through protection and overcurrent shutdown are the controller's job; this block has none.");
     b.warn(format!("{}: conduction and switching loss were not checked; the library has no on-resistance for it", switch.id));
@@ -542,16 +566,29 @@ pub(super) fn current_sense(b: &mut Builder, q: &CurrentSense) -> Result<(), Blo
     let amplifier = find_part(b.p, q.amplifier.as_deref().unwrap_or("INA240A1_SOIC-8"))?;
     let id = amplifier.id.clone();
     if q.gain.is_none() {
-        b.assume(format!("Gain 20 V/V, the version EAK's library holds; confirm it for {id}."));
+        b.assume(format!(
+            "Gain 20 V/V, the version EAK's library holds; confirm it for {id}."
+        ));
     }
-    let has = |n: &str| amplifier.symbol.pins.iter().any(|x| named_any(&x.name, &[n]));
+    let has = |n: &str| {
+        amplifier
+            .symbol
+            .pins
+            .iter()
+            .any(|x| named_any(&x.name, &[n]))
+    };
     if both_ways && !(has("REF1") && has("REF2")) {
-        return Err(unsupported(&id, "measuring in both directions needs pins REF1 and REF2"));
+        return Err(unsupported(
+            &id,
+            "measuring in both directions needs pins REF1 and REF2",
+        ));
     }
     // 0.2 V are kept free at the end of the output range.
     let swing = if both_ways { supply / 2.0 } else { supply } - 0.2;
     if swing <= 0.0 {
-        return Err(BlockError::Invalid(format!("supply_v {supply} V is too low")));
+        return Err(BlockError::Invalid(format!(
+            "supply_v {supply} V is too low"
+        )));
     }
     let most = swing / (gain * amps);
     let shunt = match q.shunt_ohm {
@@ -566,16 +603,37 @@ pub(super) fn current_sense(b: &mut Builder, q: &CurrentSense) -> Result<(), Blo
         None => {
             // The values shunts are stocked in.
             const STOCK: [f64; 14] = [
-                0.0002, 0.0005, 0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0,
+                0.0002, 0.0005, 0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0,
+                2.0,
             ];
             let found = STOCK.iter().rev().find(|r| **r <= most);
-            *found.ok_or_else(|| BlockError::Invalid(format!("{amps} A needs less than 0.2 mΩ; use a Hall sensor or a lower gain")))?
+            *found.ok_or_else(|| {
+                BlockError::Invalid(format!(
+                    "{amps} A needs less than 0.2 mΩ; use a Hall sensor or a lower gain"
+                ))
+            })?
         }
     };
-    let from = [("swing", swing, "V"), ("gain", gain, "V/V"), ("I", amps, "A")];
-    b.value("shunt", shunt, "Ω", "largest stock value up to swing / (gain * I)", &from);
+    let from = [
+        ("swing", swing, "V"),
+        ("gain", gain, "V/V"),
+        ("I", amps, "A"),
+    ];
+    b.value(
+        "shunt",
+        shunt,
+        "Ω",
+        "largest stock value up to swing / (gain * I)",
+        &from,
+    );
     let watts = calc::resistor_power_w(amps, shunt)?;
-    b.value("shunt dissipation", watts, "W", "I^2 * R", &[("I", amps, "A"), ("R", shunt, "Ω")]);
+    b.value(
+        "shunt dissipation",
+        watts,
+        "W",
+        "I^2 * R",
+        &[("I", amps, "A"), ("R", shunt, "Ω")],
+    );
     let part = match &q.shunt {
         Some(id) => find_part(b.p, id)?,
         None => smallest(b, "power", "W", 2.0 * watts, |d| {
