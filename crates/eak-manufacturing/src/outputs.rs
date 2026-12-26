@@ -1,4 +1,4 @@
-//! Output documents (slice D3): configurable BOM (CSV or XLSX), schematic PDF and SVG, and the
+//! Output documents (slice D3): configurable BOM (CSV or XLSX), schematic PDF, SVG and PNG, and the
 //! IPC-D-356 and JSON netlists, written into one folder with a revision-bound manifest.
 //!
 //! The manifest is the same [`Manifest`] the manufacturing package uses: every file written is
@@ -9,8 +9,8 @@
 use crate::bom_config::{self, BomConfig};
 use crate::sourcing::SourcingRecord;
 use crate::{
-    file_stem, netlist_export, not_verified, release_gates, schematic_doc, sha, statement_of,
-    status_of, FileEntry, HardwareValidation, Manifest, PackageStatus,
+    file_stem, netlist_export, not_verified, picture, release_gates, schematic_doc, sha,
+    statement_of, status_of, FileEntry, HardwareValidation, Manifest, PackageStatus,
 };
 use eak_core::Project;
 use eak_validation::{report::project_hash, Report};
@@ -43,6 +43,8 @@ pub struct OutputRequest {
     #[serde(default)]
     pub schematic_svg: bool,
     #[serde(default)]
+    pub schematic_png: bool,
+    #[serde(default)]
     pub ipc_d_356: bool,
     #[serde(default)]
     pub netlist_json: bool,
@@ -53,6 +55,7 @@ impl OutputRequest {
         self.bom.is_none()
             && !self.schematic_pdf
             && !self.schematic_svg
+            && !self.schematic_png
             && !self.ipc_d_356
             && !self.netlist_json
     }
@@ -101,7 +104,7 @@ pub fn export(
             b.config.to_json().into_bytes(),
         ));
     }
-    if req.schematic_pdf || req.schematic_svg {
+    if req.schematic_pdf || req.schematic_svg || req.schematic_png {
         let tb = schematic_doc::TitleBlock {
             project: p.name.clone(),
             revision: p.revision,
@@ -125,6 +128,14 @@ pub fn export(
                     "svg",
                     schematic_doc::svg(page, &format!("{title}, {}", page.sheet)).into_bytes(),
                 ));
+            }
+        }
+        if req.schematic_png {
+            for (i, page) in pages.iter().enumerate() {
+                // The largest size, so pin names of a full sheet stay readable.
+                let long_side = *picture::LONG_SIDE_RANGE.end();
+                let png = picture::png(&picture::of_page(page), long_side)?;
+                files.push((format!("{stem}-schematic-{}.png", i + 1), "png", png.bytes));
             }
         }
     }
@@ -199,6 +210,10 @@ pub fn validate_output(kind: &str, data: &[u8]) -> Vec<String> {
     match kind {
         "pdf" => schematic_doc::validate_pdf(data),
         "svg" => schematic_doc::validate_svg(&text()),
+        "png" => match data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            true => vec![],
+            false => vec!["not a PNG picture".into()],
+        },
         "bom-xlsx" => crate::xlsx::validate(data),
         "ipc-d-356" => netlist_export::validate_ipc_d_356(&text()),
         "netlist-json" => match serde_json::from_slice::<serde_json::Value>(data) {
@@ -234,6 +249,7 @@ mod tests {
             }),
             schematic_pdf: true,
             schematic_svg: true,
+            schematic_png: true,
             ipc_d_356: true,
             netlist_json: true,
         };
@@ -253,6 +269,7 @@ mod tests {
                 "bom-config",
                 "pdf",
                 "svg",
+                "png",
                 "ipc-d-356",
                 "netlist-json"
             ]

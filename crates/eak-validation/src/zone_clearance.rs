@@ -1,14 +1,13 @@
 //! DRC-002 between the copper of a zone fill and the pads, tracks and vias of other nets. The fill
 //! keeps the same distance (`copper::item_clearance`), so a finding means that it failed to.
 
-use crate::insulation::{to_fill, Voltages};
+use crate::fast::{Board, Focus};
+use crate::insulation::Voltages;
 use crate::report::{finding, Finding, Severity};
 use eak_core::geom::to_mm;
-use eak_core::{Constraints, CopperLayer, ObjectClass, Project, Zone};
-use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{self, CopperItem};
-use eak_engineering::fill_view::rects_of;
+use eak_core::{Constraints, CopperLayer, ObjectClass, Zone};
 use eak_engineering::insulation::Place;
+use eak_engineering::{clearance, copper};
 use std::collections::BTreeMap;
 
 /// Which part of the rule asks for the most.
@@ -35,29 +34,23 @@ fn basis(rules: &Voltages, z: &Zone, net: &str, class: ObjectClass, layer: Coppe
 
 /// Reports fills too close to foreign copper. What is too close only at the highest voltage an
 /// undeclared net may have goes to `open`.
-pub(crate) fn check(
-    p: &Project,
-    geo: &BoardGeometry,
-    rules: &Voltages,
-    f: &mut Vec<Finding>,
-    open: &mut Vec<String>,
-) {
+pub(crate) fn check(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open: &mut Vec<String>) {
     let mm = |nm: f64| format!("{:.3} mm", to_mm(nm.round() as i64));
-    let items: Vec<(&CopperItem, ObjectClass)> = geo
-        .copper
-        .iter()
-        .map(|i| (i, copper::object_class(p, i)))
-        .collect();
-    for fill in &geo.fills {
+    let (p, geo, rules) = (b.p, b.geo, b.voltages);
+    let reach = clearance::largest(&rules.c);
+    for (fill, rects) in geo.fills.iter().zip(&b.rects) {
         let Some(z) = p.pcb.zones.get(&fill.zone_id) else {
             continue;
         };
-        let rects = rects_of(fill);
         let area = fill.bbox();
+        // Without the pour in the focus only the copper in it is new to the pour.
+        let whole = focus.has(&z.id);
+        let window = area.inflate(reach.max(z.clearance) + 1);
         // The firm rule (nm) and the one at the highest voltage the nets may have.
         let mut needs: BTreeMap<(&str, ObjectClass), (f64, f64)> = BTreeMap::new();
-        for &(i, class) in &items {
-            if i.layer != fill.layer || i.net == fill.net {
+        for k in b.index.near(fill.layer, &window) {
+            let (i, class) = (&geo.copper[k], b.classes[k]);
+            if i.net == fill.net || !(whole || focus.has(&i.object_id)) {
                 continue;
             }
             let (req, bound) = *needs.entry((i.net.as_str(), class)).or_insert_with(|| {
@@ -66,11 +59,11 @@ pub(crate) fn check(
                 (firm, bound.map_or(0.0, |s| s.straight_mm() * 1e6))
             });
             let limit = req.max(bound) - 1.0;
-            let near = i.shape.bbox().inflate(limit.max(0.0).ceil() as i64 + 1);
+            let near = b.boxes[k].inflate(limit.max(0.0).ceil() as i64 + 1);
             if !near.intersects(&area) {
                 continue;
             }
-            let Some((d, at)) = to_fill(&i.shape, &rects, limit) else {
+            let Some((d, at)) = rects.nearest(&i.shape, limit) else {
                 continue;
             };
             let d = d.max(0.0);

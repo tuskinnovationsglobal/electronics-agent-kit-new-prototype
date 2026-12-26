@@ -207,27 +207,9 @@ pub fn search(db: &LibraryDb, query: &str, kind: Option<&str>) -> Result<DbSearc
     })
 }
 
-/// File name for an exported library: the library name restricted to a safe set.
-pub fn export_file_name(library: &str) -> String {
-    let safe: String = library
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("{safe}.eak-library.json")
-}
-
-/// Write `library` as `<folder>/<library>.eak-library.json`; returns the path written.
-pub fn export_to(db: &LibraryDb, library: &str, folder: &Path) -> Result<String, String> {
-    let text = export_library(db, library, now_s())?;
-    let path = folder.join(export_file_name(library));
-    std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(path.to_string_lossy().into_owned())
+/// `library` of the local database as the text of a user library file.
+pub fn library_text(library: &str) -> Result<String, String> {
+    export_library(&LibraryDb::open(&db_path())?, library, now_s())
 }
 
 /// Read a user library file into `db`, under `rename` when given.
@@ -280,18 +262,6 @@ pub mod cmd {
     ) -> Result<DbSearch, String> {
         blocking(app, Priority::P0, move |_| {
             search(&open()?, &query, kind.as_deref())
-        })
-        .await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn user_library_export(
-        app: AppHandle,
-        library: String,
-        folder: String,
-    ) -> Result<String, String> {
-        blocking(app, Priority::P1, move |_| {
-            export_to(&open()?, &library, Path::new(folder.trim()))
         })
         .await
     }

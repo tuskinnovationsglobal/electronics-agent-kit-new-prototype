@@ -15,6 +15,7 @@ eak-bench run [--set tuning|held-out|all] [--board NAME]... [--skip NAME]...
 eak-bench report RESULTS.json [--baseline FILE]
 eak-bench schematics DIR
 eak-bench power DIR
+eak-bench drc [FILE.md]
 
 `run` uses the tuning set unless told otherwise. It exits with 1 on a crash, a board that does
 not build, or a new kind of inconsistency; never on a low score or a timeout.";
@@ -261,6 +262,106 @@ fn load_baseline(path: &Path) -> Option<Results> {
     }
 }
 
+/// Time of every DRC stage on the measured board, all parts placed and with 150 of them parked.
+/// What the fast tier takes on `p` whole, and after edits (ADR-0123).
+fn fast_tier(p: &eak_core::Project) -> String {
+    use eak_core::geom::mm;
+    use eak_core::CopperLayer;
+    use eak_validation::fast::{changes, Focus, State, RULES};
+    use std::time::Instant;
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let mut out = String::from("\n| fast tier | ms | |\n|---|---|---|\n");
+    let start = Instant::now();
+    let mut before = State::new(p);
+    let found = before.check(&Focus::all(), &RULES);
+    out += &format!(
+        "| whole board | {:.1} | {} findings |\n",
+        ms(start),
+        found.findings.len()
+    );
+    let mut p = p.clone();
+    for name in [
+        "add a track",
+        "move a part",
+        "move a pour",
+        "change the clearance",
+    ] {
+        match name {
+            "add a track" => {
+                if let Some(t) = p.pcb.tracks.values().next().cloned() {
+                    let mut t = t;
+                    t.id = "trk_new".into();
+                    t.layer = CopperLayer::Bottom;
+                    t.b.x = t.a.x + mm(4.0);
+                    p.pcb.tracks.insert(t.id.clone(), t);
+                }
+            }
+            "move a part" => {
+                if let Some(fp) = p.pcb.footprints.values_mut().nth(1) {
+                    fp.position.x += mm(0.5);
+                }
+            }
+            "move a pour" => {
+                if let Some(z) = p.pcb.zones.values_mut().last() {
+                    z.outline.iter_mut().for_each(|q| q.x += mm(0.3));
+                }
+            }
+            _ => p.constraints.min_clearance += mm(0.01),
+        }
+        let start = Instant::now();
+        let after = State::new(&p);
+        let c = changes(&before, &after, &RULES, None);
+        out += &format!(
+            "| edit: {name} | {:.1} | {} new, {} fixed |\n",
+            ms(start),
+            c.new.len(),
+            c.fixed.len()
+        );
+        before = after;
+    }
+    out
+}
+
+fn drc_speed(file: Option<&Path>) -> Result<(), String> {
+    use eak_engineering::board::BoardGeometry;
+    use eak_validation::{clock::Clock, drc};
+    let mut out = String::from("## DRC on the measured board\n");
+    for parked in [0, 150] {
+        let p = eak_bench::big_board::build(parked);
+        let mut clock = Clock::default();
+        let geo = BoardGeometry::build(&p);
+        clock.lap("board geometry");
+        let r = drc::run_clocked(&p, &geo, &mut clock);
+        let b = &p.pcb;
+        out += &format!(
+            "\n### {} parts ({parked} parked), {} tracks, {} vias, {} zones\n\n{} errors, {} warnings, {:.2} s in all\n\n| stage | ms |\n|---|---|\n",
+            b.footprints.len(),
+            b.tracks.len(),
+            b.vias.len(),
+            b.zones.len(),
+            r.errors,
+            r.warnings,
+            clock.total().as_secs_f64()
+        );
+        let mut laps = clock.laps.clone();
+        laps.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+        for (stage, d) in laps {
+            out += &format!("| {stage} | {:.1} |\n", d.as_secs_f64() * 1e3);
+        }
+        let mut by_rule = std::collections::BTreeMap::<&str, usize>::new();
+        for f in &r.findings {
+            *by_rule.entry(&f.rule_id).or_default() += 1;
+        }
+        out += &format!("\nfindings: {by_rule:?}\n");
+        out += &fast_tier(&p);
+    }
+    println!("{out}");
+    match file {
+        Some(f) => std::fs::write(f, out).map_err(|e| format!("{}: {e}", f.display())),
+        None => Ok(()),
+    }
+}
+
 fn dispatch(args: &[String]) -> Result<bool, String> {
     let (command, rest) = args.split_first().ok_or(USAGE)?;
     match command.as_str() {
@@ -294,6 +395,7 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
             let dir = rest.first().ok_or(USAGE)?;
             eak_bench::power_boards::write(Path::new(dir)).map(|()| true)
         }
+        "drc" => drc_speed(rest.first().map(Path::new)).map(|()| true),
         _ => Err(USAGE.into()),
     }
 }

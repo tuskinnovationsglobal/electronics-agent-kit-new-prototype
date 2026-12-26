@@ -35,7 +35,7 @@ jobs:
       github.event_name != 'pull_request' ||
       contains(github.head_ref, 'shell') || contains(github.head_ref, 'agents-onboarding') ||
       contains(github.head_ref, '3d-viewer') || contains(github.head_ref, 'schematic-editor') ||
-      contains(github.head_ref, 'stackup')
+      contains(github.head_ref, 'stackup') || contains(github.head_ref, 'export')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -242,8 +242,18 @@ jobs:
           UI_SCENARIO: scenarios/d3-output.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # H1 (exports ask where to save): PDF, SVG, PNG, cancel, the remembered folder and a refusal.
+      - name: Run H1 export scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/h1
+          UI_SCENARIO: scenarios/h1-export-save.json
+          GDK_BACKEND: x11
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # D2 (symbol and footprint editors): a part created in the editors places, syncs, passes DRC
-      # on a fixture board and exports.
+      # on a fixture board; its export is refused, because the part is unconnected.
       - name: Run D2 editors scenario under Xvfb
         if: always()
         working-directory: apps/desktop/e2e

@@ -108,9 +108,9 @@ beforeEach(() => {
       case "manufacturing_preview":
         return preview;
       case "fabricator_prepare":
-        return {
+        return { id: 1, path: "/home/me/fab", is_folder: true, can_open: false, files: 1, record_dir: null, note: null, result: {
           prep: {
-            out_dir: String(args.out_dir) || "/p/output/fabricator-rev-4",
+            out_dir: "/p/output/fabricator-rev-4",
             manifest: {
               statement: "PREPARED FOR REVIEW — BLOCKED: 1 DFM failure(s)",
               files: [{ name: "x-Fabricator-gerbers.zip", bytes: 99, sha256: "b", kind: "gerber_zip" }],
@@ -119,7 +119,7 @@ beforeEach(() => {
             dfm,
           },
           reports: [],
-        };
+        } };
       default:
         throw new Error(`unexpected ${cmd}`);
     }
@@ -222,26 +222,25 @@ describe("ManufacturingPanel", () => {
     expect(screen.getByText(/Not manufacturing-ready/)).toBeTruthy();
   });
 
-  it("generates the bundle into the typed folder and shows the prepared-for-review status", async () => {
+  it("generates the bundle, takes no folder from the page, and shows the prepared-for-review status", async () => {
     const onPrepared = vi.fn();
     render(<ManufacturingPanel revision={4} onPrepared={onPrepared} />);
     await screen.findByRole("table", { name: "Bill of materials" });
-    fireEvent.change(screen.getByLabelText(/Output folder/), { target: { value: "/home/me/fab" } });
     fireEvent.click(screen.getByRole("button", { name: "Generate Fabricator bundle" }));
     await screen.findByLabelText("Prepared bundle");
-    expect(calls.find((c) => c.cmd === "fabricator_prepare")?.args).toEqual({ out_dir: "/home/me/fab" });
+    expect(calls.find((c) => c.cmd === "fabricator_prepare")?.args).toEqual({});
     expect(screen.getByText(/PREPARED FOR REVIEW — BLOCKED/)).toBeTruthy();
     expect(onPrepared).toHaveBeenCalledWith(expect.stringContaining("/home/me/fab"));
   });
 
-  it("shows a refused folder as an error", async () => {
+  it("shows a refusal as an error", async () => {
     mockIPC((cmd) => {
       if (cmd === "manufacturing_preview") return preview;
-      throw "choose an absolute folder path";
+      throw "Export refused: DRC 1 error(s)";
     });
     render(<ManufacturingPanel revision={4} onPrepared={() => {}} />);
     await screen.findByRole("table", { name: "Bill of materials" });
     fireEvent.click(screen.getByRole("button", { name: "Generate Fabricator bundle" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("absolute folder path");
+    expect((await screen.findByRole("alert")).textContent).toContain("DRC 1 error(s)");
   });
 });

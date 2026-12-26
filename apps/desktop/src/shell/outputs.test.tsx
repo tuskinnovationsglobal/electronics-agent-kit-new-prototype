@@ -6,14 +6,20 @@
 // in crates/eak-manufacturing (bom_config, outputs) and src-tauri/tests/ipc.rs.
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
+import { dismissSaved, type Saved } from "./exportSave";
 import type { BomConfig, ExportResult } from "../types";
 import { defaultBomConfig, loadBomConfig, moveColumn, parseBomConfig, saveBomConfig, toggleColumn } from "./bomConfig";
 import { BomExportDialog, DocumentExportDialog } from "./OutputDialogs";
 
 type Call = { cmd: string; args: Record<string, unknown> };
 let calls: Call[];
+
+/** The answer of the save dialog in these tests; null is Cancel. */
+let cancel = false;
+const saved = (result: ExportResult): Saved<ExportResult> | null =>
+  cancel ? null : { id: 1, path: "/home/me/x.pdf", is_folder: false, can_open: true, files: 1, record_dir: result.out_dir, note: null, result };
 
 const result = (kinds: string[]): ExportResult => ({
   out_dir: "/p/output/rev-3/bom",
@@ -30,6 +36,7 @@ const result = (kinds: string[]): ExportResult => ({
 
 beforeEach(() => {
   calls = [];
+  cancel = false;
   localStorage.clear();
   mockIPC((cmd, payload) => {
     if (!(IPC_COMMANDS as readonly string[]).includes(cmd)) throw new Error(`unknown ${cmd}`);
@@ -41,9 +48,9 @@ beforeEach(() => {
         return { fields: c.columns.map((x) => x.field), headers: c.columns.map((x) => x.header ?? x.field), rows: [c.columns.map(() => "R1")], removed: c.exclude.length, parts: 1 };
       }
       case "export_bom":
-        return result(["bom", "bom-config"]);
+        return saved(result(["bom", "bom-config"]));
       case "export_documents":
-        return result(["pdf", "ipc-d-356"]);
+        return saved(result(["pdf", "ipc-d-356"]));
       default:
         throw new Error(`unmocked ${cmd}`);
     }
@@ -53,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearMocks();
+  dismissSaved();
 });
 
 /** The configuration of the last `bom_table` (preview) or `export_bom` call. */
@@ -93,7 +101,7 @@ describe("BOM configuration helpers", () => {
 
 describe("Export BOM dialog", () => {
   it("previews through the engine, edits columns, sort, grouping and filters, and exports that configuration", async () => {
-    let exported: ExportResult | null = null;
+    let exported: Saved<ExportResult> | null = null;
     render(<BomExportDialog revision={3} busy={false} onExported={(r) => (exported = r)} onClose={() => {}} />);
     const dlg = screen.getByRole("dialog", { name: "Export BOM" });
     await waitFor(() => expect(within(dlg).getByRole("table", { name: "BOM preview table" })).toBeTruthy());
@@ -149,23 +157,35 @@ describe("Export BOM dialog", () => {
 
 describe("Export schematic and netlist dialog", () => {
   it("sends the chosen outputs and shows the DRAFT manifest", async () => {
-    let exported: ExportResult | null = null;
+    let exported: Saved<ExportResult> | null = null;
     render(<DocumentExportDialog revision={3} busy={false} onExported={(r) => (exported = r)} onClose={() => {}} />);
     const dlg = screen.getByRole("dialog", { name: "Export schematic and netlist" });
     fireEvent.click(within(dlg).getByRole("checkbox", { name: "Schematic SVG" }));
-    fireEvent.click(within(dlg).getByRole("checkbox", { name: "IPC-D-356 netlist" }));
+    fireEvent.click(within(dlg).getByRole("checkbox", { name: "Schematic PNG" }));
     fireEvent.click(within(dlg).getByRole("button", { name: "Export" }));
     await waitFor(() => expect(exported).not.toBeNull());
-    expect(calls.find((c) => c.cmd === "export_documents")?.args.request).toEqual({ schematic_pdf: true, schematic_svg: true, ipc_d_356: false, netlist_json: false });
+    expect(calls.find((c) => c.cmd === "export_documents")?.args.request).toEqual({ schematic_pdf: true, schematic_svg: true, schematic_png: true, ipc_d_356: false, netlist_json: false });
     expect(within(dlg).getByText("DRAFT — not for fabrication")).toBeTruthy();
     expect(within(dlg).getByRole("list", { name: "Blocking reasons" }).textContent).toContain("no outline");
+  });
+
+  it("does nothing when the person cancels the save dialog, and can export again", async () => {
+    cancel = true;
+    const onExported = vi.fn();
+    render(<DocumentExportDialog revision={3} busy={false} onExported={onExported} onClose={() => {}} />);
+    const dlg = screen.getByRole("dialog", { name: "Export schematic and netlist" });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "export_documents")).toBe(true));
+    const run = (await within(dlg).findByRole("button", { name: "Export" })) as HTMLButtonElement;
+    expect(run.disabled).toBe(false);
+    expect(within(dlg).queryByRole("alert")).toBeNull();
+    expect(onExported).not.toHaveBeenCalled();
   });
 
   it("cannot export with nothing chosen", () => {
     render(<DocumentExportDialog revision={3} busy={false} onExported={() => {}} onClose={() => {}} />);
     const dlg = screen.getByRole("dialog", { name: "Export schematic and netlist" });
     fireEvent.click(within(dlg).getByRole("checkbox", { name: "Schematic PDF" }));
-    fireEvent.click(within(dlg).getByRole("checkbox", { name: "IPC-D-356 netlist" }));
     const run = within(dlg).getByRole("button", { name: "Export" }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
     expect(run.title).toBe("Choose at least one output");

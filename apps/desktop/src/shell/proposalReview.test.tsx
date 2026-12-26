@@ -140,7 +140,7 @@ beforeEach(() => {
       return stale ? review(null, { stale: true, steps: [], problem: "the project is at revision 5 but the proposal was made at revision 4" }) : review(steps);
     }
     if (cmd === "proposal_apply") return { response: { accepted: true, revision_before: 4, revision_after: 5, command: "Batch", warnings: [] }, checkpoint: "r000004-before-prop-1", proposal: { ...review(null).proposal, status: "applied" } };
-    if (cmd === "proposal_export") return "/p/evidence/proposal-prop-1-r000004.json";
+    if (cmd === "proposal_export") return { id: 1, path: "/home/me/proposal-prop-1-r000004.json", is_folder: false, can_open: false, files: 1, record_dir: null, note: null, result: null };
     if (cmd === "proposal_discard") {
       list = [{ ...summary, status: "discarded" }];
       return list[0];
@@ -181,7 +181,7 @@ describe("proposal review dialog", () => {
     await waitFor(() => expect(document.querySelector('tr[data-check="ERC"]')!.textContent).toContain("0 → 1"));
 
     fireEvent.click(screen.getByRole("button", { name: "Export report" }));
-    await screen.findByText(/Report saved: \/p\/evidence\/proposal-prop-1/);
+    await screen.findByText(/Report saved: \/home\/me\/proposal-prop-1/);
     expect(calls.find((c) => c.cmd === "proposal_export")!.args).toEqual({ id: "prop-1", steps: [2] });
 
     const apply = screen.getByRole("button", { name: "Apply proposal" });
