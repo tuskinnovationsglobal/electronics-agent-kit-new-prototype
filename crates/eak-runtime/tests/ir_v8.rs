@@ -224,7 +224,8 @@ fn length_groups_are_declared_replaced_and_deleted() {
         rule: LengthGroupRule {
             name: "DATA".into(),
             nets: nets.iter().map(|n| n.to_string()).collect(),
-            tolerance,
+            tolerance: Some(tolerance),
+            ..Default::default()
         },
     };
     ok(&mut e, group(&["D0", "D1"], 500_000));

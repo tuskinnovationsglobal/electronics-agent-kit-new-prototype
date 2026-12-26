@@ -52,6 +52,13 @@ impl SmdPad<'_> {
 }
 
 impl SmdPad<'_> {
+    /// Whether a via of `diameter` never fits on the pad, filled or not: a land narrower than it.
+    /// Balls are left out: filled vias in small balls are usual.
+    pub fn too_small_for(&self, diameter: Nm) -> bool {
+        let bb = self.shape().bbox();
+        self.usage == PadUse::Ordinary && bb.width().min(bb.height()) < diameter
+    }
+
     /// Whether a hole of `drill` at `at` lies wholly inside the pad.
     pub fn encloses(&self, at: Point, drill: Nm) -> bool {
         const AROUND: u32 = 32;

@@ -433,10 +433,18 @@ pub fn length_group_rule() -> Value {
             ("nets", array(string("net name"), "at least two nets")),
             (
                 "tolerance",
-                nm("largest allowed difference between the longest and the shortest net"),
+                nullable(nm("largest allowed difference between the longest and the shortest net")),
+            ),
+            (
+                "max_skew_ps",
+                nullable(number("largest allowed difference in delay in picoseconds, to clock_net where given, from the timing budget")),
+            ),
+            (
+                "clock_net",
+                nullable(string("clock or strobe the nets are sampled with")),
             ),
         ],
-        &["name", "nets", "tolerance"],
+        &["name", "nets"],
     )
 }
 

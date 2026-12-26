@@ -319,11 +319,12 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
             e.push(format!("{name} must have a name of its own"));
         }
         let nets: std::collections::BTreeSet<&String> = g.nets.iter().collect();
-        if nets.len() < 2 || nets.len() != g.nets.len() || g.nets.iter().any(String::is_empty) {
+        let blank = g.members().into_iter().any(String::is_empty);
+        if nets.len() < 2 || nets.len() != g.nets.len() || blank {
             e.push(format!("{name} must name at least two different nets"));
         }
-        if g.tolerance <= 0 {
-            e.push(format!("{name} tolerance must be positive"));
+        if g.tolerance.is_some_and(|t| t <= 0) || g.max_skew_ps.is_some_and(|t| !pos(t)) {
+            e.push(format!("{name} tolerance and skew limit must be positive"));
         }
     }
     for (i, s) in c.via_spans.iter().enumerate() {

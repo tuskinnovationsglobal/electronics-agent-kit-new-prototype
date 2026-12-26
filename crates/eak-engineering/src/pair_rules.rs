@@ -44,6 +44,36 @@ pub fn max_skew(d: &DiffPairRule) -> Option<Nm> {
     d.max_skew.or(default)
 }
 
+/// Longest stretch a fast pair may run uncoupled beyond the fan-out at its pads (EAK default).
+pub const MAX_UNCOUPLED: Nm = 2_500_000;
+/// The same for the data lines of USB 2.0, whose edges take 500 ps or more (EAK default).
+pub const MAX_UNCOUPLED_USB2: Nm = 10_000_000;
+/// Less of its length coupled than this, in percent, is an error for a pair with a target impedance.
+pub const LEAST_COUPLED_PCT: f64 = 85.0;
+
+/// How a pair misses the coupling it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apart {
+    Somewhat,
+    /// As good as two single tracks where it matters.
+    Badly,
+}
+
+/// Judge the coupled share of a pair and its longest uncoupled stretch (`FanOut::coupled_beyond`).
+/// USB 2.0 is judged by the stretch alone: its rise time makes a longer breakout harmless.
+pub fn apart(d: &DiffPairRule, (share, stretch): (f64, f64)) -> Option<Apart> {
+    let up = d.positive.to_ascii_uppercase();
+    let fast = ["SS", "TX", "RX"].iter().any(|w| up.contains(w));
+    let usb = up.contains("USB") || matches!(up.as_str(), "D+" | "DP");
+    if usb && !fast {
+        return (stretch > MAX_UNCOUPLED_USB2 as f64).then_some(Apart::Badly);
+    }
+    if share * 100.0 < LEAST_COUPLED_PCT || stretch > MAX_UNCOUPLED as f64 {
+        return Some(Apart::Badly);
+    }
+    (share * 100.0 < crate::router::MIN_COUPLED_PCT).then_some(Apart::Somewhat)
+}
+
 /// Signal layers, top to bottom.
 fn signal_layers(p: &Project) -> impl Iterator<Item = CopperLayer> + '_ {
     let layers = p.pcb.board.stackup.layers.iter();

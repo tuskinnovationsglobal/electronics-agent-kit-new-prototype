@@ -263,16 +263,16 @@ pub fn bare_hole_to_edge(g: &BoardGeometry, min: Nm) -> Vec<Finding> {
 /// board's vias are filled and capped. Exposed pads and tabs are left out where the hole lies wholly
 /// inside: those vias are there on purpose.
 pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
-    if p.manufacturing.vias_filled_capped {
-        return vec![];
-    }
+    let filled = p.manufacturing.vias_filled_capped;
     let stack = &p.pcb.board.stackup;
     let pads = smd_pads(p, &g.copper);
     let mut f = Vec::new();
     for v in p.pcb.vias.values() {
         let span = (v.from, v.to);
         for pad in &pads {
-            if !pad.under(stack, (v.position, v.diameter), span) {
+            if !pad.under(stack, (v.position, v.diameter), span)
+                || (filled && !pad.too_small_for(v.diameter))
+            {
                 continue;
             }
             let drilled = pad.under(stack, (v.position, v.drill), span);
@@ -286,6 +286,17 @@ pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
                 (false, false) => "overlaps",
             };
             let label = pad.item.label();
+            let fix = if filled {
+                format!(
+                    "Move via {} off the pad and join it with a short track: the pad is narrower than the via, also when it is filled.",
+                    v.id
+                )
+            } else {
+                format!(
+                    "Move via {} off the pad and join it with a short track, or have the vias filled and capped and declare that with SetManufacturing (vias_filled_capped).",
+                    v.id
+                )
+            };
             f.push(
                 finding(
                     "DRC-036",
@@ -295,10 +306,7 @@ pub fn via_in_pad(p: &Project, g: &BoardGeometry) -> Vec<Finding> {
                     Some(v.position),
                 )
                 .key(&label)
-                .fix(format!(
-                    "Move via {} off the pad and join it with a short track, or have the vias filled and capped and declare that with SetManufacturing (vias_filled_capped).",
-                    v.id
-                )),
+                .fix(fix),
             );
         }
     }

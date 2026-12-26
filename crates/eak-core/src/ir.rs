@@ -1566,12 +1566,29 @@ impl DiffPairRule {
 
 /// Nets whose track lengths have to match (schema v13, ADR-0099): AutoRoute lengthens the short ones,
 /// DRC-040 checks them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LengthGroupRule {
     pub name: String,
     pub nets: Vec<String>,
     /// Largest allowed difference between the longest and the shortest net.
-    pub tolerance: Nm,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<Nm>,
+    /// Largest allowed difference in delay, from the timing budget: to the clock where one is named,
+    /// else between any two nets. Without this and `tolerance` nothing is matched, and the check is
+    /// UNKNOWN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_skew_ps: Option<f64>,
+    /// Clock or strobe the nets are sampled with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_net: Option<String>,
+}
+
+impl LengthGroupRule {
+    /// The nets, the clock included.
+    pub fn members(&self) -> Vec<&String> {
+        let clock = self.clock_net.iter().filter(|c| !self.nets.contains(c));
+        self.nets.iter().chain(clock).collect()
+    }
 }
 
 /// A via layer span the router may use (schema v8, ADR-0055).

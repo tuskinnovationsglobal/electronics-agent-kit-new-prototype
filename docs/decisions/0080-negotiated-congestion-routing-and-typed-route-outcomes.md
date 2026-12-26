@@ -60,6 +60,11 @@
   - **`max_seconds`** (default 120): the search then stops, routes what is left once around the rest
     and returns, with the open connections named. A board that needs less time routes the same on every
     machine; a slower one may not. The `eak` CLI prints a line for each pass to stderr.
+  - **Pushing tracks aside** takes one pass over the copper for each connection. Before, it asked
+    every copper item at every cell under the tracks in the way, inflated by half the widest track of
+    the board: with 20 A declared that ran for more than ten minutes, outside every limit.
+  - **Nets with a plane** get a via at every surface-mount pad: the router leaves their pours on
+    signal layers out of account while it routes.
   - **`pour_needed`:** a net whose declared current needs more copper than a track from its pad can
     have is reported with the `AddZone` arguments and the number of vias. The router lays no pours.
 - **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**

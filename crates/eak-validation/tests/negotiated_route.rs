@@ -869,7 +869,8 @@ fn a_length_group_is_matched_or_reported() {
         p.constraints.length_groups.push(eak_core::LengthGroupRule {
             name: "DATA".into(),
             nets: nets.map(String::from).to_vec(),
-            tolerance: 500_000,
+            tolerance: Some(500_000),
+            ..Default::default()
         });
         if walls {
             let both = [CopperLayer::Top, CopperLayer::Bottom];
@@ -1057,7 +1058,7 @@ fn a_bus_named_like_a_memory_interface_is_asked_for() {
     p.constraints.length_groups.push(eak_core::LengthGroupRule {
         name: "DATA".into(),
         nets: nets.map(String::from).to_vec(),
-        tolerance: 1_000_000,
+        ..Default::default()
     });
     assert!(!asked(&p));
 }
@@ -1105,4 +1106,145 @@ fn a_wide_net_among_old_tracks_does_not_hang() {
     assert!(!res.failed_connections.is_empty());
     let took = begun.elapsed().as_secs();
     assert!(took < 60, "{took} s");
+}
+
+fn piece(id: &str, layer: CopperLayer, net: &str, y: f64, (x0, x1): (f64, f64)) -> Track {
+    Track {
+        id: id.into(),
+        layer,
+        width: 125_000,
+        a: Point::mm(x0, y),
+        b: Point::mm(x1, y),
+        net: net.into(),
+        arc_deg: None,
+    }
+}
+
+/// One member goes down and up again and the other stays on Top: an error, although the tracks are
+/// equally long, and the depth of the vias counts as skew. Together they may.
+#[test]
+fn a_pair_changes_layer_with_both_members_or_not_at_all() {
+    let laid = |down: &[&str]| {
+        let mut p = empty("legs", 30.0, 10.0, layers(2, &[]));
+        declare(&mut p, Some(150_000));
+        p.constraints.diff_pairs[0].target_zdiff_ohm = Some(90.0);
+        for (part, x) in [("U1", 5.0), ("J1", 25.0)] {
+            let ends = [(x, 5.0, "SER_P"), (x, 5.275, "SER_N")];
+            pads(&mut p, part, Side::Top, (0.3, 0.12), &ends);
+        }
+        for (net, y) in [("SER_P", 5.0), ("SER_N", 5.275)] {
+            let under = down.contains(&net);
+            let ways = [(5.0, 12.0), (12.0, 18.0), (18.0, 25.0)];
+            for (k, way) in ways.into_iter().enumerate() {
+                let layer = if under && k == 1 {
+                    CopperLayer::Bottom
+                } else {
+                    CopperLayer::Top
+                };
+                let track = piece(&format!("{net}{k}"), layer, net, y, way);
+                p.pcb.tracks.insert(track.id.clone(), track);
+            }
+            for x in [12.0, 18.0].into_iter().filter(|_| under) {
+                let via = Via {
+                    id: format!("{net}{x}"),
+                    position: Point::mm(x, y),
+                    drill: 200_000,
+                    diameter: 400_000,
+                    net: net.into(),
+                    from: CopperLayer::Top,
+                    to: CopperLayer::Bottom,
+                };
+                p.pcb.vias.insert(via.id.clone(), via);
+            }
+        }
+        p
+    };
+    let split = |p: &Project| {
+        let found = drc::run(p).findings;
+        let told = |f: &&eak_validation::Finding| {
+            f.rule_id == "DRC-037" && f.message.contains("changes layer")
+        };
+        found.iter().filter(told).count()
+    };
+    let one = laid(&["SER_P"]);
+    assert_eq!((split(&one), count(&one, "DRC-024")), (1, 1));
+    let both = laid(&["SER_P", "SER_N"]);
+    assert_eq!((split(&both), count(&both, "DRC-024")), (0, 0));
+}
+
+/// A group is judged by its timing budget: 10 mm more track is about 55 ps.
+#[test]
+fn a_length_group_is_judged_by_its_timing_budget() {
+    let mut p = empty("timing", 50.0, 20.0, layers(2, &[]));
+    for (net, y, end) in [("CLK", 5.0, 25.0), ("D0", 10.0, 35.0)] {
+        pads(&mut p, &format!("U_{net}"), Side::Top, (0.6, 0.6), &[(5.0, y, net)]);
+        pads(&mut p, &format!("J_{net}"), Side::Top, (0.6, 0.6), &[(end, y, net)]);
+        let track = piece(net, CopperLayer::Top, net, y, (5.0, end));
+        p.pcb.tracks.insert(net.into(), track);
+    }
+    let mut state = |max_skew_ps: Option<f64>| {
+        p.constraints.length_groups = vec![eak_core::LengthGroupRule {
+            name: "BUS".into(),
+            nets: vec!["CLK".into(), "D0".into()],
+            clock_net: Some("CLK".into()),
+            max_skew_ps,
+            ..Default::default()
+        }];
+        drc::run(&p).state_of("DRC-040")
+    };
+    use eak_validation::CheckState::{Fail, Pass, Unknown};
+    assert_eq!(state(None), Unknown);
+    assert_eq!(state(Some(70.0)), Pass);
+    assert_eq!(state(Some(40.0)), Fail);
+}
+
+/// GND has a plane inside and a pour around its pads on Top: each pad still gets its own via.
+#[test]
+fn every_pad_of_a_plane_net_gets_a_via() {
+    let mut p = empty("fanout", 40.0, 20.0, layers(4, &[1, 2]));
+    let at = [(5.0, 5.0), (15.0, 5.0), (25.0, 15.0), (35.0, 15.0)].map(|(x, y)| (x, y, "GND"));
+    pads(&mut p, "C1", Side::Top, (1.0, 1.0), &at);
+    for (id, layer) in [("plane", CopperLayer::Inner(1)), ("top", CopperLayer::Top)] {
+        let corners = [(0.5, 0.5), (39.5, 0.5), (39.5, 19.5), (0.5, 19.5)];
+        let zone = Zone {
+            id: id.into(),
+            layer,
+            net: "GND".into(),
+            outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+            clearance: 200_000,
+        };
+        p.pcb.zones.insert(id.into(), zone);
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(res.vias.len(), 4, "{:?}", res.vias);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-036"), 0);
+    // Nothing is left to do for a second run.
+    assert!(default_route(&done).vias.is_empty());
+}
+
+/// A via as wide as a 0.3 mm land does not fit on it, filled or not.
+#[test]
+fn a_filled_via_on_a_land_narrower_than_itself_is_an_error() {
+    let mut p = empty("lands", 20.0, 10.0, layers(2, &[]));
+    pads(&mut p, "J1", Side::Top, (0.3, 1.5), &[(5.0, 5.0, "A")]);
+    pads(&mut p, "J2", Side::Top, (1.2, 1.2), &[(15.0, 5.0, "A")]);
+    p.manufacturing.vias_filled_capped = true;
+    for (id, x) in [("narrow", 5.0), ("wide", 15.0)] {
+        let via = Via {
+            id: id.into(),
+            position: Point::mm(x, 5.0),
+            drill: 300_000,
+            diameter: 600_000,
+            net: "A".into(),
+            from: CopperLayer::Top,
+            to: CopperLayer::Bottom,
+        };
+        p.pcb.vias.insert(id.into(), via);
+    }
+    let report = drc::run(&p);
+    let found: Vec<_> = report.findings.iter().filter(|f| f.rule_id == "DRC-036").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].objects[0], "narrow");
 }

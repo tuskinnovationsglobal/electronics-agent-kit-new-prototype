@@ -2,7 +2,7 @@
 //! PASS, FAIL and UNKNOWN.
 
 use eak_core::geom::mm;
-use eak_core::{CopperLayer, DiffPairRule, Point, Project, Stackup, Track, FR4_ER};
+use eak_core::{CopperLayer, DiffPairRule, Point, Project, Stackup, Track, Zone, FR4_ER};
 use eak_engineering::impedance;
 use eak_validation::{drc, CheckState, Report};
 
@@ -29,6 +29,15 @@ fn board(n_len: f64, rule: DiffPairRule) -> Project {
         .tracks
         .insert("tn".into(), track("tn", "N", 0.3, n_len));
     p.constraints.diff_pairs = vec![rule];
+    let corners = [(-5.0, -5.0), (30.0, -5.0), (30.0, 10.0), (-5.0, 10.0)];
+    let zone = Zone {
+        id: "gnd".into(),
+        layer: CopperLayer::Inner(1),
+        net: "GND".into(),
+        outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
+        clearance: mm(0.2),
+    };
+    p.pcb.zones.insert("gnd".into(), zone);
     p
 }
 
@@ -148,6 +157,18 @@ fn impedance_without_a_reference_plane_is_unknown() {
     assert_eq!(r.state_of("DRC-026"), CheckState::Unknown);
     let why = reason(&r, "DRC-026");
     assert!(why.contains("track tp needs"), "{why}");
+}
+
+/// The estimate assumes a plane: without copper on the layer below there is none.
+#[test]
+fn impedance_over_an_empty_plane_layer_is_unknown() {
+    let mut rule = pair();
+    rule.target_zdiff_ohm = Some(90.0);
+    let mut p = board(20.0, rule);
+    p.pcb.zones.clear();
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-026"), CheckState::Unknown);
+    assert!(reason(&r, "DRC-026").contains("no reference plane"));
 }
 
 /// A pair that is parallel for only a small part of its way is two single tracks.

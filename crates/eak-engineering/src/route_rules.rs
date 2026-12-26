@@ -59,9 +59,9 @@ impl<'a> FanOut<'a> {
     }
 
     /// Share of the length of the members' tracks beyond the fan-out that has the other member
-    /// beside it (`router::coupled_share`); 1 when hardly anything lies beyond it. The router's
-    /// report and DRC-037 both use it.
-    pub fn coupled_beyond(&self, pos: &[&Track], neg: &[&Track], gap: Nm) -> f64 {
+    /// beside it (`router::coupled_share`), and the longest stretch of a member that does not; 1 and
+    /// 0 when hardly anything lies beyond it. The router's report and DRC-037 both use it.
+    pub fn coupled_beyond(&self, pos: &[&Track], neg: &[&Track], gap: Nm) -> (f64, f64) {
         let cut = |ts: &[&Track], all: bool| -> Vec<(CopperLayer, Point, Point, Nm)> {
             let mut out = vec![];
             for t in ts {
@@ -81,15 +81,44 @@ impl<'a> FanOut<'a> {
         let (far_p, far_n) = (cut(pos, false), cut(neg, false));
         let length: f64 = far_p.iter().chain(&far_n).map(|x| x.1.dist(x.2)).sum();
         if length < SHORT_NM {
-            return 1.0;
+            return (1.0, 0.0);
         }
         let beside = [(&far_p, cut(neg, true)), (&far_n, cut(pos, true))];
         let near = beside.iter().map(|(own, other)| {
             let sum: f64 = own.iter().map(|x| x.1.dist(x.2)).sum();
             sum * coupled_along(own, other, gap).0
         });
-        near.sum::<f64>() / length
+        let share = near.sum::<f64>() / length;
+        let alone = beside.iter().map(|(own, other)| {
+            let lone = |x: &&(CopperLayer, Point, Point, Nm)| {
+                coupled_along(&[**x], other, gap).0 < 0.5
+            };
+            longest_chain(own.iter().filter(lone).map(|x| (x.0, x.1, x.2)).collect())
+        });
+        (share, alone.fold(0.0, f64::max))
     }
+}
+
+/// Length of the longest run of pieces that meet end to end.
+fn longest_chain(mut left: Vec<(CopperLayer, Point, Point)>) -> f64 {
+    let mut most: f64 = 0.0;
+    while let Some(first) = left.pop() {
+        let mut chain = vec![first];
+        let mut k = 0;
+        while k < chain.len() {
+            let (l, a, b) = chain[k];
+            let meets = |x: &(CopperLayer, Point, Point)| {
+                let ends = [(a, x.1), (a, x.2), (b, x.1), (b, x.2)];
+                x.0 == l && ends.iter().any(|(p, q)| p.dist(*q) <= 1_000.0)
+            };
+            let (more, rest) = left.into_iter().partition(meets);
+            chain.extend::<Vec<_>>(more);
+            left = rest;
+            k += 1;
+        }
+        most = most.max(chain.iter().map(|x| x.1.dist(x.2)).sum());
+    }
+    most
 }
 
 /// The rule that refuses a piece of copper.

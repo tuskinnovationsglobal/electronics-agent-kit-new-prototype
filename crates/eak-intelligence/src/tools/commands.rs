@@ -999,7 +999,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetLengthGroup { .. } => (
             D::Constraints,
-            "Declare nets whose tracks have to be equally long, such as a memory byte lane with its strobe or clock (replaces the group of the same name). AutoRoute lengthens the short ones, and DRC-040 checks them. Take the tolerance from the interface's or the part's layout guide.",
+            "Declare nets whose tracks have to be equally long, such as a memory byte lane with its strobe or clock (replaces the group of the same name). Give max_skew_ps from the timing budget of the parts (clock period, setup, hold and output delays), or a tolerance the layout guide asks for: AutoRoute lengthens short nets only as far as that needs, and DRC-040 checks it. With neither nothing is lengthened and DRC-040 only says how far apart the nets are.",
             obj(&[("rule", length_group_rule())], &["rule"]),
         ),
         DeleteLengthGroup { .. } => (
@@ -1554,7 +1554,9 @@ pub fn command_samples() -> Vec<Command> {
             rule: LengthGroupRule {
                 name: "BYTE0".into(),
                 nets: vec!["DQ0".into(), "DQ1".into(), "DQS0_P".into()],
-                tolerance: 500_000,
+                tolerance: Some(500_000),
+                max_skew_ps: Some(100.0),
+                clock_net: Some("DQS0_P".into()),
             },
         },
         DeleteLengthGroup {

@@ -2705,8 +2705,7 @@ fn fixed_maps(
         });
     }
     // No via on an SMD pad, also not on one of its own net (DRC-036).
-    let off_pads = env.no_via_pads.iter().filter(|_| !env.opts.vias_in_pads);
-    for (l, s) in off_pads {
+    for (l, s) in env.no_via_pads {
         for (map, sp) in via.iter_mut().zip(&profile.spans) {
             if (sp.lo..=sp.hi).contains(l) {
                 close(map, &s.core, s.radius + sp.diameter as f64 / 2.0, CLOSED);

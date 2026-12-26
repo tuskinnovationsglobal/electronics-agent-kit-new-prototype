@@ -1636,7 +1636,7 @@ fn rename_nets(p: &mut Project, map: &BTreeMap<String, String>) {
     c.diff_pairs.retain(|d| d.positive != d.negative);
     // So is a length group with fewer than two nets left.
     for g in &mut c.length_groups {
-        g.nets.iter_mut().for_each(re);
+        g.nets.iter_mut().chain(&mut g.clock_net).for_each(re);
         let mut seen = BTreeSet::new();
         g.nets.retain(|n| seen.insert(n.clone()));
     }

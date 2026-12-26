@@ -1532,7 +1532,9 @@ export interface Constraints {
 export interface LengthGroupRule {
   name: string;
   nets: string[];
-  tolerance: Nm;
+  tolerance?: Nm;
+  max_skew_ps?: number;
+  clock_net?: string;
 }
 
 /** A declared differential pair; an absent figure is undeclared, and checks that need it say UNKNOWN. */

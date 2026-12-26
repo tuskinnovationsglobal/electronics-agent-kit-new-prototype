@@ -1040,7 +1040,8 @@ mod tests {
         p.constraints.length_groups.push(crate::LengthGroupRule {
             name: "DATA".into(),
             nets: vec!["D0".into(), "D1".into()],
-            tolerance: 500_000,
+            tolerance: Some(500_000),
+            ..Default::default()
         });
         assert_eq!(from_json(&to_json(&p)).expect("v13 project loads"), p);
         p.constraints.length_groups[0].nets.pop();

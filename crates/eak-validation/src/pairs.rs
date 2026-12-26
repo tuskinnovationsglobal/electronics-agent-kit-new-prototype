@@ -5,18 +5,17 @@
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
-use eak_core::{DiffPairRule, Nm, Project, Track};
+use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::copper::CopperItem;
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
 use eak_engineering::netlen::{lengths, pair_lengths, NetPaths};
-use eak_engineering::pair_rules;
+use eak_engineering::pair_rules::{
+    self, Apart, LEAST_COUPLED_PCT, MAX_UNCOUPLED, MAX_UNCOUPLED_USB2,
+};
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::MIN_COUPLED_PCT;
 use eak_engineering::routing_intel::{undeclared_groups, undeclared_pairs};
 use std::collections::BTreeMap;
-
-/// Below this a pair with a target impedance is two single tracks: an error.
-const UNCOUPLED_PCT: f64 = 50.0;
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     let src = "Project differential-pair declarations (ADR-0055)";
@@ -24,7 +23,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-024",
             "Differential pair length skew",
-            "difference of the members' track lengths between the two parts they share that are farthest apart (branches and vias not counted) ≤ the declared max skew; 0.25 mm (EAK default) for a pair with a target impedance and no declared limit",
+            "difference of the members' track lengths between the two parts they share that are farthest apart (branches not counted; a layer change counts the depth between the layers) ≤ the declared max skew; 0.25 mm (EAK default) for a pair with a target impedance and no declared limit",
             src,
         ),
         rule(
@@ -42,7 +41,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-037",
             "Differential pair coupled length",
-            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away; below {UNCOUPLED_PCT} % an error for a pair with a target impedance. Both members change layer equally often. Nets named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS) are declared as one"),
+            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away, and no stretch over {} mm runs alone; below {LEAST_COUPLED_PCT} % or with a longer stretch an error for a pair with a target impedance. The data lines of USB 2.0 are judged by the stretch alone, up to {} mm. Both members change layer equally often, in vias side by side. Nets named like a fast pair (USB, HDMI, Ethernet, PCIe, MIPI, LVDS) are declared as one", to_mm(MAX_UNCOUPLED), to_mm(MAX_UNCOUPLED_USB2)),
             "EAK default (engineering judgement, not a standard value)",
         ),
     ]
@@ -56,9 +55,24 @@ pub(crate) fn group_rule() -> RuleInfo {
     rule(
         "DRC-040",
         "Length group",
-        "track lengths of the nets of a declared length group, between the two parts they share that are farthest apart (branches and vias not counted), differ by at most the declared tolerance; a data bus named like ULPI, RGMII, GMII, DDR, SDRAM or FMC is declared as a group (warning)",
-        "Project length-group declarations (ADR-0099)",
+        "track lengths of the nets of a declared length group, between the two parts they share that are farthest apart (branches not counted), differ by at most the declared tolerance, and their delays by at most the declared max_skew_ps, from the clock where one is named; with neither declared UNKNOWN",
+        "Project length-group declarations (ADR-0099); delays from the stack-up: outer layers with the effective permittivity 0.475 er + 0.67 (IPC-2141A), inner layers with er",
     )
+}
+
+/// The largest difference in delay: from the clock, or between any two nets.
+fn worst_delay<'a>(
+    delays: &[(f64, &'a String)],
+    clock: Option<&String>,
+) -> Option<(f64, &'a String, &'a String)> {
+    let from = |x: &&(f64, &String)| clock.is_none_or(|c| c == x.1);
+    let pairs = delays
+        .iter()
+        .filter(from)
+        .flat_map(|a| delays.iter().map(move |b| ((b.0 - a.0).abs(), b.1, a.1)));
+    pairs
+        .filter(|x| x.1 != x.2)
+        .max_by(|x, y| x.0.total_cmp(&y.0))
 }
 
 /// DRC-040 findings, and why a group could not be judged.
@@ -69,38 +83,76 @@ pub(crate) fn check_groups(
 ) -> Option<String> {
     let mut unknown = vec![];
     for (base, nets) in undeclared_groups(p) {
+        let paths: Vec<NetPaths> = nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
+        let ps: Vec<f64> = lengths(&paths).into_iter().flatten().map(|x| x.ps).collect();
+        let most = ps.iter().copied().fold(0.0, f64::max);
+        let least = ps.iter().copied().fold(most, f64::min);
         let msg = format!(
-            "{base}* ({} nets) is named like a bus with matched lengths and is no length group: its lengths are not controlled",
-            nets.len()
+            "{base}* ({} nets) is named like a clocked bus with no timing budget: not evaluated, about {:.0} ps between its slowest and its fastest routed net",
+            nets.len(),
+            most - least
         );
         f.push(
-            finding("DRC-040", Warning, msg, vec![], None)
+            finding("DRC-040", Info, msg, vec![], None)
                 .key(&format!("{base}-undeclared"))
                 .fix(format!(
-                    "Declare {} and the clock or strobe of the bus with SetLengthGroup and the tolerance of the interface, then clear those nets and run AutoRoute again.",
+                    "Work out the skew the parts leave (clock period less output delay, setup and flight time) and declare {} with clock_net and max_skew_ps in SetLengthGroup. Do not lengthen tracks without such a budget.",
                     nets.join(", ")
                 )),
         );
     }
     for g in &p.constraints.length_groups {
-        let paths: Vec<NetPaths> = g.nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
+        let nets = g.members();
+        let paths: Vec<NetPaths> = nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
         let lengths = lengths(&paths);
         let bare = |net: &String| !p.pcb.tracks.values().any(|t| &t.net == net);
         let mut known: Vec<(f64, &String)> = vec![];
-        for (net, length) in g.nets.iter().zip(&lengths) {
+        let mut timed: Vec<(f64, &String)> = vec![];
+        for (net, length) in nets.into_iter().zip(&lengths) {
             match length {
-                Some(x) if !bare(net) => known.push((x.nm, net)),
+                Some(x) if !bare(net) => {
+                    known.push((x.nm, net));
+                    timed.push((x.ps, net));
+                }
                 _ => unknown.push(format!("{}: {net} is not routed end to end", g.name)),
             }
         }
+        if let Some((ps, a, b)) = worst_delay(&timed, g.clock_net.as_ref()) {
+            match g.max_skew_ps {
+                Some(max) if ps > max => {
+                    let msg = format!(
+                        "length group {}: {a} arrives about {ps:.0} ps apart from {b}, {:.0} ps more than the budget",
+                        g.name,
+                        ps - max
+                    );
+                    f.push(
+                        finding("DRC-040", Error, msg, vec![], None)
+                            .key(&format!("{}-delay", g.name))
+                            .measured(ps, "ps")
+                            .required(Bound::Max, max, "ps")
+                            .fix(format!(
+                                "Bring the delays of {a} and {b} within {max:.0} ps (tracks take about 5.5 ps/mm outside and 6.9 ps/mm inside FR-4)."
+                            )),
+                    );
+                }
+                None if g.tolerance.is_none() => unknown.push(format!(
+                    "{}: no max_skew_ps or tolerance declared; {a} and {b} are about {ps:.0} ps apart",
+                    g.name
+                )),
+                _ => {}
+            }
+        }
+        let Some(tolerance) = g.tolerance else {
+            continue;
+        };
         known.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (Some(&(low, short)), Some(&(high, long))) = (known.first(), known.last()) else {
             continue;
         };
-        if high - low <= g.tolerance as f64 + 1.0 {
+        if high - low <= tolerance as f64 + 1.0 {
             continue;
         }
-        let (spread, max) = (to_mm((high - low) as Nm), to_mm(g.tolerance));
+        let (spread, max) = (to_mm((high - low) as Nm), to_mm(tolerance));
         let ids = p.pcb.tracks.values().filter(|t| &t.net == short);
         let msg = format!(
             "length group {}: {short} is {spread:.3} mm shorter than {long}",
@@ -149,6 +201,17 @@ pub(crate) fn check(
         .collect()
 }
 
+/// Whether a layer next to `layer` carries a pour. The estimate takes the plane for granted.
+fn poured_beside(p: &Project, layer: CopperLayer) -> bool {
+    let at = |l| p.pcb.board.stackup.index_of(l);
+    let own = at(layer);
+    let mut zones = p.pcb.zones.values();
+    zones.any(|z| match (own, at(z.layer)) {
+        (Some(a), Some(b)) => a.abs_diff(b) == 1,
+        _ => false,
+    })
+}
+
 fn check_pair(
     p: &Project,
     (copper, fan_out): (&[CopperItem], &FanOut),
@@ -187,13 +250,43 @@ fn check_pair(
     let ways = pair_lengths(p, copper, &pair.positive, &pair.negative);
     let skew = ways.as_ref().map(|[a, b]| (a.nm - b.nm).abs());
     // DRC-037: a member that changes layers more often than the other leaves it there.
-    if let Some([a, b]) = ways.filter(|[a, b]| a.changes != b.changes) {
-        let msg = format!(
-            "pair {name}: {} changes layer {} times on its way and {} {} times",
-            pair.positive, a.changes, pair.negative, b.changes
-        );
+    let split = ways.and_then(|[a, b]| {
+        let (na, nb) = (a.changes.len(), b.changes.len());
+        if na != nb {
+            let at = a.changes.first().or(b.changes.first()).copied();
+            return Some((
+                format!(
+                    "{} changes layer {na} times on its way and {} {nb} times",
+                    pair.positive, pair.negative
+                ),
+                at,
+            ));
+        }
+        let of = |net: &str| p.pcb.vias.values().filter(|v| v.net == net).map(|v| v.diameter);
+        let widest = of(&pair.positive).chain(of(&pair.negative)).max().unwrap_or(0);
+        let pitch = pair.width.unwrap_or(0) + pair.gap.unwrap_or(0);
+        // Two vias side by side are at least a via and a gap apart.
+        let most = (2 * pitch).max(widest + 2 * pair.gap.unwrap_or(widest)) as f64;
+        let alone = |at: &&Point| b.changes.iter().all(|o| o.dist(**at) > most);
+        let at = a.changes.iter().find(alone)?;
+        Some((
+            format!(
+                "{} changes layer farther than {:.2} mm from where {} does",
+                pair.positive,
+                most / 1e6,
+                pair.negative
+            ),
+            Some(*at),
+        ))
+    });
+    if let Some((what, at)) = split {
+        let msg = format!("pair {name}: {what}");
+        let grade = match pair.target_zdiff_ohm {
+            Some(_) => Error,
+            None => Warning,
+        };
         f.push(
-            finding("DRC-037", Warning, msg, ids.clone(), None)
+            finding("DRC-037", grade, msg, ids.clone(), at)
                 .key(&format!("{name}-layers"))
                 .fix(format!(
                     "Route both members of {name} on the same layers, with their vias side by side."
@@ -254,13 +347,15 @@ fn check_pair(
     }
     // DRC-037: how much of the pair runs coupled.
     if let Some(want) = pair.gap {
-        let pct = fan_out.coupled_beyond(&pos, &neg, want) * 100.0;
-        if pct < MIN_COUPLED_PCT {
+        let run = fan_out.coupled_beyond(&pos, &neg, want);
+        let pct = run.0 * 100.0;
+        if let Some(apart) = pair_rules::apart(pair, run) {
             let msg = format!(
-                "pair {name}: only {pct:.0} % of its length beyond the pads' fan-out runs coupled"
+                "pair {name}: {pct:.0} % of its length beyond the pads' fan-out runs coupled, and one stretch of {:.1} mm does not",
+                run.1 / 1e6
             );
             let objs = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
-            let lost = pair.target_zdiff_ohm.is_some() && pct < UNCOUPLED_PCT;
+            let lost = pair.target_zdiff_ohm.is_some() && apart == Apart::Badly;
             let grade = if lost { Error } else { Warning };
             f.push(
                 finding("DRC-037", grade, msg, objs, Some(pos[0].a))
@@ -289,6 +384,14 @@ fn check_pair(
             Err(missing) => {
                 let why = format!("{name}: track {} needs {missing}", a.id);
                 note("DRC-026", why);
+                continue;
+            }
+            Ok(_) if !poured_beside(p, a.layer) => {
+                let layer = a.layer.name();
+                note(
+                    "DRC-026",
+                    format!("{name}: no reference plane, nothing is poured next to {layer}"),
+                );
                 continue;
             }
             Ok(ohm) => ohm,

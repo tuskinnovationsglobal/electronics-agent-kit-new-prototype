@@ -1,6 +1,6 @@
 //! Track length from pad to pad (ADR-0089). Skew is a matter of arrival times, so it counts the way
 //! from the driver to the receiver and not a branch beside it, such as the one to an ESD part or a
-//! test point. Vias and planes add no length.
+//! test point. A layer change adds the depth between the two layers; planes add no length.
 
 use crate::copper::{distance, CopperItem, Core, ItemKind, Shape};
 use eak_core::{Nm, Point, Project, Stackup, Via};
@@ -23,8 +23,57 @@ pub struct NetPaths<'a> {
     trees: Vec<Tree>,
     /// Layer of each piece.
     layers: Vec<usize>,
-    /// All tracks together.
-    total: f64,
+    /// Centre of each via; their nodes follow those of the pads.
+    vias: Vec<Point>,
+    /// All tracks together, and their delay.
+    total: (f64, f64),
+    speed: Speed,
+}
+
+/// Depth and delay of the layers of a stack-up.
+struct Speed {
+    /// From the top of the board to each layer (nm).
+    depth: Vec<f64>,
+    /// Of a track on each layer (ps/mm).
+    track: Vec<f64>,
+    /// Along a via (ps/mm).
+    via: f64,
+}
+
+/// Delay of a wave in a dielectric of 1 (ps/mm).
+const VACUUM_PS_PER_MM: f64 = 3.335_64;
+/// Thickness of one ounce of copper.
+const OUNCE_NM: f64 = 35_000.0;
+
+/// Delay of a track on each copper layer in ps/mm: on an outer layer with the effective permittivity
+/// 0.475 er + 0.67 (IPC-2141A), inside with the mean of the dielectrics on both sides.
+pub fn track_delays(stack: &Stackup) -> Vec<f64> {
+    let last = stack.layers.len().saturating_sub(1);
+    let er = |i: usize| stack.layers[i].er.max(1.0);
+    let of = |i: usize| match i {
+        _ if last == 0 => er(0),
+        0 => 0.475 * er(0) + 0.67,
+        i if i == last => 0.475 * er(i - 1) + 0.67,
+        i => (er(i - 1) + er(i)) / 2.0,
+    };
+    (0..=last).map(|i| of(i).sqrt() * VACUUM_PS_PER_MM).collect()
+}
+
+impl Speed {
+    fn of(stack: &Stackup) -> Speed {
+        let mut at = 0.0;
+        let mut depth = vec![];
+        for l in &stack.layers {
+            depth.push(at);
+            at += l.copper_oz * OUNCE_NM + f64::from(l.dielectric_after_um) * 1e3;
+        }
+        let ers = stack.layers.iter().map(|l| l.er).filter(|er| *er >= 1.0);
+        Speed {
+            depth,
+            track: track_delays(stack),
+            via: ers.fold(1.0, f64::max).sqrt() * VACUUM_PS_PER_MM,
+        }
+    }
 }
 
 /// The node at the other end, the piece in between (`usize::MAX` for a joint) and the length.
@@ -71,6 +120,7 @@ impl<'a> NetPaths<'a> {
         pieces: &[Piece],
         vias: &[Barrel],
     ) -> NetPaths<'a> {
+        let speed = Speed::of(stack);
         let mut pads: Vec<Pad> = vec![];
         let own = copper.iter().filter(|it| it.net == net);
         for it in own.filter(|it| it.kind == ItemKind::Pad) {
@@ -174,7 +224,12 @@ impl<'a> NetPaths<'a> {
             trees: (0..pads.len()).map(|i| tree(&edges, i)).collect(),
             parts: pads.iter().map(|x| x.0 .0).collect(),
             layers: pieces.iter().map(|x| x.0).collect(),
-            total: pieces.iter().map(|x| x.1.dist(x.2)).sum(),
+            vias: vias.iter().map(|x| x.0).collect(),
+            total: pieces.iter().fold((0.0, 0.0), |(nm, ps), x| {
+                let d = x.1.dist(x.2);
+                (nm + d, ps + d / 1e6 * speed.track[x.0])
+            }),
+            speed,
         }
     }
 
@@ -207,20 +262,34 @@ impl<'a> NetPaths<'a> {
         self.parts.iter().copied().collect()
     }
 
-    /// The pieces on the way from pad `i` to pad `j`, and how often it changes layer.
-    fn way(&self, i: usize, j: usize) -> (BTreeSet<usize>, usize) {
-        let (mut at, mut out) = (j, BTreeSet::new());
-        let (mut layer, mut changes) = (None, 0);
-        while let Some((before, piece)) = self.trees[i].prev[at] {
+    /// The way from pad `i` to pad `j`.
+    fn way(&self, i: usize, j: usize) -> Length {
+        let tree = &self.trees[i];
+        let mut out = Length::default();
+        let (mut at, mut layer, mut via) = (j, None, None);
+        while let Some((before, piece)) = tree.prev[at] {
+            let step = tree.dist[at] - tree.dist[before];
             if piece != usize::MAX {
-                out.insert(piece);
+                out.pieces.insert(piece);
                 let on = self.layers[piece];
-                changes += usize::from(layer.is_some_and(|l| l != on));
-                layer = Some(on);
+                if let Some(l) = layer.filter(|&l| l != on) {
+                    let deep = (self.speed.depth[on] - self.speed.depth[l]).abs();
+                    out.nm += deep;
+                    out.ps += deep / 1e6 * self.speed.via;
+                    out.changes.extend(via.take());
+                }
+                (layer, via) = (Some(on), None);
             }
+            let on = layer.unwrap_or(0);
+            out.nm += step;
+            out.ps += step / 1e6 * self.speed.track[on];
             at = before;
+            via = at
+                .checked_sub(self.parts.len())
+                .and_then(|k| self.vias.get(k).copied())
+                .or(via);
         }
-        (out, changes)
+        out
     }
 }
 
@@ -272,12 +341,14 @@ pub fn laid(p: &Project, net: &str, skip: impl Fn(&str) -> bool) -> (Vec<Piece>,
 }
 
 /// Length of one net of a group, and the pieces it is made of (indices into its pieces).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Length {
     pub nm: f64,
+    /// Estimated delay in picoseconds ([`track_delays`]).
+    pub ps: f64,
     pub pieces: BTreeSet<usize>,
-    /// How often the way changes layer.
-    pub changes: usize,
+    /// The vias in which the way changes layer.
+    pub changes: Vec<Point>,
 }
 
 /// Lengths of nets that have to match, on the same way for all of them: between the two parts they
@@ -307,9 +378,9 @@ pub fn lengths(nets: &[NetPaths]) -> Vec<Option<Length>> {
     let measure = |n: &NetPaths| -> Option<Length> {
         if n.parts.len() < 2 {
             return Some(Length {
-                nm: n.total,
-                pieces: BTreeSet::new(),
-                changes: 0,
+                nm: n.total.0,
+                ps: n.total.1,
+                ..Default::default()
             });
         }
         let way = match ends {
@@ -323,13 +394,8 @@ pub fn lengths(nets: &[NetPaths]) -> Vec<Option<Length>> {
                     .max_by(|x, y| x.0.total_cmp(&y.0))
             }
         };
-        let (nm, i, j) = way?;
-        let (pieces, changes) = n.way(i, j);
-        Some(Length {
-            nm,
-            pieces,
-            changes,
-        })
+        let (_, i, j) = way?;
+        Some(n.way(i, j))
     };
     nets.iter().map(measure).collect()
 }
@@ -409,7 +475,12 @@ mod tests {
         let n = NetPaths::new(&stack, "N", &copper, &pieces, &vias);
         assert!((n.between("U1", "J1").unwrap().0 - 10e6).abs() < 1.0);
         let got = lengths(std::slice::from_ref(&n))[0].clone().unwrap();
-        assert_eq!(got.changes, 2);
+        assert_eq!(got.changes.len(), 2);
+        // Down and up again: 10 mm of track and twice the depth of the board.
+        let deep = (got.nm - 10e6) / 2.0;
+        assert!((1.4e6..1.7e6).contains(&deep), "{got:?}");
+        // 6 mm outside and 4 mm outside again at about 5.5 ps/mm, 3 mm of via at 6.9.
+        assert!((70.0..82.0).contains(&got.ps), "{got:?}");
         let n = NetPaths::new(&stack, "N", &copper, &pieces, &vias[..1]);
         assert_eq!(n.between("U1", "J1"), None);
     }

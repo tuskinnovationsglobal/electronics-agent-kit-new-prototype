@@ -653,7 +653,8 @@ struct Env<'a> {
     via_keepouts: &'a [KeepOut],
     /// Areas tracks of other nets keep out of (DRC-041).
     guards: &'a [Guard],
-    /// SMD pads vias keep off unless `RouterOptions::vias_in_pads`, with their plane.
+    /// SMD pads vias keep off, with their plane: with `RouterOptions::vias_in_pads` only the ones
+    /// narrower than a via.
     no_via_pads: &'a [(usize, Shape)],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
@@ -865,7 +866,8 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             let measured = netlen::pair_skew(after, &copper, &d.positive, &d.negative);
             let skew = measured.unwrap_or((length(&pos) - length(&neg)).abs());
             let gap = d.gap;
-            let share = gap.map_or(0.0, |g| fan_out.coupled_beyond(&pos, &neg, g));
+            let run = gap.map_or((0.0, 0.0), |g| fan_out.coupled_beyond(&pos, &neg, g));
+            let share = run.0;
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
             let mut worst: Option<f64> = None;
@@ -901,7 +903,7 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             }
             if !both || gap.is_none() {
                 not_evaluated.push(PairUnmet::Coupling);
-            } else if share * 100.0 < MIN_COUPLED_PCT {
+            } else if pair_rules::apart(d, run).is_some() {
                 unmet.push(PairUnmet::Coupling);
             }
             PairOutcome {
@@ -935,7 +937,7 @@ fn pair_note(o: &PairOutcome) -> String {
         s.push_str(match u {
             PairUnmet::Skew => "; FAILED TO MEET its skew limit [DRC-024]",
             PairUnmet::Impedance => "; FAILED TO MEET its impedance tolerance [DRC-026]",
-            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over 90 % of its length [DRC-037]",
+            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over enough of its length [DRC-037]",
         });
     }
     for u in &o.not_evaluated {
@@ -951,6 +953,21 @@ fn pair_note(o: &PairOutcome) -> String {
     s
 }
 
+/// `p` without the outer pours of nets that have a plane: every surface-mount pad of such a net then
+/// gets a via to the plane. A pour on its own side joins the pad too, but the way to the plane may
+/// be far, and the pour is cut up by whatever is routed there.
+fn on_planes(p: &Project) -> Project {
+    let mut out = p.clone();
+    let stack = &p.pcb.board.stackup;
+    let plane = |l: CopperLayer| stack.kind_of(l) == Some(LayerKind::Plane);
+    let zones = p.pcb.zones.values().filter(|z| plane(z.layer));
+    let nets: BTreeSet<&String> = zones.map(|z| &z.net).collect();
+    out.pcb
+        .zones
+        .retain(|_, z| plane(z.layer) || !nets.contains(&z.net));
+    out
+}
+
 /// One run with its split pours repaired, and the connections it leaves open. The nets `first` are
 /// routed before the others.
 fn settle(
@@ -958,7 +975,7 @@ fn settle(
     opts: &RouterOptions,
     first: &BTreeSet<String>,
 ) -> (Run, Vec<(String, RouteFailure)>) {
-    let mut run = route_once(p, opts, true, first);
+    let mut run = route_once(&on_planes(p), opts, true, first);
     if run.nets.is_empty() {
         return (run, vec![]);
     }
@@ -1364,13 +1381,14 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
     let no_via_pads: Vec<(usize, Shape)> = pads
         .iter()
         .zip(guarded(p, &pads))
-        .filter(|(_, keep)| *keep)
+        .filter(|(pad, keep)| match opts.vias_in_pads {
+            true => pad.too_small_for(intel::net_spec(p, &pad.item.net).via_diameter),
+            false => *keep,
+        })
         .filter_map(|(pad, _)| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
-    if !opts.vias_in_pads {
-        for (_, s) in &no_via_pads {
-            base.forbid_via(s, max_via_d / 2.0);
-        }
+    for (_, s) in &no_via_pads {
+        base.forbid_via(s, max_via_d / 2.0);
     }
     // Hole-to-hole spacing (DRC-019) around every drilled hole.
     let hole_min = c
@@ -1816,7 +1834,7 @@ fn match_group(
     open: &BTreeSet<&str>,
     placed: &mut [Placed],
 ) -> Vec<(String, String)> {
-    let nets: Vec<&str> = g.nets.iter().map(String::as_str).collect();
+    let nets: Vec<&str> = g.members().into_iter().map(String::as_str).collect();
     let note = |text: String| (g.name.clone(), format!("length group {}: {text}", g.name));
     if !placed.iter().any(|pl| nets.contains(&pl.net.as_str())) {
         return vec![];
@@ -1832,7 +1850,20 @@ fn match_group(
     }
     let length = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.nm);
     let longest = all.iter().map(length).fold(0.0, f64::max);
-    let tolerance = g.tolerance as f64;
+    let delay = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.ps);
+    let last = all.iter().map(delay).fold(0.0, f64::max);
+    let first = all.iter().map(delay).fold(f64::INFINITY, f64::min);
+    // The slowest layer turns the least length into the allowed delay.
+    let slow = netlen::track_delays(&env.p.pcb.board.stackup);
+    let slow = slow.into_iter().fold(1.0, f64::max);
+    let timed = g.max_skew_ps.map(|ps| (ps / slow * 1e6) as Nm);
+    let Some(tolerance) = g.tolerance.into_iter().chain(timed).min() else {
+        return vec![note(format!(
+            "about {:.0} ps between the slowest and the fastest net, not evaluated: no max_skew_ps is declared, so nothing was lengthened [DRC-040]",
+            last - first
+        ))];
+    };
+    let tolerance = tolerance as f64;
     let pairs = &env.p.constraints.diff_pairs;
     let (mut out, mut tuned) = (vec![], vec![]);
     for (net, way) in nets.iter().zip(&all) {
@@ -2363,9 +2394,6 @@ fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
 
 /// The first via of `pl` that touches an SMD pad it has to keep off (DRC-036).
 fn via_on_pad(env: &Env, pl: &Placed) -> Option<String> {
-    if env.opts.vias_in_pads {
-        return None;
-    }
     let through = pl.vias.iter();
     let through = through.map(|v| (*v, 0, env.layers.len() - 1, pl.via_diameter));
     let blind = pl.blind.iter().map(|(v, s)| (*v, s.lo, s.hi, s.diameter));
