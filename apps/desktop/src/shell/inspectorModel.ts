@@ -12,6 +12,7 @@ import { LAYER_COUNTS, layerKey, layerName, stackLayers } from "../layers";
 import { trackEdit, widthFromMm } from "../routeTool";
 import type { Command, CopperLayer, Id, Point, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
+import { trackLengthNm, viaLayerNames } from "../pcbNet";
 import { moveSymbolsTo } from "../tools/schematic/selection";
 import { sheetsInOrder } from "./sheets";
 
@@ -37,8 +38,12 @@ export interface SelectionRef {
   tracks: Id[];
   vias: Id[];
   zones: Id[];
+  /** PCB pads, each `<footprint id>:<pad number>`. */
+  pads: string[];
+  /** Nets highlighted on the PCB, by name. */
+  nets: string[];
 }
-export const NO_SELECTION: SelectionRef = { symbols: [], wires: [], labels: [], footprints: [], tracks: [], vias: [], zones: [] };
+export const NO_SELECTION: SelectionRef = { symbols: [], wires: [], labels: [], footprints: [], tracks: [], vias: [], zones: [], pads: [], nets: [] };
 export const selectionSize = (s: SelectionRef) => (Object.keys(NO_SELECTION) as (keyof SelectionRef)[]).reduce((n, k) => n + s[k].length, 0);
 
 export interface EditorContext {
@@ -289,7 +294,9 @@ function footprintFields(s: Snapshot, ids: Id[]): PropModel {
     title: fps.length === 1 ? `Footprint ${fps[0].refdes}` : plural(fps.length, "footprint"),
     fields: [
       { id: "refdes", label: "Designator", ...common(fps.map((f) => f.refdes)) },
+      { id: "value", label: "Value", ...common(fps.map((f) => s.project.schematic.symbols[f.symbol_id]?.value || "not set")) },
       { id: "component", label: "Component", ...common(fps.map((f) => f.component_id)) },
+      { id: "package", label: "Footprint", ...common(fps.map((f) => defOf(s, f.component_id)?.footprint?.name ?? "not in the project library")) },
       {
         id: "side",
         label: "Layer (side)",
@@ -451,6 +458,7 @@ function trackFields(s: Snapshot, ids: Id[]): PropModel {
           },
         },
       },
+      { id: "length", label: "Segment length", ...common(ts.map((t) => `${fmt(trackLengthNm(t))} mm`)) },
       { id: "a", label: "Start", ...common(ts.map((t) => pt(t.a))) },
       { id: "b", label: "End", ...common(ts.map((t) => pt(t.b))) },
       unavailable("lock", "Lock"),
@@ -491,9 +499,84 @@ function viaFields(s: Snapshot, ids: Id[]): PropModel {
       { id: "drill", label: "Drill (mm)", ...common(vs.map((v) => fmt(v.drill))) },
       { id: "diameter", label: "Diameter (mm)", ...common(vs.map((v) => fmt(v.diameter))) },
       { id: "span", label: "Span", ...common(vs.map(span)) },
+      { id: "layers", label: "Layers", ...common(vs.map((v) => viaLayerNames(s, v).join(" · "))) },
       unavailable("via-edit", "Change net, size or span", noEdit),
     ],
   };
+}
+
+const splitPad = (key: string): [string, string] => {
+  const i = key.indexOf(":");
+  return [key.slice(0, i), key.slice(i + 1)];
+};
+/** Names of the symbol pins on a pad ("VDD"), from the part's pin map; "" when it names none. */
+function pinName(s: Snapshot, componentId: string, pad: string): string {
+  const d = defOf(s, componentId);
+  return (d?.symbol.pins ?? [])
+    .filter((p) => (d?.pin_map ? d.pin_map[p.number]?.includes(pad) : p.number === pad) && p.name && p.name !== "~")
+    .map((p) => p.name)
+    .join(" / ");
+}
+
+/** A pad as placed (read-only: it belongs to the part's footprint definition). */
+function padFields(s: Snapshot, keys: string[]): PropModel {
+  const found = keys.flatMap((k) => {
+    const [fid, number] = splitPad(k);
+    const f = s.geometry.footprints.find((g) => g.id === fid);
+    const p = f?.pads.find((q) => q.number === number);
+    return f && p ? [{ f, p }] : [];
+  });
+  const row = (id: string, label: string, get: (x: (typeof found)[number]) => string): PropField => ({ id, label, ...common(found.map(get)) });
+  const copper = stackLayers(s.project.pcb.board.stackup).map((l) => layerName(l.layer));
+  return {
+    title: found.length === 1 ? `Pad ${found[0].f.refdes}.${found[0].p.number}` : plural(found.length, "pad"),
+    fields: [
+      row("component", "Component", ({ f }) => [f.refdes, s.project.schematic.symbols[f.symbol_id]?.value].filter(Boolean).join(" · ")),
+      row("number", "Pad", ({ p }) => p.number),
+      row("name", "Pin name", ({ f, p }) => pinName(s, s.project.pcb.footprints[f.id]?.component_id ?? "", p.number) || "none given"),
+      row("net", "Net", ({ p }) => p.net ?? "not connected"),
+      row("layers", "Layers", ({ f, p }) => (p.plated === false ? "none: bare hole" : p.kind === "tht" ? copper.join(" · ") : layerName(f.side))),
+      row("size", "Size", ({ p }) => `${fmt(p.size_x)} × ${fmt(p.size_y)} mm, ${p.shape}`),
+      row("drill", "Drill", ({ p }) => (p.drill === null ? "none (surface mount)" : `${fmt(p.drill)} mm${p.slot ? " slot" : ""}${p.plated === false ? ", not plated" : ""}`)),
+      row("position", "Position", ({ p }) => pt(p.position)),
+    ],
+  };
+}
+
+/** One pad of a selected footprint and the net it is on. */
+export interface PadRow {
+  footprintId: Id;
+  number: string;
+  name: string;
+  net: string | null;
+}
+/** What the inspector lists under the fields of ONE selected footprint: pads, and the part's ratings. */
+export function footprintDetails(s: Snapshot, sel: SelectionRef): { pads: PadRow[]; specs: PropField[] } | null {
+  if (selectionSize(sel) !== 1 || sel.footprints.length !== 1) return null;
+  const f = s.geometry.footprints.find((g) => g.id === sel.footprints[0]);
+  if (!f) return null;
+  const part = s.project.pcb.footprints[f.id]?.component_id ?? "";
+  const rows = new Map<string, PadRow>();
+  for (const p of f.pads) if (!rows.has(p.number)) rows.set(p.number, { footprintId: f.id, number: p.number, name: pinName(s, part, p.number), net: p.net });
+  const d = defOf(s, part);
+  return {
+    pads: [...rows.values()].sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })),
+    specs: [
+      ...(d?.ratings ?? []).map((r, i): PropField => ({ id: `rating-${i}`, label: r.name.replace(/_/g, " "), value: `${r.value} ${r.unit}${r.verified ? "" : " (not verified)"}` })),
+      ...(d?.datasheet ? [{ id: "datasheet", label: "Datasheet", value: d.datasheet }] : []),
+    ],
+  };
+}
+/** The net whose details the inspector lists: that of ONE selected track, via, pad or net. */
+export function selectionNet(s: Snapshot, sel: SelectionRef): string | null {
+  if (selectionSize(sel) !== 1) return null;
+  if (sel.nets.length) return sel.nets[0];
+  if (sel.tracks.length) return s.project.pcb.tracks[sel.tracks[0]]?.net || null;
+  if (sel.vias.length) return s.project.pcb.vias[sel.vias[0]]?.net || null;
+  if (sel.zones.length) return s.project.pcb.zones[sel.zones[0]]?.net || null;
+  if (!sel.pads.length) return null;
+  const [fid, number] = splitPad(sel.pads[0]);
+  return s.geometry.footprints.find((f) => f.id === fid)?.pads.find((p) => p.number === number)?.net ?? null;
 }
 
 /** F2 (M2): a zone's net, layer and clearance are edited with `EditZone` (a Batch for several). */
@@ -564,10 +647,13 @@ export function selectionModel(s: Snapshot, sel: SelectionRef): PropModel | null
       ],
     };
   const k = kinds[0];
-  const build = { symbols: symbolFields, footprints: footprintFields, wires: wireFields, labels: labelFields, tracks: trackFields, vias: viaFields, zones: zoneFields }[k];
+  const build = { symbols: symbolFields, footprints: footprintFields, wires: wireFields, labels: labelFields, tracks: trackFields, vias: viaFields, zones: zoneFields, pads: padFields, nets: netFields }[k];
   const m = build(s, sel[k]);
   return grouping ? { ...m, fields: [...m.fields, grouping] } : m;
 }
+
+/** A net's own rows are its details (`NetDetails`), listed below for a track, via or pad too. */
+const netFields = (_: Snapshot, names: string[]): PropModel => ({ title: names.length === 1 ? `Net ${names[0]}` : plural(names.length, "net"), fields: [] });
 
 const UNGROUPED = "none";
 const NEW_GROUP = "new";

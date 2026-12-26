@@ -1007,3 +1007,14 @@ button.danger { color: var(--err); border-color: var(--err); }
 /* A page opened in the system browser, or a small action beside text (ExternalUrl.tsx). */
 button.web-page { padding: 0; border: none; background: none; color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); white-space: nowrap; }
 button.web-page:hover:not(:disabled) { background: none; text-decoration-color: var(--accent); }
+
+/* PCB inspector lists: pads of a part, pads of a net. */
+.pad-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.pad-table th { text-align: left; font-weight: 500; color: var(--fg-dim); }
+.pad-table td, .pad-table th { padding: var(--s-quarter) var(--s-half); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.pad-links { display: flex; flex-wrap: wrap; gap: var(--s-quarter) var(--s-1); margin: 0; padding: 0; list-style: none; }
+.pad-table .link, .pad-links .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: var(--mono); font-size: var(--fs-xs); cursor: pointer; }
+.pad-table .link:hover, .pad-links .link:hover { text-decoration: underline; }
+
+/* Net highlight in the SVG fallback: everything off the net steps back (the canvas draws a veil). */
+.net-lit [data-track-id]:not(.net-hit), .net-lit .via:not(.net-hit), .net-lit .pad:not(.net-active), .net-lit .zone:not(.net-hit), .net-lit .airwire:not(.active) { opacity: 0.25; }

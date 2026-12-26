@@ -4,6 +4,7 @@
 // route is one revision and one undo step. Nothing here writes the project.
 import type { BendMode, ClearanceFeedback, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteRule, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize, ViaSpanRule } from "./types";
 import { layerKey, layerName, sameLayer, viaLayers } from "./layers";
+import { trackLengthNm } from "./pcbNet";
 
 /** One fixed piece of the route: segments on one layer, optionally starting with a via. */
 export interface RouteStep {
@@ -455,8 +456,8 @@ export const viaPresetValue = (v: ViaSize | null) => (v ? viaValue(v) : "");
 
 const segLen = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
-/** Total length (nm) of the committed tracks of `net`. */
-export const netTrackLength = (tracks: Track[], net: string) => tracks.filter((t) => t.net === net).reduce((s, t) => s + segLen(t.a, t.b), 0);
+/** Total length (nm) of the committed tracks of `net`, arc tracks along the arc. */
+export const netTrackLength = (tracks: Track[], net: string) => tracks.filter((t) => t.net === net).reduce((s, t) => s + trackLengthNm(t), 0);
 
 /** Length (nm) of the route being drawn: its fixed steps plus the engine's live proposal. */
 export function draftLength(d: RouteDraft | null, live: RouteStepReport | null): number {

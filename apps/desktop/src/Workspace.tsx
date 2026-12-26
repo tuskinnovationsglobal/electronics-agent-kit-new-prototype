@@ -26,6 +26,8 @@ import { BottomPanel, type BottomTab } from "./shell/BottomPanel";
 import { ManufacturingPanel } from "./shell/panels";
 import { ProjectOverview } from "./shell/ProjectOverview";
 import { LibraryDock } from "./shell/LibraryDock";
+import { netInfo, netShort } from "./pcbNet";
+import { requestPcbReveal, usePcbSelection } from "./pcbProbe";
 import { StatusBar } from "./shell/StatusBar";
 import { ExportDialog } from "./shell/ExportDialog";
 import { BomExportDialog, DocumentExportDialog } from "./shell/OutputDialogs";
@@ -680,6 +682,29 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const selectedSymbol = selected ? snapshot.project.schematic.symbols[selected] : undefined;
   const selLabel = selectedSymbol ? `${selectedSymbol.refdes} (${selectedSymbol.value})` : null;
 
+  // A net highlighted on the PCB, in one line, while the PCB is the active document.
+  const pcbSel = usePcbSelection();
+  const pcbNet = ctx === "pcb" ? (pcbSel?.net ?? null) : null;
+  const pcbNetText = useMemo(() => {
+    const n = pcbNet ? netInfo(snapshot, pcbNet, conn && conn.revision === revision ? conn.ratsnest : null) : null;
+    return n ? [pcbSel?.pad, netShort(n)].filter(Boolean).join(" · ") : null;
+  }, [snapshot, conn, pcbNet, pcbSel?.pad]);
+  // A pick on the PCB shows its details: Properties replaces the tab in front, and a closed right
+  // panel opens, unless the user closed it with a selection showing (then it stays closed until
+  // they open it again).
+  const keepRightClosed = useRef(false);
+  useEffect(() => {
+    if (rightOpen) keepRightClosed.current = false;
+  }, [rightOpen]);
+  const closeRight = () => {
+    keepRightClosed.current = true;
+    setRightOpen(false);
+  };
+  useEffect(() => {
+    if (!pcbSel || pcbSel.empty || pcbSel.origin === "external" || keepRightClosed.current) return;
+    showRight("properties", "pcb");
+  }, [pcbSel?.seq]);
+
   // "Show <view>" (menus, overview links, the panel's own picker) always shows (E1).
   const showSide = (v: SideView) => docks.patch(ctx, "left", { open: true, tab: v });
 
@@ -896,7 +921,10 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       const d = docs.find((x) => x.kind === "pcb");
       if (d) open(d.id);
       setActiveFinding(null);
-      setFocus({ n: Date.now(), objects: objs, location: null });
+      if (t.kind === "net" || t.kind === "component") {
+        setFocus(null);
+        requestPcbReveal(t.kind === "net" ? { kind: "net", name: t.name } : { kind: "component", ref: t.symbolId });
+      } else setFocus({ n: Date.now(), objects: objs, location: null });
       if (t.kind === "net") showNet(t.name);
       else setMessage(`${name}: selected and zoomed in the PCB`);
       return;
@@ -1048,7 +1076,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     showSide,
     toggleSide: () => setSideOpen((o) => !o),
     toggleBottom: () => setBottomOpen((o) => !o),
-    toggleRight: () => setRightOpen((o) => !o),
+    toggleRight: () => (rightOpen ? closeRight() : setRightOpen(true)),
     showBottom: (t) => setBottomTab(t),
     showRight: (t) => showRight(t),
     onTheme, resetLayout, onSettings: () => onSettings(),
@@ -1304,13 +1332,13 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
           <div />
         )}
         {rightOpen ? (
-          <RightDock pcb={ctx === "pcb"} tab={rightTab} onTab={(t) => showRight(t)} onClose={() => setRightOpen(false)}>
+          <RightDock pcb={ctx === "pcb"} tab={rightTab} onTab={(t) => showRight(t)} onClose={closeRight}>
             {rightTab === "filter" ? (
               <SelectionFilter />
             ) : rightTab === "layers" ? (
               <LayerManager snapshot={snapshot} view={layerView} unrouted={conn && conn.revision === revision ? conn.ratsnest.length : null} edit={edit.execute} busy={busy} fills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
             ) : (
-              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} />
+              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} />
             )}
           </RightDock>
         ) : (
@@ -1323,7 +1351,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         layer={ctx === "pcb" ? statusLayerName(status.layer) : null}
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
         drc={results.drc}
-        selection={selLabel ? `Selected ${selLabel}` : null}
+        selection={pcbNetText ?? (selLabel ? `Selected ${selLabel}` : null)}
         task={shownTask ? { text: taskPhase(shownTask, revision), title: taskTitle(shownTask) } : undefined}
         busy={busy}
         message={message}
@@ -1332,7 +1360,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         onMessages={() => (bottomOpen ? setBottomOpen(false) : setBottomTab("messages"))}
         rightOpen={rightOpen}
         rightLabel={rightTabs(ctx === "pcb").find((t) => t.id === rightTab)?.label ?? "Properties"}
-        onRight={() => setRightOpen((o) => !o)}
+        onRight={() => (rightOpen ? closeRight() : setRightOpen(true))}
       />
       </div>
       {dialog === "new" && <NewProjectDialog onOpened={onOpened} onLost={onClosed} onClose={() => setDialog(null)} />}
