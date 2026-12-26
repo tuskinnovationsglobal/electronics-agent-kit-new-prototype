@@ -26,8 +26,8 @@ fixes each, and a route laid without them is wrong wherever it is.
 
 1. every net with a pad on a part the finding names, as a whole net, and the other member of its declared
    pair. When that part moves, the tracks of these nets are the ones that become wrong.
-2. an area: the box around what both courtyards claim, or the courtyard of a part whose centre is off the board but which
-   reaches onto it. No new track or via enters it, on the side of the parts, or on every layer when one
+2. an area: the box around what both courtyards claim, and nothing for a part off the
+   board, which by the definition of ADR-0132 (`Project::unplaced()`) does not touch it. No new track or via enters it, on the side of the parts, or on every layer when one
    of them has holes. No automatic power pour is drawn over it.
 
 All other nets are routed. `AutoRoute` is refused when nothing is left of what was asked for. Holding

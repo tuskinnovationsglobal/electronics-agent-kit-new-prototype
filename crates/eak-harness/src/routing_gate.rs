@@ -13,9 +13,8 @@ use crate::design::{append_jsonl, fingerprint, read_jsonl, FLOW_DIR};
 use crate::flow::{self, Step};
 use crate::stage::WAIVERS;
 use crate::tools::{ErrorCode, Fail};
-use eak_core::geom::point_in_polygon;
 use eak_core::{CopperLayer, FootprintInstance, Id, Project, Rect, Side};
-use eak_engineering::{courtyards::Standing, netlist};
+use eak_engineering::netlist;
 use eak_manufacturing::GateWaiver;
 use eak_runtime::command::{HeldArea, RouteHold};
 use eak_runtime::{store, Command};
@@ -125,30 +124,22 @@ fn nets_of(parts: &[&FootprintInstance]) -> BTreeSet<String> {
     nets.filter(|n| !n.is_empty()).cloned().collect()
 }
 
-/// Parts whose centre is not on the board. A locked one stands where a person put it.
+/// Parts with no place on the board yet, by the one definition of ADR-0132: a connector that hangs
+/// over the edge is placed. A locked part stands where a person put it.
 fn off_board(p: &Project) -> Vec<Defect> {
-    let outline = p.pcb.board.outline_path();
-    let Some(board) = Rect::from_points(&outline).filter(|_| outline.len() >= 3) else {
-        return vec![];
-    };
-    let mut off: Vec<&FootprintInstance> = p
-        .pcb
-        .footprints
-        .values()
-        .filter(|f| !f.locked && !point_in_polygon(f.position, &outline))
-        .collect();
+    let waiting = p.unplaced();
+    let parts = waiting.iter().filter_map(|id| p.pcb.footprints.get(id));
+    let mut off: Vec<&FootprintInstance> = parts.filter(|f| !f.locked).collect();
     off.sort_by(|a, b| (&a.refdes, &a.id).cmp(&(&b.refdes, &b.id)));
     off.into_iter()
         .map(|f| {
             let parts = vec![f.id.clone()];
             let id = finding_id(OFF_BOARD, &parts, "");
-            let def = p.library.get(&f.component_id);
-            let court = def.and_then(|d| Standing::court(f, &d.footprint).area.bbox());
-            let court = court.filter(|r| r.intersects(&board));
             Defect {
                 kind: Kind::OffBoard,
                 message: format!("{} is not on the board", f.refdes),
-                area: court.map(|r| area(p, &id, &r, &[f])),
+                // Nothing of it touches the board.
+                area: None,
                 id,
                 parts,
                 refs: vec![f.refdes.clone()],
@@ -1072,6 +1063,33 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         let r = call(&mut e, "AutoRoute", json!({"nets": ["SIG"]}));
         assert_eq!(r["error"]["details"]["try"]["tool"], "AutoPlace", "{r}");
+    }
+
+    /// Regression: a connector with its centre past the board edge had its nets held, although DRC
+    /// treats it as placed (ADR-0132).
+    #[test]
+    fn a_connector_over_the_board_edge_holds_nothing() {
+        // The board ends at x = 60 mm; the part is about 3 mm wide.
+        let edge = |x: f64| {
+            board(&[
+                ("J1", "R_0603", x, 20.0, ["SIG", "SJ"]),
+                ("R1", "R_0603", 30.0, 20.0, ["SIG", "SR"]),
+            ])
+        };
+        let p = edge(60.4);
+        assert!(p.unplaced().is_empty());
+        let gate = Gate::of(&p, None, None).json();
+        assert!(gate["blockers"].as_array().unwrap().is_empty(), "{gate}");
+        // And the placement of the rest leaves it where it is.
+        let at = p.pcb.footprints["fp_0"].position;
+        let mut e = Engine::in_memory(p);
+        call(&mut e, "AutoPlace", json!({"only_unplaced": true}));
+        assert_eq!(e.project().pcb.footprints["fp_0"].position, at);
+        // Wholly beside the board it is not placed, and its nets wait.
+        let p = edge(80.0);
+        let gate = Gate::of(&p, None, None);
+        assert_eq!(gate.of_kind(Kind::OffBoard).len(), 1, "{}", gate.json());
+        assert!(gate.hold().nets.contains(&"SIG".to_string()));
     }
 
     /// Regression: the hint was to move a part out of the shield it belongs in.
