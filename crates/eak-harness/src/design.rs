@@ -1351,17 +1351,18 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         v["plan_id"] = json!(plan_id);
         return Ok(v);
     }
-    let max_class = crate::approval::class(engine, ctx, &command);
+    let admission = crate::approval::admit(engine, ctx, &command)?;
     let resp = engine.execute(CommandRequest {
         expected_revision: expected,
         actor: Actor::agent_in_session(&ctx.agent, &ctx.session_id),
         command,
         approval: Some(Approval {
-            approved_by: format!("harness-session:{}", ctx.session_id),
-            max_class,
+            approved_by: admission.approved_by(ctx),
+            max_class: admission.max_class,
             note: "standing approval of the user who started this agent session through the EAK harness".into(),
         }),
     });
+    let permission = admission.settle(engine, ctx, &resp);
     record(
         root,
         ctx,
@@ -1379,6 +1380,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
     let mut v = serde_json::to_value(&resp).map_err(storage)?;
     v["plan_id"] = json!(plan_id);
     v["next"] = json!("design_validate");
+    crate::tools::add_fields(&mut v, permission);
     Ok(v)
 }
 

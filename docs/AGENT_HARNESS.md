@@ -136,7 +136,7 @@ Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R18
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks`, `describe_circuit_block`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks`, `describe_circuit_block`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_impedance`: width and gap for a target on each layer of the stack-up), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `add_circuit_block` (the `AddCircuitBlock` command: a computed USB-C, LDO, MCU, I2C, LED, crystal, reset or divider circuit; `docs/agents/CIRCUIT_BLOCKS.md`), `import_ses`, `import_kicad_part`, `make_part` (a part from a package name and a pin table), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
 | `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
@@ -304,11 +304,31 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what you did not draw;
-a person runs `eak allow-destructive`), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
+`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what is not yours; see
+"Deleting"), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
 `internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision, 5 stopped at
 its time limit (the result is partial).
+
+## Deleting (ADR-0131)
+
+You may delete what is yours: what you created and no other agent changed in substance. A footprint
+belongs to whoever drew its symbol, not to whoever ran the sync or placed it. What a person drew or
+arranged is the person's.
+
+Another agent's tracks, vias, wires and net labels go without a person when the same command replaces
+them (new copper on the net and no connection lost; a new wire or label and every pin still on its
+net), or when they are at most 5 per owner and hour. The owner is told. Anything else is refused with
+`approval_required` and becomes a request:
+
+1. The refusal has `details.request.id`. Send `approval_status {"id":"apr-…","reason":"<why>","wait_s":50}`:
+   the person sees the objects and your reason in the EAK app, and the call returns when they decide.
+2. `approved`: send the same command again, unchanged, with the current `expected_revision`. It works once,
+   and only while the objects are as they were. `denied`: leave them and read the note.
+3. Do not repeat the refused command to ask again; it joins the same request. Do other work meanwhile.
+
+A decision and a deletion of your own objects by another agent also reach you as `notices` in the answer to
+your next call. A yes in chat is not an approval, and you cannot pass one on: point the person to the app.
 
 ## Propose mode (ADR-0051)
 
