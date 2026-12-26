@@ -338,7 +338,6 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
         out
     };
 
-
     // Which gap each ball takes: a matching, so that no ball is shut out by another's choice
     // when there is a way to serve both. Priority nets first, then from the inside out, because the
     // inner balls have no other way.
