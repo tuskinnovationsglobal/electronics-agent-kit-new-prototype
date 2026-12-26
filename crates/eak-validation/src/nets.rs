@@ -5,7 +5,7 @@
 use crate::design_review::{converter_drives, input_name, kind_of, leading_value, Kind};
 use crate::erc::is_ground_net;
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
-use eak_core::{geom::to_mm, ComponentDef, Id, PinType, Point, Project};
+use eak_core::{geom::to_mm, ComponentDef, PinType, Point, Project};
 use eak_engineering::netlist::{self, Net, Netlist};
 use eak_engineering::placement_intel::is_power;
 use std::collections::{BTreeMap, BTreeSet};
