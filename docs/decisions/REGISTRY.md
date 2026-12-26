@@ -9,7 +9,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
 | DRC rule | DRC-041 | From DRC-042: open stacks | **DRC-042** |
-| ERC rule | ERC-032 | From ERC-040: open stacks | **ERC-033** (to 039) |
+| ERC rule | ERC-035 | ERC-033: #275. From ERC-040: open stacks | **ERC-036** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-016 | none | **SCH-017** |
 | ADR | 0114 | 0101 to 0113: open stacks | **0115** |
@@ -30,6 +30,9 @@ gap in the numbers needs a change to that check first.
   0086 (#245), 0087 (branch `fable/hs-sizing`), 0089 (branch `fable/hs-skew`), 0090 to 0098 (#232), 0099 (branch `fable/hs-length-groups`), 0100 (branch `fable/hs-protect`), 0103 (#287), 0114 (branch `fable/hs-protect`).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
+- **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
+- **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
+- **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

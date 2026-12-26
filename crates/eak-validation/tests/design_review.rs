@@ -447,3 +447,101 @@ fn erc_032_wants_a_resistance_in_series_with_an_led() {
     b.part("CONN_1x02_P2.54", "J1", "", "1=A1 2=GND");
     unknown(&b.done(), "ERC-032", "leaves through J1");
 }
+
+// ---- ERC-003, ERC-004, ERC-014, ERC-034, ERC-035 (ADR-0105)
+
+/// `component` with some pins retyped.
+fn retyped(b: &mut Board, base: &str, id: &str, names: &str, types: &[PinType]) {
+    let mut def = builtin::get(base).expect("built-in part");
+    def.id = id.into();
+    def.name = id.into();
+    def.category = "MCU".into();
+    let pins = def.symbol.pins.iter_mut().zip(names.split_whitespace());
+    for ((pin, name), t) in pins.zip(types) {
+        pin.name = name.into();
+        pin.electrical_type = *t;
+    }
+    b.run(C::UpsertComponentDefinition {
+        definition: Box::new(def),
+    });
+}
+
+const HEADER: &str = "CONN_1x04_P2.54";
+
+#[test]
+fn a_supply_is_followed_through_series_parts_to_its_source() {
+    use PinType::*;
+    let board = |series: &str, value: &str| {
+        let mut b = Board::new();
+        let types = [PowerIn, PowerIn, Bidirectional, Bidirectional];
+        retyped(&mut b, HEADER, "CHIP", "VDD GND IO1 IO2", &types);
+        b.part("CONN_1x02_P2.54", "J1", "", "1=5V 2=GND");
+        b.part(series, "X1", value, "1=5V 2=VDDA");
+        b.part("CHIP", "U1", "", "1=VDDA 2=GND");
+        b.done()
+    };
+    assert!(found(&board("R_0603", "2R2"), "ERC-003").is_empty());
+    let pulled = found(&board("R_0603", "10k"), "ERC-003");
+    assert_eq!(pulled.len(), 1, "a pull-up feeds nothing: {pulled:?}");
+    assert!(pulled[0].message.contains("VDDA"));
+}
+
+#[test]
+fn outputs_of_one_part_with_one_name_are_one_driver() {
+    use PinType::*;
+    let board = |second: &str| {
+        let mut b = Board::new();
+        let types = [PowerOut, PowerOut, PowerIn, PowerIn];
+        let names = format!("VDD1.8 {second} VDD GND");
+        retyped(&mut b, HEADER, "PHY", &names, &types);
+        b.part("PHY", "U6", "", "1=PHY_1V8 2=PHY_1V8 4=GND");
+        b.done()
+    };
+    assert!(found(&board("VDD1.8"), "ERC-004").is_empty());
+    assert_eq!(found(&board("VOUT"), "ERC-004").len(), 1);
+}
+
+#[test]
+fn a_strap_tied_to_a_rail_is_one_warning() {
+    use PinType::*;
+    let mut b = Board::new();
+    let supply = [PowerIn, PowerIn, PowerIn, PowerIn];
+    retyped(&mut b, HEADER, "LOAD", "VDD1 VDD2 VDD3 VDD4", &supply);
+    let strap = [Bidirectional, PowerIn, PowerIn, PowerIn];
+    retyped(&mut b, HEADER, "CHIP", "STRAP VDD GND GND2", &strap);
+    b.part("LOAD", "U1", "", "1=3V3 2=3V3 3=3V3 4=3V3");
+    b.part("CHIP", "U2", "", "1=3V3 2=3V3 3=GND 4=GND");
+    assert_eq!(found(&b.done(), "ERC-014").len(), 1);
+}
+
+#[test]
+fn a_name_used_once_is_reported_unless_the_pin_is_marked() {
+    let mut b = Board::new();
+    b.part("CONN_1x02_P2.54", "J1", "", "1=NRST 2=GND");
+    b.part("R_0603", "R1", "10k", "1=U7_RESET 2=GND");
+    let p = b.done();
+    let f = found(&p, "ERC-034");
+    assert_eq!(f.len(), 2, "both ends of the broken reset line: {f:?}");
+    assert!(f.iter().any(|x| x.message.contains("U7_RESET")));
+    // Spelled alike they are one net.
+    let mut b = Board::new();
+    b.part("CONN_1x02_P2.54", "J1", "", "1=NRST 2=GND");
+    b.part("R_0603", "R1", "10k", "1=NRST 2=GND");
+    assert!(found(&b.done(), "ERC-034").is_empty());
+}
+
+#[test]
+fn a_microcontroller_needs_a_way_to_be_programmed() {
+    use PinType::*;
+    let board = |header: &str| {
+        let mut b = Board::new();
+        let types = [PowerIn, PowerIn, Bidirectional, Bidirectional];
+        retyped(&mut b, HEADER, "CHIP", "VDD GND SWDIO SWCLK", &types);
+        b.part("CHIP", "U1", "", "1=3V3 2=GND 3=SWDIO 4=SWCLK");
+        b.part(HEADER, "J1", "", header);
+        b.done()
+    };
+    assert!(found(&board("1=3V3 2=GND 3=SWDIO 4=SWCLK"), "ERC-035").is_empty());
+    let f = one(&board("1=3V3 2=GND"), "ERC-035", &["U1", "programmed"]);
+    assert!(f.suggested_fix.unwrap().contains("header"));
+}

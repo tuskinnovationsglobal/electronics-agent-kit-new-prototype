@@ -202,40 +202,30 @@ pub fn run(p: &Project) -> Report {
             .iter()
             .filter(|p| p.electrical_type == PinType::PowerIn)
             .collect();
-        if !power_in.is_empty() && drivers.is_empty() && !net.has_power_port && connected {
-            // Where the rail enters the board: a connector pin on the net. Library connector
-            // pins are passive (as in KiCad), so the entry needs an explicit power port, the
-            // EAK equivalent of a PWR_FLAG.
-            let entry = net.pins.iter().find(|pin| {
-                p.schematic
-                    .symbols
-                    .get(&pin.symbol_id)
-                    .and_then(|s| p.library.get(&s.component_id))
-                    .is_some_and(|d| d.category == "Connector")
-            });
-            let how = match entry {
-                Some(e) => format!(
-                    "{} enters through {}.{}: mark it as the supply with {{\"type\":\"LabelPin\",\"symbol_id\":\"{}\",\"pin\":\"{}\",\"name\":\"{}\",\"kind\":\"power\"}} (power port, the PWR_FLAG equivalent). ",
-                    net.name, e.refdes, e.pin_name, e.symbol_id, e.pin, net.name
-                ),
-                None => String::new(),
-            };
+        // A power port names a rail; it does not feed it (ADR-0105). Ground is the reference.
+        let reference = is_ground_net(&net.name) && net.has_power_port;
+        if !power_in.is_empty() && connected && !reference && !crate::nets::driven(p, &nl, net) {
             f.push(
                 finding(
                     "ERC-003",
                     Error,
-                    format!("net {} feeds power input pin(s) {} but nothing drives it (no power output pin or power port)", net.name, power_in.iter().map(|p| format!("{}.{}", p.refdes, p.pin_name)).collect::<Vec<_>>().join(", ")),
+                    format!("net {} feeds power input pin(s) {} but nothing feeds it: no power output, connector or battery is on it, directly or through a diode, inductor, fuse, transistor or small resistor", net.name, power_in.iter().map(|p| format!("{}.{}", p.refdes, p.pin_name)).collect::<Vec<_>>().join(", ")),
                     power_in.iter().map(|p| p.symbol_id.clone()).collect(),
                     pin_at(&power_in[0].symbol_id, &power_in[0].pin),
                 )
                 .key(&net_key)
                 .fix(format!(
-                    "{how}Connect {} to a source (a regulator or connector power output pin), or add a power port for {} (LabelPin or AddNetLabel with \"kind\":\"power\") if the rail is supplied from outside this schematic.",
-                    net.name, net.name
+                    "Bring {} to its source: a regulator output, or the connector, terminal or test point where it enters the board. A power port only names the net.",
+                    net.name
                 )),
             );
         }
-        if outputs.len() > 1 {
+        // Pins of one part with one name (two VDD1.8 outputs) are one driver.
+        let sources: BTreeSet<(&str, &str)> = outputs
+            .iter()
+            .map(|p| (p.symbol_id.as_str(), p.pin_name.as_str()))
+            .collect();
+        if sources.len() > 1 {
             f.push(
                 finding(
                     "ERC-004",
@@ -261,6 +251,9 @@ pub fn run(p: &Project) -> Report {
             );
         }
         // ERC-014: pin-to-pin conflict matrix (pairs ERC-004 does not already report).
+        // A warning is reported once per bidirectional pin, whatever number of supply pins share
+        // the rail: a strap tied to 3V3 is one question.
+        let mut warned: BTreeSet<(&str, &str)> = BTreeSet::new();
         let mut pairs_seen = BTreeSet::new();
         for (i, a) in net.pins.iter().enumerate() {
             for b in &net.pins[i + 1..] {
@@ -270,6 +263,13 @@ pub fn run(p: &Project) -> Report {
                 let pa = format!("{}.{}", a.refdes, a.pin_name);
                 let pb = format!("{}.{}", b.refdes, b.pin_name);
                 if !pairs_seen.insert((pa.clone(), pb.clone())) {
+                    continue;
+                }
+                let soft = match a.electrical_type {
+                    PinType::Bidirectional => a,
+                    _ => b,
+                };
+                if sev == Warning && !warned.insert((&soft.symbol_id, &soft.pin)) {
                     continue;
                 }
                 f.push(
@@ -375,23 +375,7 @@ pub fn run(p: &Project) -> Report {
             );
         }
         if net.label_names.len() > 1 {
-            f.push(
-                finding(
-                    "ERC-005",
-                    Warning,
-                    format!(
-                        "one net carries several names: {}",
-                        net.label_names.join(", ")
-                    ),
-                    net.label_ids.clone(),
-                    label_at(&net.label_ids),
-                )
-                .key(&net_key)
-                .fix(format!(
-                    "Keep one name for this net: rename or remove the extra labels ({}), or separate the wires if they were not meant to be joined.",
-                    net.label_names.join(", ")
-                )),
-            );
+            f.push(crate::nets::several_names(p, net, label_at(&net.label_ids)).key(&net_key));
         }
         if net.pins.is_empty() {
             f.push(
@@ -552,6 +536,8 @@ pub fn run(p: &Project) -> Report {
             );
         }
     }
+    crate::nets::lone_names(p, &nl, &nc_pins, &mut f);
+    crate::nets::no_way_in(p, &nl, &mut f);
     // Resistor values must be numeric.
     for s in p.schematic.symbols.values() {
         if let Some(def) = p.library.get(&s.component_id) {
@@ -592,7 +578,7 @@ pub fn run(p: &Project) -> Report {
         rule(
             "ERC-003",
             "Undriven power input",
-            "PowerIn pins need a PowerOut pin or power port on the net",
+            "nets with PowerIn pins are fed by a PowerOut pin, a connector, a battery or a test point, directly or through a series part; a power port only names the net",
             "EAK",
         ),
         rule(
@@ -601,7 +587,12 @@ pub fn run(p: &Project) -> Report {
             "more than one Output/PowerOut on a net",
             "EAK",
         ),
-        rule("ERC-005", "Multiple net names", "", "EAK"),
+        rule(
+            "ERC-005",
+            "Multiple net names",
+            "one name per net (warning); two supplies, or a supply and ground, on one net are a short (error)",
+            "EAK",
+        ),
         rule("ERC-006", "Duplicate reference designator", "", "EAK"),
         rule("ERC-007", "Unannotated symbol", "", "EAK"),
         rule("ERC-008", "Dangling wire", "", "EAK"),
@@ -661,6 +652,7 @@ pub fn run(p: &Project) -> Report {
     ];
     rules.extend(crate::stress::rules());
     rules.extend(crate::design_review::rules());
+    rules.extend(crate::nets::rules());
     let not_implemented = vec![
         "Pin-conflict cells for EasyEDA pin types EAK does not have (open emitter, ground, high impedance, terminator, undefined): OE-OUT, OE-OC, OE-OE, Power-OE, Ground-IN/OUT/BI/Power, HiZ-IN/OUT/Power and every Undefined pairing".into(),
         "Bus contention timing between tri-state/bidirectional drivers".into(),
