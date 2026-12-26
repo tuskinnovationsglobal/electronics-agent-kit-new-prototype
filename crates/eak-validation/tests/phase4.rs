@@ -290,10 +290,13 @@ fn dfm_profile_is_sourced_and_reference_board_passes() {
     let r = dfm::run(&p, &fab);
     assert_eq!(r.check, "DFM");
     assert_eq!(r.errors, 0, "{:?}", r.findings);
-    let ids: Vec<String> = (1..=11).map(|i| format!("DFM-{i:03}")).collect();
+    let ids: Vec<String> = (1..=12).map(|i| format!("DFM-{i:03}")).collect();
     declared(&r, &ids.iter().map(String::as_str).collect::<Vec<_>>());
-    // DFM-011 is about the assembler, not the fabricator.
-    let mut fab_rules = r.rules.iter().filter(|x| x.id != "DFM-011");
+    // DFM-011 is about the assembler and DFM-012 about the test bench, not the fabricator.
+    let mut fab_rules = r
+        .rules
+        .iter()
+        .filter(|x| !matches!(x.id.as_str(), "DFM-011" | "DFM-012"));
     assert!(fab_rules.all(|x| x.source.contains(&fab.source_url)));
     assert!(!r.not_implemented.is_empty());
     assert!(r.limitations.iter().any(|l| l.contains("verified = false")));
