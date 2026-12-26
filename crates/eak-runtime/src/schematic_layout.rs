@@ -807,10 +807,8 @@ impl<'a> Ctx<'a> {
     fn supply_pins(&self, block: &Block, rail: usize) -> usize {
         let a = &self.parts[block.anchor];
         let pins = a.nets.iter().zip(&a.types);
-        pins.filter(|(n, t)| {
-            **n == Some(rail) && matches!(t, PinType::PowerIn | PinType::PowerOut)
-        })
-        .count()
+        pins.filter(|(n, t)| **n == Some(rail) && matches!(t, PinType::PowerIn | PinType::PowerOut))
+            .count()
     }
 
     /// The block whose supply pin a capacitor without a group was wired to, else was drawn close
