@@ -132,7 +132,13 @@ jobs:
       - name: Draw and compare
         env:
           EAK_SCHEMATIC_RENDERS: ${{ runner.temp }}/schematic-renders
-        run: cargo test -p eak-harness --test schematic_golden -p eak-validation --test schematic_layout -p eak-runtime --test tidy_sheet --locked --no-fail-fast -- --nocapture
+        run: |
+          failed=0
+          cargo test -p eak-harness --test schematic_golden --locked -- --nocapture || failed=1
+          cargo test -p eak-validation --lib --test schematic_layout --test circuit_blocks --locked --no-fail-fast || failed=1
+          cargo test -p eak-runtime --lib --tests --locked --no-fail-fast || failed=1
+          cargo test -p eak-engineering --lib schematic --locked || failed=1
+          exit $failed
       - uses: actions/upload-artifact@v4
         if: always()
         with:

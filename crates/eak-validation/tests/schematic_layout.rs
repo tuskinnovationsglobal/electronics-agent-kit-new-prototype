@@ -387,12 +387,12 @@ fn serves(p: &Project, cap: &str) -> Option<String> {
 fn beside(p: &Project, cap: &str) -> String {
     let at = |id: &str| body(p, &p.schematic.symbols[id]).center();
     let cap = at(&format!("sym_{cap}"));
-    let far = |u: &&str| {
+    let far = |u: &str| {
         let u = at(u);
         (((u.0 - cap.0).hypot(u.1 - cap.1)) * 100.0) as i64
     };
     let ics = ["sym_U1", "sym_U2", "sym_U3", "sym_U4"];
-    ics.iter().min_by_key(far).unwrap().to_string()
+    ics.iter().min_by_key(|u| far(u)).unwrap().to_string()
 }
 
 #[test]
