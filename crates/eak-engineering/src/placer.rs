@@ -1527,7 +1527,8 @@ impl<'a> Model<'a> {
                         s.at.y += dy * axis.y * far * MM;
                     }
                     let mut seated = movable.iter().filter_map(|i| Some((*i, next.seats[*i]?)));
-                    let legal = seated.all(|(i, s)| self.legal(&next, i, s)) && length(&next) <= longest;
+                    let legal =
+                        seated.all(|(i, s)| self.legal(&next, i, s)) && length(&next) <= longest;
                     let cost = if legal { score(&next) } else { Cost::MAX };
                     if cost >= now {
                         break;
