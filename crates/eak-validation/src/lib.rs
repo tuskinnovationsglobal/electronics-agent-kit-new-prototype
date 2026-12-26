@@ -5,6 +5,7 @@
 //! that are not implemented (unknown is never reported as pass).
 
 pub mod causes;
+pub mod clock;
 mod connector_text;
 mod courtyard_overlap;
 mod current;
@@ -13,6 +14,7 @@ pub mod dfm;
 pub mod digest;
 pub mod drc;
 pub mod erc;
+pub mod fast;
 pub mod footprint;
 pub mod gates;
 mod hardware_room;
@@ -22,6 +24,7 @@ pub mod mech;
 pub mod memo;
 mod nets;
 mod pairs;
+pub mod partial;
 pub mod pin_pad;
 mod plane_return;
 mod plane_webs;

@@ -10,6 +10,7 @@ use eak_core::{Pcb, Project};
 use eak_engineering::netlist::{self, Netlist};
 use eak_runtime::store::{self, EntryKind, EntryState, JournalEntry, JOURNAL_FILE};
 use eak_runtime::{delta, Actor, Command, CommandRequest, Engine};
+use eak_validation::partial;
 use eak_validation::report::project_hash;
 use eak_validation::{Finding, Report, Severity};
 use serde::de::IgnoredAny;
@@ -289,7 +290,12 @@ pub fn annotate(dir: Option<&Path>, p: &Project, reports: &mut [Report]) {
             .max_by_key(|op| op.revision)
     };
     for r in reports.iter_mut() {
-        let before = earlier(dir, &p.id, &r.check, p.revision);
+        // A partial run has no evidence of its own; its findings are those of the DRC.
+        let check = match r.check.as_str() {
+            partial::CHECK => "drc",
+            check => check,
+        };
+        let before = earlier(dir, &p.id, check, p.revision);
         let known: BTreeMap<&str, &EarlierFinding> = before
             .iter()
             .flat_map(|b| &b.findings)

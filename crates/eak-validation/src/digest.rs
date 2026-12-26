@@ -200,9 +200,15 @@ pub fn report(r: &Report, q: &Query) -> Value {
     out["findings_shown"] = json!(shown.len());
     out["findings"] = json!(shown);
     if !all {
+        let call = match r.coverage {
+            Some(_) => "the same call with \"cause\":\"<id>\"".to_string(),
+            None => format!(
+                "run_check {{\"check\":\"{}\",\"cause\":\"<id>\"}}",
+                r.check.to_lowercase()
+            ),
+        };
         out["more"] = json!(format!(
-            "the first findings of each cause are shown: run_check {{\"check\":\"{}\",\"cause\":\"<id>\"}} lists all of one cause, \"full\":true lists everything",
-            r.check.to_lowercase()
+            "the first findings of each cause are shown: {call} lists all of one cause, \"full\":true lists everything"
         ));
     }
     out["not_evaluated"] = json!(rows(r, |_| true));
@@ -221,7 +227,10 @@ fn rows(r: &Report, keep: impl Fn(&str) -> bool) -> Vec<Value> {
     kept.map(|n| {
         let mut v = json!(n);
         if n.count > 0 {
-            let check = r.check.to_lowercase();
+            let check = match r.coverage {
+                Some(_) => "drc".to_string(),
+                None => r.check.to_lowercase(),
+            };
             v["full_list"] = json!(format!(
                 "run_check {{\"check\":\"{check}\",\"not_evaluated\":\"{}\"}}",
                 n.rule_id

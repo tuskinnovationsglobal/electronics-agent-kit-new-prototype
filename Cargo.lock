@@ -1009,6 +1009,7 @@ dependencies = [
 name = "eak-harness"
 version = "0.2.0"
 dependencies = [
+ "eak-bench",
  "eak-core",
  "eak-engineering",
  "eak-intelligence",

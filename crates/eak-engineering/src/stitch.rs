@@ -21,10 +21,9 @@
 //! (no via-in-pad), and DESK's 10 mm bottom-layer link tracks are not drawn (the refilled pour
 //! joins the via). The result is a proposal applied as one typed command; connectivity is then judged by `eak-validation` (DRC-004/013), never here.
 
-use crate::copper::{
-    core_center, distance, fill_zone_raw, CopperItem, Core, ItemKind, Shape, ZoneFill,
-};
+use crate::copper::{core_center, distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use crate::current::solid_pads;
+use crate::fill::Filler;
 use crate::ipc;
 use crate::pad_via;
 use crate::route_rules::{BoardRules, Obstacles};
@@ -391,15 +390,11 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             .copied()
             .unwrap_or(1)
     };
+    let filler = Filler::new(p, &copper);
     let mut ctx = Ctx {
         board: BoardRules::new(p),
         placed: vec![],
-        pours: p
-            .pcb
-            .zones
-            .keys()
-            .filter_map(|id| fill_zone_raw(p, id, &copper))
-            .collect(),
+        pours: p.pcb.zones.keys().filter_map(|id| filler.raw(id)).collect(),
         strong: strong_nets(p),
     };
     let power = solid_pads(p);
@@ -410,7 +405,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             .zones
             .values()
             .filter(|z| &z.net == net)
-            .filter_map(|z| fill_zone_raw(p, &z.id, &copper))
+            .filter_map(|z| filler.raw(&z.id))
             .collect();
         let layers: BTreeSet<CopperLayer> = fills.iter().map(|f| f.layer).collect();
         let spec = net_spec(p, net);
@@ -868,7 +863,7 @@ mod tests {
             let copper = crate::copper::obstacles(&done);
             let zones = done.pcb.zones.keys();
             let fills: Vec<ZoneFill> = zones
-                .filter_map(|id| fill_zone_raw(&done, id, &copper))
+                .filter_map(|id| crate::copper::fill_zone_raw(&done, id, &copper))
                 .collect();
             for pad in copper.iter().filter(|i| i.kind == ItemKind::Pad) {
                 assert!(tapped(&copper, &fills, pad, |_| false), "{}", pad.sub);

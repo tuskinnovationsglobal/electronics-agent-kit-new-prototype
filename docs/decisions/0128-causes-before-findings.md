@@ -26,7 +26,8 @@
   - **Small by default.** `run_check`, and `run_erc` and `run_drc` in the app, print the causes, the
     first findings of each, and cut lists of more than 20 names to six and a count. `cause`, `rules`,
     `net`, `owner`, `zone`, `introduced_since`, `not_evaluated` and `full` give the rest. The saved
-    evidence holds every finding and the whole lists (`full_lists`).
+    evidence holds every finding and the whole lists (`full_lists`). A partial DRC (ADR-0123) is
+    printed the same way, with its coverage; `rules` narrows a DRC and filters the other checks.
   - **Summarising never changes a verdict.** Severities, counts, rule states and gates are computed
     from the findings as before. The rules of each gate are one table that the gate and the causes
     both read. The fingerprint of a release waiver covers the uncut lists.

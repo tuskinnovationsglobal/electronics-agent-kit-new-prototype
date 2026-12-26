@@ -514,7 +514,7 @@ export type Command =
   | { type: "ResolveRequirementConflict"; path: string; keep: number; owner: string; note: string | null }
   | { type: "ClassifyDomain" }
   | { type: "UpsertRequirementItem"; item_id: string | null; kind: ReqItemKind; name: string; parent: string | null }
-  | { type: "Batch"; commands: Command[]; label?: string | null };
+  | { type: "Batch"; commands: Command[]; label?: string | null; reject_if_new?: string[] };
 
 export interface CommandError {
   code: string;
@@ -623,7 +623,7 @@ export interface Report {
   /** ADR-0128; absent in reports saved before it. */
   causes?: Cause[];
   findings: Finding[];
-  outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS" | "ERRORS";
+  outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS" | "ERRORS" | "INCOMPLETE";
   errors: number;
   warnings: number;
   not_implemented: string[];

@@ -291,6 +291,7 @@ mod tests {
         let batch = |commands| Command::Batch {
             commands,
             label: None,
+            reject_if_new: vec![],
         };
         let edit = place("R_0603", 101.6);
         let mixed = batch(vec![edit.clone(), Command::SyncSchematicToPcb]);

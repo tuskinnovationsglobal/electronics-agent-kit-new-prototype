@@ -150,18 +150,21 @@ fn spec(name: &str, category: Category, description: &str, schema: Value) -> Too
 }
 
 /// The arguments of `run_check`: the check, and what to show of its report (ADR-0128).
-fn check_args(check: Value) -> Value {
-    json!({
-        "check": check,
+fn check_args() -> Value {
+    let mut v = crate::quick::schema();
+    let show = json!({
         "cause": str_schema("all findings of this cause (C-...)"),
-        "rules": {"type": "array", "items": {"type": "string"}, "description": "only these rule ids"},
-        "net": str_schema("only this net"),
-        "owner": str_schema("only this author's objects: agent name or journal label"),
-        "zone": str_schema("only this schematic sheet, by name"),
-        "introduced_since": {"type": "integer", "minimum": 0, "description": "only findings new since this revision"},
+        "net": str_schema("show only this net"),
+        "owner": str_schema("show only this author's objects: agent name or journal label"),
+        "zone": str_schema("show only this schematic sheet, by name"),
+        "introduced_since": {"type": "integer", "minimum": 0, "description": "show only what an edit from this revision on brought"},
         "not_evaluated": str_schema("a rule id: all that it could not judge"),
         "full": {"type": "boolean", "description": "every finding and list; can be large"},
-    })
+    });
+    for (key, schema) in show.as_object().into_iter().flatten() {
+        v[key] = schema.clone();
+    }
+    v
 }
 
 fn empty() -> Value {
@@ -271,8 +274,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "run_check",
         Validation,
-        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. No errors does not prove the design correct.",
-        props(check_args(json!({"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"]})), &["check"]),
+        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
+        props(check_args(), &["check"]),
     ));
     v.push(spec(
         "run_gates",
@@ -849,6 +852,9 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
         CommandError::NothingTo(_) => (ErrorCode::NothingToDo, Value::Null),
+        CommandError::NewFindings { findings, .. } => {
+            (ErrorCode::Precondition, crate::quick::refused(findings))
+        }
     };
     Fail(code, e.to_string(), details)
 }
@@ -1088,10 +1094,7 @@ fn dispatch(
         Category::Validation if spec.name == crate::eyes::READABILITY => {
             crate::eyes::readability(engine, args)
         }
-        Category::Validation => {
-            let check = args.get("check").and_then(Value::as_str).unwrap_or("");
-            run_checks(engine, check, args)
-        }
+        Category::Validation => run_check(engine, args),
         Category::Manufacturing => export(engine, args),
         Category::Simulation => simulation(engine, &spec.name, args),
         Category::Read if crate::eyes::draws(&spec.name) => {
@@ -1171,10 +1174,7 @@ fn propose_mode(
                 Category::Validation if spec.name == crate::eyes::READABILITY => {
                     crate::eyes::readability(&mut view, args)
                 }
-                Category::Validation => {
-                    let check = args.get("check").and_then(Value::as_str).unwrap_or("");
-                    run_checks(&mut view, check, args)
-                }
+                Category::Validation => run_check(&mut view, args),
                 _ => simulation(&mut view, &spec.name, args),
             };
             if let Ok(Value::Object(m)) = &mut r {
@@ -1235,6 +1235,7 @@ fn build_ses_batch_command(args: &Value) -> Result<(eak_runtime::Command, Vec<St
         eak_runtime::Command::Batch {
             commands,
             label: Some(format!("Import Specctra .ses ({})", parsed.session_name)),
+            reject_if_new: vec![],
         },
         parsed.unmapped_layers,
     ))
@@ -1436,6 +1437,15 @@ pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
     CHECKS.iter().map(|c| report_of(c, p)).collect()
 }
 
+/// The tool `run_check`: a whole check, or the part of the DRC that was asked for.
+fn run_check(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
+    if let Some(partial) = crate::quick::partial_check(engine, args)? {
+        return Ok(partial);
+    }
+    let check = args.get("check").and_then(Value::as_str).unwrap_or("");
+    run_checks(engine, check, args)
+}
+
 /// Runs the checks, stores the whole reports as evidence and returns what `args` asks to see.
 pub(crate) fn run_checks(engine: &mut Engine, check: &str, args: &Value) -> Result<Value, Fail> {
     let query = Query::from_args(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
@@ -1528,7 +1538,7 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str, args: &Value) -> Resu
 }
 
 /// A filter that names nothing in these reports is a mistake, not an empty result.
-fn known_filters(reports: &[eak_validation::Report], q: &Query) -> Result<(), Fail> {
+pub(crate) fn known_filters(reports: &[eak_validation::Report], q: &Query) -> Result<(), Fail> {
     let known = |id: &String| reports.iter().any(|r| r.rules.iter().any(|x| x.id == *id));
     let unknown = q.rules.iter().chain(&q.not_evaluated).find(|id| !known(id));
     if let Some(id) = unknown {

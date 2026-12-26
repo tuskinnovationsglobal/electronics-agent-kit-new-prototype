@@ -1132,11 +1132,18 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         Batch { .. } => (
             D::Mixed,
-            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps; the batch needs approval for its riskiest step.",
+            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps; the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
             obj(
                 &[
                     ("commands", array(batch_step(), "steps, applied in order")),
                     ("label", nullable(string("short history label, e.g. 'Move 3 parts'"))),
+                    (
+                        "reject_if_new",
+                        array(
+                            json!({"type": "string", "enum": eak_validation::fast::RULES}),
+                            "refuse the batch if it brings a new finding of these",
+                        ),
+                    ),
                 ],
                 &["commands"],
             ),
@@ -1759,6 +1766,7 @@ pub fn command_samples() -> Vec<Command> {
                 Command::annotate(),
             ],
             label: Some("Move".into()),
+            reject_if_new: vec!["DRC-003".into()],
         },
     ]
 }
@@ -1943,7 +1951,8 @@ mod tests {
                     },
                     Command::annotate()
                 ],
-                label: None
+                label: None,
+                reject_if_new: vec![],
             }
         );
         // A malformed step is reported, not dropped.

@@ -181,6 +181,8 @@ pub enum Outcome {
     /// Every implemented rule ran and produced no error. Does not prove correctness.
     NoErrorsInImplementedChecks,
     Errors,
+    /// No error, but only part of the rules or of the design was looked at (`Report::coverage`).
+    Incomplete,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,6 +217,10 @@ pub struct Report {
     /// Worst rule state; `UNKNOWN` in reports written before per-rule states existed.
     #[serde(default)]
     pub overall: CheckState,
+    /// What a run over part of the rules or of the board covered (ADR-0123); `None` for a check
+    /// that ran whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<crate::partial::Coverage>,
 }
 
 /// One rule that could not be judged, wholly or in part (ADR-0128).
@@ -394,6 +400,7 @@ impl Report {
             full_lists: vec![],
             rule_results,
             overall: CheckState::Pass,
+            coverage: None,
         };
         for i in 0..report.limitations.len() {
             if let Some(short) = shorten(&report.limitations[i]) {

@@ -85,13 +85,8 @@ pub fn view_of(f: &ZoneFill) -> FillView {
 /// Every zone's fill, in zone-id order. A zone without a usable outline has no entry.
 pub fn fill_views(p: &Project) -> Vec<FillView> {
     let items = copper::items(p);
-    let mut out = Vec::new();
-    for z in p.pcb.zones.keys() {
-        if let Some(f) = copper::fill_zone(p, z, &items) {
-            out.push(view_of(&f));
-        }
-    }
-    out
+    let fills = copper::fill_zones(p, &items);
+    fills.iter().map(view_of).collect()
 }
 
 #[cfg(test)]

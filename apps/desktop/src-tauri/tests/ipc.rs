@@ -940,6 +940,7 @@ fn route_step_result_commits_as_one_batch_and_undoes_in_one_step() {
     let r = run(C::Batch {
         commands,
         label: Some(format!("Route {net}")),
+        reject_if_new: vec![],
     });
     assert_eq!(r.revision_after, before.revision + 1, "one revision");
     assert_eq!(current_project(&s).unwrap().project.pcb.tracks.len(), n);

@@ -9,6 +9,8 @@ use eak_core::land_check::{self, Level};
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
 use eak_engineering::{decoupling, netlist, placer, route_rules, router, schematic_draw};
+use eak_validation::fast::{self, State};
+use eak_validation::Finding;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -843,7 +845,88 @@ pub enum Command {
         /// Human-readable description for the history (e.g. "Move 3 objects").
         #[serde(default)]
         label: Option<String>,
+        /// Refuse the whole batch when it would bring a new finding of one of these rules of the
+        /// fast DRC tier (ADR-0123). Empty: the batch is not judged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reject_if_new: Vec<String>,
     },
+}
+
+/// A finding a batch would bring, with the nets of the objects it names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewFinding {
+    #[serde(flatten)]
+    pub finding: Finding,
+    pub nets: Vec<String>,
+}
+
+/// The nets of the objects `f` names; of a part, those the message names.
+fn nets_of(p: &Project, f: &Finding) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for id in &f.objects {
+        let pcb = &p.pcb;
+        out.extend(pcb.tracks.get(id).map(|t| t.net.clone()));
+        out.extend(pcb.vias.get(id).map(|v| v.net.clone()));
+        out.extend(pcb.zones.get(id).map(|z| z.net.clone()));
+        let pads = pcb
+            .footprints
+            .get(id)
+            .into_iter()
+            .flat_map(|x| x.pad_nets.values());
+        out.extend(
+            pads.filter(|n| f.message.contains(&format!("({n})")))
+                .cloned(),
+        );
+    }
+    out.into_iter().filter(|n| !n.is_empty()).collect()
+}
+
+/// The findings of `rules` that `after` has and `before` had not, as a refusal.
+pub fn reject_new(before: &Project, after: &Project, rules: &[String]) -> Result<(), CommandError> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let wanted = guard_rules(rules)?;
+    let (a, b) = (State::new(before), State::new(after));
+    let findings = fast::changes(&a, &b, &wanted, None).new;
+    if findings.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<&str> = findings
+        .iter()
+        .take(3)
+        .map(|f| f.message.as_str())
+        .collect();
+    let more = match findings.len() - shown.len() {
+        0 => String::new(),
+        n => format!("; and {n} more"),
+    };
+    Err(CommandError::NewFindings {
+        message: format!(
+            "it would bring {} new finding(s) of {}: {}{more}",
+            findings.len(),
+            rules.join(", "),
+            shown.join("; ")
+        ),
+        findings: findings
+            .iter()
+            .map(|f| NewFinding {
+                nets: nets_of(after, f),
+                finding: f.clone(),
+            })
+            .collect(),
+    })
+}
+
+/// The rules a batch can be held to, or what is wrong with them.
+fn guard_rules(rules: &[String]) -> Result<Vec<&str>, CommandError> {
+    match rules.iter().find(|r| !fast::RULES.contains(&r.as_str())) {
+        None => Ok(rules.iter().map(String::as_str).collect()),
+        Some(r) => Err(CommandError::Invalid(format!(
+            "reject_if_new: {r} is not a rule a batch can be held to; those are {}",
+            fast::RULES.join(", ")
+        ))),
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1157,6 +1240,12 @@ pub enum CommandError {
     Storage(String),
     #[error("nothing to {0}")]
     NothingTo(String),
+    /// A batch with `reject_if_new` that breaks one of its rules (ADR-0123).
+    #[error("batch refused, nothing was written: {message}")]
+    NewFindings {
+        message: String,
+        findings: Vec<NewFinding>,
+    },
 }
 
 /// One change `SyncSchematicToPcb` would make, named by the schematic symbol it is about, so a
@@ -5129,7 +5218,13 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             *target = next;
         }
-        Batch { commands, label } => {
+        Batch {
+            commands,
+            label,
+            reject_if_new,
+        } => {
+            guard_rules(reject_if_new)?;
+            let unguarded = (!reject_if_new.is_empty()).then(|| p.clone());
             if commands.is_empty() {
                 return Err(CommandError::Invalid("batch has no commands".into()));
             }
@@ -5197,6 +5292,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 let (new, told) = schematic_wires::follow(p, &before, &ids)?;
                 created.extend(new);
                 warnings.extend(told);
+            }
+            if let Some(before) = unguarded {
+                reject_new(&before, p, reject_if_new)?;
             }
         }
     }
