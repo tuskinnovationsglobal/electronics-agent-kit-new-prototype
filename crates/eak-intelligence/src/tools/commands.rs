@@ -14,6 +14,8 @@ use eak_core::*;
 use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 /// Part of the design a command touches; drives which verification should run afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,9 @@ fn object_class() -> Value {
     )
 }
 
+/// Description of a batch step; `arguments` checks the step against its own command.
+pub const BATCH_STEP: &str = "a command: its tool name in `type` plus that tool's arguments";
+
 /// One `Batch` step: `type` names any non-batch command tool and the remaining properties
 /// are that tool's arguments (decoded and checked by serde, like a direct tool call).
 fn batch_step() -> Value {
@@ -73,7 +78,7 @@ fn batch_step() -> Value {
         "properties": {"type": enumeration(&names, "command tool name")},
         "required": ["type"],
         "additionalProperties": true,
-        "description": "a command: its tool name in `type` plus that tool's arguments",
+        "description": BATCH_STEP,
     })
 }
 
@@ -284,7 +289,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         MoveSymbol { .. } => (
             D::Schematic,
-            "Move a symbol. Attached wires are not dragged: to drag them, send a Batch with MoveWire steps first and the MoveSymbol last.",
+            "Move a symbol. Its wires and labels follow, so no pin leaves its net; refused when that is not possible. Nothing follows in a Batch that also has AddWire, MoveWire, DeleteWire, MoveNetLabel, MoveBus or MoveBusEntry steps.",
             obj(
                 &[("symbol_id", id("symbol id")), ("position", point("new origin"))],
                 &["symbol_id", "position"],
@@ -292,7 +297,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         RotateSymbol { .. } => (
             D::Schematic,
-            "Set a symbol's rotation.",
+            "Set a symbol's rotation. Its wires and labels follow, as for MoveSymbol.",
             obj(
                 &[("symbol_id", id("symbol id")), ("rotation", rotation())],
                 &["symbol_id", "rotation"],
@@ -353,7 +358,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         ConnectPins { .. } => (
             D::Schematic,
-            "Connect two pins on the same sheet with an L-shaped wire that avoids other pins.",
+            "Wire two pins on the same sheet. The wire finds its way around symbols and other nets, with few corners and crossings, and may end on a wire that already leads to the pin.",
             obj(
                 &[
                     ("a_symbol", id("first symbol id")),
@@ -1683,8 +1688,20 @@ pub fn command_tools() -> Vec<CommandTool> {
         .collect()
 }
 
+/// The input schema of a command by its name.
+pub fn command_schema(name: &str) -> Option<&'static Value> {
+    static SCHEMAS: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+    let build = || {
+        let samples = command_samples();
+        let schemas = samples.iter().map(|c| (c.name(), describe(c).2));
+        schemas.collect()
+    };
+    SCHEMAS.get_or_init(build).get(name)
+}
+
 /// Decode tool arguments into a typed `Command` via serde (the single source of truth for
-/// the command shape). Errors are returned as text for the model to correct.
+/// the command shape), after a strict check against the published schema: serde alone ignores a
+/// misspelt optional field. Errors are returned as text for the model to correct.
 pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
     let mut obj = match arguments {
         Value::Object(m) => m.clone(),
@@ -1695,6 +1712,12 @@ pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
             ))
         }
     };
+    obj.remove("type");
+    if let Some(schema) = command_schema(name) {
+        let used = super::arguments::check(schema, &Value::Object(obj), false)
+            .map_err(|r| r.message(name))?;
+        obj = used.as_object().cloned().unwrap_or_default();
+    }
     obj.insert("type".into(), json!(name));
     serde_json::from_value::<Command>(Value::Object(obj))
         .map_err(|e| format!("invalid arguments for {name}: {e}"))

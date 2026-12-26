@@ -18,10 +18,24 @@
   - `weak_copper`. Per net, the parts of the power path are the ends. The largest flow between them
     through tracks and vias, each limited to its IPC-2221 capacity, must reach the net current (or
     the rating of the converter at that end). What holds the flow back is reported: DRC-008 for tracks,
-    DRC-027 for vias. Pads and pours do not limit the flow. A net with fewer than two power parts is
+    DRC-027 for vias. Pads do not limit the flow; a pour does at its necks, measured on the fill. A net with fewer than two power parts is
     checked track by track against its declared current, as before.
   - An error for declared, requirement, fuse and connector currents. A warning for a converter rating.
-  - ERC-033 asks for the current of every power net that has none declared.
+  - A pour neck that would rise more than 40 °C as a long track is an error, else a warning.
+  - ERC-033 asks for the current of every power net that has none declared. It is an error on a
+    relay contact without a declared voltage or current.
+  - `AutoRoute` without a net filter first pours each net with a known current that needs more than
+    1 mm of outer copper (`power_pour::plan`). Pads carrying 2 A or more join their pour solidly.
+  - `StitchZones` puts vias in exposed pads and beside power pads. It refuses a via that would cut the
+    pour of another net, and any via through a pour that carries 2 A or more.
+  - The necks of a thermal relief (DRC-014) are judged by conduction to both ends, not by IPC-2221,
+    which describes a long track.
+  - DRC-030 counts heat (declared losses, linear regulators, shunts), not the power the rails deliver.
+    It is UNKNOWN when the delivered power could exceed the budget and losses are not declared.
+  - ERC-022 to ERC-024 read every limit the library holds. A rating under a name no check reads is
+    reported.
+  - The antenna area of a radio module keeps out tracks, vias and pours (DRC-021), and `AutoRoute`
+    routes with those areas as keep-outs.
   - A net without a declared current keeps DRC-008, DRC-014 and DRC-027 UNKNOWN, also when an assumed
     current was checked.
 - **Consequences:**
@@ -29,7 +43,8 @@
     report's limitations say so.
   - The input current of a converter is lower than the peak current in its switch. A current stated only
     for the input is a lower bound for the switching node.
-  - Not covered: ripple current, transient current, the neck of a pour, heat of neighbouring conductors,
+  - Not covered: ripple current, transient current, the return current in
+    ground unless it is declared, a current limit in a branch, heat of neighbouring conductors,
     IPC-2152. The formula and its constants are not verified against the standard text.
 - **Source requirement:** AGENTS.md ("unknown or unimplemented checks are never reported as passing");
   owner feedback of 2026-12-26 on high-current boards.

@@ -233,7 +233,10 @@ fn strong_nets(p: &Project) -> BTreeSet<String> {
 /// Cells of `f` whose middle is within `radius` of `c`.
 fn cells_near(f: &ZoneFill, c: Point, radius: f64) -> Vec<usize> {
     let reach = (radius / f.pitch as f64).ceil() as i64;
-    let (col, row) = ((c.x - f.origin.x).div_euclid(f.pitch), (c.y - f.origin.y).div_euclid(f.pitch));
+    let (col, row) = (
+        (c.x - f.origin.x).div_euclid(f.pitch),
+        (c.y - f.origin.y).div_euclid(f.pitch),
+    );
     let mut out = vec![];
     for r in (row - reach).max(0)..=(row + reach).min(f.rows as i64 - 1) {
         for k in (col - reach).max(0)..=(col + reach).min(f.cols as i64 - 1) {
@@ -248,13 +251,17 @@ fn cells_near(f: &ZoneFill, c: Point, radius: f64) -> Vec<usize> {
 /// Whether the copper round a hole of `radius` at `c` stays connected within a few millimetres of
 /// it. A longer way round may exist, but then the pour is a thin loop there.
 fn hole_keeps_pour_whole(f: &ZoneFill, c: Point, radius: f64) -> bool {
-    let gone: BTreeSet<usize> = cells_near(f, c, radius + f.pitch as f64).into_iter().collect();
+    let gone: BTreeSet<usize> = cells_near(f, c, radius + f.pitch as f64)
+        .into_iter()
+        .collect();
     if gone.iter().all(|i| f.cells[*i] == 0) {
         return true;
     }
     let window = cells_near(f, c, radius + 2e6);
-    let left: BTreeSet<usize> =
-        window.into_iter().filter(|i| f.cells[*i] != 0 && !gone.contains(i)).collect();
+    let left: BTreeSet<usize> = window
+        .into_iter()
+        .filter(|i| f.cells[*i] != 0 && !gone.contains(i))
+        .collect();
     // The copper that touched the hole must be one piece without it.
     let next = |i: usize| {
         let (k, r) = (i % f.cols, i / f.cols);
@@ -274,8 +281,10 @@ fn hole_keeps_pour_whole(f: &ZoneFill, c: Point, radius: f64) -> bool {
         v
     };
     let filled = gone.iter().filter(|i| f.cells[**i] != 0);
-    let rim: BTreeSet<usize> =
-        filled.flat_map(|i| next(*i)).filter(|j| left.contains(j)).collect();
+    let rim: BTreeSet<usize> = filled
+        .flat_map(|i| next(*i))
+        .filter(|j| left.contains(j))
+        .collect();
     let Some(first) = rim.first() else {
         // The hole would take a whole piece of copper away.
         return false;
@@ -884,9 +893,15 @@ mod tests {
         };
         // 8 x 8 mm of copper: a hole of 0.5 mm radius leaves it whole.
         let c = Point::mm(4.0, 4.0);
-        assert!(hole_keeps_pour_whole(&fill(vec![1; 6400], 80), c, 500_000.0));
+        assert!(hole_keeps_pour_whole(
+            &fill(vec![1; 6400], 80),
+            c,
+            500_000.0
+        ));
         // The same place in a 0.8 mm wide strip cuts it.
-        let strip = (0..6400).map(|i| u32::from((36..44).contains(&(i / 80)))).collect();
+        let strip = (0..6400)
+            .map(|i| u32::from((36..44).contains(&(i / 80))))
+            .collect();
         assert!(!hole_keeps_pour_whole(&fill(strip, 80), c, 500_000.0));
     }
 }

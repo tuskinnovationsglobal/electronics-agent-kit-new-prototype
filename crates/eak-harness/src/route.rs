@@ -16,31 +16,32 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
     if tool == crate::listing::CALL {
         // The inner call is routed, gated and logged under its own name.
-        return match crate::listing::unwrap_call(args) {
+        return match unwrap_call(args) {
             Ok((inner, inner_args)) => invoke(base, &inner, &inner_args),
-            Err(e) => envelope_error(tool, base, ErrorCode::InvalidArguments, &e, Value::Null),
+            Err(e) => envelope_error(tool, base, e.0, &e.1, e.2),
         };
     }
     let ctx = base.with_args(args);
     let Some(spec) = tools::find_spec(tool) else {
-        return envelope_error(
-            tool,
-            &ctx,
-            ErrorCode::UnknownTool,
-            &format!("no tool named {tool}; search with find_tools"),
-            Value::Null,
-        );
+        let e = crate::intake::unknown_tool(tool);
+        return envelope_error(tool, &ctx, e.0, &e.1, e.2);
     };
     match spec.category {
         Category::Discovery => {
-            return match tools::discovery(tool, args) {
+            let checked = crate::intake::checked(&spec, args, None);
+            return match checked.and_then(|args| tools::discovery(tool, &args)) {
                 Ok(result) => {
                     json!({"ok": true, "tool": tool, "category": spec.category, "result": result})
                 }
                 Err(e) => envelope_error(tool, &ctx, e.0, &e.1, e.2),
             };
         }
-        Category::Project => return create_project(&ctx, args),
+        Category::Project => {
+            return match crate::intake::checked(&spec, args, None) {
+                Ok(args) => create_project(&ctx, &args),
+                Err(e) => envelope_error(tool, &ctx, e.0, &e.1, e.2),
+            }
+        }
         _ => {}
     }
     let Some(dir) = ctx.project.dir.clone() else {
@@ -102,6 +103,18 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
             Err(e) => return envelope_error(tool, &ctx, ErrorCode::Storage, &e, Value::Null),
         }
     }
+}
+
+/// The tool and arguments inside a `call_tool` call, checked like any other call.
+fn unwrap_call(args: &Value) -> Result<(String, Value), tools::Fail> {
+    if let Some(e) = crate::intake::unwrapped_arguments(args) {
+        return Err(e);
+    }
+    let checked = match tools::find_spec(crate::listing::CALL) {
+        Some(spec) => crate::intake::checked(&spec, args, None)?,
+        None => args.clone(),
+    };
+    crate::listing::unwrap_call(&checked).map_err(|e| tools::fail(ErrorCode::InvalidArguments, e))
 }
 
 fn create_project(ctx: &CallContext, args: &Value) -> Value {

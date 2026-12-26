@@ -347,10 +347,14 @@ fn input_rail(
 
 /// Whether every other pin on `net` belongs to a capacitor: no direct current flows there.
 fn only_capacitors(p: &Project, nl: &Netlist, net: &str, but: &str) -> bool {
-    let others = nl.pin_net.iter().filter(|((id, _), n)| n.as_str() == net && id != but);
+    let others = nl
+        .pin_net
+        .iter()
+        .filter(|((id, _), n)| n.as_str() == net && id != but);
     let mut parts = others.map(|((id, _), _)| {
         let s = p.schematic.symbols.get(id);
-        s.and_then(|s| p.library.get(&s.component_id)).map(|d| d.category.as_str())
+        s.and_then(|s| p.library.get(&s.component_id))
+            .map(|d| d.category.as_str())
     });
     let mut any = false;
     parts.all(|c| {
@@ -370,7 +374,10 @@ fn clamp_above_limits(
     let Some(clamp) = rated(def, &["clamping_voltage_max"], "V") else {
         return;
     };
-    let own = nl.pin_net.iter().filter(|((id, _), n)| *id == s.id && !is_reference_net(n));
+    let own = nl
+        .pin_net
+        .iter()
+        .filter(|((id, _), n)| *id == s.id && !is_reference_net(n));
     let nets: BTreeSet<&String> = own.map(|(_, n)| n).collect();
     let mut weakest: Option<(f64, &SymbolInstance)> = None;
     for ((id, number), net) in &nl.pin_net {
@@ -601,7 +608,11 @@ pub(crate) fn check(
         // every pin pair, and the rating may cover only one of them.
         let exact = nets.len() == 2;
         // The highest declared voltage of its nets against ground.
-        let most = if lo <= hi { hi.max(0.0) - lo.min(0.0) } else { 0.0 };
+        let most = if lo <= hi {
+            hi.max(0.0) - lo.min(0.0)
+        } else {
+            0.0
+        };
         let mut why: Vec<(&'static str, Option<String>)> = vec![];
         if def.category == "Capacitor" {
             // ERC-011 checks the value; here only whether it could.
@@ -625,7 +636,8 @@ pub(crate) fn check(
                 why.push(("ERC-022", evaluate(s, def, &INPUT, rail, true, f)));
             }
             if !(supply || input) || has(def, VOLTAGE_RATINGS) {
-                let fuse = def.category == "Fuse" || s.refdes.starts_with('F') && !s.refdes.starts_with("FB");
+                let fuse = def.category == "Fuse"
+                    || s.refdes.starts_with('F') && !s.refdes.starts_with("FB");
                 let v = match blocks.get(s.id.as_str()) {
                     // A blown fuse has the whole rail across it.
                     _ if fuse => {
