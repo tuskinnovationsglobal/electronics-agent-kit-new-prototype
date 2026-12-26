@@ -1182,6 +1182,10 @@ fn design(
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
+    let made = watch.connections(engine, &spec.name, &resp.created);
+    if let (false, Some(w)) = (made.is_empty(), v["warnings"].as_array_mut()) {
+        w.extend(made.into_iter().map(Value::from));
+    }
     crate::intake::shorten(&mut v);
     v["delta"] = watch.delta(engine);
     add_fields(&mut v, extra);

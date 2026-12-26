@@ -4,9 +4,10 @@
 
 use crate::erc::is_ground_net;
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::*};
-use eak_core::{ComponentDef, PinType, Project};
+use eak_core::{geom::to_mm, ComponentDef, Id, PinType, Point, Project};
 use eak_engineering::calc::parse_value;
-use eak_engineering::netlist::{Net, Netlist};
+use eak_engineering::netlist::{self, Net, Netlist};
+use eak_engineering::placement_intel::is_power;
 use std::collections::BTreeSet;
 
 /// A series resistor up to this (ohm) passes a supply; above it, it is a pull-up or a divider.
@@ -94,6 +95,74 @@ pub(crate) fn driven(p: &Project, nl: &Netlist, net: &Net) -> bool {
         }
     }
     false
+}
+
+/// Wires tried one by one to find the one that shorts two supplies.
+const TRIED: usize = 60;
+
+/// ERC-005. Several names on a net are a warning; two supplies, or a supply and ground, are a
+/// short, and the finding says which wire or pins made it.
+pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Finding {
+    let names = net.label_names.join(", ");
+    let rails = net.label_names.iter().filter(|n| is_power(n)).count();
+    let ground = net.label_names.iter().any(|n| is_ground_net(n));
+    if rails + usize::from(ground) < 2 {
+        return finding(
+            "ERC-005",
+            Warning,
+            format!("one net carries several names: {names}"),
+            net.label_ids.clone(),
+            at,
+        )
+        .fix(format!(
+            "Keep one name for this net: rename or remove the extra labels ({names}), or separate the wires if they were not meant to be joined."
+        ));
+    }
+    let bridge: Option<&Id> = net.wire_ids.iter().take(TRIED).find(|w| {
+        let mut cut = p.clone();
+        cut.schematic.wires.remove(*w);
+        let nets = netlist::build(&cut).nets;
+        let together = nets
+            .values()
+            .any(|n| net.label_names.iter().all(|x| n.label_names.contains(x)));
+        !together
+    });
+    if let Some(w) = bridge.and_then(|id| p.schematic.wires.get(id)) {
+        let mm = |q: Point| format!("({:.2}, {:.2})", to_mm(q.x), to_mm(q.y));
+        return finding(
+            "ERC-005",
+            Error,
+            format!(
+                "{names} are shorted: wire {} from {} to {} mm joins them",
+                w.id,
+                mm(w.a),
+                mm(w.b)
+            ),
+            vec![w.id.clone()],
+            Some(w.a),
+        )
+        .fix(format!(
+            "Delete wire {} (DeleteWire), or route it so that it does not touch the other supply.",
+            w.id
+        ));
+    }
+    let pins: Vec<String> = net
+        .pins
+        .iter()
+        .take(8)
+        .map(|q| format!("{}.{}", q.refdes, q.pin))
+        .collect();
+    finding(
+        "ERC-005",
+        Error,
+        format!(
+            "{names} are shorted: labels, pins or wires of both lie on one another, on the net of {}",
+            pins.join(", ")
+        ),
+        net.label_ids.clone(),
+        at,
+    )
+    .fix("Undo the last placement or label, or move the part so that its pins do not touch the wires and pins of another net.")
 }
 
 /// ERC-034.

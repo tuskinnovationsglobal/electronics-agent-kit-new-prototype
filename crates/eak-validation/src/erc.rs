@@ -379,23 +379,7 @@ pub fn run(p: &Project) -> Report {
             );
         }
         if net.label_names.len() > 1 {
-            f.push(
-                finding(
-                    "ERC-005",
-                    Warning,
-                    format!(
-                        "one net carries several names: {}",
-                        net.label_names.join(", ")
-                    ),
-                    net.label_ids.clone(),
-                    label_at(&net.label_ids),
-                )
-                .key(&net_key)
-                .fix(format!(
-                    "Keep one name for this net: rename or remove the extra labels ({}), or separate the wires if they were not meant to be joined.",
-                    net.label_names.join(", ")
-                )),
-            );
+            f.push(crate::nets::several_names(p, net, label_at(&net.label_ids)).key(&net_key));
         }
         if net.pins.is_empty() {
             f.push(
@@ -607,7 +591,12 @@ pub fn run(p: &Project) -> Report {
             "more than one Output/PowerOut on a net",
             "EAK",
         ),
-        rule("ERC-005", "Multiple net names", "", "EAK"),
+        rule(
+            "ERC-005",
+            "Multiple net names",
+            "one name per net (warning); two supplies, or a supply and ground, on one net are a short (error)",
+            "EAK",
+        ),
         rule("ERC-006", "Duplicate reference designator", "", "EAK"),
         rule("ERC-007", "Unannotated symbol", "", "EAK"),
         rule("ERC-008", "Dangling wire", "", "EAK"),

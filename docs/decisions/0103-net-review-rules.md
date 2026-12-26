@@ -17,6 +17,9 @@ rail". In the other direction, two VDD1.8 pins of one PHY were "two driving outp
   passive pin of a `Power` part counts, because imported regulators often have untyped pins. Ground
   with a ground symbol needs no source.
 - **ERC-004:** output pins of one part with the same name are one driver.
+- **ERC-005:** two supplies, or a supply and ground, on one net are an error that names the wire or the
+  pins that join them. Other double names stay a warning. The answer to the edit that joined two named
+  nets says so at once, and `PlaceSymbol` says what the pins of the new part touch.
 - **ERC-014:** a warning is given once per bidirectional pin, not once per pair.
 - **ERC-034 (new):** a named net that reaches a single pin. A no-connect marker on the pin, a test point,
   a bus member or a ground net is not reported.

@@ -910,6 +910,35 @@ pub(crate) struct Watch {
     /// `None` on a board too large to check twice for every edit.
     before: Option<Arc<Facts>>,
     rules: Vec<String>,
+    /// Sets of names that were on one net already.
+    joined: BTreeSet<Vec<String>>,
+}
+
+/// The nets that carry more than one name.
+fn joined(built: &netlist::Netlist) -> BTreeSet<Vec<String>> {
+    let nets = built.nets.values().filter(|n| n.label_names.len() > 1);
+    nets.map(|n| n.label_names.clone()).collect()
+}
+
+/// What the schematic symbols `ids` touch without a wire of their own: a placed part that lands
+/// on another one is connected to it.
+fn touching(p: &Project, built: &netlist::Netlist, ids: &[String]) -> Vec<String> {
+    let mut out = vec![];
+    for id in ids {
+        let Some(s) = p.schematic.symbols.get(id) else {
+            continue;
+        };
+        for n in built.nets.values() {
+            let (own, others): (Vec<_>, Vec<_>) = n.pins.iter().partition(|q| q.symbol_id == *id);
+            if let (Some(own), Some(other)) = (own.first(), others.first()) {
+                out.push(format!(
+                    "{}.{} is on net {} now, with {}.{}",
+                    s.refdes, own.pin, n.name, other.refdes, other.pin
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// Where the project's own design rules are below the fabrication profile.
@@ -946,7 +975,27 @@ impl Watch {
         Watch {
             before: small(p).then(|| Facts::of(p)),
             rules: rules_below_profile(p),
+            joined: joined(&netlist::build(p)),
         }
+    }
+
+    /// Connections the edit made that nobody may have meant. Cheap, so also on a large board.
+    pub(crate) fn connections(&self, engine: &Engine, tool: &str, created: &[String]) -> Vec<String> {
+        let p = engine.project();
+        let built = netlist::build(p);
+        let mut out: Vec<String> = joined(&built)
+            .difference(&self.joined)
+            .map(|names| {
+                format!(
+                    "this joined nets {}: they are one net now. Undo it unless you meant that",
+                    names.join(" and ")
+                )
+            })
+            .collect();
+        if tool == "PlaceSymbol" {
+            out.extend(touching(p, &built, created));
+        }
+        out
     }
 
     /// Findings the edit brought and removed, the state of the checks, and the next call.
@@ -1264,6 +1313,30 @@ mod tests {
         let s = b.ok("design_stage", json!({}));
         let total = s["gates"]["release"]["blocked_by_total"].as_u64().unwrap();
         assert_eq!(total as usize, rel.reasons.len());
+    }
+
+    /// Regression (stress test p06): a wire from 5V to GND was accepted without a word, and ERC
+    /// called the short a warning.
+    #[test]
+    fn a_wire_between_two_supplies_is_named_at_once_and_is_an_error() {
+        let mut b = Bench::new();
+        let mut at = vec![];
+        for (y, net) in [(76_200_000_i64, "5V"), (127_000_000, "GND")] {
+            let place = json!({"component_id": "R_0603", "position": {"x": 101_600_000, "y": y}});
+            let r = b.ok("PlaceSymbol", place);
+            let id = r["created"][0].clone();
+            b.ok("LabelPin", json!({"symbol_id": id, "pin": "1", "name": net}));
+            let s = &b.e.project().schematic.symbols[id.as_str().unwrap()];
+            at.push(b.e.project().pin_position(s, "1").unwrap());
+        }
+        let r = b.ok("AddWire", json!({"a": at[0], "b": at[1]}));
+        let said = r["warnings"].to_string();
+        assert!(said.contains("this joined nets 5V and GND"), "{r}");
+        let wire = r["created"][0].as_str().unwrap().to_string();
+        let found = erc::run(b.e.project()).findings;
+        let short = found.iter().find(|f| f.rule_id == "ERC-005").unwrap();
+        assert_eq!(short.severity, Severity::Error);
+        assert!(short.message.contains(&wire), "{}", short.message);
     }
 
     /// Regression (stress test p07): taking the currents away turned 204 errors into none and the
