@@ -215,6 +215,17 @@ impl Engine {
         Ok(e)
     }
 
+    /// Open the project as it is on disk without its lock, to read it while another process works
+    /// on it (ADR-0104). The project file is replaced in one step, so it is always whole. Every
+    /// commit is refused.
+    pub fn snapshot(dir: &Path) -> Result<Engine, String> {
+        let mut e = Engine::in_memory(store::read_project(dir)?);
+        e.dir = Some(dir.to_path_buf());
+        e.blocked = std::fs::read_to_string(dir.join(store::RECOVERY_BLOCK_FILE)).ok();
+        e.rebuild_history();
+        Ok(e)
+    }
+
     fn rebuild_history(&mut self) {
         let Some(dir) = &self.dir else { return };
         let journal = store::read_journal(dir);
@@ -338,6 +349,11 @@ impl Engine {
         changes: &[Change],
     ) -> Result<(), CommandError> {
         if let Some(dir) = self.dir.clone() {
+            if self._lock.is_none() {
+                return Err(CommandError::Storage(
+                    "this copy of the project was opened for reading only".into(),
+                ));
+            }
             let mut entry = JournalEntry {
                 op_id: op.into(),
                 state: EntryState::Pending,

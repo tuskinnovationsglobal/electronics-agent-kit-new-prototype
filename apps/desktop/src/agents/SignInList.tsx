@@ -1,4 +1,4 @@
-// Ways to connect an agent, the easy ones first (ADR-0088): sign in with an account, then models on
+// Ways to connect an agent, the easy ones first (ADR-0089): sign in with an account, then models on
 // this computer, and an API key only behind "Use an API key instead". The Agents workspace shows it
 // when nothing can answer yet and under "Sign in or connect"; Settings › AI tools shows the same list.
 import { useState, type ReactNode } from "react";

@@ -6,7 +6,7 @@
 use eak_core::units::{PhysicalQuantity, Unit};
 use eak_core::Project;
 use eak_engineering::power::{self, ConductorInput, LayerPosition, TraceWidthInput};
-use eak_validation::{dfm, gates, GateReport};
+use eak_validation::{gates, GateReport};
 use serde_json::{json, Value};
 
 fn num(args: &Value, key: &str) -> Result<f64, String> {
@@ -68,14 +68,7 @@ pub fn power_analysis(p: &Project) -> Result<Value, String> {
 /// the profile the project declares (`SetManufacturing`, `fabricator_profile`) is used when EAK
 /// has it; otherwise none is, and the capability gate is UNKNOWN naming the declared one.
 pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
-    let known = |id: &str| {
-        [
-            ("fabricator_standard", dfm::fabricator_standard()),
-            ("eak_multilayer", dfm::eak_multilayer()),
-        ]
-        .into_iter()
-        .find_map(|(name, fab)| (id == name || id == fab.id).then_some(fab))
-    };
+    let known = crate::flow::known_profile;
     let declared = p.manufacturing.fabricator_profile.as_str();
     let mut missing = None;
     let fab = match args.get("fab_profile") {
@@ -108,7 +101,7 @@ pub fn run_gates(p: &Project, args: &Value) -> Result<GateReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eak_validation::GateState;
+    use eak_validation::{dfm, GateState};
 
     /// Regression: the guide shows `run_gates` without arguments, and the tool refused that.
     #[test]

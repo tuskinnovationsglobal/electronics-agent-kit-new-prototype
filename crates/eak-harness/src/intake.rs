@@ -774,6 +774,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Regression (stress test p06): `export_manufacturing {"profile":"release"}` answered ok and
+    /// made a draft.
+    #[test]
+    fn every_tool_refuses_a_field_it_does_not_have() {
+        for spec in tool_specs() {
+            let sent = json!({"nonsense_arg": 1});
+            assert!(checked(&spec, &sent, Some(0)).is_err(), "{}", spec.name);
+        }
+        let (root, mut e, ctx) = project();
+        for args in [json!({"profile": "release"}), json!({"nonsense_arg": 1})] {
+            let (_, v) = refused(&mut e, &ctx, "export_manufacturing", args);
+            assert_eq!(v["code"], "invalid_arguments", "{v}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn an_unknown_tool_and_a_flat_call_tool_say_what_was_meant() {
         let f = unknown_tool("placesymbol");

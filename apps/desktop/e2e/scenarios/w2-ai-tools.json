@@ -1,6 +1,6 @@
 {
   "name": "W2-E Settings > AI tools on a computer without coding agents",
-  "description": "Opens an isolated software fixture project, then Settings > Settings… > AI tools (remap slice W2-E, ADR-0054). The CI runner has no Claude Code or Codex, so each row must read 'Not found' with an install link, never a guessed version or sign-in state; Connect is disabled with the reason as its tooltip; the ways to sign in come first and the API key is folded away (ADR-0088); Model settings opens from the same page (ADR-0075). No sign-in is started: there are no accounts in CI.",
+  "description": "Opens an isolated software fixture project, then Settings > Settings… > AI tools (remap slice W2-E, ADR-0054). The CI runner has no Claude Code or Codex, so each row must read 'Not found' with an install link, never a guessed version or sign-in state; Connect is disabled with the reason as its tooltip; the ways to sign in come first and the API key is folded away (ADR-0089); Model settings opens from the same page (ADR-0075). No sign-in is started: there are no accounts in CI.",
   "steps": [
     { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000 },
     { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "W2 AI Tools Fixture" },

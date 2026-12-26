@@ -3,7 +3,7 @@
 // keep their own sign-in and EAK never reads their credentials.
 //
 // The connect flow is three plain steps for an electronics engineer: choose a provider from a
-// short list, sign in on its web page (ADR-0088; only OpenRouter offers that to other programs) or
+// short list, sign in on its web page (ADR-0089; only OpenRouter offers that to other programs) or
 // paste the API key, press Connect. Connect saves and runs the backend's staged
 // test, which also lists the provider's models; the engineer then picks a model from that list
 // (picking saves and tests again). Rarely needed fields sit under "Advanced". Provider types and

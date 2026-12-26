@@ -1,4 +1,4 @@
-# ADR-0088: Signing in comes first, an API key last
+# ADR-0089: Signing in comes first, an API key last
 - **Date:** 2026-12-26
 - **Status:** Accepted
 - **Context:** The product owner found that agents could only be connected with an API key. The

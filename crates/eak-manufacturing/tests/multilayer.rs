@@ -90,7 +90,8 @@ fn four_layer_board_passes_drc_and_exports_every_layer() {
     );
     assert!(!rest.is_empty());
     assert!(
-        rest.iter().all(|b| b.starts_with("footprint ")),
+        rest.iter()
+            .all(|b| b.starts_with("footprint ") || b.contains("cannot be ordered")),
         "{:?}",
         m.blocking_reasons
     );

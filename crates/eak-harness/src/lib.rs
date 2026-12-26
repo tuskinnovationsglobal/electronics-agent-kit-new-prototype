@@ -34,6 +34,7 @@
 
 pub mod activity;
 pub mod agent_task;
+pub(crate) mod approval;
 pub mod board_eyes;
 pub mod circuit_block;
 pub mod cli;
@@ -43,6 +44,7 @@ pub mod design;
 pub mod endpoint;
 pub mod engineering;
 pub mod eyes;
+pub(crate) mod flow;
 pub mod intake;
 pub mod intel;
 pub mod kicad_export;

@@ -27,7 +27,7 @@ direct file writes, or a global "active project" (product vision §5, Phase 1 di
   journals and actors without a session are unchanged. Harness edits are journaled with
   `Actor::agent_in_session(agent, session)` and a standing `Approval` bounded by the session
   policy: up to `engineering_impacting` by default, `destructive` only when the user starts the
-  agent with `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` / `--allow-destructive`.
+  agent with `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` / `--allow-destructive` (replaced by ADR-0104).
 * Each call is appended to `<project>/harness-calls.jsonl`; validation reports are stored as
   evidence. `get_history` exposes journal, calls and evidence.
 

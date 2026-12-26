@@ -489,7 +489,7 @@ pub enum LabelKind {
     /// Ordinary net label.
     #[default]
     Net,
-    /// Power port: declares the net as a driven supply (satisfies power-input pins).
+    /// Power port: names a supply net and draws it as a port. It is no source (ADR-0105).
     Power,
 }
 
@@ -1436,9 +1436,9 @@ pub enum RuleSeverity {
 /// the checks' rule tables by an eak-validation test, so the engine can refuse a configuration for
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
-    ("ERC", 32),
+    ("ERC", 35),
     ("DRC", 38),
-    ("DFM", 10),
+    ("DFM", 11),
     ("MECH", 5),
     ("SRC", 12),
 ];

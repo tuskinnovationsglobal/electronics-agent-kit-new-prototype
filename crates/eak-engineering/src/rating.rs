@@ -68,13 +68,16 @@ pub const VOLTAGE_RATINGS: &[&str] = &[
     "vds_max",
     "vce_max",
     "reverse_voltage_max",
-    "input_voltage_max",
 ];
+
+/// Rating names for the highest voltage a converter or regulator accepts at its input, compared
+/// with the rail on that pin and never derated.
+pub const INPUT_VOLTAGE_RATINGS: &[&str] = &["input_voltage_max", "input_voltage_abs_max"];
 
 /// Rating names for the highest supply voltage a part accepts. A hard limit compared directly
 /// with the rail, never derated: 80 % of a 3.6 V limit would refuse the 3.3 V rail the part is
 /// made for.
-pub const SUPPLY_VOLTAGE_RATINGS: &[&str] = &["supply_voltage_max"];
+pub const SUPPLY_VOLTAGE_RATINGS: &[&str] = &["supply_voltage_max", "supply_voltage_abs_max"];
 
 /// Rating names for the recommended-operating supply maximum: a rail above it, but within the
 /// hard limit, is a warning.
@@ -86,8 +89,37 @@ pub const CURRENT_RATINGS: &[&str] = &[
     "current",
     "current_max",
     "drain_current_max",
+    "collector_current_max",
     "forward_current_max",
 ];
+
+/// Names that describe a part and limit nothing a check could compare.
+const DESCRIPTIVE: &[&str] = &[
+    "clamping_voltage_max",
+    "dropout_voltage",
+    "load_capacitance",
+    "reverse_standoff_voltage",
+    "supply_voltage_min",
+    "zener_voltage",
+];
+
+/// Whether some check reads a rating of this name, or it describes the part only. Rating names are
+/// free text: a limit under any other name would be ignored without a word.
+pub fn is_known(name: &str) -> bool {
+    let lists = [
+        VOLTAGE_RATINGS,
+        INPUT_VOLTAGE_RATINGS,
+        SUPPLY_VOLTAGE_RATINGS,
+        RECOMMENDED_SUPPLY_RATINGS,
+        CURRENT_RATINGS,
+        POWER_RATINGS,
+        THETA_JA_RATINGS,
+        TJ_MAX_RATINGS,
+        QUIESCENT_CURRENT_RATINGS,
+        DESCRIPTIVE,
+    ];
+    lists.iter().any(|l| l.contains(&name))
+}
 
 /// Rating names EAK libraries use for a power (dissipation) limit.
 pub const POWER_RATINGS: &[&str] = &["power", "power_max"];

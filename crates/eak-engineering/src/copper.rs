@@ -304,7 +304,14 @@ impl ZoneFill {
     }
     /// Islands touched by a shape on the same layer.
     pub fn islands_touching(&self, s: &Shape) -> BTreeSet<u32> {
-        let mut out = BTreeSet::new();
+        self.cells_under(s)
+            .into_iter()
+            .map(|i| self.cells[i])
+            .collect()
+    }
+    /// Filled cells whose centre lies in a shape on the same layer.
+    pub fn cells_under(&self, s: &Shape) -> Vec<usize> {
+        let mut out = vec![];
         let bb = s.bbox();
         let c0 = ((bb.min.x - self.origin.x) / self.pitch).max(0) as usize;
         let r0 = ((bb.min.y - self.origin.y) / self.pitch).max(0) as usize;
@@ -312,13 +319,47 @@ impl ZoneFill {
         let r1 = (((bb.max.y - self.origin.y) / self.pitch) as usize + 1).min(self.rows);
         for r in r0..r1 {
             for c in c0..c1 {
-                let k = self.cells[r * self.cols + c];
-                if k != 0 && s.contains(self.cell_center(c, r)) {
-                    out.insert(k);
+                let i = r * self.cols + c;
+                if self.cells[i] != 0 && s.contains(self.cell_center(c, r)) {
+                    out.push(i);
                 }
             }
         }
         out
+    }
+    /// Distance of every filled cell to the nearest empty one, in fifths of the pitch (5 beside an
+    /// edge). Steps count 5 straight and 7 diagonally, within a few percent of the true distance.
+    pub fn depths(&self) -> Vec<u32> {
+        let (w, h) = (self.cols as i64, self.rows as i64);
+        let mut d: Vec<u32> = self
+            .cells
+            .iter()
+            .map(|k| if *k == 0 { 0 } else { u32::MAX })
+            .collect();
+        let mut pass = |order: &mut dyn Iterator<Item = i64>, steps: [(i64, i64, u32); 4]| {
+            for i in order {
+                let (c, r) = (i % w, i / w);
+                let mut best = d[i as usize];
+                for (dx, dy, step) in steps {
+                    let (x, y) = (c + dx, r + dy);
+                    let inside = x >= 0 && y >= 0 && x < w && y < h;
+                    let there = if inside { d[(y * w + x) as usize] } else { 0 };
+                    best = best.min(there.saturating_add(step));
+                }
+                if d[i as usize] != 0 {
+                    d[i as usize] = best;
+                }
+            }
+        };
+        pass(
+            &mut (0..w * h),
+            [(-1, 0, 5), (0, -1, 5), (-1, -1, 7), (1, -1, 7)],
+        );
+        pass(
+            &mut (0..w * h).rev(),
+            [(1, 0, 5), (0, 1, 5), (1, 1, 7), (-1, 1, 7)],
+        );
+        d
     }
     pub fn filled_area_mm2(&self) -> f64 {
         let n = self.cells.iter().filter(|&&k| k != 0).count() as f64;
@@ -623,10 +664,9 @@ pub fn fill_zone_raw_with_relief(
     // Cut-outs are board edge too; keep-outs that forbid zones on this layer stay empty
     // (schema v4, ADR-0042).
     let cutouts: Vec<&Vec<Point>> = p.pcb.cutouts.values().map(|c| &c.outline).collect();
-    let keepouts: Vec<&Vec<Point>> = p
-        .pcb
-        .regions
-        .values()
+    let regions = crate::placement_intel::regions(p);
+    let keepouts: Vec<&Vec<Point>> = regions
+        .iter()
         .filter(|r| r.forbids(eak_core::RegionObject::Zones) && r.applies_to(z.layer))
         .map(|r| &r.outline)
         .collect();
@@ -691,6 +731,7 @@ pub fn fill_zone_raw_with_relief(
     }
     // Thermal reliefs: a void of `gap` around every same-net pad, bridged by spokes.
     // Solid-connect skips the void completely so the pad connects directly to the pour.
+    let solid = crate::current::solid_pads(p);
     let pads: Vec<(&CopperItem, Point, Shape)> = if rule.mode == ReliefMode::Solid {
         vec![]
     } else {
@@ -699,6 +740,7 @@ pub fn fill_zone_raw_with_relief(
             .filter(|i| {
                 i.kind == ItemKind::Pad && i.layer == z.layer && i.net == z.net && !z.net.is_empty()
             })
+            .filter(|i| !solid.contains_key(&(i.object_id.clone(), i.sub.clone())))
             .map(|pad| {
                 let void = Shape {
                     core: pad.shape.core.clone(),

@@ -316,6 +316,8 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         ("LED_0603", "reverse_voltage_max", 5.0),
         ("CONN_1x02_P2.54", "voltage", 50.0),
         ("CONN_1x04_P2.54", "voltage", 50.0),
+        ("AMS1117-3.3_SOT-223", "theta_ja", 90.0),
+        ("AMS1117-3.3_SOT-223", "tj_max", 125.0),
     ] {
         let Some(def) = b.engine.project().library.get(id) else {
             continue;
@@ -327,7 +329,12 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         def.ratings.push(Rating {
             name: name.into(),
             value: volts,
-            unit: "V".into(),
+            unit: match name {
+                "theta_ja" => "°C/W",
+                "tj_max" => "°C",
+                _ => "V",
+            }
+            .into(),
             source: "EAK reference fixture, not engineering data".into(),
             verified: false,
         });
@@ -336,6 +343,13 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         })?;
     }
     let c = &b.engine.project().constraints;
+    let mut heat = c.part_dissipation_w.clone();
+    // The regulator: 0.3 A at 1.7 V. The heat of the rest of the board is negligible beside it.
+    let regulator = b.engine.project().schematic.symbols.values();
+    let mut regulator = regulator.filter(|s| s.component_id == "AMS1117-3.3_SOT-223");
+    if let Some(s) = regulator.next() {
+        heat.entry(s.refdes.clone()).or_insert(0.51);
+    }
     let mut drops = c.net_max_drop_v.clone();
     for net in nets
         .iter()
@@ -347,12 +361,13 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         || c.via_plating_um.is_none()
         || c.ambient_temp_c.is_none()
         || drops != c.net_max_drop_v
+        || heat != c.part_dissipation_w
     {
         let inputs = C::SetEngineeringInputs {
             ambient_temp_c: c.ambient_temp_c.or(Some(25.0)),
             via_plating_um: c.via_plating_um.or(Some(25.0)),
             net_max_drop_v: drops,
-            part_dissipation_w: c.part_dissipation_w.clone(),
+            part_dissipation_w: heat,
             insulation: c.insulation.clone(),
             enclosure: c.enclosure.clone().or(Some(Enclosure::default())),
             return_via_max_distance: None,
