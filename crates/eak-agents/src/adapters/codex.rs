@@ -35,11 +35,26 @@ impl AgentTool for Codex {
         "codex"
     }
     fn install_url(&self) -> &'static str {
-        "https://developers.openai.com/codex/cli"
+        "https://learn.chatgpt.com/docs/codex/cli"
     }
 
     fn key_variables(&self) -> &'static [&'static str] {
         &["OPENAI_API_KEY", "CODEX_API_KEY"]
+    }
+
+    /// https://github.com/openai/codex (README, "Installing and running Codex CLI")
+    fn install_command(&self) -> Option<&'static str> {
+        Some(if cfg!(windows) {
+            r#"powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex""#
+        } else {
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+        })
+    }
+    fn sign_in_note(&self) -> Option<&'static str> {
+        Some("Works with a ChatGPT account.")
+    }
+    fn reports_sign_in(&self) -> bool {
+        true
     }
 
     fn auth(&self, bin: &Path, without: &[&str]) -> Auth {
@@ -410,6 +425,23 @@ mod tests {
         assert!(!k.detail.unwrap().contains("sk-"));
         assert_eq!(parse_auth(&out(1, "Not logged in")).signed_in, Some(false));
         assert_eq!(parse_auth(&out(2, "unexpected")).signed_in, None);
+        // Codex prints its status on stderr (codex-rs/cli/src/login.rs).
+        for (code, line, signed_in) in [
+            (0, "Logged in using ChatGPT", Some(true)),
+            (0, "Logged in using access token", Some(true)),
+            (0, "API key configured - sk-proj-***ABCD", Some(true)),
+            (1, "Not logged in", Some(false)),
+            (1, "Error checking login status: denied", None),
+        ] {
+            let o = Output {
+                code: Some(code),
+                stdout: String::new(),
+                stderr: line.into(),
+            };
+            let a = parse_auth(&o);
+            assert_eq!(a.signed_in, signed_in, "{line}");
+            assert!(!a.detail.unwrap_or_default().contains("sk-"), "{line}");
+        }
     }
 
     #[test]

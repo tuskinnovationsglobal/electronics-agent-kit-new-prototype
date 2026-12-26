@@ -79,6 +79,7 @@ import { MenuBar } from "./shell/MenuBar";
 import { Splitter } from "./shell/Splitter";
 import { nextRotation } from "./editing";
 import { formatLength, GridControls, useGridConfig } from "./grid";
+import type { ConnectStart } from "./ModelSettings";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { effectiveKeys, useKeymap } from "./settings/keymap";
 import { acceptsSnapshot, exactChange, isStale, needsRefetch, onRevisionChange, reconcileSelection, withSavedChecks, type RevisionChange, type Shown } from "./revisionSync";
@@ -95,7 +96,7 @@ interface Props {
   onClosed: () => void;
   /** A different project was created or opened from inside the workspace. */
   onOpened: (s: Snapshot) => void;
-  onSettings: () => void;
+  onSettings: (start?: ConnectStart) => void;
   theme: Theme;
   onTheme: () => void;
   /** Every project open in the window (the engine keeps them all; one is active). */
@@ -1046,7 +1047,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     toggleRight: () => setRightOpen((o) => !o),
     showBottom: (t) => setBottomTab(t),
     showRight: (t) => showRight(t),
-    onTheme, resetLayout, onSettings,
+    onTheme, resetLayout, onSettings: () => onSettings(),
     palette: () => (setQuickOpen(false), setPalette(true)),
     quickOpen: () => (setPalette(false), setQuickOpen(true)),
     help: () => setHelp(true),
@@ -1413,7 +1414,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       )}
       {help && <ShortcutHelp actions={visibleIn(allActions, ctx).filter((a) => keysOf(a).length > 0)} editor={editorKeys(ctx)} onClose={() => setHelp(false)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
-      {prefs && <SettingsDialog actions={allActions} theme={theme} onTheme={onTheme} onModel={() => (setPrefs(false), onSettings())} onClose={() => setPrefs(false)} />}
+      {prefs && <SettingsDialog actions={allActions} theme={theme} onTheme={onTheme} onModel={(start) => (setPrefs(false), onSettings(start))} onTerminal={() => (setPrefs(false), apps?.find((a) => a.id === "terminal")?.run())} onClose={() => setPrefs(false)} />}
       {ecoDialog && (
         <EcoPreviewDialog
           preview={ecoDialog}

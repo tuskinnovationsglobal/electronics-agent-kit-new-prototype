@@ -1,10 +1,12 @@
 // An external address (datasheet, library source, supplier sign-up) shown as plain, selectable
-// text with a Copy button (finding S23). The desktop app has no opener plugin, so a
+// text with a Copy button (finding S23). The app opens only the few sites it names itself
+// (`WebPage`, src-tauri/src/signin.rs), so a
 // `target="_blank"` link in the Tauri webview would do nothing; the address is never presented as
 // a link that pretends to open.
 import { useState } from "react";
+import { api } from "./api";
 
-export const NO_OPENER = "EAK cannot open links in your browser yet: copy the address instead";
+export const NO_OPENER = "EAK opens only pages it knows: copy this address instead";
 
 export function ExternalUrl({ url, label }: { url: string; label: string }) {
   const [note, setNote] = useState<string | null>(null);
@@ -25,5 +27,16 @@ export function ExternalUrl({ url, label }: { url: string; label: string }) {
       </button>
       {note && <span role="status" className="muted"> {note}</span>}
     </span>
+  );
+}
+
+/** A page EAK knows (src/links.ts, an agent's install page), opened in the system browser. When that fails, its address to copy. */
+export function WebPage({ url, label, text }: { url: string; label: string; text?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <ExternalUrl url={url} label={label} />;
+  return (
+    <button type="button" className="web-page" aria-label={label} title={`Opens ${url} in your browser`} onClick={() => void api.openWebPage(url).catch(() => setFailed(true))}>
+      {text ?? label}
+    </button>
   );
 }

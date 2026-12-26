@@ -3,6 +3,7 @@
 Prototype software; no security review has been done. Report issues privately to the maintainers.
 
 - **Credentials:** model API keys live in the OS credential store only, never in project or profile files. External agent CLIs keep their own authentication; EAK does not read it.
+- **Browser sign-in (ADR-0115):** OpenRouter only (`src-tauri/src/signin.rs`): PKCE S256, a random `state`, one callback on a random loopback port, five minutes at most. The key goes to the OS credential store; the code, the verifier and the key are never logged or returned to the UI. `open_web_page` opens `https` pages on a fixed list of hosts only.
 - **Design writes:** every mutation is a typed `Command` through `Engine::execute` with a revision check, an approval policy (agent requests need an approval covering the risk class) and a journal naming the actor (`agent:<name>@<session>` for harness calls). Destructive harness commands on objects the agent did not create need a permission typed by a person (`eak allow-destructive`, ADR-0104). Code-reviewed only for the harness.
 - **App endpoint:** the harness endpoint is token-authenticated and local only (Unix socket; loopback TCP on Windows), advertised in `<project>/.harness.json`; calls for a project the app does not have open are refused. Code-reviewed only; no penetration test.
 - **Terminal control API:** token-authenticated loopback JSON API (`docs/terminal-api.md`). Terminal sessions are real OS processes with the user's privileges; closing a session signals only processes EAK spawned.

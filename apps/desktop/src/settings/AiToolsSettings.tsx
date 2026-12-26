@@ -1,16 +1,18 @@
-// Settings › AI tools (remap W2-E, Traycer review §11.3 item 8): one row per coding-agent CLI
-// found on this computer, with the facts its own commands report (found / version / signed in /
-// connected to this project / reason) and real actions: Connect and Disconnect register or remove
-// EAK's MCP server through the tool's own CLI, and Sign in runs the tool's own login in a tab of the
-// existing Terminal workspace. A state EAK cannot read is shown as "unknown", never as "yes"; a tool
+// Settings › AI tools (remap W2-E, Traycer review §11.3 item 8). First the ways to sign in, the same
+// list as in the Agents workspace (ADR-0115). Then one row per coding-agent CLI with the facts its
+// own commands report (found / version / signed in / connected to this project / reason) and real
+// actions: Connect and Disconnect register or remove EAK's MCP server through the tool's own CLI. A state EAK cannot read is shown as "unknown", never as "yes"; a tool
 // that is not installed is "Not found". Working with an agent happens in the Agents panel (ADR-0075).
 import { useCallback, useEffect, useState } from "react";
+import { SignInList } from "../agents/SignInList";
+import { onEnd } from "../agents/signIn";
+import { useReadiness } from "../agents/useReadiness";
 import { api } from "../api";
+import type { ConnectStart } from "../ModelSettings";
 import {
   connectBlocker,
   connectedText,
   foundText,
-  loginBlocker,
   reasonText,
   signedInText,
   type ToolStatus,
@@ -18,7 +20,8 @@ import {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function AiToolsSettings({ onModel }: { onModel: () => void }) {
+export function AiToolsSettings({ onModel, onTerminal }: { onModel: (start?: ConnectStart) => void; onTerminal?: () => void }) {
+  const agents = useReadiness(true);
   const [rows, setRows] = useState<ToolStatus[] | null>(null);
   const [probing, setProbing] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -41,6 +44,7 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
 
   useEffect(() => {
     void probe();
+    return onEnd(() => void probe());
   }, [probe]);
 
   /** Run one action; a returned row replaces the tool's row. */
@@ -64,9 +68,22 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
 
   return (
     <div className="ai-tools">
-      <h3>AI tools</h3>
+      {agents.readiness ? (
+        <SignInList
+          readiness={agents.readiness}
+          checking={agents.checking || probing}
+          onRecheck={async () => {
+            await Promise.all([agents.recheck(), probe()]);
+          }}
+          onConnect={onModel}
+          showTerminal={onTerminal}
+        />
+      ) : (
+        <p className={agents.error ? "error" : "muted"}>{agents.error ? `EAK could not check your agents: ${agents.error}` : "Checking your agents…"}</p>
+      )}
+      <h3>Agents and the open project</h3>
       <p className="muted">
-        Coding agents installed on this computer. EAK uses each tool's own sign-in and never stores its keys. Connect gives the tool access to the open project through EAK's own commands and checks (MCP server eak-mcp).
+        Connect gives the tool access to the open project through EAK's own commands and checks (MCP server eak-mcp).
         The Agents panel does this for you when you send the first message.
       </p>
       <div className="row">
@@ -97,7 +114,6 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
           <tbody>
             {rows.map((t) => {
               const connect = connectBlocker(t, projectOpen);
-              const login = loginBlocker(t);
               const disconnect = t.connected === true ? null : "Not connected to this project";
               return (
                 <tr key={t.id} data-tool={t.id}>
@@ -118,19 +134,6 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
                     <button type="button" disabled={!!disconnect || busy !== null} title={disconnect ?? undefined} onClick={() => void act(`disconnect:${t.id}`, () => api.agentToolDisconnect(t.id))}>
                       Disconnect
                     </button>
-                    <button
-                      type="button"
-                      disabled={!!login || busy !== null}
-                      title={login ?? undefined}
-                      onClick={() =>
-                        void act(`login:${t.id}`, async () => {
-                          await api.agentToolLogin(t.id);
-                          return `${t.label} sign-in opened in a new tab of the Terminal workspace. Finish it there, then press Check again.`;
-                        })
-                      }
-                    >
-                      Sign in
-                    </button>
                   </td>
                 </tr>
               );
@@ -138,10 +141,10 @@ export function AiToolsSettings({ onModel }: { onModel: () => void }) {
           </tbody>
         </table>
       )}
-      <h4>Model providers</h4>
-      <p className="muted">For an API key, a local model or your own server. They have their own dialog.</p>
+      <h3>Saved models and keys</h3>
+      <p className="muted">Change, test or remove a saved model provider.</p>
       <div className="row">
-        <button type="button" onClick={onModel}>
+        <button type="button" onClick={() => onModel()}>
           Model settings…
         </button>
       </div>

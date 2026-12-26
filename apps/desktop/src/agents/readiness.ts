@@ -1,6 +1,7 @@
 // What can answer in the Agents panel (ADR-0075): the shapes `agent_readiness` returns
 // (src-tauri/src/readiness.rs) and the pure choices the composer makes from them. An agent is
 // called ready only when the backend said so.
+import type { ToolStatus } from "../settings/aiTools";
 import type { ModelInfo } from "../types";
 
 /** One entry of the "Agent and model" picker. Must match `readiness::Backend`. */
@@ -8,6 +9,8 @@ export interface Backend {
   /** `cli:<tool>`, or the id of a provider set up in Model settings. */
   id: string;
   kind: "cli" | "api" | "local";
+  /** Catalog provider id; null for a CLI. */
+  provider?: string | null;
   label: string;
   /** "signed in", "configured", "not running"… */
   status: string;
@@ -38,6 +41,8 @@ export interface Readiness {
   local_detected: { provider: string; label: string; models: number }[];
   /** Installed agents EAK can only open in a terminal. */
   terminal_only: CliRef[];
+  /** Every agent EAK knows, also those that are not installed. */
+  tools?: ToolStatus[];
 }
 
 /** The chosen agent; an empty model is the agent's default. */

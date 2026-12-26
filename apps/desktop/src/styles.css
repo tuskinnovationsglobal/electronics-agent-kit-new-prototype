@@ -991,3 +991,6 @@ button.danger { color: var(--err); border-color: var(--err); }
 .problem-src { color: var(--fg-faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
 .problem.info .sev { color: var(--info); }
 .problem-detail { flex-basis: 100%; padding: 0 var(--s-1) var(--s-half) var(--s-3); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* A page opened in the system browser, or a small action beside text (ExternalUrl.tsx). */
+button.web-page { padding: 0; border: none; background: none; color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); white-space: nowrap; }
+button.web-page:hover:not(:disabled) { background: none; text-decoration-color: var(--accent); }

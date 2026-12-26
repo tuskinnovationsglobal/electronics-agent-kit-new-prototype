@@ -10,10 +10,11 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "../api";
-import type { AgentSession } from "../settings/aiTools";
+import type { AgentSession, ToolStatus } from "../settings/aiTools";
 import { forgetConsent, hasConsent, type Backend, type Readiness } from "./readiness";
 import type { Conversation, ConversationSummary } from "./chatTypes";
 import { AgentsWorkspace } from "./AgentsWorkspace";
+import { resetSignIns } from "./signIn";
 import type { WeftView } from "./weft";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -70,6 +71,29 @@ const nim: Backend = {
   models: ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "discovered" as const })),
 };
 const claude: Backend = { id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: ["opus", "sonnet"].map((id) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const })) };
+/** A coding agent as `agent_readiness` lists it: installed and signed out unless told otherwise. */
+const cliRow = (id: string, label: string, over: Partial<ToolStatus> = {}): ToolStatus => ({
+  id,
+  label,
+  install_url: `https://example.invalid/${id}`,
+  install_command: `install-${id}`,
+  sign_in_note: null,
+  reports_sign_in: true,
+  binary: `/opt/${id}`,
+  version: "1.0.0",
+  available: false,
+  reason: { kind: "not_signed_in" },
+  signed_in: false,
+  auth_detail: null,
+  own_sign_in: false,
+  connected: null,
+  connection_detail: null,
+  connection_scope: null,
+  can_connect: true,
+  can_login: true,
+  surfaces: ["terminal", "headless"],
+  ...over,
+});
 const ready = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1, backends: [nim], suggested: "mock_nim", signed_out: [], local_detected: [], terminal_only: [], ...over });
 
 let readiness: Readiness;
@@ -88,6 +112,7 @@ beforeEach(() => {
   refusal = null;
   keyRefused = false;
   forgetConsent();
+  resetSignIns();
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
@@ -581,21 +606,43 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("with nothing ready it offers three ways to start, and signing in opens the Terminal workspace", async () => {
+  it("with nothing ready it offers sign-in first, a key last, and signing in opens the Terminal workspace", async () => {
     const out = { ...claude, status: "signed out", ready: false };
-    readiness = ready({ backends: [out], suggested: null, signed_out: [{ tool: "claude", label: "Claude Code" }], local_detected: [{ provider: "ollama", label: "Ollama", models: 2 }], terminal_only: [{ tool: "opencode", label: "OpenCode" }] });
+    const opencode = cliRow("opencode", "OpenCode", { signed_in: null, own_sign_in: null, reason: null, reports_sign_in: false, surfaces: ["terminal"] });
+    readiness = ready({
+      backends: [out],
+      suggested: null,
+      signed_out: [{ tool: "claude", label: "Claude Code" }],
+      local_detected: [{ provider: "ollama", label: "Ollama", models: 2 }],
+      terminal_only: [{ tool: "opencode", label: "OpenCode" }],
+      tools: [cliRow("claude", "Claude Code"), opencode],
+    });
     const showWorkspace = vi.fn();
     mount({ showWorkspace });
     const setup = within(await screen.findByRole("group", { name: "Choose how to start" }));
-    expect(setup.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Sign in to Claude Code", "Use a local model (Ollama detected)", "Paste an API key"]);
+    expect(setup.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Sign in with your account", "Models on this computer No sign-in needed"]);
+    // The key is behind a closed disclosure, after every way to sign in.
+    const key = setup.getByText("Use an API key instead").closest("details") as HTMLDetailsElement;
+    expect(key.open).toBe(false);
     expect(button("Send").disabled).toBe(true);
     expect(button("Send").title).toBe("Choose an agent first");
     // An agent EAK cannot chat with is only offered in a terminal.
     expect((screen.getByText("Open OpenCode in a terminal") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(setup.getByRole("button", { name: "Sign in" }));
+    fireEvent.click(setup.getByRole("button", { name: "Sign in with Claude Code" }));
     await waitFor(() => expect(showWorkspace).toHaveBeenCalledWith("terminal"));
     expect(calls.find((c) => c.cmd === "agent_tool_login")?.args).toEqual({ tool: "claude" });
-    expect((await setup.findByRole("button", { name: "Waiting for sign-in…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await setup.findByText("Signing in…")).toBeTruthy();
+    expect(setup.queryByRole("button", { name: "Sign in with Claude Code" })).toBeNull();
+  });
+
+  it("another agent can be signed in to while one is ready", async () => {
+    readiness = ready({ tools: [cliRow("claude", "Claude Code")] });
+    mount();
+    await waitFor(() => expect(shown()).toContain("NVIDIA NIM"));
+    fireEvent.click(button("Sign in or connect…"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Sign in or connect" }));
+    expect(dialog.getByRole("button", { name: "Sign in with Claude Code" })).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Sign in with OpenRouter" })).toBeTruthy();
   });
 
   it("a chosen agent that is signed out says so in the composer, with Sign in", async () => {

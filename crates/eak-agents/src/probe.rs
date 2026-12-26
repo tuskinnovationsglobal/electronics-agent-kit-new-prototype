@@ -31,6 +31,7 @@ impl Locator {
                 ".npm-global/bin",
                 ".bun/bin",
                 ".opencode/bin",
+                ".kimi-code/bin",
                 ".cargo/bin",
                 ".deno/bin",
                 ".volta/bin",
@@ -48,6 +49,10 @@ impl Locator {
         {
             if let Some(a) = std::env::var_os("APPDATA") {
                 dirs.push(PathBuf::from(a).join("npm"));
+            }
+            // Where Codex's own installer puts it.
+            if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+                dirs.push(PathBuf::from(l).join(r"Programs\OpenAI\Codex\bin"));
             }
         }
         Locator { dirs }

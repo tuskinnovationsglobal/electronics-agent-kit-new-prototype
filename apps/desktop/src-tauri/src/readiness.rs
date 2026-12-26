@@ -40,6 +40,8 @@ pub struct Backend {
     /// `cli:<tool>`, or the id of the provider profile.
     pub id: String,
     pub kind: BackendKind,
+    /// Catalog provider id; `None` for a CLI.
+    pub provider: Option<String>,
     pub label: String,
     /// "signed in", "configured", "not running"…
     pub status: String,
@@ -84,6 +86,8 @@ pub struct Readiness {
     pub local_detected: Vec<LocalServer>,
     /// Installed agents EAK can only open in a terminal.
     pub terminal_only: Vec<CliRef>,
+    /// Every agent EAK knows, also those not installed: what can be installed or signed in to.
+    pub tools: Vec<ToolStatus>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -196,6 +200,7 @@ fn cli_backend(t: &ToolStatus, models: &[&str]) -> Backend {
     Backend {
         id: format!("{CLI_PREFIX}{}", t.id),
         kind: BackendKind::Cli,
+        provider: None,
         label: t.label.clone(),
         status: match t.signed_in {
             Some(true) if !t.key_variables.is_empty() => key_status(t),
@@ -266,6 +271,7 @@ fn provider_backend(p: &ProviderView, snapshot: &Snapshot) -> Backend {
         } else {
             BackendKind::Api
         },
+        provider: Some(p.profile.provider.clone()),
         label: p.profile.label.clone(),
         status: status.into(),
         ready,
@@ -330,13 +336,23 @@ pub fn readiness(
             .collect(),
         terminal_only,
         backends,
+        tools: snapshot.tools.clone(),
     }
 }
 
 pub mod cmd {
     use super::*;
+    use crate::agents::{install_step, sign_in_step, Step, Tab};
     use crate::models::ModelSettings;
+    use crate::terminal::TerminalState;
     use tauri::State;
+
+    #[derive(Debug, Clone, Copy, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SetupKind {
+        Install,
+        SignIn,
+    }
 
     /// What can answer now. Cached; `refresh` probes again (only `tool` when given).
     #[tauri::command(async)]
@@ -349,5 +365,31 @@ pub mod cmd {
     ) -> Result<Readiness, String> {
         let snapshot = state.snapshot(&agents, refresh, tool.as_deref());
         Ok(readiness(&snapshot, &agents, &models.list()?))
+    }
+
+    /// How the install or sign-in running in terminal tab `session` is going. Asks the tool
+    /// itself, never its files, and keeps the answer for the panel.
+    #[tauri::command(async)]
+    pub fn agent_setup_check(
+        state: State<'_, ReadinessState>,
+        agents: State<'_, AgentsState>,
+        terminal: State<'_, TerminalState>,
+        tool: String,
+        session: u64,
+        kind: SetupKind,
+        already: bool,
+    ) -> Result<Step, String> {
+        // The tab first: a command that ends between the two looks is asked about once more.
+        let tab = Tab::of(&terminal.manager, session);
+        let snapshot = state.snapshot(&agents, true, Some(&tool));
+        let status = snapshot
+            .tools
+            .iter()
+            .find(|t| t.id == tool)
+            .ok_or_else(|| format!("no AI tool named {tool}"))?;
+        Ok(match kind {
+            SetupKind::Install => install_step(status, tab),
+            SetupKind::SignIn => sign_in_step(status, tab, already),
+        })
     }
 }

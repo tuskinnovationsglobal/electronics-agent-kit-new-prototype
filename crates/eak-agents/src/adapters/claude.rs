@@ -42,7 +42,7 @@ impl AgentTool for Claude {
         "claude"
     }
     fn install_url(&self) -> &'static str {
-        "https://docs.anthropic.com/en/docs/claude-code/setup"
+        "https://code.claude.com/docs/en/setup"
     }
 
     /// Claude Code prefers these over its own sign-in when it runs without a terminal.
@@ -53,6 +53,21 @@ impl AgentTool for Claude {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_CODE_USE_VERTEX",
         ]
+    }
+
+    /// https://code.claude.com/docs/en/setup
+    fn install_command(&self) -> Option<&'static str> {
+        Some(if cfg!(windows) {
+            "irm https://claude.ai/install.ps1 | iex"
+        } else {
+            "curl -fsSL https://claude.ai/install.sh | bash"
+        })
+    }
+    fn sign_in_note(&self) -> Option<&'static str> {
+        Some("Works with a paid Claude plan or a Claude Console account.")
+    }
+    fn reports_sign_in(&self) -> bool {
+        true
     }
 
     fn auth(&self, bin: &Path, without: &[&str]) -> Auth {
@@ -474,6 +489,21 @@ mod tests {
             parse_auth(&out(1, r#"{"loggedIn":false}"#)).signed_in,
             Some(false)
         );
+        // The documented methods (code.claude.com/docs/en/cli-reference): the flag decides.
+        for (code, signed_in, method) in [
+            (1, false, "none"),
+            (0, true, "oauth_token"),
+            (0, true, "api_key"),
+            (0, true, "api_key_helper"),
+            (0, true, "third_party"),
+        ] {
+            let text = format!(r#"{{"loggedIn":{signed_in},"authMethod":"{method}"}}"#);
+            assert_eq!(
+                parse_auth(&out(code, &text)).signed_in,
+                Some(signed_in),
+                "{method}"
+            );
+        }
         // An old Claude Code without `auth status`: unknown, never "yes".
         assert_eq!(
             parse_auth(&out(1, "error: unknown command 'auth'")).signed_in,

@@ -15,6 +15,11 @@ export interface ToolStatus {
   id: string;
   label: string;
   install_url: string;
+  /** The vendor's one-line install command for this computer. */
+  install_command?: string | null;
+  sign_in_note?: string | null;
+  /** It has a command that says whether it is signed in. */
+  reports_sign_in?: boolean;
   binary: string | null;
   version: string | null;
   available: boolean;
@@ -86,7 +91,7 @@ export function connectedText(t: ToolStatus): string {
 export function reasonText(t: ToolStatus): string | null {
   const r = t.reason;
   if (r?.kind === "missing_binary") return `Not installed on this computer. Install it from ${t.install_url}`;
-  if (r?.kind === "not_signed_in") return t.auth_detail ?? "Not signed in: use Sign in.";
+  if (r?.kind === "not_signed_in") return t.auth_detail ?? "Not signed in.";
   if (r?.kind === "unsupported" || r?.kind === "other") return r.detail;
   if (t.connected !== true) return t.connection_detail;
   return null;
@@ -98,12 +103,6 @@ export function connectBlocker(t: ToolStatus, projectOpen: boolean): string | nu
   if (!t.can_connect) return t.connection_detail ?? "EAK cannot register its MCP server with this tool yet";
   if (!projectOpen) return "Open a project first: EAK connects an AI tool to one project";
   if (t.connected === true) return "Already connected to this project";
-  return null;
-}
-
-export function loginBlocker(t: ToolStatus): string | null {
-  if (!t.binary) return `${t.label} is not installed`;
-  if (!t.can_login) return `${t.label} has no separate sign-in command; it signs in when you first start it`;
   return null;
 }
 

@@ -7,7 +7,8 @@ EAK is licensed under the [O'Saasy License](LICENSE) (<https://osaasy.dev>), cop
 |---|---|---|
 | serde, serde_json | MIT OR Apache-2.0 | serialisation |
 | thiserror | MIT OR Apache-2.0 | errors |
-| sha2 | MIT OR Apache-2.0 | hashes for evidence/manifest |
+| sha2 | MIT OR Apache-2.0 | hashes for evidence/manifest; PKCE in the desktop app |
+| getrandom 0.3 | MIT OR Apache-2.0 | random numbers for the browser sign-in (`apps/desktop/src-tauri`) |
 | uuid | MIT OR Apache-2.0 | object ids |
 | rusqlite (bundled SQLite) | MIT; SQLite is public domain | metadata index |
 | tauri, tauri-build (2.x) | MIT OR Apache-2.0 | desktop shell (`apps/desktop/src-tauri`) |
