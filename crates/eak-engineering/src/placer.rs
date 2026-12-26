@@ -1468,6 +1468,12 @@ impl<'a> Model<'a> {
         if movable.iter().any(|i| self.parts[*i].fixed) {
             return;
         }
+        // Parts that stay behind (an edge the others move away from) must not cost much length.
+        let length = |st: &State| -> Cost {
+            let nets = (0..self.nets.len()).map(|n| self.net_cost(st, n));
+            nets.sum::<Cost>()
+        };
+        let longest = length(st) / 100 * 108;
         let score = |st: &State| self.cost(st, &movable) + OFF_CENTRE * self.off_centre(st);
         let mut now = score(st);
         for far in [16, 8, 4, 2, 1] {
@@ -1486,7 +1492,7 @@ impl<'a> Model<'a> {
                         s.at.y += dy * axis.y * far * MM;
                     }
                     let mut seated = movable.iter().filter_map(|i| Some((*i, next.seats[*i]?)));
-                    let legal = seated.all(|(i, s)| self.legal(&next, i, s));
+                    let legal = seated.all(|(i, s)| self.legal(&next, i, s)) && length(&next) <= longest;
                     let cost = if legal { score(&next) } else { Cost::MAX };
                     if cost >= now {
                         break;
