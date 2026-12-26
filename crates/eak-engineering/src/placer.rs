@@ -1034,19 +1034,31 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn seat_on_edge(&self, st: &mut State, i: usize) {
-        let seats = self.edge_seats(i);
+    /// Seat the edge parts in this order, the first one turned to `turn` and with an antenna
+    /// margin of at most `margin` when given. Returns how many found no place on an edge.
+    fn seat_edges(&self, st: &mut State, order: &[usize], turn: Option<Rotation>, margin: f64) -> usize {
+        let seated = |(k, i): (usize, &usize)| {
+            let turn = turn.filter(|_| k == 0);
+            self.seat_on_edge(st, *i, turn, margin)
+        };
+        order.iter().enumerate().map(seated).filter(|on_edge| !on_edge).count()
+    }
+
+    /// Whether the part got a place on an edge; without one it stands wherever it fits.
+    fn seat_on_edge(&self, st: &mut State, i: usize, turn: Option<Rotation>, margin: f64) -> bool {
+        let mut seats = self.edge_seats(i);
+        seats.retain(|s| turn.is_none_or(|t| s.rot == t));
         let margins: &[f64] = if self.parts[i].role == Role::AntennaModule {
             &[intel::ANTENNA_MARGIN_MM, 2.0, 0.0]
         } else {
             &[0.0]
         };
-        for m in margins {
+        for m in margins.iter().filter(|m| **m <= margin) {
             st.margin[i] = mm(*m);
             if self.parts[i].role != Role::AntennaModule {
                 if let Some((_, s)) = self.best_of(st, i, &seats) {
                     st.seats[i] = Some(s);
-                    return;
+                    return true;
                 }
                 continue;
             }
@@ -1064,10 +1076,11 @@ impl<'a> Model<'a> {
             }
             if let Some((_, s)) = best {
                 st.seats[i] = Some(s);
-                return;
+                return true;
             }
         }
         self.seat_anywhere(st, i);
+        false
     }
 
     fn keepout_area_cost(&self, i: usize, s: Seat) -> Cost {
@@ -1226,8 +1239,30 @@ impl<'a> Model<'a> {
             };
             (rank, std::cmp::Reverse(part.pins.len()), *i)
         });
-        for i in edge {
-            self.seat_on_edge(&mut st, i);
+        // On a small board the first part can take the only edge that suits a later one: then the
+        // first is tried on each edge, with less room beside an antenna, and connectors go first.
+        let before = State {
+            seats: st.seats.clone(),
+            margin: st.margin.clone(),
+        };
+        let mut off = self.seat_edges(&mut st, &edge, None, intel::ANTENNA_MARGIN_MM);
+        let mut plugs_first = edge.clone();
+        plugs_first.sort_by_key(|i| self.parts[*i].role != Role::Connector);
+        for margin in [intel::ANTENNA_MARGIN_MM, 2.0, 0.0] {
+            let tries = [&edge, &plugs_first].into_iter();
+            for (order, turn) in tries.flat_map(|o| ROTATIONS.map(|t| (o, t))) {
+                if off == 0 {
+                    break;
+                }
+                let mut other = State {
+                    seats: before.seats.clone(),
+                    margin: before.margin.clone(),
+                };
+                let still = self.seat_edges(&mut other, order, Some(turn), margin);
+                if still < off {
+                    (off, st) = (still, other);
+                }
+            }
         }
         if eager {
             for i in 0..n {
@@ -1935,6 +1970,28 @@ mod tests {
         let a = intel::analyze(&p);
         let found = a.findings.iter().find(|f| f.rule == "PLACE-POWER-LOOP");
         assert!(found.unwrap().message.contains("mm round"), "{found:?}");
+    }
+
+    /// Regression: on a 20 x 25 mm board the radio module took the edge the USB connector needed,
+    /// and the connector and the button were left off the board.
+    #[test]
+    fn a_radio_module_leaves_an_edge_to_the_connector() {
+        let mut p = Project::new("wearable");
+        p.pcb.board.outline = vec![
+            Point::mm(0.0, 0.0),
+            Point::mm(20.0, 0.0),
+            Point::mm(20.0, 25.0),
+            Point::mm(0.0, 25.0),
+        ];
+        let u2 = part(&mut p, "ESP32-C3-MINI-1", "U2");
+        let j1 = part(&mut p, "USB_C_Receptacle_USB2.0_16P", "J1");
+        let res = place(&p, &Options::default());
+        assert!(res.unplaced.is_empty(), "{:?}", res.unplaced);
+        let of = |id: &Id| res.moves.iter().find(|m| m.footprint_id == *id).unwrap();
+        let (module, plug) = (rect_of(&p, of(&u2)), rect_of(&p, of(&j1)));
+        assert!(rect_gap(&module, &plug) >= 0, "{module:?} {plug:?}");
+        let to_edge = [plug.min.x, plug.min.y, mm(20.0) - plug.max.x, mm(25.0) - plug.max.y];
+        assert!(to_edge.iter().any(|d| *d <= mm(1.0)), "{plug:?}");
     }
 
     #[test]
