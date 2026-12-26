@@ -243,11 +243,9 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .label.power text { fill: var(--c-power); }
 .no-connect { stroke: var(--err); stroke-width: 0.25; fill: none; }
 .board { fill: var(--c-board); stroke: var(--c-edge); stroke-width: 0.15; }
-.zone { fill-opacity: 0.25; stroke-width: 0.05; }
-/* E5: once the engine fill is known the outline polygon is only the hit target and edge; the
-   copper drawn is the fill (DRC raster), which never takes the pointer. */
-.zone.has-fill { fill-opacity: 0; stroke-width: 0.08; }
-.zone-fill { fill-opacity: 0.6; pointer-events: none; }
+/* A zone is its outline only; the copper drawn is the engine fill (E5, DRC raster), a path of its
+   own that exists on the active layer only. Nothing else tints the board. */
+.zone { fill: none; stroke-width: 0.08; }
 /* Schema v4 PCB objects (ADR-0042): cut-outs are holes in the board fill; regions are tinted, dashed
    outlines (keep-outs stronger); text and dimensions follow their layer (documentation is muted). */
 .board-cutout { fill: var(--bg-canvas); stroke: none; pointer-events: none; }
@@ -258,8 +256,8 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .pcb-drawing text, text.pcb-drawing { fill: var(--c-text); text-anchor: middle; }
 .pcb-drawing.documentation line { stroke: var(--c-courtyard); }
 .pcb-drawing.documentation text, text.pcb-drawing.documentation { fill: var(--c-courtyard); }
-.zone.top { fill: var(--c-copper-top); stroke: var(--c-copper-top); }
-.zone.bottom { fill: var(--c-copper-bottom); stroke: var(--c-copper-bottom); }
+.zone.top { stroke: var(--c-copper-top); }
+.zone.bottom { stroke: var(--c-copper-bottom); }
 .track { stroke-linecap: round; }
 .track.top { stroke: var(--c-copper-top); }
 .track.bottom { stroke: var(--c-copper-bottom); }
@@ -369,11 +367,11 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .stackup td select { padding: 0 var(--s-half); }
 .stackup td input[type="number"] { width: 5.5em; padding: 0 var(--s-half); }
 .zone-list .zone-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1); padding: var(--s-half) var(--s-1); }
-.zone-list .zone-row .grow { min-width: 0; }
+.zone-list .zone-row .grow { min-width: 0; text-align: left; }
 .airwire { stroke: var(--c-airwire); stroke-width: 0.12; stroke-dasharray: 0.5 0.4; opacity: 0.7; pointer-events: none; }
 .finding-hit { filter: drop-shadow(0 0 0.5px var(--err)); }
 .finding-hit .courtyard, .finding-hit line.track { stroke: var(--err) !important; }
-.zone.finding-hit { stroke: var(--err) !important; stroke-width: 0.3; fill-opacity: 0.4; }
+.zone.finding-hit { stroke: var(--err) !important; stroke-width: 0.3; }
 .finding-marker { fill: none; stroke: var(--err); stroke-width: 0.3; animation: ping 1.2s var(--ease) 2; pointer-events: none; }
 @keyframes ping { from { transform-box: fill-box; transform-origin: center; transform: scale(0.4); opacity: 1; } to { transform-box: fill-box; transform-origin: center; transform: scale(1.6); opacity: 0.2; } }
 .finding-detail { padding: var(--s-half) var(--s-2); font-size: var(--fs-sm); }
@@ -772,7 +770,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 /* PCB net highlight: every track, via and zone on the selected track's net. */
 .net-hit { filter: drop-shadow(0 0 1px var(--accent)); }
 .net-hit line.track { stroke: var(--accent) !important; }
-.zone.net-hit { stroke: var(--accent) !important; stroke-width: 0.3; fill-opacity: 0.45; }
+.zone.net-hit { stroke: var(--accent) !important; stroke-width: 0.3; }
 .via.net-hit circle:not(.drill) { stroke: var(--accent); stroke-width: 0.2; }
 .junction { fill: var(--c-wire); pointer-events: none; }
 
