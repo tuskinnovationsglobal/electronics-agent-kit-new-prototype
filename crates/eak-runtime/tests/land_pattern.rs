@@ -69,6 +69,10 @@ fn an_unreviewed_part_says_so_and_old_parts_stay_editable() {
     });
     let r = upsert(&mut e, &def);
     assert!(r.accepted, "{:?}", r.error);
+    // A rating name no rule reads is pointed out.
+    def.ratings[0].name = "rated voltage".into();
+    let r = upsert(&mut e, &def);
+    assert!(said(&r, "one of: voltage"), "{:?}", r.warnings);
     def.footprint.pads[0].size_x += 1000;
     assert!(!upsert(&mut e, &def).accepted);
 }
