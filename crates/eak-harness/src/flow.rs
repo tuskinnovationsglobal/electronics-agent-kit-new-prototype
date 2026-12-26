@@ -11,6 +11,7 @@
 use crate::design::{fingerprint, stored_spec};
 use crate::routing_gate::Gate;
 use crate::tools::{find_spec, Category};
+use eak_core::budget::{self, Budget};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::pcb_objects::RegionObject;
 use eak_core::{CopperLayer, CourtyardLoop, LayerKind, Point, Project};
@@ -29,15 +30,23 @@ use eak_validation::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const MM: i64 = 1_000_000;
 /// New findings quoted after an edit; the counts are always complete.
 const QUOTED: usize = 5;
 /// Reasons quoted in a refusal.
 const REASONS: usize = 6;
-/// Tracks and vias up to which every check is repeated after every edit; above, the fast DRC tier
-/// near what changed (ADR-0123).
+/// [`board_size`] up to which every check is repeated after every edit; above, the fast DRC tier near
+/// what changed (ADR-0123).
 const SMALL_BOARD: usize = 1_200;
+/// What a part and a zone count in it, in tracks: a part brings its pads, courtyard and legend, and a
+/// zone is filled again cell by cell.
+const PART_SIZE: usize = 4;
+const ZONE_SIZE: usize = 20;
+/// Time all checks around one edit may take, before and after it. An unoptimised build, as the tests
+/// are, is several times slower.
+const EDIT_LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 5 });
 /// Share of the board area the courtyards may take in a suggested outline.
 const FILL: f64 = 0.35;
 
@@ -960,6 +969,8 @@ pub(crate) struct Watch {
     rules: Vec<String>,
     /// Sets of names that were on one net already.
     joined: BTreeSet<Vec<String>>,
+    /// What is left of [`EDIT_LIMIT`] after the edit.
+    left: Duration,
 }
 
 /// The nets that carry more than one name.
@@ -1036,17 +1047,45 @@ fn changes_json(engine: &Engine, brought: &[&Finding], gone: &[&Finding]) -> Val
     })
 }
 
+/// How much there is on the board for the checks, in tracks.
+fn board_size(p: &Project) -> usize {
+    let b = &p.pcb;
+    let copper = b.tracks.len() + b.vias.len() + ZONE_SIZE * b.zones.len();
+    copper + PART_SIZE * b.footprints.len()
+}
+
 fn small(p: &Project) -> bool {
-    p.pcb.tracks.len() + p.pcb.vias.len() <= SMALL_BOARD
+    board_size(p) <= SMALL_BOARD
+}
+
+/// Every check on a small board, in half of the time `left`: when that is not enough, the other half
+/// is for the fast tier.
+fn facts_in_time(p: &Project, left: Duration) -> Option<Arc<Facts>> {
+    let budget = Budget::new(Some(left / 2));
+    let all = || {
+        budget::checkpoint();
+        Facts::of(p)
+    };
+    match small(p) {
+        true => budget::run(&budget, all).ok(),
+        false => None,
+    }
 }
 
 impl Watch {
     pub(crate) fn new(p: &Project) -> Watch {
+        Watch::within(p, EDIT_LIMIT)
+    }
+
+    fn within(p: &Project, limit: Duration) -> Watch {
+        let start = Instant::now();
+        let (rules, joined) = (rules_below_profile(p), joined(&netlist::build(p)));
         Watch {
-            before: small(p).then(|| Facts::of(p)),
+            before: facts_in_time(p, limit.saturating_sub(start.elapsed())),
             project: p.clone(),
-            rules: rules_below_profile(p),
-            joined: joined(&netlist::build(p)),
+            rules,
+            joined,
+            left: limit.saturating_sub(start.elapsed()),
         }
     }
 
@@ -1076,10 +1115,14 @@ impl Watch {
 
     /// Findings the edit brought and removed, the state of the checks, and the next call.
     pub(crate) fn delta(&self, engine: &Engine) -> Value {
+        let start = Instant::now();
         let p = engine.project();
-        let mut v = match self.before.as_ref().filter(|_| small(p)) {
+        let whole = self.before.as_ref();
+        let whole = whole.and_then(|before| Some((before, facts_in_time(p, self.left)?)));
+        let mut v = match whole {
             None => {
-                let d = crate::quick::delta(&crate::quick::state(&self.project), p);
+                let left = self.left.saturating_sub(start.elapsed());
+                let d = crate::quick::delta(&self.project, p, left);
                 let (new, fixed): (Vec<_>, Vec<_>) =
                     (d.new.iter().collect(), d.fixed.iter().collect());
                 let mut v = changes_json(engine, &new, &fixed);
@@ -1088,8 +1131,7 @@ impl Watch {
                 }
                 v
             }
-            Some(before) => {
-                let after = Facts::of(p);
+            Some((before, after)) => {
                 let (old, new) = (before.findings(), after.findings());
                 let only = |a: &BTreeMap<&str, &Finding>, b: &BTreeMap<&str, &Finding>| {
                     let left = a.iter().filter(|(id, _)| !b.contains_key(*id));
@@ -1358,6 +1400,58 @@ mod tests {
         b.ok("AutoRoute", json!({}));
     }
 
+    /// ADR-0126: a stitching dry run is a question. It takes no lock and leaves no revision.
+    #[test]
+    fn a_stitching_dry_run_asks_and_a_region_limits_the_run() {
+        let mut p = Project::new("stitch");
+        let rect = |x0: f64, x1: f64| {
+            [(x0, 1.0), (x1, 1.0), (x1, 19.0), (x0, 19.0)]
+                .map(|(x, y)| Point::mm(x, y))
+                .to_vec()
+        };
+        p.pcb.board.outline = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .to_vec();
+        // Three pours on top over one plane; a via joins the first to it.
+        for (id, layer, x0, x1) in [
+            ("a", "top", 1.0, 11.0),
+            ("b", "top", 14.0, 24.0),
+            ("c", "top", 27.0, 39.0),
+            ("plane", "bottom", 1.0, 39.0),
+        ] {
+            let zone = json!({"id": id, "layer": layer, "net": "GND", "outline": rect(x0, x1),
+                              "clearance": 300_000});
+            let zone = serde_json::from_value(zone).unwrap();
+            p.pcb.zones.insert(id.into(), zone);
+        }
+        let via = json!({"id": "v", "position": Point::mm(5.0, 10.0), "drill": 300_000,
+                         "diameter": 600_000, "net": "GND", "from": "top", "to": "bottom"});
+        let via = serde_json::from_value(via).unwrap();
+        p.pcb.vias.insert("v".into(), via);
+        let mut b = Bench::new();
+        b.e = Engine::in_memory(p);
+        let before = b.e.project().clone();
+        let region = json!({"rect": {"min": Point::mm(28.0, 3.0), "max": Point::mm(38.0, 17.0)}});
+        let ask = json!({"region": region, "dry_run": true});
+        let spec = crate::tools::find_spec("StitchZones").unwrap();
+        assert!(crate::tools::lock_free(&spec, &ask));
+        assert!(!crate::tools::lock_free(&spec, &json!({"region": region})));
+        let dry = b.ok("StitchZones", ask);
+        assert!(
+            dry["warnings"]
+                .to_string()
+                .contains("nothing was written: 1 via(s)"),
+            "{dry}"
+        );
+        assert!(dry["delta"].is_null(), "{dry}");
+        assert_eq!(b.e.project(), &before);
+        let done = b.ok("StitchZones", json!({"region": region}));
+        assert_eq!(done["created"].as_array().unwrap().len(), 1, "{done}");
+        let wrong = json!({"region": region, "dryrun": true});
+        let r = b.call("StitchZones", wrong);
+        assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
+    }
+
     /// Regression: a 16-layer stack of signal layers was accepted and no check said a word.
     #[test]
     fn a_multilayer_board_needs_a_plane() {
@@ -1610,6 +1704,92 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(r["summary"].as_str().unwrap().contains("NOT RUN"), "{r}");
+    }
+
+    /// A board with many parts and pours and almost no track.
+    fn poured() -> Project {
+        let mut p = eak_bench::big_board::build(0);
+        p.pcb.vias.clear();
+        while p.pcb.tracks.len() > 20 {
+            p.pcb.tracks.pop_last();
+        }
+        assert!(p.pcb.footprints.len() > 600 && p.pcb.zones.len() > 90);
+        p
+    }
+
+    /// Regression: the size of a board was the number of its tracks and vias, so every edit on a
+    /// placed and poured board without routing ran every check twice, for minutes.
+    #[test]
+    fn a_board_of_parts_and_pours_is_not_a_small_one() {
+        let mut b = Bench::new();
+        b.e = Engine::in_memory(poured());
+        assert!(!small(b.e.project()));
+        let zone = b.e.project().pcb.zones.values().next().unwrap().clone();
+        let at = |x: i64, y: i64| json!({"x": x * MM, "y": y * MM});
+        let track = json!({"layer": zone.layer, "a": at(20, 20), "b": at(40, 20), "net": "+5V"});
+        let r = b.ok("AddTrack", track);
+        let d = &r["delta"];
+        assert!(d["now"].is_null(), "{d}");
+        assert_eq!(d["coverage"]["tier"], "fast", "{d}");
+        assert!(d["coverage"]["not_run"].as_str().unwrap().contains("DFM"));
+    }
+
+    /// The limit covers the state before, the state after and the comparison, and holds in the
+    /// middle of each. The rest of the bound is for a busy runner with an unoptimised build.
+    #[test]
+    fn the_checks_of_an_edit_end_when_their_time_is_up() {
+        use std::io::Write;
+        let p = poured();
+        let t = p.pcb.tracks.values().next().unwrap().clone();
+        let mut e = Engine::in_memory(p);
+        let start = Instant::now();
+        let watch = Watch::within(e.project(), Duration::from_secs(1));
+        let mut spent = start.elapsed();
+        let (x, y) = (t.a.x, t.a.y);
+        let track = json!({"type": "AddTrack", "layer": t.layer, "net": t.net,
+                           "a": {"x": x, "y": y}, "b": {"x": x + MM, "y": y}});
+        let r = e.execute(eak_runtime::CommandRequest {
+            expected_revision: e.project().revision,
+            actor: eak_runtime::Actor::human(),
+            command: serde_json::from_value(track).unwrap(),
+            approval: None,
+        });
+        assert!(r.accepted, "{:?}", r.error);
+        let start = Instant::now();
+        let d = watch.delta(&e);
+        spent += start.elapsed();
+        writeln!(std::io::stderr(), "edit checks limited to 1 s: {spent:?}").ok();
+        assert!(spent < Duration::from_secs(10), "{spent:?}");
+        let named = |k: &str| d["coverage"][k].as_array().map_or(0, Vec::len);
+        let (ran, left_out) = (named("rules_run"), named("rules_not_run_for_time"));
+        assert_eq!(ran + left_out, eak_validation::fast::RULES.len(), "{d}");
+        assert_eq!(d["partial"] == true, left_out > 0, "{d}");
+    }
+
+    /// Whatever the board, no time gives no verdict: the answer names every rule and says so.
+    #[test]
+    fn an_edit_without_time_for_checks_is_incomplete_and_not_clean() {
+        for p in [poured(), Project::new("small")] {
+            let watch = Watch::within(&p, Duration::ZERO);
+            assert!(watch.before.is_none());
+            let mut e = Engine::in_memory(p);
+            let sheet = json!({"type": "AddSheet", "name": "More"});
+            let r = e.execute(eak_runtime::CommandRequest {
+                expected_revision: e.project().revision,
+                actor: eak_runtime::Actor::human(),
+                command: serde_json::from_value(sheet).unwrap(),
+                approval: None,
+            });
+            assert!(r.accepted, "{:?}", r.error);
+            let d = watch.delta(&e);
+            assert_eq!(d["partial"], true, "{d}");
+            assert!(d["summary"].as_str().unwrap().starts_with("INCOMPLETE"));
+            assert_eq!(d["coverage"]["rules_run"], json!([]), "{d}");
+            let left_out = d["coverage"]["rules_not_run_for_time"].as_array().unwrap();
+            // The schematic changed, so ERC was due as well.
+            assert_eq!(left_out.len(), eak_validation::fast::RULES.len() + 1, "{d}");
+            assert!(left_out.contains(&json!("ERC")), "{d}");
+        }
     }
 
     #[test]

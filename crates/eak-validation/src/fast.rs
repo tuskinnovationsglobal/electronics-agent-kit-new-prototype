@@ -10,6 +10,7 @@ use crate::drc::core_to_ring;
 use crate::holes;
 use crate::insulation::{FillRects, Need, Voltages};
 use crate::report::{finding, Finding, Severity::*};
+use eak_core::budget::{checkpoint, part};
 use eak_core::geom::{point_in_polygon, point_segment_distance, polygon_self_intersects, to_mm};
 use eak_core::{Id, Nm, ObjectClass, PadKind, Point, Project, Rect};
 use eak_engineering::board::{not_placed, BoardGeometry};
@@ -19,12 +20,11 @@ use eak_engineering::spatial::CopperIndex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 /// The rules of the fast tier.
-pub const RULES: [&str; 14] = [
+pub const RULES: [&str; 15] = [
     "DRC-002", "DRC-003", "DRC-004", "DRC-005", "DRC-006", "DRC-009", "DRC-016", "DRC-018",
-    "DRC-019", "DRC-032", "DRC-033", "DRC-034", "DRC-035", "DRC-036",
+    "DRC-019", "DRC-032", "DRC-033", "DRC-034", "DRC-035", "DRC-036", "DRC-043",
 ];
 
 /// The objects a rule looks at.
@@ -32,6 +32,9 @@ pub const RULES: [&str; 14] = [
 pub struct Focus {
     /// `None`: everything.
     only: Option<BTreeSet<Id>>,
+    /// Where the copper an edit touched is and was, for a rule about groups of objects: a group is
+    /// another one when a member that is gone stood in it. `None`: not known.
+    near: Option<Vec<Rect>>,
 }
 
 impl Focus {
@@ -39,7 +42,15 @@ impl Focus {
         Focus::default()
     }
     pub fn on(ids: BTreeSet<Id>) -> Focus {
-        Focus { only: Some(ids) }
+        Focus {
+            only: Some(ids),
+            near: None,
+        }
+    }
+    /// Whether anything in `area` can differ, as far as this focus knows.
+    pub(crate) fn meets(&self, area: &Rect) -> bool {
+        let near = self.near.as_ref();
+        near.is_none_or(|boxes| boxes.iter().any(|b| b.touches(area)))
     }
     pub fn is_all(&self) -> bool {
         self.only.is_none()
@@ -166,7 +177,7 @@ pub(crate) fn copper_pairs(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open:
     // What the net classes and voltages ask between two nets.
     let mut needs: HashMap<(&str, &str, eak_core::CopperLayer), (Nm, Need)> = HashMap::new();
     for (i, j) in b.pairs(focus) {
-        eak_core::budget::checkpoint();
+        checkpoint();
         let (a, o) = (&b.geo.copper[i], &b.geo.copper[j]);
         let (class, need) = needs
             .entry((a.net.as_str(), o.net.as_str(), a.layer))
@@ -422,6 +433,7 @@ pub(crate) fn drills(b: &Board, focus: &Focus, f: &mut Vec<Finding>) {
 pub(crate) fn fill_pairs(board: &Board, focus: &Focus, f: &mut Vec<Finding>) {
     let (p, fills) = (board.p, &board.geo.fills);
     for (i, a) in fills.iter().enumerate() {
+        checkpoint();
         for (j, b) in fills.iter().enumerate().skip(i + 1) {
             if a.layer != b.layer || a.net == b.net {
                 continue;
@@ -481,6 +493,7 @@ pub(crate) fn board_edge(b: &Board, focus: &Focus, f: &mut Vec<Finding>) {
         let edge = c.board_edge_clearance as f64;
         let mut seen = BTreeSet::new();
         for &i in &mine {
+            checkpoint();
             let (it, class) = (&b.geo.copper[i], &b.classes[i]);
             // The clearance-matrix cell between this item's class and the outline raises the
             // edge clearance for it (Phase 1 C5, ADR-0046).
@@ -691,7 +704,9 @@ pub(crate) fn layers(b: &Board, focus: &Focus, f: &mut Vec<Finding>) {
 pub(crate) fn hole_rules(b: &Board, focus: &Focus, f: &mut Vec<Finding>) {
     let c = &b.p.constraints;
     f.extend(holes::copper_to_hole(b, focus, c.min_clearance));
+    checkpoint();
     f.extend(holes::fill_to_hole(b, focus, c.min_clearance));
+    checkpoint();
     f.extend(holes::slot_dimensions(&b.geo.holes, focus));
     f.extend(holes::via_in_pad(b, focus));
     // The hole/hole matrix cell raises the minimum (Phase 1 C5, ADR-0046).
@@ -750,13 +765,14 @@ pub(crate) fn placed<'a>(p: &'a Project, off: &BTreeSet<Id>) -> Cow<'a, Project>
 }
 
 /// The groups the rules run in, the cheapest and most important first.
-const GROUPS: [&[&str]; 7] = [
+const GROUPS: [&[&str]; 8] = [
     &["DRC-002", "DRC-003"],
     &["DRC-005", "DRC-009"],
     &["DRC-006"],
     &["DRC-016", "DRC-033"],
     &["DRC-018", "DRC-019", "DRC-034", "DRC-035", "DRC-036"],
     &["DRC-004"],
+    &["DRC-043"],
     &["DRC-032"],
 ];
 
@@ -793,7 +809,9 @@ fn wanted_of(group: &[&'static str], wanted: &[&str]) -> Vec<&'static str> {
 impl State {
     pub fn new(p: &Project) -> State {
         let off = not_placed(p);
+        checkpoint();
         let all = BoardGeometry::copper_only(p);
+        checkpoint();
         let some = !off.is_empty();
         State {
             on_board: some.then(|| all.without(&off)),
@@ -856,6 +874,7 @@ impl State {
             "DRC-016" => layers(b, focus, f),
             "DRC-018" => hole_rules(b, focus, f),
             "DRC-004" => unrouted(self.connectivity(), f),
+            "DRC-043" => crate::plane_webs::check(b.p, b.geo, focus, f),
             _ => fill_pairs(b, focus, f),
         }
     }
@@ -907,12 +926,22 @@ impl State {
         changed(&a.pcb.zones, &b.pcb.zones, &mut ids);
         // An unchanged part whose place is another now that the board counts it as placed.
         ids.extend(before.off.symmetric_difference(&self.off).cloned());
+        let mut near = vec![];
+        for s in [before, self] {
+            let own = s.all.copper.iter().filter(|i| ids.contains(&i.object_id));
+            near.extend(own.map(|i| i.shape.bbox()));
+            let zones = s.p.pcb.zones.values().filter(|z| ids.contains(&z.id));
+            near.extend(zones.filter_map(|z| Rect::from_points(&z.outline)));
+        }
         let fills = |s: &State| -> BTreeMap<Id, ZoneFill> {
             let all = s.all.fills.iter();
             all.map(|f| (f.zone_id.clone(), f.clone())).collect()
         };
         changed(&fills(before), &fills(self), &mut ids);
-        Focus::on(ids)
+        Focus {
+            only: Some(ids),
+            near: Some(near),
+        }
     }
 }
 
@@ -936,12 +965,34 @@ pub struct Changes {
 }
 
 /// The findings of `rules` that `after` has and `before` has not, and the other way round. Only what
-/// changed is looked at, in both states, with everything near it; nothing else can differ. After
-/// `limit` no further group of rules is started.
-pub fn changes(before: &State, after: &State, rules: &[&str], limit: Option<Duration>) -> Changes {
-    let start = Instant::now();
-    let focus = after.differs(before);
-    let (a, b) = (before.board(), after.board());
+/// changed is looked at, in both states, with everything near it; nothing else can differ. Under a
+/// budget that runs out it is left like any other work: no part of it is taken for all.
+pub fn changes(before: &State, after: &State, rules: &[&str]) -> Changes {
+    let out = changes_in_time(before, after, rules);
+    if !out.skipped.is_empty() {
+        checkpoint();
+    }
+    out
+}
+
+/// [`changes`] as far as the current budget reaches: a group of rules that was not finished gives
+/// no finding and is named in [`Changes::skipped`].
+pub fn changes_in_time(before: &State, after: &State, rules: &[&str]) -> Changes {
+    let ready = part(|| {
+        let focus = after.differs(before);
+        checkpoint();
+        let boards = (before.board(), after.board());
+        checkpoint();
+        (focus, boards)
+    });
+    let Ok((focus, (a, b))) = ready else {
+        let skipped = GROUPS.iter().flat_map(|g| wanted_of(g, rules)).collect();
+        return Changes {
+            skipped,
+            objects: Some(0),
+            ..Changes::default()
+        };
+    };
     let mut out = Changes {
         objects: focus.only.as_ref().map(BTreeSet::len),
         ..Changes::default()
@@ -951,13 +1002,18 @@ pub fn changes(before: &State, after: &State, rules: &[&str], limit: Option<Dura
         if wanted.is_empty() {
             continue;
         }
-        if limit.is_some_and(|l| start.elapsed() >= l) {
+        let both = part(|| {
+            checkpoint();
+            let (mut old, mut new) = (Found::default(), Found::default());
+            before.group(&a, &focus, group, &mut old);
+            checkpoint();
+            after.group(&b, &focus, group, &mut new);
+            (old, new)
+        });
+        let Ok((old, new)) = both else {
             out.skipped.extend(wanted);
             continue;
-        }
-        let (mut old, mut new) = (Found::default(), Found::default());
-        before.group(&a, &focus, group, &mut old);
-        after.group(&b, &focus, group, &mut new);
+        };
         let ids =
             |f: &Found| -> BTreeSet<String> { f.findings.iter().map(|x| x.id.clone()).collect() };
         let (was, is) = (ids(&old), ids(&new));

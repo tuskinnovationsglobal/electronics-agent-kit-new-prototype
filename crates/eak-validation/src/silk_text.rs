@@ -4,7 +4,7 @@
 //! part that can be soldered the wrong way round needs its pin-1 dot, outside its outline.
 
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::Warning};
-use eak_core::geom::{point_in_polygon, to_mm};
+use eak_core::geom::to_mm;
 use eak_core::{Project, Side};
 use eak_engineering::copper::distance;
 use eak_engineering::placement_intel::oriented;
@@ -29,14 +29,13 @@ pub(crate) fn rule_info() -> RuleInfo {
 pub(crate) fn check(p: &Project) -> Vec<Finding> {
     let mut f = vec![];
     let edge = BoardEdge::new(p);
-    let outline = p.pcb.board.outline_path();
+    let waiting = p.unplaced();
     for side in [Side::Top, Side::Bottom] {
         let dots = silk::pin1_dots(p, side);
         for fp in p.pcb.footprints.values().filter(|x| x.side == side) {
-            let on_board = outline.len() < 3 || point_in_polygon(fp.position, &outline);
             let def = p.library.get(&fp.component_id);
             let needed = def.is_some_and(|d| oriented(&fp.refdes, d));
-            if !on_board || !needed {
+            if waiting.contains(&fp.id) || !needed {
                 continue;
             }
             if let Some((_, dot)) = dots.iter().find(|(id, _)| *id == fp.id) {
@@ -236,6 +235,13 @@ mod tests {
         let f = check(&p);
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(f[0].message.starts_with("D1 has no pin-1 mark"), "{f:?}");
+        // A part over the board edge is placed (ADR-0132) and judged; one beside the board waits.
+        let mut edge = p.clone();
+        for (x, found) in [(20.2, 1), (60.0, 0)] {
+            edge.pcb.footprints.get_mut("fp_1").unwrap().position = Point::mm(x, 10.0);
+            let mark = |m: &&String| m.contains("no pin-1 mark");
+            assert_eq!(messages(&edge).iter().filter(mark).count(), found, "{x}");
+        }
 
         // A resistor fits either way round.
         let def = p.library.get_mut("R_0603").unwrap();
