@@ -135,7 +135,8 @@ fn through_hole_footprint_round_trips_with_rotation_and_drills_normalised() {
         (2_000_000, 1_700_000),
         "90° turn applied"
     );
-    assert_eq!(a.def.courtyard_half_h, 6_880_000);
+    // The file draws it from -1.8 to 6.88 mm; the EAK origin is its middle.
+    assert_eq!(a.def.courtyard_half_h, 4_340_000);
     let out = export_footprint(&a);
     assert!(out.losses.is_empty(), "{:?}", out.losses);
     let b = footprint(&out.text);
