@@ -49,7 +49,7 @@ COMMANDS:
                                 PDF files; prints paths, sizes and bounding boxes
   render-board [VIEW]           draw the board to SVG and PNG files (top, bottom, all, layers,
                                 layer:F.Cu, ...; default top, bottom and all)
-  readability [SHEET]           schematic readability report (SCH-001..016, neat, score)
+  readability [SHEET]           schematic readability report (SCH-001..021, neat, score)
   parts [WORDS...]              search library parts (words, all must match)
   part <ID>                     one part: pins, pads, ratings, verification status
   import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]

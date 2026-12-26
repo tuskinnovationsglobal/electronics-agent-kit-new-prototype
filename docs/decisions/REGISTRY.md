@@ -11,7 +11,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | DRC rule | DRC-038 | From DRC-040: open stacks | **DRC-039** |
 | ERC rule | ERC-032 | From ERC-040: open stacks | **ERC-033** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
-| SCH rule | SCH-016 | none | **SCH-017** |
+| SCH rule | SCH-021 | none | **SCH-022** |
 | ADR | 0098 | From 0099: open stacks | **0088** (to 0089) |
 | IR schema version | 12 | none | **13** |
 
@@ -23,7 +23,7 @@ gap in the numbers needs a change to that check first.
 ## Taken on 2026-12-25
 
 - **DRC-032, DRC-033:** #224. **DRC-034, DRC-035:** #237. **DRC-036, DRC-037:** router fixes for release candidate 8 (ADR-0080). **DRC-038:** #256.
-- **ERC-026 to ERC-032:** #240. **MECH-005:** #232. **SCH-001 to SCH-015:** #229. **SCH-016:** layout fixes (branch `fable/v3-layout-fixes`).
+- **ERC-026 to ERC-032:** #240. **MECH-005:** #232. **SCH-001 to SCH-015:** #229. **SCH-016:** layout fixes (branch `fable/v3-layout-fixes`). **SCH-017 to SCH-021:** `fable/sch-neat-rules` (ADR-0110).
 - **Schema version 12:** #237.
 - **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0075 (#231), 0076 (#234), 0077 (#241), 0078 (#242), 0079 (#237),
   0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0084 (#236), 0085 (#235),

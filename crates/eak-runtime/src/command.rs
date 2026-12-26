@@ -143,9 +143,9 @@ pub enum Command {
     ReorderSheets {
         sheet_ids: Vec<Id>,
     },
-    /// Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid. Wires and labels
-    /// follow or are drawn again; where no clean wire fits, net labels replace it. Refused,
-    /// with nothing changed, when the symbols do not fit or the netlist would differ.
+    /// `LayoutSchematic` (ADR-0110). On a sheet with buses, which that does not take, arrange the
+    /// symbols on a 2.54 mm grid; wires and labels follow or are drawn again. Refused, with
+    /// nothing changed, when the symbols do not fit or the netlist would differ.
     TidySheet {
         #[serde(default)]
         sheet_id: Option<Id>,
@@ -170,8 +170,8 @@ pub enum Command {
     },
     /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
     /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
-    /// Refused, with nothing changed, when it does not fit the sheet, the sheet has buses or the
-    /// netlist would differ.
+    /// It takes a larger sheet or adds sheets when the parts need them (ADR-0110). Refused, with
+    /// nothing changed, when the sheet has buses or the netlist would differ.
     LayoutSchematic {
         #[serde(default)]
         sheet_id: Option<Id>,

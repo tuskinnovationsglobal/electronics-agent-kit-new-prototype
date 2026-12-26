@@ -118,7 +118,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "schematic_readability",
-            "Geometric neatness of the schematic: typed findings SCH-001..SCH-016 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat`. Says nothing about electrical correctness: run ERC for that.",
+            "Geometric neatness of the schematic: typed findings SCH-001..SCH-021 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat`. Says nothing about electrical correctness: run ERC for that.",
             obj(&[], &[]),
             true,
         ),

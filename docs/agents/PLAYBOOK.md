@@ -42,7 +42,8 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
-- Run `LayoutSchematic` (`TidySheet` on a sheet with buses), then render, look, and run readability and ERC.
+- Group the parts of a function (`Group` with a name): the layout frames them and uses the name as title.
+- Run `LayoutSchematic` on every sheet, do what its warnings say, then render, look, and run readability and ERC. The sheet is not done while `neat` is false.
 - Look at the picture as a reviewer: can you follow the signal, and would you sign it? A clean report on an ugly sheet is not finished.
 
 ## 5. Verified schematic, then PCB
@@ -96,6 +97,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - SCH-006 to SCH-010 slanted wires, text collisions, stacked labels: run the layout tool, then nudge.
 - SCH-011 label-only: replace labels inside a block with wires.
 - SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves.
+- SCH-017 lopsided sheet, SCH-018 no titles, SCH-019 ragged row, SCH-020 detour, SCH-021 crystal on labels: run `LayoutSchematic` on that sheet.
 - SCH-015 crowded: one function per sheet.
 - SCH-016 a pin, port or label touches another net: the drawing shows a connection that does not exist. Move it one grid step away; run `LayoutSchematic` when there are several.
 

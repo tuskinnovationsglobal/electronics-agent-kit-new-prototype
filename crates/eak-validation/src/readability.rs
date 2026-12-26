@@ -1010,6 +1010,19 @@ fn wired_to(v: &View, at: Point) -> Vec<Point> {
     }
 }
 
+/// Whether another capacitor of the same height hangs on the wire at `at`.
+fn in_bank(v: &View, cap: &Part, at: Point) -> bool {
+    let me = cap.body.center().1;
+    let beside = |x: &Part| {
+        let kind = v.p.library.get(&x.s.component_id).map(|d| &d.category);
+        let is_cap = kind.is_some_and(|c| c.to_ascii_lowercase().contains("capacitor"));
+        is_cap && x.s.id != cap.s.id && (x.body.center().1 - me).abs() < TOUCH
+    };
+    let on = |p: Point, w: &&Wire| point_segment_distance(p, w.a, w.b) <= ON_SEGMENT_TOL_NM;
+    let island = v.islands.iter().find(|n| n.wires.iter().any(|w| on(at, w)));
+    island.is_some_and(|n| n.pins.iter().any(|q| beside(&v.parts[q.0])))
+}
+
 /// SCH-013.
 fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
     for cap in &v.parts {
@@ -1061,7 +1074,13 @@ fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             .min_by(|x, y| x.0.total_cmp(&y.0));
         let c = &cap.s.refdes;
         let found = match (nearest, served.first()) {
-            (Some(_), _) if parse_value(&cap.s.value).is_some_and(|c| c >= BULK_F) => continue,
+            // A bank: capacitors side by side at one height on one wire serve the supply together.
+            (Some(_), _) if in_bank(v, cap, pin.at) => continue,
+            (Some(_), _)
+                if parse_value(&cap.s.value).is_some_and(|c| (BULK_F..0.1).contains(&c)) =>
+            {
+                continue
+            }
             (Some((d, q)), _) if d > DECOUPLING_MM => finding(
                 "SCH-013",
                 Warning,
@@ -1947,6 +1966,144 @@ mod tests {
         let f = x.found("SCH-016");
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].objects[0], "R1");
+    }
+
+    /// The score follows what a reviewer says, and only a neat sheet comes near 100.
+    #[test]
+    fn a_warning_and_an_error_cap_the_score() {
+        let mut x = neat();
+        x.wire(g(50, 60), g(70, 70));
+        assert!(x.run().score.is_some_and(|s| s <= 89.0));
+        x.part("R9", "R_0603", g(61, 100));
+        assert!(x.run().score.is_some_and(|s| s <= 50.0));
+    }
+
+    #[test]
+    fn sch_012_stubs_to_labels_do_not_join_parts_and_fixings_need_no_wire() {
+        // A fuse between two labels at the ends of short wires is an island of its own.
+        let mut x = Fixture::new();
+        x.part("F1", "R_0603", g(60, 100));
+        x.wire(g(64, 100), g(68, 100));
+        x.wire(g(56, 100), g(52, 100));
+        x.label("BAT", g(52, 100), LabelKind::Net);
+        x.label("PACK", g(68, 100), LabelKind::Net);
+        assert_eq!(x.found("SCH-012").len(), 1);
+        assert_eq!(x.run().sheets[0].label_only_ratio, Some(1.0));
+
+        let mut x = neat();
+        x.part("FID1", "CONN_1x02_P2.54", g(120, 60));
+        assert_eq!(x.found("SCH-012").len(), 1);
+        let def = x.p.library.get_mut("CONN_1x02_P2.54").expect("part");
+        def.category = "Mechanical".into();
+        assert!(x.found("SCH-012").is_empty());
+    }
+
+    /// Upright capacitors on one supply wire far from their IC; `ys` are their heights.
+    fn bank(ys: &[i64]) -> Fixture {
+        let mut x = Fixture::new();
+        x.part("U1", "LMR33630_HSOIC-8", g(40, 100));
+        let def = builtin::get("LMR33630_HSOIC-8").expect("built-in part");
+        let vin = def.pin("2").expect("pin 2").position.plus(g(40, 100));
+        x.label("VIN", vin, LabelKind::Net);
+        for (i, y) in ys.iter().enumerate() {
+            let at = 130 + 10 * i as i64;
+            let id = format!("C{i}");
+            x.part(&id, "C_0603", g(at, *y));
+            x.p.schematic.symbols.get_mut(&id).expect("part").rotation = Rotation::R270;
+            let pins = {
+                let s = &x.p.schematic.symbols[&id];
+                draw::placed_pins(&x.p.library["C_0603"].symbol, s)
+            };
+            let top = pins[0].at.max(pins[1].at);
+            let low = pins[0].at.min(pins[1].at);
+            x.wire(top, g(at, 90));
+            x.label("GND", low, LabelKind::Power);
+        }
+        x.wire(g(130, 90), g(130 + 10 * (ys.len() as i64 - 1), 90));
+        x.label("VIN", g(130, 90), LabelKind::Net);
+        x
+    }
+
+    #[test]
+    fn sch_013_and_019_a_bank_in_line_is_right_and_a_staircase_is_not() {
+        let x = bank(&[70, 70, 70]);
+        assert!(x.found("SCH-013").is_empty(), "{:?}", x.found("SCH-013"));
+        assert!(x.found("SCH-019").is_empty());
+        let x = bank(&[70, 67, 64]);
+        assert_eq!(x.found("SCH-019").len(), 1);
+        assert_eq!(x.found("SCH-013").len(), 3);
+    }
+
+    #[test]
+    fn sch_016_a_wire_over_a_no_connect_cross() {
+        let mut x = neat();
+        x.part("J1", "CONN_1x04_P2.54", g(120, 60));
+        let def = builtin::get("CONN_1x04_P2.54").expect("built-in part");
+        let at = def.pin("1").expect("pin 1").position.plus(g(120, 60));
+        let nc = eak_core::NoConnect {
+            id: "nc1".into(),
+            symbol_id: "J1".into(),
+            pin: "1".into(),
+        };
+        x.p.schematic.no_connects.insert("nc1".into(), nc);
+        assert!(x.found("SCH-016").is_empty());
+        // Half a millimetre beside the pin.
+        let off = Point::new(at.x - 500_000, at.y);
+        x.wire(off.plus(g(0, 10)), off.minus(g(0, 10)));
+        assert!(!x.found("SCH-016").is_empty());
+    }
+
+    #[test]
+    fn sch_008_text_under_the_symbol_of_a_port() {
+        let mut x = neat();
+        x.label("SIGNAL", g(60, 60), LabelKind::Net);
+        x.label("GND", g(63, 62), LabelKind::Power);
+        assert_eq!(x.found("SCH-008").len(), 1, "{:?}", x.found("SCH-008"));
+    }
+
+    #[test]
+    fn sch_017_a_drawing_in_the_corner_and_sch_018_no_titles() {
+        let at = |x0: i64, y0: i64, step: i64| {
+            let mut x = Fixture::new();
+            for i in 0..12 {
+                let place = g(x0 + step * (i % 4), y0 - step * (i / 4));
+                x.part(&format!("R{i}"), "R_0603", place);
+            }
+            x
+        };
+        let mut x = at(12, 150, 12);
+        assert_eq!(x.found("SCH-017").len(), 1);
+        assert_eq!(x.found("SCH-018").len(), 1);
+        let title = eak_core::SheetGraphic {
+            id: "t".into(),
+            sheet_id: x.sheet.clone(),
+            graphic: eak_core::Graphic::Text {
+                position: g(20, 155),
+                text: "Pull-ups".into(),
+                size: mm(2.0),
+                rotation: Rotation::R0,
+            },
+        };
+        x.p.schematic.graphics.insert("t".into(), title);
+        assert!(x.found("SCH-018").is_empty());
+        assert!(at(40, 130, 40).found("SCH-017").is_empty());
+    }
+
+    #[test]
+    fn sch_020_a_wire_round_the_sheet() {
+        let mut x = neat();
+        assert!(x.found("SCH-020").is_empty());
+        for (a, b) in [
+            ((64, 60), (64, 20)),
+            ((64, 20), (120, 20)),
+            ((120, 20), (120, 58)),
+        ] {
+            x.wire(g(a.0, a.1), g(b.0, b.1));
+        }
+        x.wire(g(120, 58), g(70, 58));
+        x.part("R5", "R_0603", g(60, 60));
+        x.part("R6", "R_0603", g(74, 58));
+        assert_eq!(x.found("SCH-020").len(), 1);
     }
 
     #[test]

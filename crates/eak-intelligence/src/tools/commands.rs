@@ -237,7 +237,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         TidySheet { .. } => (
             D::Schematic,
-            "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
+            "The same as LayoutSchematic; on a sheet with buses it only re-arranges the symbols. The netlist never changes (refused otherwise).",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
         AddCircuitBlock { .. } => (
@@ -262,7 +262,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         LayoutSchematic { .. } => (
             D::Schematic,
-            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, labels and power ports on short stubs. Place parts roughly and connect them first, call this, then run schematic_readability. Positions chosen before are not kept. Refused when the parts do not fit the sheet or it has buses.",
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Positions chosen before are not kept. Refused on a sheet with buses.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
         PlaceSymbol { .. } => (

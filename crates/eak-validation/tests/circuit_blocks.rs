@@ -40,6 +40,7 @@ fn add(e: &mut Engine, block: CircuitBlock) -> CommandResponse {
     let r = add_bound(e, block, &[]);
     assert!(r.accepted, "{:?}", r.error);
     assert_eq!(r.revision_after, r.revision_before + 1);
+    assert_neat(e);
     r
 }
 
@@ -79,6 +80,18 @@ fn assert_values(e: &Engine, want: &[(&str, &str)]) {
         let s = symbols.find(|s| s.refdes == *refdes);
         assert_eq!(s.map(|s| s.value.as_str()), Some(*value), "{refdes}");
     }
+}
+
+/// What a block draws has no readability error, so it does not hold the PCB gate by itself.
+fn assert_neat(e: &Engine) {
+    let r = eak_validation::readability::run(e.project(), None).report;
+    let errors: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.severity == eak_validation::Severity::Error)
+        .map(|f| &f.message)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 fn assert_no_erc_errors(e: &Engine) {

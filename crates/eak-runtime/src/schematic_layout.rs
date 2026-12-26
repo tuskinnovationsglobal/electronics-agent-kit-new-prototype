@@ -26,6 +26,7 @@ use eak_core::geom::{segments_intersect, to_mm};
 use eak_core::*;
 use eak_engineering::netlist::{self, Netlist};
 use eak_engineering::schematic_draw::{self as draw, pos, Bounds, Pos, Role, Shape};
+use eak_validation::{readability, Severity};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
@@ -49,6 +50,8 @@ const ROW_WINDOW: Nm = 64;
 const RAGGED: Nm = 5;
 /// Extra cost of a part of a current path to the left of the part it starts from.
 const BACKWARDS: Nm = 12;
+/// Readability findings named in the answer to a layout.
+const TOLD: usize = 4;
 /// Most pins of a supply that is wired as part of a current path.
 const PATH_PINS: usize = 8;
 /// Longest wire of a supply on a current path.
@@ -61,8 +64,9 @@ const CHAIN_PINS: usize = 24;
 const CHAIN_NET: usize = 3;
 /// Landscape sheets a crowded layout may move to: A4 and A3, and A2 and A1 when it cannot be
 /// split over several sheets.
-const SHEETS: [(Nm, Nm); 2] = [A4_LANDSCAPE, (420_000_000, 297_000_000)];
-const LARGE_SHEETS: [(Nm, Nm); 2] = [(594_000_000, 420_000_000), (841_000_000, 594_000_000)];
+pub(crate) const SHEETS: [(Nm, Nm); 2] = [A4_LANDSCAPE, (420_000_000, 297_000_000)];
+pub(crate) const LARGE_SHEETS: [(Nm, Nm); 2] =
+    [(594_000_000, 420_000_000), (841_000_000, 594_000_000)];
 /// Ids of the frame and the title around a function. The layout owns these drawings: it draws them
 /// again each time and leaves all others alone.
 const FRAME: &str = "frm_";
@@ -118,8 +122,31 @@ fn runs_through(b: &Bounds, s: &Seg) -> bool {
 
 /// Re-draw `sheet`. The project changes only when the whole layout succeeds.
 pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, CommandError> {
-    let mut next = p.clone();
-    let mut done = draw_again(&mut next, sheet, true)?;
+    // Larger parts that follow each other are drawn wired as one function; each on its own when
+    // that finds no place or reads worse.
+    let mut best: Option<(bool, f64, Project, Applied)> = None;
+    let mut failed = None;
+    for chained in [true, false] {
+        let mut next = p.clone();
+        match draw_again(&mut next, sheet, true, chained) {
+            Ok(done) => {
+                let r = readability::run(&next, Some(sheet));
+                let score = r.score.unwrap_or(0.0);
+                if best.as_ref().is_none_or(|b| score > b.1) {
+                    best = Some((r.neat, score, next, done));
+                }
+                if r.neat {
+                    break;
+                }
+            }
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    let (_, _, next, mut done) = match (best, failed) {
+        (Some(b), _) => b,
+        (None, Some(e)) => return Err(e),
+        (None, None) => return Err(CommandError::NothingTo("lay out: nothing to draw".into())),
+    };
     if next.schematic == p.schematic {
         return Err(CommandError::NothingTo(
             "lay out: the sheet already has this layout".into(),
@@ -136,8 +163,39 @@ pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Comma
             || sch.sheets.contains_key(id)
             || sch.graphics.contains_key(id)
     });
+    let made = done
+        .created
+        .iter()
+        .filter(|id| sch.sheets.contains_key(*id));
+    for id in std::iter::once(sheet).chain(made) {
+        done.warnings.extend(not_neat(&next, id));
+    }
     *p = next;
     Ok(done)
+}
+
+/// What is still not neat on a sheet, the worst first, with the way to fix it.
+fn not_neat(p: &Project, sheet: &Id) -> Option<String> {
+    let r = readability::run(p, Some(sheet));
+    let of = |s: Severity| r.report.findings.iter().filter(move |f| f.severity == s);
+    let all: Vec<_> = of(Severity::Error).chain(of(Severity::Warning)).collect();
+    let name = &p.schematic.sheets.get(sheet)?.name;
+    let told: Vec<String> = all
+        .iter()
+        .take(TOLD)
+        .map(|f| {
+            let fix = f.suggested_fix.as_deref().unwrap_or_default();
+            format!("{} {}. {fix}", f.rule_id, f.message)
+        })
+        .collect();
+    (!all.is_empty()).then(|| {
+        format!(
+            "readability: sheet '{name}' is not neat yet, {} finding(s), {} of them error(s) that hold the PCB gate: {} Run schematic_readability for all of them",
+            all.len(),
+            r.report.errors,
+            told.join(" | ")
+        )
+    })
 }
 
 /// Whether a sheet drawing is a frame or title this layout made.
@@ -154,7 +212,12 @@ struct Plan {
 
 /// Lay out one sheet of `p`, over several sheets when it does not fit and `may_split`. `p` is
 /// unchanged after an error.
-fn draw_again(p: &mut Project, sheet: &Id, may_split: bool) -> Result<Applied, CommandError> {
+fn draw_again(
+    p: &mut Project,
+    sheet: &Id,
+    may_split: bool,
+    chained: bool,
+) -> Result<Applied, CommandError> {
     let on = |id: &Id| id == sheet;
     if !p.schematic.symbols.values().any(|s| on(&s.sheet_id)) {
         return Err(CommandError::NothingTo(
@@ -170,16 +233,7 @@ fn draw_again(p: &mut Project, sheet: &Id, may_split: bool) -> Result<Applied, C
     let before = netlist::build(p);
     let geometry = islands(p, sheet);
     let ctx = Ctx::new(p, sheet, &before, &geometry)?;
-    // Chains of larger parts are drawn wired; each on its own when that finds no place.
-    let mut drawn = ctx.draw_blocks(true);
-    let failed = |d: &Result<(Vec<Block>, Vec<Canvas>), CommandError>| match d {
-        Ok((_, canvases)) => canvases.iter().any(|c| c.blocked.is_some()),
-        Err(_) => true,
-    };
-    if failed(&drawn) {
-        drawn = ctx.draw_blocks(false);
-    }
-    let (blocks, canvases) = drawn?;
+    let (blocks, canvases) = ctx.draw_blocks(chained)?;
     for (canvas, block) in canvases.iter().zip(&blocks) {
         if let Some(net) = canvas.blocked {
             return Err(CommandError::Precondition(format!(
