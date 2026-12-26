@@ -96,9 +96,15 @@ pub(crate) fn weak_findings(
                 w.needs_a
             );
             f.push(
-                finding("DRC-008", severity(hot), message, vec![id.clone()], Some(t.a))
-                    .mm_min(to_mm(t.width), need)
-                    .fix(pour),
+                finding(
+                    "DRC-008",
+                    severity(hot),
+                    message,
+                    vec![id.clone()],
+                    Some(t.a),
+                )
+                .mm_min(to_mm(t.width), need)
+                .fix(pour),
             );
         } else if let Some((at, width)) = w.neck {
             let Some(zone) = p.pcb.zones.get(id) else {

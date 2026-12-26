@@ -529,7 +529,10 @@ pub fn solve(
         // A connector may be a supply and a load: solve it once.
         let mut into: Vec<Option<Vec<f64>>> = vec![];
         for (k, nodes) in unk.iter().enumerate() {
-            let twin = demand.sources.iter().position(|s| *s == demand.unknown[k].0);
+            let twin = demand
+                .sources
+                .iter()
+                .position(|s| *s == demand.unknown[k].0);
             into.push(match twin {
                 Some(s) => from[s].clone(),
                 None => unit(nodes)?,

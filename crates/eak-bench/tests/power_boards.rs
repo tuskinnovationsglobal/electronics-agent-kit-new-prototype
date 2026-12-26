@@ -355,7 +355,11 @@ fn an_undeclared_power_net_has_no_working_value() {
         .project()
         .clone();
     let r = erc::run(&p);
-    let f: Vec<_> = r.findings.iter().filter(|f| f.rule_id == "ERC-033").collect();
+    let f: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "ERC-033")
+        .collect();
     assert!(!f.is_empty());
     for f in f {
         assert!(f.message.contains("unknown"), "{}", f.message);

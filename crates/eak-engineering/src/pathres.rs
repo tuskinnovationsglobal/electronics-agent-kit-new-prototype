@@ -12,7 +12,7 @@
 //! part ties them internally). Without one the worst pad pair is reported instead: it bounds
 //! the drop for any choice of source, so it can prove a pass but never a failure.
 
-use crate::copper::{self, Core, CopperItem, ItemKind, ZoneFill};
+use crate::copper::{self, CopperItem, Core, ItemKind, ZoneFill};
 use crate::power::{copper_resistance_ohm, copper_thickness_from_oz, COPPER_UM_PER_OZ};
 use crate::verify::Verdict;
 use eak_core::{CopperLayer, Id, PinType, Point, Project};
@@ -518,9 +518,7 @@ pub(crate) fn resistors(
         if layers.len() < 2 {
             continue;
         }
-        let tp = plating_um
-            .ok_or_else(|| unknown("missing input: via plating thickness"))?
-            * 1e-6;
+        let tp = plating_um.ok_or_else(|| unknown("missing input: via plating thickness"))? * 1e-6;
         let d = v.drill as f64 * 1e-9;
         let foil = |k: usize| st.layers[k].copper_oz * COPPER_UM_PER_OZ;
         for w in layers.windows(2) {

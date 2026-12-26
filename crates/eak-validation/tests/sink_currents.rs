@@ -169,7 +169,11 @@ fn thin_stubs_to_many_balls_pass_and_the_trunk_carries_the_total() {
     assert_eq!(f[0].objects, ["trunk"]);
     assert_eq!(f[0].severity, Severity::Error);
     assert!(f[0].message.contains("(trunk)"), "{}", f[0].message);
-    assert!(f[0].message.contains("2.00 A passes it"), "{}", f[0].message);
+    assert!(
+        f[0].message.contains("2.00 A passes it"),
+        "{}",
+        f[0].message
+    );
 }
 
 #[test]
@@ -206,7 +210,10 @@ fn an_unknown_split_is_one_finding_and_pin_currents_settle_it() {
     let mut q = p.clone();
     q.pcb.tracks.get_mut("stub3").unwrap().width = mm(3.0);
     let again = found(&q, "DRC-008");
-    assert_eq!((again[0].id.clone(), again[0].objects.len()), (f[0].id.clone(), 9));
+    assert_eq!(
+        (again[0].id.clone(), again[0].objects.len()),
+        (f[0].id.clone(), 9)
+    );
 
     (0..10).for_each(|k| declare(&mut p, &format!("U{k}"), "1", 0.2));
     let f = found(&p, "DRC-008");
@@ -331,12 +338,32 @@ fn currents_of_a_large_board_are_solved_in_seconds() {
             let x = 20.0 + 8.3 * k as f64;
             let def = row("LOAD2", "Module", 2, PinType::PowerIn, "VDD");
             let name = format!("U{rail}_{k}");
-            place(&mut p, &name, def, (x, y + 4.0), &[("1", &net), ("2", &net)]);
+            place(
+                &mut p,
+                &name,
+                def,
+                (x, y + 4.0),
+                &[("1", &net), ("2", &net)],
+            );
             parts += 1;
             let id = |s: &str| format!("{s}{rail}_{k}");
             track(&mut p, &id("a"), &net, 0.2, (x, y + 4.0), (x, y));
-            track(&mut p, &id("b"), &net, 0.2, (x + 1.0, y + 4.0), (x + 1.0, y));
-            track(&mut p, &id("c"), &net, 0.2, (x, y + 4.0), (x + 1.0, y + 4.0));
+            track(
+                &mut p,
+                &id("b"),
+                &net,
+                0.2,
+                (x + 1.0, y + 4.0),
+                (x + 1.0, y),
+            );
+            track(
+                &mut p,
+                &id("c"),
+                &net,
+                0.2,
+                (x, y + 4.0),
+                (x + 1.0, y + 4.0),
+            );
             via(&mut p, &id("v"), &net, (x + 0.5, y));
         }
         let layers = [1, 2, 3, 4].map(CopperLayer::Inner);
@@ -371,8 +398,7 @@ fn currents_of_a_large_board_are_solved_in_seconds() {
     );
     assert_eq!(carried.checked.len(), 20);
     assert!(carried.unsettled.len() <= 20, "one for each net at most");
-    // Generous: an optimised build on a busy runner. A debug build is not measured.
-    if !cfg!(debug_assertions) {
-        assert!(took.as_secs() < 30, "{took:?}");
-    }
+    // Generous, for a busy runner. A debug build took 21 s when this was written.
+    let limit = if cfg!(debug_assertions) { 120 } else { 30 };
+    assert!(took.as_secs() < limit, "{took:?}");
 }

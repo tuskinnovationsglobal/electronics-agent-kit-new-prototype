@@ -791,8 +791,8 @@ fn settle(
     let plating = p.constraints.via_plating_um.unwrap_or(GENEROUS_PLATING_UM);
     let open: Vec<&End> = ends.iter().filter(|e| e.amps.is_none()).collect();
     let open = named(open);
-    let solved = Demand::of(ends, total)
-        .and_then(|d| Ok((sinks::solve(p, mine, pours, &d, plating)?, d)));
+    let solved =
+        Demand::of(ends, total).and_then(|d| Ok((sinks::solve(p, mine, pours, &d, plating)?, d)));
     let (solved, demand) = match solved {
         Ok(x) => x,
         Err(why) => {
@@ -998,7 +998,11 @@ pub fn evidence(p: &Project, path: &PowerPath) -> BTreeMap<String, Vec<Evidence>
         let Some(each) = rated(p, &t.part, &["current", "current_max"]) else {
             continue;
         };
-        for end in t.ends.iter().filter(|e| t.ends.len() <= 3 || e.pads.len() > 1) {
+        for end in t
+            .ends
+            .iter()
+            .filter(|e| t.ends.len() <= 3 || e.pads.len() > 1)
+        {
             let amps = each * end.pads.len().max(1) as f64;
             if amps >= POWER_PART_A {
                 let source = format!("connector {} rated {amps} A", t.refdes);
@@ -1063,7 +1067,11 @@ pub fn doubts(p: &Project, path: &PowerPath) -> Vec<Doubt> {
             evidence: e.clone(),
         })
     };
-    p.constraints.net_currents_a.iter().filter_map(low).collect()
+    p.constraints
+        .net_currents_a
+        .iter()
+        .filter_map(low)
+        .collect()
 }
 
 #[cfg(test)]

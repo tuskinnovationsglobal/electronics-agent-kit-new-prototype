@@ -428,7 +428,9 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
     for (symbol, pins) in &c.pin_currents {
         for (pin, i) in pins {
             if !(i.amps.is_finite() && i.amps >= 0.0) {
-                e.push(format!("current of pin {symbol}.{pin} must not be negative"));
+                e.push(format!(
+                    "current of pin {symbol}.{pin} must not be negative"
+                ));
             }
         }
     }
