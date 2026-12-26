@@ -4616,7 +4616,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
-            let returns = add_return_vias(p, &mut warnings);
+            let returns = add_return_vias(p, None, &mut warnings);
             let plan = eak_engineering::stitch::plan(p, net.as_deref());
             if plan.vias.is_empty() && returns.is_empty() {
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
