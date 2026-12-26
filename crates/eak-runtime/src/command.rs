@@ -1121,7 +1121,7 @@ pub enum CommandError {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncChange {
-    /// Create the footprint of a symbol that has none (staged outside the board).
+    /// Create the footprint of a symbol that has none (parked beside the board).
     AddFootprint { symbol_id: Id },
     /// Remove a footprint whose symbol no longer exists (`symbol_id` is the footprint's).
     RemoveFootprint { symbol_id: Id },
@@ -1202,6 +1202,12 @@ pub fn sync_changes(before: &Project, after: &Project) -> Vec<SyncChange> {
         });
     }
     out
+}
+
+fn parked_note(parts: usize) -> String {
+    format!(
+        "{parts} new footprint(s) parked beside the board, grouped by sheet; they are not placed yet (AutoPlace with only_unplaced, or MoveFootprint)"
+    )
 }
 
 pub struct Applied {
@@ -3502,7 +3508,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // drag); otherwise edge numbers change meaning and the edges become straight.
             let keep = points.len() == p.pcb.board.outline.len()
                 && validate_outline_arcs(points, &p.pcb.board.outline_arcs).is_empty();
+            let waiting = p.unplaced();
             p.pcb.board.outline = points.clone();
+            let moved = crate::parking::step_aside(p, &waiting);
+            if moved > 0 {
+                warnings.push(format!(
+                    "{moved} part(s) without a place on the board were parked where it now reaches; they moved beside it again"
+                ));
+            }
             if !keep && !p.pcb.board.outline_arcs.is_empty() {
                 p.pcb.board.outline_arcs.clear();
                 warnings.push(
@@ -3534,10 +3547,6 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push(format!("removed footprint {o} (symbol deleted)"));
                 p.pcb.footprints.remove(&o);
             }
-            let staging_x = eak_core::Rect::from_points(&p.pcb.board.outline)
-                .map(|r| r.max.x + 5_000_000)
-                .unwrap_or(0);
-            let mut staging_y = 0;
             let symbols: Vec<SymbolInstance> = p.schematic.symbols.values().cloned().collect();
             for s in symbols {
                 let def = p.library[&s.component_id].clone();
@@ -3586,20 +3595,21 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                                 symbol_id: s.id.clone(),
                                 component_id: s.component_id.clone(),
                                 refdes: s.refdes.clone(),
-                                position: Point::new(staging_x, staging_y),
+                                position: Point::new(0, 0),
                                 rotation: Rotation::R0,
                                 side: Side::Top,
                                 pad_nets,
                                 locked: false,
                             },
                         );
-                        staging_y += def.footprint.courtyard_half_h * 2 + 1_000_000;
                         created.push(id);
                     }
                 }
             }
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!("{} new footprint(s) staged outside the board; place them (AutoPlace or manual)", created.len()));
+                warnings.push(parked_note(created.len()));
+                warnings.extend(eak_engineering::area_budget::budget(p).warnings);
             }
         }
         SyncSchematicToPcbSelected { changes } => {
@@ -3688,13 +3698,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // Keep the full sync's notes that concern what was applied or left out (parts it
             // would not place), and say how much is left.
             warnings.extend(all.warnings.into_iter().filter(|w| {
-                !w.starts_with("removed footprint") && !w.contains("new footprint(s) staged")
+                !w.starts_with("removed footprint") && !w.contains("new footprint(s) parked")
             }));
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!(
-                    "{} new footprint(s) staged outside the board; place them (AutoPlace or manual)",
-                    created.len()
-                ));
+                warnings.push(parked_note(created.len()));
             }
             if chosen.len() < possible.len() {
                 warnings.push(format!(

@@ -14,6 +14,7 @@
 use crate::copper::{distance, pad_shape, Core, Shape};
 use crate::placer::{rect_clear_of_polygon, rect_inside};
 use eak_core::geom::{point_in_polygon, point_segment_distance};
+use eak_core::placed::BoardArea;
 use eak_core::{
     ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project, Rect,
     Rotation, Side, DEFAULT_DRAW_STROKE_NM,
@@ -173,7 +174,9 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
         .filter_map(|f| Some((f, courtyard(p, f)?)))
         .collect();
     let openings = mask_openings(p, side.copper());
+    let boxes: Vec<Rect> = openings.iter().map(|o| o.shape.bbox()).collect();
     let edge = BoardEdge::new(p);
+    let area = BoardArea::new(p);
     let mut out: Vec<(Id, Stroke)> = vec![];
     for (fp, r) in &parts {
         let Some(number) = p.library.get(&fp.component_id).and_then(pin1_pad) else {
@@ -185,6 +188,23 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             continue;
         };
         let pad_box = pad.shape.bbox();
+        // Every place tried below lies in here. Off the board none is any good; a part that waits
+        // beside it used to be tried at every point of the search, against every pad there is.
+        let reach = pad_box.inflate(PIN1_SEARCH).union(&r.inflate(2 * PIN1_DOT));
+        if !area.touches(&reach) {
+            continue;
+        }
+        let near = reach.inflate(PIN1_DOT + MASK_CLEARANCE);
+        let bodies: Vec<&Rect> = parts
+            .iter()
+            .filter(|(q, body)| q.id != fp.id && body.intersects(&near))
+            .map(|(_, body)| body)
+            .collect();
+        let pads = openings.iter().zip(&boxes);
+        let pads: Vec<Opening> = pads
+            .filter(|(_, b)| b.intersects(&near))
+            .map(|(o, _)| o.clone())
+            .collect();
         let c = pad_box.center();
         let mut places = [
             (c.x - r.min.x, Point::new(r.min.x - PIN1_DOT, c.y)),
@@ -203,15 +223,13 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             let ink = dot.shape();
             let bb = ink.bbox();
             let to_pin1 = distance(&ink, &pad.shape) + margin;
-            !parts
-                .iter()
-                .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+            !bodies.iter().any(|body| body.intersects(&bb))
                 && !out.iter().any(|(_, dot)| {
                     let room = dot.shape().bbox().inflate(LINE_WIDTH);
                     room.intersects(&bb)
                 })
                 && others.iter().all(|o| distance(&ink, &o.shape) > to_pin1)
-                && !clip(&dot, &openings, MASK_CLEARANCE).is_empty()
+                && !clip(&dot, &pads, MASK_CLEARANCE).is_empty()
                 && !edge.clip(&dot).is_empty()
         };
         let beside = places.iter().map(|(_, at)| *at).find(|at| good(*at, 0.0));
@@ -505,8 +523,10 @@ pub fn drawing_strokes(p: &Project, side: Side) -> Vec<Stroke> {
 pub fn legend(p: &Project, side: Side) -> Vec<Stroke> {
     let openings = mask_openings(p, side.copper());
     let edge = BoardEdge::new(p);
+    let area = BoardArea::new(p);
     raw_legend(p, side)
         .iter()
+        .filter(|s| area.touches(&s.shape().bbox()))
         .flat_map(|s| clip(s, &openings, MASK_CLEARANCE))
         .flat_map(|s| edge.clip(&s))
         .collect()

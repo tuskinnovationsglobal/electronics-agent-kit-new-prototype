@@ -178,6 +178,10 @@ pub struct Options {
     pub highlight: BTreeSet<String>,
     pub ratsnest: bool,
     pub markers: Vec<Marker>,
+    /// Draw this part of the board only.
+    pub region: Option<Rect>,
+    /// Widen the picture to the parts that wait beside the board (`eak_core::placed`).
+    pub include_unplaced: bool,
 }
 
 /// What one view shows. `tracks`, `vias` and `zones` count objects on the drawn copper layers;
@@ -217,6 +221,24 @@ pub fn extent(p: &Project, geo: &BoardGeometry, markers: &[Marker]) -> Option<Re
     }
     boxes.extend(markers.iter().filter_map(|m| points(&[m.at])));
     boxes.into_iter().reduce(|a, b| a.union(&b))
+}
+
+/// The part of the board a picture shows: the asked region, else the board with every part that
+/// stands on it. Parts still waiting beside the board would shrink it beyond reading, so they are
+/// left out unless asked for. Without an outline, everything there is.
+pub fn frame(p: &Project, geo: &BoardGeometry, o: &Options) -> Option<Rect> {
+    if o.region.is_some() {
+        return o.region;
+    }
+    if o.include_unplaced || geo.outline.len() < 3 {
+        return extent(p, geo, &o.markers);
+    }
+    let waiting = p.unplaced();
+    let fps = p.pcb.footprints.values();
+    let placed = fps.filter(|f| !waiting.contains(&f.id));
+    let boxes = placed.map(|f| p.footprint_box(f));
+    let board = Rect::from_points(&geo.outline)?;
+    Some(boxes.fold(board, |a, b| a.union(&b)))
 }
 
 /// Largest of 1, 2 or 5 times a power of ten that is not above `v`.
@@ -333,6 +355,8 @@ struct Painter<'a> {
     view: View,
     frame: Frame,
     layers: Vec<CopperLayer>,
+    /// Something lies outside the frame.
+    cropped: bool,
 }
 
 /// Draw one view. `rats` is the connectivity of `geo`. Fails when there is nothing to draw.
@@ -343,13 +367,14 @@ pub fn render(
     view: View,
     o: &Options,
 ) -> Result<BoardPicture, String> {
-    let area = extent(p, geo, &o.markers)
-        .ok_or("the board is empty: it has no outline, footprint or copper to draw")?;
+    const EMPTY: &str = "the board is empty: it has no outline, footprint or copper to draw";
+    let shown = frame(p, geo, o).ok_or(EMPTY)?;
+    let all = extent(p, geo, &o.markers).ok_or(EMPTY)?;
     let area = Bounds::new(
-        to_mm(area.min.x),
-        to_mm(area.min.y),
-        to_mm(area.max.x),
-        to_mm(area.max.y),
+        to_mm(shown.min.x),
+        to_mm(shown.min.y),
+        to_mm(shown.max.x),
+        to_mm(shown.max.y),
     );
     let u = (area.x1 - area.x0).max(area.y1 - area.y0).max(1.0) / 100.0;
     let painter = Painter {
@@ -366,6 +391,7 @@ pub fn render(
             u,
         },
         layers: view.copper(&p.pcb.board.stackup),
+        cropped: !(shown.contains(all.min) && shown.contains(all.max)),
     };
     Ok(painter.paint())
 }
@@ -400,6 +426,9 @@ impl Painter<'_> {
         groups.push(self.markers());
         let u = self.frame.u;
         let width = (self.frame.area.x1 - self.frame.area.x0).max(60.0 * u) + 12.0 * u;
+        if self.cropped {
+            self.crop(&mut groups);
+        }
         let (notes, height) = self.annotations(&stats, width);
         groups.push(notes);
         BoardPicture {
@@ -412,6 +441,54 @@ impl Painter<'_> {
             },
             stats,
         }
+    }
+
+    /// Take out what lies outside the frame, and cover the ends of what crosses its border.
+    fn crop(&self, groups: &mut Vec<Group>) {
+        let f = &self.frame;
+        let edge = 0.5 * f.u;
+        let (x0, y0) = (f.left - edge, f.top - edge);
+        let x1 = f.left + f.area.x1 - f.area.x0 + edge;
+        let y1 = f.top + f.area.y1 - f.area.y0 + edge;
+        let inside = |q: &Pos| q.0 >= x0 && q.0 <= x1 && q.1 >= y0 && q.1 <= y1;
+        for g in groups.iter_mut() {
+            g.elements.retain(|e| match &e.mark {
+                // A connection to a part that waits beside the board says nothing yet.
+                Mark::Path { parts, .. } if e.class == "ratsnest" && self.o.region.is_none() => {
+                    parts.iter().flatten().all(inside)
+                }
+                Mark::Path { parts, .. } => {
+                    let all = || parts.iter().flatten();
+                    let low = |v: fn(&Pos) -> f64| all().map(v).fold(f64::INFINITY, f64::min);
+                    let high = |v: fn(&Pos) -> f64| all().map(v).fold(f64::NEG_INFINITY, f64::max);
+                    low(|q| q.0) <= x1
+                        && high(|q| q.0) >= x0
+                        && low(|q| q.1) <= y1
+                        && high(|q| q.1) >= y0
+                }
+                Mark::Circle { at, r, .. } => {
+                    at.0 + r >= x0 && at.0 - r <= x1 && at.1 + r >= y0 && at.1 - r <= y1
+                }
+                Mark::Text(l) => inside(&l.at),
+            });
+        }
+        // Wide enough for the longest line that can start inside.
+        let far = 1e4;
+        let side = |a: f64, b: f64, c: f64, d: f64| {
+            let mark = Mark::Path {
+                parts: vec![vec![(a, b), (c, b), (c, d), (a, d)]],
+                closed: true,
+                ink: Ink::fill(BACKGROUND),
+            };
+            Element::new("surround", mark)
+        };
+        let sides = vec![
+            side(-far, -far, x0, far),
+            side(x1, -far, far, far),
+            side(x0, -far, x1, y0),
+            side(x0, y1, x1, far),
+        ];
+        groups.push(group("surround", 1.0, sides));
     }
 
     fn stats(&self) -> Stats {
@@ -1009,6 +1086,53 @@ mod tests {
         assert_eq!(f.map((40.0, 0.0)), (41.0, 22.0));
         let f = Frame { mirror: true, ..f };
         assert_eq!(f.map((40.0, 0.0)), (1.0, 22.0));
+    }
+
+    /// Regression: parts parked beside the board stretched the picture until nothing was readable.
+    #[test]
+    fn parts_beside_the_board_do_not_stretch_the_picture() {
+        let mut p = board();
+        let alone = draw(&p, View::Top, &options());
+        let mut far = p.pcb.footprints["J2"].clone();
+        (far.id, far.refdes) = ("J3".into(), "J3".into());
+        far.position = Point::mm(60.0, 2000.0);
+        p.pcb.footprints.insert("J3".into(), far);
+        let b = draw(&p, View::Top, &options());
+        assert_eq!(b.picture.width, alone.picture.width);
+        let named = |b: &BoardPicture, id: &str| {
+            let mut all = b.picture.elements();
+            all.any(|e| e.id.as_deref() == Some(id))
+        };
+        assert!(named(&b, "J2") && !named(&b, "J3"));
+        // Only the connection between the two parts on the board is drawn; all are counted.
+        assert!(b.picture.count("ratsnest") <= 1);
+        assert!(b.stats.unrouted > alone.stats.unrouted);
+        let o = Options {
+            include_unplaced: true,
+            ..options()
+        };
+        let wide = draw(&p, View::Top, &o);
+        assert!(named(&wide, "J3") && wide.picture.width > 10.0 * b.picture.width);
+    }
+
+    #[test]
+    fn a_region_shows_that_part_of_the_board_only() {
+        let p = board();
+        let o = Options {
+            region: Some(Rect {
+                min: Point::mm(4.0, 5.0),
+                max: Point::mm(14.0, 15.0),
+            }),
+            ..options()
+        };
+        let b = draw(&p, View::Top, &o);
+        let ids = b.picture.elements().filter_map(|e| e.id.as_deref());
+        let ids: BTreeSet<&str> = ids.collect();
+        assert!(ids.contains("J1") && ids.contains("t"), "{ids:?}");
+        assert!(!ids.contains("J2") && !ids.contains("v"), "{ids:?}");
+        assert_eq!(b.picture.count("surround"), 4);
+        let png = picture::png(&b.picture, 300).unwrap();
+        assert!(inked(&png) > 0.1);
     }
 
     #[test]

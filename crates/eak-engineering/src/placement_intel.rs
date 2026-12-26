@@ -1142,13 +1142,17 @@ pub struct Analysis {
     /// One entry per footprint, sorted by reference designator.
     pub rationale: Vec<PartRationale>,
     pub findings: Vec<Finding>,
+    /// Designators of the parts that have no place on the board yet (`eak_core::placed`). They
+    /// are left out of the distances, the airwire length and the findings.
+    pub unplaced: Vec<String>,
     pub limitations: Vec<&'static str>,
 }
 
 pub fn analyze(p: &Project) -> Analysis {
     let pl = plan(p);
+    let waiting = p.unplaced();
     let outline = &p.pcb.board.outline;
-    let (total, longest) = airwire(p);
+    let (total, longest) = airwire(p, &waiting);
     let mut a = Analysis {
         total_airwire_mm: total,
         longest_nets: longest,
@@ -1164,6 +1168,11 @@ pub fn analyze(p: &Project) -> Analysis {
         clusters: vec![],
         rationale: vec![],
         findings: vec![],
+        unplaced: p
+            .unplaced_by_sheet()
+            .into_iter()
+            .flat_map(|(_, parts)| parts)
+            .collect(),
         limitations: vec![
             "roles are inferred from the library category, then reference-designator prefixes and net names (heuristic)",
             "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
@@ -1182,10 +1191,14 @@ pub fn analyze(p: &Project) -> Analysis {
     a.roles.sort_by(|x, y| x.refdes.cmp(&y.refdes));
 
     for (id, cands) in &pl.anchors {
+        if waiting.contains(id) {
+            continue;
+        }
         let fp = &p.pcb.footprints[id];
         let role = pl.role(id);
         let best = cands
             .iter()
+            .filter(|c| !waiting.contains(&c.footprint_id))
             .filter_map(|c| {
                 let anchor = p.pcb.footprints.get(&c.footprint_id)?;
                 let pos = pad_at(p, &c.footprint_id, anchor.position, anchor.rotation, &c.pad)?;
@@ -1290,6 +1303,9 @@ pub fn analyze(p: &Project) -> Analysis {
     mounting_holes(p, &pl, &mut a);
     use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
+    // Where a part waits says nothing about where it will stand.
+    let off: BTreeSet<&str> = a.unplaced.iter().map(String::as_str).collect();
+    a.findings.retain(|f| !off.contains(f.refdes.as_str()));
     a
 }
 
@@ -1321,6 +1337,7 @@ fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
     let Some(bb) = Rect::from_points(&outline) else {
         return;
     };
+    let waiting = p.unplaced();
     let mut fps: Vec<&FootprintInstance> = p.pcb.footprints.values().collect();
     fps.sort_by(|x, y| x.refdes.cmp(&y.refdes));
     let snaps: BTreeMap<String, SnapEntry> = a
@@ -1338,7 +1355,7 @@ fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
     for fp in &fps {
         let role = pl.role(&fp.id);
         let def = p.library.get(&fp.component_id);
-        let on_board = point_in_polygon(fp.position, &outline);
+        let on_board = !waiting.contains(&fp.id);
         let mut why = PartRationale {
             refdes: fp.refdes.clone(),
             role,
@@ -1485,9 +1502,10 @@ pub fn rival_pads(p: &Project, pl: &Plan, own: &str, net: &str) -> Vec<(Id, Stri
 }
 
 /// Per-net airwire length: minimum spanning tree (Prim) over the pad positions of each net.
-fn airwire(p: &Project) -> (f64, Vec<NetLength>) {
+fn airwire(p: &Project, waiting: &BTreeSet<Id>) -> (f64, Vec<NetLength>) {
     let mut by_net: BTreeMap<&str, Vec<Point>> = BTreeMap::new();
-    for fp in p.pcb.footprints.values() {
+    let fps = p.pcb.footprints.values();
+    for fp in fps.filter(|f| !waiting.contains(&f.id)) {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
