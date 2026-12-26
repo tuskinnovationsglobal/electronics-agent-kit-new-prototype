@@ -291,10 +291,30 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what you did not draw;
-a person runs `eak allow-destructive`), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
+`stale_revision` (re-read, re-plan, retry), `approval_required` (deleting what is not yours; see
+"Deleting"), `not_found`, `precondition`, `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
 `internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision.
+
+## Deleting (ADR-0131)
+
+You may delete what is yours: what you created and no other agent changed in substance. A footprint
+belongs to whoever drew its symbol, not to whoever ran the sync or placed it. What a person drew or
+arranged is the person's.
+
+Another agent's tracks, vias, wires and net labels go without a person when the same command replaces
+them (new copper on the net and no connection lost; a new wire or label and every pin still on its
+net), or when they are at most 5 per owner and hour. The owner is told. Anything else is refused with
+`approval_required` and becomes a request:
+
+1. The refusal has `details.request.id`. Send `approval_status {"id":"apr-…","reason":"<why>","wait_s":50}`:
+   the person sees the objects and your reason in the EAK app, and the call returns when they decide.
+2. `approved`: send the same command again, unchanged, with the current `expected_revision`. It works once,
+   and only while the objects are as they were. `denied`: leave them and read the note.
+3. Do not repeat the refused command to ask again; it joins the same request. Do other work meanwhile.
+
+A decision and a deletion of your own objects by another agent also reach you as `notices` in the answer to
+your next call. A yes in chat is not an approval, and you cannot pass one on: point the person to the app.
 
 ## Propose mode (ADR-0051)
 
