@@ -509,7 +509,7 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
 fn a_fabrication_export_goes_where_the_person_chose_and_the_project_keeps_a_copy() {
     let d = tmpdir("fabrication");
     {
-        let mut e = Engine::create(&d, "Routed: v1").unwrap();
+        let mut e = Engine::create(&d, "Routed").unwrap();
         fixtures::build_schematic(&mut e).unwrap();
         fixtures::build_pcb(&mut e).unwrap();
     }
@@ -531,7 +531,8 @@ fn a_fabrication_export_goes_where_the_person_chose_and_the_project_keeps_a_copy
     assert_eq!(
         made,
         away.join(format!(
-            "Routed_ v1-gerbers-rev{rev}-DRAFT-not-for-fabrication"
+            "{}-gerbers-rev{rev}-DRAFT-not-for-fabrication",
+            export_save::safe_name(&snap.project.name)
         ))
     );
     let manifest = &out.result.manifest;
