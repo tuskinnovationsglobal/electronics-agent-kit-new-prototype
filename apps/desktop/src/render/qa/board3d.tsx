@@ -7,9 +7,9 @@ import type { BoardGeometry, CopperItem, CopperLayer, CopperShape, PadGeom, Poin
 import { tuning } from "../../viewer3d/stage";
 import { Viewer3D } from "../../viewer3d/Viewer3D";
 import { REFERENCE_BOARDS } from "../fixtures";
+import { MM, P, text } from "./legend";
+import { galleryBoard } from "./partsBoard";
 
-const MM = 1e6;
-const P = (x: number, y: number): Point => ({ x: Math.round(x * MM), y: Math.round(y * MM) });
 const [W, H] = [64, 44];
 
 interface Pad { n: string; x: number; y: number; w: number; h: number; drill?: number; shape?: PadGeom["shape"]; slot?: number }
@@ -69,23 +69,6 @@ const PARTS: Part[] = [
   hole("H3", 4, 4),
   hole("H4", 60, 4),
 ];
-
-/** Stroke letters on a 4 x 6 grid: polylines of "xy" digit pairs. */
-const FONT: Record<string, string> = {
-  "0": "0006464000", "1": "152620 1030", "2": "064643030040", "3": "064643404000 0343", "4": "360242 3630", "5": "460603434000", "6": "460600404303", "7": "064610", "8": "0006464000 0343", "9": "430306464000",
-  A: "0004264440 0343", C: "46060040", D: "00063645413000", E: "46060040 0333", H: "0006 4640 0343", J: "4641301001", K: "0006 4602 1340", L: "060040", R: "0006464303 2340", S: "460603434000", U: "06004046", W: "0610233046", Y: "062346 2320",
-};
-/** Legend text from (x, y), height `h`; mirrored for the bottom side. */
-function text(s: string, x: number, y: number, h: number, mirror = false): SilkStroke[] {
-  const k = h / 6;
-  const width = Math.round(Math.max(0.12, h * 0.15) * MM);
-  return [...s].flatMap((ch, i) =>
-    (FONT[ch] ?? "").split(" ").flatMap((line) => {
-      const pts = (line.match(/\d\d/g) ?? []).map((q) => P(x + (mirror ? -1 : 1) * (Number(q[0]) + i * 5.6) * k, y + Number(q[1]) * k));
-      return pts.slice(1).map((b, j) => ({ a: pts[j], b, width }));
-    }),
-  );
-}
 
 const placed = (p: Part, x: number, y: number): [number, number] => {
   const u = p.bottom ? -x : x;
@@ -290,12 +273,13 @@ function tiled({ snap, geometry }: ReturnType<typeof makeBoard>, nx: number, ny:
   return many;
 }
 
-/** The real viewer on the demo board. `tiles` repeats it. `look` picks mask and finish; `fast` skips the GPU speed test (CI has no GPU). */
-export function Board3dPage({ mask, finish, fast, tiles }: { mask: string | null; finish: string | null; fast: boolean; tiles: [number, number] | null }) {
+/** The real viewer on the demo board. `tiles` repeats it. `look` picks mask and finish; `fast` skips the GPU speed test (CI has no GPU);
+ * `parts` shows one page of the parts gallery instead, `loose` without its board. */
+export function Board3dPage({ mask, finish, fast, tiles, parts = null, loose = false }: { mask: string | null; finish: string | null; fast: boolean; tiles: [number, number] | null; parts?: string | null; loose?: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [project] = useState(() => {
     if (fast) tuning.slowFrameMs = Infinity;
-    const { snap, geometry } = tiles ? tiled(makeBoard(), ...tiles) : makeBoard();
+    const { snap, geometry } = parts ? galleryBoard(parts, loose) : tiles ? tiled(makeBoard(), ...tiles) : makeBoard();
     const m = snap.project.manufacturing;
     if (m && mask) m.solder_mask_color = mask;
     if (m && finish) m.surface_finish = finish;
