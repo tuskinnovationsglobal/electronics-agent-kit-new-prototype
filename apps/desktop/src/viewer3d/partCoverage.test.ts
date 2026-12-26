@@ -142,6 +142,25 @@ describe("alignment", () => {
     }
   });
 
+  it("a shield can is hollow, and open when the library says it has no lid", () => {
+    const { pkg } = drawn.find((d) => d.name === "Shield_20x15mm")!;
+    const middle = (p: PackageInput) => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(0.37, 0.21, 50), new THREE.Vector3(0, 0, -1));
+      const both = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      return ray.intersectObjects([...buildPackage(p, BOARD)!.solids.values()].map((g) => new THREE.Mesh(g, both))).map((hit) => hit.point.z);
+    };
+    // Only the sheet of the lid is over the middle: nothing fills the room below.
+    expect(Math.min(...middle(pkg))).toBeGreaterThan(5.7);
+    expect(middle({ ...pkg, openTop: true })).toEqual([]);
+  });
+
+  it("a pad on the board's other side gets no lead", () => {
+    const { snap, geometry } = galleryBoard("placement");
+    const fp = snap.geometry.footprints[0];
+    fp.pads[0].side = fp.side === "top" ? "bottom" : "top";
+    expect(buildScene(snap, undefined, geometry).parts[0].pkg.pads.map((p) => p.number)).toEqual(fp.pads.slice(1).map((p) => p.number));
+  });
+
   it("at every rotation, on both sides, leads land on the board's pads and the body is on its own side", () => {
     const { snap, geometry } = galleryBoard("placement");
     const sc = buildScene(snap, undefined, geometry);

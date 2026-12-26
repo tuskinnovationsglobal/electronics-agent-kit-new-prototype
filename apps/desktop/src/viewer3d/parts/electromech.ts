@@ -1,4 +1,4 @@
-// Switches, relays, buzzers, battery and fuse holders, transformers, chokes, trimmers, heat sinks.
+// Switches, relays, buzzers, battery and fuse holders, transformers, chokes, trimmers, heat sinks, shield cans.
 import * as THREE from "three";
 import { namedBody } from "../classify";
 import { roundedRect } from "../solid";
@@ -158,6 +158,21 @@ export function fuseTht(c: Ctx) {
 }
 
 /** Extruded heat sink: base plate and fins. */
+/** A sheet-metal can or frame: its walls stand on the middle of the wall lands, the parts inside stay free. */
+export function shield(c: Ctx) {
+  const { s, p, h } = c;
+  const t = 0.2;
+  const [xs, ys] = [p.pads.map((q) => q.x), p.pads.map((q) => q.y)];
+  const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  const [w, d] = [Math.max(spread(xs) + t, 1), Math.max(spread(ys) + t, 1)];
+  const wall = roundedRect(cx, cy, w, d, 0.5);
+  wall.holes.push(roundedRect(cx, cy, w - 2 * t, d - 2 * t, 0.3));
+  s.extrude(M("steel"), wall, CLEAR, h - CLEAR);
+  if (!p.openTop) s.extrude(M("steel"), roundedRect(cx, cy, w, d, 0.5), h - t, t);
+  // The rim that is soldered: one strip along each land.
+  for (const q of p.pads) s.prism(M("steel"), q.x, q.y, 0, 0.3, q.sx >= q.sy ? [q.sx * 0.9, Math.min(t, q.sy * 0.6)] : [Math.min(t, q.sx * 0.6), q.sy * 0.9]);
+}
+
 export function heatsink(c: Ctx) {
   const { s, p, h } = c;
   const [w, d] = [2 * p.halfW - 0.5, 2 * p.halfH - 0.5];

@@ -36,7 +36,7 @@ Written by `partCoverage.test.ts` (`npx vitest run src/viewer3d -u`).
 | terminal | 8 | TerminalBlock_1x02_P10.16mm, TerminalBlock_1x02_P7.62mm, TerminalBlock_1x03_P10.16mm, TerminalBlock_1x03_P7.62mm, TerminalBlock_1x04_P5.08mm, TerminalBlock_1x04_P7.62mm, TerminalBlock_Phoenix_MKDS-1,5-2-5.08, TerminalBlock_Phoenix_MKDS-1,5-3-5.08 |
 | usb-c | 1 | USB_C_Receptacle_16P_TopMount |
 
-## Generated package families (one example each): 82
+## Generated package families (one example each): 83
 
 | Generator | Parts | Footprints |
 |---|---|---|
@@ -55,6 +55,7 @@ Written by `partCoverage.test.ts` (`npx vitest run src/viewer3d -u`).
 | no body (bare copper) | 4 | Fiducial_1mm, MountingHole_M3, PogoPads_1x04_P2.54mm, TestPad_D1.5mm |
 | power-inductor | 2 | L_12.5x12.5mm, L_5x5mm |
 | quad-gullwing | 3 | LQFP-144_20x20mm_P0.5mm, LQFP-64_10x10mm_P0.5mm, TQFP-32_7x7mm_P0.8mm |
+| shield | 1 | Shield_20x15mm |
 | shunt | 2 | R_Shunt_1206_4T, R_Shunt_2512_4T |
 | tab-tht | 3 | TO-220-2_Vertical, TO-220-3_Vertical, TO-247-3_Vertical |
 | tabbed | 5 | LFPAK56, SOT-89-3, TO-252-2_DPAK, TO-263-2_D2PAK, TO-263-7_D2PAK |

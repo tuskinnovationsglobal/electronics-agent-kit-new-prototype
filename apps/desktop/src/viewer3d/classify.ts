@@ -30,6 +30,8 @@ export interface PackageInput {
   /** Courtyard half sizes in the footprint's own frame, mm. */
   halfW: number;
   halfH: number;
+  /** A frame without a lid (a shield can of two pieces), when the library says so. */
+  openTop?: boolean;
   pads: LocalPad[];
 }
 
@@ -48,7 +50,7 @@ const NOMINAL = {
   "coax-mini": 1.25, barrel: 11, audio: 5, testpoint: 3.5, lug: 6, standoff: 5,
   // electromechanical
   switch: 5, "slide-switch": 4.7, "dip-switch": 3.8, relay: 15, buzzer: 9.5, battery: 5.4, "fuse-tht": 7, heatsink: 12, transformer: 14,
-  choke: 5, trimmer: 7, encoder: 20,
+  choke: 5, trimmer: 7, encoder: 20, shield: 3,
   // bare copper, and what nothing recognised
   none: 0, generic: 1,
 };
@@ -163,6 +165,7 @@ const NEEDS: Partial<Record<PackageKind, (p: PackageInput) => boolean>> = {
   bnc: (p) => p.pads.length >= 2,
   "dip-switch": (p) => p.pads.length >= 2,
   crystal: smd,
+  shield: smd,
 };
 
 type Pick = PackageKind | ((p: PackageInput, text: string) => PackageKind);
@@ -182,6 +185,7 @@ const NAMES: [RegExp, Pick][] = [
   [/BUZZER|BEEPER|PIEZO/, "buzzer"],
   [/BATTERY ?HOLDER|COIN ?CELL|\bCR ?(1220|2016|2025|2032|2450)\b/, "battery"],
   [/HEAT ?SINK/, "heatsink"],
+  [/\bSHIELD(ING)? ?(CAN|FRAME|COVER|\d)/, "shield"],
   [/COMMON ?MODE|\bCMC\b/, "choke"],
   [/TRANSFORMER|FLYBACK/, "transformer"],
   [/FUSE ?HOLDER|\bFUSE\b.*\b(5X20|BLADE|LITTELFUSE|SCHURTER)/, (p) => (two(p) && smd(p) && p.halfW < 6 ? "fuse-chip" : "fuse-tht")],

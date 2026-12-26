@@ -54,7 +54,7 @@ const PAGES: Record<string, () => Item[]> = {
   ],
   cables: () => ["USB-C 24", "MICRO USB", "MINI USB", "USB-A", "USB-B", "HDMI", "RJ45", "MICROSD", "M.2", "SMA VERT", "", "SMA RA", "BNC RA", "BNC VERT", "U.FL", "BARREL", "AUDIO"].map((label, i) => sample(`J${13 + i}`, label)).filter((i) => i.label).concat(lib("USB_C_Receptacle_16P_TopMount", "USB-C 16"), sample("J23", "")),
   electromech: () => [
-    lib("SW_Tactile_6x6mm_THT", "TACT THT"), sample("SW1", "TACT SMD"), sample("SW2", "SLIDE"), sample("SW3", "DIP SW"), sample("SW4", "ENCODER"), sample("K1", "RELAY"), sample("BZ1", "BUZZER"), sample("BT1", "CR2032"), sample("F1", "FUSE 5X20"), sample("F2", "PTC"), sample("T1", "XFMR"), sample("TP1", "TP LOOP"), sample("H1", "STANDOFF"), sample("X1", "GENERIC"),
+    lib("SW_Tactile_6x6mm_THT", "TACT THT"), sample("SW1", "TACT SMD"), sample("SW2", "SLIDE"), sample("SW3", "DIP SW"), sample("SW4", "ENCODER"), sample("K1", "RELAY"), sample("BZ1", "BUZZER"), sample("BT1", "CR2032"), sample("F1", "FUSE 5X20"), sample("F2", "PTC"), sample("T1", "XFMR"), sample("TP1", "TP LOOP"), sample("H1", "STANDOFF"), lib("Shield_20x15mm", "SHIELD"), sample("X1", "GENERIC"),
   ],
   placement: () => [...PLACED(), ...PLACED().map((i) => ({ ...i, bottom: true }))],
 };

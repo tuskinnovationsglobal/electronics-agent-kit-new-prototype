@@ -548,7 +548,7 @@ function FootprintTables({ draft, set, setPad, rowSel }: { draft: ComponentDef; 
           Courtyard half height (mm) <MmInput label="Courtyard half height" nm={f.courtyard_half_h} onCommit={(v) => v !== null && set((d) => ({ ...d, footprint: { ...d.footprint, courtyard_half_h: v } }))} />
         </label>
         <label>
-          Body height (mm, empty = unknown) <MmInput label="Body height" nm={f.body_height} allowEmpty onCommit={(v) => set((d) => ({ ...d, footprint: { ...d.footprint, body_height: v } }))} />
+          Body height (mm, empty = unknown) <MmInput label="Body height" nm={f.body_height} allowEmpty onCommit={(v) => set((d) => ({ ...d, footprint: { ...d.footprint, body_height: v, body_height_assumed: false } }))} />
         </label>
       </fieldset>
       <div className="pe-table-head">
