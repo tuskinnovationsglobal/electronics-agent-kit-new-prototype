@@ -27,6 +27,8 @@ pub(super) struct Coupled {
     pub positive: String,
     pub negative: String,
     pub width: Nm,
+    /// Width on each router layer: `width`, or the one that meets the target there at `gap`.
+    pub widths: Vec<Nm>,
     pub gap: Nm,
     pub max_skew: Option<Nm>,
     pub target_zdiff_ohm: Option<f64>,
@@ -51,9 +53,13 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
             rule.negative
         ));
     }
+    let sized = |layer: CopperLayer| crate::pair_rules::width_on(p, rule, layer);
+    let layers = p.pcb.board.stackup.layer_ids().into_iter();
+    let widths = layers.map(|l| sized(l).unwrap_or(width).max(c.min_track_width));
     Ok(Coupled {
         positive: rule.positive.clone(),
         negative: rule.negative.clone(),
+        widths: widths.collect(),
         width,
         gap,
         max_skew: rule.max_skew,
@@ -437,10 +443,13 @@ pub(super) fn attempt(
     let ends = [[cp.a, na], [cp.b, nb]];
     let (mut pair, share) = negotiate::couple(env, rule, [ip, inn], ends, &layers, placed)
         .map_err(|(reason, e)| (reason, both(e)))?;
+    let on = |(l, a, b): &Seg| (a.dist(*b), rule.widths[*l]);
+    let main = pair[0].segs.iter().map(on);
+    let width = main.max_by(|a, b| a.0.total_cmp(&b.0));
     let mut note = format!(
         "coupled over {:.0} % of its length: width {:.3} mm, gap {:.3} mm, each member leaves its pads alone",
         share * 100.0,
-        rule.width as f64 / 1e6,
+        width.map_or(rule.width, |x| x.1) as f64 / 1e6,
         rule.gap as f64 / 1e6
     );
     if !off_band.is_empty() {
@@ -676,7 +685,9 @@ fn side_by_side(
             .collect()
     };
     // Pair-aware layers: only layers where the pair's width and gap give the declared impedance.
-    let (layers, off_band) = in_band(env, rule)?;
+    let (mut layers, off_band) = in_band(env, rule)?;
+    // One offset serves the whole centreline: only the layers with the declared width.
+    layers.retain(|l| rule.widths[*l] == rule.width);
     let (la, lb) = (common(cp.a, na), common(cp.b, nb));
     let (la, lb): (Vec<usize>, Vec<usize>) = (
         la.into_iter().filter(|l| layers.contains(l)).collect(),
@@ -825,7 +836,7 @@ fn in_band(env: &Env, rule: &Coupled) -> Result<(Vec<usize>, Vec<String>), Strin
         let layer = env.layers[l];
         let z = impedance::geometry(&env.p.pcb.board.stackup, layer)
             .ok()
-            .and_then(|g| impedance::zdiff(g, rule.width, rule.gap).ohm());
+            .and_then(|g| impedance::zdiff(g, rule.widths[l], rule.gap).ohm());
         match z {
             Some(z) if (z - t).abs() > t * tol / 100.0 => {
                 off.push(format!("{} about {z:.1} ohm", layer.name()))
@@ -857,7 +868,7 @@ pub(super) fn impedance_on(
         .map(|&l| {
             let layer = env.layers[l];
             let e = match impedance::geometry(&env.p.pcb.board.stackup, layer) {
-                Ok(g) => impedance::zdiff(g, rule.width, rule.gap),
+                Ok(g) => impedance::zdiff(g, rule.widths[l], rule.gap),
                 Err(missing) => Estimate::Unknown { missing },
             };
             (layer.name(), e)

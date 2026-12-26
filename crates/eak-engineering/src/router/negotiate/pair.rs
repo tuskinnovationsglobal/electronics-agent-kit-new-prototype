@@ -66,7 +66,6 @@ pub(in crate::router) fn couple(
     placed: &[Placed],
 ) -> Result<Pair, Fail> {
     let nets = [rule.positive.as_str(), rule.negative.as_str()];
-    let nl = env.layers.len();
     let all = [ends[0][0], ends[0][1], ends[1][0], ends[1][1]];
     let far = middle(ends[0]).dist(middle(ends[1]));
     let board = Rect::from_points(&env.geo.outline);
@@ -94,8 +93,8 @@ pub(in crate::router) fn couple(
         let spec = &env.specs[nets[m]];
         let profile = Profile {
             group: env.rules.of(nets[m]),
-            widths: vec![rule.width; nl],
-            neck: spec.neck_width.min(rule.width),
+            widths: rule.widths.clone(),
+            neck: spec.neck_width.min(rule.widths[0]),
             spans: spans_of(env, spec),
         };
         Some(Member {
@@ -112,7 +111,7 @@ pub(in crate::router) fn couple(
     };
     let wide = Profile {
         group: p.profile.group,
-        widths: vec![2 * rule.width + rule.gap; nl],
+        widths: rule.widths.iter().map(|w| 2 * w + rule.gap).collect(),
         neck: 0,
         spans: vec![],
     };
@@ -276,7 +275,7 @@ impl Coupler<'_> {
         scratch: &mut Scratch,
     ) -> Result<Pair, Snag> {
         // A little more than the gap: the offset points are rounded to whole nanometres.
-        let o = (self.rule.gap + self.rule.width) as f64 / 2.0 + 1.5;
+        let o = (self.rule.gap + self.rule.widths[l]) as f64 / 2.0 + 1.5;
         let slot = self.world.slots.iter().position(|&s| s == l).unwrap_or(0);
         let edges = both_sides(pts, o).or_else(|| both_sides(&self.pull(slot, pts), o));
         let Some([left, right]) = edges else {

@@ -645,13 +645,7 @@ impl Env<'_> {
         let spec = &self.specs[net];
         self.layers
             .iter()
-            .map(|l| {
-                if l.is_outer() {
-                    spec.track_width
-                } else {
-                    spec.inner_track_width
-                }
-            })
+            .map(|l| spec.width_on(*l))
             .collect()
     }
 }
@@ -1238,13 +1232,7 @@ fn route_once(
         .map(|l| {
             specs
                 .values()
-                .map(|s| {
-                    if l.is_outer() {
-                        s.track_width
-                    } else {
-                        s.inner_track_width
-                    }
-                })
+                .map(|s| s.width_on(*l))
                 .chain(std::iter::once(c.default_class.track_width))
                 .max()
                 .unwrap_or(250_000) as f64

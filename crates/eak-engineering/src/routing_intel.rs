@@ -334,6 +334,9 @@ pub struct NetSpec {
     /// a declared current or without inner signal layers).
     #[serde(default)]
     pub inner_track_width: Nm,
+    /// Width per signal layer of a class with a target impedance, where the stack-up gives one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_widths: Vec<(CopperLayer, Nm)>,
     /// Narrowest track that may leave an outer-layer pad the full width does not fit out of, up
     /// to `route_rules::FAN_OUT_NM` from the pad: never below the board minimum, the declared
     /// current or, without an impedance target, half the class width. Equal to `track_width` when
@@ -353,6 +356,19 @@ pub struct NetSpec {
 }
 
 impl NetSpec {
+    /// Track width on `layer`.
+    pub fn width_on(&self, layer: CopperLayer) -> Nm {
+        let own = self.layer_widths.iter().find(|x| x.0 == layer);
+        own.map_or(
+            if layer.is_outer() {
+                self.track_width
+            } else {
+                self.inner_track_width
+            },
+            |x| x.1,
+        )
+    }
+
     /// The neck width, or 0 when the track may not be narrowed.
     pub(crate) fn neck_or_none(&self) -> Nm {
         if self.neck_width < self.track_width {
@@ -462,6 +478,24 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         Some(oz) => sized(true, Some(oz)),
         None => width,
     };
+    // The distance to the plane may differ from layer to layer, and with it the width.
+    let mut layer_widths = vec![];
+    if let Some(target) = class.target_z0_ohm {
+        let signal = |l: &&eak_core::StackupLayer| l.kind == eak_core::LayerKind::Signal;
+        for l in stack.layers.iter().filter(signal) {
+            let sizing = crate::impedance::width_for(stack, l.layer, target);
+            let crate::impedance::Sizing::Known { value, .. } = sizing else {
+                continue;
+            };
+            let raised = match l.layer.is_outer() {
+                true => width > outer_base,
+                false => inner_width > inner_base,
+            };
+            if value >= c.min_track_width && !raised {
+                layer_widths.push((l.layer, value));
+            }
+        }
+    }
     let half = match class.target_z0_ohm {
         Some(_) => 0,
         None => class.track_width / 2,
@@ -513,6 +547,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         class: class.name.clone(),
         track_width: width,
         inner_track_width: inner_width,
+        layer_widths,
         neck_width,
         clearance: class.clearance.max(c.min_clearance),
         via_drill: drill,
@@ -622,5 +657,21 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.contains("no declared current")));
+    }
+
+    /// A target impedance needs another width on each layer with another distance to its plane.
+    #[test]
+    fn a_class_with_a_target_impedance_has_a_width_for_each_layer() {
+        let mut p = Project::new("z0");
+        p.pcb.board.stackup = eak_core::Stackup::template(6, 1_600_000, "FR-4", eak_core::FR4_ER);
+        p.constraints.default_class.target_z0_ohm = Some(50.0);
+        let s = net_spec(&p, "CLK");
+        assert!(s.layer_widths.len() >= 2, "{s:?}");
+        for (layer, width) in &s.layer_widths {
+            assert_eq!(s.width_on(*layer), *width);
+            let g = crate::impedance::geometry(&p.pcb.board.stackup, *layer).unwrap();
+            let z = crate::impedance::z0(g, *width).ohm().unwrap();
+            assert!((z - 50.0).abs() < 2.5, "{layer:?}: {z}");
+        }
     }
 }

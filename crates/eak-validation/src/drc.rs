@@ -81,6 +81,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         let class = c.class_for(&t.net);
         let class_width = match pair_width.and_then(|d| d.width) {
             _ if fan_out.holds(t) => 0,
+            Some(_) if pair_width.is_some_and(|d| d.target_zdiff_ohm.is_some()) => 0,
             Some(width) => width.min(class.track_width),
             None if class.target_z0_ohm.is_some() => 0,
             None => class.track_width,
