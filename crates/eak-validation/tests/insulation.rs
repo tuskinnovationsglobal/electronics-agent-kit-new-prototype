@@ -1,4 +1,4 @@
-//! DRC-029, DRC-002 and ERC-012 on voltage and isolation (ADR-0104). The boards are modelled on
+//! DRC-029, DRC-002 and ERC-012 on voltage and isolation (ADR-0106). The boards are modelled on
 //! designs that were built with EAK and audited on 2026-12-26: mains relay contacts 0.2 mm from
 //! logic ground passed every check, a 48 V converter could not pass at all, and joining both sides
 //! of a PoE isolation barrier improved the ERC result.

@@ -1578,7 +1578,7 @@ export interface ClearanceCell {
   clearance: Nm;
 }
 export type InsulationKind = "functional" | "basic" | "reinforced";
-/** A circuit that insulation separates from the others (ADR-0104). */
+/** A circuit that insulation separates from the others (ADR-0106). */
 export interface IsolationDomain {
   name: string;
   nets: string[];

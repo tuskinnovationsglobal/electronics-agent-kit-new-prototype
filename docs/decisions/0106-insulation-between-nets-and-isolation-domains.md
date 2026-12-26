@@ -1,4 +1,4 @@
-# ADR-0104: Insulation between nets, and isolation domains as data
+# ADR-0106: Insulation between nets, and isolation domains as data
 - **Date:** 2026-12-26
 - **Status:** Accepted.
 - **Context:** Boards built with EAK were audited. 250 V AC relay contacts 0.2 mm from logic ground passed

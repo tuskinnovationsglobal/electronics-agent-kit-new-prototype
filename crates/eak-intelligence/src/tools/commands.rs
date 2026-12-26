@@ -1719,7 +1719,7 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084, and SetIsolationDomain and SetIsolationBarrier of ADR-0104); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        // ADR-0084, and SetIsolationDomain and SetIsolationBarrier of ADR-0106); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
         assert_eq!(tools.len(), 107);
         for t in &tools {
             assert!(t

@@ -1,5 +1,5 @@
 //! DRC-029: clearance and creepage between nets that need insulation, measured on the board
-//! (ADR-0104). `eak_engineering::insulation` says what two nets need; this module measures the
+//! (ADR-0106). `eak_engineering::insulation` says what two nets need; this module measures the
 //! copper (pads, tracks, vias, zone fills) and reports the two objects that are too close.
 //!
 //! It judges pairs across an isolation barrier, mains-class nets against the rest of the board and
@@ -453,8 +453,7 @@ fn undeclared_hazards(p: &Project, rules: &Voltages, nets: &BTreeSet<String>) ->
             continue;
         };
         for pin in &def.symbol.pins {
-            let contact = isolation::contact_pole(&pin.name).is_some();
-            if !(connector || contact && isolation::is_barrier(def)) {
+            if !(connector || isolation::is_contact(def, &pin.name)) {
                 continue;
             }
             let Some(net) = nl.pin_net.get(&(s.id.clone(), pin.number.clone())) else {

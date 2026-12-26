@@ -277,7 +277,7 @@ pub fn check(p: &Project) -> Vec<String> {
     e
 }
 
-/// Isolation domains and barriers (ADR-0104): usable figures, one domain per net, one entry per
+/// Isolation domains and barriers (ADR-0106): usable figures, one domain per net, one entry per
 /// pair of declared domains.
 fn isolation(c: &crate::ir::Constraints) -> Vec<String> {
     let mut e = Vec::new();

@@ -695,7 +695,7 @@ pub fn fill_zone_raw_with_relief(
             allowed[r * grid.cols + c] = true;
         }
     }
-    // The voltage and isolation rule between the nets counts where it asks for more (ADR-0104).
+    // The voltage and isolation rule between the nets counts where it asks for more (ADR-0106).
     let rules = crate::isolation::effective(p);
     let mut gaps: BTreeMap<&str, f64> = BTreeMap::new();
     for it in copper

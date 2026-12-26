@@ -1,4 +1,4 @@
-//! One engine for voltage spacing (ADR-0104): what clearance (through air) and creepage (along the
+//! One engine for voltage spacing (ADR-0106): what clearance (through air) and creepage (along the
 //! surface) two nets need. DRC-002, DRC-029, the routers, the zone fill and the KiCad rule export
 //! all read it, so they cannot give two answers for one pair of nets.
 //!

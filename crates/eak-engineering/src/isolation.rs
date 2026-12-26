@@ -1,4 +1,4 @@
-//! What the schematic says about voltages and isolation beyond what was declared (ADR-0104):
+//! What the schematic says about voltages and isolation beyond what was declared (ADR-0106):
 //!
 //! * the parts that are isolation barriers (relays with contact pins, optocouplers, isolators,
 //!   transformers, isolated converters);
@@ -62,22 +62,35 @@ pub struct Circuit {
 }
 
 /// The pole of a relay contact pin (`COM1` and `NO1` are pole `1`), `None` for any other pin.
-pub fn contact_pole(name: &str) -> Option<String> {
+fn contact_pole(name: &str) -> Option<String> {
     let name = name.to_ascii_uppercase();
     let stem = name.trim_end_matches(|x: char| x.is_ascii_digit() || x == '_');
     matches!(stem, "COM" | "NO" | "NC" | "COMMON").then(|| name[stem.len()..].to_string())
 }
 
+/// A part with switching contacts: a relay. Many ICs have a pin named NC, so the name of a pin is
+/// not enough.
+fn is_relay(def: &ComponentDef) -> bool {
+    let rated = def.ratings.iter().any(|r| r.name.starts_with("contact_"));
+    (rated || def.category.to_ascii_lowercase().contains("relay"))
+        && def.symbol.pins.iter().any(|x| contact_pole(&x.name).is_some())
+}
+
+/// Whether the pin is a relay contact.
+pub fn is_contact(def: &ComponentDef, pin: &str) -> bool {
+    is_relay(def) && contact_pole(pin).is_some()
+}
+
 /// Whether the part keeps two circuits apart.
 pub fn is_barrier(def: &ComponentDef) -> bool {
+    if is_relay(def) {
+        return true;
+    }
     if def.ratings.iter().any(|r| r.name.starts_with("isolation_voltage")) {
         return true;
     }
     let category = def.category.to_ascii_lowercase();
     let text = format!("{category} {}", def.name.to_ascii_lowercase());
-    if category.contains("relay") || def.ratings.iter().any(|r| r.name.starts_with("contact_")) {
-        return def.symbol.pins.iter().any(|x| contact_pole(&x.name).is_some());
-    }
     let words = ["optocoupler", "photocoupler", "opto-coupler", "digital isolator"];
     category.contains("transformer") || words.iter().any(|w| text.contains(w))
 }
@@ -90,7 +103,7 @@ fn side(def: &ComponentDef, name: &str, kind: PinType) -> Option<bool> {
     if kind == PinType::NoConnect {
         return None;
     }
-    if def.symbol.pins.iter().any(|x| contact_pole(&x.name).is_some()) {
+    if is_relay(def) {
         return Some(contact_pole(&name).is_some());
     }
     if text.contains("coupler") {
@@ -134,7 +147,7 @@ pub fn shorted_barriers(p: &Project, nl: &netlist::Netlist) -> Vec<(Id, String, 
             continue;
         }
         let mut sides: [BTreeSet<&str>; 2] = Default::default();
-        let mut contacts_low = true;
+        let mut contacts_low = is_relay(def);
         for (i, pin) in def.symbol.pins.iter().enumerate() {
             let Some(net) = nl.pin_net.get(&(s.id.clone(), pin.number.clone())) else {
                 continue;
@@ -143,13 +156,11 @@ pub fn shorted_barriers(p: &Project, nl: &netlist::Netlist) -> Vec<(Id, String, 
             if let Some(far) = far {
                 sides[usize::from(far)].insert(net);
             }
-            if contact_pole(&pin.name).is_some() {
+            if is_contact(def, &pin.name) {
                 let volts = net_voltage(&p.constraints, net);
                 // A contact wired to nothing carries nothing of its own.
                 let alone = nl.nets.get(net).is_some_and(|n| n.pins.len() < 2);
                 contacts_low &= volts.map_or(alone, |v| v.abs() <= 60.0);
-            } else if !def.category.to_ascii_lowercase().contains("relay") {
-                contacts_low = false;
             }
         }
         if contacts_low {
@@ -169,6 +180,7 @@ struct Part<'a> {
     def: &'a ComponentDef,
     role: Role,
     barrier: bool,
+    relay: bool,
     /// Pin name, type and net.
     pins: Vec<(&'a str, PinType, &'a str)>,
 }
@@ -182,7 +194,7 @@ impl Part<'_> {
     /// The nets of a relay's contacts, by pole.
     fn poles(&self) -> BTreeMap<String, BTreeSet<&str>> {
         let mut out: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-        for (name, _, net) in self.pins.iter().filter(|_| self.barrier) {
+        for (name, _, net) in self.pins.iter().filter(|_| self.relay) {
             if let Some(pole) = contact_pole(name) {
                 out.entry(pole).or_default().insert(net);
             }
@@ -209,7 +221,8 @@ pub fn circuit(p: &Project) -> Circuit {
             refdes: &s.refdes,
             def,
             role: classify(&s.refdes, Some(def)),
-            barrier: is_barrier(def),
+            barrier: is_barrier(def) || is_y_capacitor(def),
+            relay: is_relay(def),
             pins: pins.collect(),
         });
     }
@@ -263,7 +276,7 @@ fn derive(c: &Constraints, parts: &[Part]) -> BTreeMap<String, Derived> {
         };
         let coil = part.category(&["inductor", "transformer"]);
         for (name, _, net) in &part.pins {
-            if coil || boosted(name) || (part.barrier && contact_pole(name).is_some()) {
+            if coil || boosted(name) || (part.relay && contact_pole(name).is_some()) {
                 open.insert(net);
             }
         }
