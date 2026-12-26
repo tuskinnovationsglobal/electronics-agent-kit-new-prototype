@@ -9,11 +9,11 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | Kind | Highest on `main` | Reserved | Next free |
 |---|---|---|---|
 | DRC rule | DRC-047 | From DRC-048: open stacks | **DRC-048** |
-| ERC rule | ERC-035 | From ERC-040: open stacks | **ERC-036** (to 039) |
+| ERC rule | ERC-036 | From ERC-040: open stacks | **ERC-037** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-021 | none | **SCH-022** |
 | ADR | 0115 | none | **0116** |
-| IR schema version | 14 | none | **15** |
+| IR schema version | 15 | none | **16** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
 `RULES` in `crates/eak-validation/src/readability.rs` (SCH), the files in this folder (ADR),
@@ -34,9 +34,11 @@ gap in the numbers needs a change to that check first.
 - **ADR 0130:** impedance between two dielectrics, declared pin use (engine stream R10).
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
+- **ADR 0127:** currents by sink, ERC-036, **schema version 15** (`fable/r7-sink-currents`).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 - **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).
+- **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 
 ## Open pull-request stacks

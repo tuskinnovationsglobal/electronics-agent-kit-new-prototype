@@ -1340,6 +1340,7 @@ fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
         });
     };
     for fp in &fps {
+        eak_core::budget::checkpoint();
         let role = pl.role(&fp.id);
         let def = p.library.get(&fp.component_id);
         let on_board = point_in_polygon(fp.position, &outline);

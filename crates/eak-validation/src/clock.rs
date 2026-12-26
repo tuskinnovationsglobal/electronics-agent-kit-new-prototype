@@ -18,8 +18,10 @@ impl Default for Clock {
 }
 
 impl Clock {
-    /// Books the time since the last call to `stage`; a stage that comes back adds up.
+    /// Books the time since the last call to `stage`; a stage that comes back adds up. Between two
+    /// stages is also where a check out of time stops (ADR-0124).
     pub fn lap(&mut self, stage: &'static str) {
+        eak_core::budget::checkpoint();
         let now = Instant::now();
         let spent = now - self.last;
         self.last = now;

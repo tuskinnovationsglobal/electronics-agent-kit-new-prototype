@@ -756,6 +756,7 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
     // Geometric contact on the same layer (bounding-box prefilter).
     let index = CopperIndex::new(items);
     for (i, a) in items.iter().enumerate() {
+        eak_core::budget::checkpoint();
         let window = a.shape.bbox().inflate(1);
         for j in index.near(a.layer, &window).into_iter().filter(|j| *j > i) {
             let b = &items[j];

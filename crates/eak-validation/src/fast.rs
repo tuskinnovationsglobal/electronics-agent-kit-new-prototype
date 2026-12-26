@@ -166,6 +166,7 @@ pub(crate) fn copper_pairs(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open:
     // What the net classes and voltages ask between two nets.
     let mut needs: HashMap<(&str, &str, eak_core::CopperLayer), (Nm, Need)> = HashMap::new();
     for (i, j) in b.pairs(focus) {
+        eak_core::budget::checkpoint();
         let (a, o) = (&b.geo.copper[i], &b.geo.copper[j]);
         let (class, need) = needs
             .entry((a.net.as_str(), o.net.as_str(), a.layer))

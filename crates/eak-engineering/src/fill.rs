@@ -195,6 +195,10 @@ impl<'a> Filler<'a> {
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<(usize, Arc<ZoneFill>)>> = Mutex::new(vec![]);
         let work = || loop {
+            // Out of time (ADR-0124): the threads take no further zone.
+            if eak_core::budget::stopping().is_some() {
+                next.store(zones.len(), Ordering::Relaxed);
+            }
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(z) = zones.get(i) else { break };
             let Some(inputs) = self.inputs(z, relief_rule(self.p, z)) else {
@@ -212,6 +216,8 @@ impl<'a> Filler<'a> {
             }
             work();
         });
+        // Leaves here when the time ran out, so a part of the fills is never taken for all.
+        eak_core::budget::checkpoint();
         let mut done = done.into_inner().unwrap_or_default();
         done.sort_by_key(|(i, _)| *i);
         done.into_iter().map(|(_, f)| ZoneFill::clone(&f)).collect()
