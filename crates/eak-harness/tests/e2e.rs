@@ -505,6 +505,9 @@ fn cli_renders_the_board_and_the_schematic_as_png() {
     assert_eq!(result["views"].as_array().unwrap().len(), 2, "{v}");
     assert_eq!(result["drawn_bbox"]["max"]["x"], 9000000);
     assert!(result["unplaced"]["count"].is_u64(), "{v}");
+    let args = r#"{"view": "top", "region": {"min": {"x": 0, "y": 0}, "max": {"x": 9000000, "y": 9000000}}}"#;
+    let (code, v) = eak(&dir, &["call", "render_board", args]);
+    assert_eq!(code, 0, "{v}");
     let (_, v) = eak(&dir, &["call", "render_board", r#"{"region": [0, 0, 9]}"#]);
     assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
     let (_, v) = eak(&dir, &["call", "render_board", r#"{"png_size": 9}"#]);
