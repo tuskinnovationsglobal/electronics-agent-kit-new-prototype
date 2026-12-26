@@ -33,6 +33,9 @@ pub struct BomLine {
     pub unit_price_usd: Option<String>,
     /// Unix seconds the stored record was retrieved.
     pub price_as_of_unix_s: Option<u64>,
+    /// Ratings of the library part, for the buyer: `voltage 50 V`.
+    #[serde(default)]
+    pub ratings: Vec<String>,
     pub issues: Vec<String>,
 }
 
@@ -86,6 +89,7 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
                 stock: None,
                 unit_price_usd: None,
                 price_as_of_unix_s: None,
+                ratings: vec![],
             });
             continue;
         };
@@ -147,6 +151,11 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
             distributor,
             manufacturer: def.manufacturer.clone(),
             mpn: def.mpn.clone(),
+            ratings: def
+                .ratings
+                .iter()
+                .map(|r| format!("{} {} {}", r.name, r.value, r.unit))
+                .collect(),
             smd,
             stock,
             unit_price_usd,
@@ -187,11 +196,11 @@ pub fn fabricator_csv(lines: &[BomLine]) -> String {
 /// snapshot and issues. Not for upload.
 pub fn detail_csv(lines: &[BomLine]) -> String {
     let mut out = String::from(
-        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity,Assembled by Fabricator,Stock (stored record),Unit price USD (stored record),Issues\n",
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity,Assembled by Fabricator,Stock (stored record),Unit price USD (stored record),Issues,Ratings (library)\n",
     );
     for l in lines {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{}\n",
             q(&l.value),
             q(&l.designators.join(",")),
             q(&l.footprint),
@@ -208,7 +217,8 @@ pub fn detail_csv(lines: &[BomLine]) -> String {
             },
             l.stock.map(|s| s.to_string()).unwrap_or_default(),
             q(l.unit_price_usd.as_deref().unwrap_or("")),
-            q(&l.issues.join("; "))
+            q(&l.issues.join("; ")),
+            q(&l.ratings.join("; "))
         ));
     }
     out

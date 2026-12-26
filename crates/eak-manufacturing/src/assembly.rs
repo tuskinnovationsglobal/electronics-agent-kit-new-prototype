@@ -400,6 +400,7 @@ mod tests {
             stock: None,
             unit_price_usd: None,
             price_as_of_unix_s: Some(1_000),
+            ratings: vec![],
             issues: vec![],
         }
     }

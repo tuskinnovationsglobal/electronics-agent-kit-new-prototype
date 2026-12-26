@@ -24,6 +24,7 @@
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
+//! * `power_path` – the parts and nets the load current runs through, and the switching nodes.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
@@ -36,6 +37,7 @@ pub mod calc;
 pub mod circuit_blocks;
 pub mod clearance;
 pub mod copper;
+pub mod current;
 pub mod domain;
 pub mod fill_view;
 pub mod impedance;
@@ -47,6 +49,8 @@ pub mod pathres;
 pub mod placement_intel;
 pub mod placer;
 pub mod power;
+pub mod power_path;
+pub mod power_pour;
 pub mod priority;
 pub mod rating;
 pub mod route_rules;

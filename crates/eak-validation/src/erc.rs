@@ -3,7 +3,11 @@
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::{PinType, Project};
-use eak_engineering::{calc::parse_value, netlist};
+use eak_engineering::{
+    calc::parse_value,
+    netlist,
+    power::{is_reference_net, net_voltage},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn is_ground_net(name: &str) -> bool {
@@ -375,10 +379,17 @@ pub fn run(p: &Project) -> Report {
             );
         }
         if net.label_names.len() > 1 {
+            // Two grounds, or a ground and something else: whatever kept them apart is gone.
+            let grounds = net
+                .label_names
+                .iter()
+                .filter(|n| is_reference_net(n))
+                .count();
+            let severity = if grounds > 0 { Error } else { Warning };
             f.push(
                 finding(
                     "ERC-005",
-                    Warning,
+                    severity,
                     format!(
                         "one net carries several names: {}",
                         net.label_names.join(", ")
@@ -498,13 +509,15 @@ pub fn run(p: &Project) -> Report {
         let Some(rating) = def.ratings.iter().find(|r| r.name == "voltage") else {
             continue;
         };
-        let vmax = def
-            .symbol
-            .pins
-            .iter()
-            .filter_map(|pin| nl.pin_net.get(&(s.id.clone(), pin.number.clone())))
-            .filter_map(|n| p.constraints.net_voltages_v.get(n))
-            .fold(0.0f64, |a, &b| a.max(b.abs()));
+        // The voltage across the capacitor: a bootstrap capacitor stands between two high nets.
+        // With one side unknown the rule is UNKNOWN (`stress::check` says so).
+        let nets = def.symbol.pins.iter();
+        let nets = nets.filter_map(|pin| nl.pin_net.get(&(s.id.clone(), pin.number.clone())));
+        let volts: Option<Vec<f64>> = nets.map(|n| net_voltage(&p.constraints, n)).collect();
+        let volts = volts.unwrap_or_default();
+        let high = volts.iter().copied().fold(f64::MIN, f64::max);
+        let low = volts.iter().copied().fold(f64::MAX, f64::min);
+        let vmax = if volts.len() < 2 { 0.0 } else { high - low };
         if vmax <= 0.0 {
             continue;
         }
@@ -580,6 +593,7 @@ pub fn run(p: &Project) -> Report {
     let stress_unknown = crate::stress::check(p, &nl, &mut f);
     let tj_unknown = crate::stress::junction(p, &mut f);
     let review_unknown = crate::design_review::check(p, &nl, &mut f);
+    crate::current::undeclared(p, &mut f);
 
     let mut rules = vec![
         rule(
@@ -601,7 +615,7 @@ pub fn run(p: &Project) -> Report {
             "more than one Output/PowerOut on a net",
             "EAK",
         ),
-        rule("ERC-005", "Multiple net names", "", "EAK"),
+        rule("ERC-005", "Multiple net names", "a warning; an error when one of the names is a ground", "EAK"),
         rule("ERC-006", "Duplicate reference designator", "", "EAK"),
         rule("ERC-007", "Unannotated symbol", "", "EAK"),
         rule("ERC-008", "Dangling wire", "", "EAK"),
@@ -661,6 +675,7 @@ pub fn run(p: &Project) -> Report {
     ];
     rules.extend(crate::stress::rules());
     rules.extend(crate::design_review::rules());
+    rules.push(crate::current::rule_033());
     let not_implemented = vec![
         "Pin-conflict cells for EasyEDA pin types EAK does not have (open emitter, ground, high impedance, terminator, undefined): OE-OUT, OE-OC, OE-OE, Power-OE, Ground-IN/OUT/BI/Power, HiZ-IN/OUT/Power and every Undefined pairing".into(),
         "Bus contention timing between tri-state/bidirectional drivers".into(),

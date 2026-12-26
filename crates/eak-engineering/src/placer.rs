@@ -54,6 +54,8 @@ const MAX_TRIALS: usize = 300_000;
 
 /// One unit of cost is 0.1 nm of signal connection length.
 type Cost = i64;
+/// Cost per nm of the parts' common centre lying off the centre of the board, for the last step.
+const OFF_CENTRE: Cost = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -132,6 +134,8 @@ struct Part<'a> {
     warm: Nm,
     /// Signal nets that leave the part.
     signals: usize,
+    /// The supply enters or the load leaves here.
+    power_connector: bool,
     fixed: bool,
     side: Side,
     facing: Option<Facing>,
@@ -412,6 +416,7 @@ impl<'a> Model<'a> {
                 sensor,
                 warm,
                 signals: 0,
+                power_connector: plan.power_connectors.contains(&fp.id),
                 fixed: fp.locked || (opt.only_unplaced && on_board),
                 side: fp.side,
                 facing: intel::facing(role, def, p.constraints.board_edge_clearance),
@@ -447,6 +452,7 @@ impl<'a> Model<'a> {
             };
             let role = parts[me].role;
             let total = match role {
+                _ if plan.weights.contains_key(id) => plan.weights[id],
                 Role::DecouplingCapacitor => 50,
                 Role::CrystalLoadCapacitor | Role::Crystal | Role::Protection => 40,
                 _ => 15,
@@ -805,9 +811,21 @@ impl<'a> Model<'a> {
             let Some(o) = st.seats[j].filter(|_| j != i && !other.supports()) else {
                 continue;
             };
-            if other.on_edge() {
-                cost += (15 * MM - s.at.dist(o.at).round() as Nm).max(0) * 5;
+            if !other.on_edge() {
+                continue;
             }
+            // The power path runs across the board: in at one end, out at the other.
+            let shared = |n: &&usize| self.nets[**n].0 > 1 && other.nets.contains(n);
+            let through = part.power_connector
+                && other.power_connector
+                && !part.nets.iter().any(|n| shared(&n));
+            let apart = if through {
+                self.bb.width().max(self.bb.height()) * 3 / 4
+            } else {
+                15 * MM
+            };
+            let rate = if through { 12 } else { 5 };
+            cost += (apart - s.at.dist(o.at).round() as Nm).max(0) * rate;
         }
         cost
     }
@@ -1016,19 +1034,42 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn seat_on_edge(&self, st: &mut State, i: usize) {
-        let seats = self.edge_seats(i);
+    /// Seat the edge parts in this order, the first one turned to `turn` and with an antenna
+    /// margin of at most `margin` when given. Returns how many found no place on an edge.
+    fn seat_edges(
+        &self,
+        st: &mut State,
+        order: &[usize],
+        turn: Option<Rotation>,
+        margin: f64,
+    ) -> usize {
+        let seated = |(k, i): (usize, &usize)| {
+            let turn = turn.filter(|_| k == 0);
+            self.seat_on_edge(st, *i, turn, margin)
+        };
+        order
+            .iter()
+            .enumerate()
+            .map(seated)
+            .filter(|on_edge| !on_edge)
+            .count()
+    }
+
+    /// Whether the part got a place on an edge; without one it stands wherever it fits.
+    fn seat_on_edge(&self, st: &mut State, i: usize, turn: Option<Rotation>, margin: f64) -> bool {
+        let mut seats = self.edge_seats(i);
+        seats.retain(|s| turn.is_none_or(|t| s.rot == t));
         let margins: &[f64] = if self.parts[i].role == Role::AntennaModule {
             &[intel::ANTENNA_MARGIN_MM, 2.0, 0.0]
         } else {
             &[0.0]
         };
-        for m in margins {
+        for m in margins.iter().filter(|m| **m <= margin) {
             st.margin[i] = mm(*m);
             if self.parts[i].role != Role::AntennaModule {
                 if let Some((_, s)) = self.best_of(st, i, &seats) {
                     st.seats[i] = Some(s);
-                    return;
+                    return true;
                 }
                 continue;
             }
@@ -1046,10 +1087,11 @@ impl<'a> Model<'a> {
             }
             if let Some((_, s)) = best {
                 st.seats[i] = Some(s);
-                return;
+                return true;
             }
         }
         self.seat_anywhere(st, i);
+        false
     }
 
     fn keepout_area_cost(&self, i: usize, s: Seat) -> Cost {
@@ -1063,17 +1105,48 @@ impl<'a> Model<'a> {
     }
 
     fn seat_in_corner(&self, st: &mut State, i: usize) {
-        let inset = mm(intel::MOUNT_HOLE_INSET_MM);
         let side = self.parts[i].side;
-        for at in intel::corner_targets(&self.bb, inset) {
-            let s = Seat {
-                at,
-                rot: Rotation::R0,
-                side,
-            };
-            if self.legal(st, i, s) {
-                st.seats[i] = Some(s);
-                return;
+        let seat = |at: Point| Seat {
+            at,
+            rot: Rotation::R0,
+            side,
+        };
+        let holes = |seats: &[Option<Seat>]| -> Vec<Point> {
+            let all = self.parts.iter().zip(seats);
+            let placed = all.filter(|(o, _)| o.role == Role::MountingHole);
+            placed
+                .filter_map(|(_, q)| q.as_ref().map(|q| q.at))
+                .collect()
+        };
+        let taken = holes(&st.seats);
+        let free = |at: Point| taken.iter().all(|h| h.dist(at) >= 15.0 * MM as f64);
+        // The board as it was before the first hole, to choose one inset for all corners.
+        let mut empty = State {
+            seats: st.seats.clone(),
+            margin: st.margin.clone(),
+        };
+        for (o, q) in self.parts.iter().zip(&mut empty.seats) {
+            if o.role == Role::MountingHole && !o.fixed {
+                *q = None;
+            }
+        }
+        // A large hole, its reference text or a rounded corner needs more room than the usual
+        // inset. All four corners get the same inset when one fits them all.
+        let corners = |step: Nm| {
+            let inset = mm(intel::MOUNT_HOLE_INSET_MM) + step * MM / 2;
+            intel::corner_targets(&self.bb, inset)
+        };
+        let fits_all = |step: &Nm| {
+            let mut all = corners(*step).into_iter();
+            all.all(|at| self.legal(&empty, i, seat(at)))
+        };
+        let common = (0..=12).find(fits_all);
+        for step in common.into_iter().chain(0..=12) {
+            for at in corners(step) {
+                if free(at) && self.legal(st, i, seat(at)) {
+                    st.seats[i] = Some(seat(at));
+                    return;
+                }
             }
         }
         self.seat_anywhere(st, i);
@@ -1177,8 +1250,30 @@ impl<'a> Model<'a> {
             };
             (rank, std::cmp::Reverse(part.pins.len()), *i)
         });
-        for i in edge {
-            self.seat_on_edge(&mut st, i);
+        // On a small board the first part can take the only edge that suits a later one: then the
+        // first is tried on each edge, with less room beside an antenna, and connectors go first.
+        let before = State {
+            seats: st.seats.clone(),
+            margin: st.margin.clone(),
+        };
+        let mut off = self.seat_edges(&mut st, &edge, None, intel::ANTENNA_MARGIN_MM);
+        let mut plugs_first = edge.clone();
+        plugs_first.sort_by_key(|i| self.parts[*i].role != Role::Connector);
+        for margin in [intel::ANTENNA_MARGIN_MM, 2.0, 0.0] {
+            let tries = [&edge, &plugs_first].into_iter();
+            for (order, turn) in tries.flat_map(|o| ROTATIONS.map(|t| (o, t))) {
+                if off == 0 {
+                    break;
+                }
+                let mut other = State {
+                    seats: before.seats.clone(),
+                    margin: before.margin.clone(),
+                };
+                let still = self.seat_edges(&mut other, order, Some(turn), margin);
+                if still < off {
+                    (off, st) = (still, other);
+                }
+            }
         }
         if eager {
             for i in 0..n {
@@ -1389,6 +1484,73 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// Distance of the common centre of all parts but the mounting holes from the board centre.
+    fn off_centre(&self, st: &State) -> Cost {
+        let (mut x, mut y, mut area) = (0.0, 0.0, 0.0);
+        for (part, s) in self.parts.iter().zip(&st.seats) {
+            let Some(s) = s.filter(|_| part.role != Role::MountingHole) else {
+                continue;
+            };
+            let r = part.rect(s);
+            let a = r.width() as f64 * r.height() as f64;
+            x += s.at.x as f64 * a;
+            y += s.at.y as f64 * a;
+            area += a;
+        }
+        if area <= 0.0 {
+            return 0;
+        }
+        let c = self.bb.center();
+        ((x / area - c.x as f64).abs() + (y / area - c.y as f64).abs()) as Cost
+    }
+
+    /// Move the finished layout as one piece towards the middle of the board; edge parts slide
+    /// along their edge. A small circuit otherwise stays beside its first connector and leaves
+    /// the other half of the board empty.
+    fn centre(&self, st: &mut State) {
+        let hole = |i: &usize| self.parts[*i].role == Role::MountingHole;
+        let movable: Vec<usize> = (0..self.parts.len()).filter(|i| !hole(i)).collect();
+        // A part that was put somewhere on purpose decides where the others belong.
+        if movable.iter().any(|i| self.parts[*i].fixed) {
+            return;
+        }
+        // Parts that stay behind (an edge the others move away from) must not cost much length.
+        let length = |st: &State| -> Cost {
+            let nets = (0..self.nets.len()).map(|n| self.net_cost(st, n));
+            nets.sum::<Cost>()
+        };
+        let longest = length(st) / 100 * 108;
+        let score = |st: &State| self.cost(st, &movable) + OFF_CENTRE * self.off_centre(st);
+        let mut now = score(st);
+        for far in [16, 8, 4, 2, 1] {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                loop {
+                    let mut next = st.clone();
+                    for &i in &movable {
+                        let Some(s) = &mut next.seats[i] else {
+                            continue;
+                        };
+                        let axis = match self.parts[i].on_edge() {
+                            true => self.edge_axis(i, *s),
+                            false => Point::new(1, 1),
+                        };
+                        s.at.x += dx * axis.x * far * MM;
+                        s.at.y += dy * axis.y * far * MM;
+                    }
+                    let mut seated = movable.iter().filter_map(|i| Some((*i, next.seats[*i]?)));
+                    let legal =
+                        seated.all(|(i, s)| self.legal(&next, i, s)) && length(&next) <= longest;
+                    let cost = if legal { score(&next) } else { Cost::MAX };
+                    if cost >= now {
+                        break;
+                    }
+                    *st = next;
+                    now = cost;
+                }
+            }
+        }
+    }
+
     fn missing(&self, st: &State) -> usize {
         st.seats.iter().filter(|s| s.is_none()).count()
     }
@@ -1423,6 +1585,7 @@ pub fn place(p: &Project, opt: &Options) -> Placement {
         }
     }
     model.refine(&mut st);
+    model.centre(&mut st);
     for (part, seat) in model.parts.iter().zip(&st.seats) {
         match seat {
             _ if part.fixed => {}
@@ -1615,6 +1778,237 @@ mod tests {
         let s = seat(&sensor);
         assert!(rect_gap(&s, &seat(&ldo)) >= mm(9.0), "{:?}", res.moves);
         assert!(rect_gap(&s, &seat(&mcu)) >= mm(4.0), "{:?}", res.moves);
+    }
+
+    /// Join pads of parts in `p` to nets: (footprint id, pin, net).
+    fn join(p: &mut Project, nets: &[(&str, &str, &str)]) {
+        for (id, pin, net) in nets {
+            let component = p.pcb.footprints[*id].component_id.clone();
+            let pads = p.library[&component].pin_map[*pin].clone();
+            let fp = p.pcb.footprints.get_mut(*id).unwrap();
+            for pad in pads {
+                fp.pad_nets.insert(pad, net.to_string());
+            }
+        }
+    }
+
+    /// Regression: the room for the reference text kept every hole but one out of its corner, and
+    /// the others were stacked beside each other in the middle of the board.
+    #[test]
+    fn four_mounting_holes_take_the_four_corners() {
+        for hole in ["MountingHole_M3", "MountingHole_M4_NPTH"] {
+            let mut p = Project::new("holes");
+            let at = Point::mm;
+            p.pcb.board.outline = vec![at(0.0, 0.0), at(60.0, 0.0), at(60.0, 45.0), at(0.0, 45.0)];
+            for k in 1..=4 {
+                part(&mut p, hole, &format!("H{k}"));
+            }
+            let res = place(&p, &Options::default());
+            assert_eq!(res.moves.len(), 4, "{:?}", res.unplaced);
+            let mut corners: Vec<(bool, bool)> = vec![];
+            for m in &res.moves {
+                let (x, y) = (m.position.x, m.position.y);
+                assert!(x.min(mm(60.0) - x) <= mm(8.0), "{hole} {m:?}");
+                assert!(y.min(mm(45.0) - y) <= mm(8.0), "{hole} {m:?}");
+                corners.push((x > mm(30.0), y > mm(22.5)));
+            }
+            corners.sort_unstable();
+            corners.dedup();
+            assert_eq!(corners.len(), 4, "{hole} {:?}", res.moves);
+        }
+    }
+
+    /// A 12 V to 5 V converter: supply in at one side, load out at the other, and the parts of the
+    /// power stage at the pins the current runs through.
+    #[test]
+    fn a_buck_converter_is_placed_along_its_current_path() {
+        let mut p = Project::new("buck");
+        let at = Point::mm;
+        p.pcb.board.outline = vec![at(0.0, 0.0), at(60.0, 0.0), at(60.0, 45.0), at(0.0, 45.0)];
+        for (component, refdes) in [
+            ("TERM_1x02_P5.08", "J1"),
+            ("TERM_1x02_P5.08", "J2"),
+            ("CP_Elec_8x10.2", "C1"),
+            ("C_1210", "C2"),
+            ("C_0603", "C3"),
+            ("C_0603", "C4"),
+            ("C_0603", "C5"),
+            ("C_1210", "C6"),
+            ("CP_Elec_8x10.2", "C8"),
+            ("LMR33630_HSOIC-8", "U1"),
+            ("L_SRP1038A", "L1"),
+            ("R_0603", "R1"),
+            ("R_0603", "R2"),
+        ] {
+            part(&mut p, component, refdes);
+        }
+        let nets = [
+            ("fp_J1", "1", "VIN"),
+            ("fp_J1", "2", "GND"),
+            ("fp_C1", "1", "VIN"),
+            ("fp_C1", "2", "GND"),
+            ("fp_C2", "1", "VIN"),
+            ("fp_C2", "2", "GND"),
+            ("fp_C3", "1", "VIN"),
+            ("fp_C3", "2", "GND"),
+            ("fp_U1", "2", "VIN"),
+            ("fp_U1", "3", "VIN"),
+            ("fp_U1", "1", "GND"),
+            ("fp_U1", "9", "GND"),
+            ("fp_U1", "8", "SW"),
+            ("fp_U1", "7", "BOOT"),
+            ("fp_U1", "6", "VCC"),
+            ("fp_U1", "5", "FB"),
+            ("fp_C4", "1", "BOOT"),
+            ("fp_C4", "2", "SW"),
+            ("fp_C5", "1", "VCC"),
+            ("fp_C5", "2", "GND"),
+            ("fp_L1", "1", "SW"),
+            ("fp_L1", "2", "+5V"),
+            ("fp_C6", "1", "+5V"),
+            ("fp_C6", "2", "GND"),
+            ("fp_C8", "1", "+5V"),
+            ("fp_C8", "2", "GND"),
+            ("fp_R1", "1", "+5V"),
+            ("fp_R1", "2", "FB"),
+            ("fp_R2", "1", "FB"),
+            ("fp_R2", "2", "GND"),
+            ("fp_J2", "1", "+5V"),
+            ("fp_J2", "2", "GND"),
+        ];
+        join(&mut p, &nets);
+        let res = place(&p, &Options::default());
+        assert!(res.unplaced.is_empty(), "{:?}", res.unplaced);
+        for m in &res.moves {
+            let fp = p.pcb.footprints.get_mut(&m.footprint_id).unwrap();
+            (fp.position, fp.rotation, fp.side) = (m.position, m.rotation, m.side);
+        }
+        let a = intel::analyze(&p);
+        let snap = |refdes: &str| a.snaps.iter().find(|s| s.refdes == refdes).unwrap();
+        for (refdes, anchor, limit) in [
+            ("C3", "U1", 2.5),
+            ("C4", "U1", 4.0),
+            ("L1", "U1", intel::SWITCH_NODE_MAX_MM),
+            ("C6", "L1", intel::BULK_MAX_MM),
+        ] {
+            let s = snap(refdes);
+            assert_eq!(s.anchor, anchor, "{refdes}");
+            assert!(s.distance_mm <= limit, "{refdes} {:.1} mm", s.distance_mm);
+        }
+        for rule in ["PLACE-SWITCH-NODE", "PLACE-OUTPUT-CAP", "PLACE-DECAP-IC"] {
+            let found: Vec<_> = a.findings.iter().filter(|f| f.rule == rule).collect();
+            assert!(found.is_empty(), "{found:?}");
+        }
+        let seat = |id: &str| p.pcb.footprints[id].position;
+        let apart = seat("fp_J1").dist(seat("fp_J2")) / 1e6;
+        assert!(apart >= 30.0, "J1 and J2 are {apart:.1} mm apart");
+    }
+
+    #[test]
+    fn a_half_bridge_closes_its_switching_loop() {
+        let mut p = Project::new("bridge");
+        let at = Point::mm;
+        p.pcb.board.outline = vec![at(0.0, 0.0), at(80.0, 0.0), at(80.0, 60.0), at(0.0, 60.0)];
+        for (component, refdes) in [
+            ("TERM_1x02_P5.08", "J1"),
+            ("TERM_1x02_P5.08", "J2"),
+            ("CP_Elec_10x10.2", "C1"),
+            ("C_1210", "C3"),
+            ("C_1210", "C4"),
+            ("AO4406A_SO-8", "Q1"),
+            ("AO4406A_SO-8", "Q2"),
+            ("R_1210", "R5"),
+            ("R_0603", "R1"),
+            ("R_0603", "R2"),
+            ("AMS1117-5.0_SOT-223", "U3"),
+        ] {
+            part(&mut p, component, refdes);
+        }
+        p.library.get_mut("R_1210").unwrap().default_value = "1m".into();
+        let nets = [
+            ("fp_J1", "1", "VBAT"),
+            ("fp_J1", "2", "GND"),
+            ("fp_J2", "1", "SW"),
+            ("fp_J2", "2", "GND"),
+            ("fp_C1", "1", "VBAT"),
+            ("fp_C1", "2", "GND"),
+            ("fp_C3", "1", "VBAT"),
+            ("fp_C3", "2", "GND"),
+            ("fp_C4", "1", "VBAT"),
+            ("fp_C4", "2", "GND"),
+            ("fp_Q1", "5", "VBAT"),
+            ("fp_Q1", "1", "SW"),
+            ("fp_Q1", "4", "GH"),
+            ("fp_Q2", "5", "SW"),
+            ("fp_Q2", "1", "ISNS"),
+            ("fp_Q2", "4", "GL"),
+            ("fp_R5", "1", "ISNS"),
+            ("fp_R5", "2", "GND"),
+            ("fp_R1", "1", "GH"),
+            ("fp_R1", "2", "PWMH"),
+            ("fp_R2", "1", "GL"),
+            ("fp_R2", "2", "PWML"),
+            ("fp_U3", "3", "VBAT"),
+            ("fp_U3", "1", "GND"),
+        ];
+        join(&mut p, &nets);
+        let res = place(&p, &Options::default());
+        assert!(res.unplaced.is_empty(), "{:?}", res.unplaced);
+        for m in &res.moves {
+            let fp = p.pcb.footprints.get_mut(&m.footprint_id).unwrap();
+            (fp.position, fp.rotation, fp.side) = (m.position, m.rotation, m.side);
+        }
+        let a = intel::analyze(&p);
+        let serves = |refdes: &str| {
+            let s = a.snaps.iter().find(|s| s.refdes == refdes).unwrap();
+            s.anchor.clone()
+        };
+        assert_eq!((serves("Q2"), serves("R5")), ("Q1".into(), "Q2".into()));
+        assert!(["C1", "C3", "C4"].iter().any(|c| serves(c) == "Q1"));
+        let loops: Vec<_> = a
+            .findings
+            .iter()
+            .filter(|f| f.rule == "PLACE-POWER-LOOP")
+            .collect();
+        assert!(loops.is_empty(), "{loops:?}");
+
+        // The circuit is small for its board and stands in the middle of it.
+        let model_centre = p.pcb.footprints.values().map(|f| f.position.x).sum::<i64>()
+            / p.pcb.footprints.len() as i64;
+        assert!((model_centre - mm(40.0)).abs() < mm(12.0), "{model_centre}");
+
+        // Moved apart, the same loop is reported with its length.
+        p.pcb.footprints.get_mut("fp_Q2").unwrap().position = Point::mm(70.0, 55.0);
+        let a = intel::analyze(&p);
+        let found = a.findings.iter().find(|f| f.rule == "PLACE-POWER-LOOP");
+        assert!(found.unwrap().message.contains("mm round"), "{found:?}");
+    }
+
+    /// Regression: on a 20 x 25 mm board the radio module took the edge the USB connector needed,
+    /// and the connector and the button were left off the board.
+    #[test]
+    fn a_radio_module_leaves_an_edge_to_the_connector() {
+        let mut p = Project::new("wearable");
+        p.pcb.board.outline = vec![
+            Point::mm(0.0, 0.0),
+            Point::mm(20.0, 0.0),
+            Point::mm(20.0, 25.0),
+            Point::mm(0.0, 25.0),
+        ];
+        let u2 = part(&mut p, "ESP32-C3-MINI-1", "U2");
+        let j1 = part(&mut p, "USB_C_Receptacle_USB2.0_16P", "J1");
+        let res = place(&p, &Options::default());
+        assert!(res.unplaced.is_empty(), "{:?}", res.unplaced);
+        let of = |id: &Id| res.moves.iter().find(|m| m.footprint_id == *id).unwrap();
+        let (module, plug) = (rect_of(&p, of(&u2)), rect_of(&p, of(&j1)));
+        assert!(rect_gap(&module, &plug) >= 0, "{module:?} {plug:?}");
+        let to_edge = [
+            plug.min.x,
+            plug.min.y,
+            mm(20.0) - plug.max.x,
+            mm(25.0) - plug.max.y,
+        ];
+        assert!(to_edge.iter().any(|d| *d <= mm(1.0)), "{plug:?}");
     }
 
     #[test]
