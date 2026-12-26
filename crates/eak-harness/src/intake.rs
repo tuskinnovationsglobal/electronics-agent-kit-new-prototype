@@ -13,7 +13,7 @@ use crate::tools::{
 };
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
-use eak_intelligence::tools::arguments::{alike, check, nearest};
+use eak_intelligence::tools::arguments::{alike, check, nearest, one_region};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::{same_actor, Actor, Engine, Plan};
 use serde_json::{json, Value};
@@ -47,6 +47,7 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
         Value::Null => json!({}),
         given => given.clone(),
     };
+    one_region(&spec.name, &mut args);
     let mut schema = spec.input_schema.clone();
     let mut missing = false;
     if let Some(props) = schema["properties"].as_object_mut() {

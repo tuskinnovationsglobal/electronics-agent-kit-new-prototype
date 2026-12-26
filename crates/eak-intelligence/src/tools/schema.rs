@@ -91,7 +91,7 @@ pub fn route_region() -> Value {
         &[],
     );
     v["description"] = json!(
-        "route only between pads whose centres are inside this rectangle or polygon and keep new copper in it; of a net that crosses the boundary, the part inside"
+        "route only between pads whose centres are inside this rectangle or polygon and keep new copper in it; of a net that crosses the boundary, the part inside. A rectangle may also be [x0, y0, x1, y1]"
     );
     v
 }

@@ -34,7 +34,7 @@ the board (full at 70 %); settle a size in `warnings` **before** you synchronise
 | Gate | Holds | Clear when |
 |---|---|---|
 | `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
-| `routing` | `AutoRoute`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
+| `routing` | `AutoRoute`, `RouteDiffPair`, `ApplyFanout` and `TuneLength`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
 | `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
 A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a
@@ -46,7 +46,7 @@ rule does not open a gate. Only a person can waive, in an interactive terminal; 
   that holds `routing` (a courtyard overlap, a part off the board). The router then goes on; DRC and the
   release still report the finding. The waiver ends when one of the parts moves or changes.
 
-A placement finding holds only the nets with a pad on the parts it names, and its own area (ADR-0122).
+A placement finding holds only the nets with a pad on the parts it names, and for an overlap its own area (ADR-0122).
 `AutoRoute` routes the other nets and lists under `held` what it left out and why; ask for `nets`
 elsewhere on the board meanwhile. `details.blockers` lists every blocker by kind. If many parts lie inside
 one courtyard, that library courtyard is wrong (a frame or shield): correct it, do not move the parts.
@@ -58,9 +58,15 @@ board with much on it (tracks, vias, parts, zones) `delta` holds the fast DRC ti
 
 While you place and route, use `run_check {"check":"drc","tier":"fast"}`: shorts, clearance, board edge,
 holes, layers and connectivity in seconds. `rules`, `nets`, `objects`, `region` and `since_revision` narrow
-a DRC. Such a run is not evidence and opens no gate: finish with a whole `run_check drc`.
+a DRC. Such a run is named `DRC-PARTIAL`, is not evidence and opens no gate: finish with a whole
+`run_check drc`.
 Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002","DRC-003"]`: a batch that
 would bring a new clearance violation or short is then refused whole, with the objects, nets and places.
+
+**Regions.** A `region` narrows a call to a rectangle in nm. `render_board`, `run_check`, `AutoRoute`,
+`StitchZones` and `analyze_unrouted` all take `[x0, y0, x1, y1]`, `{"min":{"x","y"},"max":{"x","y"}}` and
+`{"rect":{"min","max"}}`. The last three also take a polygon, `{"outline":[{"x","y"},...]}`, and
+`"layers"` beside either form.
 
 ## Project context
 
@@ -91,8 +97,10 @@ revision, wait for nobody and keep nobody waiting; the answer names the revision
 - `timing` in every answer: `queued_ms` (waiting), `exec_ms` (working), `queue_depth` and
   `blocked_by` (the tool and agent an edit waited for).
 - Long tools take `max_seconds`. When it is over they answer with `partial: true`, `covered` and
-  `not_covered`; `errors` is then `null`. That is not a pass. Call again with more time: finished
-  checks are not repeated.
+  `not_covered`; `errors` is then `null` and `eak` exits with code 5. That is not a pass. Call again
+  with more time: finished checks are not repeated.
+- A read may describe a revision that is no longer the newest: compare its `revision` with the one you
+  are about to change.
 - A long tool blocks until it is done; that is all most agents need. With `wait_s` it answers after
   that time at the latest, with its result or with a `job_id`. `job_status {"job_id", "wait_s"}`
   gives the state (`running`, `done`, `failed`, `cancelled`, `lost`), the phase, and the tool's
@@ -190,15 +198,15 @@ a larger y is higher. The board is always described as seen from its top side, b
 
 | Category | Effect | Tools |
 |---|---|---|
-| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks`, `describe_circuit_block`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_impedance`: width and gap for a target on each layer of the stack-up), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
-| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `add_circuit_block` (the `AddCircuitBlock` command: a computed USB-C, LDO, MCU, I2C, LED, crystal, reset or divider circuit; `docs/agents/CIRCUIT_BLOCKS.md`), `import_ses`, `import_kicad_part`, `make_part` (a part from a package name and a pin table), `Undo`, `Redo` |
+| `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `analyze_placement`, `analyze_unrouted`, `analyze_length_matching`, `plan_fanout`, `verify_routing`, `approval_status`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks`, `describe_circuit_block`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_impedance`: width and gap for a target on each layer of the stack-up), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
+| `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `MoveFootprints`, `UpsertFloorZone`, `AddTrack`, `AddVia`, `AddZone`, `ApplyFanout`, `RouteDiffPair`, `TuneLength`, `AutoRoute`, `StitchZones`, `Batch`, ...), `add_circuit_block` (the `AddCircuitBlock` command: a computed USB-C, LDO, MCU, I2C, LED, crystal, reset or divider circuit; `docs/agents/CIRCUIT_BLOCKS.md`), `import_ses`, `import_kicad_part`, `make_part` (a part from a package name and a pin table), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
-| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`; causes first, with filters, ADR-0128), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
+| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`; causes first, with filters, ADR-0128), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..021, ADR-0073) |
 | `manufacturing` | writes `output/rev-N/` or, for a draft, `output/rev-N-DRAFT-not-for-fabrication/`; nothing while a check has errors | `export_manufacturing` |
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
 | `knowledge` | none for the design; `knowledge_import` writes only `knowledge/index.json` | `knowledge_search`, `knowledge_lookup`, `knowledge_cite`, `knowledge_import` (ADR-0024): advisory text with source/page/revision/hash, **never a validation result** |
-| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until the `pcb_sync` gate is clear. `save_checkpoint` saves a named snapshot |
+| `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until the `pcb_sync` gate is clear. `save_checkpoint` saves a named snapshot; `job_status` and `job_cancel` follow a long call (ADR-0124) |
 | `proposal` | `<project>/proposals/` only; never applies | `proposal_begin`, `proposal_status`, `proposal_list`, `proposal_submit`, `proposal_discard` (ADR-0051, see "Propose mode") |
 | `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_milestone`, `weft_history` (ADR-0053, see "WEFT orchestration") |
 | `agent` | none for the design; starts, messages and ends programs in the app's terminal | `agent_launch`, `agent_list`, `agent_send`, `agent_read`, `agent_wait`, `agent_stop` (ADR-0129, see "Starting other agents") |
@@ -290,7 +298,8 @@ the pictures **after placement** and again **after routing**:
    To look closer give a `region` (`[x0, y0, x1, y1]`, nm, y up) or `nets` to crop to.
 3. After placement look for parts off the board or on top of each other, connectors away from
    their edge, decoupling capacitors far from their pins, and long or crossing dashed yellow lines
-   (unrouted connections). Move parts and render again before you route.
+   (unrouted connections). Move parts and render again before you route: `MoveFootprint` for one,
+   `MoveFootprints {"footprint_ids", "by", "rotate"}` for a group that keeps its arrangement.
 4. After routing look for yellow lines that are left, detours, pours cut into strips and tracks
    through keep-outs. `highlight_nets` draws named nets in magenta and fades the rest; `show_drc`
    marks each finding that has a location with its number and rule, listed under `drc.marked`.
@@ -340,7 +349,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted. `region` keeps a run to one part of the
    board, `max_seconds` limits it, and what it routed is kept either way (`allow_partial` false: all
-   or nothing). Copper that is there stays unless `keep_existing` is false. Under a ball grid, `plan_fanout` finds the
+   or nothing). Copper that is there stays unless `keep_existing` is false. Read `held` in the answer: nets
+   left out for a placement finding were not tried. Under a ball grid, `plan_fanout` finds the
    place of each via, the balls that parts below block, and a better pattern for those parts;
    `ApplyFanout` lays it. `analyze_length_matching` finds swapped pairs and length groups without
    room while parts can still move. `RouteDiffPair` routes one pair coupled on the layer you name,
@@ -366,11 +376,16 @@ reads every finding, shown or not. By default a report holds its causes and the 
 each. Ask for more: `{"check":"drc","cause":"C-1a2b3c4d"}` for all findings of a cause, `rules`,
 `net`, `owner` (an agent name), `zone` (a schematic sheet) and `introduced_since` (a revision) as
 filters (`rules` on a DRC makes it a partial run, see above), `not_evaluated` with a rule id for the whole list of what that rule could not judge,
-`"full":true` for everything. `owner` is the author of the object (ADR-0131);
+`"full":true` for everything: without it the answer is a digest. `owner` is the author of the object (ADR-0131);
 `introduced_at_revision` and `introduced_by` say which edit brought it, `introduced_estimated` that
 no earlier report confirms it, and `introduced_after_revision` that several edits come into
 question. Findings on another agent's objects are that agent's to fix. *Stitching pending* is the
 normal state between pouring and `StitchZones`; it still holds the release.
+
+**Parts imported earlier.** A shield can or an edge connector imported before ADR-0121 keeps its old shape:
+a filled courtyard, or far-side pads on the near side (DRC-048). Nothing repairs it until the part is
+imported again: `import_kicad_part` with the same `component_id` and `"replace": true`, for a shield also
+`wall_mm` and `clear_height_mm`, and `body_height_mm` for the parts inside.
 
 What the checks assume: ground nets (`GND*`, `*GND`, `VSS`, `0V`) are 0 V unless you declare
 another voltage. `supply_voltage_max` is compared directly with the part's supply rail, not derated.
@@ -385,13 +400,15 @@ designator such as `R1` may stand for a `symbol_id` or `footprint_id`, and a pin
 number when only one pin has it; the result lists what was used under `resolved`.
 `error.code` is one of: `unknown_tool`, `invalid_arguments`, `no_project`, `project_not_found`,
 `project_exists`, `project_mismatch`, `project_locked`, `missing_expected_revision`,
-`stale_revision` (the project moved on: send the call in `details.try`),
+`stale_revision` (the project moved on: send the call in `details.try`, which has EAK compare it with what
+changed; never put only a new revision into copper planned earlier),
 `conflict` (the objects in `details.conflicts` changed since you planned: plan that part again),
 `approval_required` (deleting what is not yours; see "Deleting"), `not_found`, `precondition`,
 `integrity`, `storage`, `nothing_to_do`,
 `simulator_unavailable`, `simulation_failed`, `export_failed`, `app_unreachable`, `auth_failed`,
 `internal`. CLI exit codes: 0 ok, 1 error, 2 usage, 3 validation errors found, 4 stale revision or
-conflict, 5 stopped at its time limit (the result is partial).
+conflict, 5 the result is partial: stopped at its time limit, or a DRC narrowed by `tier`, `nets` or the like
+(also when that found errors).
 
 ## Deleting (ADR-0131)
 

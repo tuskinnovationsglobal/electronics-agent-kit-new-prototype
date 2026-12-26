@@ -35,7 +35,7 @@ pub(crate) fn schema() -> Value {
         "nets": texts("drc: only on these nets"),
         "objects": texts("drc: only on these object ids"),
         "region": {"type": "object", "properties": {"min": corner.clone(), "max": corner}, "required": ["min", "max"],
-                   "additionalProperties": false, "description": "drc: only in this rectangle, nm"},
+                   "additionalProperties": false, "description": "drc: only in this rectangle, nm; also taken as [x0, y0, x1, y1]"},
         "since_revision": {"type": "integer", "minimum": 0, "description": "drc: only what this revision did not have"},
     })
 }

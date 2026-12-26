@@ -123,7 +123,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "verify_routing",
-            "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus DRC, with what is NOT verified (length-matched groups, impedance, return paths, thermal sizing) listed. 'No errors' never means manufacturing-ready.",
+            "Independent check of the routed board with eak-validation: physical connectivity (unrouted connections, shorts) plus the whole DRC. That covers declared pairs (DRC-024 to 026, DRC-037), length groups (DRC-040), impedance of net classes (DRC-031) and return paths (DRC-039), as estimates and only for nets declared so. `not_judged` lists each rule that could not be judged and why, `not_implemented` what EAK does not check. 'No errors' never means manufacturing-ready.",
             obj(&[], &[]),
             true,
         ),
@@ -909,9 +909,8 @@ fn verify_routing(p: &Project) -> Value {
     not_implemented.extend(
         [
             "length matching of nets in no declared pair or length group (SetDiffPair, SetLengthGroup)",
-            "controlled impedance",
-            "high-speed return-path analysis",
-            "thermal verification of current-sized widths and vias",
+            "impedance and return path of nets in no declared pair and no net class with a target impedance",
+            "board temperature: DRC-008 and DRC-027 compare each track and via with a current formula, not with a thermal simulation",
         ]
         .map(String::from),
     );
@@ -924,6 +923,7 @@ fn verify_routing(p: &Project) -> Value {
         "drc_errors": drc.errors,
         "drc_warnings": drc.warnings,
         "drc_error_findings": drc_errors,
+        "not_judged": drc.not_evaluated,
         "not_implemented": not_implemented,
         "limitations": drc.limitations,
         "note": "no errors in implemented checks does not mean the board is correct or manufacturing-ready",
@@ -956,6 +956,25 @@ mod tests {
         assert!(u["not_evaluated"].is_string(), "{u}");
         let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
         assert!(v["not_implemented"].as_array().unwrap().len() >= 4);
+    }
+
+    /// Regression: DRC checks declared groups, impedance and return paths, but this tool said that
+    /// nobody does, and it did not say which rules were left open on the board at hand.
+    #[test]
+    fn verify_routing_says_what_the_drc_judged_and_what_it_left_open() {
+        let mut p = Project::new("t");
+        p.constraints.length_groups.push(eak_core::LengthGroupRule {
+            name: "BUS".into(),
+            nets: vec!["A0".into(), "A1".into()],
+            ..Default::default()
+        });
+        let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
+        let open = v["not_judged"].as_array().unwrap();
+        assert!(open.iter().any(|r| r["rule_id"] == "DRC-040"), "{v}");
+        let missing = v["not_implemented"].to_string();
+        for wrong in ["\"controlled impedance\"", "return-path analysis"] {
+            assert!(!missing.contains(wrong), "{missing}");
+        }
     }
 
     #[test]

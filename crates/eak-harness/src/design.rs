@@ -29,7 +29,7 @@ use eak_core::Project;
 use eak_engineering::{calc, ipc, netlist, rating};
 use eak_intelligence::domain::{classify_text, Status};
 use eak_intelligence::mental;
-use eak_intelligence::tools::arguments::{check, nearest};
+use eak_intelligence::tools::arguments::{check, nearest, one_region};
 use eak_intelligence::tools::{command_schema, command_tools, decode_command};
 use eak_runtime::command::MAX_BATCH;
 use eak_runtime::store;
@@ -1179,7 +1179,8 @@ pub(crate) fn decode_step(step: &Value) -> Result<(Command, Option<OperationClas
     if ty == "Batch" {
         return Err("Batch cannot be a plan step: the whole plan is applied as one batch".into());
     }
-    let obj = Value::Object(obj);
+    let mut obj = Value::Object(obj);
+    one_region(&ty, &mut obj);
     let schema = command_schema(&ty).ok_or_else(|| {
         let tools = command_tools();
         let meant = nearest(&ty, tools.iter().map(|t| t.spec.name.as_str()));
