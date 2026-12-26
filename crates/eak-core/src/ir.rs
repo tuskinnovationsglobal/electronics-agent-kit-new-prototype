@@ -1530,8 +1530,10 @@ pub struct NetPairRule {
     pub clearance: Nm,
 }
 
-/// A declared differential pair (schema v8, ADR-0055). Every figure is optional: an absent one
-/// is undeclared, and a check that needs it reports UNKNOWN (never a pass).
+/// A declared differential pair (schema v8, ADR-0055). Every figure is optional. With a target
+/// impedance the router works out an absent width and gap and stores them, and EAK's defaults stand
+/// in for an absent tolerance and skew limit (ADR-0087); a check that needs any other absent figure
+/// reports UNKNOWN (never a pass).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffPairRule {
     pub positive: String,

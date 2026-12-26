@@ -564,7 +564,7 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "net_specs": specs,
         "shorts": conn.shorts.len(),
         "limitations": [
-            "only pairs declared with SetDiffPair (with a gap, or a target impedance it can be derived from) are routed coupled where both members fit, and length matched to max_skew (DRC-037 reports a mostly uncoupled one); a pair listed here by net name alone is routed as two nets",
+            "only pairs declared with SetDiffPair are routed coupled where both members fit, and length matched to max_skew (DRC-037 reports a mostly uncoupled one); with a target impedance alone, width and gap are worked out from the stack-up; a pair listed here by net name alone is routed as two nets",
             "the router routes on every signal layer with through vias, and blind/buried vias only of a span the board allows (SetViaSpans); plane layers are not routed on, pads of a plane's net are joined to it with a via; differential pairs change layers with through vias only",
             "widths are IPC-2221 current sizing only; length matching covers the two members of a declared pair, not groups of nets; no return-path analysis",
             "a dry run is not applied: run AutoRoute, then verify_routing",
