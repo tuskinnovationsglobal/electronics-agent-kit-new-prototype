@@ -415,7 +415,10 @@ fn a_program_cannot_answer_for_a_person() {
             if text.matches(what).count() >= times {
                 return;
             }
-            assert!(Instant::now() < end, "`{what}` not seen {times} times:\n{text}");
+            assert!(
+                Instant::now() < end,
+                "`{what}` not seen {times} times:\n{text}"
+            );
             std::thread::sleep(Duration::from_millis(100));
         }
     };
@@ -423,13 +426,17 @@ fn a_program_cannot_answer_for_a_person() {
 
     // The keyboard: the command gets as far as looking for the project.
     let id = shell();
-    app.manager.write(id, format!("{waive}\r").as_bytes()).unwrap();
+    app.manager
+        .write(id, format!("{waive}\r").as_bytes())
+        .unwrap();
     seen(id, PERSON, 1);
     // The same line from a program, and from then on also from the keyboard.
     let run = json!({"id": id, "command": waive});
     request(&app.api, "session.run", run).unwrap();
     seen(id, PROGRAM, 1);
-    app.manager.write(id, format!("{waive}\r").as_bytes()).unwrap();
+    app.manager
+        .write(id, format!("{waive}\r").as_bytes())
+        .unwrap();
     seen(id, PROGRAM, 2);
 
     // Without its number the session is found by its processes.

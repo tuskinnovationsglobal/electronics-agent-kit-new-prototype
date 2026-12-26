@@ -23,10 +23,10 @@ mod screen;
 mod text;
 mod welcome;
 
+pub use proc_info::console_pids;
 pub use roster::{
     AgentPlan, AgentRequest, AgentState, AgentToolInfo, AgentView, Launcher, LAUNCH_WAIT,
 };
-pub use proc_info::console_pids;
 pub use text::strip_ansi;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -1022,14 +1022,13 @@ impl Manager {
         let named = self.agent_sessions();
         let (known, found) = {
             let g = self.lock();
-            let root = |s: &Session| s.live.as_ref().and_then(|l| l.pid);
-            let here = |s: &&Session| Some(s.id) == id || root(s).is_some_and(|p| all.contains(&p));
-            let found: Vec<(SessionId, bool)> = g
-                .sessions
-                .values()
-                .filter(here)
-                .map(|s| (s.id, s.by_program))
-                .collect();
+            let mut found: Vec<(SessionId, bool)> = Vec::new();
+            for (sid, s) in &g.sessions {
+                let root = s.live.as_ref().and_then(|l| l.pid);
+                if Some(*sid) == id || root.is_some_and(|p| all.contains(&p)) {
+                    found.push((*sid, s.by_program));
+                }
+            }
             (g.agents.clone(), found)
         };
         if let Some((s, _)) = found.iter().find(|(s, by)| *by || named.contains(s)) {
