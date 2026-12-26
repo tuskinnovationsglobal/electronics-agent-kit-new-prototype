@@ -198,7 +198,10 @@ pub fn hole_obstacles(p: &Project) -> Vec<CopperItem> {
             });
         }
     }
-    for h in crate::hardware::on_board(p).iter().filter(|h| h.net.is_empty()) {
+    for h in crate::hardware::on_board(p)
+        .iter()
+        .filter(|h| h.net.is_empty())
+    {
         let Some(d) = h.keepout else { continue };
         // New copper keeps at least the minimum clearance to an obstacle: together the keep-out.
         let radius = (d / 2 - p.constraints.min_clearance) as f64;

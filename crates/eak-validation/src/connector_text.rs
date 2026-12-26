@@ -14,7 +14,14 @@ pub(crate) const RULE: &str = "DRC-043";
 const HAZARD_V: f64 = 60.0;
 const LABEL_MM: f64 = 5.0;
 const HAZARD_MM: f64 = 10.0;
-const WORDS: [&str; 6] = ["DANGER", "WARNING", "CAUTION", "HAZARD", "HIGH VOLTAGE", "MAINS"];
+const WORDS: [&str; 6] = [
+    "DANGER",
+    "WARNING",
+    "CAUTION",
+    "HAZARD",
+    "HIGH VOLTAGE",
+    "MAINS",
+];
 /// Connectors whose plug and contacts are fixed by a standard: nobody wires them by the legend.
 const KEYED: [&str; 14] = [
     "USB", "HDMI", "RJ45", "RJ11", "MICROSD", "MICRO_SD", "SD_CARD", "SIM", "FPC", "FFC", "U.FL",
@@ -82,11 +89,18 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
         if classify(&fp.refdes, Some(def)) != Role::Connector {
             continue;
         }
-        let half = (def.footprint.courtyard_half_w, def.footprint.courtyard_half_h);
+        let half = (
+            def.footprint.courtyard_half_w,
+            def.footprint.courtyard_half_h,
+        );
         let (w, h) = fp.rotation.apply_size(half.0 * 2, half.1 * 2);
         let body = Rect::centered(fp.position, w, h);
         // A through-hole connector can be wired from either side.
-        let tht = def.footprint.pads.iter().any(|x| x.kind == PadKind::Tht && x.plated);
+        let tht = def
+            .footprint
+            .pads
+            .iter()
+            .any(|x| x.kind == PadKind::Tht && x.plated);
         let near = |reach: f64| {
             let side = move |s: Side| tht || s == fp.side;
             texts

@@ -35,7 +35,9 @@ pub(crate) fn limitation() -> String {
 
 fn is_transistor(fp: &FootprintInstance, def: &ComponentDef) -> bool {
     let category = def.category.to_ascii_lowercase();
-    let named = ["transistor", "mosfet", "igbt"].iter().any(|k| category.contains(k));
+    let named = ["transistor", "mosfet", "igbt"]
+        .iter()
+        .any(|k| category.contains(k));
     let digits = fp.refdes.strip_prefix('Q');
     named || digits.is_some_and(|d| d.starts_with(|c: char| c.is_ascii_digit()))
 }
@@ -50,7 +52,10 @@ pub(crate) fn check(
     let mut exposed: BTreeMap<String, Vec<SmdPad>> = BTreeMap::new();
     for pad in smd_pads(p, &geo.copper) {
         if pad.usage == PadUse::Thermal {
-            exposed.entry(pad.footprint().clone()).or_default().push(pad);
+            exposed
+                .entry(pad.footprint().clone())
+                .or_default()
+                .push(pad);
         }
     }
     let (mut undeclared, mut no_pad) = (vec![], vec![]);

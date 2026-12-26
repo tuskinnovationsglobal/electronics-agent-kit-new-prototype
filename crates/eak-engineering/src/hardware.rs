@@ -55,7 +55,10 @@ pub fn of(p: &Project, fp: &FootprintInstance, def: &ComponentDef) -> Option<Har
         .filter(|r| r.value > 0.0);
     let id = identity(def);
     let screw = named_screw(&id);
-    let lug = screw.is_some() && ["LUG", "TERM", "STUD", "BOLT"].iter().any(|k| id.contains(k));
+    let lug = screw.is_some()
+        && ["LUG", "TERM", "STUD", "BOLT"]
+            .iter()
+            .any(|k| id.contains(k));
     let mounting = classify(&fp.refdes, Some(def)) == Role::MountingHole
         || id.contains("MOUNTINGHOLE")
         || id.contains("MOUNTING HOLE");

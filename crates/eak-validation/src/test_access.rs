@@ -33,7 +33,9 @@ pub(crate) fn limitations(p: &Project) -> Vec<String> {
         "{RULE} finds bus and programming nets by their names, and does not check that a probe can reach the pad"
     )];
     if let Some(nets) = p.properties.get(WAIVED) {
-        out.push(format!("{RULE} was waived by the project property {WAIVED} for: {nets}"));
+        out.push(format!(
+            "{RULE} was waived by the project property {WAIVED} for: {nets}"
+        ));
     }
     out
 }
@@ -53,8 +55,8 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
-        let test_point = def.category.eq_ignore_ascii_case("test point")
-            || fp.refdes.starts_with("TP");
+        let test_point =
+            def.category.eq_ignore_ascii_case("test point") || fp.refdes.starts_with("TP");
         for pad in &def.footprint.pads {
             let Some(net) = fp.pad_nets.get(&pad.number).filter(|n| !n.is_empty()) else {
                 continue;
@@ -77,7 +79,10 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) {
     let (power, rest): (Vec<&str>, Vec<&str>) =
         all.into_iter().partition(|n| rails.iter().any(|r| r == n));
     let buses: Vec<&str> = rest.into_iter().filter(|n| is_bus(n)).collect();
-    for (what, nets) in [("supply rail", power), ("bus, reset or programming net", buses)] {
+    for (what, nets) in [
+        ("supply rail", power),
+        ("bus, reset or programming net", buses),
+    ] {
         if nets.is_empty() {
             continue;
         }
@@ -108,7 +113,14 @@ mod tests {
 
     #[test]
     fn buses_are_found_by_whole_words() {
-        for yes in ["I2C1_SDA", "SPI/SCK", "UART_TX", "nets/SWDIO", "RX2", "BOOT0"] {
+        for yes in [
+            "I2C1_SDA",
+            "SPI/SCK",
+            "UART_TX",
+            "nets/SWDIO",
+            "RX2",
+            "BOOT0",
+        ] {
             assert!(is_bus(yes), "{yes}");
         }
         for no in ["TXFMR", "BOOST", "GND", "SW", "LED1"] {

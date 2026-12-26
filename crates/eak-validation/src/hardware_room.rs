@@ -53,7 +53,11 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) -> O
             }
         };
         let outer = |l: CopperLayer| matches!(l, CopperLayer::Top | CopperLayer::Bottom);
-        for it in geo.copper.iter().filter(|i| outer(i.layer) && foreign(&i.net)) {
+        for it in geo
+            .copper
+            .iter()
+            .filter(|i| outer(i.layer) && foreign(&i.net))
+        {
             let at = distance(&centre, &it.shape).max(0.0);
             if it.object_id == h.footprint_id || at >= radius - 2.0 {
                 continue;
@@ -62,16 +66,28 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) -> O
                 Some(fp) => format!("pad {}.{}", fp.refdes, it.sub),
                 None => it.label(),
             };
-            add(it.net.as_str(), at, format!("{name} on {}", it.layer.name()), &it.object_id);
+            add(
+                it.net.as_str(),
+                at,
+                format!("{name} on {}", it.layer.name()),
+                &it.object_id,
+            );
         }
-        for fill in geo.fills.iter().filter(|z| outer(z.layer) && foreign(&z.net)) {
+        for fill in geo
+            .fills
+            .iter()
+            .filter(|z| outer(z.layer) && foreign(&z.net))
+        {
             // The pour keeps out by itself: a cell clearly inside means that it did not.
             let area = Shape {
                 core: Core::Segment(h.center, h.center),
                 radius: (radius - fill.pitch as f64).max(0.0),
             };
             let cells = fill.cells_under(&area).into_iter();
-            let near = cells.map(|i| fill.cell_center(i % fill.cols, i / fill.cols).dist(h.center));
+            let near = cells.map(|i| {
+                fill.cell_center(i % fill.cols, i / fill.cols)
+                    .dist(h.center)
+            });
             let near = near.fold(f64::INFINITY, f64::min);
             if near.is_finite() {
                 let name = format!("zone {} on {}", fill.zone_id, fill.layer.name());

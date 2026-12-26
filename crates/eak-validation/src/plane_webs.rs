@@ -7,7 +7,7 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{point_in_polygon, polygon_area2, to_mm};
 use eak_core::{LayerKind, ObjectClass, Point, Project, Rect};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
+use eak_engineering::copper::{distance, CopperItem, ItemKind, Shape, ZoneFill};
 use eak_engineering::placement_intel::is_ground;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,9 +183,8 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
                     || (i.kind == ItemKind::Pad && object_class(p, i) == ObjectClass::ThPad)
             })
             .collect();
-        let own = |i: &&CopperItem| {
-            i.kind == ItemKind::Via && i.layer == fill.layer && i.net == fill.net
-        };
+        let own =
+            |i: &&CopperItem| i.kind == ItemKind::Via && i.layer == fill.layer && i.net == fill.net;
         let own: Vec<&CopperItem> = geo.copper.iter().filter(own).collect();
         let mut area: BTreeMap<u32, usize> = BTreeMap::new();
         for run in runs(&holes, clearance, &zone.outline) {
@@ -219,7 +218,8 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             }
             let web = web.max(0.0) / 1e6;
             let mut sides = BTreeSet::new();
-            run.iter().for_each(|i| pieces(fill, holes[*i], clearance, &mut sides));
+            run.iter()
+                .for_each(|i| pieces(fill, holes[*i], clearance, &mut sides));
             if area.is_empty() {
                 for k in fill.cells.iter().filter(|k| **k != 0) {
                     *area.entry(*k).or_default() += 1;
@@ -228,9 +228,10 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             let cell = to_mm(fill.pitch).powi(2);
             sides.retain(|k| area.get(k).copied().unwrap_or(0) as f64 * cell >= MIN_PIECE_MM2);
             // Another pour of the net on the layer can bridge the cut.
-            let bridged = geo.fills.iter().any(|z| {
-                z.layer == fill.layer && z.net == fill.net && z.zone_id != fill.zone_id
-            });
+            let bridged = geo
+                .fills
+                .iter()
+                .any(|z| z.layer == fill.layer && z.net == fill.net && z.zone_id != fill.zone_id);
             let cut = sides.len() > 1 && !bridged;
             let nets: BTreeSet<&str> = run.iter().map(|i| holes[*i].net.as_str()).collect();
             let nets: Vec<&str> = nets.into_iter().filter(|n| !n.is_empty()).collect();
@@ -261,7 +262,9 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             }
             let effect = match cut {
                 true => format!("cuts the plane into {} separate pieces", sides.len()),
-                false => "leaves the plane in one piece, but return current has to go around it".into(),
+                false => {
+                    "leaves the plane in one piece, but return current has to go around it".into()
+                }
             };
             let mut objects = vec![fill.zone_id.clone()];
             objects.extend(run.iter().map(|i| holes[*i].object_id.clone()));
@@ -297,6 +300,7 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
 mod tests {
     use super::*;
     use eak_core::CopperLayer;
+    use eak_engineering::copper::Core;
 
     fn via(x: f64) -> CopperItem {
         let at = Point::mm(x, 5.0);
@@ -352,7 +356,11 @@ mod tests {
         let ring = [(0.0, 0.0), (40.0, 0.0), (40.0, 10.0), (0.0, 10.0)];
         let ring = ring.map(|(x, y)| Point::mm(x, y));
         // 0.6 mm vias with 0.2 mm clearance: a pitch of 1.3 mm leaves 0.3 mm.
-        let row = |pitch: f64| (0..5).map(|i| via(5.0 + pitch * f64::from(i))).collect::<Vec<_>>();
+        let row = |pitch: f64| {
+            (0..5)
+                .map(|i| via(5.0 + pitch * f64::from(i)))
+                .collect::<Vec<_>>()
+        };
         let count = |pitch: f64| {
             let row = row(pitch);
             runs(&row.iter().collect::<Vec<_>>(), 200_000.0, &ring).len()

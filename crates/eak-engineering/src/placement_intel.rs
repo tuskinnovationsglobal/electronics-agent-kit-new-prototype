@@ -17,8 +17,8 @@
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Region,
-    RegionObject, Rotation, Side,
+    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect,
+    Region, RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -490,7 +490,9 @@ pub fn area_keepouts(p: &Project) -> Vec<Region> {
 /// hole.
 pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> {
     let own = |r: &Region| {
-        let part = r.id.strip_prefix(SCREW).and_then(|id| p.pcb.footprints.get(id));
+        let part =
+            r.id.strip_prefix(SCREW)
+                .and_then(|id| p.pcb.footprints.get(id));
         part.is_some_and(|fp| {
             let def = p.library.get(&fp.component_id);
             let hole = def.and_then(|d| crate::hardware::of(p, fp, d));

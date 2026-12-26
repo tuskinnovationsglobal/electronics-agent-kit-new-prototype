@@ -37,6 +37,10 @@
     command that repairs it.
   - A rule that lacks an input is UNKNOWN: no plane under the ground pads, a hole size without a
     default, an undeclared dissipation, an undeclared voltage at a connector.
+  - Boards from `AutoRoute` and `StitchZones` alone usually fail DRC-039. `StitchZones` gives a pad an
+    escape via only when no pour on its own layer reaches it, and none when a track already leads to a
+    via, however far. Until it does more, the vias are added with `AddVia` and `AddTrack`, as the
+    reference board now does.
   - Not covered: via inductance, slots made by tracks or cut-outs, junction temperature (ERC-025),
     hexagon spacers and spring washers, whether a text names the right terminal, whether a probe can
     reach a test pad. The autorouter can still lay foreign tracks under the screw of a netted hole;

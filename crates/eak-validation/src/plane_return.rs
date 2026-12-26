@@ -68,7 +68,11 @@ impl Taps {
             if !barrel {
                 continue;
             }
-            for fill in geo.fills.iter().filter(|z| z.layer == it.layer && z.net == it.net) {
+            for fill in geo
+                .fills
+                .iter()
+                .filter(|z| z.layer == it.layer && z.net == it.net)
+            {
                 if !fill.islands_touching(&it.shape).is_empty() {
                     let key = (it.object_id.clone(), it.sub.clone());
                     let pour = (fill.layer, fill.zone_id.clone());
@@ -120,12 +124,17 @@ fn name(it: &CopperItem) -> String {
 }
 
 /// Copper length (nm) from `pad` to each tap it reaches within [`SEARCH_MM`] on its own layer.
-fn reached<'a>(geo: &'a BoardGeometry, taps: &Taps, pad: &'a CopperItem) -> Vec<(f64, &'a CopperItem)> {
+fn reached<'a>(
+    geo: &'a BoardGeometry,
+    taps: &Taps,
+    pad: &'a CopperItem,
+) -> Vec<(f64, &'a CopperItem)> {
     let limit = mm(SEARCH_MM) as f64;
     let window = pad.shape.bbox().inflate(mm(SEARCH_MM));
-    let near = geo.copper.iter().filter(|i| {
-        i.layer == pad.layer && i.net == pad.net && window.intersects(&i.shape.bbox())
-    });
+    let near = geo
+        .copper
+        .iter()
+        .filter(|i| i.layer == pad.layer && i.net == pad.net && window.intersects(&i.shape.bbox()));
     let node = |it: &'a CopperItem| Node {
         copper: it.shape.clone(),
         from: it.shape.clone(),
@@ -151,7 +160,11 @@ fn reached<'a>(geo: &'a BoardGeometry, taps: &Taps, pad: &'a CopperItem) -> Vec<
         let on = |i: &usize| distance(&nodes[*i].from, t) <= 1.0;
         joints.push((0..nodes.len()).filter(on).collect());
     }
-    for fill in geo.fills.iter().filter(|z| z.layer == pad.layer && z.net == pad.net) {
+    for fill in geo
+        .fills
+        .iter()
+        .filter(|z| z.layer == pad.layer && z.net == pad.net)
+    {
         let mut islands: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();
         for (i, node) in nodes.iter().enumerate() {
             for k in fill.islands_touching(&node.copper) {
@@ -203,7 +216,9 @@ fn limits(p: &Project, why: &mut Vec<String>) -> Limits {
         Some(text) => match text.trim().parse::<f64>() {
             Ok(v) if v.is_finite() && v > 0.0 => v,
             _ => {
-                why.push(format!("project property {key} is not a positive number: {text}"));
+                why.push(format!(
+                    "project property {key} is not a positive number: {text}"
+                ));
                 default
             }
         },
@@ -235,7 +250,11 @@ fn pads_of(
         return vec![];
     };
     let nets: BTreeSet<&String> = fp.pad_nets.values().filter(|n| !n.is_empty()).collect();
-    let prefix: String = fp.refdes.chars().take_while(char::is_ascii_alphabetic).collect();
+    let prefix: String = fp
+        .refdes
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
     if def.category.to_ascii_lowercase().contains("capacitor") || prefix == "C" {
         if nets.len() != 2 {
             return vec![];
@@ -259,17 +278,27 @@ fn pads_of(
         matches!(pin.electrical_type, PinType::PowerIn | PinType::PowerOut)
     };
     let typed = def.symbol.pins.iter().filter(supply);
-    let typed: BTreeSet<&String> =
-        typed.filter_map(|pin| def.pin_map.get(&pin.number)).flatten().collect();
+    let typed: BTreeSet<&String> = typed
+        .filter_map(|pin| def.pin_map.get(&pin.number))
+        .flatten()
+        .collect();
     let pads: Vec<(String, Pad)> = fp
         .pad_nets
         .iter()
         .filter(|(pad, net)| typed.contains(pad) || is_ground(net))
         .map(|(pad, _)| (pad.clone(), Pad::Pin))
         .collect();
-    let smd = def.footprint.pads.iter().filter(|x| x.kind == PadKind::Smd).count();
+    let smd = def
+        .footprint
+        .pads
+        .iter()
+        .filter(|x| x.kind == PadKind::Smd)
+        .count();
     if pads.is_empty() && smd >= 3 && !nets.is_empty() {
-        why.push(format!("no pin of {} is marked as a supply or ground pin", fp.refdes));
+        why.push(format!(
+            "no pin of {} is marked as a supply or ground pin",
+            fp.refdes
+        ));
     }
     pads
 }
@@ -281,7 +310,10 @@ fn under<'a>(p: &Project, geo: &'a BoardGeometry, it: &CopperItem) -> Vec<&'a Zo
         let zone = p.pcb.zones.get(&z.zone_id);
         zone.is_some_and(|zone| point_in_polygon(at, &zone.outline))
     };
-    let others = geo.fills.iter().filter(|z| z.layer != it.layer && z.net == it.net);
+    let others = geo
+        .fills
+        .iter()
+        .filter(|z| z.layer != it.layer && z.net == it.net);
     others.filter(covers).collect()
 }
 
@@ -296,7 +328,12 @@ struct Far<'a> {
 }
 
 /// Findings, and why the rule could not judge everything.
-pub(crate) fn check(p: &Project, geo: &BoardGeometry, taps: &Taps, f: &mut Vec<Finding>) -> Option<String> {
+pub(crate) fn check(
+    p: &Project,
+    geo: &BoardGeometry,
+    taps: &Taps,
+    f: &mut Vec<Finding>,
+) -> Option<String> {
     let mut why = vec![];
     let lim = limits(p, &mut why);
     let path = eak_engineering::power_path::of_board(p);
@@ -355,9 +392,12 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, taps: &Taps, f: &mut Vec<F
                 more: 0,
             });
             entry.more += 1;
-            let known = entry.along.map_or(f64::INFINITY, |(d, _)| to_mm(d.round() as i64));
+            let known = entry
+                .along
+                .map_or(f64::INFINITY, |(d, _)| to_mm(d.round() as i64));
             if far > known {
-                (entry.pad, entry.severity, entry.limit, entry.along) = (pad, severity, limit, along);
+                (entry.pad, entry.severity, entry.limit, entry.along) =
+                    (pad, severity, limit, along);
             }
         }
         f.extend(worst.into_values().map(|x| too_far(geo, taps, fp, &x)));
@@ -383,14 +423,23 @@ fn too_far(geo: &BoardGeometry, taps: &Taps, fp: &eak_core::FootprintInstance, x
     let pad = x.pad;
     let net = &pad.net;
     let at = pad.shape.bbox().center();
-    let same = geo.copper.iter().filter(|i| i.layer == pad.layer && i.net == *net);
-    let all = same.filter(|i| taps.leaves(i)).map(|i| (gap(&pad.shape, &i.shape), i));
+    let same = geo
+        .copper
+        .iter()
+        .filter(|i| i.layer == pad.layer && i.net == *net);
+    let all = same
+        .filter(|i| taps.leaves(i))
+        .map(|i| (gap(&pad.shape, &i.shape), i));
     let nearest = all.min_by(|a, b| a.0.total_cmp(&b.0));
     let mut objects = vec![fp.id.clone()];
     let where_ = match (x.along, nearest) {
         (Some((d, via)), _) => {
             objects.push(via.object_id.clone());
-            format!("is {:.1} mm of copper from the nearest one, {}", d / 1e6, name(via))
+            format!(
+                "is {:.1} mm of copper from the nearest one, {}",
+                d / 1e6,
+                name(via)
+            )
         }
         (None, Some((d, via))) => {
             objects.push(via.object_id.clone());
@@ -426,7 +475,9 @@ fn too_far(geo: &BoardGeometry, taps: &Taps, fp: &eak_core::FootprintInstance, x
     ));
     if let Some((d, _)) = x.along {
         let bound = crate::report::Bound::Max;
-        out = out.measured((d / 1e3).round() / 1e3, "mm").required(bound, x.limit, "mm");
+        out = out
+            .measured((d / 1e3).round() / 1e3, "mm")
+            .required(bound, x.limit, "mm");
     }
     out
 }
@@ -460,7 +511,11 @@ fn one_via(fp: &eak_core::FootprintInstance, pad: &CopperItem, limit: f64) -> Fi
 fn dead_ends(p: &Project, geo: &BoardGeometry, taps: &Taps, f: &mut Vec<Finding>) {
     let power = current::power_pads(p);
     let mut dead: BTreeMap<&Id, (&CopperItem, CopperLayer, Vec<String>, f64)> = BTreeMap::new();
-    for it in geo.copper.iter().filter(|i| i.kind == ItemKind::Pad && !i.net.is_empty()) {
+    for it in geo
+        .copper
+        .iter()
+        .filter(|i| i.kind == ItemKind::Pad && !i.net.is_empty())
+    {
         let amps = power.get(&(it.object_id.clone(), it.sub.clone()));
         let Some(&amps) = amps.filter(|a| **a >= POWER_A) else {
             continue;
@@ -475,10 +530,17 @@ fn dead_ends(p: &Project, geo: &BoardGeometry, taps: &Taps, f: &mut Vec<Finding>
             .filter(|i| gap(&i.shape, &it.shape) <= BULK_MAX_MM * 1e6)
             .collect();
         for fill in under(p, geo, it) {
-            if near.iter().any(|i| taps.of(i).iter().any(|(_, z)| *z == fill.zone_id)) {
+            if near
+                .iter()
+                .any(|i| taps.of(i).iter().any(|(_, z)| *z == fill.zone_id))
+            {
                 continue;
             }
-            let refdes = p.pcb.footprints.get(&it.object_id).map_or("?", |x| x.refdes.as_str());
+            let refdes = p
+                .pcb
+                .footprints
+                .get(&it.object_id)
+                .map_or("?", |x| x.refdes.as_str());
             let entry = dead
                 .entry(&fill.zone_id)
                 .or_insert((it, fill.layer, vec![], amps));

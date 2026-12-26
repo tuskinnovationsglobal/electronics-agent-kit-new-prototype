@@ -58,10 +58,18 @@ fn share(fill: &ZoneFill, via: &CopperItem) -> f64 {
 pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
     // By pour: the via with the least copper, its share, and every via at the edge.
     let mut edge: BTreeMap<&Id, (&CopperItem, f64, Vec<Id>)> = BTreeMap::new();
-    for via in geo.copper.iter().filter(|i| i.kind == ItemKind::Via && !i.net.is_empty()) {
+    for via in geo
+        .copper
+        .iter()
+        .filter(|i| i.kind == ItemKind::Via && !i.net.is_empty())
+    {
         let own = |z: &&ZoneFill| z.layer == via.layer && z.net == via.net;
-        let shares: Vec<(f64, &ZoneFill)> =
-            geo.fills.iter().filter(own).map(|z| (share(z, via), z)).collect();
+        let shares: Vec<(f64, &ZoneFill)> = geo
+            .fills
+            .iter()
+            .filter(own)
+            .map(|z| (share(z, via), z))
+            .collect();
         // Another pour of the net may hold it well.
         let best = shares.iter().map(|s| s.0).fold(0.0, f64::max);
         if best <= 0.0 || best >= MIN_SHARE {
@@ -85,7 +93,12 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
         }
     }
     for (zone, (via, part, ids)) in edge {
-        let amps = p.constraints.net_currents_a.get(&via.net).copied().unwrap_or(0.0);
+        let amps = p
+            .constraints
+            .net_currents_a
+            .get(&via.net)
+            .copied()
+            .unwrap_or(0.0);
         let severity = if amps > LOAD_A { Error } else { Warning };
         let percent = (part * 100.0).round();
         let more = match ids.len() {
