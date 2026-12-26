@@ -993,7 +993,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetDiffPair { .. } => (
             D::Constraints,
-            "Declare a differential pair (replaces any pair sharing either net); an omitted figure is undeclared and its checks are UNKNOWN.",
+            "Declare a differential pair (replaces any pair sharing either net). A target impedance is enough (USB 90 ohm, most others 100 ohm): AutoRoute works out width and gap from the stack-up and stores them, with a 10 % tolerance and a 0.25 mm skew limit when omitted. Without a target, checks of omitted figures are UNKNOWN.",
             obj(&[("rule", diff_pair_rule())], &["rule"]),
         ),
         DeleteDiffPair { .. } => (

@@ -5,8 +5,8 @@
 //! impedance with the stack-up (IPC-2141A), the members keep that gap everywhere, the skew is
 //! length-matched within `max_skew`, the pair is connected, and DRC
 //! finds no clearance or short error. A pair whose gap cannot be derived (two-layer board: no
-//! reference plane) is not routed coupled and says which input is missing. Written without
-//! running (no local builds): CI decides.
+//! reference plane) runs coupled at the class clearance, and the report says which input is
+//! missing and that the impedance is UNKNOWN. Written without running (no local builds): CI decides.
 
 use eak_core::geom::segment_segment_distance;
 use eak_core::pcb_objects::{Region, RegionObject};
@@ -204,15 +204,49 @@ fn declared_pair_is_routed_coupled_at_the_impedance_gap_and_length_matched() {
 }
 
 #[test]
-fn a_pair_whose_gap_cannot_be_derived_is_not_routed_coupled_and_says_why() {
+fn a_pair_whose_gap_cannot_be_derived_runs_at_the_class_clearance_and_says_why() {
     // Two-layer board: no reference plane, so the 90 ohm gap is UNKNOWN.
     let p = board(Stackup::two_layer(1_600_000, 1.0, "FR-4", FR4_ER));
     let res = router::route(&p, &RouterOptions::default());
     let pair = res.pairs.iter().find(|r| r.positive == P).unwrap();
-    assert!(pair.declared && !pair.coupled, "{pair:?}");
+    assert!(pair.declared && pair.coupled, "{pair:?}");
     assert!(pair.note.contains("reference plane"), "{}", pair.note);
-    assert_eq!(pair.gap_mm, None);
+    assert_eq!(pair.gap_mm, Some(0.15));
     assert_eq!(pair.impedance_within_tolerance, None);
+    // The gap answers to no impedance, so it is not stored as if it did.
+    assert!(res.sized_pairs.is_empty(), "{:?}", res.sized_pairs);
+}
+
+/// "USB 90 ohm" and nothing else: width and gap are worked out, stored and met.
+#[test]
+fn a_pair_declared_by_its_impedance_alone_is_sized_and_routed_to_it() {
+    let boards = [
+        four_layer(),
+        Stackup::template(4, 1_600_000, "FR-4", FR4_ER),
+        Stackup::template(6, 1_600_000, "FR-4", FR4_ER),
+    ];
+    for stackup in boards {
+        let mut p = board(stackup);
+        let class = &mut p.constraints.net_classes[0];
+        (class.track_width, class.clearance) = (250_000, 200_000);
+        let rule = &mut p.constraints.diff_pairs[0];
+        (rule.width, rule.zdiff_tolerance_pct, rule.max_skew) = (None, None, None);
+        let res = router::route(&p, &RouterOptions::default());
+        assert!(res.failed_connections.is_empty(), "{:?}", res.outcomes);
+        let pair = res.pairs.iter().find(|r| r.positive == P).unwrap();
+        assert!(pair.coupled, "{pair:?}");
+        assert_eq!(pair.impedance_within_tolerance, Some(true), "{pair:?}");
+        assert_eq!(pair.skew_within_tolerance, Some(true), "{pair:?}");
+
+        assert_eq!(res.sized_pairs.len(), 1);
+        p.constraints.diff_pairs = res.sized_pairs.clone();
+        commit(&mut p, &res);
+        let report = drc::run(&p);
+        for rule in ["DRC-024", "DRC-025", "DRC-026"] {
+            let why = || format!("{rule}: {:?} {:?}", report.findings, res.sized_pairs);
+            assert_eq!(report.state_of(rule), CheckState::Pass, "{}", why());
+        }
+    }
 }
 
 fn track(p: &mut Project, id: &str, layer: CopperLayer, a: Point, b: Point) {

@@ -1,4 +1,4 @@
-# ADR-0088: Strict tool arguments and refusals that say what to send
+# ADR-0101: Strict tool arguments and refusals that say what to send
 - **Date:** 2026-12-26
 - **Status:** Accepted. Extends the tool envelope of ADR-0018 and ADR-0083.
 - **Context:** Every tool publishes a schema with `additionalProperties: false`, but nothing checked

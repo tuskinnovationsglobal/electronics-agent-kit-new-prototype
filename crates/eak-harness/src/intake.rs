@@ -1,4 +1,4 @@
-//! What every call passes before its tool runs (ADR-0088): the tool must exist, its arguments must
+//! What every call passes before its tool runs (ADR-0101): the tool must exist, its arguments must
 //! match the published schema exactly, the revision must be current, and names of existing objects
 //! must exist. A refusal says what was wrong, what the valid form is and which call to make next;
 //! when there is one sensible reading, `details.try` holds that call ready to send. The only values

@@ -1,4 +1,4 @@
-//! Bad calls and the exact answers they get (ADR-0088): what a weak agent sends, through the real
+//! Bad calls and the exact answers they get (ADR-0101): what a weak agent sends, through the real
 //! `eak` binary, and the same call over MCP.
 
 use serde_json::{json, Value};
