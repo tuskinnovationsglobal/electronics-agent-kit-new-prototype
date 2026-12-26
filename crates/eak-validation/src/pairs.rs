@@ -256,7 +256,9 @@ fn check_pair(
     if let Some(want) = pair.gap {
         let pct = fan_out.coupled_beyond(&pos, &neg, want) * 100.0;
         if pct < MIN_COUPLED_PCT {
-            let msg = format!("pair {name}: only {pct:.0} % of its length beyond the pads' fan-out runs coupled");
+            let msg = format!(
+                "pair {name}: only {pct:.0} % of its length beyond the pads' fan-out runs coupled"
+            );
             let objs = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
             let lost = pair.target_zdiff_ohm.is_some() && pct < UNCOUPLED_PCT;
             let grade = if lost { Error } else { Warning };

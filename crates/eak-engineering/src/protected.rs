@@ -93,14 +93,19 @@ fn pours(p: &Project) -> Vec<&eak_core::Zone> {
 
 /// Every protected area of the board.
 pub fn guards(p: &Project, copper: &[CopperItem]) -> Vec<Guard> {
-    let pads: Vec<&CopperItem> = copper.iter().filter(|it| it.kind == ItemKind::Pad).collect();
+    let pads: Vec<&CopperItem> = copper
+        .iter()
+        .filter(|it| it.kind == ItemKind::Pad)
+        .collect();
     let mut out: Vec<Guard> = vec![];
     for z in pours(p) {
         let shape = Shape {
             core: Core::Polygon(z.outline.clone()),
             radius: 0.0,
         };
-        let foreign = pads.iter().filter(|it| it.layer == z.layer && it.net != z.net);
+        let foreign = pads
+            .iter()
+            .filter(|it| it.layer == z.layer && it.net != z.net);
         let inside = foreign.filter(|it| distance(&it.shape, &shape) <= 0.0);
         out.push(Guard {
             layer: z.layer,
@@ -114,10 +119,16 @@ pub fn guards(p: &Project, copper: &[CopperItem]) -> Vec<Guard> {
     }
     let controlled = controlled_nets(p);
     for fp in p.pcb.footprints.values() {
-        let own: Vec<&CopperItem> = pads.iter().copied().filter(|it| it.object_id == fp.id).collect();
+        let own: Vec<&CopperItem> = pads
+            .iter()
+            .copied()
+            .filter(|it| it.object_id == fp.id)
+            .collect();
         let [a, b] = own[..] else { continue };
         let known = [a, b].iter().any(|it| controlled.contains_key(&it.net));
-        let quiet = [a, b].iter().any(|it| it.net.is_empty() || is_ground(&it.net));
+        let quiet = [a, b]
+            .iter()
+            .any(|it| it.net.is_empty() || is_ground(&it.net));
         if !known || quiet || a.net == b.net || a.layer != b.layer {
             continue;
         }
@@ -135,7 +146,10 @@ pub fn guards(p: &Project, copper: &[CopperItem]) -> Vec<Guard> {
                 radius: least as f64 / 2.0,
             },
             nets: vec![a.net.clone(), b.net.clone()],
-            label: format!("the gap under {} between {} and {} [DRC-041]", fp.refdes, a.net, b.net),
+            label: format!(
+                "the gap under {} between {} and {} [DRC-041]",
+                fp.refdes, a.net, b.net
+            ),
             object: fp.id.clone(),
             pour: false,
             pads: vec![],
@@ -220,7 +234,10 @@ pub fn under_parts(p: &Project, geo: &BoardGeometry) -> Vec<(Id, String, Guard)>
         for g in on {
             let mut legs = t.path();
             legs.dedup();
-            if legs.windows(2).any(|w| g.crossed(&t.net, (w[0], w[1]), half)) {
+            if legs
+                .windows(2)
+                .any(|w| g.crossed(&t.net, (w[0], w[1]), half))
+            {
                 out.push((t.id.clone(), t.net.clone(), (*g).clone()));
             }
         }

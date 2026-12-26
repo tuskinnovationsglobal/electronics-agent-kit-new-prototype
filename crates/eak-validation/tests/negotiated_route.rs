@@ -1074,3 +1074,34 @@ fn a_run_without_time_returns_what_it_has() {
     assert!(!res.tracks.is_empty());
     assert_eq!(count(&commit(&p, &res), "DRC-002"), 0);
 }
+
+/// A 20 A net that has no way out, among a hundred tracks from an earlier run: every try to push
+/// them aside went over the whole board for every cell, which took more than ten minutes.
+#[test]
+fn a_wide_net_among_old_tracks_does_not_hang() {
+    let mut p = empty("buck", 100.0, 80.0, layers(4, &[]));
+    let names: Vec<String> = (0..100).map(|k| format!("S{k}")).collect();
+    for (k, net) in names.iter().enumerate() {
+        let (x, y) = (5.0 + 45.0 * (k % 2) as f64, 5.0 + 0.7 * k as f64);
+        let track = Track {
+            id: format!("old{k}"),
+            layer: if k % 3 == 0 { CopperLayer::Bottom } else { CopperLayer::Top },
+            width: 250_000,
+            a: Point::mm(x, y),
+            b: Point::mm(x + 40.0, y),
+            net: net.clone(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(track.id.clone(), track);
+    }
+    let load: Vec<(f64, f64, &str)> = (0..12)
+        .map(|k| (8.0 + 7.5 * k as f64, 40.0, "VOUT"))
+        .collect();
+    pads(&mut p, "J1", Side::Top, (1.0, 0.3), &load);
+    p.constraints.net_currents_a.insert("VOUT".into(), 20.0);
+    let begun = std::time::Instant::now();
+    let res = default_route(&p);
+    assert!(!res.failed_connections.is_empty());
+    let took = begun.elapsed().as_secs();
+    assert!(took < 60, "{took} s");
+}

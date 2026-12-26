@@ -327,7 +327,10 @@ pub fn undeclared_groups(p: &Project) -> Vec<(String, Vec<String>)> {
     for d in &p.constraints.diff_pairs {
         let up = d.positive.to_ascii_uppercase();
         let lane = |c: char| c.is_ascii_digit();
-        if let Some(at) = up.find(lane).filter(|_| LANES.iter().any(|w| up.contains(w))) {
+        if let Some(at) = up
+            .find(lane)
+            .filter(|_| LANES.iter().any(|w| up.contains(w)))
+        {
             let nets = out.entry(d.positive[..at].to_string()).or_default();
             nets.extend([d.positive.clone(), d.negative.clone()]);
         }

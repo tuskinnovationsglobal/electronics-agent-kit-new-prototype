@@ -94,7 +94,12 @@ fn a_track_over_one_solid_plane_passes() {
     assert_eq!(drc::run(&p).state_of("DRC-039"), CheckState::Pass);
     // Vias of other nets beside the track leave antipads, not gaps.
     for k in 0..4 {
-        via(&mut p, &format!("s{k}"), "SIG", (15.0 + 4.0 * k as f64, 10.48));
+        via(
+            &mut p,
+            &format!("s{k}"),
+            "SIG",
+            (15.0 + 4.0 * k as f64, 10.48),
+        );
     }
     assert!(found(&p).is_empty(), "{:?}", found(&p));
 }
@@ -130,7 +135,13 @@ fn changing(net: &str) -> Project {
     let mut p = board();
     p.pcb.tracks.clear();
     track(&mut p, "t1", CopperLayer::Top, (5.0, 10.0), (20.0, 10.0));
-    track(&mut p, "t2", CopperLayer::Bottom, (20.0, 10.0), (35.0, 10.0));
+    track(
+        &mut p,
+        "t2",
+        CopperLayer::Bottom,
+        (20.0, 10.0),
+        (35.0, 10.0),
+    );
     via(&mut p, "v", "RF", (20.0, 10.0));
     pour(&mut p, "g1", IN1, "GND", rect(1.0, 1.0, 39.0, 19.0));
     pour(&mut p, "g2", IN2, net, rect(1.0, 1.0, 39.0, 19.0));

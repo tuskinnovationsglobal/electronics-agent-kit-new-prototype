@@ -60,10 +60,7 @@ fn foot(p: Point, a: Point, b: Point) -> Point {
     }
     let t = ((p.x - a.x) as f64 * dx + (p.y - a.y) as f64 * dy) / len2;
     let t = t.clamp(0.0, 1.0);
-    Point::new(
-        a.x + (dx * t).round() as Nm,
-        a.y + (dy * t).round() as Nm,
-    )
+    Point::new(a.x + (dx * t).round() as Nm, a.y + (dy * t).round() as Nm)
 }
 
 impl<'a> NetPaths<'a> {
@@ -255,7 +252,12 @@ fn tree(edges: &[Vec<Edge>], from: usize) -> Tree {
 pub fn laid(p: &Project, net: &str, skip: impl Fn(&str) -> bool) -> (Vec<Piece>, Vec<Barrel>) {
     let stack = &p.pcb.board.stackup;
     let mut pieces = vec![];
-    for t in p.pcb.tracks.values().filter(|t| t.net == net && !skip(&t.id)) {
+    for t in p
+        .pcb
+        .tracks
+        .values()
+        .filter(|t| t.net == net && !skip(&t.id))
+    {
         if let Some(l) = stack.index_of(t.layer) {
             let path = t.path();
             pieces.extend(path.windows(2).map(|w| (l, w[0], w[1], t.width)));
@@ -370,7 +372,11 @@ mod tests {
     #[test]
     fn a_branch_beside_the_way_does_not_count() {
         let stack = Stackup::default();
-        let copper = [pad("U1", 0.0, 0.0), pad("D1", 5.0, 3.0), pad("J1", 10.0, 0.0)];
+        let copper = [
+            pad("U1", 0.0, 0.0),
+            pad("D1", 5.0, 3.0),
+            pad("J1", 10.0, 0.0),
+        ];
         // The branch leaves the middle of the first track; the second starts off the first's end.
         let pieces = [
             piece((0.0, 0.0), (8.0, 0.0)),

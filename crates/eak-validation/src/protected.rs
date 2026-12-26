@@ -43,7 +43,10 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             finding(
                 RULE,
                 Warning,
-                format!("{net} runs through {}", gap.label.trim_end_matches(" [DRC-041]")),
+                format!(
+                    "{net} runs through {}",
+                    gap.label.trim_end_matches(" [DRC-041]")
+                ),
                 vec![track, gap.object.clone()],
                 Some(gap.shape.bbox().center()),
             )

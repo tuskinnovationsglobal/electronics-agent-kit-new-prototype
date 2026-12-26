@@ -2207,9 +2207,8 @@ impl<'a> Router<'a> {
             return String::new();
         };
         let layer = env.layers[q.plane];
-        let other = |it: &&CopperItem| {
-            it.kind == ItemKind::Pad && it.layer == layer && it.net != job.net
-        };
+        let other =
+            |it: &&CopperItem| it.kind == ItemKind::Pad && it.layer == layer && it.net != job.net;
         let copper = env.geo.copper.iter().filter(other);
         let gap = copper
             .map(|it| distance(&it.shape, &q.shape))

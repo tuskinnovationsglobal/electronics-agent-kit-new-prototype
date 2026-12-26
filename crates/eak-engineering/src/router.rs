@@ -667,10 +667,7 @@ impl Env<'_> {
     /// Track width of `net` on every plane.
     fn widths(&self, net: &str) -> Vec<Nm> {
         let spec = &self.specs[net];
-        self.layers
-            .iter()
-            .map(|l| spec.width_on(*l))
-            .collect()
+        self.layers.iter().map(|l| spec.width_on(*l)).collect()
     }
 }
 
@@ -831,13 +828,13 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let after = with_routes(p, &res);
     let cuts = protected::cuts(&after, &crate::copper::items(&after));
     notes.extend(cuts.iter().map(|c| {
-            format!(
-                "NOT DONE: the {} pour on {} is cut into {} pieces by tracks or vias of {} [DRC-041]",
-                c.net,
-                c.layer.name(),
-                c.pieces,
-                c.by.join(", ")
-            )
+        format!(
+            "NOT DONE: the {} pour on {} is cut into {} pieces by tracks or vias of {} [DRC-041]",
+            c.net,
+            c.layer.name(),
+            c.pieces,
+            c.by.join(", ")
+        )
     }));
     notes.extend(told.into_iter().map(pair_note));
     notes.append(&mut res.notes);
@@ -1167,12 +1164,7 @@ struct Run {
 
 /// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
 /// `first`: nets routed before the others, which then go around them.
-fn route_once(
-    p: &Project,
-    opts: &RouterOptions,
-    may_shove: bool,
-    first: &BTreeSet<String>,
-) -> Run {
+fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeSet<String>) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -1564,7 +1556,11 @@ fn route_once(
             }
         }
     }
-    let ahead: Vec<String> = nets.iter().filter(|n| first.contains(*n)).cloned().collect();
+    let ahead: Vec<String> = nets
+        .iter()
+        .filter(|n| first.contains(*n))
+        .cloned()
+        .collect();
     if !ahead.is_empty() && ahead.len() < nets.len() {
         let out = negotiate::start(&env, &ahead, &placed).finish();
         // Nets that do not even fit alone take their turn with the others.
@@ -2119,10 +2115,7 @@ pub(crate) fn coupled_along<L: Copy + Ord>(
 /// Straight pieces of track: layer, ends, width.
 type Pieces<'a, L> = &'a [(L, Point, Point, Nm)];
 
-fn share_of<L: Copy + Ord>(
-    sides: &[(Pieces<L>, Pieces<L>)],
-    gap: Nm,
-) -> (f64, BTreeSet<L>) {
+fn share_of<L: Copy + Ord>(sides: &[(Pieces<L>, Pieces<L>)], gap: Nm) -> (f64, BTreeSet<L>) {
     const STEP: f64 = 100_000.0;
     let (mut all, mut near) = (0usize, 0usize);
     let mut planes = BTreeSet::new();
