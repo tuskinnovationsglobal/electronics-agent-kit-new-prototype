@@ -154,8 +154,8 @@ pub enum Command {
     },
     /// Draw a proven application circuit (USB-C sink, LDO, MCU minimum system, ...) from typed
     /// parameters (ADR-0077). It expands into PlaceSymbol, ConnectPins, LabelPin, SetNoConnect,
-    /// SetNetVoltage and Group steps of this one revision; refused, with nothing changed, when
-    /// the resulting netlist is not exactly the planned one.
+    /// SetNetVoltage, SetNetCurrent and Group steps of this one revision; refused, with nothing
+    /// changed, when the resulting netlist is not exactly the planned one.
     AddCircuitBlock {
         #[serde(default)]
         sheet_id: Option<Id>,

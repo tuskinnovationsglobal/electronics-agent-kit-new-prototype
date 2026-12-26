@@ -2,7 +2,7 @@
 //! parts of a net, and ERC-033 for power nets whose current nobody declared.
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
-use eak_core::geom::to_mm;
+use eak_core::geom::{point_segment_distance, to_mm};
 use eak_core::Project;
 use eak_engineering::copper::ItemKind;
 use eak_engineering::current::{net_currents, Basis, CopperCheck, NetCurrent, GENEROUS_PLATING_UM};
@@ -88,8 +88,20 @@ pub(crate) fn weak_findings(
             let need = ipc::trace_width_mm(w.needs_a, inner, oz, rise).unwrap_or(0.0);
             // The formula is for a long track; copper on both sides cools a short neck.
             let severity = if hot > NECK_RISE_C { severity } else { Warning };
+            // The track of another net that takes the copper away here.
+            let reach = |t: &&eak_core::Track| {
+                point_segment_distance(at, t.a, t.b) - (t.width / 2 + zone.clearance) as f64
+            };
+            let others = p.pcb.tracks.values();
+            let cutter = others
+                .filter(|t| t.layer == zone.layer && t.net != zone.net)
+                .filter(|t| reach(t) <= width * 1e6 + 300_000.0)
+                .min_by(|a, b| reach(a).total_cmp(&reach(b)));
+            let cut = cutter.map_or(String::new(), |t| {
+                format!(" beside track {} ({}), which cuts it", t.id, t.net)
+            });
             let message = format!(
-                "pour of {} on {} narrows to {width:.2} mm, enough for {:.2} A, but the way between its power parts carries {why}: ΔT {rise} °C needs {need:.2} mm, and this neck would rise about {hot:.0} °C as a long track (IPC-2221, {oz} oz; table not verified against standard text)",
+                "pour of {} on {} narrows to {width:.2} mm{cut}, enough for {:.2} A, but the way between its power parts carries {why}: ΔT {rise} °C needs {need:.2} mm, and this neck would rise about {hot:.0} °C as a long track (IPC-2221, {oz} oz; table not verified against standard text)",
                 w.net,
                 zone.layer.name(),
                 w.carries_a

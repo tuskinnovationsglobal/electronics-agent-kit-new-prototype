@@ -765,20 +765,22 @@ impl ComponentDef {
     /// prefix). An empty query matches everything.
     pub fn matches_query(&self, query: &str) -> bool {
         let hay = format!(
-            "{} {} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             self.id,
             own_words(&self.name),
             self.category,
             self.footprint.name,
-            self.manufacturer.as_deref().unwrap_or(""),
             self.mpn.as_deref().unwrap_or(""),
             self.distributor.as_deref().unwrap_or(""),
             self.refdes_prefix
         )
         .to_lowercase();
-        query
-            .split_whitespace()
-            .all(|t| hay.contains(&t.to_lowercase()))
+        // A maker is found by the start of its name: a Littelfuse TVS is not a fuse.
+        let maker = self.manufacturer.as_deref().unwrap_or("").to_lowercase();
+        query.split_whitespace().all(|t| {
+            let t = t.to_lowercase();
+            hay.contains(&t) || maker.split_whitespace().any(|w| w.starts_with(&t))
+        })
     }
 }
 

@@ -198,7 +198,8 @@ fn on_layer(
     let clearance = |net: &str| c.class_for(net).clearance.max(c.min_clearance);
 
     // Whose copper may stand in a cell: anybody's, one net's (index + 1), nobody's.
-    let regions = crate::placement_intel::regions(p);
+    // Screw heads shut out other nets only: they are entered with the pads below.
+    let regions = crate::placement_intel::area_keepouts(p);
     let mut room = vec![FREE; grid.cols * grid.rows];
     let edge = c.board_edge_clearance as f64;
     for (i, cell) in room.iter_mut().enumerate() {
@@ -239,6 +240,21 @@ fn on_layer(
             false => widest,
         };
         for i in grid.near(&it.shape, reach as f64 + pitch as f64 * 0.71) {
+            room[i] = match (room[i], owner) {
+                (FREE, Some(k)) => k,
+                (k, Some(o)) if k == o => k,
+                _ => SHUT,
+            };
+        }
+    }
+    for h in crate::hardware::on_board(p) {
+        let Some(d) = h.keepout else { continue };
+        let head = Shape {
+            core: Core::Segment(h.center, h.center),
+            radius: d as f64 / 2.0,
+        };
+        let owner = index(&h.net);
+        for i in grid.near(&head, pitch as f64 * 0.71) {
             room[i] = match (room[i], owner) {
                 (FREE, Some(k)) => k,
                 (k, Some(o)) if k == o => k,

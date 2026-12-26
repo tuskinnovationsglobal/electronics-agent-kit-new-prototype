@@ -676,3 +676,208 @@ fn contradictions_with_the_design_are_refused() {
     assert!(matches!(r.error, Some(CommandError::Precondition(_))));
     assert_eq!(e.project().revision, revision);
 }
+
+/// Refdes, pin name -> net.
+fn net_of(e: &Engine, refdes: &str, pin: &str) -> String {
+    let p = e.project();
+    let s = p.schematic.symbols.values().find(|s| s.refdes == refdes);
+    let s = s.unwrap_or_else(|| panic!("no {refdes}"));
+    let def = &p.library[&s.component_id];
+    let number = &def
+        .symbol
+        .pins
+        .iter()
+        .find(|x| x.name == pin)
+        .unwrap()
+        .number;
+    let want = format!("{refdes}.{number}");
+    let hit = topology(e)
+        .into_iter()
+        .find(|(_, pins)| pins.contains(&want));
+    hit.map(|h| h.0).unwrap_or_default()
+}
+
+/// The net of a pin written `REFDES.PIN`.
+fn net_at(e: &Engine, pin: &str) -> String {
+    let hit = topology(e)
+        .into_iter()
+        .find(|(_, pins)| pins.iter().any(|p| p == pin));
+    hit.unwrap_or_else(|| panic!("{pin} is on no net")).0
+}
+
+fn part_of(e: &Engine, refdes: &str) -> String {
+    let mut all = e.project().schematic.symbols.values();
+    all.find(|s| s.refdes == refdes)
+        .unwrap()
+        .component_id
+        .clone()
+}
+
+#[test]
+fn buck_converter_with_divider_and_an_inductor_above_the_current_limit() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(8));
+    assert_topology(
+        &e,
+        &[
+            ("24V", "U1.2 C1.1 C2.1 R3.1"),
+            ("5V", "L1.2 C5.1 C6.1 R1.1"),
+            ("GND", "U1.1 U1.9 C1.2 C2.2 C4.2 C5.2 C6.2 R2.2"),
+            ("U1_SW", "U1.8 C3.2 L1.1"),
+            ("U1_BOOT", "U1.7 C3.1"),
+            ("U1_VCC", "U1.6 C4.1"),
+            ("U1_FB", "U1.5 R1.2 R2.1"),
+            ("U1_EN", "U1.3 R3.2"),
+        ],
+    );
+    assert_values(&e, &[("L1", "22u"), ("R1", "40.2k"), ("R2", "10k")]);
+    let coil = builtin::get(&part_of(&e, "L1")).unwrap();
+    let saturation = coil.ratings.iter().find(|r| r.name == "saturation_current");
+    assert!(saturation.unwrap().value >= 5.05, "{}", coil.id);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn buck_converter_refuses_what_it_cannot_judge() {
+    let q = |converter: &str, vin_v: f64, vout_v: f64| {
+        CircuitBlock::BuckConverter(BuckConverter {
+            converter: converter.into(),
+            vin_v,
+            vout_v,
+            iout_a: 1.0,
+            ..Default::default()
+        })
+    };
+    for (block, want) in [
+        (q("TPS563200_SOT-23-6", 24.0, 5.0), "input_voltage_max"),
+        (q("AP63203_TSOT-26", 24.0, 5.0), "its output is 3.3 V"),
+        (q("TPS563200_SOT-23-6", 5.0, 5.0), "above output voltage"),
+        // Needs parts the block does not draw.
+        (q("TPS54560B_HSOIC-8", 24.0, 5.0), "switching_frequency_hz"),
+    ] {
+        let r = add_bound(&mut engine(), block, &[]);
+        assert!(format!("{:?}", r.error).contains(want), "{want}: {r:?}");
+    }
+    // A fixed version has no divider: FB sits on the output.
+    let mut e = engine();
+    add(&mut e, q("AP63203_TSOT-26", 24.0, 3.3));
+    assert_eq!(net_of(&e, "U1", "FB"), "3V3");
+}
+
+#[test]
+fn input_protection_puts_the_body_diode_towards_the_load() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(9));
+    assert_eq!(net_of(&e, "Q1", "D"), "Q1_FUSED");
+    assert_eq!(net_of(&e, "Q1", "S"), "24V");
+    assert_eq!(net_of(&e, "D1", "K"), "Q1_FUSED");
+    assert_eq!(net_of(&e, "D1", "A"), "GND");
+    assert_eq!(net_of(&e, "D2", "K"), "24V");
+    assert_eq!(net_of(&e, "D2", "A"), "Q1_GATE");
+    assert_values(&e, &[("F1", "4A")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn half_bridge_boots_from_the_phase_and_drives_both_gates() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(10));
+    for (part, pin, net) in [
+        ("Q1", "D", "24V"),
+        ("Q1", "S", "U1_PHASE"),
+        ("Q2", "D", "U1_PHASE"),
+        ("Q2", "S", "GND"),
+        ("Q1", "G", "U1_GH"),
+        ("Q2", "G", "U1_GL"),
+        ("U1", "HS", "U1_PHASE"),
+        ("D1", "A", "12V"),
+        ("D1", "K", "U1_BOOT"),
+    ] {
+        assert_eq!(net_of(&e, part, pin), net, "{part}.{pin}");
+    }
+    // The current asked for is declared, so that the copper can be sized (ERC-033).
+    let amps = &e.project().constraints.net_currents_a;
+    assert_eq!(amps.get("24V"), Some(&15.0));
+    assert_eq!(amps.get("U1_PHASE"), Some(&15.0));
+    assert_eq!(amps.get("12V"), None);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn current_sense_keeps_the_sense_lines_apart_from_the_current() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(11));
+    assert_values(&e, &[("R1", "10m")]);
+    assert_eq!(part_of(&e, "R1"), "R_Shunt_2512_4T");
+    assert_eq!(net_of(&e, "U1", "IN+"), net_of(&e, "R1", "S1"));
+    assert_eq!(net_of(&e, "U1", "IN-"), net_of(&e, "R1", "S2"));
+    assert_ne!(net_of(&e, "R1", "I1"), net_of(&e, "R1", "S1"));
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn low_side_switch_is_off_when_undriven_and_clamps_the_coil() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(12));
+    for (part, pin, net) in [
+        ("Q1", "D", "Q1_LOAD"),
+        ("Q1", "S", "GND"),
+        ("Q1", "G", "Q1_GATE"),
+        ("D1", "K", "24V"),
+        ("D1", "A", "Q1_LOAD"),
+    ] {
+        assert_eq!(net_of(&e, part, pin), net, "{part}.{pin}");
+    }
+    assert_eq!(net_at(&e, "R2.1"), "Q1_GATE");
+    assert_eq!(net_at(&e, "R2.2"), "GND");
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn opto_input_limits_the_led_current_and_keeps_the_sides_apart() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(13));
+    // (24 V - 1.2 V) / 5 mA = 4.56 kΩ, 4.7 kΩ in E24: 111 mW in a 250 mW size.
+    assert_values(&e, &[("R1", "4.7k"), ("R2", "10k")]);
+    assert_eq!(part_of(&e, "R1"), "R_1206");
+    assert_eq!(net_of(&e, "D1", "K"), net_of(&e, "U1", "A"));
+    assert_eq!(net_of(&e, "D1", "A"), net_of(&e, "U1", "K"));
+    assert_ne!(net_of(&e, "U1", "K"), net_of(&e, "U1", "E"));
+    assert_no_erc_errors(&e);
+    // Too little LED current for the pull-up is refused.
+    let weak = CircuitBlock::OptoInput(OptoInput {
+        input_v: 24.0,
+        supply_v: 3.3,
+        current_a: Some(0.0005),
+        ..OptoInput::default()
+    });
+    let r = add_bound(&mut engine(), weak, &[]);
+    assert!(format!("{:?}", r.error).contains("may not pull"), "{r:?}");
+}
+
+#[test]
+fn rs485_port_listens_until_told_and_ends_the_line() {
+    let mut e = engine();
+    let block = CircuitBlock::Rs485Port(Rs485Port {
+        supply_v: 3.3,
+        bias: Some(true),
+        ..Rs485Port::default()
+    });
+    add(&mut e, block);
+    assert_eq!(net_of(&e, "U1", "DE"), net_of(&e, "U1", "nRE"));
+    // Pull-down of the direction, receiver pull-up, termination, then the two bias resistors.
+    assert_values(
+        &e,
+        &[
+            ("R1", "10k"),
+            ("R2", "10k"),
+            ("R3", "120"),
+            ("R4", "430"),
+            ("R5", "430"),
+        ],
+    );
+    assert_eq!(net_at(&e, "R1.2"), "GND");
+    assert_eq!(net_at(&e, "R4.2"), net_of(&e, "U1", "A"));
+    assert_eq!(net_at(&e, "R5.1"), net_of(&e, "U1", "B"));
+    assert_no_erc_errors(&e);
+}
