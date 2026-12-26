@@ -15,10 +15,10 @@
 // are never mistaken for copper of one layer. Silkscreen keeps its own colour.
 // Net names and pad numbers are drawn live over the composited copper (`canvas2d.ts`), so only the
 // active layer's are built: a buried layer's text must not sit on top of the active copper.
-import { layerKey, viaLayers } from "../layers";
+import { layerKey, padSide, viaLayers } from "../layers";
 import type { CopperLayer, FillView, Point, SilkStroke, Snapshot, Zone } from "../types";
 import { mm, toView } from "../viewport";
-import { boxOfPts, grow, inBox, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
+import { boxOfPts, grow, inBox, inRings, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
 import type { Box, DrawOp, Pt, RenderLayer, RenderObject, Scene } from "./types";
 import { dimensionDrawing, outlinePath, trackPath } from "./pcbObjects";
 
@@ -242,12 +242,15 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   }
 
   // Footprints: courtyard + refdes on the side's silk, pads on copper (SMD) or multi-layer (THT).
-  // A pad picks its footprint, as clicking a pad inside the SVG footprint group does.
+  // A pad picks its footprint, as clicking a pad inside the SVG footprint group does. A real courtyard
+  // (ADR-0121) is drawn and picked as its own shape: the hollow of a ring belongs to what stands in it.
   for (const f of s.geometry.footprints) {
     const [x, y] = toView(f.position);
     const hw = mm(f.half_w);
     const hh = mm(f.half_h);
     const court: Box = { minX: x - hw, minY: y - hh, maxX: x + hw, maxY: y + hh };
+    const rings = f.courtyard?.length ? f.courtyard.map((r) => r.map(toView)) : null;
+    const inCourt = (hx: number, hy: number, tol: number) => inBox(court, hx, hy, tol) && (!rings || inRings(rings, hx, hy, tol));
     const fside = f.side === "bottom" ? "bottom" : "top";
     const padBoxes: Box[] = [];
     for (const p of f.pads) {
@@ -255,24 +258,26 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       const w = mm(p.size_x);
       const h = mm(p.size_y);
       const tht = p.kind === "tht";
+      const pside = tht ? fside : padSide(f, p);
       // A bare hole (NPTH) has no copper: it is picked like a pad but only its hole is drawn.
       const bare = p.plated === false;
-      // Hidden layers: an SMD pad goes with its side, a through-hole pad with the last copper layer.
-      if (tht ? !bare && !o.order.some(shown) : !shown(fside)) continue;
+      // Hidden layers: an SMD pad goes with the side it is on, a through-hole pad with the last copper layer.
+      if (tht ? !bare && !o.order.some(shown) : !shown(pside)) continue;
       const r = p.shape === "rect" ? 0 : Math.min(w, h) / 2;
       const pb: Box = { minX: px - w / 2, minY: py - h / 2, maxX: px + w / 2, maxY: py + h / 2 };
-      padBoxes.push(pb);
-      const fill = tht ? MULTI_LAYER_COLOUR : o.colourOf(fside);
+      // A pad on the board's other side is picked there, never through the part's body.
+      if (pside === fside) padBoxes.push(pb);
+      const fill = tht ? MULTI_LAYER_COLOUR : o.colourOf(pside);
       const op: DrawOp = { t: "rect", x: pb.minX, y: pb.minY, w, h, radius: r, fill };
       objects.push({
         key: `pad:${f.id}:${p.number}`,
         ref: { kind: "footprint", id: f.id },
         pad: p.number,
-        layerKey: tht ? "multi" : `${fside}:copper`,
+        layerKey: tht ? "multi" : `${pside}:copper`,
         bbox: pb,
         hit: (hx, hy, tol) => inBox(pb, hx, hy, tol),
         selPoly: rectPoly(pb),
-        pickLayers: tht ? allCopper : [fside],
+        pickLayers: tht ? allCopper : [pside],
         owner: f.id,
         ops: bare ? [] : [op],
         sig: `${pb.minX},${pb.minY},${w},${h},${r},${fill}${bare ? ",npth" : ""}`,
@@ -296,11 +301,11 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
           sig: `${px},${py},${dr}${p.slot ? `,${hb.minX},${hb.minY}` : ""}${bare ? ",npth" : ""}`,
         });
       }
-      if (!tht && fside !== o.activeLayer) continue;
+      if (!tht && pside !== o.activeLayer) continue;
       objects.push({
         key: `padnum:${f.id}:${p.number}`,
         ref: null,
-        layerKey: tht ? "multi:padNumbers" : `${fside}:padNumbers`,
+        layerKey: tht ? "multi:padNumbers" : `${pside}:padNumbers`,
         bbox: pb,
         hit: () => false,
         owner: f.id,
@@ -313,15 +318,18 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       ref: { kind: "footprint", id: f.id },
       layerKey: `${fside}:silk`,
       bbox: padBoxes.reduce<Box>((acc, b) => union(acc, b), { ...court, minY: court.minY - 1.4 }),
-      hit: (hx, hy, tol) => inBox(court, hx, hy, tol) || padBoxes.some((b) => inBox(b, hx, hy, tol)),
+      hit: (hx, hy, tol) => inCourt(hx, hy, tol) || padBoxes.some((b) => inBox(b, hx, hy, tol)),
       selPoly: rectPoly(grow(court, 0.3)),
+      ...(rings ? { area: rings } : {}),
       sideLayer: fside,
       owner: f.id,
       ops: [
-        { t: "rect", x: court.minX, y: court.minY, w: 2 * hw, h: 2 * hh, radius: 0, stroke: "--c-courtyard", lineWidth: 0.05 },
+        ...(rings
+          ? rings.map((pts): DrawOp => ({ t: "poly", pts, stroke: "--c-courtyard", lineWidth: 0.05 }))
+          : [{ t: "rect", x: court.minX, y: court.minY, w: 2 * hw, h: 2 * hh, radius: 0, stroke: "--c-courtyard", lineWidth: 0.05 } as DrawOp]),
         ...(o.silk ? [] : [{ t: "text", x, y: court.minY - 0.5, text: f.refdes, size: 0.9, colour: "--c-text", minPx: 5 } as DrawOp]),
       ],
-      sig: `${x},${y},${hw},${hh},${f.refdes}${o.silk ? ",legend" : ""}`,
+      sig: `${x},${y},${hw},${hh},${f.refdes}${o.silk ? ",legend" : ""}${rings ? `|${rings.map((r) => r.join(";")).join("|")}` : ""}`,
     });
   }
 

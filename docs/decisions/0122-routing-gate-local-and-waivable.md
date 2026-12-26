@@ -68,6 +68,19 @@ no net; `not_judged` lists it, DRC-007 stays UNKNOWN and the release stays held.
 - `design_stage`, `run_gates`, `get_history` and `manifest.json` (`routing_waivers`) list every one,
   also after it has ended (`active: false`).
 
+**Every command that lays copper by itself** (added 2026-12-27). `ApplyFanout` and `TuneLength` choose the
+place of tracks and vias as `AutoRoute` does, and passed no gate. They pass it now and take `hold` too:
+
+- `ApplyFanout` asks for the nets of the part that have another pad. The balls of a held net are left alone
+  and named; the call is refused when nothing is left. `plan_fanout` writes nothing and is always answered.
+- `TuneLength` asks for its net, or for all members of its group. A group gets one common length, so one
+  held member holds the call, as with a pair.
+- `AddTrack`, `AddVia`, `MoveTrack`, `EditTrack` and `MoveVia` stay outside: one object at coordinates the
+  caller gives. A finding is repaired with them, and DRC judges the result. `AddZone`, `EditZone` and
+  `StitchZones` stay outside as above.
+- The test `every_command_that_lays_copper_is_gated_or_exempt` lists every `Command` without a wildcard. A
+  new one does not compile there until somebody decides, and an exemption carries its reason.
+
 ## Options considered
 
 - Holding connections, not nets: a ground pad elsewhere could be routed, but the shortest path of a
