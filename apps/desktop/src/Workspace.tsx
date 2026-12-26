@@ -1126,6 +1126,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         setFocus(null);
         open(d.id);
         requestPcbReveal(t.kind === "part" ? { kind: "component", ref: t.symbolId } : t);
+        // The PCB may hold this selection already (it follows silently), so it reports no new pick.
+        if (!keepRightClosed.current) showRight("properties", "pcb");
         setMessage(`${probeName(snapshot, t)}: ${t.kind === "part" ? "selected" : "highlighted"} and zoomed on the PCB`);
         return;
       }
@@ -1133,6 +1135,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         if (seenRef.current.snapshot !== snapshot || seenRef.current.activeId !== activeId) return;
         if (t.kind === "net") shareNet(t.name);
         const ok = showInSchematic(t.kind === "part" ? { kind: "component", symbolId: t.symbolId } : t, rows);
+        if (ok && !keepRightClosed.current) showRight("properties", "schematic");
         setMessage(ok ? `${probeName(snapshot, t)}: ${t.kind === "part" ? "selected" : "highlighted"} and zoomed in the schematic` : `${probeName(snapshot, t)} has no position in the schematic`);
       });
     },
