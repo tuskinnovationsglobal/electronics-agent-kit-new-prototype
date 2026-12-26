@@ -1,9 +1,8 @@
 //! Parts search / import / BOM / Fabricator preparation through the desktop command layer,
 //! headless. Distributor is replaced by a local HTTP server; the live site is never contacted.
 
-use eak_desktop::parts::{
-    fabricator_prepare, manufacturing_preview, part_standardisation, parts_import, parts_search,
-};
+use eak_desktop::exports::fabricator_bundle;
+use eak_desktop::parts::{manufacturing_preview, part_standardisation, parts_import, parts_search};
 use eak_desktop::*;
 use eak_manufacturing::distributor::{DistributorProvider, UreqFetch};
 use eak_manufacturing::provider::Resilient;
@@ -183,45 +182,46 @@ fn preview_lists_bom_and_dfm_without_writing_anything() {
 }
 
 #[test]
-fn prepare_writes_the_bundle_only_to_a_safe_user_folder() {
-    let (s, _d) = routed_project("prepare");
-    // Relative and foreign non-empty folders are refused.
-    assert!(fabricator_prepare(&s, "relative/dir")
-        .unwrap_err()
-        .contains("absolute"));
-    let foreign = tmpdir("foreign");
-    std::fs::create_dir_all(&foreign).unwrap();
-    std::fs::write(foreign.join("keep.txt"), "mine").unwrap();
-    let err = fabricator_prepare(&s, &foreign.display().to_string()).unwrap_err();
-    assert!(err.contains("not empty"), "{err}");
+fn the_bundle_goes_to_a_new_folder_and_the_project_keeps_a_copy() {
+    let (s, d) = routed_project("prepare");
+    let ready = fabricator_bundle(&s).unwrap();
+    assert!(!d.join("output").exists(), "nothing before it is saved");
+    let out = tmpdir("bundle");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("keep.txt"), "mine").unwrap();
+    let saved = eak_desktop::export_save::ExportState::load(None)
+        .save(&ready.package, None, |_| Ok(Some(out.clone())))
+        .unwrap()
+        .unwrap();
+    let r = eak_desktop::exports::record(&s, ready, saved);
+    assert_eq!(r.note, None);
+    let made = std::path::Path::new(&r.path);
+    assert_eq!(made.parent(), Some(out.as_path()));
+    assert!(made.join("fabricator-prep-manifest.json").is_file());
+    assert!(made.join("eak-package").join("manifest.json").is_file());
     assert_eq!(
-        std::fs::read_to_string(foreign.join("keep.txt")).unwrap(),
+        std::fs::read_to_string(out.join("keep.txt")).unwrap(),
         "mine"
     );
-
-    let out = tmpdir("bundle");
-    let r = fabricator_prepare(&s, &out.display().to_string()).unwrap();
-    assert!(out.join("fabricator-prep-manifest.json").is_file());
-    assert!(r.prep.manifest.statement.contains("PREPARED FOR REVIEW"));
-    assert!(r
-        .prep
+    let prep = &r.result.prep;
+    assert!(prep.manifest.statement.contains("PREPARED FOR REVIEW"));
+    assert!(prep
         .manifest
         .files
         .iter()
         .any(|f| f.name.ends_with("-Fabricator-gerbers.zip")));
-    assert_eq!(r.reports.len(), 3);
-    // Re-running into an earlier bundle is allowed.
-    fabricator_prepare(&s, &out.display().to_string()).unwrap();
-    // The default folder is inside the project.
-    let dflt = fabricator_prepare(&s, "").unwrap();
-    assert!(dflt.prep.out_dir.contains("fabricator-rev-"));
+    assert_eq!(r.result.reports.len(), 3);
+    assert!(prep.out_dir.contains("fabricator-rev-"));
+    assert!(std::path::Path::new(&prep.out_dir)
+        .join("fabricator-prep-manifest.json")
+        .is_file());
 }
 
 #[test]
 fn nothing_is_prepared_without_an_open_project() {
     let s = session();
     assert!(manufacturing_preview(&s).is_err());
-    assert!(fabricator_prepare(&s, "").is_err());
+    assert!(fabricator_bundle(&s).is_err());
 }
 
 #[test]

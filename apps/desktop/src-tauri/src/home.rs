@@ -302,6 +302,7 @@ pub fn create_project_with_brief(
                         .map(|text| Command::AddRequirement { text })
                         .collect(),
                     label: Some("Design brief from Project Home".into()),
+                    reject_if_new: vec![],
                 },
                 approval: None,
             });

@@ -12,6 +12,7 @@
 use crate::board::{self, Hole};
 use crate::clearance;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
+use crate::fill::Filler;
 use crate::interactive::{ClearanceFeedback, RouteSegment};
 use crate::router::coupled_along;
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
@@ -247,14 +248,13 @@ fn cut_pours(p: &Project, ids: &[Id]) -> Vec<String> {
     let after = copper::items(p);
     let old = |it: &&CopperItem| !new(&it.object_id);
     let before: Vec<CopperItem> = after.iter().filter(old).cloned().collect();
+    let (before, after) = (Filler::new(p, &before), Filler::new(p, &after));
     let mut out = vec![];
     for (id, z) in &p.pcb.zones {
         if nets.iter().all(|n| *n == z.net) {
             continue;
         }
-        let pieces = |copper: &[CopperItem]| {
-            copper::fill_zone(p, id, copper).map_or(0, |f| f.islands + f.removed_islands)
-        };
+        let pieces = |of: &Filler| of.fill(id).map_or(0, |f| f.islands + f.removed_islands);
         let (was, is) = (pieces(&before), pieces(&after));
         if is > was {
             out.push(format!(
@@ -464,6 +464,17 @@ impl<'a> BoardRules<'a> {
         }
     }
 
+    /// Forget copper and holes that lie wholly outside `area`.
+    pub(crate) fn keep_near(&mut self, area: &Rect) {
+        let classes = std::mem::take(&mut self.classes);
+        let copper = std::mem::take(&mut self.copper);
+        let both = copper.into_iter().zip(classes);
+        (self.copper, self.classes) = both
+            .filter(|(it, _)| it.shape.bbox().intersects(area))
+            .unzip();
+        self.holes.retain(|h| h.shape.bbox().intersects(area));
+    }
+
     /// Add a new track, so that later pieces stay clear of it.
     pub(crate) fn add_track(
         &mut self,
@@ -551,6 +562,11 @@ impl<'b> Obstacle<'b> {
         }
     }
 
+    /// Least distance new copper keeps to it.
+    pub(crate) fn required(&self) -> f64 {
+        self.need
+    }
+
     /// The copper item this is, if it is one.
     pub(crate) fn copper(&self) -> Option<&'b CopperItem> {
         match self.thing {
@@ -593,6 +609,12 @@ pub(crate) struct Obstacles<'b> {
 }
 
 impl<'b> Obstacles<'b> {
+    /// Only what matters to pieces inside `area`.
+    pub(crate) fn near(mut self, area: &Rect) -> Obstacles<'b> {
+        self.list.retain(|o| o.reach.intersects(area));
+        self
+    }
+
     /// The obstacles (all but the board outline) the piece `a`-`b`, `grow` wider on every side,
     /// is too close to, with the distances.
     pub(crate) fn hits(&self, a: Point, b: Point, grow: f64) -> Vec<(&Obstacle<'b>, f64)> {

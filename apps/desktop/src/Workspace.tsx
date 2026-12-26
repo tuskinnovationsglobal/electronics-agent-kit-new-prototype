@@ -87,6 +87,7 @@ import { currentTask, taskPhase, taskTitle, useAgentTasks } from "./agentTasks";
 import { requestFindPick, useFindReveal } from "./shell/findResults";
 import type { FindHit } from "./tools/schematic/find";
 import { whenConfirmed } from "./confirm";
+import type { Saved } from "./shell/exportSave";
 import type { OpenProject, RecentProject, Check, CheckResult, Command, ComponentDef, ConnectivityReport, Finding, CommandResponse, CopperLayer, DomainReport, EngineEvent, ExportResult, Id, LibraryEntry, ReleaseCheck, Snapshot, SyncChange } from "./types";
 
 interface Props {
@@ -160,6 +161,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const [busy, setBusy] = useState(false);
   const [baseLibrary, setLibrary] = useState<LibraryEntry[]>([]);
   const [exported, setExported] = useState<ExportResult | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [docState, setDocState] = useState(() => loadDocState(initial));
   // One view at a time by default: Schematic and PCB are separate documents; split is opt-in.
   const [split, setSplit] = useState(false);
@@ -604,11 +606,16 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     });
   const exportGerbers = () =>
     guarded(async () => {
-      const r = await track("Export manufacturing files", () => api.exportManufacturing(), (x) => `${x.manifest.files.length} files, status ${x.manifest.status}`);
-      setExported(r);
-      setOutputsSeq((n) => n + 1);
-      setMessage(`Exported ${r.manifest.files.length} files to ${r.out_dir} (${r.manifest.status}, revision ${r.manifest.revision})`);
-      await syncTo(r.manifest.revision);
+      setExportError(null);
+      const r = await track("Export manufacturing files", () => api.exportManufacturing(), (x) => `${x.files} files, status ${x.result.manifest.status}, saved to ${x.path}`).catch((e) => {
+        setExportError(String(e).replace(/^Error: /, ""));
+        // A refusal saves the reports it names: show them under Check reports.
+        setEvidenceSeq((n) => n + 1);
+        throw e;
+      });
+      if (!r) return;
+      setExported(r.result);
+      outputExported(r);
     });
   // Checks and exports run on the engine's current revision. If a terminal agent moved it past
   // the one on screen, re-render so the editor shows exactly what was evaluated.
@@ -617,10 +624,11 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     else await pullEvents();
   };
   // D3 BOM and document exports (their dialogs run the export and show the manifest).
-  const outputExported = (r: ExportResult) => {
+  const outputExported = (r: Saved<ExportResult>) => {
+    const m = r.result.manifest;
     setOutputsSeq((n) => n + 1);
-    setMessage(`Exported ${r.manifest.files.length} file(s) to ${r.out_dir} (${r.manifest.status}, revision ${r.manifest.revision})`);
-    void syncTo(r.manifest.revision).catch((e) => setMessage(String(e)));
+    setMessage(`Exported ${r.files} file(s) to ${r.path} (${m.status}, revision ${m.revision})`);
+    void syncTo(m.revision).catch((e) => setMessage(String(e)));
   };
   const undo = () => submit(() => api.undo(revision));
   const redo = () => submit(() => api.redo(revision));
@@ -881,8 +889,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const exportFindings = (c: Check, format: "csv" | "json") =>
     guarded(async () => {
       const out = await track(`Export ${c.toUpperCase()} findings (${format.toUpperCase()})`, () => api.exportFindings(c, format), (r) => r.path);
+      if (!out) return;
       setResults((old) => ({ ...old, [c]: out.result }));
-      setMessage(`${out.path.split(/[\\/]/).pop()} written: ${out.result.report.check} report for revision ${out.result.report.revision} (${out.path})`);
+      setMessage(`Saved the ${out.result.report.check} report for revision ${out.result.report.revision}: ${out.path}`);
     });
   // Design manager entry: open the page, or select the object and zoom to it in the editor it
   // belongs to (components and nets follow the active editor; nothing on the board falls back to
@@ -1260,7 +1269,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onNavigate={navigateFinding}
               onObject={navigateObject}
               onExport={exportFindings}
-              exportBlocked={!snapshot.dir ? "Save the project to a folder first: exports are written into its output folder" : busy ? "Wait for the running operation to finish" : null}
+              exportBlocked={!snapshot.dir ? "Save the project to a folder first: it keeps a copy of each export" : busy ? "Wait for the running operation to finish" : null}
               realtimeDrc={realtimeDrc}
               onRealtimeDrc={setRealtimeDrc}
               activeFinding={activeFinding}
@@ -1412,8 +1421,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
           revision={revision}
           busy={busy}
           blocked={snapshot.project.pcb.board.outline.length === 0 ? "This board has no outline yet: draw one in the PCB editor (Board outline tool) before exporting." : undefined}
+          error={exportError}
           onRun={exportGerbers}
-          onClose={() => setDialog(null)}
+          onClose={() => (setExportError(null), setDialog(null))}
         />
       )}
       {help && <ShortcutHelp actions={visibleIn(allActions, ctx).filter((a) => keysOf(a).length > 0)} editor={editorKeys(ctx)} onClose={() => setHelp(false)} />}

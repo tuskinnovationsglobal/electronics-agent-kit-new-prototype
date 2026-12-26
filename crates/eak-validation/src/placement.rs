@@ -15,7 +15,7 @@ pub struct Overlap {
     pub parts: [Id; 2],
     /// The box around what both claim.
     pub area: Rect,
-    /// The part to move, when moving is the answer: the inner one if it is too tall for a shield.
+    /// The part to move, when moving is the answer: the smaller one, or the one too tall for a shield.
     pub mover: Id,
     /// Set when the shape of the larger part may be what is wrong, not the place of the other one.
     pub enclosed: Option<Enclosed>,
@@ -60,7 +60,14 @@ pub fn overlaps(p: &Project) -> (Vec<Overlap>, Vec<String>) {
         let m = c.meeting;
         let mover = match &m.clash {
             Clash::TooTall { inner, .. } => inner.clone(),
-            _ => m.a.clone(),
+            _ => {
+                let size = |id| {
+                    let b = standing(id).and_then(|s| s.area.bbox());
+                    b.map_or(0, |b| b.width() * b.height())
+                };
+                let small = if size(&m.b) < size(&m.a) { &m.b } else { &m.a };
+                small.clone()
+            }
         };
         let enclosed = match (&m.clash, c.frame) {
             (Clash::Overlap, Some(outer)) => Some(Enclosed {

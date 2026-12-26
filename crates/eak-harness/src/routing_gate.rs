@@ -582,8 +582,17 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
     options.hold = None;
     let only = nets.as_deref().filter(|n| !n.is_empty());
     let gate = Gate::of(p, dir, only);
+    // A dry run writes nothing, so it is answered in any case and says what a real one would meet.
+    let dry = options.dry_run;
+    let stop = |asked: &[String]| match dry {
+        true => Ok(json!({
+            "a_run_now": "refused", "because": gate.blockers(), "waiver": gate.how_to_waive(),
+            "note": "this dry run covers everything asked for; the routing gate would refuse the run itself until these are fixed",
+        })),
+        false => Err(gate.refusal(asked)),
+    };
     if !gate.wide().is_empty() {
-        return Err(gate.refusal(only.unwrap_or_default()));
+        return stop(only.unwrap_or_default());
     }
     if gate.open().is_empty() {
         return Ok(match gate.waived.is_empty() {
@@ -604,7 +613,12 @@ pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> R
     let (held, left): (Vec<&String>, Vec<&String>) =
         asked.into_iter().partition(|n| hold.nets.contains(n));
     if left.is_empty() {
-        return Err(gate.refusal(only.unwrap_or_default()));
+        return stop(only.unwrap_or_default());
+    }
+    // All or nothing was asked for, and a part of it is held.
+    if options.allow_partial == Some(false) && !held.is_empty() {
+        let held: Vec<String> = held.into_iter().cloned().collect();
+        return stop(&held);
     }
     let answer = json!({
         "nets": held.iter().take(NETS).collect::<Vec<_>>(),
@@ -913,6 +927,12 @@ mod tests {
         assert_eq!(d["try"]["tool"], "MoveFootprint", "{d}");
         assert!(d["waiver"].as_str().unwrap().contains("You cannot"), "{d}");
         assert_eq!(e.project().revision, before);
+        // All or nothing: one held net refuses the run, and is named.
+        let whole = json!({"nets": ["NEAR", "FAR"], "allow_partial": false});
+        let r = call(&mut e, "AutoRoute", whole);
+        let m = r["error"]["message"].as_str().unwrap();
+        assert!(m.contains("NEAR has a pad"), "{m}");
+        assert_eq!(e.project().revision, before);
         // In a batch too, and a hold the caller sends along does not count.
         let batch = json!({"commands": [
             {"type": "AutoRoute", "nets": ["FAR"]}, {"type": "AutoRoute", "nets": ["NEAR"]}]});
@@ -1022,6 +1042,12 @@ mod tests {
         assert_eq!(d["try"]["arguments"]["definition"]["id"], "FRAME");
         let why = d["blocked_by"][0].as_str().unwrap();
         assert!(why.contains("shield frame whose courtyard is drawn filled"));
+        // A dry run is answered, and says that the run itself would be refused.
+        let dry = json!({"nets": ["IN1"], "dry_run": true});
+        let r = call(&mut e, "AutoRoute", dry);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"]["held"]["a_run_now"], "refused", "{r}");
+        assert!(!routed(&e, "IN1"));
         // Nets outside the frame are routed.
         let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"]}));
         assert_eq!(r["ok"], true, "{r}");

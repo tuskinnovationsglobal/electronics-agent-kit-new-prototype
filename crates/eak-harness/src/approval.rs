@@ -833,6 +833,7 @@ mod tests {
         Command::Batch {
             commands,
             label: None,
+            reject_if_new: Vec::new(),
         }
     }
 

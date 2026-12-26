@@ -36,7 +36,8 @@ Planes and `StitchZones` do not pass this gate.
 
 The harness puts this on the command as `hold` (nets and areas). It is in no tool schema, a value the
 caller sends is refused, and it can only take nets and room away. The person who routes in the app is not
-held. The result names what was held and why under `held`.
+held. The result names what was held and why under `held`. A run with `allow_partial: false` is refused when
+any net it asks for is held. A `dry_run` (ADR-0126) is always answered, and says when the run would be refused.
 
 **This is no loophole.** `design_stage` shows the gate as not clear (`state: held_in_part`) until the last
 finding is gone. DRC reports each overlap as an error, and the release gate does not change.

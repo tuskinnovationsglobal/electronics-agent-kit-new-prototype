@@ -916,7 +916,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. What is routed is kept when the time runs out or connections stay open. Copper that is already there is not moved unless keep_existing is false. With dry_run nothing is written and no gate has to be open. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
@@ -924,6 +924,10 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
                     ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120, or 0.4 for each pad with a net if that is more"))),
+                    ("region", nullable(route_region())),
+                    ("keep_existing", nullable(boolean("default true: never move copper that is there; false lets less important tracks be pushed aside"))),
+                    ("allow_partial", nullable(boolean("default true: keep what was routed; false: write nothing unless every connection is routed"))),
+                    ("dry_run", boolean("only report what would be routed; writes nothing")),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",
@@ -946,6 +950,11 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             D::Pcb,
             "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper.",
             obj(&[("net", nullable(string("zone net, e.g. GND; omit for every zoned net")))], &[]),
+        ),
+        ApplyFanout { .. } => (
+            D::Pcb,
+            "Lay the fan-out of a ball grid as one edit: for every ball that needs one and has room, a via beside it (or in it when vias are declared filled and capped) and the short track to it. Balls that cannot escape are listed in the warnings with what is in the way. plan_fanout shows the same plan first, without writing. Do it before AutoRoute, once the parts under the grid stand.",
+            obj(&fanout_fields(), &["footprint_id"]),
         ),
         ClearRouting { .. } => (
             D::Pcb,
@@ -1132,11 +1141,18 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         Batch { .. } => (
             D::Mixed,
-            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps; the batch needs approval for its riskiest step.",
+            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps; the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
             obj(
                 &[
                     ("commands", array(batch_step(), "steps, applied in order")),
                     ("label", nullable(string("short history label, e.g. 'Move 3 parts'"))),
+                    (
+                        "reject_if_new",
+                        array(
+                            json!({"type": "string", "enum": eak_validation::fast::RULES}),
+                            "refuse the batch if it brings a new finding of these",
+                        ),
+                    ),
                 ],
                 &["commands"],
             ),
@@ -1609,11 +1625,31 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
+                region: Some(eak_engineering::router::RouteRegion {
+                    rect: Some(eak_core::Rect {
+                        min: Point::mm(0.0, 0.0),
+                        max: Point::mm(10.0, 10.0),
+                    }),
+                    outline: None,
+                    layers: Some(vec![CopperLayer::Top]),
+                }),
+                keep_existing: Some(false),
+                allow_partial: Some(false),
+                dry_run: true,
                 ..Default::default()
             },
         },
         StitchZones {
             net: Some("GND".into()),
+        },
+        ApplyFanout {
+            footprint_id: "f".into(),
+            layers: Some(vec![CopperLayer::Top, CopperLayer::Inner(2)]),
+            via: Some(eak_engineering::fanout::ViaSize {
+                drill: 200_000,
+                diameter: 450_000,
+            }),
+            priority_nets: vec!["CLK".into()],
         },
         ClearRouting { net: None },
         SetDesignRules {
@@ -1760,6 +1796,7 @@ pub fn command_samples() -> Vec<Command> {
                 Command::annotate(),
             ],
             label: Some("Move".into()),
+            reject_if_new: vec!["DRC-003".into()],
         },
     ]
 }
@@ -1861,7 +1898,8 @@ mod tests {
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
         // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 113);
+        // ApplyFanout of ADR-0126.
+        assert_eq!(tools.len(), 114);
         for t in &tools {
             assert!(t
                 .spec
@@ -1944,7 +1982,8 @@ mod tests {
                     },
                     Command::annotate()
                 ],
-                label: None
+                label: None,
+                reject_if_new: vec![],
             }
         );
         // A malformed step is reported, not dropped.
