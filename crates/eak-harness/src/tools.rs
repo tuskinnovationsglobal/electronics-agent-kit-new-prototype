@@ -18,8 +18,9 @@
 //! harness cannot drift from the command set.
 
 use crate::context::CallContext;
+use crate::flow::Watch;
 use crate::proposal::ApplyMode;
-use eak_core::budget::{self, Budget, Stopped};
+use eak_core::budget::{self, Stopped};
 use eak_core::Project;
 use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};
@@ -208,7 +209,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, until every part is placed an area_budget (do the parts fit the board), and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -223,7 +224,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("list_footprints", Read, "PCB footprints with position, rotation, side, lock state and every pad (absolute position, size, shape, drill, net).", empty()),
-        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones and design-rule constraints (lengths in integer nm).", empty()),
+        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones, floorplan zones and design-rule constraints (lengths in integer nm).", empty()),
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
@@ -268,6 +269,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         crate::eyes::tool_specs()
             .into_iter()
             .chain([crate::kicad_export::tool_spec()])
+            .chain(crate::jobs::tool_specs())
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -722,6 +724,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                        "description": "stop after this time and return what was finished, marked partial"}),
             );
         }
+        if let (true, Some(props)) = (
+            can_be_job(&s.name),
+            s.input_schema["properties"].as_object_mut(),
+        ) {
+            props.insert(
+                "wait_s".into(),
+                json!({"type": "integer", "minimum": 0, "maximum": crate::jobs::MAX_WAIT,
+                       "description": "answer after this time with a job_id if it still runs; omit to wait for the result"}),
+            );
+        }
     }
     v
 }
@@ -759,8 +771,20 @@ fn time_limit(tool: &str, args: &Value) -> Option<u64> {
     Some(asked.unwrap_or(*default).clamp(1, MAX_SECONDS))
 }
 
+/// Tools that can run as a job: the long ones, and AutoRoute.
+pub(crate) fn can_be_job(tool: &str) -> bool {
+    can_stop(tool) || tool == "AutoRoute"
+}
+
+/// Tools a cancelled job stops.
+pub(crate) fn can_stop(tool: &str) -> bool {
+    LIMITED.iter().any(|(name, _)| *name == tool)
+}
+
 /// Tools outside the reading categories that change no design either.
-const READS: [&str; 18] = [
+const READS: [&str; 20] = [
+    crate::jobs::STATUS,
+    crate::jobs::CANCEL,
     "design_spec_schema",
     "design_procedure",
     "design_spec_get",
@@ -935,9 +959,10 @@ pub fn handle_queued(
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let limit = time_limit(tool, args);
-    let budget = Budget::new(limit.map(Duration::from_secs));
-    let shelf = spec.as_ref().is_some_and(reads_only);
-    let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
+    let time = limit.map(Duration::from_secs);
+    let saved = engine.dir().map(|_| engine.project().id.clone());
+    let budget = crate::jobs::budget(time, saved.as_deref(), ctx.job.as_deref());
+    let shelf = saved.filter(|_| spec.as_ref().is_some_and(reads_only));
     let mut call = || match &spec {
         None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
@@ -1094,6 +1119,7 @@ fn log_call(
         "cached": out["cached"],
         "partial": out.pointer("/result/partial"),
         "error_message": message,
+        "unused_cache": out.pointer("/result/unused_cache"),
         // Tells equal calls from different ones without writing down what was sent.
         "args_sha256": crate::design::fingerprint(args),
     });
@@ -1137,6 +1163,10 @@ fn dispatch(
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
         Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
+        Category::Task if [crate::jobs::STATUS, crate::jobs::CANCEL].contains(&&*spec.name) => {
+            let saved = engine.dir().map(|_| engine.project().id.as_str());
+            crate::jobs::dispatch(saved, &spec.name, args)
+        }
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),
@@ -1349,7 +1379,7 @@ fn propose_design(
             json!({"apply_mode": "propose"}),
         ));
     }
-    let (command, extra) = match file_import(engine, &spec.name, args)? {
+    let (mut command, extra) = match file_import(engine, &spec.name, args)? {
         Some(import) => import,
         None => (
             decode_command(
@@ -1360,8 +1390,8 @@ fn propose_design(
             Value::Null,
         ),
     };
-    // The same stage gate as standing mode guards a proposed PCB synchronisation (ADR-0083).
-    crate::stage::guard(engine, ctx, &command)?;
+    // The same stage gates as in standing mode guard a proposed step (ADR-0083, ADR-0122).
+    let held = crate::stage::guard(engine, ctx, &mut command)?;
     // Planned on what the session sees: the project with its own open proposal applied.
     let is_block = matches!(command, eak_runtime::Command::AddCircuitBlock { .. });
     let plan = is_block.then(|| {
@@ -1374,6 +1404,9 @@ fn propose_design(
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
     v["rerun_checks"] = json!(spec.rerun_checks);
+    if !held.is_null() {
+        v["held"] = held;
+    }
     add_fields(&mut v, extra);
     Ok(v)
 }
@@ -1408,16 +1441,22 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
-    let dry_run = is_dry_run(&spec.name, args);
-    let watch = (!dry_run).then(|| crate::flow::Watch::new(engine.project()));
+    // The checks before the edit are run last before it: a refusal must not wait for them.
     let mut plan = None;
     let mut extra = Value::Null;
+    let mut held = Value::Null;
     let mut permission = Value::Null;
-    let resp = match spec.name.as_str() {
-        "Undo" => engine.undo_own(expected, &actor),
-        "Redo" => engine.redo_own(expected, &actor),
+    let (watch, resp) = match spec.name.as_str() {
+        "Undo" => (
+            Some(Watch::new(engine.project())),
+            engine.undo_own(expected, &actor),
+        ),
+        "Redo" => (
+            Some(Watch::new(engine.project())),
+            engine.redo_own(expected, &actor),
+        ),
         name => {
-            let command = match file_import(engine, name, args)? {
+            let mut command = match file_import(engine, name, args)? {
                 Some((command, fields)) => {
                     extra = fields;
                     command
@@ -1429,9 +1468,11 @@ fn design(
                 .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
             };
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
-            crate::stage::guard(engine, ctx, &command)?;
+            // ADR-0122: a routing run is narrowed to what the routing gate lets through.
+            held = crate::stage::guard(engine, ctx, &mut command)?;
             let admission = crate::approval::admit(engine, ctx, &command)?;
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
+            let before = (!command.is_dry_run()).then(|| Watch::new(engine.project()));
             let request = CommandRequest {
                 expected_revision: expected,
                 actor,
@@ -1444,7 +1485,7 @@ fn design(
             };
             let resp = engine.execute_planned(request, crate::intake::plan_of(args));
             permission = admission.settle(engine, ctx, &resp);
-            resp
+            (before, resp)
         }
     };
     if let Some(e) = &resp.error {
@@ -1452,11 +1493,17 @@ fn design(
         if f.2.is_null() {
             f.2 = json!({"op_id": resp.op_id, "revision": resp.revision_before});
         }
+        if !held.is_null() {
+            f.2["held"] = held;
+        }
         return Err(f);
     }
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     let Some(watch) = watch else {
+        if !held.is_null() {
+            v["held"] = held;
+        }
         return Ok(v);
     };
     v["rerun_checks"] = json!(spec.rerun_checks);
@@ -1473,6 +1520,9 @@ fn design(
     }
     crate::intake::shorten(&mut v);
     v["delta"] = watch.delta(engine);
+    if !held.is_null() {
+        v["held"] = held;
+    }
     add_fields(&mut v, extra);
     add_fields(&mut v, permission);
     Ok(v)
@@ -1630,6 +1680,10 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     };
     let mut v = serde_json::to_value(&r).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["evidence_path"] = json!(path);
+    v["routing_waivers"] = json!(crate::stage::routing_waivers(
+        engine.dir(),
+        engine.project()
+    ));
     Ok(v)
 }
 
@@ -1713,7 +1767,9 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         crate::flow::release(engine).clear,
     ));
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
-    let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
+    let waivers = crate::stage::routing_waivers(engine.dir(), engine.project());
+    let p = engine.project();
+    let manifest = eak_manufacturing::compile_with_waivers(p, &refs, &waivers, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     let consistency = eak_manufacturing::readback::consistency(&out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
@@ -1796,6 +1852,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "id": p.id,
             "name": p.name,
             "dir": engine.dir(),
+            "unused_cache": engine.dir().and_then(crate::cache::old_folder),
             "revision": p.revision,
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),
@@ -1876,6 +1933,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "tracks": p.pcb.tracks.values().collect::<Vec<_>>(),
             "vias": p.pcb.vias.values().collect::<Vec<_>>(),
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
+            "floor_zones": p.pcb.floor_zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
             "axes": AXES,
@@ -2082,6 +2140,7 @@ fn history(engine: &Engine, since: u64) -> Value {
         "journal": revisions,
         "tool_calls": calls,
         "evidence": evidence,
+        "routing_waivers": crate::stage::routing_waivers(engine.dir(), engine.project()),
     })
 }
 
@@ -2108,7 +2167,7 @@ mod tests {
     #[test]
     fn a_stopped_check_is_never_a_pass() {
         let mut e = Engine::in_memory(Project::new("stopped"));
-        let over = Budget::new(Some(Duration::ZERO));
+        let over = budget::Budget::new(Some(Duration::ZERO));
         let r = budget::run(&over, || run_checks(&mut e, "all"));
         let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
         assert_eq!(v["partial"], true, "{v}");

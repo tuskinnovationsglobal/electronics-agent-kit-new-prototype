@@ -26,7 +26,10 @@ How to engineer with these tools, and what to do about each kind of finding, is 
 `eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate, and in
 `next` the one call to make now: `tool`, `arguments` and `why`. Send it as it is. When `fill_in` is
 present, first replace the values in `<>`: they are figures only the designer knows, and EAK does not
-make them up. Three gates are enforced for agents:
+make them up. Until every part has a place, `area_budget` compares the courtyard area of each sheet with
+the board (full at 70 %); settle a size in `warnings` **before** you synchronise and place (ADR-0132).
+`UpsertFloorZone` plans a part of the board for the parts of some sheets; the budget and
+`analyze_placement` then follow the floorplan. Three gates are enforced for agents:
 
 | Gate | Holds | Clear when |
 |---|---|---|
@@ -35,9 +38,18 @@ make them up. Three gates are enforced for agents:
 | `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
 A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a
-rule does not open a gate. Only a person can waive, in an interactive terminal:
-`eak gate waive <FINGERPRINT> <REASON>`. That covers `pcb_sync` findings, and release checks that could
-not run; a failing release check cannot be waived.
+rule does not open a gate. Only a person can waive, in an interactive terminal; you cannot:
+
+- `eak gate waive <FINGERPRINT> <REASON>` for `pcb_sync` findings, and for release checks that could not
+  run. A failing release check cannot be waived.
+- `eak gate waive <FINDING_ID> <REASON>`, or `part:<REF>` for all of one part, for a placement finding
+  that holds `routing` (a courtyard overlap, a part off the board). The router then goes on; DRC and the
+  release still report the finding. The waiver ends when one of the parts moves or changes.
+
+A placement finding holds only the nets with a pad on the parts it names, and its own area (ADR-0122).
+`AutoRoute` routes the other nets and lists under `held` what it left out and why; ask for `nets`
+elsewhere on the board meanwhile. `details.blockers` lists every blocker by kind. If many parts lie inside
+one courtyard, that library courtyard is wrong (a frame or shield): correct it, do not move the parts.
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
 there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a
@@ -80,8 +92,15 @@ revision, wait for nobody and keep nobody waiting; the answer names the revision
 - Long tools take `max_seconds`. When it is over they answer with `partial: true`, `covered` and
   `not_covered`; `errors` is then `null`. That is not a pass. Call again with more time: finished
   checks are not repeated.
+- A long tool blocks until it is done; that is all most agents need. With `wait_s` it answers after
+  that time at the latest, with its result or with a `job_id`. `job_status {"job_id", "wait_s"}`
+  gives the state (`running`, `done`, `failed`, `cancelled`, `lost`), the phase, and the tool's
+  answer in `answer`; `job_cancel {"job_id"}` stops it. AutoRoute takes `wait_s` too, but as an edit
+  it is not cancelled: `Undo` it. Jobs are kept for a day.
 - `cached: true` means the same input was checked before, in `compute_ms`. The files are in
-  `.eak-cache/` in the project folder, which may be deleted at any time. An export checks again.
+  `%LOCALAPPDATA%\EAK\cache\<project id>\` (Linux `~/.cache/eak/`, macOS `~/Library/Caches/EAK/`),
+  which may be deleted at any time. An export checks again. A `.eak-cache` folder in a project is
+  from an earlier version and not used; `eak info` names it in `unused_cache`.
 
 ## Live synchronisation (terminal → editor)
 
@@ -254,8 +273,8 @@ copy with your proposal applied. The rule table is at the top of
 DRC tells you what breaks a rule, not whether the placement makes sense. Render the board and open
 the pictures **after placement** and again **after routing**:
 
-1. `eak render-board [VIEW] --json` (tool `render_board {view?, formats?, highlight_nets?,
-   show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
+1. `eak render-board [VIEW] --json` (tool `render_board {view?, region?, nets?,
+   include_unplaced?, formats?, highlight_nets?, show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
    returns their paths, the board's bounding box and, per view, the `tracks`, `vias`, `zones` and
    `holes` drawn and the number of `unrouted` connections on the whole board. A later render of the
    same view and revision replaces the file.
@@ -264,6 +283,8 @@ the pictures **after placement** and again **after routing**:
    `layer:drills`. The bottom view and single bottom layers are mirrored: they show the board from
    below. The rulers give board coordinates in millimetres in every view, so you can read a
    position off the picture and use it in a command.
+   The picture shows the board; parts that still wait beside it are listed in `unplaced`, by sheet.
+   To look closer give a `region` (`[x0, y0, x1, y1]`, nm, y up) or `nets` to crop to.
 3. After placement look for parts off the board or on top of each other, connectors away from
    their edge, decoupling capacitors far from their pins, and long or crossing dashed yellow lines
    (unrouted connections). Move parts and render again before you route.

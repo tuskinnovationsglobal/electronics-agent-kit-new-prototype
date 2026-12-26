@@ -80,6 +80,22 @@ pub struct GateResult {
     pub bound_to_this_revision: bool,
 }
 
+/// A person's decision to let the router pass a placement finding (ADR-0122). It changes no gate of
+/// the package: it is on record because copper was routed while the finding was open.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateWaiver {
+    pub gate: String,
+    pub finding: String,
+    pub message: String,
+    pub reason: String,
+    pub waived_by_person: String,
+    pub ts_ms: u64,
+    /// Revision the person looked at.
+    pub revision: u64,
+    /// False once the finding is gone or one of its parts moved or changed.
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
     pub project_id: String,
@@ -94,6 +110,9 @@ pub struct Manifest {
     pub hardware_validation: HardwareValidation,
     pub gates: Vec<GateResult>,
     pub blocking_reasons: Vec<String>,
+    /// What a person waived at the routing gate, also when the waiver has ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_waivers: Vec<GateWaiver>,
     pub files: Vec<FileEntry>,
     pub statement: String,
     pub not_verified: Vec<String>,
@@ -183,6 +202,16 @@ fn refuse_sealed(out_dir: &Path) -> Result<(), String> {
 
 /// Generate and validate a manufacturing package in `out_dir`.
 pub fn compile(p: &Project, reports: &[&Report], out_dir: &Path) -> Result<Manifest, String> {
+    compile_with_waivers(p, reports, &[], out_dir)
+}
+
+/// [`compile`] with the routing waivers on record, which the manifest lists (ADR-0122).
+pub fn compile_with_waivers(
+    p: &Project,
+    reports: &[&Report],
+    waivers: &[GateWaiver],
+    out_dir: &Path,
+) -> Result<Manifest, String> {
     refuse_sealed(out_dir)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let input = project_hash(p);
@@ -190,7 +219,7 @@ pub fn compile(p: &Project, reports: &[&Report], out_dir: &Path) -> Result<Manif
         return Err("cannot compile manufacturing outputs without a board outline".into());
     }
     let (gates, blocking) = release_gates(p, reports);
-    files_and_manifest(p, input, gates, blocking, out_dir)
+    files_and_manifest(p, input, gates, blocking, waivers, out_dir)
 }
 
 /// [`compile`] with the land-pattern tables and fabrication limits on record (ADR-0054).
@@ -207,7 +236,7 @@ pub fn compile_with_footprints(
         return Err("cannot compile manufacturing outputs without a board outline".into());
     }
     let (gates, blocking, _) = release_gates_with_footprints(p, reports, footprints);
-    files_and_manifest(p, input, gates, blocking, out_dir)
+    files_and_manifest(p, input, gates, blocking, &[], out_dir)
 }
 
 /// The release gate of a package for this revision: the supplied ERC, DRC, MECH and DFM
@@ -482,6 +511,7 @@ fn files_and_manifest(
     input: String,
     gates: Vec<GateResult>,
     blocking: Vec<String>,
+    waivers: &[GateWaiver],
     out_dir: &Path,
 ) -> Result<Manifest, String> {
     let stem = file_stem(p);
@@ -655,6 +685,7 @@ fn files_and_manifest(
         hardware_validation: HardwareValidation::NotValidated,
         gates,
         blocking_reasons: blocking,
+        routing_waivers: waivers.to_vec(),
         files: entries,
         statement: statement_of(status),
         not_verified: not_verified(),

@@ -18,7 +18,7 @@ const FOUND: usize = 15;
 
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
-    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision."),
+    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision, and the revision you planned on, if older, as planned_at_revision. Omit project_dir for the session's project."),
     ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
@@ -309,17 +309,16 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
+    if let Some(p) = schema.pointer_mut("/properties/expected_revision") {
+        *p = json!({"type": "integer", "description": "current revision"});
+    }
+    // The bounds and defaults of these two are in describe_tool, and a call is held to them.
     for (key, text) in [
-        ("project_dir", "session default"),
-        ("expected_revision", "current revision"),
-        (crate::tools::PLANNED_AT, "if older"),
         ("max_seconds", "stop then, with what is finished"),
+        ("wait_s", "then answer with a job_id"),
     ] {
-        let shared = schema.pointer_mut(&format!("/properties/{key}"));
-        if let Some(p) = shared.and_then(Value::as_object_mut) {
-            p.insert("description".into(), json!(text));
-            // `describe_tool` has the range, and a call is checked against it.
-            p.remove("minimum");
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            *p = json!({"type": "integer", "description": text});
         }
     }
     for (_, key, kind, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {
@@ -327,9 +326,13 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
             *p = json!({"type": [kind, "null"], "description": text});
         }
     }
-    // Its name says it; 40 tools carry it.
-    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
-        p.remove("description");
+    // `project_info`, the first call, says what these are for; 40 tools carry them.
+    for key in ["project_dir", "project_id", crate::tools::PLANNED_AT] {
+        let shared = schema.pointer_mut(&format!("/properties/{key}"));
+        if let Some(Value::Object(p)) = shared {
+            p.remove("description");
+            p.remove("minimum");
+        }
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }

@@ -30,8 +30,9 @@ COMMANDS:
   guide                         print the agent guide
   playbook                      print the engineering playbook and its decision tree
   stage                         the design stage, what holds each gate, what to do next
-  gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
-                                interactive terminal only)
+  gate waive <FP> <REASON>      go ahead in spite of the PCB gate; with a finding id or
+                                part:REF, let the router pass a placement finding
+                                (a person, in an interactive terminal only)
   allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
                                 (a person, in an interactive terminal only)
   approvals [list]              deletions agents ask a person for; approve them in the EAK app
@@ -67,6 +68,8 @@ COMMANDS:
                                 project library, unverified; ARGS_JSON holds the other
                                 import_kicad_part arguments (symbol_name, pin_map, ...)
   history [SINCE_REV]           journal, tool calls, evidence
+  job [ID]                      the jobs of the project, or the state and answer of one
+                                (a long tool called with wait_s returns the ID)
   export [REV]                  compile the manufacturing package
   export-kicad                  write a KiCad copy (board, schematic, rules) under output/, and
                                 list what they leave out
@@ -293,7 +296,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 (Some("waive"), Some(fp), Some(reason)) if !reason.is_empty() => {
                     crate::stage::waive_cli(&ctx, &fp, &reason.join(" "))
                 }
-                _ => usage("gate waive <FINGERPRINT> <REASON>"),
+                _ => usage("gate waive <FINGERPRINT|FINDING[,FINDING...]|part:REF> <REASON>"),
             };
         }
         "allow-destructive" => return crate::approval::allow_cli(&ctx, a(1).as_deref()),
@@ -315,6 +318,17 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Some(name) => (crate::listing::DESCRIBE.into(), json!({"tool": name})),
             None => ("list_tools".into(), json!({})),
         },
+        // The worker of a job (`jobs::spawn`), not a command for people.
+        "job-run" => {
+            return match (ctx.project.dir.as_deref(), a(1)) {
+                (Some(dir), Some(id)) => crate::jobs::run(dir, &id),
+                _ => 2,
+            };
+        }
+        "job" => (
+            crate::jobs::STATUS.into(),
+            a(1).map_or(json!({}), |id| json!({"job_id": id})),
+        ),
         "proposals" => ("proposal_list".into(), json!({})),
         "info" => ("project_info".into(), json!({})),
         "requirements" => ("get_requirements".into(), json!({})),

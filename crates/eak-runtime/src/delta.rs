@@ -25,6 +25,7 @@ const COLLECTIONS: &[&[&str]] = &[
     &["pcb", "vias"],
     &["pcb", "zones"],
     &["pcb", "regions"],
+    &["pcb", "floor_zones"],
     &["pcb", "texts"],
     &["pcb", "dimensions"],
     &["pcb", "cutouts"],

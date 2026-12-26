@@ -682,7 +682,11 @@ struct Names {
 impl Names {
     fn read(&mut self, v: &Value, key: &str) {
         match v {
-            Value::Object(m) => m.iter().for_each(|(k, x)| self.read(x, k)),
+            // What the routing gate holds back (ADR-0122) is not something the caller named.
+            Value::Object(m) => m
+                .iter()
+                .filter(|(k, _)| *k != "hold")
+                .for_each(|(k, x)| self.read(x, k)),
             Value::Array(a) => a.iter().for_each(|x| self.read(x, key)),
             Value::String(s) => match key {
                 "net" | "net_a" | "net_b" | "nets" | "positive" | "negative" | "ground"

@@ -7,7 +7,8 @@
 use crate::command::Command as C;
 use crate::engine::{Actor, CommandRequest, CommandResponse, Engine};
 use eak_core::{
-    CopperLayer, Enclosure, Id, LabelKind, PadKind, Point, Rating, Rotation, ViaSpanRule,
+    CopperLayer, Enclosure, Id, LabelKind, NetLabel, PadKind, Point, Project, Rating, Rotation,
+    Sheet, SymbolInstance, ViaSpanRule,
 };
 use eak_engineering::copper::{self, CopperItem, ItemKind};
 use eak_engineering::pad_via::PadVias;
@@ -427,4 +428,102 @@ pub fn declare_check_inputs(engine: &mut Engine) -> Result<(), String> {
         b.run(inputs)?;
     }
     Ok(())
+}
+
+/// Copper parts of [`parts_on_sheets`], in the order they repeat: mostly passives, as on a real
+/// board, with an IC or a connector every few parts.
+const MIX: [&str; 12] = [
+    "R_0402",
+    "C_0402",
+    "C_0603",
+    "R_0603",
+    "ATTINY85_SOIC-8",
+    "C_0402",
+    "R_0402",
+    "C_0805",
+    "AO4406A_SO-8",
+    "C_0603",
+    "R_0603",
+    "CONN_1x02_P2.54",
+];
+
+/// A synthetic project of `parts` symbols spread over `sheets` sheets and joined by net labels,
+/// with a `width` x `height` mm board and nothing on the board yet. For tests of how the engine
+/// scales; it is no circuit and does not pass ERC. Built in memory, never written to a folder.
+pub fn parts_on_sheets(parts: usize, sheets: usize, width: f64, height: f64) -> Project {
+    let mut p = Project::new("Scale fixture");
+    p.schematic.sheets.clear();
+    for s in 0..sheets.max(1) {
+        let id = format!("sheet{s}");
+        let sheet = Sheet {
+            id: id.clone(),
+            name: format!("Function {}", s + 1),
+            width: 841_000_000,
+            height: 594_000_000,
+            format: None,
+            order: s as u32,
+        };
+        p.schematic.sheets.insert(id, sheet);
+    }
+    let per_sheet = parts.div_ceil(sheets.max(1)).max(1);
+    for i in 0..parts {
+        let part = MIX[i % MIX.len()];
+        if !p.library.contains_key(part) {
+            let def = eak_core::builtin::get(part).expect("a built-in part");
+            p.library.insert(part.into(), def);
+        }
+        let sheet_id = format!("sheet{}", i / per_sheet);
+        let at = i % per_sheet;
+        let symbol = SymbolInstance {
+            id: format!("sym{i:04}"),
+            sheet_id: sheet_id.clone(),
+            component_id: part.into(),
+            refdes: format!("X{i}"),
+            value: String::new(),
+            position: Point::mm(
+                50.8 + 50.8 * (at % 14) as f64,
+                50.8 + 38.1 * (at / 14) as f64,
+            ),
+            rotation: Rotation::R0,
+            mirror: false,
+            field_visibility: Default::default(),
+            field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
+        };
+        let pins: Vec<String> = p.library[part]
+            .symbol
+            .pins
+            .iter()
+            .map(|x| x.number.clone())
+            .collect();
+        for (k, pin) in pins.iter().enumerate() {
+            let name = match k {
+                0 => format!("N{}", i / 3),
+                1 => "GND".into(),
+                2 => "+3V3".into(),
+                _ => format!("S{}", (i + k) / 5),
+            };
+            let label = NetLabel {
+                id: format!("lab{i:04}_{k}"),
+                sheet_id: sheet_id.clone(),
+                name,
+                position: p.pin_position(&symbol, pin).expect("a pin of the part"),
+                kind: LabelKind::Net,
+                scope: Default::default(),
+                power_style: None,
+                orientation: None,
+            };
+            p.schematic.labels.insert(label.id.clone(), label);
+        }
+        p.schematic.symbols.insert(symbol.id.clone(), symbol);
+    }
+    p.pcb.board.outline = vec![
+        Point::mm(0.0, 0.0),
+        Point::mm(width, 0.0),
+        Point::mm(width, height),
+        Point::mm(0.0, height),
+    ];
+    p
 }

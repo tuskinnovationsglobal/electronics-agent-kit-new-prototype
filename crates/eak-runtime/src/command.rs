@@ -496,6 +496,14 @@ pub enum Command {
         #[serde(default)]
         side: Option<Side>,
     },
+    /// Move several footprints as one, keeping their arrangement (ADR-0132): turned by `rotate`
+    /// about the middle of the box around them, then shifted by `by`. All of them or none.
+    MoveFootprints {
+        footprint_ids: Vec<Id>,
+        by: Point,
+        #[serde(default)]
+        rotate: Option<Rotation>,
+    },
     SetFootprintLocked {
         footprint_id: Id,
         locked: bool,
@@ -606,6 +614,26 @@ pub enum Command {
     DeleteRegion {
         region_id: Id,
     },
+    /// Plan a part of the board for the parts of some sheets (ADR-0132); replaces the floorplan
+    /// zone of the same name. `sheets` are sheet ids or names. The area budget and the placement
+    /// analysis follow the floorplan; it restricts nothing.
+    UpsertFloorZone {
+        name: String,
+        outline: Vec<Point>,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        sheets: Vec<String>,
+    },
+    /// Remove a floorplan zone, by name or id (ADR-0132).
+    DeleteFloorZone {
+        zone: String,
+    },
+    /// How full of courtyards an area may be in the area budget, in percent; null = EAK's default
+    /// (ADR-0132).
+    SetCourtyardFillLimit {
+        percent: Option<f64>,
+    },
     /// Add text on a silk or documentation layer (ADR-0042).
     AddPcbText {
         layer: DrawLayer,
@@ -625,6 +653,18 @@ pub enum Command {
         position: Point,
         #[serde(default)]
         rotation: Option<Rotation>,
+    },
+    /// Change a board text; omitted fields keep their value (ADR-0132).
+    EditPcbText {
+        text_id: Id,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        size: Option<Nm>,
+        #[serde(default)]
+        stroke_width: Option<Nm>,
+        #[serde(default)]
+        layer: Option<DrawLayer>,
     },
     DeletePcbText {
         text_id: Id,
@@ -708,6 +748,9 @@ pub enum Command {
         /// A routed net whose length the pair should have.
         #[serde(default)]
         match_to: Option<String>,
+        /// See [`AutoRouteOptions::hold`]; a pair that is held itself never gets here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold: Option<RouteHold>,
     },
     /// Lengthen the tracks of a routed net, or of the short nets of a length group, with bumps
     /// (ADR-0126). Nothing is shortened.
@@ -1018,6 +1061,73 @@ pub struct AutoRouteOptions {
     /// Answer with what the run would do and write nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    /// What the routing gate holds back from this run (ADR-0122). The harness sets it; it is in no
+    /// tool schema, and it only ever takes nets and room away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<RouteHold>,
+}
+
+/// Nets and areas an automatic run leaves alone because of an open placement finding (ADR-0122).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteHold {
+    /// Nets with a pad on a part the finding names.
+    pub nets: Vec<String>,
+    pub areas: Vec<HeldArea>,
+}
+
+/// No new track or via enters this area.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldArea {
+    /// The finding it belongs to.
+    pub finding: String,
+    /// Empty = every copper layer.
+    pub layers: Vec<CopperLayer>,
+    pub outline: Vec<Point>,
+}
+
+impl RouteHold {
+    /// Whether an area for `net` with this outline would touch what is held.
+    fn meets(&self, net: &str, outline: &[Point]) -> bool {
+        let Some(b) = Rect::from_points(outline) else {
+            return false;
+        };
+        let mut held = self
+            .areas
+            .iter()
+            .filter_map(|a| Rect::from_points(&a.outline));
+        self.nets.iter().any(|n| n == net) || held.any(|a| a.intersects(&b))
+    }
+
+    /// The nets the run may route: those asked for (or all) without the held ones.
+    fn allowed(&self, p: &Project, asked: &Option<Vec<String>>) -> Vec<String> {
+        let all: BTreeSet<String> = match asked {
+            Some(nets) => nets.iter().cloned().collect(),
+            None => p
+                .pcb
+                .footprints
+                .values()
+                .flat_map(|f| f.pad_nets.values().cloned())
+                .collect(),
+        };
+        all.into_iter().filter(|n| !self.nets.contains(n)).collect()
+    }
+
+    /// Draw the held areas as keep-outs on the router's copy of the board.
+    fn block(&self, board: &mut Project) {
+        for (i, a) in self.areas.iter().enumerate() {
+            let id = format!("route_hold_{i}");
+            let region = Region {
+                id: id.clone(),
+                name: format!("open placement finding {}", a.finding),
+                outline: a.outline.clone(),
+                layers: a.layers.clone(),
+                forbid: [RegionObject::Tracks, RegionObject::Vias].into(),
+                min_track_width: None,
+                max_track_width: None,
+            };
+            board.pcb.regions.insert(id, region);
+        }
+    }
 }
 
 /// Finest and coarsest routing grid `AutoRoute` accepts.
@@ -1182,6 +1292,7 @@ impl Command {
             | FlipSymbol { .. }
             | AddNetLabel { .. }
             | MoveFootprint { .. }
+            | MoveFootprints { .. }
             | SetFootprintLocked { .. }
             | Annotate { .. }
             | SetSymbolValue { .. }
@@ -1199,6 +1310,7 @@ impl Command {
             | SetSheetFormat { .. }
             | AddPcbText { .. }
             | MovePcbText { .. }
+            | EditPcbText { .. }
             | DeletePcbText { .. }
             | AddDimension { .. }
             | DeleteDimension { .. }
@@ -1248,6 +1360,9 @@ impl Command {
             | MoveVia { .. }
             | EditZone { .. }
             | AddRegion { .. }
+            | UpsertFloorZone { .. }
+            | DeleteFloorZone { .. }
+            | SetCourtyardFillLimit { .. }
             | AddBoardCutout { .. }
             | SetOutlineArc { .. }
             | AutoPlace { .. }
@@ -1331,7 +1446,7 @@ pub enum CommandError {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncChange {
-    /// Create the footprint of a symbol that has none (staged outside the board).
+    /// Create the footprint of a symbol that has none (parked beside the board).
     AddFootprint { symbol_id: Id },
     /// Remove a footprint whose symbol no longer exists (`symbol_id` is the footprint's).
     RemoveFootprint { symbol_id: Id },
@@ -1412,6 +1527,12 @@ pub fn sync_changes(before: &Project, after: &Project) -> Vec<SyncChange> {
         });
     }
     out
+}
+
+fn parked_note(parts: usize) -> String {
+    format!(
+        "{parts} new footprint(s) parked beside the board, grouped by sheet; they are not placed yet (AutoPlace with only_unplaced, or MoveFootprint)"
+    )
 }
 
 pub struct Applied {
@@ -2847,6 +2968,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 )));
             }
             p.schematic.sheets.remove(sheet_id);
+            for z in p.pcb.floor_zones.values_mut() {
+                z.sheets.retain(|s| s != sheet_id);
+            }
         }
         ReorderSheets { sheet_ids } => {
             let mut given: Vec<&Id> = sheet_ids.iter().collect();
@@ -3979,7 +4103,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // drag); otherwise edge numbers change meaning and the edges become straight.
             let keep = points.len() == p.pcb.board.outline.len()
                 && validate_outline_arcs(points, &p.pcb.board.outline_arcs).is_empty();
+            let waiting = p.unplaced();
             p.pcb.board.outline = points.clone();
+            let moved = crate::parking::step_aside(p, &waiting);
+            if moved > 0 {
+                warnings.push(format!(
+                    "{moved} part(s) without a place on the board were parked where it now reaches; they moved beside it again"
+                ));
+            }
             if !keep && !p.pcb.board.outline_arcs.is_empty() {
                 p.pcb.board.outline_arcs.clear();
                 warnings.push(
@@ -4011,10 +4142,6 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push(format!("removed footprint {o} (symbol deleted)"));
                 p.pcb.footprints.remove(&o);
             }
-            let staging_x = eak_core::Rect::from_points(&p.pcb.board.outline)
-                .map(|r| r.max.x + 5_000_000)
-                .unwrap_or(0);
-            let mut staging_y = 0;
             let symbols: Vec<SymbolInstance> = p.schematic.symbols.values().cloned().collect();
             for s in symbols {
                 let def = p.library[&s.component_id].clone();
@@ -4063,20 +4190,21 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                                 symbol_id: s.id.clone(),
                                 component_id: s.component_id.clone(),
                                 refdes: s.refdes.clone(),
-                                position: Point::new(staging_x, staging_y),
+                                position: Point::new(0, 0),
                                 rotation: Rotation::R0,
                                 side: Side::Top,
                                 pad_nets,
                                 locked: false,
                             },
                         );
-                        staging_y += def.footprint.courtyard_half_h * 2 + 1_000_000;
                         created.push(id);
                     }
                 }
             }
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!("{} new footprint(s) staged outside the board; place them (AutoPlace or manual)", created.len()));
+                warnings.push(parked_note(created.len()));
+                warnings.extend(eak_engineering::area_budget::budget(p).warnings);
             }
         }
         SyncSchematicToPcbSelected { changes } => {
@@ -4165,13 +4293,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // Keep the full sync's notes that concern what was applied or left out (parts it
             // would not place), and say how much is left.
             warnings.extend(all.warnings.into_iter().filter(|w| {
-                !w.starts_with("removed footprint") && !w.contains("new footprint(s) staged")
+                !w.starts_with("removed footprint") && !w.contains("new footprint(s) parked")
             }));
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!(
-                    "{} new footprint(s) staged outside the board; place them (AutoPlace or manual)",
-                    created.len()
-                ));
+                warnings.push(parked_note(created.len()));
             }
             if chosen.len() < possible.len() {
                 warnings.push(format!(
@@ -4207,6 +4333,51 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             if !p.pcb.tracks.is_empty() {
                 warnings.push("existing tracks are not dragged with the footprint; run DRC".into());
+            }
+        }
+        MoveFootprints {
+            footprint_ids,
+            by,
+            rotate,
+        } => {
+            let ids: BTreeSet<&Id> = footprint_ids.iter().collect();
+            let mut around: Option<Rect> = None;
+            for id in &ids {
+                let fp = p.pcb.footprints.get(*id);
+                let fp = fp.ok_or_else(|| CommandError::NotFound(format!("footprint {id}")))?;
+                if fp.locked {
+                    return Err(CommandError::Precondition(format!(
+                        "{} is locked; nothing was moved",
+                        fp.refdes
+                    )));
+                }
+                let own = p.footprint_box(fp);
+                around = Some(around.map_or(own, |a| a.union(&own)));
+            }
+            let turn = rotate.unwrap_or_default();
+            let Some(around) = around else {
+                return Err(CommandError::Invalid("footprint_ids is empty".into()));
+            };
+            if turn == Rotation::R0 && *by == Point::new(0, 0) {
+                return Err(CommandError::NothingTo(
+                    "move: neither a shift nor a turn is given".into(),
+                ));
+            }
+            let middle = Point::new(
+                (around.min.x + around.max.x) / 2,
+                (around.min.y + around.max.y) / 2,
+            );
+            for id in ids {
+                if let Some(fp) = p.pcb.footprints.get_mut(id) {
+                    let from = fp.position.minus(middle);
+                    fp.position = middle.plus(turn.apply(from)).plus(*by);
+                    let degrees = fp.rotation.degrees() + turn.degrees();
+                    fp.rotation = Rotation::from_degrees(degrees.into()).unwrap_or_default();
+                }
+            }
+            if !p.pcb.tracks.is_empty() {
+                warnings
+                    .push("existing tracks are not dragged with the footprints; run DRC".into());
             }
         }
         SetFootprintLocked {
@@ -4577,6 +4748,60 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 .remove(region_id)
                 .ok_or_else(|| CommandError::NotFound(format!("region {region_id}")))?;
         }
+        UpsertFloorZone {
+            name,
+            outline,
+            owner,
+            sheets,
+        } => {
+            let name = name.trim().to_string();
+            let mut ids: Vec<Id> = vec![];
+            for given in sheets {
+                let mut all = p.schematic.sheets.values();
+                let id = match p.schematic.sheets.get(given) {
+                    Some(s) => &s.id,
+                    None => all
+                        .find(|s| s.name == *given)
+                        .map(|s| &s.id)
+                        .ok_or_else(|| {
+                            CommandError::NotFound(format!("sheet {given} (give an id or a name)"))
+                        })?,
+                };
+                ids.push(id.clone());
+            }
+            let known = p.pcb.floor_zones.values().find(|z| z.name == name);
+            let known = known.map(|z| z.id.clone());
+            let id = known.clone().unwrap_or_else(|| new_id("flz"));
+            let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+            let z = FloorZone {
+                id: id.clone(),
+                name,
+                outline: outline.clone(),
+                owner: owner.map(str::to_string),
+                sheets: ids,
+            };
+            refuse_problems(z.validate())?;
+            p.pcb.floor_zones.insert(id.clone(), z);
+            if known.is_none() {
+                created.push(id);
+            }
+        }
+        DeleteFloorZone { zone } => {
+            let mut all = p.pcb.floor_zones.values();
+            let id = all
+                .find(|z| z.id == *zone || z.name == *zone)
+                .map(|z| z.id.clone())
+                .ok_or_else(|| CommandError::NotFound(format!("floor zone {zone}")))?;
+            p.pcb.floor_zones.remove(&id);
+        }
+        SetCourtyardFillLimit { percent } => {
+            if percent.is_some_and(|v| v == 0.0 || !(0.0..=100.0).contains(&v)) {
+                return Err(CommandError::Invalid(
+                    "percent must be above 0 and at most 100".into(),
+                ));
+            }
+            p.constraints.courtyard_fill_limit_pct = *percent;
+        }
         AddPcbText {
             layer,
             position,
@@ -4617,6 +4842,33 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             t.position = *position;
             t.rotation = r;
+        }
+        EditPcbText {
+            text_id,
+            text,
+            size,
+            stroke_width,
+            layer,
+        } => {
+            let t = p
+                .pcb
+                .texts
+                .get_mut(text_id)
+                .ok_or_else(|| CommandError::NotFound(format!("PCB text {text_id}")))?;
+            let mut next = t.clone();
+            if let Some(v) = text {
+                next.text = v.clone();
+            }
+            next.size = size.unwrap_or(next.size);
+            next.stroke_width = stroke_width.unwrap_or(next.stroke_width);
+            next.layer = layer.unwrap_or(next.layer);
+            if next == *t {
+                return Err(CommandError::NothingTo(
+                    "edit: the text already is like this".into(),
+                ));
+            }
+            refuse_problems(next.validate())?;
+            *t = next;
         }
         DeletePcbText { text_id } => {
             p.pcb
@@ -4816,12 +5068,21 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "set a board outline before routing".into(),
                 ));
             }
-            let settings = route_options(p, nets, options)?;
+            let mut settings = route_options(p, nets, options)?;
             // Areas for the nets that carry the load come first, so that the router works around
             // them. Only when the whole board is routed: a filtered call touches its nets, or its
             // region, alone.
+            let hold = options.hold.clone().unwrap_or_default();
             if nets.is_none() && options.region.is_none() {
                 for pour in eak_engineering::power_pour::plan(p) {
+                    if hold.meets(&pour.net, &pour.outline) {
+                        warnings.push(format!(
+                            "power pour: {} on {} was not drawn: an open placement finding holds that net or area",
+                            pour.net,
+                            pour.layer.name()
+                        ));
+                        continue;
+                    }
                     let id = new_id("zon");
                     warnings.push(format!(
                         "power pour: {} on {}, {:.1} A ({}) needs {:.1} mm of copper; DRC-008 checks its necks",
@@ -4845,7 +5106,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
             // No track may end up in the antenna area of a part (DRC-021).
-            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let mut board = eak_engineering::placement_intel::with_part_keepouts(p);
+            hold.block(&mut board);
+            if !hold.nets.is_empty() {
+                settings.nets = Some(hold.allowed(p, nets));
+            }
             let res = router::route(&board, &settings);
             let mut report = res.report();
             report.dry_run = options.dry_run;
@@ -5050,6 +5315,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             layer,
             via_points,
             match_to,
+            hold,
         } => {
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
@@ -5079,7 +5345,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 max_seconds: None,
             };
             // No track may end up in the antenna area of a part (DRC-021).
-            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let mut board = eak_engineering::placement_intel::with_part_keepouts(p);
+            hold.iter().for_each(|h| h.block(&mut board));
             let res = router::route_pair(&board, &ask).map_err(|why| {
                 CommandError::Precondition(format!(
                     "the pair of {pair} was not routed, and nothing was written: {why}"

@@ -415,43 +415,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
             );
         }
     }
-    for fp in p.pcb.footprints.values() {
-        let Some(def) = p.library.get(&fp.component_id) else {
-            continue;
-        };
-        let mut expected: BTreeMap<String, String> = BTreeMap::new();
-        for (pin, pads) in &def.pin_map {
-            if let Some(net) = nl.pin_net.get(&(fp.symbol_id.clone(), pin.clone())) {
-                let single = nl
-                    .nets
-                    .get(net)
-                    .is_none_or(|n| n.pins.len() + n.label_ids.len() <= 1);
-                if !single {
-                    for pad in pads {
-                        expected.insert(pad.clone(), net.clone());
-                    }
-                }
-            }
-        }
-        if expected != fp.pad_nets {
-            f.push(
-                finding(
-                    "DRC-010",
-                    Error,
-                    format!(
-                        "{} pad nets differ from the schematic netlist (run schematic → PCB sync)",
-                        fp.refdes
-                    ),
-                    vec![fp.id.clone(), fp.symbol_id.clone()],
-                    Some(fp.position),
-                )
-                .fix(format!(
-                    "Run schematic → PCB sync to update the pad nets of {} from the schematic, then re-check the copper connected to its pads.",
-                    fp.refdes
-                )),
-            );
-        }
-    }
+    f.extend(crate::placement::stale_pad_nets(p, &nl));
 
     clock.lap("DRC-010/011");
     // DRC-012: dangling track ends.
