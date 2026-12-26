@@ -913,7 +913,9 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
         }
         progress(|| {
             let (left, took) = (open.len(), took.as_secs_f64());
-            format!("AutoRoute: {left} connection(s) open after {took:.1} s, their nets go first now")
+            format!(
+                "AutoRoute: {left} connection(s) open after {took:.1} s, their nets go first now"
+            )
         });
         let (next, left) = settle(p, &opts, &first);
         if left.len() < open.len() {
@@ -3222,7 +3224,10 @@ fn violation_hiding(
                 mm(edge)
             ));
         }
-        if env.region.is_some_and(|r| !scope::holds(r, (a, b), s.radius)) {
+        if env
+            .region
+            .is_some_and(|r| !scope::holds(r, (a, b), s.radius))
+        {
             return Some(format!(
                 "{} on {} would leave the region of this run",
                 me.label(),
