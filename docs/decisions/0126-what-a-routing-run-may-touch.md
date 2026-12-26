@@ -1,0 +1,56 @@
+# ADR-0126: What a routing run may touch, and how long it takes
+
+Status: accepted (2026-12-27). Extends ADR-0080.
+
+## Context
+
+`AutoRoute` worked on the whole board or on named nets. It could not be kept to one area, moved tracks
+that were already there without being asked, and said why a connection was open only after a run that
+the routing gate allowed. A run given 20 s took twice that: the pair router and the last try of each net
+did not look at the clock, and nothing was set aside for the analysis that follows the search. A run
+whose process was killed kept nothing, because the project is written once, when the command ends.
+
+## Decision
+
+- **`region`**: a rectangle or polygon, with an optional set of layers. A pad belongs to the region when
+  its centre is inside. Only connections between such pads are routed. Of a net that crosses the
+  boundary the part inside is joined, and the net is listed in `crossing_region`; what is open outside is
+  not a failure of the run. New tracks and vias lie wholly inside. A through via still passes every layer.
+  Power pours are planned only for a run without `nets` and without `region`.
+- **`keep_existing`** (default true): copper that is there never moves. Before, less important tracks
+  could be pushed aside as a last resort; that now needs `keep_existing: false`.
+- **`allow_partial`** (default true, as before): false refuses the command and writes nothing unless every
+  connection asked for is routed.
+- **`dry_run`**: the same run and the same `route` report, with nothing written, no new revision and
+  nothing to undo. Its class is `ReadOnly`, it needs no open gate and no lock, and it is refused inside a
+  `Batch`.
+- **`analyze_unrouted`** (read tool): each open net tried alone against the copper on the board. Nets it had
+  no time for are listed as not evaluated, never as blocked.
+- **Tracks in the way have names.** An open connection that only existing tracks or vias close is
+  `blocked_by_routes` with their nets. Before, it was `no_path` through "fixed copper".
+- **`max_seconds` covers the whole run.** The time the analysis afterwards needs is estimated from the first
+  analysis and kept back. New negotiation ends at five sixths of the rest, and every search stops at its end.
+  Declared pairs may use two fifths of it. A run gets one second of searching at least.
+- **A killed run keeps its finished nets.** While `AutoRoute` runs, the engine writes the nets that are
+  complete and conflict with nothing to `route-checkpoint.json`, at most every two seconds, and deletes the
+  file when the command ends. If it is still there and the parts, layers and rules are the same, the next
+  `AutoRoute` takes over each saved net that passes the exact check and names them in `resumed`. The project
+  file is still written only by a command that ended.
+
+`router::with_hooks` hands a run its stop flag, its seed and a place to save. A job runner sets the stop flag
+to end a run early with what it has.
+
+## Alternatives
+
+1. Commit after every pass. Rejected: one command would make many revisions and undo steps, and a pass can
+   take a net out again.
+2. Write the saved nets when a project is opened. Rejected: opening would change the design.
+3. Cut a crossing net at the boundary and end it there. Rejected: a loose end is not a connection, and the
+   place for it depends on what is routed outside later.
+
+## Consequences
+
+- No change to the IR. `AutoRoute` files and journals without the new fields read as before, but a replay
+  no longer pushes tracks aside.
+- `analyze_routing` runs its preview for 60 s at most, or half of its `max_seconds`.
+- A result that used its time up depends on the machine, as before.

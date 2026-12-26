@@ -671,6 +671,7 @@ pub fn apply(
         command: Command::Batch {
             commands,
             label: Some(label),
+            reject_if_new: vec![],
         },
         approval: Some(Approval {
             approved_by: by.label(),
@@ -781,9 +782,14 @@ pub(crate) fn propose(
         None => new_proposal(engine, ctx, ""),
     };
     // A batch becomes its steps: the proposal is applied as one batch, and batches do not nest.
-    let commands = match command {
-        Command::Batch { commands, .. } => commands,
-        c => vec![c],
+    // What the batch was to be held to is checked below, on the copy.
+    let (commands, guard) = match command {
+        Command::Batch {
+            commands,
+            reject_if_new,
+            ..
+        } => (commands, reject_if_new),
+        c => (vec![c], vec![]),
     };
     if p.steps.len() + commands.len() > MAX_STEPS {
         return Err(fail(&CommandError::Invalid(format!(
@@ -810,6 +816,7 @@ pub(crate) fn propose(
     let mut created = vec![];
     let mut changes = vec![];
     let mut warnings = vec![];
+    let unguarded = (!guard.is_empty()).then(|| sim.project.clone());
     for (k, c) in commands.into_iter().enumerate() {
         let before = sim.project.clone();
         let (res, ids) = eak_core::with_id_script(&[], || command::apply(&mut sim.project, &c));
@@ -835,6 +842,9 @@ pub(crate) fn propose(
     let problems = eak_core::integrity::check(&sim.project);
     if !problems.is_empty() {
         return Err(fail(&CommandError::Integrity(problems.join("; "))));
+    }
+    if let Some(before) = unguarded {
+        command::reject_new(&before, &sim.project, &guard).map_err(|e| fail(&e))?;
     }
     p.updated_ms = now();
     let event = if first_new == 0 {

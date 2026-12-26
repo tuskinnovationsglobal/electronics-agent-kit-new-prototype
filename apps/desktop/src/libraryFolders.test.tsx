@@ -44,7 +44,7 @@ beforeEach(() => {
           problems: [],
         };
       case "user_library_export":
-        return `${a.folder}/Demo.eak-library.json`;
+        return { id: 1, path: "/out/Demo.eak-library.json", is_folder: false, can_open: false, files: 1, record_dir: null, note: null, result: null };
       case "user_library_import":
         return { library: "Demo", imported: 1, rejected: [["BAD", "content hash does not match the payload"]], maturity_not_kept: ["CLAIM"] };
     }
@@ -82,10 +82,9 @@ describe("LibraryFolders", () => {
     const exp = screen.getByRole("button", { name: "Export library…" }) as HTMLButtonElement;
     expect(exp.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Library to export"), { target: { value: "Demo" } });
-    dialog = "/out";
     fireEvent.click(exp);
     await screen.findByText("Saved /out/Demo.eak-library.json");
-    expect(calls.find((c) => c.cmd === "user_library_export")?.args).toEqual({ library: "Demo", folder: "/out" });
+    expect(calls.find((c) => c.cmd === "user_library_export")?.args).toEqual({ library: "Demo" });
 
     dialog = "/in/Demo.eak-library.json";
     fireEvent.click(screen.getByRole("button", { name: "Import a library file…" }));

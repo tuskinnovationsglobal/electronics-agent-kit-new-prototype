@@ -1,19 +1,20 @@
 // Output dialogs (slice D3). Export BOM: column picker, column order and headers, per-column
 // sort, grouping, filter rules and CSV/XLSX, with a preview the engine computes from the same
-// configuration it exports. Export schematic and netlist: schematic PDF/SVG and IPC-D-356/JSON
-// netlists. Both run ERC, DRC, MECH and DFM on the current revision first; the folder's manifest
-// lists every file and is DRAFT unless the release gate passes (never "manufacturing-ready").
+// configuration it exports. Export schematic and netlist: schematic PDF/SVG/PNG and IPC-D-356/JSON
+// netlists. Both run ERC, DRC, MECH and DFM on the current revision first, then ask where to save;
+// the manifest lists every file and is DRAFT unless the release gate passes.
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ExportPanel } from "../ExportPanel";
 import type { BomConfig, BomFormat, BomTable, ExportResult, OutputRequest } from "../types";
+import type { Saved } from "./exportSave";
 import { BOM_FIELDS, FILTER_OPS, defaultBomConfig, fieldLabel, loadBomConfig, moveColumn, saveBomConfig, toggleColumn, updateColumn, updateRule } from "./bomConfig";
 
 interface Common {
   revision: number;
   /** Another engine command is running (the export waits for it). */
   busy: boolean;
-  onExported: (r: ExportResult) => void;
+  onExported: (r: Saved<ExportResult>) => void;
   onClose: () => void;
 }
 
@@ -64,7 +65,8 @@ export function BomExportDialog({ revision, busy, onExported, onClose }: Common)
     setError(null);
     try {
       const r = await api.exportBom(config, format);
-      setResult(r);
+      if (!r) return;
+      setResult(r.result);
       onExported(r);
     } catch (e) {
       setError(message(e));
@@ -86,7 +88,7 @@ export function BomExportDialog({ revision, busy, onExported, onClose }: Common)
           </button>
         </div>
         <p className="muted hint">
-          Runs ERC, DRC, MECH and DFM on revision {revision}, then writes the BOM and its configuration into <code>output/rev-{revision}/bom</code>. The manifest lists both files and is DRAFT unless every gate passes. Stock and prices come only from stored Distributor records.
+          Runs ERC, DRC, MECH and DFM on revision {revision}, then asks where to save the BOM. The project keeps a copy with its configuration and manifest in <code>output/rev-{revision}/bom</code>, DRAFT unless every gate passes. Stock and prices come only from stored Distributor records.
         </p>
 
         <fieldset aria-label="Columns">
@@ -262,12 +264,13 @@ export function BomExportDialog({ revision, busy, onExported, onClose }: Common)
 const DOCUMENTS: readonly { key: keyof OutputRequest; label: string; title: string }[] = [
   { key: "schematic_pdf", label: "Schematic PDF", title: "One page per sheet, with a title block (project, sheet, revision, date, status, design hash)" },
   { key: "schematic_svg", label: "Schematic SVG", title: "One SVG file per sheet, with the same title block" },
+  { key: "schematic_png", label: "Schematic PNG", title: "One PNG picture per sheet, 4096 pixels on its long side, with the same title block" },
   { key: "ipc_d_356", label: "IPC-D-356 netlist", title: "Bare-board electrical test netlist for the fabricator: every PCB pad and via with its net" },
   { key: "netlist_json", label: "JSON netlist", title: "Components and schematic nets with their pins, plus the PCB pad nets" },
 ];
 
 export function DocumentExportDialog({ revision, busy, onExported, onClose }: Common) {
-  const [request, setRequest] = useState<OutputRequest>({ schematic_pdf: true, schematic_svg: false, ipc_d_356: true, netlist_json: false });
+  const [request, setRequest] = useState<OutputRequest>({ schematic_pdf: true, schematic_svg: false, schematic_png: false, ipc_d_356: false, netlist_json: false });
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -278,7 +281,8 @@ export function DocumentExportDialog({ revision, busy, onExported, onClose }: Co
     setError(null);
     try {
       const r = await api.exportDocuments(request);
-      setResult(r);
+      if (!r) return;
+      setResult(r.result);
       onExported(r);
     } catch (e) {
       setError(message(e));
@@ -296,7 +300,7 @@ export function DocumentExportDialog({ revision, busy, onExported, onClose }: Co
           </button>
         </div>
         <p className="muted hint">
-          Runs ERC, DRC, MECH and DFM on revision {revision}, then writes the chosen documents into <code>output/rev-{revision}/documents</code>. The manifest lists every file and is DRAFT unless every gate passes; the documents carry the same label.
+          Runs ERC, DRC, MECH and DFM on revision {revision}, then asks where to save: one file is saved under the name you choose, several go into a new folder in the folder you choose. The documents are DRAFT unless every gate passes. The project keeps a copy in <code>output/rev-{revision}/documents</code>.
         </p>
         <fieldset aria-label="Outputs">
           <legend>Outputs</legend>

@@ -114,7 +114,7 @@ describe("ECO review dialog", () => {
   it("Select all toggles every change; Apply is offered only with all checked; Escape closes", () => {
     const onApply = vi.fn();
     const onClose = vi.fn();
-    render(<EcoPreviewDialog preview={preview} busy={false} onApply={onApply} onExport={vi.fn(async () => "x")} onClose={onClose} />);
+    render(<EcoPreviewDialog preview={preview} busy={false} onApply={onApply} onExport={vi.fn(async () => null)} onClose={onClose} />);
     const dlg = screen.getByRole("dialog", { name: "Update PCB: review changes" });
     expect(within(dlg).getByText("U1 not placed on the PCB: pin 3 has no pad")).toBeTruthy();
     const apply = within(dlg).getByRole("button", { name: "Apply changes" }) as HTMLButtonElement;
@@ -135,7 +135,7 @@ describe("ECO review dialog", () => {
 
   it("with some changes unchecked, Apply sends only the checked ones and says how many", () => {
     const onApply = vi.fn();
-    render(<EcoPreviewDialog preview={preview} busy={false} onApply={onApply} onExport={vi.fn(async () => "x")} onClose={vi.fn()} />);
+    render(<EcoPreviewDialog preview={preview} busy={false} onApply={onApply} onExport={vi.fn(async () => null)} onClose={vi.fn()} />);
     const dlg = screen.getByRole("dialog", { name: "Update PCB: review changes" });
     fireEvent.click(within(dlg).getByRole("checkbox", { name: "Apply Add Footprint R2" }));
     const apply = within(dlg).getByRole("button", { name: "Apply changes" }) as HTMLButtonElement;

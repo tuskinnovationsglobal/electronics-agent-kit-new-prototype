@@ -7,6 +7,7 @@
 
 use crate::command::{apply, Command, CommandError, OperationClass};
 use crate::delta::{self, Change};
+use crate::route_checkpoint;
 use crate::store::{self, EntryKind, EntryState, JournalEntry, ProjectLock, RecoveryReport};
 use eak_core::{Id, Project};
 use serde::{Deserialize, Serialize};
@@ -386,6 +387,71 @@ impl Engine {
         );
         Ok(())
     }
+    /// The project as it was at an earlier revision, worked out from the journal.
+    pub fn project_at(&self, revision: u64) -> Result<Project, String> {
+        let now = self.project.revision;
+        if revision > now {
+            return Err(format!(
+                "revision {revision} is not reached yet: this is {now}"
+            ));
+        }
+        if revision == now {
+            return Ok(Project::clone(&self.project));
+        }
+        let dir = self.dir.as_deref().ok_or("the project has no journal")?;
+        let journal = store::read_journal(dir);
+        let committed: std::collections::BTreeSet<&str> = journal
+            .iter()
+            .filter(|e| e.state == EntryState::Committed)
+            .map(|e| e.op_id.as_str())
+            .collect();
+        // An undo or redo is journalled without its changes: they are those of the entry it takes
+        // back, found the way `rebuild_history` finds them.
+        let (mut undo, mut redo): (Vec<&JournalEntry>, Vec<&JournalEntry>) = (vec![], vec![]);
+        // (revision, its changes, whether they were taken back)
+        let mut steps: Vec<(u64, &[Change], bool)> = vec![];
+        let kept = |e: &&JournalEntry| {
+            e.state == EntryState::Pending && committed.contains(e.op_id.as_str())
+        };
+        for e in journal.iter().filter(kept) {
+            let (from, to) = match e.kind {
+                EntryKind::Undo => (&mut undo, &mut redo),
+                EntryKind::Redo => (&mut redo, &mut undo),
+                EntryKind::Do | EntryKind::Restore => {
+                    steps.push((e.revision_after, &e.changes[..], false));
+                    undo.push(e);
+                    redo.clear();
+                    continue;
+                }
+            };
+            let done = from
+                .pop()
+                .ok_or("the journal does not say what was undone")?;
+            to.push(done);
+            let back = matches!(e.kind, EntryKind::Undo);
+            steps.push((e.revision_after, &done.changes[..], back));
+        }
+        let mut p = Project::clone(&self.project);
+        // A read-only view may stand behind the end of the journal.
+        let known = steps.into_iter().rev().filter(|(after, ..)| *after <= now);
+        for (after, changes, back) in known {
+            if after <= revision {
+                break;
+            }
+            if after != p.revision {
+                return Err(format!("the journal has no revision {}", p.revision));
+            }
+            p = delta::apply(&p, changes, !back)?;
+            p.revision = after - 1;
+        }
+        match p.revision == revision {
+            true => Ok(p),
+            false => Err(format!(
+                "the journal does not reach back to revision {revision}"
+            )),
+        }
+    }
+
     pub fn events_since(&self, seq: u64) -> Vec<Event> {
         self.events()
             .events
@@ -524,7 +590,13 @@ impl Engine {
                     }
                 }
                 let mut next = Project::clone(&self.project);
-                let applied = apply(&mut next, &req.command)?;
+                let dir = self.dir.as_deref();
+                let applied = route_checkpoint::guarded(dir, &self.project, &req.command, || {
+                    apply(&mut next, &req.command)
+                })?;
+                if req.command.is_dry_run() {
+                    return Ok((next, applied, vec![]));
+                }
                 let problems = eak_core::integrity::check(&next);
                 if !problems.is_empty() {
                     return Err(CommandError::Integrity(problems.join("; ")));
@@ -537,6 +609,12 @@ impl Engine {
                 Ok((next, applied, changes))
             })();
         match result {
+            // Nothing changed, so nothing is written and nothing can be undone.
+            Ok((_, applied, _)) if req.command.is_dry_run() => {
+                resp.accepted = true;
+                resp.warnings = applied.warnings;
+                resp.route = applied.route;
+            }
             Ok((next, applied, changes)) => {
                 let actor = req.actor.label();
                 if let Err(e) = self.commit(next, EntryKind::Do, None, &op, &actor, &name, &changes)
