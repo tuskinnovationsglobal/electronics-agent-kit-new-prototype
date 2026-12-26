@@ -536,14 +536,14 @@ fn mcp_stdio_round_trip() {
     assert_eq!(env["tool"], "AddRequirement");
     assert_eq!(env["project"]["revision"], 2);
     // Describing one adds it to the listing, which the server announces after the reply.
-    let described = rpc(call("describe_tool", json!({"tool": "SetDiffPair"})));
+    let described = rpc(call("describe_tool", json!({"tool": "SetViaSpans"})));
     let shape = &described["result"]["structuredContent"]["result"]["input_schema"];
     assert!(shape["properties"].is_object(), "{described}");
     let next = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}));
     assert_eq!(next["method"], "notifications/tools/list_changed");
     let list = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}));
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert!(tools.iter().any(|t| t["name"] == "SetDiffPair"));
+    assert!(tools.iter().any(|t| t["name"] == "SetViaSpans"));
     drop(stdin);
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(root);

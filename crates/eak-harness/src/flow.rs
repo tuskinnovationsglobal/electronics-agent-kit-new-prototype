@@ -241,7 +241,14 @@ const SIGNAL_TRANSISTOR_A: f64 = 1.0;
 fn loaded_nets(p: &Project) -> Vec<String> {
     let mut out: BTreeSet<String> = gates::power_nets(p).into_iter().collect();
     let built = netlist::build(p);
-    for n in built.nets.values().filter(|n| !power::is_reference_net(&n.name)) {
+    for n in built
+        .nets
+        .values()
+        .filter(|n| !power::is_reference_net(&n.name))
+    {
+        if n.pins.len() < 2 && n.label_ids.is_empty() {
+            continue; // a pin that is connected to nothing
+        }
         let loaded = n.pins.iter().any(|pin| {
             let part = p.schematic.symbols.get(&pin.symbol_id);
             let Some(def) = part.and_then(|s| p.library.get(&s.component_id)) else {
@@ -342,8 +349,7 @@ fn outline_step(p: &Project) -> Step {
     let w = up5((area / FILL * 4.0 / 3.0).sqrt().max(longest + 4.0));
     let h = up5((area / FILL / w).max(longest.min(w) * 0.5));
     let (x, y) = (w as i64 * MM, h as i64 * MM);
-    let points =
-        json!([{"x": 0, "y": 0}, {"x": x, "y": 0}, {"x": x, "y": y}, {"x": 0, "y": y}]);
+    let points = json!([{"x": 0, "y": 0}, {"x": x, "y": 0}, {"x": x, "y": y}, {"x": 0, "y": y}]);
     let why = format!("the board has no outline. The parts' courtyards take {area:.0} mm2; this {w:.0} x {h:.0} mm rectangle would be {:.0} % full on one side. Use the size in the requirements if they give one; above about 60 % plan parts on both sides or a larger board", area / (w * h) * 100.0);
     Step::new("outline", "SetBoardOutline", json!({"points": points}), why)
 }
@@ -370,7 +376,11 @@ fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
     let off = off_board(p);
     if let Some((first, id)) = off.first() {
         let names: Vec<String> = off.iter().map(|(r, _)| r.to_string()).collect();
-        let why = format!("{} part(s) are not on the board: {}", off.len(), listed(&names));
+        let why = format!(
+            "{} part(s) are not on the board: {}",
+            off.len(),
+            listed(&names)
+        );
         if off.len() == p.pcb.footprints.len() {
             return Some(Step::new("placement", "AutoPlace", json!({}), why));
         }
@@ -384,7 +394,12 @@ fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
     let overlap = facts.board_findings("DRC-007");
     let f = overlap.first()?;
     let id = f.objects.first()?;
-    let why = format!("{} ({}); {} overlap(s) in all", f.message, f.id, overlap.len());
+    let why = format!(
+        "{} ({}); {} overlap(s) in all",
+        f.message,
+        f.id,
+        overlap.len()
+    );
     Some(move_step("placement", id, why))
 }
 
@@ -399,8 +414,14 @@ fn ground(p: &Project) -> Option<String> {
 /// A keep-out for the first module antenna that has none.
 fn antenna_step(p: &Project) -> Option<Step> {
     let board = &p.pcb.board.outline;
-    let (x0, x1) = (board.iter().map(|q| q.x).min()?, board.iter().map(|q| q.x).max()?);
-    let (y0, y1) = (board.iter().map(|q| q.y).min()?, board.iter().map(|q| q.y).max()?);
+    let (x0, x1) = (
+        board.iter().map(|q| q.x).min()?,
+        board.iter().map(|q| q.x).max()?,
+    );
+    let (y0, y1) = (
+        board.iter().map(|q| q.y).min()?,
+        board.iter().map(|q| q.y).max()?,
+    );
     for fp in p.pcb.footprints.values() {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
@@ -466,7 +487,12 @@ fn planes(p: &Project) -> Option<Step> {
 /// Ground on the outer layers, once the signals are routed.
 fn outer_pour(p: &Project) -> Option<Step> {
     let net = ground(p)?;
-    let poured = |l: CopperLayer| p.pcb.zones.values().any(|z| z.layer == l && is_ground(&z.net));
+    let poured = |l: CopperLayer| {
+        p.pcb
+            .zones
+            .values()
+            .any(|z| z.layer == l && is_ground(&z.net))
+    };
     let open: Vec<CopperLayer> = CopperLayer::OUTER
         .into_iter()
         .filter(|l| !poured(*l))
@@ -565,7 +591,8 @@ pub(crate) fn release_data(p: &Project) -> Vec<Step> {
     }
     if c.max_component_height.is_none() {
         let args = json!({"max_component_height": "<nm>"});
-        let why = "no height limit is declared, so mechanical fit is UNKNOWN; take it from the enclosure";
+        let why =
+            "no height limit is declared, so mechanical fit is UNKNOWN; take it from the enclosure";
         let step = Step::new("release_data", "SetDesignRules", args, why);
         out.push(step.fill(&["max_component_height"]));
     }
@@ -576,7 +603,10 @@ pub(crate) fn release_data(p: &Project) -> Vec<Step> {
 fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option<Step> {
     let f = r.findings.iter().find(|f| f.severity == Severity::Error)?;
     let advice = f.suggested_fix.as_deref().unwrap_or("");
-    let why = format!("{} error(s); first {}: {}. {advice}", r.errors, f.id, f.message);
+    let why = format!(
+        "{} error(s); first {}: {}. {advice}",
+        r.errors, f.id, f.message
+    );
     if let Some(call) = fix(p, f) {
         let tool = call["tool"].as_str().unwrap_or_default().to_string();
         // The same repair twice in a row changes nothing: show the findings instead.
@@ -587,7 +617,11 @@ fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option
             }
             let open = args.to_string().contains('<');
             let step = Step::new(name, &tool, args, why);
-            return Some(if open { step.fill(&["the values in <>"]) } else { step });
+            return Some(if open {
+                step.fill(&["the values in <>"])
+            } else {
+                step
+            });
         }
     }
     let (tool, args) = match r.check.as_str() {
@@ -677,9 +711,16 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     if !output(format!("rev-{}", p.revision)) {
         let why = match clear {
             true => "nothing holds the release",
-            false => "the release is held (see gates.release); a draft shows a person what is still open",
+            false => {
+                "the release is held (see gates.release); a draft shows a person what is still open"
+            }
         };
-        return Step::new("outputs", "export_manufacturing", json!({"draft": !clear}), why);
+        return Step::new(
+            "outputs",
+            "export_manufacturing",
+            json!({"draft": !clear}),
+            why,
+        );
     }
     let why = "the outputs of this revision are written: report what was exported, what is unverified and what needs a person";
     Step::new("report", "run_gates", json!({}), why)
@@ -817,22 +858,32 @@ impl Release {
 pub(crate) struct Watch {
     /// `None` on a board too large to check twice for every edit.
     before: Option<Arc<Facts>>,
-    rules: Vec<Finding>,
+    rules: Vec<String>,
 }
 
 /// Where the project's own design rules are below the fabrication profile.
-fn rules_below_profile(p: &Project) -> Vec<Finding> {
+fn rules_below_profile(p: &Project) -> Vec<String> {
     let mut bare = p.clone();
     // Only the rule values: the drawn copper is judged by run_check with dfm.
     bare.pcb.tracks.clear();
     bare.pcb.vias.clear();
     bare.pcb.zones.clear();
     bare.pcb.footprints.clear();
-    let report = dfm::run(&bare, &profile(p));
-    let below = report.findings.into_iter();
+    let fab = profile(p);
+    let found = dfm::run(&bare, &fab).findings.into_iter();
+    let mut below: Vec<String> = found
+        .map(|f| f.message)
+        .filter(|m| m.contains("below the fabricator minimum"))
+        .collect();
+    // DFM measures the drawn tracks, not the rule they will be drawn with.
+    let width = to_mm(p.constraints.min_track_width);
+    if width + 1e-9 < fab.min_track_width_mm {
+        below.push(format!(
+            "project minimum track width {width:.3} mm is below the fabricator minimum {:.3} mm",
+            fab.min_track_width_mm
+        ));
+    }
     below
-        .filter(|f| f.message.contains("below the fabricator minimum"))
-        .collect()
 }
 
 fn small(p: &Project) -> bool {
@@ -891,12 +942,8 @@ impl Watch {
             "fixed": {"count": gone.len(), "by_rule": count(&gone)},
             "now": now,
         });
-        let known: BTreeSet<&str> = self.rules.iter().map(|f| f.message.as_str()).collect();
-        let below: Vec<String> = rules_below_profile(p)
-            .into_iter()
-            .filter(|f| !known.contains(f.message.as_str()))
-            .map(|f| f.message)
-            .collect();
+        let mut below = rules_below_profile(p);
+        below.retain(|m| !self.rules.contains(m));
         if !below.is_empty() {
             v["below_fabrication_profile"] = json!({"profile": profile(p).id, "rules": below,
                 "note": "the board cannot be released against this profile with these rules"});
@@ -1014,7 +1061,11 @@ mod tests {
             );
             assert_eq!(r["ok"], true, "{next} answered {r}");
         }
-        assert_eq!(steps.last().map(String::as_str), Some("report"), "{steps:?}");
+        assert_eq!(
+            steps.last().map(String::as_str),
+            Some("report"),
+            "{steps:?}"
+        );
         let at = |s: &str| steps.iter().position(|x| x == s);
         for pair in [
             ("requirements", "schematic"),
@@ -1025,7 +1076,10 @@ mod tests {
             ("placement", "pour"),
             ("pour", "outputs"),
         ] {
-            assert!(at(pair.0).is_some() && at(pair.0) < at(pair.1), "{pair:?} in {steps:?}");
+            assert!(
+                at(pair.0).is_some() && at(pair.0) < at(pair.1),
+                "{pair:?} in {steps:?}"
+            );
         }
     }
 
@@ -1057,7 +1111,10 @@ mod tests {
         let m = r["error"]["message"].as_str().unwrap();
         assert!(m.contains("no current is declared for VIN"), "{m}");
         let batch = json!({"commands": [{"type": "AutoRoute"}]});
-        assert_eq!(b.call("Batch", batch)["error"]["details"]["gate"], "routing");
+        assert_eq!(
+            b.call("Batch", batch)["error"]["details"]["gate"],
+            "routing"
+        );
         assert_eq!(b.e.project().revision, before);
         // The call it offers is refused as long as the designer has not filled it in.
         let offered = r["error"]["details"]["try"]["arguments"].clone();
@@ -1092,7 +1149,10 @@ mod tests {
             let at = json!({"x": x, "y": 101_600_000});
             let r = b.ok("PlaceSymbol", json!({"component_id": part, "position": at}));
             let id = r["created"][0].clone();
-            b.ok("LabelPin", json!({"symbol_id": id, "pin": "1", "name": net}));
+            b.ok(
+                "LabelPin",
+                json!({"symbol_id": id, "pin": "1", "name": net}),
+            );
         }
         let mut p = b.e.project().clone();
         assert!(loaded_nets(&p).is_empty(), "a pin header carries a signal");
@@ -1106,14 +1166,20 @@ mod tests {
     fn an_edit_reports_what_it_broke_and_what_it_fixed() {
         let mut b = Bench::new();
         let at = json!({"x": 101_600_000, "y": 101_600_000});
-        let r = b.ok("PlaceSymbol", json!({"component_id": "R_0603", "position": at}));
+        let r = b.ok(
+            "PlaceSymbol",
+            json!({"component_id": "R_0603", "position": at}),
+        );
         assert_eq!(r["delta"]["new"]["by_rule"]["ERC-001"], 2, "{r}");
         let first = &r["delta"]["new"]["first"][0];
         assert_eq!(first["fix"]["tool"], "LabelPin", "{r}");
         let id = r["created"][0].clone();
         let r = b.ok("SetNoConnect", json!({"symbol_id": id, "pin": "1"}));
         assert_eq!(r["delta"]["fixed"]["by_rule"]["ERC-001"], 1, "{r}");
-        assert!(r["delta"]["now"]["erc"].as_str().unwrap().starts_with("1 error(s)"));
+        assert!(r["delta"]["now"]["erc"]
+            .as_str()
+            .unwrap()
+            .starts_with("1 error(s)"));
     }
 
     #[test]
@@ -1139,7 +1205,11 @@ mod tests {
         let refs: Vec<&Report> = reports.iter().collect();
         assert_eq!(rel.reasons, eak_manufacturing::release_gates(&p, &refs).1);
         assert!(!rel.clear);
-        assert!(rel.reasons.iter().any(|r| r.contains("UNKNOWN")), "{:?}", rel.reasons);
+        assert!(
+            rel.reasons.iter().any(|r| r.contains("UNKNOWN")),
+            "{:?}",
+            rel.reasons
+        );
         let s = b.ok("design_stage", json!({}));
         let total = s["gates"]["release"]["blocked_by_total"].as_u64().unwrap();
         assert_eq!(total as usize, rel.reasons.len());

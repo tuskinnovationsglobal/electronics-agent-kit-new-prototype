@@ -125,7 +125,8 @@ pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
     }
     let mut details = r.json(p);
     details["stage"] = json!("pcb");
-    details["next"] = json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
+    details["next"] =
+        json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
     if !r.failing {
         details["waiver"] = json!(format!(
             "no check fails, but some could not run. Only a person can accept that, in an interactive terminal: eak gate waive {} \"<reason>\"",
