@@ -17,6 +17,7 @@ import { buildBoard, disposeGeometry, Skins } from "./boardModel";
 import { buildScene, explodeScene, modelStatus, surfaceOf, type BoardScene, type ModelStatus } from "./scene";
 import { evictModel, loadModel, modelKey } from "./modelLoader";
 import { modelToWorld } from "./modelTransform";
+import { isGenericModel } from "./packages";
 import { PartsModel } from "./partsModel";
 import { FOV, Stage } from "./stage";
 import { publishView3d } from "./controls";
@@ -579,6 +580,8 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       : hovered
         ? [hovered.refdes, hovered.pkg.value, hovered.pkg.footprint].filter(Boolean).join(" · ")
         : (saved ?? "Left-drag orbit · right-drag pan · wheel zoom · click a part to select it");
+  // Parts drawn from their pads and courtyard only, and not replaced by their own model file.
+  const generic = useMemo(() => (board?.parts ?? []).filter((p) => isGenericModel(p.pkg) && !loads[p.footprintId]?.ok).map((p) => p.refdes), [board, loads]);
   const selPart = scene?.parts.find((p) => p.footprintId === selectedFp) ?? null;
   // Without WebGL the camera and measure controls cannot do anything: they say so instead.
   const noGl = webgl ? null : "Unavailable: WebGL is not available in this window";
@@ -706,7 +709,12 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
             <div className="v3d-note">
               {scene.outline.length < 3 && <div>No board outline set: the board is not drawn.</div>}
               <div>{scene.source === "engine" ? "Copper, zone fills, holes and silkscreen are the same board geometry DRC checks." : "Board geometry not loaded yet: copper is drawn from the project and zone fills and silkscreen are not shown."}</div>
-              <div>Generated models show the package type, not the exact part.</div>
+              <div>Generated models show the package type, not the exact part. A visual aid, not a mechanical check.</div>
+              {generic.length > 0 && (
+                <div role="note" aria-label="Generic models">
+                  Generic model, footprint not recognised (attach a model file to replace it): {generic.join(", ")}.
+                </div>
+              )}
               {scene.missing.length > 0 && <div>Height approximate, none in the library: {scene.missing.join(", ")}.</div>}
             </div>
           )}

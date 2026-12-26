@@ -1,4 +1,5 @@
-// Materials of the generated component models (ADR-0086), shared by every part of one viewer.
+// The palette of the generated component models (ADR-0086), shared by every part of one viewer. All
+// part colours and finishes are in this table; the board and the lighting do not read it.
 import * as THREE from "three";
 
 interface Finish {
@@ -39,6 +40,14 @@ const FINISH = {
   housing: { color: 0xe9e4d6, rough: 0.55 },
   terminal: { color: 0x2c7d46, rough: 0.5 },
   cavity: { color: 0x0a0b0c, rough: 0.9 },
+  white: { color: 0xecebe6, rough: 0.5 },
+  brass: { color: 0xc9a24a, rough: 0.35, metal: 1 },
+  copper: { color: 0xb8653a, rough: 0.35, metal: 1 },
+  silicon: { color: 0x2b2e35, rough: 0.22, coat: 0.5 },
+  blue: { color: 0x1f4fa0, rough: 0.45 },
+  red: { color: 0xb02a24, rough: 0.5 },
+  glass: { color: 0xdfe8ea, rough: 0.08, coat: 1, opacity: 0.35 },
+  tape: { color: 0xd8b13a, rough: 0.45, coat: 0.2 },
 } satisfies Record<string, Finish>;
 
 export type MaterialKey = keyof typeof FINISH | `lens:${string}`;

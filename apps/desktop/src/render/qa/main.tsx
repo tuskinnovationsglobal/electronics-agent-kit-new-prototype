@@ -333,7 +333,7 @@ function mount3d(p: URLSearchParams) {
   const host = document.getElementById("root")!;
   host.style.cssText = "width:1600px;height:1000px;display:grid";
   const t0 = performance.now();
-  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} />);
+  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} parts={p.get("parts")} loose={p.get("loose") === "1"} />);
   shown3d = (async () => {
     while (!document.querySelector('[data-geometry="engine"]')) await frame();
     // Two frames on: the first one with the board has been drawn.

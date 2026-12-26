@@ -25,10 +25,12 @@ jobs:
         run: |
           npm ci
           npx tsc --noEmit || true
-          npx vitest run src/viewer3d
+          npx vitest run src/viewer3d src/render -u
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: patch
-          path: rust.patch
+          path: |
+            rust.patch
+            apps/desktop/src/viewer3d/fixtures/coverage.md
           if-no-files-found: ignore

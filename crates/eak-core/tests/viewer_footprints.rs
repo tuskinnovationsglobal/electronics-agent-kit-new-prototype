@@ -82,9 +82,22 @@ fn family_specs() -> Vec<(String, PackageSpec)> {
     }
     // Forms the examples do not show and boards use often.
     for name in [
-        "TSSOP-14", "HTSSOP-16 EP3x3", "TSOP-54 10.16x22.2 P0.8", "TQFP-32 7x7 P0.8", "LQFP-144 20x20 P0.5",
-        "QFN-48 7x7 P0.5 EP5.6x5.6", "WLCSP-25 2.1x2.1 P0.4", "DIP-28", "HEADER-2x07 P2.0", "HEADER-1x06 P1.27",
-        "HEADER-2x20 P2.54", "TERMINAL-1x03 P3.5", "TERMINAL-1x02 P10.16", "CAP-RADIAL-5", "CAP-RADIAL-16", "IND-12.5x12.5",
+        "TSSOP-14",
+        "HTSSOP-16 EP3x3",
+        "TSOP-54 10.16x22.2 P0.8",
+        "TQFP-32 7x7 P0.8",
+        "LQFP-144 20x20 P0.5",
+        "QFN-48 7x7 P0.5 EP5.6x5.6",
+        "WLCSP-25 2.1x2.1 P0.4",
+        "DIP-28",
+        "HEADER-2x07 P2.0",
+        "HEADER-1x06 P1.27",
+        "HEADER-2x20 P2.54",
+        "TERMINAL-1x03 P3.5",
+        "TERMINAL-1x02 P10.16",
+        "CAP-RADIAL-5",
+        "CAP-RADIAL-16",
+        "IND-12.5x12.5",
     ] {
         out.push(("common".into(), named(name)));
     }
@@ -95,11 +108,23 @@ fn family_specs() -> Vec<(String, PackageSpec)> {
 fn the_viewer_footprint_list_is_current() {
     let mut rows = vec![];
     for c in eak_core::builtin::components() {
-        rows.push(row(&c.id, &c.name, &c.category, &c.refdes_prefix, &c.footprint));
+        rows.push(row(
+            &c.id,
+            &c.name,
+            &c.category,
+            &c.refdes_prefix,
+            &c.footprint,
+        ));
     }
     for (family, spec) in family_specs() {
         let made = generate(&spec).unwrap_or_else(|e| panic!("{}: {e}", spec.name));
-        rows.push(row(&format!("package:{}", spec.name), &family, "", "", &made.footprint));
+        rows.push(row(
+            &format!("package:{}", spec.name),
+            &family,
+            "",
+            "",
+            &made.footprint,
+        ));
     }
     let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
     let want = format!("[\n{}\n]\n", lines.join(",\n"));
