@@ -541,7 +541,7 @@ fn undo_of_a_rule_keeps_the_rules_others_set_since_and_survives_a_restart() {
     ok(&mut e, "a", amps("VIN", 1.0));
     ok(&mut e, "b", amps("VOUT", 2.0));
     drop(e);
-    let mut e = Engine::open(&dir).unwrap();
+    let mut e = Engine::open(&dir, false).unwrap();
     let r = undo(&mut e, "a");
     assert!(r.accepted, "{:?}", r.error);
     let left = json!(e.project().constraints.net_currents_a);
@@ -560,7 +560,7 @@ fn undo_of_a_rule_keeps_the_rules_others_set_since_and_survives_a_restart() {
         .unwrap();
     assert_eq!(last.target_op.as_ref(), Some(&first.op_id));
     drop(e);
-    let mut e = Engine::open(&dir).unwrap();
+    let mut e = Engine::open(&dir, false).unwrap();
     let r = undo(&mut e, "b");
     assert!(r.accepted, "{:?}", r.error);
     assert!(e.project().constraints.net_currents_a.is_empty());
