@@ -2,7 +2,7 @@
 //! drag-move submitted as one `Batch` that rubber-bands the attached wire (connectivity kept,
 //! no stale-wire warning, one undo step).
 
-use eak_core::{LabelKind, Point, Project};
+use eak_core::{LabelKind, Point, Project, Rotation};
 use eak_engineering::netlist;
 use eak_runtime::command::Command as C;
 use eak_runtime::engine::*;
@@ -194,29 +194,233 @@ fn drag_move_batch_keeps_connectivity_and_is_one_undo_step() {
     assert_eq!(e.project(), &expect);
 }
 
+/// The pins and labels of each net, whatever the net is called.
+fn together(p: &Project) -> std::collections::BTreeSet<Vec<String>> {
+    let nl = netlist::build(p);
+    let of = |n: &netlist::Net| {
+        let pins = n.pins.iter().map(|q| format!("{}.{}", q.refdes, q.pin));
+        let mut v: Vec<String> = pins.chain(n.label_ids.iter().cloned()).collect();
+        v.sort();
+        v
+    };
+    nl.nets.values().map(of).collect()
+}
+
+/// Every wire is horizontal or vertical and runs over no symbol.
+fn neat(p: &Project) {
+    use eak_engineering::schematic_draw as draw;
+    for w in p.schematic.wires.values() {
+        assert!(w.a != w.b && (w.a.x == w.b.x || w.a.y == w.b.y), "{w:?}");
+        for s in p.schematic.symbols.values() {
+            let body = draw::symbol_body(&p.library[&s.component_id].symbol, s);
+            let inside = body
+                .inflate(-0.05)
+                .length_inside(draw::pos(w.a), draw::pos(w.b));
+            assert!(inside < 0.1, "{w:?} runs over {}", s.refdes);
+        }
+    }
+}
+
+fn mv(id: &str, x: f64, y: f64) -> C {
+    C::MoveSymbol {
+        symbol_id: id.into(),
+        position: Point::mm(x, y),
+    }
+}
+
+fn turn(id: &str, rotation: Rotation) -> C {
+    C::RotateSymbol {
+        symbol_id: id.into(),
+        rotation,
+    }
+}
+
+fn label(e: &mut Engine, symbol: &str, pin: &str, name: &str, kind: LabelKind) {
+    let c = C::LabelPin {
+        symbol_id: symbol.into(),
+        pin: pin.into(),
+        name: name.into(),
+        kind,
+        scope: Default::default(),
+        power_style: None,
+    };
+    ok(e, c);
+}
+
 #[test]
-fn move_symbol_alone_warns_only_when_it_leaves_wire_ends_behind() {
-    let (mut e, r1, r2, _) = wired();
-    let r = ok(
-        &mut e,
-        C::MoveSymbol {
-            symbol_id: r2.clone(),
-            position: Point::mm(20.0, 30.0),
-        },
-    );
-    assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
-    assert!(r.warnings[0].contains("1 wire end(s)"), "{:?}", r.warnings);
-    assert!(!same_net(&e, (&r1, "2"), (&r2, "1")));
-    // A symbol with nothing attached moves silently.
+fn wires_follow_a_moved_symbol() {
+    let (mut e, _, r2, w) = wired();
+    label(&mut e, &r2, "2", "VCC", LabelKind::Power);
+    let before = together(e.project());
+    let project = e.project().clone();
+    for to in [(20.0, 30.0), (40.0, 30.0), (0.0, 40.0), (60.0, 0.0)] {
+        let r = ok(&mut e, mv(&r2, to.0, to.1));
+        assert!(r.warnings.is_empty(), "{to:?} {:?}", r.warnings);
+        assert_eq!(together(e.project()), before, "{to:?}");
+        neat(e.project());
+        if to == (20.0, 30.0) {
+            assert!(e.project().schematic.wires.contains_key(&w), "keeps its id");
+        }
+    }
+    for _ in 0..4 {
+        assert!(e.undo(e.project().revision, &Actor::human()).accepted);
+    }
+    assert_eq!(e.project().schematic, project.schematic);
+    // A symbol with nothing attached moves alone.
     let lone = place(&mut e, 100.0, 100.0);
-    let r = ok(
-        &mut e,
-        C::MoveSymbol {
-            symbol_id: lone,
-            position: Point::mm(110.0, 100.0),
-        },
-    );
+    let n = e.project().schematic.wires.len();
+    let r = ok(&mut e, mv(&lone, 110.0, 100.0));
+    assert!(r.warnings.is_empty() && r.created.is_empty(), "{r:?}");
+    assert_eq!(e.project().schematic.wires.len(), n);
+}
+
+/// A label on a stub goes along with its pin instead of being wired to the old place.
+#[test]
+fn a_port_moves_along_with_its_pin() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let r = place(&mut e, 50.8, 50.8);
+    label(&mut e, &r, "1", "VIN", LabelKind::Net);
+    label(&mut e, &r, "2", "GND", LabelKind::Power);
+    let shape = |e: &Engine| {
+        let sch = &e.project().schematic;
+        let at = sch.symbols[&r].position;
+        let mut v: Vec<Point> = sch.labels.values().map(|l| l.position.minus(at)).collect();
+        v.sort();
+        (v, sch.wires.len())
+    };
+    let (before, nets) = (shape(&e), together(e.project()));
+    let moved = ok(&mut e, mv(&r, 101.6, 76.2));
+    assert!(moved.created.is_empty(), "{:?}", moved.created);
+    assert_eq!(shape(&e), before);
+    for rotation in [Rotation::R90, Rotation::R180, Rotation::R270, Rotation::R0] {
+        ok(&mut e, turn(&r, rotation));
+        assert_eq!(together(e.project()), nets, "{rotation:?}");
+        neat(e.project());
+    }
+}
+
+/// Turning and mirroring keep the nets too; both used to leave the wires behind without a word.
+#[test]
+fn wires_follow_a_turned_and_a_mirrored_symbol() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let r1 = place(&mut e, 50.8, 50.8);
+    let r2 = place(&mut e, 76.2, 50.8);
+    let r3 = place(&mut e, 101.6, 50.8);
+    for (a, b) in [(&r1, &r2), (&r2, &r3)] {
+        let c = C::ConnectPins {
+            a_symbol: a.clone(),
+            a_pin: "2".into(),
+            b_symbol: b.clone(),
+            b_pin: "1".into(),
+        };
+        ok(&mut e, c);
+    }
+    let nets = together(e.project());
+    let flip = C::FlipSymbol {
+        symbol_id: r2.clone(),
+        axis: eak_core::FlipAxis::Horizontal,
+    };
+    let turns = [Rotation::R90, Rotation::R180, Rotation::R270, Rotation::R0];
+    let steps = turns.into_iter().map(|r| turn(&r2, r)).chain([flip]);
+    for step in steps {
+        let name = format!("{step:?}");
+        ok(&mut e, step);
+        assert_eq!(together(e.project()), nets, "{name}");
+        neat(e.project());
+    }
+}
+
+/// Pins that touch without a wire get one; two parts that move together keep theirs.
+#[test]
+fn a_batch_of_moves_is_followed_once() {
+    let (mut e, r1, r2, w) = wired();
+    let r3 = {
+        let at = pin(&e, &r2, "2").plus(Point::mm(5.08, 0.0));
+        place(&mut e, at.x as f64 / 1e6, at.y as f64 / 1e6)
+    };
+    assert!(same_net(&e, (&r2, "2"), (&r3, "1")));
+    let nets = together(e.project());
+    let old = e.project().schematic.wires[&w].clone();
+    let c = C::Batch {
+        commands: vec![mv(&r1, 0.0, 50.0), mv(&r2, 20.0, 50.0)],
+        label: None,
+    };
+    ok(&mut e, c);
+    assert_eq!(together(e.project()), nets);
+    let new = &e.project().schematic.wires[&w];
+    let by = Point::mm(0.0, 50.0);
+    assert_eq!((new.a, new.b), (old.a.plus(by), old.b.plus(by)));
+    neat(e.project());
+}
+
+/// The wire goes around a wall of other pins and may cross their wires, but joins none of them.
+#[test]
+fn connect_pins_finds_a_way_through_a_full_sheet() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let a = place(&mut e, 50.8, 101.6);
+    let b = place(&mut e, 127.0, 101.6);
+    // Two staggered columns of wired pairs between them.
+    for i in 0..9 {
+        let y = 50.8 + 12.7 * i as f64;
+        let l = place(&mut e, 76.2, y);
+        let r = place(&mut e, 101.6, y + 6.35);
+        let c = C::ConnectPins {
+            a_symbol: l,
+            a_pin: "2".into(),
+            b_symbol: r,
+            b_pin: "1".into(),
+        };
+        ok(&mut e, c);
+    }
+    let nets = netlist::build(e.project()).nets.len();
+    let c = C::ConnectPins {
+        a_symbol: a.clone(),
+        a_pin: "1".into(),
+        b_symbol: b.clone(),
+        b_pin: "2".into(),
+    };
+    let r = ok(&mut e, c.clone());
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert!(same_net(&e, (&a, "1"), (&b, "2")));
+    assert_eq!(netlist::build(e.project()).nets.len(), nets - 1);
+    neat(e.project());
+    // Once more: they are joined already.
+    let again = ok(&mut e, c);
+    assert!(
+        again.created.is_empty() && again.warnings[0].contains("already"),
+        "{again:?}"
+    );
+}
+
+/// A pin with pins of other nets on all sides: the refusal names the tools that help.
+#[test]
+fn connect_pins_refuses_only_a_pin_that_is_shut_in() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let a = place(&mut e, 50.8, 50.8);
+    let b = place(&mut e, 101.6, 50.8);
+    let at = pin(&e, &a, "2");
+    // A wire of another net ends 1 mm from the pin on each side.
+    for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+        let c = C::AddWire {
+            sheet_id: None,
+            a: at.plus(Point::mm(x, y)),
+            b: at.plus(Point::mm(x + y, y - x)),
+        };
+        ok(&mut e, c);
+    }
+    let c = C::ConnectPins {
+        a_symbol: a,
+        a_pin: "2".into(),
+        b_symbol: b,
+        b_pin: "1".into(),
+    };
+    let r = run(&mut e, c);
+    match r.error {
+        Some(CommandError::Precondition(m)) => {
+            assert!(m.contains("MoveSymbol") && m.contains("LabelPin"), "{m}")
+        }
+        other => panic!("{other:?} {:?}", r.warnings),
+    }
 }
 
 /// Flip (ADR-0016): every pin mirrors about the sheet axis through the symbol origin, two

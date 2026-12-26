@@ -54,3 +54,16 @@
   (`apps/desktop/src/tools/schematic/selection.ts`) from the snapshot's derived pin geometry; the
   plan's backend `wires_attached` helper was not needed. Wire ends move straight, so a rubber-band
   can leave a diagonal wire (no automatic corner insertion yet).
+
+## Addendum (2026-12-26): wires follow a move
+- `MoveSymbol`, `RotateSymbol` and `FlipSymbol` keep every pin and label on its net. Wires and
+  labels that hang on the moved pins alone move (or turn) along; the others are taken off back to
+  the first junction and routed again (`crates/eak-runtime/src/schematic_wires.rs`). The nets are
+  compared afterwards, and the command is refused when something came apart. A moved pin that lands
+  on another net joins it, with a warning that names both nets.
+- In a `Batch`, consecutive moves are followed once, after the last of them.
+- A batch that contains `AddWire`, `MoveWire`, `DeleteWire`, `MoveNetLabel`, `MoveBus` or
+  `MoveBusEntry` says itself where wires go, so nothing follows and a wire end that is left behind
+  still warns. The desktop's drags are such batches and work as before.
+- `ConnectPins` uses the same router: any number of corners, around symbols, never touching another
+  net. It is refused only when there is no such way.
