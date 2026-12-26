@@ -5,9 +5,9 @@
 //! classes' clearances and what the voltage and insulation between them ask for
 //! ([`crate::insulation`]).
 
-use crate::ipc::{self, ClearanceCondition};
-pub use crate::insulation::condition;
 use crate::insulation;
+pub use crate::insulation::condition;
+use crate::ipc::{self, ClearanceCondition};
 use crate::power::is_reference_net;
 use eak_core::{Constraints, CopperLayer, InsulationStandard, Nm, ObjectClass};
 

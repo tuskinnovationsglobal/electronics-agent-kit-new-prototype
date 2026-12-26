@@ -298,7 +298,11 @@ pub fn export_kicad_dru(project: &Project) -> Export {
         .count();
     // Their distances are in the rules above, pair by pair; their names and voltages are not.
     let barriers = c.isolation_domains.len();
-    lose(&mut losses, barriers, "isolation domains, except as clearances,");
+    lose(
+        &mut losses,
+        barriers,
+        "isolation domains, except as clearances,",
+    );
     lose(&mut losses, unnamed, "rules of nets KiCad cannot name");
     lose(&mut losses, unsaid, "hole and silkscreen matrix cells");
 

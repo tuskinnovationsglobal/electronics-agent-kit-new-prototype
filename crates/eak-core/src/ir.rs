@@ -1748,7 +1748,10 @@ impl Constraints {
 
     /// Whether `net` is the declared ground of an isolation domain.
     pub fn is_domain_ground(&self, net: &str) -> bool {
-        let mut grounds = self.isolation_domains.iter().filter_map(|d| d.ground.as_ref());
+        let mut grounds = self
+            .isolation_domains
+            .iter()
+            .filter_map(|d| d.ground.as_ref());
         grounds.any(|g| g == net)
     }
 

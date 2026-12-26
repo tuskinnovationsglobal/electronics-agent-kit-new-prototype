@@ -4570,7 +4570,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 c.isolation_domains.sort_by(|x, y| x.name.cmp(&y.name));
             } else if known {
                 let name = &d.name;
-                c.isolation_barriers.retain(|b| b.a != *name && b.b != *name);
+                c.isolation_barriers
+                    .retain(|b| b.a != *name && b.b != *name);
             } else {
                 let why = "an isolation domain needs at least one net".into();
                 return Err(CommandError::Invalid(why));

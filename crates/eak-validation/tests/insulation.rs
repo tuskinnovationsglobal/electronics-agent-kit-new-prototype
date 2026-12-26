@@ -177,7 +177,11 @@ fn pours_and_stitching_vias_keep_the_barrier_distance_on_every_layer() {
     }
     p.pcb.tracks.remove("t_mains");
     let r = drc::run(&p);
-    assert!(errors(&r, "DRC-029").is_empty(), "{:?}", errors(&r, "DRC-029"));
+    assert!(
+        errors(&r, "DRC-029").is_empty(),
+        "{:?}",
+        errors(&r, "DRC-029")
+    );
     let copper = copper::items(&p);
     for zone in p.pcb.zones.keys() {
         let fill = copper::fill_zone_raw(&p, zone, &copper).unwrap();
@@ -194,7 +198,10 @@ fn pours_and_stitching_vias_keep_the_barrier_distance_on_every_layer() {
         let (a, b) = (Point::mm(10.0, 10.0), Point::mm(50.0, 10.0));
         let q = v.position;
         let gap = segment_segment_distance(q, q, a, b) / 1e6 - 0.5 - to_mm(v.diameter) / 2.0;
-        assert!(gap >= 5.0 - 1e-6, "stitching via {gap} mm from the mains net");
+        assert!(
+            gap >= 5.0 - 1e-6,
+            "stitching via {gap} mm from the mains net"
+        );
     }
 }
 
@@ -226,7 +233,10 @@ fn a_48_v_converter_is_judged_by_net_pair_and_by_its_coating() {
     assert_eq!(found[0].objects.len(), 2);
     assert_eq!(figures(found[0]).1, 0.6);
     let fix = found[0].suggested_fix.as_deref().unwrap();
-    assert!(!fix.contains("Raise") && fix.contains("minimum clearance as it is"), "{fix}");
+    assert!(
+        !fix.contains("Raise") && fix.contains("minimum clearance as it is"),
+        "{fix}"
+    );
 
     // The coating chooses another column of the table.
     let r = drc::run(&build(0.4, true));
@@ -352,7 +362,12 @@ fn one_net_on_both_sides_of_an_isolating_part_is_an_error() {
         f.retain(|f| f.message.contains("both sides"));
         f.len()
     };
-    let flyback = part("T13", "Transformer", "T", ["PRI_VIN", "PRI_SW", "SEC+", "SEC-"]);
+    let flyback = part(
+        "T13",
+        "Transformer",
+        "T",
+        ["PRI_VIN", "PRI_SW", "SEC+", "SEC-"],
+    );
     let relay = part("G5LE", "Relay", "K", ["COIL+", "COIL-", "COM", "NO"]);
     let mut y = builtin::get("C_0805").unwrap();
     (y.id, y.name) = ("CY".into(), "Safety capacitor Y1 2.2 nF".into());
@@ -375,7 +390,10 @@ fn a_ground_pin_on_a_domain_ground_is_right_and_the_fix_never_suggests_merging()
     assert_eq!(found.len(), 1, "{found:?}");
     let fix = found[0].suggested_fix.as_deref().unwrap();
     assert!(!fix.contains("or rename the net"), "{fix}");
-    assert!(fix.contains("SetIsolationDomain") && fix.contains("Never"), "{fix}");
+    assert!(
+        fix.contains("SetIsolationDomain") && fix.contains("Never"),
+        "{fix}"
+    );
     let domain = IsolationDomain {
         name: "POE".into(),
         nets: vec!["VSS48".into()],
@@ -412,7 +430,11 @@ fn domains_spread_through_ordinary_parts_and_stop_at_the_barrier() {
     let c = isolation::circuit(e.project());
     let of = |net: &str| c.domain_of.get(net).map(String::as_str);
     assert_eq!(of("SENSE"), Some("MAINS"));
-    assert_eq!(of("ZC"), None, "nothing joins the collector to GND but the optocoupler");
+    assert_eq!(
+        of("ZC"),
+        None,
+        "nothing joins the collector to GND but the optocoupler"
+    );
     assert!(c.bridges.is_empty());
     place(&mut e, &r, 160.0, &["SENSE", "GND"]);
     assert_eq!(isolation::circuit(e.project()).bridges.len(), 1);
@@ -438,9 +460,15 @@ fn the_isolation_commands_are_checked_undoable_and_follow_a_rename() {
     };
     assert!(!run(&mut e, domain("MAINS", &[])).accepted);
     accept(&mut e, domain("MAINS", &["N", "L", "L"]));
-    assert_eq!(e.project().constraints.isolation_domains[0].nets, ["L", "N"]);
+    assert_eq!(
+        e.project().constraints.isolation_domains[0].nets,
+        ["L", "N"]
+    );
     assert!(!run(&mut e, barrier(Some(InsulationKind::Basic))).accepted);
-    assert!(!run(&mut e, domain("LOGIC", &["GND", "N"])).accepted, "N is taken");
+    assert!(
+        !run(&mut e, domain("LOGIC", &["GND", "N"])).accepted,
+        "N is taken"
+    );
     accept(&mut e, domain("LOGIC", &["GND"]));
     accept(&mut e, barrier(Some(InsulationKind::Reinforced)));
     let b = e.project().constraints.isolation_barrier("MAINS", "LOGIC");
@@ -463,7 +491,11 @@ fn undeclared_logic_nets_take_the_supply_of_their_parts() {
     let r = drc::run(e.project());
     assert_ne!(r.state_of("DRC-002"), CheckState::Unknown);
     let said = r.limitations.iter().find(|l| l.contains("0 to 3.3 V"));
-    assert!(said.is_some_and(|l| l.contains("RESET")), "{:?}", r.limitations);
+    assert!(
+        said.is_some_and(|l| l.contains("RESET")),
+        "{:?}",
+        r.limitations
+    );
     // Without the supply voltage nothing is known about them.
     let mut p = e.project().clone();
     p.constraints.net_voltages_v.remove("+3V3");
@@ -490,7 +522,10 @@ fn a_mains_rated_connector_with_an_undeclared_net_is_unknown_and_names_the_comma
     let r = drc::run(&p);
     assert_eq!(r.state_of("DRC-029"), CheckState::Unknown);
     let why = reason(&r, "DRC-029");
-    assert!(why.contains("OUT1") && why.contains("SetNetVoltage"), "{why}");
+    assert!(
+        why.contains("OUT1") && why.contains("SetNetVoltage"),
+        "{why}"
+    );
     p.constraints.net_voltages_v.insert("OUT1".into(), 24.0);
     assert_ne!(drc::run(&p).state_of("DRC-029"), CheckState::Unknown);
 }

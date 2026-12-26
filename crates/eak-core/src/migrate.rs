@@ -1040,7 +1040,8 @@ mod tests {
         assert_eq!(from_json(&v.to_string()).expect("v12 project loads"), plain);
 
         let mut q = Project::new("declared");
-        for (name, net, working_v_rms, ovc) in [("LOGIC", "GND", 5.0, 1), ("MAINS", "L", 250.0, 2)] {
+        for (name, net, working_v_rms, ovc) in [("LOGIC", "GND", 5.0, 1), ("MAINS", "L", 250.0, 2)]
+        {
             q.constraints.isolation_domains.push(IsolationDomain {
                 name: name.into(),
                 nets: vec![net.into()],
@@ -1064,7 +1065,10 @@ mod tests {
         assert!(from_json(&to_json(&bad)).is_err(), "a barrier to nothing");
         let mut bad = q.clone();
         bad.constraints.isolation_domains[0].ground = Some("L".into());
-        assert!(from_json(&to_json(&bad)).is_err(), "a ground of another domain");
+        assert!(
+            from_json(&to_json(&bad)).is_err(),
+            "a ground of another domain"
+        );
         let mut bad = q;
         bad.constraints.isolation_domains[1].nets = vec!["GND".into()];
         assert!(from_json(&to_json(&bad)).is_err(), "one net in two domains");

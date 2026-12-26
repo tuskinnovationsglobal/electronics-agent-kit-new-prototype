@@ -394,7 +394,11 @@ pub fn run(p: &Project) -> Report {
                 .map(|d| d.name.as_str())
                 .collect();
             let joined = domains.len() > 1;
-            let severity = if grounds > 0 || joined { Error } else { Warning };
+            let severity = if grounds > 0 || joined {
+                Error
+            } else {
+                Warning
+            };
             let isolation = if joined {
                 let names: Vec<&str> = domains.into_iter().collect();
                 format!("; this joins the isolation domains {}", names.join(" and "))

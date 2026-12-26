@@ -98,9 +98,9 @@ impl Spacing {
 
     pub fn clearance_basis(&self) -> String {
         if self.iec_clearance {
-            let test = self.test_v_rms.map_or(String::new(), |v| {
-                format!(", test voltage {v:.0} V rms")
-            });
+            let test = self
+                .test_v_rms
+                .map_or(String::new(), |v| format!(", test voltage {v:.0} V rms"));
             format!(
                 "IEC 60664-1 Tables F.1 and F.2, OVC {}, PD{}{test}",
                 ["I", "II", "III", "IV"][usize::from(self.ovc.clamp(1, 4)) - 1],
@@ -234,7 +234,11 @@ pub fn spacing(
     let mut ipc_mm = ipc::clearance_mm(peak_v, out.condition);
     if place == Place::SamePart && layer.is_outer() && altitude <= 3050.0 {
         let coated = ins.is_some_and(|i| i.coated);
-        let lead = if coated { ClearanceCondition::A7 } else { ClearanceCondition::A6 };
+        let lead = if coated {
+            ClearanceCondition::A7
+        } else {
+            ClearanceCondition::A6
+        };
         let lead_mm = ipc::clearance_mm(peak_v, lead);
         if lead_mm < ipc_mm {
             ipc_mm = lead_mm;
@@ -287,7 +291,11 @@ pub fn spacing(
 
 /// An upper bound (mm) of what any two nets need, for search windows.
 pub fn largest_mm(c: &Constraints) -> f64 {
-    let volts = c.net_voltages_v.values().fold(0.0f64, |m, v| m.max(v.abs())) * 2.0;
+    let volts = c
+        .net_voltages_v
+        .values()
+        .fold(0.0f64, |m, v| m.max(v.abs()))
+        * 2.0;
     let working = c.isolation_domains.iter().map(|d| d.working_v_rms);
     let rms = working.fold(volts, f64::max);
     let ipc_mm = ipc::clearance_mm(rms * std::f64::consts::SQRT_2, ClearanceCondition::B3);
@@ -306,7 +314,10 @@ pub fn largest_mm(c: &Constraints) -> f64 {
     let tests = c.isolation_barriers.iter().filter_map(|b| b.test_v_rms);
     let test_peak = tests.fold(0.0, f64::max) * std::f64::consts::SQRT_2;
     let tested = ipc::impulse_clearance_mm(test_peak, false, pollution, altitude);
-    ipc_mm.max(surface).max(air.unwrap_or(0.0)).max(tested.unwrap_or(0.0))
+    ipc_mm
+        .max(surface)
+        .max(air.unwrap_or(0.0))
+        .max(tested.unwrap_or(0.0))
 }
 
 #[cfg(test)]
@@ -342,12 +353,13 @@ mod tests {
             domain("LOGIC", "GND", 5.0, 1),
             domain("MAINS", "L", 250.0, ovc),
         ];
-        c.isolation_barriers.extend(insulation.map(|insulation| IsolationBarrier {
-            a: "LOGIC".into(),
-            b: "MAINS".into(),
-            insulation,
-            test_v_rms: None,
-        }));
+        c.isolation_barriers
+            .extend(insulation.map(|insulation| IsolationBarrier {
+                a: "LOGIC".into(),
+                b: "MAINS".into(),
+                insulation,
+                test_v_rms: None,
+            }));
         c.net_voltages_v.insert("L".into(), 354.0);
         c
     }
@@ -403,10 +415,19 @@ mod tests {
             (s.straight_mm(), s.basis())
         };
         assert_eq!(need(&c, "VIN", "BOOT", Place::Apart).0, 0.10);
-        assert_eq!(need(&c, "VIN", "GND", Place::Apart), (0.60, "IPC-2221B B2".into()));
-        assert_eq!(need(&c, "VIN", "GND", Place::SamePart), (0.50, "IPC-2221B A6".into()));
+        assert_eq!(
+            need(&c, "VIN", "GND", Place::Apart),
+            (0.60, "IPC-2221B B2".into())
+        );
+        assert_eq!(
+            need(&c, "VIN", "GND", Place::SamePart),
+            (0.50, "IPC-2221B A6".into())
+        );
         c.insulation.as_mut().unwrap().coated = true;
-        assert_eq!(need(&c, "VIN", "GND", Place::Apart), (0.13, "IPC-2221B B4".into()));
+        assert_eq!(
+            need(&c, "VIN", "GND", Place::Apart),
+            (0.13, "IPC-2221B B4".into())
+        );
         assert_eq!(need(&c, "VIN", "GND", Place::SamePart).0, 0.13);
         // The printed-wiring creepage of an IEC basis stays below these at 68 V.
         c.insulation.as_mut().unwrap().standard = InsulationStandard::Iec60664_1;

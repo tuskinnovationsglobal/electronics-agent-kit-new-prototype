@@ -337,7 +337,9 @@ pub fn impulse_clearance_mm(
     if !(1..=4).contains(&pollution_degree) {
         return Err(outside("the pollution degree must be 1 to 4"));
     }
-    let step = IMPULSE_CLEARANCE.iter().position(|(kv, _)| *kv >= impulse_v);
+    let step = IMPULSE_CLEARANCE
+        .iter()
+        .position(|(kv, _)| *kv >= impulse_v);
     let step = step.map(|i| i + usize::from(reinforced));
     let (_, mm) = step
         .and_then(|i| IMPULSE_CLEARANCE.get(i))

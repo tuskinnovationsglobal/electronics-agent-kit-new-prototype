@@ -73,7 +73,11 @@ fn contact_pole(name: &str) -> Option<String> {
 fn is_relay(def: &ComponentDef) -> bool {
     let rated = def.ratings.iter().any(|r| r.name.starts_with("contact_"));
     (rated || def.category.to_ascii_lowercase().contains("relay"))
-        && def.symbol.pins.iter().any(|x| contact_pole(&x.name).is_some())
+        && def
+            .symbol
+            .pins
+            .iter()
+            .any(|x| contact_pole(&x.name).is_some())
 }
 
 /// Whether the pin is a relay contact.
@@ -86,12 +90,21 @@ pub fn is_barrier(def: &ComponentDef) -> bool {
     if is_relay(def) {
         return true;
     }
-    if def.ratings.iter().any(|r| r.name.starts_with("isolation_voltage")) {
+    if def
+        .ratings
+        .iter()
+        .any(|r| r.name.starts_with("isolation_voltage"))
+    {
         return true;
     }
     let category = def.category.to_ascii_lowercase();
     let text = format!("{category} {}", def.name.to_ascii_lowercase());
-    let words = ["optocoupler", "photocoupler", "opto-coupler", "digital isolator"];
+    let words = [
+        "optocoupler",
+        "photocoupler",
+        "opto-coupler",
+        "digital isolator",
+    ];
     category.contains("transformer") || words.iter().any(|w| text.contains(w))
 }
 
@@ -107,7 +120,10 @@ fn side(def: &ComponentDef, name: &str, kind: PinType) -> Option<bool> {
         return Some(contact_pole(&name).is_some());
     }
     if text.contains("coupler") {
-        return Some(!matches!(stem, "A" | "K" | "AN" | "CA" | "ANODE" | "CATHODE"));
+        return Some(!matches!(
+            stem,
+            "A" | "K" | "AN" | "CA" | "ANODE" | "CATHODE"
+        ));
     }
     if ["PRI", "TD", "TCT"].iter().any(|k| name.starts_with(k)) {
         return Some(false);
@@ -152,7 +168,11 @@ pub fn shorted_barriers(p: &Project, nl: &netlist::Netlist) -> Vec<(Id, String, 
             let Some(net) = nl.pin_net.get(&(s.id.clone(), pin.number.clone())) else {
                 continue;
             };
-            let far = if y { Some(i > 0) } else { side(def, &pin.name, pin.electrical_type) };
+            let far = if y {
+                Some(i > 0)
+            } else {
+                side(def, &pin.name, pin.electrical_type)
+            };
             if let Some(far) = far {
                 sides[usize::from(far)].insert(net);
             }
@@ -272,7 +292,10 @@ fn derive(c: &Constraints, parts: &[Part]) -> BTreeMap<String, Derived> {
             let n = name.to_ascii_uppercase();
             ["BOOT", "BST", "SW", "PH", "LX", "VCP", "CPH", "CPL"]
                 .iter()
-                .any(|k| n.strip_prefix(k).is_some_and(|r| r.chars().all(|x| x.is_ascii_digit())))
+                .any(|k| {
+                    n.strip_prefix(k)
+                        .is_some_and(|r| r.chars().all(|x| x.is_ascii_digit()))
+                })
         };
         let coil = part.category(&["inductor", "transformer"]);
         for (name, _, net) in &part.pins {
@@ -301,7 +324,10 @@ fn derive(c: &Constraints, parts: &[Part]) -> BTreeMap<String, Derived> {
             from: top.0.into(),
         };
         for (_, kind, net) in &part.pins {
-            let signal = matches!(kind, PinType::Input | PinType::Output | PinType::Bidirectional);
+            let signal = matches!(
+                kind,
+                PinType::Input | PinType::Output | PinType::Bidirectional
+            );
             if signal && net_voltage(c, net).is_none() {
                 raise(&mut found, net, &range);
             }
@@ -338,7 +364,9 @@ fn derive(c: &Constraints, parts: &[Part]) -> BTreeMap<String, Derived> {
         }
     }
     // Ground alone bounds nothing.
-    found.retain(|net, d| !open.contains(net.as_str()) && !is_reference_net(&d.from) && !c.is_domain_ground(&d.from));
+    found.retain(|net, d| {
+        !open.contains(net.as_str()) && !is_reference_net(&d.from) && !c.is_domain_ground(&d.from)
+    });
     found
 }
 
@@ -408,7 +436,10 @@ pub fn with_domains(c: &Constraints, circuit: &Circuit) -> Constraints {
 /// cannot change a spacing.
 pub fn effective(p: &Project) -> Cow<'_, Constraints> {
     let c = &p.constraints;
-    let volts = c.net_voltages_v.values().fold(0.0f64, |m, v| m.max(v.abs()));
+    let volts = c
+        .net_voltages_v
+        .values()
+        .fold(0.0f64, |m, v| m.max(v.abs()));
     if c.isolation_domains.is_empty() && volts <= NOTHING_TO_DERIVE_V {
         return Cow::Borrowed(c);
     }

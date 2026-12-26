@@ -439,7 +439,10 @@ pub fn isolation_domain() -> Value {
             ("name", string("short name, such as MAINS or LOGIC")),
             (
                 "nets",
-                array(string("net name"), "nets of this circuit; [] removes the domain"),
+                array(
+                    string("net name"),
+                    "nets of this circuit; [] removes the domain",
+                ),
             ),
             (
                 "working_v_rms",
@@ -451,7 +454,9 @@ pub fn isolation_domain() -> Value {
             ),
             (
                 "ground",
-                nullable(string("the net its voltages are measured from, one of nets")),
+                nullable(string(
+                    "the net its voltages are measured from, one of nets",
+                )),
             ),
         ],
         &["name", "nets", "working_v_rms", "ovc"],

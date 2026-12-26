@@ -10,7 +10,7 @@ use crate::requirements::entry_number;
 use eak_core::requirements::ReqStatus;
 use eak_core::{Constraints, CopperLayer, InsulationKind, Point, Project, Rect};
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::copper::{self, distance, Core, CopperItem, ItemKind, Shape, ZoneFill};
+use eak_engineering::copper::{self, distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use eak_engineering::fill_view::rects_of;
 use eak_engineering::insulation::{self, NetFacts, Place, Spacing, JUDGED_ABOVE_V};
 use eak_engineering::isolation::{self, Circuit};
@@ -391,7 +391,10 @@ fn measure<'a>(
     }
     for (k, f) in geo.fills.iter().enumerate() {
         let mut rects: Option<Vec<[i64; 4]>> = None;
-        for &(i, _) in items.iter().filter(|x| x.0.layer == f.layer && x.0.net != f.net) {
+        for &(i, _) in items
+            .iter()
+            .filter(|x| x.0.layer == f.layer && x.0.net != f.net)
+        {
             let Some(need) = cache.need(&f.net, &i.net, f.layer, Place::Apart) else {
                 continue;
             };
@@ -452,12 +455,19 @@ fn why(s: &Spacing) -> String {
         (InsulationKind::Functional, _) | (_, true) => "",
         _ => " (assumed)",
     };
-    let mut need = format!("clearance {:.3} mm [{}]", s.clearance_mm, s.clearance_basis());
+    let mut need = format!(
+        "clearance {:.3} mm [{}]",
+        s.clearance_mm,
+        s.clearance_basis()
+    );
     if s.creepage_mm > 0.0 {
         let basis = s.creepage_basis();
         need += &format!(" and creepage {:.3} mm [{basis}]", s.creepage_mm);
     }
-    format!("{} insulation{assumed} for {volts} needs {need}", s.kind.label())
+    format!(
+        "{} insulation{assumed} for {volts} needs {need}",
+        s.kind.label()
+    )
 }
 
 fn message(p: &Project, w: &Worst) -> String {
@@ -549,8 +559,14 @@ pub(crate) fn check(
 
     let field = |path: &str| p.requirement_set.fields.get(path);
     let working = field("safety.max_working_voltage").and_then(entry_number);
-    let highest = c.net_voltages_v.values().fold(0.0f64, |m, v| m.max(v.abs()));
-    let highest = c.isolation_domains.iter().fold(highest, |m, d| m.max(d.working_v_rms));
+    let highest = c
+        .net_voltages_v
+        .values()
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    let highest = c
+        .isolation_domains
+        .iter()
+        .fold(highest, |m, d| m.max(d.working_v_rms));
     match working.map(f64::abs) {
         Some(v) if v > JUDGED_ABOVE_V && v > highest + 0.5 => {
             let entry = field("safety.max_working_voltage");
@@ -606,7 +622,11 @@ pub(crate) fn check(
     }
     unknown.extend(outside);
     let altitude = field("environment.altitude").and_then(entry_number);
-    let covered = c.insulation.as_ref().map_or(0.0, |i| i.altitude_m).max(2000.0);
+    let covered = c
+        .insulation
+        .as_ref()
+        .map_or(0.0, |i| i.altitude_m)
+        .max(2000.0);
     if let Some(m) = altitude.filter(|m| judged && *m > covered) {
         unknown.push(format!("the requirements say {m:.0} m of altitude, the insulation environment only covers {covered:.0} m (SetEngineeringInputs, insulation.altitude_m)"));
     }
@@ -640,9 +660,7 @@ pub(crate) fn check(
     } else {
         let outside = |n: &&String| c.isolation_domain(n).is_none();
         // A net of no-connect pins only is no part of a circuit.
-        let real = |n: &&String| {
-            rules.circuit.nets.contains(*n) || p.schematic.symbols.is_empty()
-        };
+        let real = |n: &&String| rules.circuit.nets.contains(*n) || p.schematic.symbols.is_empty();
         let loose: BTreeSet<String> = nets.iter().filter(outside).filter(real).cloned().collect();
         if !loose.is_empty() {
             unknown.push(format!(
@@ -687,10 +705,16 @@ pub(crate) fn check(
         let objects = w.pieces.map(|x| x.object().to_string()).to_vec();
         let key = format!("{}|{}|{}", w.nets[0], w.nets[1], w.layer.name());
         f.push(
-            finding("DRC-029", Severity::Error, message(p, w), objects, Some(w.at))
-                .key(&key)
-                .mm_min(w.have, need)
-                .fix(fix(w)),
+            finding(
+                "DRC-029",
+                Severity::Error,
+                message(p, w),
+                objects,
+                Some(w.at),
+            )
+            .key(&key)
+            .mm_min(w.have, need)
+            .fix(fix(w)),
         );
     }
     let mut closest: Vec<&Worst> = open.values().collect();
