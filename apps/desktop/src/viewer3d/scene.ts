@@ -7,7 +7,8 @@
 // Scene coordinates are PCB millimetres, Y up, exactly like the IR; the viewer's world is (x, height, -y).
 import { layerColour, layerKey, layerName, stackLayers } from "../layers";
 import type { BoardGeometry, ComponentDef, CopperLayer, CopperShape, FootprintGeom, ModelQuality, ModelRef, Point, Snapshot } from "../types";
-import type { LocalPad, PackageInput } from "./classify";
+import { outlinePath } from "../render/pcbObjects";
+import type { Cavity, LocalPad, PackageInput } from "./classify";
 
 const MM = 1e6;
 const toMm = (nm: number) => nm / MM;
@@ -176,6 +177,14 @@ function localPads(fp: FootprintGeom, rotationDeg: number): LocalPad[] {
   });
 }
 
+/** The room in a hollow part, as `FootprintDef::cavity` finds it: the stated outlines, else the holes of the courtyard. */
+function cavityOf(def: ComponentDef | undefined): Cavity | undefined {
+  const stated = def?.footprint?.body_cavity;
+  const loops = stated?.outlines?.length ? stated.outlines : (def?.footprint?.courtyard ?? []).flatMap((r) => r.holes ?? []);
+  if (!loops.length) return undefined;
+  return { rooms: loops.map((l) => outlinePath(l.points, l.arcs).map(pt)), clear: stated?.clear_height ? toMm(stated.clear_height) : null, stated: !!stated };
+}
+
 /**
  * The 3D scene of a snapshot. `g` is the engine board geometry; it is used when it belongs to the
  * snapshot's revision (a stale one is ignored, never mixed with a newer snapshot).
@@ -257,6 +266,7 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
         halfW: toMm(turned ? fp.half_h : fp.half_w),
         halfH: toMm(turned ? fp.half_w : fp.half_h),
         openTop: def?.footprint?.body_cavity?.open_top ?? false,
+        cavity: cavityOf(def),
         pads: localPads(fp, rotationDeg),
       },
     });

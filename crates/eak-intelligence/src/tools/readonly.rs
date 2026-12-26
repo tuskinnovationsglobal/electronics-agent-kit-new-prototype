@@ -778,7 +778,8 @@ fn plan_replication(p: &Project, args: &Value) -> Result<Value, String> {
     let mut out = serde_json::to_value(&found).map_err(|e| e.to_string())?;
     out["revision"] = json!(p.revision);
     if found.ready {
-        out["call"] = json!({"tool": "ReplicateLayout", "arguments": args});
+        let arguments = serde_json::to_value(&ask).map_err(|e| e.to_string())?;
+        out["call"] = json!({"tool": "ReplicateLayout", "arguments": arguments});
     }
     Ok(out)
 }

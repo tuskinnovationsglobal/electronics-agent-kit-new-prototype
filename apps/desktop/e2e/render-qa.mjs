@@ -301,6 +301,22 @@ async function main() {
       }
   }
 
+  // A ring courtyard: a real click in its hollow reaches the part inside, one on its wall the can; a pad
+  // on the bottom is drawn with that layer.
+  await open("?view=pcb&board=shield&renderer=canvas");
+  for (const [what, x, y, want] of [["part in the hollow", 22, 15, "U2"], ["wall of the can", 22, 22, "SH1"]]) {
+    const at = await cdp.eval(`window.__qa.clientOf(${x}, ${y})`);
+    if (at) await click(at[0], at[1]);
+    const sel = await cdp.eval("window.__qa.selectionText()");
+    const ok = typeof sel === "string" && sel.includes(want);
+    if (!ok) failed = true;
+    results.picking.push({ board: "shield", renderer: "canvas", status: ok ? "PASS" : "FAIL", detail: `click on the ${what} → ${sel === null ? "none" : JSON.stringify(sel.slice(0, 40))}` });
+  }
+  await shot("pcb-shield-canvas.png");
+  await cdp.eval("document.querySelector('.layer-tab[data-layer=\"bottom\"]').click()");
+  await sleep(400);
+  await shot("pcb-shield-canvas-bottom.png");
+
   // 5. The layer view of a 6-layer board: what is drawn per active / hidden layer, by pixel.
   const press = async (selector) => {
     const at = await cdp.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
@@ -444,6 +460,23 @@ async function main() {
     }
     const errors = await cdp.eval("window.__errors.filter((e) => /THREE|WebGL|shader/i.test(e))");
     check3d("shaders compile, no errors logged", errors.length === 0, errors.join(" | ").replaceAll("\n", " ") || "none");
+
+    // A shield can with its lid, then without it: the parts under it show and can be picked.
+    await open("?view=3d&fast=1&parts=shield");
+    await settle3d();
+    await shot("3d-shield-lid.png");
+    await cdp.eval("[...document.querySelectorAll('[aria-label=\"3D layers\"] label')].find((l) => l.textContent.includes('Shield can lids')).querySelector('input').click()");
+    await settle3d();
+    await shot("3d-shield-open.png");
+    await press3d("Top");
+    await settle3d();
+    {
+      const [cx, cy, cw, ch] = await canvas3d();
+      const mm = ch / (Math.hypot(36, 30) * 1.15);
+      await click(cx + cw / 2 + (22 - 18) * mm, cy + ch / 2);
+    }
+    const under = await cdp.eval("document.querySelector('.v3d-models li.on button')?.textContent ?? null");
+    check3d("click on U2 under the open can", under === "U2", `selected: ${under}`);
 
     // Load of a board the size of a real product: 20 demo boards in one.
     await open("?view=3d&fast=1&tiles=4x5");

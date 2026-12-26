@@ -39,7 +39,7 @@ Frontend (apps/desktop/src/terminal)
   next start those sessions are listed as `ended` ("restart to run again"). **Processes never
   survive an app or machine restart** — only the layout and names do.
 - **Restart:** stops the process (if any) and starts the same program in the same folder,
-  keeping the scrollback with a marker line.
+  keeping the scrollback with a marker line. The project variables are taken from the space again.
 
 ## Status
 | State | How it is known |

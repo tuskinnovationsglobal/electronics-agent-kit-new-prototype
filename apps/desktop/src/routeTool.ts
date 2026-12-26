@@ -3,7 +3,7 @@
 // user fixed with a click and turns the finished route into ONE `Batch` command, so a whole
 // route is one revision and one undo step. Nothing here writes the project.
 import type { BendMode, ClearanceFeedback, Command, ConflictMode, Constraints, CopperLayer, FootprintGeom, Nm, PadGeom, Point, RouteRule, RouteSegment, RouteStepReport, RouteStepRequest, RoutingOptions, ShovedTrack, Track, Via, ViaSize, ViaSpanRule } from "./types";
-import { layerKey, layerName, sameLayer, viaLayers } from "./layers";
+import { layerKey, layerName, padSide, sameLayer, viaLayers } from "./layers";
 import { trackLengthNm } from "./pcbNet";
 
 /** One fixed piece of the route: segments on one layer, optionally starting with a via. */
@@ -216,19 +216,23 @@ export interface PadHit {
 
 /**
  * The pad whose copper (plus `slop`) contains `p`, nearest centre first. A click anywhere on a
- * pad starts or ends a route there, not only within a small radius of the pad centre.
+ * pad starts or ends a route there, not only within a small radius of the pad centre. A pad with
+ * copper on `layer` comes before one of the other side at the same place (an edge connector).
  */
-export function padAt(footprints: FootprintGeom[], p: Point, slop: Nm): PadHit | null {
+export function padAt(footprints: FootprintGeom[], p: Point, slop: Nm, layer?: CopperLayer): PadHit | null {
   let best: PadHit | null = null;
   let bestD = Infinity;
+  let bestOn = false;
   for (const f of footprints)
     for (const pad of f.pads) {
       const dx = Math.abs(p.x - pad.position.x);
       const dy = Math.abs(p.y - pad.position.y);
       if (dx > pad.size_x / 2 + slop || dy > pad.size_y / 2 + slop) continue;
       const d = dx * dx + dy * dy;
-      if (d < bestD) {
+      const on = layer === undefined || pad.kind === "tht" || sameLayer(padSide(f, pad), layer);
+      if (on === bestOn ? d < bestD : on) {
         bestD = d;
+        bestOn = on;
         best = { footprint: f.id, refdes: f.refdes, number: pad.number, net: pad.net, at: pad.position };
       }
     }
@@ -301,7 +305,7 @@ export function layerChangeVias(t: Track, to: CopperLayer, board: BoardCopper): 
   for (const [end, p] of [["start", t.a], ["end", t.b]] as const) {
     const pads = board.footprints.flatMap((f) => f.pads.filter((pad) => padCovers(pad, p)).map((pad) => ({ f, pad })));
     if (pads.some(({ pad }) => pad.kind === "tht")) continue;
-    const smd = pads.find(({ f }) => sameLayer(f.side, from));
+    const smd = pads.find(({ f, pad }) => sameLayer(padSide(f, pad), from));
     if (smd)
       return {
         refuse: `The track's ${end} is on SMD pad ${smd.f.refdes}.${smd.pad.number} on ${layerName(from)}; moving the track to ${layerName(to)} would disconnect it. Re-route it with the Route tool instead.`,

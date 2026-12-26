@@ -2,11 +2,12 @@
 //!
 //! * `circuit_block` – expands a planned circuit block into ordinary commands (ADR-0077).
 //! * `command` – the typed command set and its preconditions (single mutation path).
+//! * `conflict` – whether an edit planned at an older revision still fits (ADR-0125).
 //! * `delta`   – reversible change sets (undo/redo).
 //! * `engine`  – per-project command engine: revisions, approvals, transactions, events.
 //! * `store`   – project folder persistence, journal, checkpoints, crash reconciliation.
 //! * `route_checkpoint` – finished nets of a running `AutoRoute`, for the run after a kill (ADR-0126).
-//! * `replicate` – `ReplicateLayout`: the layout of one channel for another one (ADR-0134).
+//! * `replicate` – `ReplicateLayout`: the layout of one channel for another one (ADR-0135).
 //! * `process` – project-scoped process supervisor.
 //! * `tasks`   – small durable engineering task model.
 //! * `tidy`    – connectivity-preserving `TidySheet`.
@@ -17,6 +18,7 @@
 
 mod circuit_block;
 pub mod command;
+pub mod conflict;
 pub mod delta;
 pub mod engine;
 pub mod fixtures;
@@ -37,6 +39,8 @@ pub use circuit_block::plan_circuit_block;
 pub use command::{
     sync_changes, AnnotateOrder, AnnotateScope, Command, CommandError, OperationClass, SyncChange,
 };
+pub use conflict::Conflict;
 pub use engine::{
-    Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine, Event, Reader,
+    same_actor, Actor, ActorKind, Approval, CommandRequest, CommandResponse, Engine, Event, Plan,
+    Reader, SAME_WORK_MS,
 };

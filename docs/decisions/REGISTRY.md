@@ -12,7 +12,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | ERC rule | ERC-036 | From ERC-040: open stacks | **ERC-037** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-021 | none | **SCH-022** |
-| ADR | 0131 | 0116 to 0134: open pull requests | **0135** |
+| ADR | 0131 | 0116 to 0135: open pull requests | **0136** |
 | IR schema version | 18 | none | **19** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
@@ -44,9 +44,10 @@ gap in the numbers needs a change to that check first.
 - **ADR 0122:** the routing gate is quick, local and waivable by a person (engine stream R2).
 - **ADR 0132:** parts without a place, compact parking, area budget, floorplan zones, **schema version 18** (branch `fable/r12-floor-zones`).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0125:** a plan is compared with the objects that changed, undo per actor (branch `fable/r5-object-conflicts`).
 - **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).
 - **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
-- **ADR 0134:** replicating the layout of a channel (`ReplicateLayout`, `plan_replication`).
+- **ADR 0135:** replicating the layout of a channel (`ReplicateLayout`, `plan_replication`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 
 ## Open pull-request stacks

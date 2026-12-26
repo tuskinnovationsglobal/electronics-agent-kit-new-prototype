@@ -1,6 +1,7 @@
 //! Typed design commands. The UI and the AI agent submit exactly these values; there is
 //! no other mutation path into EAK-IR.
 
+use crate::conflict::Conflict;
 use crate::replicate::{self, Replicate, Replication};
 use crate::schematic_wires;
 use eak_core::geom::{
@@ -504,7 +505,7 @@ pub enum Command {
         #[serde(default)]
         rotate: Option<Rotation>,
     },
-    /// Lay the placement and routing of one channel again for another one (ADR-0134): the pairing
+    /// Lay the placement and routing of one channel again for another one (ADR-0135): the pairing
     /// comes from the circuit or is given. All of it or nothing.
     ReplicateLayout(Box<Replicate>),
     SetFootprintLocked {
@@ -736,6 +737,9 @@ pub enum Command {
         via: Option<eak_engineering::fanout::ViaSize>,
         #[serde(default)]
         priority_nets: Vec<String>,
+        /// See [`AutoRouteOptions::hold`]: balls of a held net are left alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold: Option<RouteHold>,
     },
     /// Route one declared differential pair coupled (ADR-0126), or refuse with the reason: it is
     /// never routed as two single nets.
@@ -769,6 +773,9 @@ pub enum Command {
         /// Omit for a group: the one it declares.
         #[serde(default)]
         tolerance: Option<Nm>,
+        /// See [`AutoRouteOptions::hold`]; a net that is held itself never gets here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold: Option<RouteHold>,
     },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
@@ -976,7 +983,7 @@ pub fn reject_new(before: &Project, after: &Project, rules: &[String]) -> Result
     }
     let wanted = guard_rules(rules)?;
     let (a, b) = (State::new(before), State::new(after));
-    let findings = fast::changes(&a, &b, &wanted, None).new;
+    let findings = fast::changes(&a, &b, &wanted).new;
     if findings.is_empty() {
         return Ok(());
     }
@@ -1435,6 +1442,14 @@ pub enum CommandError {
     Precondition(String),
     #[error("stale revision: command expected {expected}, project is at {actual}")]
     StaleRevision { expected: u64, actual: u64 },
+    /// The command was planned at `planned_at`, and `objects` changed since in a way that matters to
+    /// it (ADR-0125).
+    #[error("conflict: planned at revision {planned_at}, the project is at {actual}: {}", crate::conflict::summary(.objects))]
+    Conflict {
+        planned_at: u64,
+        actual: u64,
+        objects: Vec<Conflict>,
+    },
     #[error("approval required: {0}")]
     ApprovalRequired(String),
     #[error("integrity violation after apply: {0}")]
@@ -5393,9 +5408,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             group,
             target,
             tolerance,
+            hold,
         } => {
             let ask = tune_request(p, net, group, *target, *tolerance)?;
-            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let mut board = eak_engineering::placement_intel::with_part_keepouts(p);
+            hold.iter().for_each(|h| h.block(&mut board));
             let res = router::tune(&board, &ask);
             let mm = |v: Option<f64>| v.map_or("UNKNOWN".into(), |v| format!("{v:.3} mm"));
             let told: Vec<String> = res
@@ -5431,15 +5448,39 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             layers,
             via,
             priority_nets,
+            hold,
         } => {
             let ask = fanout_request(p, footprint_id, layers.clone(), *via, priority_nets.clone())?;
-            let plan = eak_engineering::fanout::plan(p, &ask).map_err(CommandError::Invalid)?;
-            let vias: Vec<_> = plan.plan.iter().filter(|b| b.via.is_some()).collect();
+            let blocked = hold.as_ref().map(|h| {
+                let mut board = p.clone();
+                h.block(&mut board);
+                board
+            });
+            let board = blocked.as_ref().unwrap_or(p);
+            let plan = eak_engineering::fanout::plan(board, &ask).map_err(CommandError::Invalid)?;
+            // A held ball keeps its place in the plan, so that no other via takes it.
+            let held = |net: &String| hold.as_ref().is_some_and(|h| h.nets.contains(net));
+            let (left, vias): (Vec<_>, Vec<_>) = plan
+                .plan
+                .iter()
+                .filter(|b| b.via.is_some())
+                .partition(|b| held(&b.net));
+            let left = match left.len() {
+                0 => String::new(),
+                n => format!(
+                    "{n} ball(s) of {} left alone: an open placement finding holds their nets",
+                    plan.refdes
+                ),
+            };
             if vias.is_empty() {
-                return Err(CommandError::NothingTo(format!(
+                let mut why = format!(
                     "fan out: no ball of {} needs and has room for a via; plan_fanout gives the reason for each ball",
                     plan.refdes
-                )));
+                );
+                if !left.is_empty() {
+                    why = format!("{why}; {left}");
+                }
+                return Err(CommandError::NothingTo(why));
             }
             // The same typed commands a caller would send for each ball.
             for b in &vias {
@@ -5470,6 +5511,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 plan.blocked.len(),
                 plan.connected
             ));
+            if !left.is_empty() {
+                warnings.push(left);
+            }
             let stuck = plan.blocked.iter().take(20);
             warnings.extend(stuck.map(|b| format!("ball {} ({}): {}", b.ball, b.net, b.detail)));
             warnings.extend(plan.suggestion.map(|s| s.text));

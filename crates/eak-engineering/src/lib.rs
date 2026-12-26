@@ -3,7 +3,7 @@
 //! * `ipc`     – trace ampacity, clearance, creepage, via current (provenance: DESK audit).
 //! * `area_budget` – courtyard area the schematic's parts need against the board (ADR-0132).
 //! * `calc`    – circuit calculations and engineering value parsing.
-//! * `channels` – which part and net of one channel is which of another, by the circuit (ADR-0134).
+//! * `channels` – which part and net of one channel is which of another, by the circuit (ADR-0135).
 //! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
 //!   reset, divider) planned as parts, nets and computed values (ADR-0077).
 //! * `insulation` – clearance and creepage between two nets: tables, insulation kinds (ADR-0110).

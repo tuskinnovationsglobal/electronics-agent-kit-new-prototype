@@ -1,4 +1,4 @@
-# ADR-0134: Replicating the layout of a channel
+# ADR-0135: Replicating the layout of a channel
 - **Date:** 2026-12-27
 - **Context:** A board with the same circuit several times is laid out once and then repeated. There was no
   command for that: an agent computed the place of each part and each track itself, by arithmetic on

@@ -1,4 +1,4 @@
-//! `ReplicateLayout` (ADR-0134): the layout of one channel laid again for another one.
+//! `ReplicateLayout` (ADR-0135): the layout of one channel laid again for another one.
 
 use eak_core::*;
 use eak_engineering::copper;

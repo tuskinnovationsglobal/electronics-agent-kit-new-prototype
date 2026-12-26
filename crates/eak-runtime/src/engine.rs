@@ -1,11 +1,12 @@
 //! The shared command engine: one per open project. Every mutation — from the UI, the
 //! CLI or the AI agent — goes through `Engine::execute`.
 //!
-//! Pipeline: revision check → approval policy → apply on a clone (transaction) →
+//! Pipeline: revision check, or comparison with what changed since the plan (ADR-0125) → approval policy → apply on a clone (transaction) →
 //! integrity check → diff → journal(pending) → atomic persist → journal(committed) →
 //! swap in-memory state → event.
 
 use crate::command::{apply, Command, CommandError, OperationClass};
+use crate::conflict::{self, Conflict, Since, Step};
 use crate::delta::{self, Change};
 use crate::route_checkpoint;
 use crate::store::{self, EntryKind, EntryState, JournalEntry, ProjectLock, RecoveryReport};
@@ -99,7 +100,7 @@ pub struct CommandResponse {
     /// Outcome of `AutoRoute`: totals and, per net, routed or why not (ADR-0080).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<eak_engineering::router::RouteReport>,
-    /// Outcome of `ReplicateLayout`: the pairing, what was copied and what is in the way (ADR-0134).
+    /// Outcome of `ReplicateLayout`: the pairing, what was copied and what is in the way (ADR-0135).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replication: Option<Box<crate::replicate::Replication>>,
     pub error: Option<CommandError>,
@@ -124,6 +125,76 @@ pub struct Event {
 
 const MAX_EVENTS: usize = 1000;
 const MAX_UNDO: usize = 500;
+/// Changes kept to compare a plan with; an older plan has to be made again.
+const MAX_HISTORY: usize = 2000;
+/// Calls without a session (`cli-<pid>`) count as one agent at work for this long.
+pub const SAME_WORK_MS: u128 = 12 * 3_600_000;
+
+/// Whether the journal label `actor`, recorded `age_ms` ago, is the caller with label `me`. Without
+/// a session every CLI call has a session id of its own; such calls of one agent count as the same
+/// for 12 hours.
+pub fn same_actor(actor: &str, me: &str, age_ms: u128) -> bool {
+    if actor == me {
+        return true;
+    }
+    let nameless = |label: &str| {
+        let (who, session) = label.rsplit_once('@')?;
+        session.starts_with("cli-").then(|| who.to_string())
+    };
+    age_ms < SAME_WORK_MS && nameless(actor).is_some() && nameless(actor) == nameless(me)
+}
+
+/// The state a call was planned on (ADR-0125).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// The revision its geometry was drawn against. Copper that now collides with anything added
+    /// since is refused.
+    pub made_at: u64,
+    /// The revision the caller has read since: at least `made_at`. Objects others changed after it
+    /// are conflicts; what they changed before it, the caller knows.
+    pub read_at: u64,
+}
+
+impl Plan {
+    pub fn at(revision: u64) -> Plan {
+        Plan {
+            made_at: revision,
+            read_at: revision,
+        }
+    }
+}
+
+/// Who did something and when.
+#[derive(Debug, Clone)]
+struct Who {
+    actor: String,
+    at_ms: u128,
+}
+
+impl Who {
+    fn now(actor: &Actor) -> Who {
+        Who {
+            actor: actor.label(),
+            at_ms: store::now_ms(),
+        }
+    }
+    fn is(&self, me: &str, now: u128) -> bool {
+        same_actor(&self.actor, me, now.saturating_sub(self.at_ms))
+    }
+}
+
+/// One committed change, as undo and the comparison with a plan need it.
+#[derive(Debug, Clone)]
+struct Done {
+    op_id: String,
+    by: Who,
+    command: String,
+    /// The revision it made; for a change that was undone and made again, the last one.
+    revision: u64,
+    /// An undo: `changes` were taken back.
+    reversed: bool,
+    changes: Arc<Vec<Change>>,
+}
 
 /// The event stream of one engine. Read-only views of the engine write to the same stream, so a
 /// check that ran beside the writer is seen by whoever follows the project (ADR-0124).
@@ -166,8 +237,11 @@ pub struct Engine {
     project: Arc<Project>,
     dir: Option<PathBuf>,
     _lock: Option<ProjectLock>,
-    undo: Vec<(String, Vec<Change>)>,
-    redo: Vec<(String, Vec<Change>)>,
+    undo: Vec<Done>,
+    /// Undone changes and who undid them.
+    redo: Vec<(Done, Who)>,
+    /// Every change in order, undos included.
+    history: VecDeque<Done>,
     log: Arc<Mutex<EventLog>>,
     /// What `Reader`s are given.
     last: Arc<Mutex<Committed>>,
@@ -203,6 +277,7 @@ impl Engine {
             _lock: None,
             undo: vec![],
             redo: vec![],
+            history: VecDeque::new(),
             log,
             view: Some((state.can_undo, state.can_redo)),
             blocked: state.blocked.clone(),
@@ -322,38 +397,143 @@ impl Engine {
     fn rebuild_history(&mut self) {
         let Some(dir) = &self.dir else { return };
         let journal = store::read_journal(dir);
-        let committed: std::collections::BTreeSet<&str> = journal
+        let committed: std::collections::BTreeSet<String> = journal
             .iter()
             .filter(|e| e.state == EntryState::Committed)
-            .map(|e| e.op_id.as_str())
+            .map(|e| e.op_id.clone())
             .collect();
-        for e in journal
-            .iter()
-            .filter(|e| e.state == EntryState::Pending && committed.contains(e.op_id.as_str()))
-        {
+        for e in journal {
+            if e.state != EntryState::Pending || !committed.contains(&e.op_id) {
+                continue;
+            }
+            let who = Who {
+                actor: e.actor,
+                at_ms: e.timestamp_ms,
+            };
+            let done = Done {
+                op_id: e.op_id,
+                by: who.clone(),
+                command: e.command,
+                revision: e.revision_after,
+                reversed: false,
+                changes: Arc::new(e.changes),
+            };
+            let target = |op: &str| Some(op) == e.target_op.as_deref();
             match e.kind {
-                EntryKind::Do => {
-                    self.undo.push((e.op_id.clone(), e.changes.clone()));
-                    self.redo.clear();
-                }
+                EntryKind::Do | EntryKind::Restore => self.did(done),
                 EntryKind::Undo => {
-                    if let Some(x) = self.undo.pop() {
-                        self.redo.push(x);
+                    if let Some(at) = self.undo.iter().rposition(|d| target(&d.op_id)) {
+                        self.turned(at, true, done);
                     }
                 }
                 EntryKind::Redo => {
-                    if let Some(x) = self.redo.pop() {
-                        self.undo.push(x);
+                    if let Some(at) = self.redo.iter().rposition(|(d, _)| target(&d.op_id)) {
+                        self.turned(at, false, done);
                     }
-                }
-                EntryKind::Restore => {
-                    self.undo.push((e.op_id.clone(), e.changes.clone()));
-                    self.redo.clear();
                 }
             }
         }
-        let overflow = self.undo.len().saturating_sub(MAX_UNDO);
-        self.undo.drain(..overflow);
+    }
+
+    /// Record a new change.
+    fn did(&mut self, done: Done) {
+        self.undo.push(done.clone());
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.remember(done);
+    }
+
+    /// Record that entry `at` of the undo (or redo) list was taken back (or made again) by `step`.
+    fn turned(&mut self, at: usize, undo: bool, mut step: Done) {
+        step.reversed = undo;
+        if undo {
+            let mut item = self.undo.remove(at);
+            step.changes = item.changes.clone();
+            item.revision = step.revision;
+            self.redo.push((item, step.by.clone()));
+        } else {
+            let (mut item, _) = self.redo.remove(at);
+            step.changes = item.changes.clone();
+            item.revision = step.revision;
+            self.undo.push(item);
+        }
+        self.remember(step);
+    }
+
+    fn remember(&mut self, done: Done) {
+        self.history.push_back(done);
+        while self.history.len() > MAX_HISTORY {
+            self.history.pop_front();
+        }
+    }
+
+    /// What changed after `revision`, as `actor` sees it. Refused when the project was never at
+    /// that revision or its journal does not reach back that far: nothing can be compared then.
+    fn since(&self, revision: u64, actor: &Actor) -> Result<Since<'_>, CommandError> {
+        let actual = self.project.revision;
+        let steps: Vec<&Done> = self
+            .history
+            .iter()
+            .filter(|d| d.revision > revision)
+            .collect();
+        if !self.reaches(revision) {
+            return Err(CommandError::StaleRevision {
+                expected: revision,
+                actual,
+            });
+        }
+        let me = actor.label();
+        let now = store::now_ms();
+        Ok(Since::new(steps.into_iter().map(|d| Step {
+            revision: d.revision,
+            actor: &d.by.actor,
+            command: &d.command,
+            own: d.by.is(&me, now),
+            reversed: d.reversed,
+            changes: &d.changes,
+        })))
+    }
+
+    /// Whether the changes made after `revision` are known, so that a plan made at it can be compared.
+    pub fn reaches(&self, revision: u64) -> bool {
+        let later = self.history.iter().filter(|d| d.revision > revision);
+        self.project.revision.checked_sub(revision) == Some(later.count() as u64)
+    }
+
+    /// Whether anything `call` names was changed by somebody else, or is gone, since the plan was
+    /// made at `planned_at`. A quick look before the call itself is worked out; `execute_planned`
+    /// compares its result as well.
+    pub fn check_plan(
+        &self,
+        planned_at: u64,
+        actor: &Actor,
+        call: &serde_json::Value,
+    ) -> Result<(), CommandError> {
+        let found = self.since(planned_at, actor)?.named_by(&self.project, call);
+        self.agree(planned_at, found)
+    }
+
+    fn agree(&self, planned_at: u64, objects: Vec<Conflict>) -> Result<(), CommandError> {
+        if objects.is_empty() {
+            return Ok(());
+        }
+        Err(CommandError::Conflict {
+            planned_at,
+            actual: self.project.revision,
+            objects,
+        })
+    }
+
+    /// The last change to a library part after `revision`: its revision and who made it.
+    pub fn part_changed_since(&self, revision: u64, component_id: &str) -> Option<(u64, String)> {
+        let touches = |d: &&Done| {
+            let mut all = d.changes.iter();
+            all.any(|c| c.path == ["library"] && c.key.as_deref() == Some(component_id))
+        };
+        let last = self.history.iter().rev().find(touches)?;
+        (last.revision > revision).then(|| (last.revision, last.by.actor.clone()))
     }
 
     pub fn project(&self) -> &Project {
@@ -408,8 +588,8 @@ impl Engine {
             .filter(|e| e.state == EntryState::Committed)
             .map(|e| e.op_id.as_str())
             .collect();
-        // An undo or redo is journalled without its changes: they are those of the entry it takes
-        // back, found the way `rebuild_history` finds them.
+        // An undo or redo is journalled without its changes: they are those of the entry it names,
+        // which need not be the last one (ADR-0125).
         let (mut undo, mut redo): (Vec<&JournalEntry>, Vec<&JournalEntry>) = (vec![], vec![]);
         // (revision, its changes, whether they were taken back)
         let mut steps: Vec<(u64, &[Change], bool)> = vec![];
@@ -427,9 +607,12 @@ impl Engine {
                     continue;
                 }
             };
-            let done = from
-                .pop()
+            let target = |x: &&JournalEntry| Some(&x.op_id) == e.target_op.as_ref();
+            let at = from
+                .iter()
+                .rposition(target)
                 .ok_or("the journal does not say what was undone")?;
+            let done = from.remove(at);
             to.push(done);
             let back = matches!(e.kind, EntryKind::Undo);
             steps.push((e.revision_after, &done.changes[..], back));
@@ -444,7 +627,7 @@ impl Engine {
             if after != p.revision {
                 return Err(format!("the journal has no revision {}", p.revision));
             }
-            p = delta::apply(&p, changes, !back)?;
+            p = delta::revert(&p, changes, !back, false)?;
             p.revision = after - 1;
         }
         match p.revision == revision {
@@ -554,7 +737,42 @@ impl Engine {
         Ok(())
     }
 
+    /// What to compare a request with: the changes since its copper was drawn, and those since the
+    /// caller last read the project. Nothing when it was planned on the project as it is.
+    #[allow(clippy::type_complexity)]
+    fn compare(
+        &self,
+        req: &CommandRequest,
+        plan: Option<Plan>,
+    ) -> Result<(Option<(u64, Since<'_>)>, Option<(u64, Since<'_>)>), CommandError> {
+        let actual = self.project.revision;
+        let expected = req.expected_revision;
+        let library = expected < actual && conflict::edits_library_only(&req.command);
+        let plan = match plan {
+            Some(p) if expected <= actual => p,
+            None if library || expected == actual => Plan::at(expected),
+            _ => return Err(CommandError::StaleRevision { expected, actual }),
+        };
+        let since = |revision: u64| -> Result<Option<(u64, Since<'_>)>, CommandError> {
+            if revision == actual {
+                return Ok(None);
+            }
+            let since = self.since(revision, &req.actor)?;
+            Ok((!since.is_empty()).then_some((revision, since)))
+        };
+        Ok((since(plan.made_at.min(plan.read_at))?, since(plan.read_at)?))
+    }
+
+    /// Run a command planned on exactly `expected_revision`. A command that only adds library parts
+    /// may be planned on an older one: two imports do not depend on each other (ADR-0125).
     pub fn execute(&mut self, req: CommandRequest) -> CommandResponse {
+        self.execute_planned(req, None)
+    }
+
+    /// [`Engine::execute`] for a command planned on an older revision: accepted when nothing it
+    /// names, changes or draws over was changed since, otherwise refused with the objects that
+    /// were. `expected_revision` then only says which revision the caller saw last.
+    pub fn execute_planned(&mut self, req: CommandRequest, plan: Option<Plan>) -> CommandResponse {
         let op = op_id();
         let class = req.command.class();
         let name = req.command.name();
@@ -584,17 +802,17 @@ impl Engine {
                 if let Some(b) = &self.blocked {
                     return Err(CommandError::Precondition(b.clone()));
                 }
-                if req.expected_revision != self.project.revision {
-                    return Err(CommandError::StaleRevision {
-                        expected: req.expected_revision,
-                        actual: self.project.revision,
-                    });
-                }
+                let (made, read) = self.compare(&req, plan)?;
                 Self::check_policy(&req, class)?;
                 if req.actor.kind == ActorKind::Agent {
                     if let Some(m) = crate::command::human_only(&self.project, &req.command) {
                         return Err(CommandError::Precondition(m));
                     }
+                }
+                if let Some((at, since)) = &read {
+                    let call = serde_json::to_value(&req.command)
+                        .map_err(|e| CommandError::Invalid(e.to_string()))?;
+                    self.agree(*at, since.named_by(&self.project, &call))?;
                 }
                 let mut next = Project::clone(&self.project);
                 let dir = self.dir.as_deref();
@@ -611,6 +829,17 @@ impl Engine {
                 let changes = delta::diff(&self.project, &next);
                 if changes.is_empty() {
                     return Err(CommandError::NothingTo(format!("{name}: no change")));
+                }
+                let mut found = vec![];
+                if let Some((_, since)) = &read {
+                    let drawn = conflict::draws_copper(&req.command);
+                    found = since.outdated(&self.project, &next, &changes, drawn);
+                }
+                if let Some((_, since)) = &made {
+                    found.extend(since.collisions(&self.project, &next, &changes));
+                }
+                if let Some((at, _)) = made.or(read) {
+                    self.agree(at, found)?;
                 }
                 next.revision += 1;
                 Ok((next, applied, changes))
@@ -653,11 +882,14 @@ impl Engine {
                 resp.replication = applied.replication;
                 resp.affected = delta::affected_ids(&changes);
                 resp.undo_ref = Some(op.clone());
-                self.undo.push((op.clone(), changes));
-                if self.undo.len() > MAX_UNDO {
-                    self.undo.remove(0);
-                }
-                self.redo.clear();
+                self.did(Done {
+                    op_id: op.clone(),
+                    by: Who::now(&req.actor),
+                    command: name.clone(),
+                    revision: self.project.revision,
+                    reversed: false,
+                    changes: Arc::new(changes),
+                });
                 self.emit(
                     "command_applied",
                     &op,
@@ -678,7 +910,49 @@ impl Engine {
         resp
     }
 
-    fn reverse(&mut self, expected_revision: u64, actor: &Actor, is_undo: bool) -> CommandResponse {
+    /// The project with entry `at` of the undo (or redo) list taken back (or made again), and the
+    /// entry. With `own` the entry need not be the last one: it is refused when what others did
+    /// since rests on it.
+    fn turn(
+        &self,
+        at: usize,
+        undo: bool,
+        own: Option<&Actor>,
+    ) -> Result<(Project, Done), CommandError> {
+        let done = match undo {
+            true => &self.undo[at],
+            false => &self.redo[at].0,
+        };
+        let Some(actor) = own else {
+            let next = delta::revert(&self.project, &done.changes, undo, false)
+                .map_err(CommandError::Integrity)?;
+            return Ok((next, done.clone()));
+        };
+        let since = self.since(done.revision, actor)?;
+        let mine = delta::objects(&done.changes, undo);
+        self.agree(done.revision, since.same_objects(&mine))?;
+        let next = delta::revert(&self.project, &done.changes, undo, true)
+            .map_err(CommandError::Precondition)?;
+        let problems = eak_core::integrity::check(&next);
+        if !problems.is_empty() {
+            return Err(CommandError::Integrity(problems.join("; ")));
+        }
+        if !since.is_empty() {
+            let changes = delta::diff(&self.project, &next);
+            let mut found = since.outdated(&self.project, &next, &changes, false);
+            found.extend(since.collisions(&self.project, &next, &changes));
+            self.agree(done.revision, found)?;
+        }
+        Ok((next, done.clone()))
+    }
+
+    fn reverse(
+        &mut self,
+        expected_revision: u64,
+        actor: &Actor,
+        is_undo: bool,
+        own: bool,
+    ) -> CommandResponse {
         let op = op_id();
         let what = if is_undo { "Undo" } else { "Redo" };
         let mut resp = CommandResponse {
@@ -703,41 +977,45 @@ impl Engine {
             resp.error = Some(CommandError::Precondition(b.clone()));
             return resp;
         }
-        if expected_revision != self.project.revision {
+        // The caller's own last change is the same one whatever others did meanwhile.
+        let actual = self.project.revision;
+        let current = expected_revision == actual
+            || own && expected_revision < actual && !self.acted_since(expected_revision, actor);
+        if !current {
             resp.error = Some(CommandError::StaleRevision {
                 expected: expected_revision,
-                actual: self.project.revision,
+                actual,
             });
             return resp;
         }
-        let stack = if is_undo {
-            &mut self.undo
-        } else {
-            &mut self.redo
+        let at = match (own, is_undo) {
+            (true, true) => self.own_undo(actor),
+            (true, false) => self.own_redo(actor),
+            (false, true) => self.undo.len().checked_sub(1),
+            (false, false) => self.redo.len().checked_sub(1),
         };
-        let Some((target, changes)) = stack.pop() else {
-            resp.error = Some(CommandError::NothingTo(what.to_lowercase()));
+        let Some(at) = at else {
+            let verb = what.to_lowercase();
+            resp.error = Some(CommandError::NothingTo(match own {
+                true => format!("{verb}: no change of yours is left to {verb}"),
+                false => verb,
+            }));
             return resp;
         };
-        let mut next = match delta::apply(&self.project, &changes, is_undo) {
-            Ok(n) => n,
+        let (mut next, done) = match self.turn(at, is_undo, own.then_some(actor)) {
+            Ok(x) => x,
             Err(e) => {
-                let stack = if is_undo {
-                    &mut self.undo
-                } else {
-                    &mut self.redo
-                };
-                stack.push((target, changes));
-                resp.error = Some(CommandError::Integrity(e));
+                resp.error = Some(e);
                 return resp;
             }
         };
-        next.revision = self.project.revision + 1;
+        next.revision = actual + 1;
         let kind = if is_undo {
             EntryKind::Undo
         } else {
             EntryKind::Redo
         };
+        let target = done.op_id.clone();
         if let Err(e) = self.commit(
             next,
             kind,
@@ -748,21 +1026,19 @@ impl Engine {
             vec![],
             &[],
         ) {
-            let stack = if is_undo {
-                &mut self.undo
-            } else {
-                &mut self.redo
-            };
-            stack.push((target, changes));
             resp.error = Some(e);
             return resp;
         }
-        resp.affected = delta::affected_ids(&changes);
-        if is_undo {
-            self.redo.push((target.clone(), changes));
-        } else {
-            self.undo.push((target.clone(), changes));
-        }
+        resp.affected = delta::affected_ids(&done.changes);
+        let step = Done {
+            op_id: op.clone(),
+            by: Who::now(actor),
+            command: what.into(),
+            revision: self.project.revision,
+            reversed: is_undo,
+            changes: done.changes.clone(),
+        };
+        self.turned(at, is_undo, step);
         resp.accepted = true;
         resp.revision_after = self.project.revision;
         resp.undo_ref = Some(target.clone());
@@ -770,16 +1046,47 @@ impl Engine {
             &what.to_lowercase(),
             &op,
             &actor.label(),
-            format!("{what} of {target} → revision {}", self.project.revision),
+            format!(
+                "{what} of {target} ({} by {}) → revision {}",
+                done.command, done.by.actor, self.project.revision
+            ),
         );
         resp
     }
 
-    pub fn undo(&mut self, expected_revision: u64, actor: &Actor) -> CommandResponse {
-        self.reverse(expected_revision, actor, true)
+    fn own_undo(&self, actor: &Actor) -> Option<usize> {
+        let (me, now) = (actor.label(), store::now_ms());
+        self.undo.iter().rposition(|d| d.by.is(&me, now))
     }
+
+    fn own_redo(&self, actor: &Actor) -> Option<usize> {
+        let (me, now) = (actor.label(), store::now_ms());
+        self.redo.iter().rposition(|(_, by)| by.is(&me, now))
+    }
+
+    fn acted_since(&self, revision: u64, actor: &Actor) -> bool {
+        let (me, now) = (actor.label(), store::now_ms());
+        let mut later = self.history.iter().filter(|d| d.revision > revision);
+        later.any(|d| d.by.is(&me, now))
+    }
+
+    /// Undo the latest change, whoever made it: the Undo button of the editor, where one person
+    /// works on what is on the screen. An agent uses [`Engine::undo_own`].
+    pub fn undo(&mut self, expected_revision: u64, actor: &Actor) -> CommandResponse {
+        self.reverse(expected_revision, actor, true, false)
+    }
+    /// Make the latest undone change again, whoever undid it (the editor's Redo button).
     pub fn redo(&mut self, expected_revision: u64, actor: &Actor) -> CommandResponse {
-        self.reverse(expected_revision, actor, false)
+        self.reverse(expected_revision, actor, false, false)
+    }
+    /// Undo the latest change `actor` made itself and has not undone yet (ADR-0125). Later changes
+    /// of others stay; where they rest on it, the undo is refused with the objects that hold it.
+    pub fn undo_own(&mut self, expected_revision: u64, actor: &Actor) -> CommandResponse {
+        self.reverse(expected_revision, actor, true, true)
+    }
+    /// Make the latest change again that `actor` itself undid.
+    pub fn redo_own(&mut self, expected_revision: u64, actor: &Actor) -> CommandResponse {
+        self.reverse(expected_revision, actor, false, true)
     }
 
     /// Save a named full snapshot.
@@ -914,8 +1221,14 @@ impl Engine {
             return resp;
         }
         resp.affected = delta::affected_ids(&changes);
-        self.undo.push((op.clone(), changes));
-        self.redo.clear();
+        self.did(Done {
+            op_id: op.clone(),
+            by: Who::now(actor),
+            command: "RestoreCheckpoint".into(),
+            revision: self.project.revision,
+            reversed: false,
+            changes: Arc::new(changes),
+        });
         resp.accepted = true;
         resp.revision_after = self.project.revision;
         resp.undo_ref = Some(op.clone());

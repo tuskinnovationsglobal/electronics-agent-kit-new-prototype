@@ -2,6 +2,7 @@
 //! nets leave a web of plane copper between them. Where a row of webs is narrow, return current
 //! goes around the row as it would around a slot; where the webs are gone, the plane is cut.
 
+use crate::fast::Focus;
 use crate::holes::object_class;
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::{point_in_polygon, polygon_area2, to_mm};
@@ -59,6 +60,7 @@ fn runs(holes: &[&CopperItem], clearance: f64, outline: &[Point]) -> Vec<Vec<usi
         i
     }
     for (n, &i) in order.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for &j in &order[n + 1..] {
             if boxes[j].min.x as f64 > boxes[i].max.x as f64 + reach {
                 break;
@@ -80,6 +82,16 @@ fn runs(holes: &[&CopperItem], clearance: f64, outline: &[Point]) -> Vec<Vec<usi
     out.into_values().filter(|g| g.len() > 1).collect()
 }
 
+/// Everything that decides about a run of `holes`: what stands outside neither joins the run nor is
+/// a way out of it.
+fn around(holes: &[&CopperItem], clearance: f64) -> Option<Rect> {
+    let edge = clearance.ceil() as i64 + 1_000_000;
+    let reach = (2.0 * clearance + MIN_WEB_MM * 1e6).ceil() as i64;
+    let boxes = holes.iter().map(|i| i.shape.bbox());
+    let all = boxes.reduce(|a, b| a.union(&b))?;
+    Some(all.inflate(edge.max(reach)))
+}
+
 /// Vias of the plane's own net between the `holes` of a run that no web of [`LAST_WEB_MM`] joins
 /// to the plane around the run.
 fn cut_off<'a>(
@@ -89,9 +101,7 @@ fn cut_off<'a>(
     outline: &[Point],
 ) -> Vec<&'a CopperItem> {
     const STEP: i64 = 50_000;
-    let edge = clearance.ceil() as i64 + 1_000_000;
-    let boxes = holes.iter().map(|i| i.shape.bbox());
-    let Some(area) = boxes.reduce(|a, b| a.union(&b)).map(|r| r.inflate(edge)) else {
+    let Some(area) = around(holes, clearance) else {
         return vec![];
     };
     let inside: Vec<&CopperItem> = own
@@ -134,30 +144,31 @@ fn cut_off<'a>(
             open[index(c, r)] = false;
         }
     }
-    let mut lost = vec![];
-    for via in inside {
-        let mut seen = vec![false; open.len()];
-        let mut queue = cover(&via.shape, 0.0);
-        let mut out = false;
-        while let Some((c, r)) = queue.pop() {
-            if std::mem::replace(&mut seen[index(c, r)], true) {
-                continue;
-            }
-            if c == 0 || r == 0 || c == cols - 1 || r == rows - 1 {
-                out = true;
-                break;
-            }
-            for (x, y) in [(c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)] {
-                if open[index(x, y)] && !seen[index(x, y)] && point_in_polygon(at(x, y), outline) {
-                    queue.push((x, y));
-                }
-            }
+    let border = |c: i64, r: i64| c == 0 || r == 0 || c == cols - 1 || r == rows - 1;
+    let beside = |c: i64, r: i64| {
+        let next = [(c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)];
+        let on = |(x, y): &(i64, i64)| (0..cols).contains(x) && (0..rows).contains(y);
+        next.into_iter().filter(on)
+    };
+    // The plane that hangs together with the edge of the area, once for all vias.
+    let mut plane = vec![false; open.len()];
+    let edges = (0..cols).flat_map(|c| [(c, 0), (c, rows - 1)]);
+    let edges = edges.chain((0..rows).flat_map(|r| [(0, r), (cols - 1, r)]));
+    let mut queue: Vec<(i64, i64)> = edges.collect();
+    while let Some((c, r)) = queue.pop() {
+        let k = index(c, r);
+        if plane[k] || !open[k] || !point_in_polygon(at(c, r), outline) {
+            continue;
         }
-        if !out {
-            lost.push(via);
-        }
+        plane[k] = true;
+        queue.extend(beside(c, r));
     }
-    lost
+    let out = |via: &CopperItem| {
+        let own = cover(&via.shape, 0.0);
+        own.into_iter()
+            .any(|(c, r)| border(c, r) || beside(c, r).any(|(x, y)| plane[index(x, y)]))
+    };
+    inside.into_iter().filter(|via| !out(via)).collect()
 }
 
 /// Pieces of the plane that border the clearance hole of `it`.
@@ -168,7 +179,9 @@ fn pieces(fill: &ZoneFill, it: &CopperItem, clearance: f64, out: &mut BTreeSet<u
     out.extend(fill.islands_touching(&around));
 }
 
-pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
+/// With a focus: the runs near what an edit touched, on the planes it changed. Whether a run exists
+/// depends on nothing else.
+pub(crate) fn check(p: &Project, geo: &BoardGeometry, focus: &Focus, f: &mut Vec<Finding>) {
     for fill in geo.fills.iter().filter(|z| is_plane(p, geo, z)) {
         let Some(zone) = p.pcb.zones.get(&fill.zone_id) else {
             continue;
@@ -188,6 +201,11 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
         let own: Vec<&CopperItem> = geo.copper.iter().filter(own).collect();
         let mut area: BTreeMap<u32, usize> = BTreeMap::new();
         for run in runs(&holes, clearance, &zone.outline) {
+            let ring: Vec<&CopperItem> = run.iter().map(|i| holes[*i]).collect();
+            if !around(&ring, clearance).is_some_and(|area| focus.meets(&area)) {
+                continue;
+            }
+            eak_core::budget::checkpoint();
             let centre = |i: usize| holes[i].shape.bbox().center();
             let radius = |i: usize| {
                 let b = holes[i].shape.bbox();
@@ -241,7 +259,6 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) {
             };
             let (a, b) = (centre(ends.1), centre(ends.2));
             let place = |q: Point| format!("({:.2}, {:.2})", to_mm(q.x), to_mm(q.y));
-            let ring: Vec<&CopperItem> = run.iter().map(|i| holes[*i]).collect();
             let lost = cut_off(&ring, &own, clearance, &zone.outline);
             if !lost.is_empty() {
                 let ids: Vec<String> = lost.iter().map(|v| v.object_id.clone()).collect();

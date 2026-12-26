@@ -580,7 +580,7 @@ fn court<'a>(p: &Project, f: &'a FootprintInstance) -> Option<Standing<'a>> {
     Some(Standing::court(f, &def.footprint))
 }
 
-/// Target parts on top of other parts or off the board.
+/// Target parts on top of other parts, or without a place on the board (ADR-0132).
 fn part_collisions(p: &Project, d: &Prepared) -> Vec<Collision> {
     let targets: BTreeSet<&Id> = d.pairs.iter().map(|x| &x.1).collect();
     let next = &d.next;
@@ -606,13 +606,13 @@ fn part_collisions(p: &Project, d: &Prepared) -> Vec<Collision> {
     }
     let outline = p.pcb.board.outline_path();
     if outline.len() >= 3 {
+        let unplaced = next.unplaced();
         for f in mine {
             let pads = next.library.get(&f.component_id);
             let pads = pads.into_iter().flat_map(|def| &def.footprint.pads);
             let mut at = pads.map(|pad| next.pad_position(f, pad));
             let off = at.find(|q| !point_in_polygon(*q, &outline));
-            let off =
-                off.or_else(|| (!point_in_polygon(f.position, &outline)).then_some(f.position));
+            let off = off.or_else(|| unplaced.contains(&f.id).then_some(f.position));
             if let Some(q) = off {
                 out.push(Collision {
                     kind: "off_board".into(),
@@ -763,7 +763,7 @@ fn middle(s: &Shape) -> Point {
     }
 }
 
-fn by_net<'a>(items: &'a [CopperItem]) -> BTreeMap<&'a str, Vec<&'a CopperItem>> {
+fn by_net(items: &[CopperItem]) -> BTreeMap<&str, Vec<&CopperItem>> {
     let mut out: BTreeMap<&str, Vec<&CopperItem>> = BTreeMap::new();
     for i in items.iter().filter(|i| !i.net.is_empty()) {
         out.entry(&i.net).or_default().push(i);
@@ -1103,7 +1103,7 @@ fn keepouts(ask: &Replicate, d: &Prepared, created: &BTreeSet<Id>) -> Vec<Collis
 /// What the fast tier finds new, and of it what is between the copy and something else.
 fn judge(p: &Project, d: &Prepared, created: &BTreeSet<Id>) -> (ReplicationDrc, Vec<Collision>) {
     let (before, after) = (State::new(p), State::new(&d.next));
-    let mut c = fast::changes(&before, &after, &fast::RULES, None);
+    let mut c = fast::changes(&before, &after, &fast::RULES);
     let mine = |id: &Id| created.contains(id) || d.pairs.iter().any(|x| x.1 == *id);
     // The one finding about parts beside the board names all of them: it is not new for being shorter.
     if after.waiting() <= before.waiting() {
