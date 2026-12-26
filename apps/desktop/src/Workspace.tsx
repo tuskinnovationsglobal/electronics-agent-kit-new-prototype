@@ -1087,8 +1087,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     if (was.doc !== editorDoc || was.key === key) return;
     if (!probe) return setProbeNet(null);
     const known = probe.kind === "part" ? selected === probe.symbolId && (probe.net ?? null) === probeNet : selected === null && probeNet === probe.name;
-    if (known) return;
-    share(probe);
+    if (!known) share(probe);
     void revealBeside(probe);
   }, [editorDoc, probeKey(probe)]);
   const seenRef = useRef({ snapshot, activeId });
@@ -1147,7 +1146,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     open(docId);
     setPendingZoom({ docId, bounds: place.bounds });
   };
-  // A pick on the schematic shows its details at once, by the rule the PCB follows above. It opens after the pointer is released, so the sheet never moves under a press.
+  // A pick on the schematic shows its details at once, by the rule the PCB follows above. The panel
+  // opens after the pointer is released, so the sheet never moves under a press.
   const canvasPress = useRef(false);
   const pointerDown = useRef(false);
   const openDetails = useRef<(() => void) | null>(null);

@@ -138,6 +138,22 @@ describe("in the app", () => {
   const props = () => screen.findByRole("region", { name: "Properties" });
   const tab = (name: RegExp) => within(screen.getByRole("tablist", { name: "Documents" })).queryByRole("tab", { name })?.getAttribute("aria-selected");
 
+  it("in Split a pick lights and brings into view the same part or net on the PCB; the schematic stays active", async () => {
+    render(<App />);
+    fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
+    await screen.findAllByRole("img", { name: "Schematic canvas" });
+    fireEvent.click(screen.getByRole("button", { name: /^Split/ }));
+    const view = () => screen.getByRole("img", { name: "PCB canvas" }).getAttribute("viewBox");
+    const before = view();
+    press(document.querySelector('[data-symbol-id="sym_r1"] rect.sym-hit')!);
+    await waitFor(() => expect(document.querySelector('[data-footprint-id="fp_r1"].selected')).toBeTruthy());
+    await waitFor(() => expect(view()).not.toBe(before));
+    press(document.querySelector('[data-wire-id="wir_1"] line.hit')!);
+    await waitFor(() => expect(document.querySelector(".pcb-view")!.getAttribute("data-net")).toBe("N1"));
+    expect(document.querySelector('[data-footprint-id="fp_r1"].selected')).toBeNull();
+    expect(tab(/Sheet 1/)).toBe("true");
+  });
+
   it("a click fills Properties, Show on PCB selects the same part there, and back", async () => {
     render(<App />);
     fireEvent.click((await screen.findAllByText("Fixture board"))[0]);
