@@ -1847,7 +1847,10 @@ mod tests {
         });
         assert_eq!(letters.collect::<Vec<_>>(), ["A", "B", "C", "D", "E"]);
         let notes = r.report.items[0].notes.join("; ");
-        assert!(notes.contains("5 units") && notes.contains("unit E: 4, 11"), "{notes}");
+        assert!(
+            notes.contains("5 units") && notes.contains("unit E: 4, 11"),
+            "{notes}"
+        );
         assert!(r.report.losses().is_empty(), "{:?}", r.report.losses());
     }
 
@@ -1881,7 +1884,10 @@ mod tests {
         let r = with("VCC");
         assert!(r.symbols.is_empty());
         let why = r.report.items[0].notes.join("; ");
-        assert!(why.contains("1 (GND) and 2 (VCC) are on one point"), "{why}");
+        assert!(
+            why.contains("1 (GND) and 2 (VCC) are on one point"),
+            "{why}"
+        );
         // Several grounds drawn as one are one net.
         assert_eq!(with("GND").symbols.len(), 1);
     }

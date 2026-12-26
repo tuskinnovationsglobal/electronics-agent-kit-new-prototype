@@ -309,10 +309,18 @@ mod tests {
         let mixed = |n: u32, a: &str, b: &str| {
             let left = pin(a, (-5.08, 0.0), PinOrientation::Right);
             let right = pin(&format!("{a}x"), (5.08, 0.0), PinOrientation::Left);
-            unit(n, 2.54, vec![left, right, pin(b, (0.0, -5.08), PinOrientation::Up)])
+            unit(
+                n,
+                2.54,
+                vec![left, right, pin(b, (0.0, -5.08), PinOrientation::Up)],
+            )
         };
         let a = arrange(&[mixed(1, "1", "2"), mixed(2, "3", "4")]);
-        assert!(a.notes[1].starts_with("pins 2 end between"), "{:?}", a.notes);
+        assert!(
+            a.notes[1].starts_with("pins 2 end between"),
+            "{:?}",
+            a.notes
+        );
     }
 
     #[test]
