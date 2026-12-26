@@ -103,6 +103,9 @@ const STYLES: [Style; 8] = [
     Style::new(RAGGED, 8, CROSS, false).avoiding([true, true, false, false]),
     Style::new(RAGGED, 8, CROSS, false).avoiding([false, false, true, true]),
 ];
+/// Neighbours on a wire up to so many grid steps apart and off each other look like a crooked row.
+const ROW_WIDE: Nm = 20;
+const ROW_OFF: Nm = 10;
 /// Cost of a part beside one it is in series with.
 const FOLDED: Nm = 16;
 /// Cost of a turn a style avoids.
@@ -1949,7 +1952,7 @@ impl<'a> Ctx<'a> {
     fn build(&self, b: &Block, named: &mut BTreeSet<usize>) -> Result<Canvas, CommandError> {
         let mut best: Option<(Canvas, BTreeSet<usize>)> = None;
         let mut failed = None;
-        for gap in GAPS {
+        for (round, gap) in GAPS.into_iter().enumerate() {
             let draw = |style: Style| -> Result<(Canvas, BTreeSet<usize>), CommandError> {
                 let mut names = named.clone();
                 let c = self.build_with(b, &mut names, gap, style)?;
@@ -1973,7 +1976,9 @@ impl<'a> Ctx<'a> {
                     Err(e) => failed = failed.or(Some(e)),
                 }
             }
-            if best.as_ref().is_some_and(|(c, _)| c.crowded.is_empty()) {
+            // Parts at different heights are worth one more try with more room.
+            let done = |c: &Canvas| c.crowded.is_empty() && (round > 0 || c.ragged() == 0);
+            if best.as_ref().is_some_and(|(c, _)| done(c)) {
                 break;
             }
         }
@@ -2607,7 +2612,8 @@ impl<'a> Ctx<'a> {
                         .zip(nets)
                         .enumerate()
                         .any(|(k, ((_, out), n))| {
-                            let signal = n.is_some_and(|n| !self.nets[n].common);
+                            let signal = |n: usize| !self.nets[n].common && self.nets[n].pins == 2;
+                            let signal = n.is_some_and(signal);
                             let same = |t: &Tip| t.net == *n && t.out == *out && t.mate.is_some();
                             let mate = nets.get(1 - k.min(1)).copied().flatten();
                             let series = |t: &Tip| same(t) && t.mate != mate;
@@ -2905,6 +2911,31 @@ struct Canvas {
 }
 
 impl Canvas {
+    /// How many neighbours that hang on one wire do so at different heights.
+    fn ragged(&self) -> usize {
+        let upright = |t: &&Tip| t.mate.is_some() && t.out.0 == 0;
+        let hanging: Vec<&Tip> = self.tips.iter().filter(upright).collect();
+        let nets: BTreeSet<usize> = hanging.iter().filter_map(|t| t.net).collect();
+        let mut n = 0;
+        for net in nets {
+            for comp in self.components(net) {
+                let on = |t: &&&Tip| t.net == Some(net) && comp.holds(t.at);
+                let mut row: Vec<(Nm, Nm, Dir)> = hanging
+                    .iter()
+                    .filter(on)
+                    .map(|t| (t.at.x, t.at.y, t.out))
+                    .collect();
+                row.sort_unstable();
+                let off = |w: &&[(Nm, Nm, Dir)]| {
+                    let (dx, dy) = (w[1].0 - w[0].0, (w[1].1 - w[0].1).abs());
+                    w[0].2 == w[1].2 && dx > 0 && dx <= ROW_WIDE * G && dy > 0 && dy <= ROW_OFF * G
+                };
+                n += row.windows(2).filter(off).count();
+            }
+        }
+        n
+    }
+
     /// How untidy the drawing looks: crossings, corners, names instead of wires, length and size.
     fn mess(&self) -> Nm {
         let mut crossings = 0;
@@ -2918,7 +2949,12 @@ impl Canvas {
         let size = ((b.x1 - b.x0 + b.y1 - b.y0) / G_MM) as Nm;
         let count = |n: usize, each: Nm| n as Nm * each;
         let names = count(self.labels.len(), 12);
-        count(crossings, 24) + count(self.wires.len(), 3) + names + long + size
+        count(self.ragged(), 40)
+            + count(crossings, 24)
+            + count(self.wires.len(), 3)
+            + names
+            + long
+            + size
     }
 
     fn extent(&self) -> Bounds {
