@@ -10,7 +10,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { mmToNm } from "../editing";
 import { LAYER_COUNTS, layerKey, layerName, stackLayers } from "../layers";
 import { trackEdit, widthFromMm } from "../routeTool";
-import type { Command, CopperLayer, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
+import type { Command, CopperLayer, FootprintDef, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { trackLengthNm, viaLayerNames } from "../pcbNet";
 import type { NetHighlight } from "../tools/schematic/nets";
@@ -200,7 +200,7 @@ const present = <T>(x: T | undefined): x is T => x !== undefined;
 type LibraryPart = NonNullable<Snapshot["project"]["library"]>[string] & {
   datasheet?: string | null;
   ratings?: Rating[];
-  footprint?: { name: string };
+  footprint?: { name: string } & Partial<FootprintDef>;
   /** Symbol pin number to pad numbers. */
   pin_map?: Record<string, string[]>;
 };
@@ -283,6 +283,32 @@ function symbolFields(s: Snapshot, ids: Id[]): PropModel {
   };
 }
 
+/** What a footprint's courtyard is: its half extents alone make a rectangle, a real shape says more (ADR-0121). */
+export function courtyardKind(f: Partial<FootprintDef>): "rectangle" | "ring" | "circle" | "polygon" {
+  const regions = f.courtyard ?? [];
+  if (!regions.length) return "rectangle";
+  if (regions.some((r) => r.holes?.length)) return "ring";
+  const { points, arcs } = regions[0].outline;
+  if (regions.length > 1) return "polygon";
+  if (points.length === 2 && arcs?.length === 2) return "circle";
+  const square = points.length === 4 && !arcs?.length && points.every((p, i) => (p.x === points[(i + 1) % 4].x) !== (p.y === points[(i + 1) % 4].y));
+  return square ? "rectangle" : "polygon";
+}
+
+/** Read-only courtyard, body height and, for a hollow body, clear height; nothing when no library part states them. */
+function bodyFields(defs: (Partial<FootprintDef> | undefined)[]): PropField[] {
+  if (!defs.some((d) => d?.courtyard_half_w !== undefined)) return [];
+  const none = "not in the project library";
+  const hollow = (d: Partial<FootprintDef> | undefined) => !!d && (!!d.body_cavity || courtyardKind(d) === "ring");
+  const height = (d: Partial<FootprintDef>) => (d.body_height ? `${fmt(d.body_height)} mm${d.body_height_assumed ? " (assumed: read from a name, not a drawing)" : ""}` : "not given");
+  const clear = (d: Partial<FootprintDef>) => (d.body_cavity?.open_top ? "open top" : d.body_cavity?.clear_height ? `${fmt(d.body_cavity.clear_height)} mm` : "not given");
+  return [
+    { id: "courtyard", label: "Courtyard", ...common(defs.map((d) => (d ? courtyardKind(d) : none))) },
+    { id: "body-height", label: "Body height", ...common(defs.map((d) => (d ? height(d) : none))) },
+    ...(defs.some(hollow) ? [{ id: "clear-height", label: "Clear height inside", ...common(defs.map((d) => (hollow(d) ? clear(d!) : "not hollow"))) }] : []),
+  ];
+}
+
 function footprintFields(s: Snapshot, ids: Id[]): PropModel {
   const fps = ids.map((id) => s.project.pcb.footprints[id]).filter(present);
   const free = fps.filter((f) => !f.locked);
@@ -311,6 +337,7 @@ function footprintFields(s: Snapshot, ids: Id[]): PropModel {
       { id: "value", label: "Value", ...common(fps.map((f) => s.project.schematic.symbols[f.symbol_id]?.value || "not set")) },
       { id: "component", label: "Component", ...common(fps.map((f) => f.component_id)) },
       { id: "package", label: "Footprint", ...common(fps.map((f) => defOf(s, f.component_id)?.footprint?.name ?? "not in the project library")) },
+      ...bodyFields(fps.map((f) => defOf(s, f.component_id)?.footprint)),
       {
         id: "side",
         label: "Layer (side)",

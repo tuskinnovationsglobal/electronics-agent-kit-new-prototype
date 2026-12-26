@@ -1,6 +1,7 @@
 // Switches, relays, buzzers, battery and fuse holders, transformers, chokes, trimmers, heat sinks, shield cans.
 import * as THREE from "three";
-import { namedBody } from "../classify";
+import { boxOfPts, inPoly, polyEdgeDist } from "../../render/geometry";
+import { namedBody, SHEET } from "../classify";
 import { roundedRect } from "../solid";
 import { alongPads, area, clamp, CLEAR, fitted, foot, HALF, lead, leadWidth, M, mean, outline, padBox, spread, turned, wideRow, type Ctx } from "./kit";
 
@@ -157,22 +158,59 @@ export function fuseTht(c: Ctx) {
   for (const q of p.pads) foot(t, q, M("tin"), 1, 0.75, 1.2);
 }
 
-/** Extruded heat sink: base plate and fins. */
-/** A sheet-metal can or frame: its walls stand on the middle of the wall lands, the parts inside stay free. */
-export function shield(c: Ctx) {
-  const { s, p, h } = c;
-  const t = 0.2;
-  const [xs, ys] = [p.pads.map((q) => q.x), p.pads.map((q) => q.y)];
-  const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-  const [w, d] = [Math.max(spread(xs) + t, 1), Math.max(spread(ys) + t, 1)];
-  const wall = roundedRect(cx, cy, w, d, 0.5);
-  wall.holes.push(roundedRect(cx, cy, w - 2 * t, d - 2 * t, 0.3));
-  s.extrude(M("steel"), wall, CLEAR, h - CLEAR);
-  if (!p.openTop) s.extrude(M("steel"), roundedRect(cx, cy, w, d, 0.5), h - t, t);
-  // The rim that is soldered: one strip along each land.
-  for (const q of p.pads) s.prism(M("steel"), q.x, q.y, 0, 0.3, q.sx >= q.sy ? [q.sx * 0.9, Math.min(t, q.sy * 0.6)] : [Math.min(t, q.sx * 0.6), q.sy * 0.9]);
+/** A closed outline, counter-clockwise and without doubled corners, moved outwards by `d` (mitred). */
+export function grown(ring: readonly (readonly [number, number])[], d: number): [number, number][] {
+  const pts = ring.filter(([x, y], i) => Math.hypot(x - ring[(i + 1) % ring.length][0], y - ring[(i + 1) % ring.length][1]) > 1e-6);
+  const area2 = pts.reduce((sum, [x, y], i) => sum + x * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * y, 0);
+  if (area2 < 0) pts.reverse();
+  const normal = ([ax, ay]: readonly [number, number], [bx, by]: readonly [number, number]) => {
+    const l = Math.hypot(bx - ax, by - ay);
+    return [(by - ay) / l, (ax - bx) / l];
+  };
+  return pts.map((p, i) => {
+    const m = normal(pts[(i + pts.length - 1) % pts.length], p);
+    const n = normal(p, pts[(i + 1) % pts.length]);
+    const k = d / Math.max(1 + m[0] * n[0] + m[1] * n[1], 0.25);
+    return [p[0] + (m[0] + n[0]) * k, p[1] + (m[1] + n[1]) * k];
+  });
 }
 
+/**
+ * A sheet-metal can or frame: a wall around each room, on the middle of the wall lands, and a lid of
+ * its own material unless the top is open. The parts inside stay free.
+ */
+export function shield(c: Ctx) {
+  const { s, p, h } = c;
+  let rooms = p.cavity?.rooms ?? [];
+  if (!rooms.length) {
+    // No room stated: the wall follows the pad centres.
+    const [xs, ys] = [p.pads.map((q) => q.x), p.pads.map((q) => q.y)];
+    const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const [w, d] = [Math.max(spread(xs) - SHEET, 1) / 2, Math.max(spread(ys) - SHEET, 1) / 2];
+    rooms = [[[cx - w, cy - d], [cx + w, cy - d], [cx + w, cy + d], [cx - w, cy + d]]];
+  }
+  const clear = p.cavity?.clear ?? 0;
+  const top = p.openTop ? h : clear > 0 && clear < h ? clear : h - SHEET;
+  const lands = p.pads.filter((q) => !rooms.some((r) => inPoly(r, q.x, q.y)));
+  for (const room of rooms) {
+    const box = boxOfPts(room);
+    // From the room to the middle of the nearest land, but never out of the courtyard.
+    const spare = Math.min(p.halfW - box.maxX, p.halfW + box.minX, p.halfH - box.maxY, p.halfH + box.minY) - SHEET;
+    const gap = clamp(Math.min(...lands.map((q) => polyEdgeDist(room, q.x, q.y))) - SHEET / 2, 0, Math.max(spare, 0));
+    const outer = grown(room, gap + SHEET);
+    const wall = outline(outer);
+    wall.holes.push(outline(grown(room, gap)));
+    s.extrude(M("steel"), wall, CLEAR, top - CLEAR);
+    if (!p.openTop) s.extrude(M("lid"), outline(outer), top, h - top);
+  }
+  // The rim that is soldered: one strip along each land.
+  for (const q of lands) {
+    if (q.drill !== null) foot(c, q, M("steel"), 0.3);
+    else s.prism(M("steel"), q.x, q.y, 0, 0.3, q.sx >= q.sy ? [q.sx * 0.9, Math.min(SHEET, q.sy * 0.6)] : [Math.min(SHEET, q.sx * 0.6), q.sy * 0.9]);
+  }
+}
+
+/** Extruded heat sink: base plate and fins. */
 export function heatsink(c: Ctx) {
   const { s, p, h } = c;
   const [w, d] = [2 * p.halfW - 0.5, 2 * p.halfH - 0.5];
