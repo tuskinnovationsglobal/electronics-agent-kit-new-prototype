@@ -10,6 +10,7 @@ use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::*;
 use std::collections::BTreeMap;
 
+pub mod make;
 mod starter;
 pub use starter::{NEEDS_NO_PASTE, NEEDS_NPTH, NEEDS_SLOT};
 

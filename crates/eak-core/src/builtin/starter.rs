@@ -958,7 +958,7 @@ fn small_ics() -> Vec<ComponentDef> {
 }
 
 /// Zener / unidirectional TVS: cathode (pin 1) on the left, bar with bent ends.
-fn zener() -> Vec<Graphic> {
+pub(super) fn zener() -> Vec<Graphic> {
     vec![
         polygon(&[(1.0, 1.0), (1.0, -1.0), (-1.0, 0.0)], true),
         polyline(&[(-1.4, 1.3), (-1.0, 1.0), (-1.0, -1.0), (-0.6, -1.3)]),

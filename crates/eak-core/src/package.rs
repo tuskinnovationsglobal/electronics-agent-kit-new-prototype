@@ -137,7 +137,8 @@ fn hole(number: impl ToString, x: f64, y: f64, size: (f64, f64), drill: f64, fir
 fn finish(name: String, mut pads: Vec<PadDef>, body: (f64, f64), height: f64) -> FootprintDef {
     let edge = |f: fn(&PadDef) -> i64, max: bool| {
         let all = pads.iter().map(f);
-        if max { all.max() } else { all.min() }.unwrap_or(0)
+        let found = if max { all.max() } else { all.min() };
+        found.unwrap_or(0)
     };
     let (x0, x1) = (
         edge(|p| p.position.x - p.size_x / 2, false),
@@ -307,7 +308,7 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
         ("D2PAK", _) | ("TO", "263") => Ok(d2pak(3)),
         ("TO", "220") => Ok(to220(if words.get(2) == Some(&"2") { 2 } else { 3 })),
         ("TO", "247") if words.get(2).is_none_or(|w| *w == "3") => Ok(to247()),
-        ("TDSON" | "PQFN", "8") | ("SON", "5X6") | ("POWERPAK", _) => Ok(power_son(true)),
+        ("TDSON" | "PQFN", "8") | ("POWERPAK", _) => Ok(power_son(true)),
         ("TSDSON", "8") => Ok(power_son(false)),
         ("LFPAK56" | "LFPAK", _) => Ok(lfpak56()),
         ("SHUNT4", _) => shunt4(second),
@@ -800,7 +801,7 @@ fn expose(
     number: usize,
     room: (f64, f64),
 ) -> Result<(), String> {
-    if ep.0 > room.0 || ep.1 > room.1 {
+    if ep.0 > room.0 + 1e-6 || ep.1 > room.1 + 1e-6 {
         return Err(format!(
             "an exposed pad of {} x {} mm leaves less than 0.2 mm to the leads; there is room for {:.2} x {:.2} mm: check the dimensions (body, exposed pad)",
             ep.0, ep.1, room.0, room.1
@@ -845,7 +846,12 @@ fn gull_dual(ask: &Ask, family: &str) -> Result<Package, String> {
         "MSOP" | "VSSOP" | "HMSOP" | "HVSSOP" => 3.0,
         "TSSOP" | "HTSSOP" => pitch * rows as f64,
         "SSOP" => pitch * rows as f64 + 0.7,
-        _ => pitch * rows as f64 - 0.15,
+        _ => match n {
+            8 => 4.9,
+            14 => 8.65,
+            16 if !wide => 9.9,
+            _ => pitch * rows as f64 + 0.1,
+        },
     };
     let (bx, by) = ask.body(Some((across, round(length))))?;
     let span = match ask.positive("span_mm", ask.spec.span_mm)? {
@@ -942,13 +948,14 @@ fn leadless(ask: &Ask, family: &str, four: bool) -> Result<Package, String> {
     let centre = |body: f64| body / 2.0 + 0.35 - len / 2.0;
     let reach = pitch * (n / sides - 1) as f64 / 2.0 + width / 2.0;
     let limit = if four {
-        centre(bx.min(by)) - len / 2.0 + 0.1
+        // Neighbouring pads at a corner stay clear of each other.
+        centre(bx.min(by)) - len / 2.0 - 0.1
     } else {
         by / 2.0
     };
-    if reach > limit {
+    if reach > limit + 1e-6 {
         return Err(format!(
-            "{} leads at {pitch} mm do not fit on a side of a {bx} x {by} mm body",
+            "{} leads at {pitch} mm do not fit on a side of a {bx} x {by} mm body with leads of {lead} mm; check pitch, body and lead_length_mm",
             n / sides
         ));
     }

@@ -1072,8 +1072,17 @@ fn unnamed(c: &mut Checks, def: &ComponentDef, o: &Outline) {
         return c.add(CODE, Level::Pass, "two pads or fewer have no turning order");
     }
     let at: Vec<Point> = o.leads.iter().map(|(_, p)| p.position).collect();
+    // The middle lead of a DPAK is the tab on the other side, so 1, tab, 3 runs clockwise.
+    let name = def.footprint.name.to_uppercase();
+    let tabbed = at.len() == 3 && ["TO-252", "TO-263", "DPAK"].iter().any(|w| name.contains(w));
     let how = if at.len() < 3 {
         Turn::Neither
+    } else if tabbed {
+        match turn(&at, o.centre) {
+            Turn::Clockwise => Turn::CounterClockwise,
+            Turn::CounterClockwise => Turn::Clockwise,
+            Turn::Neither => Turn::Neither,
+        }
     } else {
         turn(&at, o.centre)
     };
