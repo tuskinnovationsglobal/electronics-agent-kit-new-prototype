@@ -218,6 +218,8 @@ export const IPC_COMMANDS = [
   "weft_conflicts",
   "weft_engineer_queue",
   "weft_engineer_verdict",
+  "approval_requests",
+  "approval_decide",
   "project_files",
   "project_file_read",
   "project_file_create",
@@ -500,6 +502,9 @@ export const api = {
   weftEngineerQueue: () => call<import("./shell/activity").EngineerRequest[]>("weft_engineer_queue"),
   weftEngineerVerdict: (proposalId: string, verdict: "approve" | "request_changes" | "reject", body: string, discard: boolean) =>
     call<unknown>("weft_engineer_verdict", { proposal_id: proposalId, verdict, body, discard }),
+  // Approval requests (ADR-0131): deletions agents ask a person for, in every open project, and the decision.
+  approvalRequests: () => call<import("./agents/approvals").ApprovalRequest[]>("approval_requests"),
+  approvalDecide: (projectId: string, id: string, approve: boolean, note: string) => call<import("./agents/approvals").ApprovalRequest>("approval_decide", { project_id: projectId, id, approve, note }),
   projectFiles: (projectId: string, rel: string) => call<FileEntry[]>("project_files", { project_id: projectId, rel }),
   projectFileRead: (projectId: string, rel: string) => call<FileContent>("project_file_read", { project_id: projectId, rel }),
   projectFileCreate: (projectId: string, rel: string, isDir: boolean) =>
