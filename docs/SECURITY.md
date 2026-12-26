@@ -3,7 +3,7 @@
 Prototype software; no security review has been done. Report issues privately to the maintainers.
 
 - **Credentials:** model API keys live in the OS credential store only, never in project or profile files. External agent CLIs keep their own authentication; EAK does not read it.
-- **Design writes:** every mutation is a typed `Command` through `Engine::execute` with a revision check, an approval policy (agent requests need an approval covering the risk class) and a journal naming the actor (`agent:<name>@<session>` for harness calls). Destructive harness commands need an explicit opt-in (`EAK_HARNESS_ALLOW_DESTRUCTIVE=1`). Code-reviewed only for the harness.
+- **Design writes:** every mutation is a typed `Command` through `Engine::execute` with a revision check, an approval policy (agent requests need an approval covering the risk class) and a journal naming the actor (`agent:<name>@<session>` for harness calls). Destructive harness commands on objects the agent did not create need a permission typed by a person (`eak allow-destructive`, ADR-0104). Code-reviewed only for the harness.
 - **App endpoint:** the harness endpoint is token-authenticated and local only (Unix socket; loopback TCP on Windows), advertised in `<project>/.harness.json`; calls for a project the app does not have open are refused. Code-reviewed only; no penetration test.
 - **Terminal control API:** token-authenticated loopback JSON API (`docs/terminal-api.md`). Terminal sessions are real OS processes with the user's privileges; closing a session signals only processes EAK spawned.
 - **Network:** model providers, Distributor lookup (read-only) over HTTPS with rustls. Nothing is uploaded or ordered.
@@ -25,7 +25,7 @@ Fixed:
 
 Unresolved risks:
 - **Windows:** the token files and the harness/terminal state folders get no ACL hardening (`cfg(unix)` only); any process of another user with read access to the profile could read them. Loopback TCP is reachable by every local process that has the token.
-- **Same-user processes:** anything running as the user (including every agent in an EAK terminal, by design) can read the harness token file and drive design commands within the session approval policy; destructive commands still need `EAK_HARNESS_ALLOW_DESTRUCTIVE=1`.
+- **Same-user processes:** anything running as the user (including every agent in an EAK terminal, by design) can read the harness token file and drive design commands within the session approval policy; deleting the work of others still needs `eak allow-destructive`. That is a recorded policy, not a sandbox: a process with the rights of the user could write the record itself.
 - **Environment inheritance:** terminal sessions inherit the desktop app's full environment. If the user launched EAK from a shell that exports API keys, every session (and agent) sees them. This is intended (agents use their own native auth) but undocumented in the UI.
 - **Terminal scrollback** is kept in memory; anything printed (including secrets) is visible to the terminal API holder. The terminal layout file is written with default permissions (it no longer contains env, but does contain commands and paths).
 - **File access:** harness `project_dir` / `create_project` accept any absolute path the user can write; there is no project-root allowlist.
