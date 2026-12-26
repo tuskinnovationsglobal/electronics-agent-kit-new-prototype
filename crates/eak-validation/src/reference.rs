@@ -1,5 +1,5 @@
 //! DRC-039: reference planes and return paths of controlled nets
-//! (`eak_engineering::reference`, ADR-0112).
+//! (`eak_engineering::reference`, ADR-0114).
 
 use crate::report::{finding, rule, Finding, RuleInfo, Severity};
 use eak_core::geom::to_mm;

@@ -1,4 +1,4 @@
-//! DRC-039 (ADR-0112): the reference plane under controlled nets and the return path at their
+//! DRC-039 (ADR-0114): the reference plane under controlled nets and the return path at their
 //! layer changes, and the return vias AutoRoute and StitchZones add. Written without running
 //! (no local builds): CI decides.
 
