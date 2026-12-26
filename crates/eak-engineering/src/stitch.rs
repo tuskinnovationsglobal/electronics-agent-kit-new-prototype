@@ -62,9 +62,17 @@ struct Ctx<'a> {
     /// The board with everything this plan has placed so far.
     board: BoardRules<'a>,
     placed: Vec<Placed>,
+    /// Pours of the nets that carry the load: a via of another net could cut them.
+    power_pours: Vec<ZoneFill>,
 }
 
 impl Ctx<'_> {
+    /// Whether a via of `net` at `c` stays out of the power pours of other nets.
+    fn leaves_power_pours(&self, net: &str, c: Point) -> bool {
+        let mut others = self.power_pours.iter().filter(|f| f.net != net);
+        others.all(|f| cell_value(f, c) == 0)
+    }
+
     /// A through via of `net` with radius `r` at `c`: `rules` (its obstacles) keep it clear, and
     /// it stays `cl` away from the pads and vias of its own net. Same-net tracks may touch it.
     fn via_ok(&self, rules: &Obstacles, net: &str, c: Point, r: f64, cl: f64) -> bool {
@@ -74,6 +82,7 @@ impl Ctx<'_> {
         };
         self.board.outline.len() >= 3
             && rules.clear(c, c, 0.0)
+            && self.leaves_power_pours(net, c)
             && self
                 .board
                 .copper
@@ -188,6 +197,18 @@ const MAX_POWER_VIAS: u32 = 16;
 /// Furthest a via that carries the current of a pad stands from the pad's edge.
 const CURRENT_REACH_MM: f64 = 3.0;
 
+/// Fills of the nets known to carry a strong current, ground left out: it has planes to spare.
+fn power_pours(p: &Project, copper: &[CopperItem]) -> Vec<ZoneFill> {
+    let path = crate::power_path::of_board(p);
+    let currents = crate::current::net_currents(p, &path);
+    let strong = |net: &str| {
+        !crate::power::is_reference_net(net)
+            && currents.get(net).is_some_and(|c| c.amps >= crate::current::SOLID_FROM_A)
+    };
+    let zones = p.pcb.zones.values().filter(|z| strong(&z.net));
+    zones.filter_map(|z| fill_zone_raw(p, &z.id, copper)).collect()
+}
+
 /// Points on a `step` grid around the middle of `area`, nearest to the middle first.
 fn lattice(area: &Rect, step: i64) -> Vec<Point> {
     let c = area.center();
@@ -229,6 +250,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
     let mut ctx = Ctx {
         board: BoardRules::new(p),
         placed: vec![],
+        power_pours: power_pours(p, &copper),
     };
     let power = solid_pads(p);
     let surface = smd_pads(p, &copper);
@@ -369,7 +391,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             let fits = |ctx: &Ctx, c: Point, on_pad: bool| {
                 let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
                 if on_pad {
-                    via.clear(c, c, 0.0)
+                    via.clear(c, c, 0.0) && ctx.leaves_power_pours(net, c)
                 } else {
                     ctx.via_ok(&via, net, c, r, cl)
                 }

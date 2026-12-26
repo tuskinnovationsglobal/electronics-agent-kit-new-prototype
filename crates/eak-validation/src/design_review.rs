@@ -736,6 +736,10 @@ impl<'c, 'a> Need<'c, 'a> {
 fn supply_needs<'c, 'a>(c: &'c Ctx<'a>) -> BTreeMap<&'a str, Need<'c, 'a>> {
     let mut needs: BTreeMap<&'a str, Need<'c, 'a>> = BTreeMap::new();
     for part in c.of_kind(Kind::Ic) {
+        // A clamp on the rail draws no supply current.
+        if part.def.ratings.iter().any(|r| r.name == "reverse_standoff_voltage") {
+            continue;
+        }
         if is_regulator(part) {
             let r = rails(c, part);
             let nets: BTreeSet<&str> = r.inputs.keys().chain(r.outputs.keys()).copied().collect();

@@ -93,6 +93,14 @@ const SUPPLY: Stress = Stress {
     unit: "V",
     names: SUPPLY_VOLTAGE_RATINGS,
 };
+/// A maker's standoff voltage is a working voltage: no derating.
+const STANDOFF: Stress = Stress {
+    rule: "ERC-022",
+    key: "standoff",
+    quantity: "standoff voltage",
+    unit: "V",
+    names: &["reverse_standoff_voltage"],
+};
 const CURRENT: Stress = Stress {
     rule: "ERC-023",
     key: "",
@@ -325,7 +333,10 @@ fn series_currents(p: &Project) -> BTreeMap<String, Through> {
         };
         out.insert(e.part.clone(), through);
     }
-    for t in path.terminals.iter().filter(|t| t.ends.len() <= 3) {
+    for t in &path.terminals {
+        // A USB connector is rated for all its supply contacts together, others per contact.
+        let part = p.schematic.symbols.get(&t.part).map(|s| s.component_id.to_ascii_uppercase());
+        let together = part.is_some_and(|id| id.contains("USB"));
         // The contact that carries most. Another connector on the net may share the load.
         let shares = |net: &str| {
             let on = |o: &&power_path::Terminal| o.ends.iter().any(|x| x.net == net);
@@ -333,7 +344,8 @@ fn series_currents(p: &Project) -> BTreeMap<String, Through> {
         };
         let each = t.ends.iter().filter_map(|end| {
             let c = currents.get(&end.net)?;
-            let amps = c.amps / end.pads.len().max(1) as f64;
+            let contacts = if together { 1 } else { end.pads.len().max(1) };
+            let amps = c.amps / contacts as f64;
             Some((amps, stated(c.basis) && !shares(&end.net)))
         });
         if let Some((amps, sure)) = each.max_by(|a, b| a.0.total_cmp(&b.0)) {
@@ -459,6 +471,13 @@ pub(crate) fn check(
                 };
                 why.push(("ERC-022", v));
             }
+        }
+        if has(def, &["reverse_standoff_voltage"]) {
+            // A clamp has to stand the rail it hangs on without conducting.
+            let most = nets.iter().filter_map(|n| p.constraints.net_voltages_v.get(*n));
+            let most = most.fold(0.0, |m: f64, v| m.max(v.abs()));
+            let v = evaluate(s, def, &STANDOFF, Ok(most), true, f);
+            why.push(("ERC-022", v));
         }
         let prefix: String = s
             .refdes

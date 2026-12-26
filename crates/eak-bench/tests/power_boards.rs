@@ -128,3 +128,20 @@ fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
     p.constraints.net_voltages_v.insert("BOOT".into(), 124.0);
     assert_eq!(of(&p), 1);
 }
+
+/// Regression: a clamp with 24 V standoff on a 36 V rail passed.
+#[test]
+fn a_clamp_below_its_rail_is_an_error() {
+    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let count = |p: &eak_core::Project| {
+        let r = erc::run(p);
+        let on = |f: &&eak_validation::Finding| {
+            f.rule_id == "ERC-022" && f.message.starts_with("D1 ") && f.severity == Severity::Error
+        };
+        r.findings.iter().filter(on).count()
+    };
+    p.constraints.net_voltages_v.insert("VIN".into(), 12.0);
+    assert_eq!(count(&p), 0);
+    p.constraints.net_voltages_v.insert("VIN".into(), 36.0);
+    assert_eq!(count(&p), 1);
+}

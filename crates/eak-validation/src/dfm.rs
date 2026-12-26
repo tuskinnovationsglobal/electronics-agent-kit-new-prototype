@@ -194,6 +194,91 @@ fn rule_below(f: &mut Vec<Finding>, id: &str, what: &str, project: Nm, fab_mm: f
     }
 }
 
+/// Pitch (mm) from which solder paste volume, finish flatness and camera alignment matter.
+const FINE_PITCH_MM: f64 = 0.5;
+const MIN_FIDUCIALS: usize = 3;
+const MIN_MASK_DAM_MM: f64 = 0.1;
+
+/// DFM-011: what an assembler needs before it can place fine-pitch parts.
+fn fine_pitch(p: &Project, f: &mut Vec<Finding>) {
+    for side in [Side::Top, Side::Bottom] {
+        let mut parts: Vec<(String, String)> = vec![];
+        let mut fiducials = 0;
+        // Narrowest solder mask between two pads: width, part.
+        let mut dam: Option<(f64, String, String)> = None;
+        for fp in p.pcb.footprints.values().filter(|fp| fp.side == side) {
+            let Some(def) = p.library.get(&fp.component_id) else {
+                continue;
+            };
+            if def.id.to_ascii_lowercase().contains("fiducial") || fp.refdes.starts_with("FID") {
+                fiducials += 1;
+                continue;
+            }
+            let pads = &def.footprint.pads;
+            let pads: Vec<_> = pads.iter().filter(|x| x.kind == PadKind::Smd).collect();
+            let mut fine = false;
+            for (i, a) in pads.iter().enumerate() {
+                for b in &pads[i + 1..] {
+                    let (dx, dy) = (a.position.x - b.position.x, a.position.y - b.position.y);
+                    // Neighbours in one row or column.
+                    if (dx != 0 && dy != 0) || to_mm(dx.abs() + dy.abs()) > FINE_PITCH_MM + 1e-6 {
+                        continue;
+                    }
+                    fine = true;
+                    let size = if dx != 0 { a.size_x + b.size_x } else { a.size_y + b.size_y };
+                    let gap = to_mm(dx.abs() + dy.abs() - size / 2);
+                    let open = |x: &eak_core::PadDef| x.mask_expansion.unwrap_or(p.manufacturing.mask_expansion);
+                    let web = gap - to_mm(open(a) + open(b));
+                    if gap > 0.0 && dam.as_ref().is_none_or(|d| web < d.0) {
+                        dam = Some((web, fp.id.clone(), fp.refdes.clone()));
+                    }
+                }
+            }
+            if fine {
+                parts.push((fp.id.clone(), fp.refdes.clone()));
+            }
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        let where_ = if side == Side::Top { "top" } else { "bottom" };
+        let names: Vec<&str> = parts.iter().map(|x| x.1.as_str()).collect();
+        let names = names.join(", ");
+        let ids: Vec<String> = parts.iter().map(|x| x.0.clone()).collect();
+        let finish = p.manufacturing.surface_finish.trim();
+        if finish.to_ascii_uppercase().contains("HASL") {
+            let message = format!("{finish} finish is uneven on the fine-pitch pads of {names} ({where_})");
+            f.push(
+                finding("DFM-011", Warning, message, ids.clone(), None)
+                    .key(&format!("finish:{where_}"))
+                    .fix("Order a flat finish such as ENIG: SetManufacturing surface_finish."),
+            );
+        }
+        if fiducials < MIN_FIDUCIALS {
+            let message = format!(
+                "{fiducials} fiducial(s) on the {where_} side, which carries the fine-pitch part(s) {names}: placement needs {MIN_FIDUCIALS}"
+            );
+            f.push(
+                finding("DFM-011", Warning, message, ids, None)
+                    .key(&format!("fiducials:{where_}"))
+                    .fix("Add three Fiducial_1.0mm parts near three corners of that side, not in one line."),
+            );
+        }
+        if let Some((web, id, refdes)) = dam.filter(|d| d.0 + 1e-6 < MIN_MASK_DAM_MM) {
+            let message = format!(
+                "{:.3} mm of solder mask between the pads of {refdes} is too narrow to be made: solder can bridge them",
+                web.max(0.0)
+            );
+            f.push(
+                finding("DFM-011", Warning, message, vec![id], None)
+                    .key(&format!("dam:{where_}"))
+                    .mm_min(web.max(0.0), MIN_MASK_DAM_MM)
+                    .fix("Reduce the mask expansion (SetManufacturing mask_expansion), or narrow the pads of the footprint."),
+            );
+        }
+    }
+}
+
 pub fn run(p: &Project, fab: &FabProfile) -> Report {
     let c = &p.constraints;
     let mut f: Vec<Finding> = Vec::new();
@@ -448,6 +533,7 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
             .fix("Set a board thickness the fabricator offers in the stackup."),
         );
     }
+    fine_pitch(p, &mut f);
     // DFM-010: generated legend line width and text height.
     rule_below(
         &mut f,
@@ -575,15 +661,23 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
             ),
             &src,
         ),
+        rule(
+            "DFM-011",
+            "Assembly of fine-pitch parts",
+            format!(
+                "with surface-mount pads at {FINE_PITCH_MM} mm pitch or less: a flat finish (not HASL), at least {MIN_FIDUCIALS} fiducials on that side, and at least {MIN_MASK_DAM_MM} mm of solder mask between the pads"
+            ),
+            "EAK default (common assembly practice; unverified)",
+        ),
     ];
     let not_implemented = vec![
         "Copper-to-copper gaps measured against the fabricator minimum (only the project rule is compared; DRC-002 measures geometry against the project rule)".into(),
         "Acid traps, copper slivers and starved thermals".into(),
-        "Solder-mask web/dam width and mask-to-pad registration".into(),
+        "Mask-to-pad registration, and solder-mask dams between pads of more than 0.5 mm pitch".into(),
         "Paste aperture ratios and stencil checks".into(),
         "Panelisation, V-score and castellated-hole rules".into(),
         "Controlled-impedance stackup matching".into(),
-        "Assembly DFM (component spacing for pick-and-place, fiducials, tooling holes)".into(),
+        "Assembly DFM (component spacing for pick-and-place, tooling holes)".into(),
     ];
     let limitations = vec![
         format!("Fabrication profile: {}. {}", src, fab.note),

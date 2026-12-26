@@ -258,3 +258,38 @@ fn hand_placed_copper_is_accepted_and_names_the_rules_it_breaks() {
     let r = run(&mut obstacle_board(), swap);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
+
+/// Regression: a board with 0.4 mm pitch parts, a HASL finish and no fiducials passed.
+#[test]
+fn fine_pitch_parts_need_a_flat_finish_and_fiducials() {
+    let mut p = Project::new("fine");
+    let find = |id: &str| eak_core::builtin::get(id).unwrap();
+    let mut def = find("ATTINY85_SOIC-8");
+    // The same part at 0.4 mm pitch.
+    for (i, pad) in def.footprint.pads.iter_mut().enumerate() {
+        pad.position = Point::new(i as i64 * 400_000, 0);
+        (pad.size_x, pad.size_y) = (200_000, 800_000);
+    }
+    let fp = eak_core::FootprintInstance {
+        id: "u1".into(),
+        symbol_id: "s1".into(),
+        component_id: def.id.clone(),
+        refdes: "U1".into(),
+        position: Point::mm(10.0, 10.0),
+        rotation: Default::default(),
+        side: eak_core::Side::Top,
+        pad_nets: Default::default(),
+        locked: false,
+    };
+    p.library.insert(def.id.clone(), def);
+    p.pcb.footprints.insert("u1".into(), fp);
+    p.manufacturing.surface_finish = "HASL".into();
+    let count = |p: &Project| {
+        let r = dfm::run(p, &dfm::default_profile(p));
+        let text = |x: &&eak_validation::Finding| x.rule_id == "DFM-011" && !x.message.contains("mask");
+        r.findings.iter().filter(text).count()
+    };
+    assert_eq!(count(&p), 2);
+    p.manufacturing.surface_finish = "ENIG".into();
+    assert_eq!(count(&p), 1);
+}
