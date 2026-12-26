@@ -721,12 +721,12 @@ pub enum Command {
         clearance: Option<Nm>,
     },
     /// Declare a circuit that insulation separates from the others, or replace the one of that name
-    /// (ADR-0106). An empty net list removes it and its barriers.
+    /// (ADR-0110). An empty net list removes it and its barriers.
     SetIsolationDomain {
         domain: IsolationDomain,
     },
     /// Set (`Some`) or clear (`None`) the insulation between two isolation domains, in either order
-    /// (ADR-0106). `test_v_rms` is the test voltage it must withstand.
+    /// (ADR-0110). `test_v_rms` is the test voltage it must withstand.
     SetIsolationBarrier {
         a: String,
         b: String,
@@ -4556,7 +4556,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 r.sort_by(|m, n| (&m.net_a, &m.net_b).cmp(&(&n.net_a, &n.net_b)));
             }
         }
-        // Isolation (ADR-0106): the integrity pass after apply checks the values.
+        // Isolation (ADR-0110): the integrity pass after apply checks the values.
         SetIsolationDomain { domain } => {
             let c = &mut p.constraints;
             let mut d = domain.clone();

@@ -1198,7 +1198,7 @@ fn release_check_shows_a_report_with_an_unknown_rule_as_unknown_and_blocks() {
     }
     let s = session();
     open_project(&s, &path(&d), false).unwrap();
-    // Without the voltage of the logic supply, nothing bounds the signal nets (ADR-0106).
+    // Without the voltage of the logic supply, nothing bounds the signal nets (ADR-0110).
     let supply = C::SetNetVoltage {
         net: "+3V3".into(),
         volts: None,

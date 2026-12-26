@@ -1419,11 +1419,11 @@ pub struct Constraints {
     /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
-    /// Circuits kept apart by insulation, by name (ADR-0106). Nets named here are assigned; the
+    /// Circuits kept apart by insulation, by name (ADR-0110). Nets named here are assigned; the
     /// checks follow ordinary parts from them to the rest of each circuit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub isolation_domains: Vec<IsolationDomain>,
-    /// The insulation each pair of domains needs (ADR-0106), one entry per pair, `a < b`.
+    /// The insulation each pair of domains needs (ADR-0110), one entry per pair, `a < b`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub isolation_barriers: Vec<IsolationBarrier>,
 }
@@ -1624,7 +1624,7 @@ impl InsulationKind {
     }
 }
 
-/// A circuit that insulation separates from the others (ADR-0106).
+/// A circuit that insulation separates from the others (ADR-0110).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IsolationDomain {
     pub name: String,
@@ -1640,7 +1640,7 @@ pub struct IsolationDomain {
     pub ground: Option<String>,
 }
 
-/// The insulation between two isolation domains (ADR-0106).
+/// The insulation between two isolation domains (ADR-0110).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IsolationBarrier {
     pub a: String,

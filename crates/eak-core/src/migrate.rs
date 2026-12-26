@@ -49,7 +49,7 @@
 //!   new and absent means a round, plated hole, exactly the v11 meaning. Only the version number
 //!   changes; a v12 file is refused by v11 builds, which would silently drill a slot round and
 //!   plate a bare hole.
-//! * v12 → v13 (ADR-0106): `constraints.isolation_domains` and `constraints.isolation_barriers` are
+//! * v12 → v13 (ADR-0110): `constraints.isolation_domains` and `constraints.isolation_barriers` are
 //!   new and absent means none declared, exactly the v12 meaning. Only the version number changes; a
 //!   v13 file is refused by v12 builds, which would silently drop the barriers.
 
@@ -1027,7 +1027,7 @@ mod tests {
         assert_eq!(a, to_json(&back));
     }
 
-    /// v12 → v13 (ADR-0106): a project without isolation domains saves without the keys, declared
+    /// v12 → v13 (ADR-0110): a project without isolation domains saves without the keys, declared
     /// ones round-trip, and a barrier to a domain nobody declared is refused.
     #[test]
     fn v13_isolation_domains_migrate_and_round_trip() {

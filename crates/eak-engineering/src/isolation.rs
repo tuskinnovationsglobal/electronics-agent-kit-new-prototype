@@ -1,4 +1,4 @@
-//! What the schematic says about voltages and isolation beyond what was declared (ADR-0106):
+//! What the schematic says about voltages and isolation beyond what was declared (ADR-0110):
 //!
 //! * the parts that are isolation barriers (relays with contact pins, optocouplers, isolators,
 //!   transformers, isolated converters);

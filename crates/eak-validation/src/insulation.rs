@@ -1,5 +1,5 @@
 //! DRC-029: clearance and creepage between nets that need insulation, measured on the board
-//! (ADR-0106). `eak_engineering::insulation` says what two nets need; this module measures the
+//! (ADR-0110). `eak_engineering::insulation` says what two nets need; this module measures the
 //! copper (pads, tracks, vias, zone fills) and reports the two objects that are too close.
 //!
 //! It judges pairs across an isolation barrier, mains-class nets against the rest of the board and
