@@ -476,7 +476,10 @@ impl<'a> Names<'a> {
                 self.net(v, format!("{path}rule.{key}"))?;
             }
         }
-        for at in ["/nets", "/class/nets"] {
+        if let Some(v) = args.pointer_mut("/domain/ground") {
+            self.net(v, format!("{path}domain.ground"))?;
+        }
+        for at in ["/nets", "/class/nets", "/domain/nets"] {
             let list = args.pointer_mut(at).and_then(Value::as_array_mut);
             for (i, v) in list.into_iter().flatten().enumerate() {
                 let name = at[1..].replace('/', ".");
@@ -754,6 +757,10 @@ mod tests {
             json!({"net": "vbus", "amps": 3}),
         );
         assert_eq!(r["result"]["resolved"][0]["used"], "VBUS");
+        let domain = |net: &str| json!({"domain": {"name": "HOT", "nets": [net], "working_v_rms": 48.0, "ovc": 1}});
+        let (m, _) = refused(&mut e, &ctx, "SetIsolationDomain", domain("NOPE"));
+        assert!(m.contains("domain.nets[0]"), "{m}");
+        ok(&mut e, &ctx, "SetIsolationDomain", domain("vbus"));
         let corners = [(0, 0), (60, 0), (60, 40), (0, 40)];
         let points: Vec<Value> = corners
             .map(|(x, y)| json!({"x": x * MM, "y": y * MM}))

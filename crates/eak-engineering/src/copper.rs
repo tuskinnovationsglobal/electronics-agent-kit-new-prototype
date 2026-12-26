@@ -388,7 +388,7 @@ impl ZoneFill {
         n * (self.pitch as f64 / 1e6).powi(2)
     }
     /// The raster's extent: every filled cell lies inside it.
-    fn bbox(&self) -> Rect {
+    pub fn bbox(&self) -> Rect {
         let (w, h) = (self.cols as Nm * self.pitch, self.rows as Nm * self.pitch);
         Rect {
             min: self.origin,
@@ -415,6 +415,39 @@ pub fn zone_clearance(c: &Constraints, a: &Zone, b: &Zone) -> f64 {
         .matrix_cell(ObjectClass::Zone, ObjectClass::Zone)
         .unwrap_or(0);
     clearance::required(c, &a.net, &b.net, a.layer).max(own.max(cell) as f64)
+}
+
+/// Clearance-matrix class of a copper item (Phase 1 C5): pads are SMD or TH by their footprint
+/// pad; a pad whose footprint or pad definition is missing counts as SMD.
+pub fn object_class(p: &Project, it: &CopperItem) -> ObjectClass {
+    match it.kind {
+        ItemKind::Track => ObjectClass::Track,
+        ItemKind::Via => ObjectClass::Via,
+        ItemKind::Zone => ObjectClass::Zone,
+        ItemKind::Pad => {
+            let fp = p.pcb.footprints.get(&it.object_id);
+            let def = fp.and_then(|fp| p.library.get(&fp.component_id));
+            let pad = def.and_then(|d| d.footprint.pads.iter().find(|x| x.number == it.sub));
+            if pad.is_some_and(|x| x.kind == PadKind::Tht) {
+                ObjectClass::ThPad
+            } else {
+                ObjectClass::SmdPad
+            }
+        }
+    }
+}
+
+/// The clearance (nm) between the fill of `z` and copper of another net: the larger of the
+/// DRC-002 rule (net classes, net-pair rule, voltage and insulation, clearance-matrix cell) and
+/// the zone's own clearance. The fill keeps it and DRC-002 checks it.
+pub fn item_clearance(c: &Constraints, z: &Zone, net: &str, class: ObjectClass) -> f64 {
+    clearance::between(
+        c,
+        (z.net.as_str(), ObjectClass::Zone),
+        (net, class),
+        z.layer,
+    )
+    .max(z.clearance as f64)
 }
 
 /// The smallest gap (nm) between the filled copper of two fills on one layer and the middle of
@@ -713,13 +746,20 @@ pub fn fill_zone_raw_with_relief(
             allowed[r * grid.cols + c] = true;
         }
     }
+    // Everything DRC-002 asks for between the nets counts, not only the zone's own clearance.
+    let rules = crate::isolation::effective(p);
+    let mut gaps: BTreeMap<(&str, ObjectClass), f64> = BTreeMap::new();
     for it in copper
         .iter()
         .filter(|i| i.layer == z.layer && i.net != z.net)
     {
+        let class = object_class(p, it);
+        let gap = *gaps
+            .entry((it.net.as_str(), class))
+            .or_insert_with(|| item_clearance(&rules, z, &it.net, class));
         let keepout = Shape {
             core: it.shape.core.clone(),
-            radius: it.shape.radius + z.clearance.max(0) as f64 + halo,
+            radius: it.shape.radius + gap + halo,
         };
         grid.mark(&keepout, |i| allowed[i] = false);
     }
@@ -743,7 +783,7 @@ pub fn fill_zone_raw_with_relief(
         let other_halo = adaptive_fill_pitch(&ob) as f64 * 0.71;
         let keepout = Shape {
             core: Core::Polygon(o.outline.clone()),
-            radius: zone_clearance(&p.constraints, o, z) + halo + other_halo,
+            radius: zone_clearance(&rules, o, z) + halo + other_halo,
         };
         grid.mark(&keepout, |i| allowed[i] = false);
     }

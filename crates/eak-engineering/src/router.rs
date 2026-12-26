@@ -647,7 +647,7 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .iter()
         .map(|d| pair_rules::complete(p, d))
         .collect();
-    let mut board = p.clone();
+    let mut board = crate::isolation::effective_project(p).into_owned();
     board.constraints.diff_pairs = sized.iter().map(|s| s.rule.clone()).collect();
     let mut res = route_board(&board, opts);
     for (d, s) in declared.iter().zip(sized) {

@@ -1,5 +1,5 @@
-//! Executable requirements traceability, IEC-style creepage/clearance, and thermal
-//! power-density validation rules.
+//! Executable requirements traceability and thermal power-density validation rules. The report
+//! also carries DRC-029, the insulation distances (`crate::insulation`).
 //!
 //! Binds `Project::requirement_set` (`eak_core::requirements::RequirementSet`) directly to
 //! deterministic `eak-validation` rules so every declared rail voltage, current limit,
@@ -8,17 +8,16 @@
 //! unconfirmed value (NEEDS_CONFIRMATION) is evaluated, and its result is never a Pass: the proof
 //! needs a person, and DRC-031 warns with the list of unconfirmed values.
 
+use crate::insulation::{self, Voltages};
 use crate::power_tree;
 use crate::report::{Bound, Finding, Report, RuleInfo, Severity};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
 use eak_core::requirements::{is_domain_path, ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
-use eak_core::{CopperLayer, Project};
-use eak_engineering::clearance;
+use eak_core::Project;
+use eak_engineering::board::BoardGeometry;
 use eak_engineering::impedance;
-use eak_engineering::power::net_voltage;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 pub(crate) const DRC_030_PARAMETERS: &str = "heat on the board within 150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C), a natural-convection budget; heat is part_dissipation_w where declared, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, and I²R of shunts. Power that rails only deliver is not counted as heat; UNKNOWN when it could exceed the budget and the losses are not declared. Copper losses are not included";
 pub(crate) const DRC_031_PARAMETERS: &str = "Rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB; an unconfirmed value is compared and warned about, never passed";
@@ -110,171 +109,6 @@ fn scale_to_si(v: f64, unit: ReqUnit) -> f64 {
         ReqUnit::Millimetre => v * 1e-3,
         _ => v,
     }
-}
-
-/// IEC-60664-1-style minimum clearance & creepage (mm) for Pollution Degree 2, Material Group IIIa,
-/// basic insulation, scaled for altitude > 2000 m.
-pub fn iec_limits_mm(working_voltage_v: f64, altitude_m: f64) -> (f64, f64) {
-    let v = working_voltage_v.abs();
-    let (base_clr, base_crp) = if v <= 50.0 {
-        (0.5, 0.6)
-    } else if v <= 150.0 {
-        (0.8, 1.5)
-    } else if v <= 300.0 {
-        (1.5, 3.0)
-    } else if v <= 600.0 {
-        (3.0, 6.0)
-    } else {
-        (5.5, 11.0)
-    };
-    let alt_factor = if altitude_m > 2000.0 {
-        1.0 + 0.12 * ((altitude_m - 2000.0) / 1000.0)
-    } else {
-        1.0
-    };
-    (base_clr * alt_factor, base_crp)
-}
-
-/// DRC-029: IEC-style creepage and clearance against `safety.max_working_voltage` and
-/// `constraints.net_voltages_v`. Returns an `Unknown` reason when working voltage is missing.
-///
-/// An unconfirmed working voltage or altitude never relaxes the rule: the larger of it and the
-/// declared net voltages (or 2000 m) is used.
-pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
-    let fields = &p.requirement_set.fields;
-    let working = fields.get("safety.max_working_voltage");
-    let req_voltage = working.and_then(entry_number);
-    let assumed = working.is_some_and(unconfirmed);
-    let max_net_voltage = p
-        .constraints
-        .net_voltages_v
-        .values()
-        .copied()
-        .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
-
-    let working_v = match (req_voltage, max_net_voltage) {
-        (Some(r), Some(n)) if assumed => r.abs().max(n.abs()),
-        (Some(v), _) | (None, Some(v)) => v,
-        (None, None) => {
-            return Some(
-                "safety.max_working_voltage is not recorded and no net_voltages_v are declared"
-                    .into(),
-            );
-        }
-    };
-
-    let altitude = fields.get("environment.altitude");
-    let altitude_m = match altitude.and_then(entry_number) {
-        Some(m) if altitude.is_some_and(unconfirmed) => m.max(2000.0),
-        Some(m) => m,
-        None => 2000.0,
-    };
-    let basis = if assumed {
-        "; the working voltage is not confirmed"
-    } else {
-        ""
-    };
-
-    // Nets known to carry a high voltage: the distance that counts is the one kept round them.
-    let c = &p.constraints;
-    let volts = |net: &str| net_voltage(c, net).unwrap_or(0.0);
-    let high: Vec<&String> = c
-        .net_voltages_v
-        .iter()
-        .filter(|(_, v)| v.abs() > 50.0)
-        .map(|x| x.0)
-        .collect();
-    if !high.is_empty() {
-        let pads = p
-            .pcb
-            .footprints
-            .values()
-            .flat_map(|fp| fp.pad_nets.values());
-        let mut nets: BTreeSet<&str> = pads
-            .chain(c.net_voltages_v.keys())
-            .map(String::as_str)
-            .collect();
-        if nets.len() < 2 {
-            // Nothing else is known yet: any other net.
-            nets.insert("");
-        }
-        for net in high {
-            let short = nets
-                .iter()
-                .filter(|o| **o != net.as_str())
-                .filter_map(|other| {
-                    let between = (volts(net) - volts(other)).abs();
-                    if between <= 50.0 {
-                        return None;
-                    }
-                    let between = between.max(req_voltage.map_or(0.0, f64::abs));
-                    let (need, creep) = iec_limits_mm(between, altitude_m);
-                    let have = clearance::required(c, net, other, CopperLayer::Top) / 1e6;
-                    (have + 1e-6 < need).then_some((
-                        need - have,
-                        *other,
-                        between,
-                        have,
-                        need,
-                        creep,
-                    ))
-                });
-            let mut short: Vec<_> = short.collect();
-            short.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let Some(&(_, other, between, have, need, creep)) = short.first() else {
-                continue;
-            };
-            let other = if other.is_empty() {
-                "other nets"
-            } else {
-                other
-            };
-            let more = match short.len() {
-                1 => String::new(),
-                n => format!(" and to {} more net(s)", n - 1),
-            };
-            let mut finding = req_finding(
-                "DRC-029",
-                Severity::Error,
-                format!(
-                    "IEC-style clearance rule of {net} to {other}{more} is {have:.3} mm, below {need:.3} mm required for {between:.1} V at {altitude_m:.0} m (minimum creepage {creep:.3} mm{basis}); a net without a declared voltage counts as 0 V"
-                ),
-                vec![],
-            )
-            .key(net)
-            .mm_min(have, need);
-            finding.suggested_fix = Some(format!(
-                "Put {net} in a net class with at least {need:.3} mm clearance (UpsertNetClass) or set the pair (SetNetPairClearance), and verify surface creepage >= {creep:.3} mm. Low-voltage nets keep their own rule."
-            ));
-            f.push(finding);
-        }
-        return None;
-    }
-
-    let (req_clr_mm, req_crp_mm) = iec_limits_mm(working_v, altitude_m);
-    let actual_clr_mm = to_mm(
-        p.constraints
-            .min_clearance
-            .min(p.constraints.default_class.clearance),
-    );
-
-    if working_v > 50.0 && actual_clr_mm + 1e-6 < req_clr_mm {
-        let mut finding = req_finding(
-            "DRC-029",
-            Severity::Error,
-            format!(
-                "IEC-style clearance {actual_clr_mm:.3} mm is below {req_clr_mm:.3} mm required for {working_v:.1} V at {altitude_m:.0} m (minimum creepage {req_crp_mm:.3} mm{basis})"
-            ),
-            vec![],
-        )
-        .mm_min(actual_clr_mm, req_clr_mm);
-        finding.suggested_fix = Some(format!(
-            "Raise min_clearance / net-class clearance to at least {req_clr_mm:.3} mm (and verify surface creepage >= {req_crp_mm:.3} mm)."
-        ));
-        f.push(finding);
-    }
-
-    None
 }
 
 fn polygon_area_mm2(pts: &[eak_core::Point]) -> f64 {
@@ -631,16 +465,18 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
 /// Standalone requirements-traceability validation `Report`.
 pub fn run(p: &Project) -> Report {
     let mut f = Vec::new();
-    let iec_unknown = iec_creepage_clearance(p, &mut f);
+    let voltages = Voltages::new(p);
+    let geometry = BoardGeometry::build(p);
+    let insulation_unknown = insulation::check(p, &geometry, &voltages, &mut f);
     let thermal_unknown = thermal_power_density(p, &mut f);
     let trace = trace_requirements(p, &mut f);
 
     let rules = vec![
         RuleInfo {
             id: "DRC-029".into(),
-            description: "IEC-style creepage and clearance".into(),
-            parameters: "IEC-60664-1 Pollution Degree 2 clearance & creepage vs safety.max_working_voltage and altitude".into(),
-            source: "IEC-60664-1 (table not verified against standard text)".into(),
+            description: "Insulation distances (clearance and creepage)".into(),
+            parameters: insulation::PARAMETERS.into(),
+            source: insulation::SOURCE.into(),
         },
         RuleInfo {
             id: "DRC-030".into(),
@@ -656,8 +492,15 @@ pub fn run(p: &Project) -> Report {
         },
     ];
 
-    let mut report = Report::new("REQ", p, rules, f, vec![], vec![]);
-    if let Some(why) = iec_unknown {
+    let mut report = Report::new(
+        "REQ",
+        p,
+        rules,
+        f,
+        vec![],
+        insulation::LIMITATIONS.map(String::from).to_vec(),
+    );
+    if let Some(why) = insulation_unknown {
         report = report.degrade("DRC-029", CheckState::Unknown, &why);
     }
     if let Some(why) = thermal_unknown {
@@ -860,37 +703,24 @@ mod tests {
         p.constraints.min_clearance = 200_000;
         p.constraints.default_class.clearance = 200_000;
         p.constraints.net_voltages_v.insert("HV".into(), 240.0);
+        for (net, y) in [("HV", 2.0), ("GND", 4.0)] {
+            let track = Track {
+                id: net.into(),
+                layer: CopperLayer::Top,
+                width: 300_000,
+                a: Point::mm(2.0, y),
+                b: Point::mm(10.0, y),
+                net: net.into(),
+                arc_deg: None,
+            };
+            p.pcb.tracks.insert(net.into(), track);
+        }
         let mut low = confirmed_num(12.0, ReqUnit::Volt);
         low.status = ReqStatus::NeedsConfirmation;
         p.requirement_set
             .fields
             .insert("safety.max_working_voltage".into(), low);
         assert_eq!(run(&p).state_of("DRC-029"), CheckState::Fail);
-    }
-
-    /// Regression: one 354 V net asked for 3 mm everywhere on the board, which a fine-pitch part
-    /// cannot keep, so an honest design could not be released.
-    #[test]
-    fn only_the_high_voltage_nets_need_the_large_clearance() {
-        let mut p = Project::new("relay");
-        p.constraints.min_clearance = 150_000;
-        p.constraints.default_class.clearance = 150_000;
-        for (net, v) in [("COM1", 354.0), ("GND", 0.0), ("+3V3", 3.3)] {
-            p.constraints.net_voltages_v.insert(net.into(), v);
-        }
-        let report = run(&p);
-        assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
-        assert!(report.findings.iter().any(|f| f.message.contains("COM1")));
-        p.constraints.net_classes.push(NetClass {
-            name: "MAINS".into(),
-            track_width: 1_000_000,
-            clearance: 3_000_000,
-            via_diameter: 1_200_000,
-            via_drill: 600_000,
-            nets: vec!["COM1".into()],
-            target_z0_ohm: None,
-        });
-        assert_eq!(run(&p).state_of("DRC-029"), CheckState::Pass);
     }
 
     #[test]

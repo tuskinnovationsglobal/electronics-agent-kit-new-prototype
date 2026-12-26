@@ -119,13 +119,28 @@ pub(crate) fn driven(p: &Project, nl: &Netlist, net: &Net) -> bool {
 /// Wires tried one by one to find the one that shorts two supplies.
 const TRIED: usize = 60;
 
-/// ERC-005. Several names on a net are a warning; two supplies, or a supply and ground, are a
-/// short, and the finding says which wire or pins made it.
+/// ERC-005. Several names on a net are a warning; two supplies, a supply and ground, or names of
+/// two isolation domains are a short, and the finding says which wire or pins made it. Two grounds
+/// of one circuit (AGND and GND) stay a warning.
 pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Finding {
     let names = net.label_names.join(", ");
     let rails = net.label_names.iter().filter(|n| is_power(n)).count();
     let ground = net.label_names.iter().any(|n| is_ground_net(n));
-    if rails + usize::from(ground) < 2 {
+    let labels = net.label_names.iter();
+    let domains: BTreeSet<&str> = labels
+        .filter_map(|n| p.constraints.isolation_domain(n))
+        .map(|d| d.name.as_str())
+        .collect();
+    let isolation = if domains.len() > 1 {
+        let domains: Vec<&str> = domains.into_iter().collect();
+        format!(
+            "; this joins the isolation domains {}",
+            domains.join(" and ")
+        )
+    } else {
+        String::new()
+    };
+    if rails + usize::from(ground) < 2 && isolation.is_empty() {
         return finding(
             "ERC-005",
             Warning,
@@ -154,7 +169,7 @@ pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Findin
             "ERC-005",
             Error,
             format!(
-                "{names} are shorted: wire {} from {} to {} mm joins them",
+                "{names} are shorted: wire {} from {} to {} mm joins them{isolation}",
                 w.id,
                 mm(w.a),
                 mm(w.b)
@@ -177,7 +192,7 @@ pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Findin
         "ERC-005",
         Error,
         format!(
-            "{names} are shorted: labels, pins or wires of both lie on one another, on the net of {}",
+            "{names} are shorted: labels, pins or wires of both lie on one another, on the net of {}{isolation}",
             pins.join(", ")
         ),
         net.label_ids.clone(),
