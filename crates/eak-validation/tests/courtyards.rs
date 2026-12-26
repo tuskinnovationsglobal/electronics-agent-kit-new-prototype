@@ -153,6 +153,27 @@ fn a_missing_height_is_unknown_and_never_a_pass() {
     assert_eq!(drc::run(&p).state_of("DRC-007"), CheckState::Pass);
 }
 
+/// Regression: a height read from a library name passed for a proven fit under the lid.
+#[test]
+fn an_assumed_height_never_proves_the_fit() {
+    let mut p = board(&hollow(Some(mm(5.8))), Some(mm(5.4)), &INSIDE);
+    let part = p.pcb.footprints["fp_R1"].component_id.clone();
+    let assume = |p: &mut Project, assumed: bool| {
+        let def = p.library.get_mut(&part).unwrap();
+        def.footprint.body_height_assumed = assumed;
+    };
+    assume(&mut p, true);
+    assert_eq!(state(&p), (CheckState::Unknown, CheckState::Unknown));
+    let r = drc::run(&p);
+    assert_eq!(on(&r, "DRC-007"), Vec::<String>::new());
+    let why = r.rule_results.iter().find(|x| x.rule_id == "DRC-007");
+    let why = &why.unwrap().reason;
+    assert!(why.contains("R1") && why.contains("5.40 mm"), "{why}");
+    // The height of the datasheet settles it.
+    assume(&mut p, false);
+    assert_eq!(state(&p), (CheckState::Pass, CheckState::Pass));
+}
+
 #[test]
 fn a_part_across_the_wall_still_overlaps() {
     let p = board(&hollow(Some(mm(5.8))), Some(mm(1.0)), &[(-11.0, 0.0)]);

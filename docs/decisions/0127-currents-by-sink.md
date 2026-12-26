@@ -31,10 +31,14 @@
     which holds the release until the figure is corrected or a person waives it.
   - ERC-033 no longer names a working value. The rating of a converter is used to lay out pours, never to judge.
   - No finding offers a higher temperature rise as a way out.
+  - DRC-028 uses the same currents (added 2026-12-27). A net whose whole current to its farthest pad stays within
+    the allowed drop passes as before. Otherwise the drop at each load follows from what the loads draw: too much
+    in every split of the undeclared current is an error, in some split only the rule is UNKNOWN and names the
+    loads to declare. A net that several parts may feed stays UNKNOWN, and so does one with a pour.
 - **Consequences:**
   - A track beside a wider one may now be reported when the current that divides by resistance is too much for
     it, although both together have the section. It is a warning while the copper stays below 40 °C of rise.
   - A net with several undeclared loads on thin copper fails until they are declared.
   - Not covered: ripple current, heating of a mesh square of a pour (its necks are judged by the flow check),
-    resistance of the parts themselves, DRC-028 (still the whole net current to each sink).
+    resistance of the parts themselves.
 - **Source requirement:** product owner's feedback on DRC-008 and DRC-027, December 2026.

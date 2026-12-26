@@ -71,4 +71,8 @@ Two more causes made each turn long:
   the edit; the answer says which.
 - A job that is a thread of `eak mcp` ends with it and is then reported as lost.
 - A person's edit in the window that is waited for shows only as "the EAK app".
-- `render_schematic` and `thermal_analysis` have no time limit yet.
+- `render_schematic`, `thermal_analysis`, `plan_fanout`, `analyze_length_matching` (default 120) and
+  `design_validate` (300) take `max_seconds` too (added 2026-12-27). A `design_validate` whose checks were
+  stopped evaluates no criterion and stores no result. A render
+  that is stopped keeps the files it finished and names the others in `not_covered`; a file is written
+  whole or not at all. A thermal analysis that is stopped gives no figures.

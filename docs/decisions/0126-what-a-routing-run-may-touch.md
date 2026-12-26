@@ -29,7 +29,10 @@ whose process was killed kept nothing, because the project is written once, when
 - **Tracks in the way have names.** An open connection that only existing tracks or vias close is
   `blocked_by_routes` with their nets. Before, it was `no_path` through "fixed copper".
 - **`max_seconds` covers the whole run.** The time the analysis afterwards needs is estimated from the first
-  analysis and kept back. New negotiation ends at five sixths of the rest, and every search stops at its end.
+  analysis and kept back: one for what is open, one for the proof of connectivity, one if pairs are
+  declared, one if there are pours, and half as much again for the new copper. (Six were kept back at
+  first, so a run of 20 s ended after 12.) `route.timing` has `limit_ms`, `search_ms`, `reserved_ms` and
+  `closing_ms`. The `delta` of the edit is worked out after the run and has its own limit (ADR-0123). New negotiation ends at five sixths of the rest, and every search stops at its end.
   Declared pairs may use two fifths of it. A run gets one second of searching at least.
 - **A killed run keeps its finished nets.** While `AutoRoute` runs, the engine writes the nets that are
   complete and conflict with nothing to `route-checkpoint.json`, at most every two seconds, and deletes the

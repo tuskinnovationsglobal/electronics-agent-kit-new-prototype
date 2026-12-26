@@ -84,6 +84,7 @@ pub fn pairs(p: &Project) -> Vec<PairEnds> {
 }
 
 pub fn analyze(p: &Project) -> LengthPlan {
+    eak_core::budget::checkpoint();
     let copper = copper::items(p);
     let groups = &p.constraints.length_groups;
     LengthPlan {
@@ -152,6 +153,7 @@ fn pair_ends(p: &Project, copper: &[CopperItem]) -> Vec<PairEnds> {
     };
     let mut out = vec![];
     for d in &p.constraints.diff_pairs {
+        eak_core::budget::checkpoint();
         let nets = [pads_of(copper, &d.positive), pads_of(copper, &d.negative)];
         let Some((a, b)) = far_ends(&nets) else {
             continue;
@@ -206,6 +208,7 @@ fn swapped(from: &[(Point, Point)], to: &[(Point, Point)]) -> Option<bool> {
 }
 
 fn group(p: &Project, copper: &[CopperItem], g: &LengthGroupRule) -> GroupEstimate {
+    eak_core::budget::checkpoint();
     let names = g.members();
     let pads: Vec<Pads> = names.iter().map(|n| pads_of(copper, n)).collect();
     let tolerance = netlen::group_tolerance(p, g);

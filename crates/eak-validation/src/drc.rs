@@ -515,7 +515,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     let (copper_unknown, via_unknown) = crate::current::unsolved(every, &carried);
     clock.lap("DRC-027");
     // DRC-028: DC voltage drop along the routed copper.
-    let drop_unknown = voltage_drop(every, &mut f);
+    let drop_unknown = voltage_drop(every, &all_copper.copper, &mut f);
     clock.lap("DRC-028");
     // DRC-029..031: insulation distances, thermal power density, and requirements traceability.
     let insulation_unknown = crate::insulation::check(p, geo, &voltages, &mut f);
@@ -740,7 +740,7 @@ pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
         "DRC-028",
         "DC voltage drop",
         format!(
-            "net current × copper-network resistance from the source pad to each sink pad against net_max_drop_v; conductor at ambient {} + ΔT {} °C",
+            "net current × copper-network resistance from the source pad to each sink pad against net_max_drop_v; above it, the drop at each load for the currents the loads draw; conductor at ambient {} + ΔT {} °C",
             c.ambient_temp_c
                 .map_or("not declared".into(), |t| format!("{t} °C")),
             c.temp_rise_c
@@ -818,10 +818,12 @@ pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
 
 /// DRC-028: each net with an allowed drop (`net_max_drop_v`): net current × the copper-network
 /// resistance from its source pad to its worst sink pad. Without a single power-output part the
-/// worst pad pair bounds the drop for any source: it can pass, but exceeding it is UNKNOWN.
+/// worst pad pair bounds the drop for any source. That bound can only pass a net. Above it the loads
+/// are told apart (ADR-0127): a load that sees too much in every split of the undeclared current is
+/// an error, one that does in some split leaves the rule UNKNOWN.
 /// A power net with no allowed drop is UNKNOWN (fail-closed, like DRC-008 for undeclared
 /// currents), never a pass. Returns why a net could not be evaluated.
-fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
+fn voltage_drop(p: &Project, items: &[copper::CopperItem], f: &mut Vec<Finding>) -> Option<String> {
     let c = &p.constraints;
     let mut why = vec![];
     let mut power: BTreeSet<String> = crate::gates::power_nets(p).into_iter().collect();
@@ -837,6 +839,8 @@ fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
             no_drop.join(", ")
         ));
     }
+    let power_path = (!c.net_max_drop_v.is_empty()).then(|| power_path::of_board(p));
+    let power_path = power_path.unwrap_or_default();
     for (net, &max) in &c.net_max_drop_v {
         let path = match pathres::net_path(p, net) {
             Ok(path) => path,
@@ -850,33 +854,62 @@ fn voltage_drop(p: &Project, f: &mut Vec<Finding>) -> Option<String> {
         if worst.resistance_ohm <= 0.0 {
             continue;
         }
-        let amps = c.net_currents_a.get(net).copied();
+        // Loads that declare more than their net are ERC-036; the larger figure counts here.
+        let drawn = sinks::declared_a(p, &power_path, net);
+        let amps = c.net_currents_a.get(net).map(|a| a.max(drawn));
         let ch = verify::voltage_drop(amps, Some(worst.resistance_ohm), Some(max));
-        let drop = ch.value.unwrap_or(0.0);
-        match (ch.verdict, &path.source) {
-            (Verdict::Pass, _) => {}
-            (Verdict::Fail, Some(_)) => {
-                let msg = format!(
-                    "net {net}: up to {drop:.3} V drop from {} to {} ({:.1} mΩ), above the allowed {max} V",
+        match (ch.verdict, amps) {
+            (Verdict::Pass, _) => continue,
+            (Verdict::Fail, Some(_)) => {}
+            _ => {
+                why.push(format!("{net}: {}", ch.reason));
+                continue;
+            }
+        }
+        let mine: Vec<&copper::CopperItem> = items.iter().filter(|i| i.net == *net).collect();
+        let total = amps.unwrap_or_default();
+        let drops = match sinks::drops(p, &power_path, net, &mine, total) {
+            Ok(drops) => drops,
+            Err(reason) => {
+                why.push(format!(
+                    "{net}: {reason}; the whole current between {} and {} would drop {:.3} V, above {max} V",
                     worst.from,
                     worst.to,
-                    worst.resistance_ohm * 1e3
-                );
-                f.push(
-                    finding("DRC-028", Error, msg, vec![worst.to_footprint.clone()], Some(worst.at))
-                        .measured(drop, "V")
-                        .required(Bound::Max, max, "V")
-                        .fix(format!(
-                            "Widen or shorten the {net} copper between {} and {}, add parallel copper or a pour, or use heavier copper.",
-                            worst.from, worst.to
-                        )),
-                );
+                    ch.value.unwrap_or(0.0)
+                ));
+                continue;
             }
-            (Verdict::Fail, None) => why.push(format!(
-                "{net}: missing input: source pad (no single part drives the net through a power-output pin); the worst pad pair {} – {} drops {drop:.3} V, above {max} V",
-                worst.from, worst.to
-            )),
-            (Verdict::Unknown | Verdict::Blocked, _) => why.push(format!("{net}: {}", ch.reason)),
+        };
+        let over = |v: f64| v > max * (1.0 + 1e-9);
+        let least = drops
+            .loads
+            .iter()
+            .max_by(|a, b| a.least_v.total_cmp(&b.least_v));
+        let most = drops
+            .loads
+            .iter()
+            .max_by(|a, b| a.most_v.total_cmp(&b.most_v));
+        if let Some(l) = least.filter(|l| over(l.least_v)) {
+            let (from, to) = (&drops.from, &l.to);
+            let msg = format!(
+                "net {net}: {:.3} V drop from {from} to {to}, above the allowed {max} V",
+                l.least_v
+            );
+            f.push(
+                finding("DRC-028", Error, msg, vec![l.part.clone()], Some(l.at))
+                    .measured(l.least_v, "V")
+                    .required(Bound::Max, max, "V")
+                    .fix(format!(
+                        "Widen or shorten the {net} copper between {from} and {to}, add parallel copper or a pour, or use heavier copper."
+                    )),
+            );
+        } else if let Some(m) = most.filter(|m| over(m.most_v)) {
+            why.push(format!(
+                "{net}: the drop to {} is up to {:.3} V, above {max} V, if its loads share {total} A badly; declare what {} draw (SetPinCurrent)",
+                m.to,
+                m.most_v,
+                drops.open.join(", ")
+            ));
         }
     }
     (!why.is_empty()).then(|| why.join("; "))
@@ -1480,6 +1513,41 @@ mod tests {
         let rise = neck_rise_c(10.0, 0.3, 1.0, 0.2).unwrap();
         assert!((rise - 0.269).abs() < 0.002, "{rise}");
         assert_eq!(neck_rise_c(10.0, 0.3, 0.0, 0.2), None);
+    }
+
+    /// A pad of a part whose current is not known is held to the whole net, unless its pin says
+    /// what it draws (ADR-0127).
+    #[test]
+    fn a_relief_is_held_to_the_declared_current_of_its_pin() {
+        let mut p = board(&[
+            Point::mm(1.0, 1.0),
+            Point::mm(19.0, 1.0),
+            Point::mm(19.0, 19.0),
+            Point::mm(1.0, 19.0),
+        ]);
+        p.pcb.footprints.get_mut("fp").unwrap().refdes = "U1".into();
+        p.library
+            .values_mut()
+            .for_each(|d| d.category = "IC".into());
+        p.constraints.net_currents_a.insert("GND".into(), 500.0);
+        let f = drc014(&p);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.contains("500.00 A"), "{}", f[0].message);
+        let flow = eak_core::PinFlow::Sink;
+        for amps in [0.2, 0.0] {
+            let pin = ("1".to_string(), eak_core::PinCurrent { amps, flow });
+            p.constraints
+                .pin_currents
+                .insert("sym".into(), [pin].into());
+            assert!(drc014(&p).is_empty(), "{amps} A: {:?}", drc014(&p));
+        }
+        // More than the net says: the pin counts here, and ERC-036 reports the net.
+        p.constraints.net_currents_a.insert("GND".into(), 1.0);
+        let pin = eak_core::PinCurrent { amps: 500.0, flow };
+        p.constraints
+            .pin_currents
+            .insert("sym".into(), [("1".to_string(), pin)].into());
+        assert_eq!(drc014(&p).len(), 1);
     }
 
     #[test]
