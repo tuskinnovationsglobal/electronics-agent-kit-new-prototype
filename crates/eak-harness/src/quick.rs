@@ -29,13 +29,13 @@ pub(crate) fn schema() -> Value {
                         "required": ["x", "y"], "additionalProperties": false});
     json!({
         "check": {"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"},
-        "tier": {"type": "string", "enum": ["fast", "full"], "description": "drc only. fast: shorts, clearance, board edge, holes, layers and connectivity, in seconds; the other rules are reported as not run. full (default): every rule"},
-        "rules": texts("drc only: run these rules, e.g. DRC-002, DRC-003"),
-        "nets": texts("drc only: findings on objects of these nets"),
-        "objects": texts("drc only: findings that name one of these object ids"),
+        "tier": {"type": "string", "enum": ["fast", "full"], "description": "drc. fast: shorts, clearance, board edge, holes and connectivity in seconds, the rest reported as not run. Default full"},
+        "rules": texts("drc: only these rules"),
+        "nets": texts("drc: only on these nets"),
+        "objects": texts("drc: only on these object ids"),
         "region": {"type": "object", "properties": {"min": corner.clone(), "max": corner}, "required": ["min", "max"],
-                   "additionalProperties": false, "description": "drc only: findings placed in this rectangle, nm"},
-        "since_revision": {"type": "integer", "minimum": 0, "description": "drc only: findings this earlier revision did not have"},
+                   "additionalProperties": false, "description": "drc: only in this rectangle, nm"},
+        "since_revision": {"type": "integer", "minimum": 0, "description": "drc: only what this revision did not have"},
     })
 }
 

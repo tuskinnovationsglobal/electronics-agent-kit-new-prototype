@@ -46,6 +46,7 @@ pub mod calc;
 pub mod circuit_blocks;
 pub mod clearance;
 pub mod copper;
+pub mod courtyards;
 pub mod current;
 pub mod decoupling;
 pub mod domain;

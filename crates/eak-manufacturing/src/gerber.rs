@@ -158,7 +158,7 @@ fn for_pads(p: &Project, layer: CopperLayer, mut f: impl FnMut(Point, PadShape, 
             continue;
         };
         for pad in &def.footprint.pads {
-            let on = pad.kind == PadKind::Tht || fp.side.copper() == layer;
+            let on = pad.kind == PadKind::Tht || pad.side_on(fp.side).copper() == layer;
             if !on {
                 continue;
             }

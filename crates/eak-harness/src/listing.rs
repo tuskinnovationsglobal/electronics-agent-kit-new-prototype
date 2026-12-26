@@ -296,6 +296,7 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
         ("project_dir", "default: this session's project"),
         ("project_id", "optional check"),
         ("expected_revision", "current revision"),
+        ("max_seconds", "stop then, with what is finished"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);

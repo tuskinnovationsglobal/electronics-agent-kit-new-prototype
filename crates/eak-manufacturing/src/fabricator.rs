@@ -274,7 +274,7 @@ fn pads(p: &Project) -> Vec<PadRect> {
                 layers: if tht {
                     p.pcb.board.stackup.layer_ids()
                 } else {
-                    vec![fp.side.copper()]
+                    vec![pad.side_on(fp.side).copper()]
                 },
                 cx: at.x as f64,
                 cy: at.y as f64,

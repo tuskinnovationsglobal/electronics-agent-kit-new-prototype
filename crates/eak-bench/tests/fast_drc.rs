@@ -177,7 +177,7 @@ fn a_partial_run_never_passes_for_a_drc() {
     assert_ne!(r.outcome, Outcome::NoErrorsInImplementedChecks);
     let c = r.coverage.as_ref().unwrap();
     assert_eq!(c.rules_run.len(), RULES.len());
-    assert_eq!(c.rules_run.len() + c.rules_not_run.len(), 47);
+    assert_eq!(c.rules_run.len() + c.rules_not_run.len(), 48);
     for rule in &c.rules_not_run {
         assert_eq!(r.state_of(rule), CheckState::Unknown, "{rule}");
     }

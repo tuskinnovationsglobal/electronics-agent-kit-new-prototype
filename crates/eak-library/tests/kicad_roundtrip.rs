@@ -218,3 +218,34 @@ fn builtin_library_pins_and_pads_survive_export() {
         assert_eq!(b.def.courtyard_half_h, c.footprint.courtyard_half_h);
     }
 }
+
+/// A shield frame with a round opening, an arc in its outline, pads on both sides and a keep-out.
+#[test]
+fn courtyard_shapes_pad_sides_and_keep_outs_survive_a_round_trip() {
+    let src = r#"(footprint "EAK_Frame_Demo" (version 20240108) (generator "eak-test") (layer "F.Cu")
+      (attr smd)
+      (fp_line (start -6 -5) (end 6 -5) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+      (fp_arc (start 6 -5) (mid 11 0) (end 6 5) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+      (fp_line (start 6 5) (end -6 5) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+      (fp_line (start -6 5) (end -6 -5) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))
+      (fp_circle (center 0 0) (end 4 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+      (pad "1" smd rect (at -5 0) (size 1 6) (layers "F.Cu" "F.Paste" "F.Mask"))
+      (pad "2" smd rect (at -5 0) (size 1 6) (layers "B.Cu" "B.Paste" "B.Mask"))
+      (zone (net 0) (layers "B.Cu") (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+        (polygon (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1))))
+    )"#;
+    let a = footprint(src);
+    assert_eq!(a.def.courtyard.len(), 1);
+    assert_eq!(a.def.courtyard[0].holes.len(), 1);
+    assert_eq!(a.def.keepouts.len(), 1);
+    let first = export_footprint(&a);
+    assert!(first.losses.is_empty(), "{:?}", first.losses);
+    let b = footprint(&first.text);
+    assert_eq!(a.def.pads, b.def.pads);
+    assert_eq!(a.def.keepouts, b.def.keepouts);
+    assert_eq!(b.def.courtyard[0].holes, a.def.courtyard[0].holes);
+    let (x, y) = (a.def.courtyard_area(), b.def.courtyard_area());
+    for (p, q) in x.rings().flatten().zip(y.rings().flatten()) {
+        assert!(p.dist(*q) < 100.0, "{p:?} {q:?}");
+    }
+}

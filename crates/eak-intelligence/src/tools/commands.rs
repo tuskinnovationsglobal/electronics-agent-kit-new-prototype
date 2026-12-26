@@ -1104,8 +1104,8 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     (
                         "reject_if_new",
                         array(
-                            enumeration(&eak_validation::fast::RULES, "rule of the fast DRC tier"),
-                            "refuse the batch if it brings a new finding of these rules (DRC-002 clearance, DRC-003 short); default none",
+                            json!({"type": "string", "enum": eak_validation::fast::RULES}),
+                            "refuse the batch if it brings a new finding of these",
                         ),
                     ),
                 ],

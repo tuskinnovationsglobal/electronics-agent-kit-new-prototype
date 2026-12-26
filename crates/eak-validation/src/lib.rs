@@ -6,6 +6,7 @@
 
 pub mod clock;
 mod connector_text;
+mod courtyard_overlap;
 mod current;
 mod design_review;
 pub mod dfm;
@@ -33,6 +34,7 @@ pub mod report;
 pub mod requirements;
 mod silk_text;
 pub mod sourcing;
+mod stacked_pads;
 pub mod state;
 pub mod stress;
 pub mod tables;

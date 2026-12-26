@@ -8,7 +8,7 @@ use crate::insulation::Voltages;
 use crate::report::{finding, rule, Bound, Finding, Report, RuleInfo, Severity::*};
 use crate::state::CheckState;
 use eak_core::geom::{point_in_polygon, segment_segment_distance, to_mm};
-use eak_core::{Id, Nm, ObjectClass, Point, Project, Rect, RegionObject, Side};
+use eak_core::{Id, Nm, ObjectClass, Point, Project, RegionObject, Side};
 use eak_engineering::board::{not_placed, BoardGeometry};
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
@@ -143,6 +143,12 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
             }
             let (d, at) = core_to_ring(&it.shape.core, &r.outline);
             if d - it.shape.radius > 0.0 {
+                continue;
+            }
+            // The pads of a part stand in the keep-out it brings.
+            if it.kind == ItemKind::Pad
+                && placement_intel::keepout_owner(r) == Some(it.object_id.as_str())
+            {
                 continue;
             }
             let label = it.label();
@@ -378,44 +384,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     f.extend(crate::silk_text::check(p));
 
     clock.lap("DRC-038");
-    // DRC-007: courtyard overlaps on the same side.
-    let fps: Vec<_> = p.pcb.footprints.values().collect();
-    let court = |fp: &eak_core::FootprintInstance| {
-        p.library.get(&fp.component_id).map(|d| {
-            let (w, h) = fp.rotation.apply_size(
-                d.footprint.courtyard_half_w * 2,
-                d.footprint.courtyard_half_h * 2,
-            );
-            Rect::centered(fp.position, w, h)
-        })
-    };
-    for i in 0..fps.len() {
-        for j in i + 1..fps.len() {
-            if fps[i].side != fps[j].side {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (court(fps[i]), court(fps[j])) {
-                if a.intersects(&b) {
-                    f.push(
-                        finding(
-                            "DRC-007",
-                            Error,
-                            format!(
-                                "courtyards of {} and {} overlap",
-                                fps[i].refdes, fps[j].refdes
-                            ),
-                            vec![fps[i].id.clone(), fps[j].id.clone()],
-                            Some(a.center()),
-                        )
-                        .fix(format!(
-                            "Move or rotate {} or {} until their courtyards no longer overlap, or place one of them on the other side of the board.",
-                            fps[i].refdes, fps[j].refdes
-                        )),
-                    );
-                }
-            }
-        }
-    }
+    let courtyards_unknown = crate::courtyard_overlap::check(p, &mut f);
 
     clock.lap("DRC-007");
     // DRC-010 / DRC-011: schematic ↔ PCB consistency.
@@ -603,7 +572,8 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
     let marking_unknown = crate::connector_text::check(p, &mut f);
     clock.lap("DRC-046");
     crate::via_on_pour::check(p, geo, &mut f);
-    clock.lap("DRC-047");
+    crate::stacked_pads::check(p, &mut f);
+    clock.lap("DRC-047/048");
 
     let p = every;
     let items = &all_copper.copper;
@@ -688,6 +658,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
         (crate::hardware_room::RULE, hardware_unknown),
         (crate::thermal_pads::RULE, pads_unknown),
         (crate::connector_text::RULE, marking_unknown),
+        ("DRC-007", courtyards_unknown),
     ] {
         if let Some(why) = why {
             report = report.degrade(rule, CheckState::Unknown, &why);
@@ -771,7 +742,7 @@ pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
         rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
         rule("DRC-006", "Drill size / annular ring", format!("drill ≥ {}, ring ≥ {}", mm(c.min_drill as f64), mm(c.min_annular_ring as f64)), "Project constraints"),
-        rule("DRC-007", "Courtyard overlap", "", "EAK"),
+        rule("DRC-007", "Courtyard overlap", crate::courtyard_overlap::PARAMETERS, "EAK (ADR-0121)"),
         rule("DRC-008", "Track and pour current capacity", format!("the current each track carries from the supplies to the loads of its net, ΔT {} °C, IPC-2221 k 0.048 on outer / 0.024 on inner layers, copper weight of each track's own layer ({})", c.temp_rise_c, p.pcb.board.stackup.layers.iter().map(|l| format!("{} {} oz", l.layer.name(), l.copper_oz)).collect::<Vec<_>>().join(", ")), "IPC-2221 (via DESK audit; verified_against_standard = false)"),
         rule("DRC-009", "Board outline", "closed simple polygon", "EAK"),
         rule("DRC-010", "Schematic/PCB net consistency", "", "EAK"),
@@ -877,6 +848,7 @@ pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
     rules.push(crate::thermal_pads::rule_info());
     rules.push(crate::connector_text::rule_info());
     rules.push(crate::via_on_pour::rule_info());
+    rules.push(crate::stacked_pads::rule_info());
     rules
 }
 
