@@ -148,7 +148,10 @@ impl View<'_> {
 
     fn rating(&self, names: &[&str]) -> Option<f64> {
         let found = self.def.ratings.iter().find(|r| {
-            names.contains(&r.name.as_str()) && r.unit == "A" && r.value.is_finite() && r.value > 0.0
+            names.contains(&r.name.as_str())
+                && r.unit == "A"
+                && r.value.is_finite()
+                && r.value > 0.0
         });
         found.map(|r| r.value)
     }
@@ -191,9 +194,19 @@ pub fn amps_in(value: &str) -> Option<f64> {
 /// Clamps to the supply: they carry current in a fault only.
 fn is_clamp(def: &ComponentDef) -> bool {
     let text = format!("{} {} {}", def.id, def.name, def.category).to_ascii_uppercase();
-    ["TVS", "ESD", "ZENER", "SMAJ", "SMBJ", "SMCJ", "BZT", "BZX", "TRANSIENT"]
-        .iter()
-        .any(|k| text.contains(k))
+    [
+        "TVS",
+        "ESD",
+        "ZENER",
+        "SMAJ",
+        "SMBJ",
+        "SMCJ",
+        "BZT",
+        "BZX",
+        "TRANSIENT",
+    ]
+    .iter()
+    .any(|k| text.contains(k))
 }
 
 fn kind_of(v: &View) -> Option<Kind> {
@@ -241,7 +254,12 @@ fn element(v: &View) -> Option<Element> {
         Kind::Fuse => amps_in(v.value).or_else(|| v.rating(&["current", "current_max"])),
         Kind::Transistor => v.rating(&["drain_current_max", "collector_current_max"]),
         Kind::Diode => v.rating(&["forward_current_max", "current_max"]),
-        _ => v.rating(&["saturation_current", "rated_current", "current", "current_max"]),
+        _ => v.rating(&[
+            "saturation_current",
+            "rated_current",
+            "current",
+            "current_max",
+        ]),
     };
     Some(Element {
         part: v.id.into(),
@@ -500,11 +518,26 @@ mod tests {
     #[test]
     fn a_half_bridge_has_one_switching_node_and_a_shunt_net_is_not_one() {
         let mut p = Project::new("bridge");
-        add(&mut p, "J1", "TERM_1x02_P5.08", &[("1", "VBAT"), ("2", "GND")]);
+        add(
+            &mut p,
+            "J1",
+            "TERM_1x02_P5.08",
+            &[("1", "VBAT"), ("2", "GND")],
+        );
         add(&mut p, "C1", "C_1210", &[("1", "VBAT"), ("2", "GND")]);
         let fet = "AO4406A_SO-8";
-        add(&mut p, "Q1", fet, &[("5", "VBAT"), ("1", "SW"), ("4", "GH")]);
-        add(&mut p, "Q2", fet, &[("5", "SW"), ("1", "ISNS"), ("4", "GL")]);
+        add(
+            &mut p,
+            "Q1",
+            fet,
+            &[("5", "VBAT"), ("1", "SW"), ("4", "GH")],
+        );
+        add(
+            &mut p,
+            "Q2",
+            fet,
+            &[("5", "SW"), ("1", "ISNS"), ("4", "GL")],
+        );
         add(&mut p, "R1", "R_1210", &[("1", "ISNS"), ("2", "GND")]);
         // The library value of R1 is 10k: only a value of milliohms makes it a shunt.
         assert!(of_board(&p).elements.iter().all(|e| e.refdes != "R1"));

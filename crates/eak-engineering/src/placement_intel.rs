@@ -444,6 +444,7 @@ const W_BOOT: i64 = 46;
 const W_BRIDGE: i64 = 45;
 const W_SHUNT: i64 = 44;
 const W_INDUCTOR: i64 = 42;
+const W_BULK: i64 = 44;
 const W_RESERVOIR: i64 = 20;
 
 /// Capacitance of the capacitor on footprint `id`, from its symbol or its library value.
@@ -575,7 +576,11 @@ fn stage_users(path: &PowerPath) -> BTreeMap<String, Vec<(Id, Vec<String>)>> {
         }
     }
     for l in path.elements.iter().filter(|e| e.kind == Kind::Inductor) {
-        for node in l.ends().into_iter().filter(|e| path.switch_nodes.contains(&e.net)) {
+        for node in l
+            .ends()
+            .into_iter()
+            .filter(|e| path.switch_nodes.contains(&e.net))
+        {
             if let Some(out) = l.across(&node.net) {
                 if !path.switch_nodes.contains(&out.net) {
                     add(&l.part, out);
@@ -621,7 +626,10 @@ fn stage_anchors(path: &PowerPath) -> BTreeMap<Id, (Vec<AnchorTarget>, i64, Stri
         if out.contains_key(&e.part) {
             continue;
         }
-        let node = e.ends().into_iter().find(|x| path.switch_nodes.contains(&x.net));
+        let node = e
+            .ends()
+            .into_iter()
+            .find(|x| path.switch_nodes.contains(&x.net));
         let found = match (e.kind, node) {
             (Kind::Inductor, Some(own)) => path.driver(&own.net).map(|(part, end)| {
                 let why = format!("inductor at the switching node {}", own.net);
@@ -634,9 +642,16 @@ fn stage_anchors(path: &PowerPath) -> BTreeMap<Id, (Vec<AnchorTarget>, i64, Stri
             (Kind::Shunt, _) => {
                 let mut fets = path.elements.iter().filter(|x| x.kind == Kind::Transistor);
                 fets.find_map(|x| {
-                    let own = e.ends().into_iter().find(|o| !is_ground(&o.net) && x.on(&o.net).is_some())?;
+                    let own = e
+                        .ends()
+                        .into_iter()
+                        .find(|o| !is_ground(&o.net) && x.on(&o.net).is_some())?;
                     let why = format!("current shunt of {}", x.refdes);
-                    Some((vec![target(&x.part, &x.on(&own.net)?.pads, &own.pads)], W_SHUNT, why))
+                    Some((
+                        vec![target(&x.part, &x.on(&own.net)?.pads, &own.pads)],
+                        W_SHUNT,
+                        why,
+                    ))
                 })
             }
             (Kind::Transistor, _) => {
@@ -764,7 +779,10 @@ pub fn plan(p: &Project) -> Plan {
         let boot = path.converters.iter().find(|c| {
             let on = |n: &String| p.pcb.footprints[&c.part].pad_nets.values().any(|x| x == n);
             let node = c.switch.as_ref().map(|s| &s.net);
-            kind == "C" && nets.len() == 2 && nets.iter().all(on) && nets.iter().any(|n| Some(n) == node)
+            kind == "C"
+                && nets.len() == 2
+                && nets.iter().all(on)
+                && nets.iter().any(|n| Some(n) == node)
         });
         if let Some(c) = boot {
             out.weights.insert(id.clone(), W_BOOT);
@@ -840,9 +858,12 @@ pub fn plan(p: &Project) -> Plan {
         let users = stage_rails.get(net).map_or(&[][..], Vec::as_slice);
         for (id, target) in attribute_decaps(p, net, caps, &ics, users) {
             let why = format!("decoupling on {net}");
-            if capacitance(p, &id).is_some_and(|f| f >= RESERVOIR_FARADS) {
-                out.weights.insert(id.clone(), W_RESERVOIR);
-            }
+            // The smallest capacitor stands nearest to the pin, the reservoir furthest.
+            match capacitance(p, &id) {
+                Some(f) if f >= RESERVOIR_FARADS => out.weights.insert(id.clone(), W_RESERVOIR),
+                Some(f) if f >= 4.0e-6 => out.weights.insert(id.clone(), W_BULK),
+                _ => None,
+            };
             anchors.push((id, Some(Role::DecouplingCapacitor), vec![target], why));
         }
     }
@@ -1363,8 +1384,9 @@ fn airwire(p: &Project) -> (f64, Vec<NetLength>) {
 }
 
 /// Longest allowed path round the switching loop of a discrete stage: supply capacitor, high side,
-/// low side and back, pad to pad outside the parts. Its area sets the ringing at every edge.
-pub const POWER_LOOP_MAX_MM: f64 = 25.0;
+/// low side and back, pad to pad outside the parts. Its area sets the ringing at every edge. Two
+/// SO-8 transistors, a 1210 shunt and a 1210 capacitor in one row measure about 28 mm.
+pub const POWER_LOOP_MAX_MM: f64 = 30.0;
 /// Longest allowed distance from the switch to the inductor and from the inductor to the nearest
 /// output capacitor, pad centre to pad centre.
 pub const SWITCH_NODE_MAX_MM: f64 = 12.0;
@@ -1403,9 +1425,12 @@ fn power_stage(p: &Project, a: &mut Analysis) {
         all.find_map(|e| Some((e, e.on(net)?, e.across(net)?)))
     };
     for (node, high, low) in path.half_bridges() {
-        let (Some(rail), Some(hs), Some(ls), Some(back)) =
-            (high.across(node), high.on(node), low.on(node), low.across(node))
-        else {
+        let (Some(rail), Some(hs), Some(ls), Some(back)) = (
+            high.across(node),
+            high.on(node),
+            low.on(node),
+            low.across(node),
+        ) else {
             continue;
         };
         // Through the shunt when the low side returns through one.
@@ -1417,13 +1442,17 @@ fn power_stage(p: &Project, a: &mut Analysis) {
             None => ((&low.part, &back.pads), 0.0),
         };
         let middle = gap_mm(p, (&high.part, &hs.pads), (&low.part, &ls.pads)).unwrap_or(0.0);
-        let round = path.caps.iter().filter(|c| c.net == rail.net).filter_map(|c| {
-            let pad = [c.pad.clone()];
-            let ground = [c.ground_pad.clone()];
-            let up = gap_mm(p, (&c.part, &pad), (&high.part, &rail.pads))?;
-            let down = gap_mm(p, (ret.0, ret.1), (&c.part, &ground))?;
-            Some((up + middle + extra + down, c))
-        });
+        let round = path
+            .caps
+            .iter()
+            .filter(|c| c.net == rail.net)
+            .filter_map(|c| {
+                let pad = [c.pad.clone()];
+                let ground = [c.ground_pad.clone()];
+                let up = gap_mm(p, (&c.part, &pad), (&high.part, &rail.pads))?;
+                let down = gap_mm(p, (ret.0, ret.1), (&c.part, &ground))?;
+                Some((up + middle + extra + down, c))
+            });
         match round.min_by(|x, y| x.0.total_cmp(&y.0)) {
             Some((d, cap)) if d > POWER_LOOP_MAX_MM => finding(
                 "PLACE-POWER-LOOP",

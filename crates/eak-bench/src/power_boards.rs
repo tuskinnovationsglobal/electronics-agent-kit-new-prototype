@@ -152,7 +152,11 @@ pub fn write(dir: &Path) -> Result<(), String> {
         picture(dir, &format!("{name}-placed"), e.project(), View::Top)?;
         let a = placement_intel::analyze(e.project());
         for s in &a.snaps {
-            let _ = writeln!(log, "   {} -> {} {:.2} mm", s.refdes, s.anchor, s.distance_mm);
+            let _ = writeln!(
+                log,
+                "   {} -> {} {:.2} mm",
+                s.refdes, s.anchor, s.distance_mm
+            );
         }
         for layer in [CopperLayer::Top, CopperLayer::Bottom] {
             let outline = &e.project().pcb.board.outline;

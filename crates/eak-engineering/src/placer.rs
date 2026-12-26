@@ -54,6 +54,8 @@ const MAX_TRIALS: usize = 300_000;
 
 /// One unit of cost is 0.1 nm of signal connection length.
 type Cost = i64;
+/// Cost per nm of the parts' common centre lying off the centre of the board, for the last step.
+const OFF_CENTRE: Cost = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -822,7 +824,8 @@ impl<'a> Model<'a> {
             } else {
                 15 * MM
             };
-            cost += (apart - s.at.dist(o.at).round() as Nm).max(0) * 5;
+            let rate = if through { 12 } else { 5 };
+            cost += (apart - s.at.dist(o.at).round() as Nm).max(0) * rate;
         }
         cost
     }
@@ -1087,7 +1090,9 @@ impl<'a> Model<'a> {
         let holes = |seats: &[Option<Seat>]| -> Vec<Point> {
             let all = self.parts.iter().zip(seats);
             let placed = all.filter(|(o, _)| o.role == Role::MountingHole);
-            placed.filter_map(|(_, q)| q.as_ref().map(|q| q.at)).collect()
+            placed
+                .filter_map(|(_, q)| q.as_ref().map(|q| q.at))
+                .collect()
         };
         let taken = holes(&st.seats);
         let free = |at: Point| taken.iter().all(|h| h.dist(at) >= 15.0 * MM as f64);
@@ -1433,6 +1438,66 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// Distance of the common centre of all parts but the mounting holes from the board centre.
+    fn off_centre(&self, st: &State) -> Cost {
+        let (mut x, mut y, mut area) = (0.0, 0.0, 0.0);
+        for (part, s) in self.parts.iter().zip(&st.seats) {
+            let Some(s) = s.filter(|_| part.role != Role::MountingHole) else {
+                continue;
+            };
+            let r = part.rect(s);
+            let a = r.width() as f64 * r.height() as f64;
+            x += s.at.x as f64 * a;
+            y += s.at.y as f64 * a;
+            area += a;
+        }
+        if area <= 0.0 {
+            return 0;
+        }
+        let c = self.bb.center();
+        ((x / area - c.x as f64).abs() + (y / area - c.y as f64).abs()) as Cost
+    }
+
+    /// Move the finished layout as one piece towards the middle of the board; edge parts slide
+    /// along their edge. A small circuit otherwise stays beside its first connector and leaves
+    /// the other half of the board empty.
+    fn centre(&self, st: &mut State) {
+        let hole = |i: &usize| self.parts[*i].role == Role::MountingHole;
+        let movable: Vec<usize> = (0..self.parts.len()).filter(|i| !hole(i)).collect();
+        // A part that was put somewhere on purpose decides where the others belong.
+        if movable.iter().any(|i| self.parts[*i].fixed) {
+            return;
+        }
+        let score = |st: &State| self.cost(st, &movable) + OFF_CENTRE * self.off_centre(st);
+        let mut now = score(st);
+        for far in [16, 8, 4, 2, 1] {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                loop {
+                    let mut next = st.clone();
+                    for &i in &movable {
+                        let Some(s) = &mut next.seats[i] else {
+                            continue;
+                        };
+                        let axis = match self.parts[i].on_edge() {
+                            true => self.edge_axis(i, *s),
+                            false => Point::new(1, 1),
+                        };
+                        s.at.x += dx * axis.x * far * MM;
+                        s.at.y += dy * axis.y * far * MM;
+                    }
+                    let mut seated = movable.iter().filter_map(|i| Some((*i, next.seats[*i]?)));
+                    let legal = seated.all(|(i, s)| self.legal(&next, i, s));
+                    let cost = if legal { score(&next) } else { Cost::MAX };
+                    if cost >= now {
+                        break;
+                    }
+                    *st = next;
+                    now = cost;
+                }
+            }
+        }
+    }
+
     fn missing(&self, st: &State) -> usize {
         st.seats.iter().filter(|s| s.is_none()).count()
     }
@@ -1467,6 +1532,7 @@ pub fn place(p: &Project, opt: &Options) -> Placement {
         }
     }
     model.refine(&mut st);
+    model.centre(&mut st);
     for (part, seat) in model.parts.iter().zip(&st.seats) {
         match seat {
             _ if part.fixed => {}
@@ -1852,6 +1918,11 @@ mod tests {
             .filter(|f| f.rule == "PLACE-POWER-LOOP")
             .collect();
         assert!(loops.is_empty(), "{loops:?}");
+
+        // The circuit is small for its board and stands in the middle of it.
+        let model_centre = p.pcb.footprints.values().map(|f| f.position.x).sum::<i64>()
+            / p.pcb.footprints.len() as i64;
+        assert!((model_centre - mm(40.0)).abs() < mm(12.0), "{model_centre}");
 
         // Moved apart, the same loop is reported with its length.
         p.pcb.footprints.get_mut("fp_Q2").unwrap().position = Point::mm(70.0, 55.0);

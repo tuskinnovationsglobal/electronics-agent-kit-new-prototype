@@ -55,7 +55,8 @@
     output stand there instead of at the nearest IC. Supply and load connectors that share only
     ground pull apart, so that the current crosses the board. Mounting holes share one corner inset.
     New findings with measured distances: PLACE-POWER-LOOP, PLACE-SWITCH-NODE, PLACE-OUTPUT-CAP and
-    PLACE-MOUNT-HOLE. The limits (25 mm round a loop, 12 mm at a switching node; bypass capacitors
+    PLACE-MOUNT-HOLE. The finished layout then moves as one piece
+    towards the middle of the board, unless a part is locked. The limits (30 mm round a loop, 12 mm at a switching node; bypass capacitors
     2 mm, 6 mm from 4 uF, 15 mm from 33 uF) are EAK defaults, not values from a standard.
 - **Consequences:**
   - Snap distances in `analyze_placement` are now pad to pad instead of part centre to pad.
