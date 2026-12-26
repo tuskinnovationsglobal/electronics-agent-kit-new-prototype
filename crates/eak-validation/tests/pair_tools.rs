@@ -185,7 +185,8 @@ fn a_track_is_brought_to_a_length() {
     let before = lengths(&p, &["CLK"])[0];
     run(&mut p, tune(60_000_000)).unwrap();
     let after = lengths(&p, &["CLK"])[0];
-    assert!(before < 55.0 && (after - 60.0).abs() <= 0.1, "{before} {after}");
+    assert!(before < 55.0, "{before}");
+    assert!((after - 60.0).abs() <= 0.1, "{after}");
     assert!(!open(&p, "CLK"));
     // Already there, too long, and more than there is room for.
     let same = run(&mut p, tune(60_000_000)).unwrap_err();
