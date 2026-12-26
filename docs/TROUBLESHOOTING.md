@@ -13,8 +13,8 @@ Only one writer per project is allowed. The lock is the `.lock` file in the proj
 live holder, and it never overrides one it cannot check ("cannot be taken over safely").
 
 **"project is locked: the previous session was interrupted; recover and open to continue"**
-The previous holder is proven gone, for example after a crash. Choose recover and open: EAK removes
-the stale lock and reconciles the journal (next entry).
+The previous holder is proven gone, for example after a crash. In the app choose recover and open; the
+`eak` CLI does it by itself, and `eak recover` shows the result. EAK removes the stale lock and reconciles the journal (next entry).
 
 **"interrupted operation(s) ... have an unknown outcome; inspect the project and acknowledge recovery before editing"**
 A write was interrupted, and the revision on disk matches neither side of it (UNKNOWN_OUTCOME,
@@ -24,7 +24,7 @@ in the app. Diagnostics lists each interrupted operation as committed, rolled ba
 not delete `recovery.blocked` by hand: that skips the check.
 
 **A project from a newer EAK will not open**
-The IR is at schema v13. `eak-core::migrate` upgrades older files and refuses unknown or newer
+The IR is at schema v14. `eak-core::migrate` upgrades older files and refuses unknown or newer
 ones rather than guess. Open the project with the EAK version that wrote it.
 
 ## Agents and the `eak` CLI / MCP server
@@ -32,11 +32,11 @@ ones rather than guess. Open the project with the EAK version that wrote it.
 | Error code | Meaning | What to do |
 |---|---|---|
 | `stale_revision` (exit 4) | The project changed since you read it | Re-read, re-plan and retry. Never force it. |
-| `project_locked` | Another process holds the lock, and the app is not serving the project | Open the project in the EAK app, so calls go through its endpoint, or close the other holder |
+| `project_locked` | A running process holds the lock (often a long AutoRoute), or the holder cannot be checked | Wait, then `eak stage`. If nothing is running, a person runs `eak recover`. The lock of a process that is gone is taken over without asking |
 | `app_unreachable` | The app has the project open (`<project>/.harness.json`), but its endpoint returned an error | Restart the app. A record left by an app that has exited is skipped without an error. |
 | `auth_failed` | The harness token was rejected | Use a shell from the app's Terminal workspace, which exports `EAK_HARNESS_TOKEN_FILE`, or restart the app |
 | `project_mismatch` | `EAK_PROJECT_ID` / `--project-id` names a different project | Point `EAK_PROJECT_DIR` at the right folder |
-| `approval_required` | A destructive command without the user's opt-in | Only the user sets `EAK_HARNESS_ALLOW_DESTRUCTIVE=1` / `--allow-destructive`. An agent must not set it. |
+| `approval_required` | An agent wants to delete something it did not draw | A person runs `eak allow-destructive` in a terminal (ADR-0104) |
 
 All codes are listed in [AGENT_HARNESS.md](AGENT_HARNESS.md#errors). In propose mode
 (`EAK_HARNESS_APPLY_MODE=propose`) the project never changes, so a reply that nothing changed is

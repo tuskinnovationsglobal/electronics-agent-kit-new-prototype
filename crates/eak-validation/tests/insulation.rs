@@ -615,3 +615,33 @@ fn parts_across_a_tested_barrier_need_a_rating_or_a_safety_class() {
     assert!(!reason(&good, "DRC-029").contains("isolation_voltage"));
     assert_eq!(errors(&check(Some(5000.0), true), "DRC-029").len(), 1);
 }
+
+/// Names of two isolation domains on one net are a short; two grounds of one circuit are not.
+#[test]
+fn joining_two_domains_by_name_is_an_error() {
+    let mut e = Engine::in_memory(Project::new("joined"));
+    let r = builtin::get("R_0603").unwrap();
+    place(&mut e, &r, 40.0, &["RTN", "GND"]);
+    let mut p = e.project().clone();
+    let labels = &mut p.schematic.labels;
+    let mut second = labels.values().find(|l| l.name == "GND").unwrap().clone();
+    (second.id, second.name) = ("second".into(), "AGND".into());
+    labels.insert(second.id.clone(), second);
+    let r = erc::run(&p);
+    let found = hits(&r, "ERC-005");
+    assert_eq!((found.len(), found[0].severity), (1, Severity::Warning));
+    for (name, net) in [("ANALOG", "AGND"), ("LOGIC", "GND")] {
+        p.constraints.isolation_domains.push(IsolationDomain {
+            name: name.into(),
+            nets: vec![net.into()],
+            working_v_rms: 57.0,
+            ovc: 1,
+            ground: None,
+        });
+    }
+    let r = erc::run(&p);
+    let found = errors(&r, "ERC-005");
+    assert_eq!(found.len(), 1);
+    let said = &found[0].message;
+    assert!(said.contains("isolation domains ANALOG and LOGIC"), "{said}");
+}

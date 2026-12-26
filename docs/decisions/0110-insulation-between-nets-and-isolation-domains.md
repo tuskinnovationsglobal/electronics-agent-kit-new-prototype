@@ -21,7 +21,7 @@
       doubled for reinforced), on every layer. Coating does not reduce them.
     - A net over 120 V with no declared barrier gets basic insulation from every other net, also from
       one without a declared voltage. The report says that this is assumed.
-  - Schema v13: `constraints.isolation_domains` `{name, nets, working_v_rms, ovc, ground?}` and
+  - Schema v14: `constraints.isolation_domains` `{name, nets, working_v_rms, ovc, ground?}` and
     `constraints.isolation_barriers` `{a, b, insulation, test_v_rms?}`. Commands `SetIsolationDomain`
     and `SetIsolationBarrier`. A net can be in one domain only, so an edit that joins two is refused.
   - `eak_engineering::isolation` reads the schematic. A domain spreads from its named nets through
@@ -36,7 +36,8 @@
   - Across a barrier with a test voltage, an isolating part needs an `isolation_voltage` rating: a lower
     one is an error, none is UNKNOWN. An ordinary capacitor across a declared safety barrier is an error.
   - ERC-012: the declared ground of a domain is a ground; one net on both sides of an isolating part is
-    an error. ERC-005: labels of two domains on one net are an error.
+    an error. ERC-005: labels of two domains on one net are an error; two grounds of one
+    circuit (`AGND` and `GND`) stay a warning.
 - **Consequences:**
   - A board with isolating parts and no domains keeps DRC-029 UNKNOWN, which blocks a release.
   - An opto-isolated input that deliberately shares its ground is an ERC-012 error; the rule's severity can
