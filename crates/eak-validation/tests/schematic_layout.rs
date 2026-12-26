@@ -330,6 +330,35 @@ fn an_mcu_with_everything_around_it() {
 }
 
 #[test]
+fn an_ic_without_a_capacitor_gets_one_from_a_bank() {
+    // As an earlier layout left it: all three capacitors wired to the MCU, none at the sensor.
+    let mut d = Draw::new(40.0);
+    d.part("U1", "ATTINY85_SOIC-8", "ATtiny85");
+    for c in ["C1", "C2", "C3"] {
+        d.part(c, "C_0603", "100n");
+    }
+    d.part("J1", "CONN_1x04_P2.54", "Bus");
+    d.part("U2", "SHT40_DFN-4", "SHT40");
+    for c in ["C1.1", "C2.1", "C3.1"] {
+        d.wire(&["U1.8", c]);
+    }
+    d.power("+3V3", &["U1.8", "U2.3", "J1.1"]);
+    d.power("GND", &["U1.4", "U2.4", "C1.2", "C2.2", "C3.2", "J1.2"]);
+    d.net("SDA", &["U1.5", "U2.1", "J1.3"]);
+    d.net("SCL", &["U1.7", "U2.2", "J1.4"]);
+    let p = laid_out(d);
+    let at = |id: &str| body(&p, &p.schematic.symbols[id]).center();
+    let far = |a: &str, b: &str| (at(a).0 - at(b).0).hypot(at(a).1 - at(b).1);
+    for (cap, own, other) in [
+        ("sym_C1", "sym_U1", "sym_U2"),
+        ("sym_C2", "sym_U1", "sym_U2"),
+        ("sym_C3", "sym_U2", "sym_U1"),
+    ] {
+        assert!(far(cap, own) < far(cap, other), "{cap} is not at {own}");
+    }
+}
+
+#[test]
 fn the_same_circuit_gives_the_same_drawing() {
     // Twice from the same drawing, and from another rough placement.
     let first = drawing(&laid_out(mcu(41.0)));

@@ -22,7 +22,7 @@
 //! | SCH-013 | decoupling capacitor far from the supply pin it serves | warning |
 //! | SCH-014 | power port of the wrong kind, or drawn back over its own conductor | warning |
 //! | SCH-015 | sheet too dense; almost empty | warning; info |
-//! | SCH-016 | symbol pin, port or label touches a wire, pin or port of another net | error |
+//! | SCH-016 | symbol pin, port or label touches a wire, pin or port of another net, or a wire crosses the box of a port or label of another net | error |
 //!
 //! `neat` is the one value an orchestrator can gate on. Error-level findings hold the PCB gate for
 //! agents (ADR-0083). The rules are not in `eak_core::RULE_FAMILIES`, so a project cannot
@@ -115,7 +115,7 @@ const RULES: [(&str, &str, &str); 16] = [
     (
         "SCH-016",
         "Symbol, port or label touches a wire of another net",
-        "pin lines, port drawings and label points at least 0.2 mm from the wires, pins and ports of other nets",
+        "pin lines, port drawings and label points at least 0.2 mm from the wires, pins and ports of other nets; no wire of another net in the box around a port or label and its name",
     ),
 ];
 
@@ -239,7 +239,7 @@ fn limitations() -> Vec<String> {
         "Label-only connectivity counts a pin with a short wire stub to a label as wired",
         "Only two-pin capacitors between ground and a net with a power pin are taken as decoupling; the nearest power pin, or pin of a larger part of its group, is assumed to be the one served",
         "Occupancy adds up extents, so overlapping objects count twice",
-        "SCH-016 looks at lines: the name of a label over a wire of another net is SCH-008, a wire through a body SCH-004, two wires that cross SCH-005",
+        "SCH-016 leaves a wire through a symbol body to SCH-004 and two wires that cross to SCH-005; a wire through the name of another net's label is reported by SCH-008 too",
         "Thresholds are EAK drawing practice, not a published standard",
     ]
     .into_iter()
@@ -1015,6 +1015,34 @@ fn false_connections(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
         }));
     }
     let mut seen: BTreeSet<(&Id, &Id)> = BTreeSet::new();
+    let mut boxes = extents(v.drawn, &|_| true);
+    boxes.retain(|id, _| v.p.schematic.labels.contains_key(*id));
+    for (id, b) in boxes {
+        let Some(net) = net_of.get(id).copied() else {
+            continue;
+        };
+        let inner = b.inflate(-TOUCH);
+        for w in traces.iter().filter(|t| t.wire && t.net != net) {
+            let inside = inner.length_inside(draw::pos(w.a), draw::pos(w.b)) > 0.0;
+            if !inside || !seen.insert((id.min(w.owner), id.max(w.owner))) {
+                continue;
+            }
+            f.push(
+                finding(
+                    "SCH-016",
+                    Error,
+                    format!(
+                        "a wire of net {} runs through {}: it looks connected and is not",
+                        w.net,
+                        v.name(id)
+                    ),
+                    vec![id.clone(), w.owner.clone()],
+                    at_mm(b.center()),
+                )
+                .fix("Route the wire around the port or label and its name."),
+            );
+        }
+    }
     for (i, x) in traces.iter().enumerate() {
         for y in &traces[i + 1..] {
             if x.net == y.net || (x.wire && y.wire) || x.owner == y.owner {
@@ -1419,12 +1447,12 @@ mod tests {
         assert_eq!(x.run().sheets[0].false_connections, 1);
         assert!(!x.run().neat);
 
-        // One step lower it is clear, and wires that only cross are SCH-005.
+        // Lower, with its name below the wire, it is clear, and wires that only cross are SCH-005.
         let mut x = Fixture::new();
         x.label("LED", g(50, 41), LabelKind::Net);
         x.wire(g(50, 41), g(70, 41));
-        x.label("+3V3", g(60, 39), LabelKind::Power);
-        x.wire(g(60, 39), g(60, 35));
+        x.label("+3V3", g(60, 37), LabelKind::Power);
+        x.wire(g(60, 37), g(60, 35));
         x.label("SDA", g(65, 35), LabelKind::Net);
         x.wire(g(65, 35), g(65, 45));
         assert!(x.found("SCH-016").is_empty());
@@ -1436,6 +1464,19 @@ mod tests {
         x.label("OSC", g(61, 45), LabelKind::Net);
         x.wire(g(61, 45), g(61, 30));
         assert_eq!(x.found("SCH-016").len(), 1);
+
+        // Between the symbol of a ground port and its name, and through the name of a label.
+        let mut x = Fixture::new();
+        x.label("GND", g(60, 40), LabelKind::Power);
+        x.label("CC1", g(50, 38), LabelKind::Net);
+        x.wire(g(50, 38), g(70, 38));
+        x.label("SIGNAL", g(80, 40), LabelKind::Net);
+        x.label("SDA", g(83, 50), LabelKind::Net);
+        x.wire(g(83, 50), g(83, 30));
+        let f = x.found("SCH-016");
+        let mut hit: Vec<&str> = f.iter().map(|f| &*f.objects[0]).collect();
+        hit.sort_unstable();
+        assert_eq!(hit, ["l1", "l4"], "{f:?}");
 
         // A wire across the pin line of a resistor (pins at 56 and 64, body from 58 to 62).
         let mut x = neat();
