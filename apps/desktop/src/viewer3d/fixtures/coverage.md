@@ -1,6 +1,6 @@
 # 3D model per footprint
 
-Written by `coverage.test.ts` (`npx vitest run src/viewer3d -u`).
+Written by `partCoverage.test.ts` (`npx vitest run src/viewer3d -u`).
 
 ## Built-in parts: 252
 

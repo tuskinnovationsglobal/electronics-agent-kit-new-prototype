@@ -1,6 +1,6 @@
 // The 3D parts gallery: made-up boards that carry one of every package kind on a labelled grid, plus
 // one with the same parts at every rotation on both sides. Pure data in the engine's own shapes
-// (`board3d.tsx` shows it, `coverage.test.ts` measures it); no real project is used.
+// (`board3d.tsx` shows it, `partCoverage.test.ts` measures it); no real project is used.
 import type { BoardGeometry, CopperItem, CopperLayer, CopperShape, PadGeom, SilkStroke, Snapshot } from "../../types";
 import type { PackageInput } from "../../viewer3d/classify";
 import { LIBRARY, SAMPLES } from "../../viewer3d/fixtures/samples";

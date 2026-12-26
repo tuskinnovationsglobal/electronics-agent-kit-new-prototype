@@ -1,7 +1,7 @@
 // Shared primitives of the parametric package generators (ADR-0086): the drawing context, frames that
 // follow the pads, leads that land on them, and the moulded IC body.
 //
-// Rule every generator keeps and `coverage.test.ts` checks: metal that touches the board stays inside
+// Rule every generator keeps and `partCoverage.test.ts` checks: metal that touches the board stays inside
 // a pad, and a metal pin that goes through it stays inside a drilled hole. Shells and bodies clear the
 // surface by `CLEAR`.
 import * as THREE from "three";

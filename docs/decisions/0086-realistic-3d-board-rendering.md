@@ -23,7 +23,7 @@
   - **Zone fills** are the DRC raster. The painter joins the midpoints of its boundary edges, so no
     point moves by more than half a cell. This is for drawing only; DRC reads the cells.
   - **Parts.** `classify.ts` picks a package class from the footprint name, the part and the pads;
-    `packages.ts` builds it from one generator per family in `viewer3d/parts/`. `coverage.test.ts` holds
+    `packages.ts` builds it from one generator per family in `viewer3d/parts/`. `partCoverage.test.ts` holds
     every built-in footprint and generated package family to a real generator and to its pads. A
     footprint nothing recognises is drawn from its pads and courtyard and is listed in the side panel
     as a generic model. A real model file still replaces the generated part when it loads. The
@@ -44,3 +44,15 @@
   - Boards above about 100 mm get fewer than 40 px/mm under the mask in the Balanced profile.
 - **Source requirement:** product spec, 3D board view (slices C6 and E6); product-owner feedback of
   2026-12-25 on the quality of the 3D view.
+- **Amendment (2026-12-26), board finish.** The split between texture and geometry stays; what each holds
+  changed.
+  - One single-channel map per side says where copper is. A material reads it twice: as mask over
+    laminate or copper, and as laminate or plated finish inside a mask opening. It replaces the colour,
+    surface and height textures, sharpens copper edges when magnified, and gives the 35 µm copper step a
+    relief that does not depend on the zoom.
+  - Mask openings are geometry at the fabricated size. All drills, slots and cut-outs, vias included, are
+    cut out of the board faces, openings, pads and ink; nothing is cut through texture alpha any more.
+  - Pads have rounded edges by finish. Plated walls are metal, bare walls laminate, vias copper.
+  - The room environment is replaced by a studio computed in `studio.ts`, the same above and below.
+    Occlusion darkens the finished picture instead of replacing it, so silhouettes keep their antialiasing.
+  - `palette.ts` holds the metals and black plastics that the board and the generated parts share.

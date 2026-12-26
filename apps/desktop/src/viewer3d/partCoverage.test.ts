@@ -34,7 +34,7 @@ describe("coverage", () => {
     };
     const of = (family: boolean) => LIBRARY.filter((r) => r.family === family).map((r) => ({ kind: classify(r.pkg), footprint: r.pkg.footprint }));
     await expect(
-      `# 3D model per footprint\n\nWritten by \`coverage.test.ts\` (\`npx vitest run src/viewer3d -u\`).\n\n${table("Built-in parts", of(false))}\n${table("Generated package families (one example each)", of(true))}\n${table("Other packages, by hand-written example footprint", SAMPLES.map((s) => ({ kind: classify(s.pkg), footprint: s.pkg.footprint })))}`,
+      `# 3D model per footprint\n\nWritten by \`partCoverage.test.ts\` (\`npx vitest run src/viewer3d -u\`).\n\n${table("Built-in parts", of(false))}\n${table("Generated package families (one example each)", of(true))}\n${table("Other packages, by hand-written example footprint", SAMPLES.map((s) => ({ kind: classify(s.pkg), footprint: s.pkg.footprint })))}`,
     ).toMatchFileSnapshot("fixtures/coverage.md");
   });
 
