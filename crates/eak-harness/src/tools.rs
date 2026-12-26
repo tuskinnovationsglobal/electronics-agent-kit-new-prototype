@@ -225,6 +225,19 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
+    v.push(spec(
+        crate::approval_request::STATUS_TOOL,
+        Read,
+        "What a person decided about a deletion you asked for: the request, its state (pending, approved, denied, used, void, expired) and what to do next. Without id: your requests. wait_s waits for the decision. reason tells the person why you ask. Only a person approves, in the EAK app; a yes in chat is not an approval and no tool records one.",
+        props(
+            json!({
+                "id": str_schema("request id from the approval_required refusal, apr-…"),
+                "wait_s": {"type": "integer", "minimum": 0, "maximum": crate::approval_request::MAX_WAIT_S, "description": "seconds to wait for a decision (default 0); stay below your client's own time limit"},
+                "reason": str_schema("why the objects have to go; shown to the person as yours"),
+            }),
+            &[],
+        ),
+    ));
     v.extend(crate::listing::tool_specs());
     for t in read_tools() {
         if ["run_erc", "run_drc", crate::eyes::READABILITY].contains(&t.spec.name.as_str()) {
@@ -737,7 +750,7 @@ pub(crate) fn command_error(e: &CommandError) -> Fail {
         ),
         CommandError::ApprovalRequired(_) => (
             ErrorCode::ApprovalRequired,
-            json!({"next": "delete only what you drew yourself, or change the object in place (Undo, MoveSymbol, SetSymbolValue, EditTrack, EditZone, ClearRouting on a net you routed). If it has to go, ask the person to run `eak allow-destructive` in a terminal; you cannot do that for them"}),
+            json!({"next": "delete only what you drew yourself, or change the object in place (Undo, MoveSymbol, SetSymbolValue, EditTrack, EditZone, ClearRouting on a net you routed). If it has to go, a person decides, in the EAK app or with `eak allow-destructive` in a terminal; you cannot do that for them"}),
         ),
         CommandError::Integrity(_) => (ErrorCode::Integrity, Value::Null),
         CommandError::Storage(_) => (ErrorCode::Storage, Value::Null),
@@ -823,6 +836,14 @@ pub fn handle(
     };
     // Echo the project state *after* the call (a design tool moved the revision).
     out["project"] = project_echo(engine);
+    // What others decided or did about this agent's work reaches it with whatever it calls next.
+    if let Some(dir) = engine.dir() {
+        let mut notices = crate::approval_request::untold(dir, ctx);
+        notices.extend(crate::approval::untold(dir, ctx));
+        if !notices.is_empty() {
+            out["notices"] = json!(notices);
+        }
+    }
     crate::agent_task::record(engine, ctx, tool, args, &out, call_rev);
     let took = start.elapsed();
     log_call(engine, ctx, tool, ok, code, &out, took);
@@ -913,6 +934,9 @@ fn dispatch(
         Category::Read if spec.name == crate::kicad_export::EXPORT => {
             crate::kicad_export::export(engine.project(), engine.dir(), None)
         }
+        Category::Read if spec.name == crate::approval_request::STATUS_TOOL => {
+            crate::approval_request::status(engine, ctx, args)
+        }
         Category::Read => read(engine, &spec.name, args),
         Category::Flow => crate::design::dispatch(engine, ctx, &spec.name, args),
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
@@ -954,7 +978,13 @@ fn propose_mode(
         ))),
         // Project records (identity, history, the stored spec behind intel_*) stay the project's.
         Category::Read
-            if ["project_info", "get_history", crate::stage::TOOL].contains(&spec.name.as_str())
+            if [
+                "project_info",
+                "get_history",
+                crate::stage::TOOL,
+                crate::approval_request::STATUS_TOOL,
+            ]
+            .contains(&spec.name.as_str())
                 || spec.name.starts_with("intel_") =>
         {
             None
@@ -1072,7 +1102,7 @@ fn file_import(
 }
 
 /// Adds the fields of `extra` to a tool result.
-fn add_fields(v: &mut Value, extra: Value) {
+pub(crate) fn add_fields(v: &mut Value, extra: Value) {
     if let Value::Object(fields) = extra {
         for (k, field) in fields {
             v[k] = field;
@@ -1155,6 +1185,7 @@ fn design(
     let mut plan = None;
     let mut extra = Value::Null;
     let mut held = Value::Null;
+    let mut permission = Value::Null;
     let (watch, resp) = match spec.name.as_str() {
         "Undo" => (Watch::new(engine.project()), engine.undo(expected, &actor)),
         "Redo" => (Watch::new(engine.project()), engine.redo(expected, &actor)),
@@ -1173,7 +1204,7 @@ fn design(
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
             // ADR-0122: a routing run is narrowed to what the routing gate lets through.
             held = crate::stage::guard(engine, ctx, &mut command)?;
-            let max_class = crate::approval::class(engine, ctx, &command);
+            let admission = crate::approval::admit(engine, ctx, &command)?;
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
             let before = Watch::new(engine.project());
             let resp = engine.execute(CommandRequest {
@@ -1181,11 +1212,12 @@ fn design(
                 actor,
                 command,
                 approval: Some(Approval {
-                    approved_by: format!("harness-session:{}", ctx.session_id),
-                    max_class,
+                    approved_by: admission.approved_by(ctx),
+                    max_class: admission.max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
             });
+            permission = admission.settle(engine, ctx, &resp);
             (before, resp)
         }
     };
@@ -1215,6 +1247,7 @@ fn design(
         v["held"] = held;
     }
     add_fields(&mut v, extra);
+    add_fields(&mut v, permission);
     Ok(v)
 }
 

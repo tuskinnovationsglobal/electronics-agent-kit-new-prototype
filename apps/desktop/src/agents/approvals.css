@@ -1,0 +1,12 @@
+/* Approval requests of agents (ADR-0131). */
+.approvals-bar { position: fixed; top: var(--s-1); left: 50%; transform: translateX(-50%); z-index: var(--z-popover); display: flex; align-items: center; gap: var(--s-2); max-width: min(760px, 80vw); padding: var(--s-1) var(--s-2); background: var(--bg-raised); border: 1px solid var(--warn); border-radius: var(--r-2); box-shadow: var(--shadow); }
+.approvals-bar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approvals-bar > button { flex: none; }
+.ab-count { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--bg-app); font-size: var(--fs-xs); font-weight: var(--fw-strong); line-height: 16px; text-align: center; }
+.approvals { width: min(820px, 92vw); }
+.approval-card { display: grid; gap: var(--s-1); padding: var(--s-2); margin-bottom: var(--s-2); border: 1px solid var(--line-strong); border-radius: var(--r-2); }
+.approval-card h4, .approval-card p { margin: 0; overflow-wrap: anywhere; }
+.approval-objects { width: 100%; border-collapse: collapse; }
+.approval-objects th, .approval-objects td { padding: var(--s-half) var(--s-1); border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
+.approval-note { display: grid; gap: var(--s-half); }
+.approval-past li { display: block; cursor: default; }
