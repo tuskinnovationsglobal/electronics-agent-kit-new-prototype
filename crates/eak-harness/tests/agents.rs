@@ -1,7 +1,6 @@
 //! `eak agent` end to end (ADR-0129): the real `eak` program against a real control API and real
-//! terminal sessions. The agent is a stand-in shell script that reports through `eak agent hook`,
+//! terminal sessions. The agent is a stand-in script (sh, on Windows PowerShell) that reports through `eak agent hook`,
 //! as Claude Code does through the hooks EAK gives it. No model, no network, no sign-in.
-#![cfg(unix)]
 
 use eak_terminal::api::{request, serve};
 use eak_terminal::{AgentPlan, AgentRequest, AgentToolInfo, Launcher, Manager};
@@ -14,6 +13,48 @@ use std::time::{Duration, Instant};
 const EAK: &str = env!("CARGO_BIN_EXE_eak");
 
 /// Each line typed is one turn. `ask` asks a person first, `fail` ends in an error, `quit` ends.
+#[cfg(windows)]
+const STAND_IN: &str = r#"
+param([string]$Brief)
+$esc = [char]27
+function Say($event) {
+  if ($env:EAK_BIN) { ConvertTo-Json $event -Compress | & $env:EAK_BIN agent hook }
+}
+function Turn($line) {
+  Say @{ hook_event_name = 'UserPromptSubmit'; prompt = 'private' }
+  [Console]::Write("$esc[2Kworking...`r")
+  Start-Sleep -Seconds 1
+  if ($line -eq 'ask') {
+    Say @{ hook_event_name = 'PermissionRequest'; tool_name = 'Bash'; tool_input = @{ command = 'private' } }
+    [Console]::WriteLine('May I? (y/n)')
+    [void][Console]::ReadLine()
+  }
+  if ($line -eq 'fail') { Say @{ hook_event_name = 'StopFailure'; error = 'rate_limit' }; return }
+  if ($line -eq 'quit') { exit 0 }
+  [Console]::WriteLine("$esc[2Kdid $line")
+  Say @{ hook_event_name = 'Stop'; last_assistant_message = "did $line" }
+}
+[Console]::WriteLine("stand-in agent $env:EAK_SESSION_AGENT")
+Say @{ hook_event_name = 'SessionStart'; source = 'startup' }
+if ($Brief) { Turn $Brief }
+[Console]::Write('> ')
+while ($null -ne ($line = [Console]::ReadLine())) { Turn $line; [Console]::Write('> ') }
+"#;
+#[cfg(windows)]
+const RUNNER: &[&str] = &[
+    "powershell.exe",
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+];
+#[cfg(windows)]
+const BROKEN: &[&str] = &["cmd.exe", "/c", "echo no licence here& exit 3"];
+#[cfg(unix)]
+const RUNNER: &[&str] = &["/bin/sh"];
+#[cfg(unix)]
+const BROKEN: &[&str] = &["/bin/sh", "-c", "echo no licence here; exit 3"];
+#[cfg(unix)]
 const STAND_IN: &str = r#"
 say() { [ -z "$EAK_BIN" ] || printf '%s' "$1" | "$EAK_BIN" agent hook; }
 turn() {
@@ -45,7 +86,7 @@ impl Launcher for StandIn {
         vec![AgentToolInfo {
             id: "stand-in".into(),
             label: "Stand-in".into(),
-            path: Some("/bin/sh".into()),
+            path: Some(RUNNER[0].into()),
             models: vec![],
             state_from: "hook",
         }]
@@ -53,13 +94,13 @@ impl Launcher for StandIn {
 
     fn plan(&self, r: &AgentRequest) -> Result<AgentPlan, String> {
         let words: &[&str] = match r.tool.as_str() {
-            "stand-in" | "mute" => &["/bin/sh"],
-            "broken" => &["/bin/sh", "-c", "echo no licence here; exit 3"],
+            "stand-in" | "mute" => RUNNER,
+            "broken" => BROKEN,
             "missing" => &["/no/such/program"],
             other => return Err(format!("no tool named `{other}`; there are: stand-in")),
         };
         let mut argv: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-        if words.len() == 1 && words[0] == "/bin/sh" {
+        if words == RUNNER {
             argv.push(self.0.display().to_string());
             argv.extend(r.brief.clone());
         }
@@ -89,7 +130,7 @@ impl App {
         let dir = std::env::temp_dir().join(format!("eak-agents-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("agent.sh");
+        let script = dir.join(if cfg!(windows) { "agent.ps1" } else { "agent.sh" });
         std::fs::write(&script, STAND_IN).unwrap();
         let api = dir.join("terminal-api.json");
         let manager = Manager::new(Arc::new(|_| {}));
