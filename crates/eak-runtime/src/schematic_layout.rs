@@ -1562,6 +1562,10 @@ impl<'a> Ctx<'a> {
             };
             anchor.nets[k].is_some_and(|n| on(n) != 1)
         };
+        // No port may hang in front of its neighbours: a ground above a supply pin turns up first.
+        for h in &mut c.holds {
+            h.seg.b = step(h.seg.a, h.out, STUB_LIMIT / 2);
+        }
         for (k, (at, out)) in outline.tips.iter().enumerate() {
             let Some(n) = anchor.nets[k].filter(|n| self.nets[*n].common && row(k)) else {
                 continue;
@@ -3001,12 +3005,16 @@ mod tests {
 
     #[test]
     fn the_blocks_of_a_unit_stand_side_by_side() {
-        let area = Bounds::new(0.0, 0.0, 200.0, 100.0);
         let block = |rank: u8| (rank, Bounds::new(-10.0, -10.0, 10.0, 10.0));
         let sizes = [block(0), block(2), block(4)];
-        let at = pack_units(&[vec![0, 2], vec![1]], &sizes, area, &[]).expect("fits");
-        assert!(at[0].x < at[2].x && at[2].x < at[1].x, "{at:?}");
-        assert!(to_mm(at[2].x - at[0].x) < 20.0 + UNIT_GAP + G_MM, "{at:?}");
+        let (at, whole) = stand_together(&[vec![0, 2], vec![1]], &sizes);
+        let apart = to_mm(at[2].x - at[0].x);
+        assert!(
+            apart >= 20.0 + UNIT_GAP && apart < 20.0 + UNIT_GAP + G_MM,
+            "{at:?}"
+        );
+        assert_eq!((whole[0].0, whole[1].0), (0, 2));
+        assert!(whole[0].1.x1 > 20.0 + UNIT_GAP, "{whole:?}");
     }
 
     #[test]
