@@ -97,7 +97,11 @@ fn board() -> Engine {
     let mut e = Engine::in_memory(Project::new("conflicts"));
     let corners = [(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)];
     let points: Vec<Value> = corners.iter().map(|c| mm(c.0, c.1)).collect();
-    ok(&mut e, "setup", json!({"type": "SetBoardOutline", "points": points}));
+    ok(
+        &mut e,
+        "setup",
+        json!({"type": "SetBoardOutline", "points": points}),
+    );
     for k in 1..=4 {
         let place = json!({"type": "PlaceSymbol", "component_id": "R_0603",
                            "refdes": format!("R{k}"), "position": mm(50.8 * k as f64, 101.6)});
@@ -143,7 +147,12 @@ fn a_track_planned_before_a_via_on_its_path_is_refused_and_names_the_via() {
     let r = send(&mut e, "a", line, Some(read));
     assert!(matches!(r.error, Some(CommandError::Conflict { .. })));
     // Round the via it does.
-    accepted(&mut e, "a", track("SIG", (10.0, 12.0), (30.0, 12.0)), planned);
+    accepted(
+        &mut e,
+        "a",
+        track("SIG", (10.0, 12.0), (30.0, 12.0)),
+        planned,
+    );
 }
 
 /// Incident shape 1: a part is moved by somebody whose plan is older than its owner's move.
@@ -203,9 +212,16 @@ fn a_track_to_a_pad_that_moved_away_is_refused() {
 fn own_stitching_vias_laid_since_stop_an_older_plan_too() {
     let mut e = board();
     let planned = e.project().revision;
-    let vias = (1..=5).map(|k| via("GND", (10.0 * k as f64, 15.0))).collect();
+    let vias = (1..=5)
+        .map(|k| via("GND", (10.0 * k as f64, 15.0)))
+        .collect();
     let ids = ok(&mut e, "a", batch(vias));
-    let found = conflicts(&mut e, "a", track("SIG", (5.0, 15.0), (35.0, 15.0)), planned);
+    let found = conflicts(
+        &mut e,
+        "a",
+        track("SIG", (5.0, 15.0), (35.0, 15.0)),
+        planned,
+    );
     let hit: BTreeSet<&String> = found.iter().map(|c| &c.id).collect();
     assert_eq!(hit, ids[..3].iter().collect(), "{found:?}");
 }
@@ -223,7 +239,12 @@ fn drill_holes_and_keep_outs_added_since_are_respected() {
     // The same net, so no copper rule: the drills would still run into each other.
     let found = conflicts(&mut e, "a", via("GND", (20.2, 10.0)), planned);
     assert!(found[0].why.contains("drill holes"), "{found:?}");
-    let found = conflicts(&mut e, "a", track("SIG", (35.0, 10.0), (55.0, 10.0)), planned);
+    let found = conflicts(
+        &mut e,
+        "a",
+        track("SIG", (35.0, 10.0), (55.0, 10.0)),
+        planned,
+    );
     assert_eq!(found[0].kind, "region");
     assert!(found[0].why.contains("antenna"), "{found:?}");
 }
@@ -273,7 +294,12 @@ fn edits_that_do_not_touch_each_other_are_accepted_in_any_order() {
     ok(&mut e, "b", via("GND", (20.0, 28.0)));
     let now = e.project().revision;
     assert!(e.undo_own(now, &who("b")).accepted);
-    accepted(&mut e, "a", track("SIG", (10.0, 28.0), (30.0, 28.0)), planned);
+    accepted(
+        &mut e,
+        "a",
+        track("SIG", (10.0, 28.0), (30.0, 28.0)),
+        planned,
+    );
 }
 
 // ---------------------------------------------------------------- the invariant
@@ -360,7 +386,9 @@ fn a_plan_is_accepted_only_when_its_geometry_fits_the_board_as_it_is_now() {
         let head = e.project().clone();
         // What the board would be, on a copy without a plan.
         let mut copy = Engine::in_memory(head.clone());
-        let ours: BTreeSet<String> = ok(&mut copy, "a", batch(steps.clone())).into_iter().collect();
+        let ours: BTreeSet<String> = ok(&mut copy, "a", batch(steps.clone()))
+            .into_iter()
+            .collect();
         let bad = collide(copy.project(), &ours, &theirs);
         let r = send(&mut e, "a", batch(steps.clone()), Some(Plan::at(planned)));
         assert_eq!(r.accepted, !bad, "{steps:?}: {:?}", r.error);
@@ -369,7 +397,10 @@ fn a_plan_is_accepted_only_when_its_geometry_fits_the_board_as_it_is_now() {
             let Some(CommandError::Conflict { objects, .. }) = r.error else {
                 panic!("{:?}", r.error);
             };
-            assert!(objects.iter().all(|c| theirs.contains(&c.id)), "{objects:?}");
+            assert!(
+                objects.iter().all(|c| theirs.contains(&c.id)),
+                "{objects:?}"
+            );
             refused += 1;
         } else {
             fits += 1;
@@ -387,17 +418,31 @@ fn wire(sheet: &str, a: (f64, f64), b: (f64, f64)) -> Value {
 #[test]
 fn schematic_edits_conflict_only_where_they_meet_on_one_sheet() {
     let mut e = Engine::in_memory(Project::new("sheets"));
-    let mut sheet = |name: &str| {
-        ok(&mut e, "setup", json!({"type": "AddSheet", "name": name}))[0].clone()
-    };
+    let mut sheet =
+        |name: &str| ok(&mut e, "setup", json!({"type": "AddSheet", "name": name}))[0].clone();
     let (one, two) = (sheet("One"), sheet("Two"));
     let planned = e.project().revision;
     let ids = ok(&mut e, "b", wire(&one, (50.8, 50.8), (76.2, 50.8)));
     // The same place on the other sheet, and another place on the same sheet.
-    accepted(&mut e, "a", wire(&two, (76.2, 50.8), (76.2, 101.6)), planned);
-    accepted(&mut e, "a", wire(&one, (50.8, 127.0), (76.2, 127.0)), planned);
+    accepted(
+        &mut e,
+        "a",
+        wire(&two, (76.2, 50.8), (76.2, 101.6)),
+        planned,
+    );
+    accepted(
+        &mut e,
+        "a",
+        wire(&one, (50.8, 127.0), (76.2, 127.0)),
+        planned,
+    );
     // This one would join the net of b's wire.
-    let found = conflicts(&mut e, "a", wire(&one, (76.2, 50.8), (76.2, 101.6)), planned);
+    let found = conflicts(
+        &mut e,
+        "a",
+        wire(&one, (76.2, 50.8), (76.2, 101.6)),
+        planned,
+    );
     assert_eq!((found.len(), &found[0].id), (1, &ids[0]), "{found:?}");
     assert_eq!(found[0].sheet_id.as_ref(), Some(&one));
     let label = json!({"type": "AddNetLabel", "sheet_id": one, "name": "SDA",
@@ -474,7 +519,11 @@ fn undo_is_refused_when_a_later_change_of_somebody_else_rests_on_it() {
     assert_eq!(objects[0].actor, who("b").label());
     // What comes back must fit as well: b drew where a's track was.
     let mine = ok(&mut e, "a", track("SIG", (5.0, 5.0), (20.0, 5.0)))[0].clone();
-    ok(&mut e, "a", json!({"type": "DeleteTrack", "track_id": mine}));
+    ok(
+        &mut e,
+        "a",
+        json!({"type": "DeleteTrack", "track_id": mine}),
+    );
     let theirs = ok(&mut e, "b", via("GND", (10.0, 5.0)))[0].clone();
     let r = undo(&mut e, "a");
     let Some(CommandError::Conflict { objects, .. }) = r.error else {
@@ -499,9 +548,16 @@ fn undo_of_a_rule_keeps_the_rules_others_set_since_and_survives_a_restart() {
     assert_eq!(left, json!({"VOUT": 2.0}));
     // The journal says who undid what, and a restart reads it the same way.
     let journal = eak_runtime::store::read_journal(&dir);
-    let last = journal.iter().rev().find(|x| x.target_op.is_some()).unwrap();
+    let last = journal
+        .iter()
+        .rev()
+        .find(|x| x.target_op.is_some())
+        .unwrap();
     assert_eq!(last.actor, who("a").label());
-    let first = journal.iter().find(|x| x.command == "SetNetCurrent").unwrap();
+    let first = journal
+        .iter()
+        .find(|x| x.command == "SetNetCurrent")
+        .unwrap();
     assert_eq!(last.target_op.as_ref(), Some(&first.op_id));
     drop(e);
     let mut e = Engine::open(&dir).unwrap();

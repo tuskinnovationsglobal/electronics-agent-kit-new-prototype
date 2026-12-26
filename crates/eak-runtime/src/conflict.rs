@@ -12,11 +12,11 @@ use crate::command::Command;
 use crate::delta::{self, Change, Object};
 use eak_core::geom::{point_in_polygon, point_segment_distance, segments_intersect, to_mm};
 use eak_core::{
-    BusEntry, CopperLayer, Cutout, FootprintInstance, NetLabel, Nm, NoConnect, Point, Project, Rect,
-    Region, RegionObject, SymbolInstance, Track, Via, Wire, Zone,
+    BusEntry, CopperLayer, Cutout, FootprintInstance, NetLabel, Nm, NoConnect, Point, Project,
+    Rect, Region, RegionObject, SymbolInstance, Track, Via, Wire, Zone,
 };
 use eak_engineering::board::{holes, Hole};
-use eak_engineering::copper::{self, distance, Core, CopperItem, ItemKind, Shape};
+use eak_engineering::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
 use eak_engineering::{clearance, insulation, isolation, schematic_draw};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,7 +50,12 @@ pub struct Conflict {
 
 impl std::fmt::Display for Conflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} {}", self.kind, self.name.as_ref().unwrap_or(&self.id))?;
+        write!(
+            f,
+            "{} {}",
+            self.kind,
+            self.name.as_ref().unwrap_or(&self.id)
+        )?;
         if let Some(net) = self.net.as_ref().filter(|n| Some(*n) != self.name.as_ref()) {
             write!(f, " of net {net}")?;
         }
@@ -183,12 +188,14 @@ impl<'a> Since<'a> {
                 NO_CONNECTS => {
                     let v = s.after.or(s.before).unwrap_or(&Value::Null);
                     let has = |set: &BTreeSet<String>, k: &str| {
-                        v[k].as_str().is_some_and(|x| set.contains(&x.to_lowercase()))
+                        v[k].as_str()
+                            .is_some_and(|x| set.contains(&x.to_lowercase()))
                     };
                     has(&names.ids, "symbol_id") && has(&names.pins, "pin")
                 }
                 p => {
-                    (p.starts_with("pcb.") || p.starts_with("schematic.")) && names.ids.contains(&id)
+                    (p.starts_with("pcb.") || p.starts_with("schematic."))
+                        && names.ids.contains(&id)
                 }
             };
             if hit {
@@ -215,7 +222,11 @@ impl<'a> Since<'a> {
                 continue;
             };
             let labelled = head.schematic.labels.values().any(|l| is_net(&l.name, net));
-            let mut pads = head.pcb.footprints.values().flat_map(|f| f.pad_nets.values());
+            let mut pads = head
+                .pcb
+                .footprints
+                .values()
+                .flat_map(|f| f.pad_nets.values());
             if !labelled && !pads.any(|n| n == net) {
                 let why = format!("net {net} no longer exists: this was its last pad or label");
                 out.push(s.conflict(None, None, format!("the call uses net {net}"), why));
@@ -231,7 +242,12 @@ impl<'a> Since<'a> {
             .filter(|s| !s.own)
             .map(|s| {
                 let with = "the call changes the same object".into();
-                s.conflict(None, None, with, "it was changed after the plan was made".into())
+                s.conflict(
+                    None,
+                    None,
+                    with,
+                    "it was changed after the plan was made".into(),
+                )
             })
             .collect()
     }
@@ -262,14 +278,7 @@ impl<'a> Since<'a> {
     /// answer, or two agents doing the same job.
     fn repeats(&self, mine: &[Object]) -> Vec<Conflict> {
         const PLACED: [&str; 8] = [
-            TRACKS,
-            VIAS,
-            ZONES,
-            REGIONS,
-            CUTOUTS,
-            SYMBOLS,
-            WIRES,
-            LABELS,
+            TRACKS, VIAS, ZONES, REGIONS, CUTOUTS, SYMBOLS, WIRES, LABELS,
         ];
         let print = |path: &str, v: &Value| {
             let mut v = v.clone();
@@ -387,14 +396,18 @@ impl<'a> Since<'a> {
             let Some(v) = s.after else { continue };
             match s.path.as_str() {
                 REGIONS => {
-                    let Ok(r) = Region::deserialize(v) else { continue };
+                    let Ok(r) = Region::deserialize(v) else {
+                        continue;
+                    };
                     for it in ours.iter().filter(|it| kept_out(&r, it)) {
                         let why = format!("it is a region that does not allow this: {}", r.label());
                         hits.push(s, Some(it), it, why);
                     }
                 }
                 CUTOUTS => {
-                    let Ok(k) = Cutout::deserialize(v) else { continue };
+                    let Ok(k) = Cutout::deserialize(v) else {
+                        continue;
+                    };
                     for it in ours.iter().filter(|it| near_cutout(&k, it, next)) {
                         hits.push(s, Some(it), it, "the board is cut out there now".into());
                     }
@@ -503,7 +516,8 @@ impl<'a> Since<'a> {
                 let key = (ZONES.to_string(), id.clone());
                 if let Some(s) = self.seen.get(&key).filter(|s| !s.own) {
                     let with = format!("the call pours {} on {}", z.net, z.layer.name());
-                    let why = "it was poured over the same area after the plan was made".to_string();
+                    let why =
+                        "it was poured over the same area after the plan was made".to_string();
                     hits.add(s, &z.id, s.conflict(None, None, with, why));
                 }
             }
@@ -521,7 +535,10 @@ impl<'a> Since<'a> {
             .others()
             .filter(|s| !changed.contains(&(s.path.clone(), s.key.clone())))
             .map(|s| {
-                let (before, after) = (marks(&s.path, s.before, head), marks(&s.path, s.after, head));
+                let (before, after) = (
+                    marks(&s.path, s.before, head),
+                    marks(&s.path, s.after, head),
+                );
                 (s, before, after)
             })
             .filter(|(_, before, after)| before != after)
@@ -549,7 +566,9 @@ impl<'a> Since<'a> {
                 };
                 if told.insert((s.path.clone(), s.key.clone())) {
                     let v = m.after.or(m.before).unwrap_or(&Value::Null);
-                    let name = text(v, "refdes").or(text(v, "name")).unwrap_or(m.key.clone());
+                    let name = text(v, "refdes")
+                        .or(text(v, "name"))
+                        .unwrap_or(m.key.clone());
                     let with = format!("{} {name} of the call", kind_of(&m.path));
                     out.push(s.conflict(None, None, with, why.into()));
                 }
@@ -735,14 +754,16 @@ impl Sides {
             .iter()
             .map(|m| (m.path.clone(), m.key.clone()))
             .collect();
-        let part = |v: Option<&Value>| v.and_then(|v| v.get("footprint"));
         let redrawn = |path: &str, before: Option<&Value>, after: Option<&Value>| {
-            path == LIBRARY && before.is_some() && part(before) != part(after)
+            let of = |v: Option<&Value>| v.and_then(|v| v.get("footprint")).cloned();
+            path == LIBRARY && before.is_some() && of(before) != of(after)
         };
         let mut reshaped = BTreeMap::new();
         let placed = |p: &Project, component: &str| -> Vec<FootprintInstance> {
             let all = p.pcb.footprints.values();
-            all.filter(|f| f.component_id == component).cloned().collect()
+            all.filter(|f| f.component_id == component)
+                .cloned()
+                .collect()
         };
         let board = |p: &Project| {
             let mut b = Project::new("");
@@ -906,10 +927,7 @@ fn pairs<'x>(
     out
 }
 
-fn touching<'x>(
-    a: &'x [CopperItem],
-    b: &'x [CopperItem],
-) -> Vec<(&'x CopperItem, &'x CopperItem)> {
+fn touching<'x>(a: &'x [CopperItem], b: &'x [CopperItem]) -> Vec<(&'x CopperItem, &'x CopperItem)> {
     let mut all = pairs(a, b, 0);
     // Two pours of one net that overlap do not depend on each other.
     all.retain(|(i, j)| !(i.kind == ItemKind::Zone && j.kind == ItemKind::Zone) && joins(i, j));
@@ -1134,7 +1152,9 @@ fn marks(path: &str, v: Option<&Value>, p: &Project) -> Vec<Mark> {
     let one = |sheet: String, ink: Ink| vec![(sheet, ink)];
     match path {
         WIRES => Wire::deserialize(v).map_or(vec![], |w| one(w.sheet_id, Ink::Line(w.a, w.b))),
-        LABELS => NetLabel::deserialize(v).map_or(vec![], |l| one(l.sheet_id, Ink::Dot(l.position))),
+        LABELS => {
+            NetLabel::deserialize(v).map_or(vec![], |l| one(l.sheet_id, Ink::Dot(l.position)))
+        }
         SYMBOLS => SymbolInstance::deserialize(v)
             .ok()
             .and_then(|s| Some((s.sheet_id.clone(), Ink::Area(covered(p, &s)?))))

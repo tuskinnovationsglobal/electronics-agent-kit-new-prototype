@@ -419,9 +419,7 @@ impl Engine {
         actor: &Actor,
         call: &serde_json::Value,
     ) -> Result<(), CommandError> {
-        let found = self
-            .since(planned_at, actor)?
-            .named_by(&self.project, call);
+        let found = self.since(planned_at, actor)?.named_by(&self.project, call);
         self.agree(planned_at, found)
     }
 

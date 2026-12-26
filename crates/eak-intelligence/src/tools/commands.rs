@@ -1897,7 +1897,10 @@ mod tests {
         assert_eq!(schema["properties"]["commands"]["maxItems"], json!(limit));
         let tools = command_tools();
         let batch = tools.iter().find(|t| t.spec.name == "Batch").unwrap();
-        assert!(batch.spec.description.contains(&format!("at most {limit} steps")));
+        assert!(batch
+            .spec
+            .description
+            .contains(&format!("at most {limit} steps")));
         // The step enum names every command tool except Batch itself.
         let step = batch_step();
         let names = step["properties"]["type"]["enum"].as_array().unwrap();

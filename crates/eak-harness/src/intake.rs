@@ -870,14 +870,23 @@ mod tests {
             }
             args
         };
-        ok(&mut e, &b, "AddVia", json!({"net": "GND", "position": at(20, 10)}));
+        ok(
+            &mut e,
+            &b,
+            "AddVia",
+            json!({"net": "GND", "position": at(20, 10)}),
+        );
         let now = planned + 1;
         let (_, err) = refused(&mut e, &a, "AddTrack", with(line(10), planned, None));
         assert_eq!(err["code"], "stale_revision", "{err}");
         let again = err["details"]["try"]["arguments"].clone();
         assert_eq!(again[PLANNED_AT], planned);
         // As offered, with only the new revision, and with a claim to have planned it anew.
-        let claims = [again, with(line(10), now, None), with(line(10), now, Some(now))];
+        let claims = [
+            again,
+            with(line(10), now, None),
+            with(line(10), now, Some(now)),
+        ];
         for args in claims {
             let (m, err) = refused(&mut e, &a, "AddTrack", args);
             assert_eq!(err["code"], "conflict", "{err}");
@@ -893,9 +902,17 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["result"][PLANNED_AT], planned);
         // Undo takes back the caller's own change, not the latest one.
-        ok(&mut e, &b, "AddVia", json!({"net": "GND", "position": at(40, 10)}));
+        ok(
+            &mut e,
+            &b,
+            "AddVia",
+            json!({"net": "GND", "position": at(40, 10)}),
+        );
         ok(&mut e, &a, "Undo", json!({}));
-        assert_eq!((e.project().pcb.tracks.len(), e.project().pcb.vias.len()), (0, 2));
+        assert_eq!(
+            (e.project().pcb.tracks.len(), e.project().pcb.vias.len()),
+            (0, 2)
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -293,7 +293,11 @@ mod tests {
         assert!(is_caller(&me, "agent:claude@cli-9", 1000));
         assert!(!is_caller(&me, "agent:codex@cli-9", 1000));
         assert!(!is_caller(&me, "agent:claude@s1", 1000));
-        assert!(!is_caller(&me, "agent:claude@cli-9", eak_runtime::SAME_WORK_MS));
+        assert!(!is_caller(
+            &me,
+            "agent:claude@cli-9",
+            eak_runtime::SAME_WORK_MS
+        ));
     }
 
     #[test]
