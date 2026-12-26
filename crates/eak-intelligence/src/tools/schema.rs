@@ -720,8 +720,61 @@ pub fn footprint_def() -> Value {
                 "paste_expansion",
                 nullable(nm("SMD paste expansion per side; omit for none")),
             ),
+            (
+                "side",
+                enumeration(
+                    &["front", "back"],
+                    "copper side of an SMD pad seen from the part: back = the far side of the board, as on an edge connector; default front",
+                ),
+            ),
         ],
         &["number", "kind", "shape", "position", "size_x", "size_y"],
+    );
+    let courtyard = obj(
+        &[
+            ("outline", courtyard_loop("outer edge")),
+            ("holes", array(courtyard_loop("free inside"), "openings")),
+        ],
+        &["outline"],
+    );
+    let cavity = obj(
+        &[
+            (
+                "outlines",
+                array(
+                    courtyard_loop("room"),
+                    "where the room is; omit for the holes of the courtyard",
+                ),
+            ),
+            (
+                "clear_height",
+                nullable(nm(
+                    "free height from the board to the lid, from the datasheet; null = unknown, then nothing inside passes",
+                )),
+            ),
+            ("open_top", boolean("a frame without a lid")),
+        ],
+        &[],
+    );
+    let keepout = obj(
+        &[
+            ("outline", points("polygon")),
+            (
+                "layers",
+                array(
+                    enumeration(&["front", "back", "inner"], "seen from the part"),
+                    "copper layers; empty = all",
+                ),
+            ),
+            (
+                "forbid",
+                array(
+                    enumeration(&["tracks", "vias", "components", "zones"], "object"),
+                    "what it keeps out",
+                ),
+            ),
+        ],
+        &["outline", "forbid"],
     );
     obj(
         &[
@@ -733,9 +786,56 @@ pub fn footprint_def() -> Value {
                 "body_height",
                 nullable(nm("body height above board; null = unknown")),
             ),
+            (
+                "body_height_assumed",
+                boolean("the height comes from a name, not from a drawing"),
+            ),
+            (
+                "courtyard",
+                array(
+                    courtyard,
+                    "real courtyard when it is not the rectangle of the half extents, which must enclose it: a shield frame is one region with a hole",
+                ),
+            ),
+            ("body_cavity", nullable(cavity)),
+            (
+                "keepouts",
+                array(keepout, "areas the part keeps free, in footprint coordinates"),
+            ),
         ],
         &["name", "pads", "courtyard_half_w", "courtyard_half_h"],
     )
+}
+
+/// A closed loop of a courtyard: corners with optional arc edges, or a circle.
+fn courtyard_loop(desc: &str) -> Value {
+    let arc = obj(
+        &[
+            (
+                "edge",
+                json!({"type": "integer", "minimum": 0, "description": "index of the corner the arc starts at"}),
+            ),
+            (
+                "sweep_deg",
+                json!({"type": "number", "description": "turn, counter-clockwise positive"}),
+            ),
+        ],
+        &["edge", "sweep_deg"],
+    );
+    let circle = obj(
+        &[("center", point("centre")), ("radius", nm("radius"))],
+        &["center", "radius"],
+    );
+    let mut shape = obj(
+        &[
+            ("points", points("corners in order, not closed")),
+            ("arcs", array(arc, "edges that are arcs")),
+            ("circle", circle),
+        ],
+        &[],
+    );
+    shape["description"] = json!(format!("{desc}: points (with arcs), or circle"));
+    shape
 }
 
 /// Schema of a symbol-pin -> footprint-pad map.

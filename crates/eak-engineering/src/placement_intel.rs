@@ -14,11 +14,12 @@
 //! part serves comes from the netlist (ADR-0081). Both are heuristics, so every result carries its
 //! limitations and is never a certification.
 
+use crate::courtyards::Standing;
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect,
-    Region, RegionObject, Rotation, Side,
+    ComponentDef, CopperLayer, FootprintInstance, FootprintKeepout, Id, KeepoutLayer, Nm, PadKind,
+    PinType, Point, Project, Rect, Region, RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -423,6 +424,7 @@ pub fn antenna_keepout(
 /// * Mounting hole or bolted lug: no pour of another net under the screw head and washer, on both
 ///   outer layers (`crate::hardware`). The pour of its own net may stay: see [`pour_keepouts`].
 /// * Antenna as a part of its own: no pour inside its courtyard; its feed runs there.
+/// * The keep-outs of the footprint itself (ADR-0121). They bind everything but its own pads.
 pub fn part_keepouts(p: &Project) -> Vec<Region> {
     use RegionObject::{Tracks, Vias, Zones};
     let mut out = vec![];
@@ -430,6 +432,21 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
+        for (n, k) in def.footprint.keepouts.iter().enumerate() {
+            let layers = keepout_layers(p, k, fp.side);
+            if layers.is_empty() && !k.layers.is_empty() {
+                continue; // only on inner layers this board does not have
+            }
+            out.push(Region {
+                id: format!("{OWN_KEEPOUT}{n}:{}", fp.id),
+                name: format!("keep-out {} of {}", n + 1, fp.refdes),
+                outline: k.placed(fp.position, fp.rotation, fp.side),
+                layers,
+                forbid: k.forbid.clone(),
+                min_track_width: None,
+                max_track_width: None,
+            });
+        }
         let mut add = |what: &str, name: &str, r: Rect, forbid: &[RegionObject]| {
             let far = Point::new(r.max.x, r.min.y);
             let near = Point::new(r.min.x, r.max.y);
@@ -474,6 +491,29 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
         }
     }
     out
+}
+
+/// Id prefix of the keep-outs a footprint brings; their number, a colon and the footprint id
+/// follow.
+const OWN_KEEPOUT: &str = "keepout:";
+
+/// The footprint a region of [`part_keepouts`] was drawn in, when it was.
+pub fn keepout_owner(r: &Region) -> Option<&str> {
+    Some(r.id.strip_prefix(OWN_KEEPOUT)?.split_once(':')?.1)
+}
+
+/// The copper layers of `k` for a part on `side`.
+fn keepout_layers(p: &Project, k: &FootprintKeepout, side: Side) -> Vec<CopperLayer> {
+    let of = |l: &KeepoutLayer| match l {
+        KeepoutLayer::Front => vec![side.copper()],
+        KeepoutLayer::Back => vec![side.other().copper()],
+        KeepoutLayer::Inner => {
+            let mut inner = p.pcb.board.stackup.layer_ids();
+            inner.retain(|l| !l.is_outer());
+            inner
+        }
+    };
+    k.layers.iter().flat_map(of).collect()
 }
 
 /// Id prefix of the screw-head regions in [`part_keepouts`]; the footprint id follows.
@@ -1420,11 +1460,7 @@ fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
                 let Some(od) = p.library.get(&other.component_id) else {
                     continue;
                 };
-                let (w, h) = other.rotation.apply_size(
-                    od.footprint.courtyard_half_w * 2,
-                    od.footprint.courtyard_half_h * 2,
-                );
-                if Rect::centered(other.position, w, h).intersects(&keep) {
+                if Standing::court(other, &od.footprint).area.meets_rect(&keep) {
                     let message = format!(
                         "{} stands in the antenna keep-out of {} (x {:.1} to {:.1} mm, y {:.1} to {:.1} mm)",
                         other.refdes,
