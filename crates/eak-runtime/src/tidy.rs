@@ -6,7 +6,8 @@
 //!    beside the IC they share nets with, on the grid, inside the sheet, clear of what stays put.
 //! 3. An island whose pins all moved alike moves with them. Any other island is wired again pin
 //!    to pin. A wire may cross foreign wires but never touch a foreign pin, wire end, label or
-//!    symbol body; where no such wire exists both sides get a label of the same net instead.
+//!    symbol body; where no such wire exists both sides get a label of the same net instead. Of
+//!    the wires that exist it takes one that runs through no power port of another net, if any.
 //! 4. The netlist of the result is compared with the original. Any difference refuses the
 //!    command. All work happens on a copy, so a refusal leaves the project untouched.
 //! 5. The result is compared with that of `LayoutSchematic` by readability score. When that one
@@ -17,6 +18,7 @@ use crate::schematic_layout::layout_sheet;
 use eak_core::geom::{point_segment_distance, to_mm};
 use eak_core::*;
 use eak_engineering::netlist::{self, Netlist};
+use eak_engineering::schematic_draw::{self as draw, pos, Bounds};
 use eak_validation::readability;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -451,6 +453,14 @@ fn hull(p: &Project, s: &SymbolInstance) -> Option<Rect> {
     Rect::from_points(&pts)
 }
 
+/// The box around a power port and its name; `None` for a net label.
+fn port_box(l: &NetLabel) -> Option<Bounds> {
+    let drawn = draw::draw_label(l);
+    let ink = drawn.iter().map(|d| d.shape.bounds());
+    ink.reduce(Bounds::union)
+        .filter(|_| l.kind == LabelKind::Power)
+}
+
 /// Pins, wires and labels joined by geometry.
 struct Island {
     /// Unique key of the island on this sheet.
@@ -463,6 +473,15 @@ struct Island {
     shift: Option<Point>,
     /// The name of the net in the full netlist.
     net: String,
+}
+
+impl Island {
+    /// Where a label goes when the island is wired again: the terminal it was closest to.
+    fn home(&self, l: &NetLabel) -> Point {
+        let near = |t: &&Terminal| manhattan(t.old, l.position);
+        let home = self.terminals.iter().min_by_key(near);
+        home.map_or(l.position, |t| t.at)
+    }
 }
 
 pub(crate) fn near(q: Point, a: Point, b: Point) -> bool {
@@ -488,6 +507,9 @@ struct Canvas {
     bodies: Vec<(Id, Rect)>,
     buses: Vec<Bus>,
     bus_points: Vec<Point>,
+    /// Power ports with their names. Those of an island that is not drawn yet are where they are
+    /// expected.
+    ports: Vec<(Bounds, String)>,
 }
 
 impl Canvas {
@@ -544,7 +566,18 @@ impl Canvas {
         true
     }
 
-    /// Shortest clean wire from `a` to `b` with at most five segments.
+    /// How many power ports of other islands a path runs through.
+    fn ports_crossed(&self, path: &[Point], key: &str) -> usize {
+        let through = |b: &Bounds| {
+            let mut legs = path.windows(2);
+            legs.any(|w| b.length_inside(pos(w[0]), pos(w[1])) > 0.0)
+        };
+        let foreign = self.ports.iter().filter(|(_, owner)| owner != key);
+        foreign.filter(|(b, _)| through(b)).count()
+    }
+
+    /// Shortest clean wire from `a` to `b` with at most five segments, of those that run through
+    /// the fewest power ports.
     fn route(&self, a: &Terminal, b: &Terminal, key: &str) -> Option<Vec<Point>> {
         let mut found: Vec<(Nm, Vec<Point>)> = vec![];
         for (i, j) in [(0, 0), (1, 1), (0, 1), (1, 0), (2, 2)] {
@@ -563,10 +596,18 @@ impl Canvas {
         }
         found.sort();
         found.dedup();
-        found
-            .into_iter()
-            .map(|(_, path)| path)
-            .find(|path| self.path_clear(path, key))
+        let mut best: Option<(usize, Vec<Point>)> = None;
+        for (_, path) in found {
+            let least = best.as_ref().map_or(usize::MAX, |(n, _)| *n);
+            if least == 0 {
+                break;
+            }
+            let crossed = self.ports_crossed(&path, key);
+            if crossed < least && self.path_clear(&path, key) {
+                best = Some((crossed, path));
+            }
+        }
+        best.map(|(_, path)| path)
     }
 
     /// Whether `island` can move by `shift` with its wires and labels as they are.
@@ -719,7 +760,10 @@ fn rewire(
             canvas.wires.push((w.a, w.b, island.key.clone()));
             next.schematic.wires.insert(w.id.clone(), w);
         }
+        canvas.ports.retain(|(_, owner)| *owner != island.key);
         for l in labels {
+            let port = port_box(&l).map(|b| (b, island.key.clone()));
+            canvas.ports.extend(port);
             canvas.points.push((l.position, island.key.clone()));
             next.schematic.labels.insert(l.id.clone(), l);
         }
@@ -756,6 +800,23 @@ fn canvas_of(next: &Project, sheet: &Id, geometry: &Netlist, all: &[Island]) -> 
             points.push((l.position, String::new()));
         }
     }
+    let fixed = s.labels.values().filter(|l| l.sheet_id == *sheet);
+    let mut boxes: Vec<(Bounds, String)> = fixed
+        .filter_map(|l| Some((port_box(l)?, String::new())))
+        .collect();
+    for island in all {
+        for l in &island.labels {
+            let position = match island.shift {
+                Some(shift) => l.position.plus(shift),
+                None => island.home(l),
+            };
+            let port = port_box(&NetLabel {
+                position,
+                ..l.clone()
+            });
+            boxes.extend(port.map(|b| (b, island.key.clone())));
+        }
+    }
     let mut bus_points = vec![];
     for e in s.bus_entries.values().filter(|e| e.sheet_id == *sheet) {
         bus_points.push(e.bus_point);
@@ -787,6 +848,7 @@ fn canvas_of(next: &Project, sheet: &Id, geometry: &Netlist, all: &[Island]) -> 
             .cloned()
             .collect(),
         bus_points,
+        ports: boxes,
     }
 }
 
@@ -845,12 +907,8 @@ fn redo(
     // A label keeps naming the net from the terminal it was closest to.
     let mut labels: Vec<NetLabel> = vec![];
     for l in &island.labels {
-        let home = island
-            .terminals
-            .iter()
-            .min_by_key(|t| manhattan(t.old, l.position));
         labels.push(NetLabel {
-            position: home.map_or(l.position, |t| t.at),
+            position: island.home(l),
             orientation: None,
             ..l.clone()
         });
