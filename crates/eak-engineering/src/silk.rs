@@ -12,11 +12,12 @@
 //! they are covered by the repository's own license. See docs/engineering/IPC_RULE_VALUES.md.
 
 use crate::copper::{distance, pad_shape, Core, Shape};
+use crate::courtyards::Standing;
 use crate::placer::{rect_clear_of_polygon, rect_inside};
 use eak_core::geom::{point_in_polygon, point_segment_distance};
 use eak_core::{
-    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project, Rect,
-    Rotation, Side, DEFAULT_DRAW_STROKE_NM,
+    Area, ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PcbText, Point, Project,
+    Rect, Rotation, Side, DEFAULT_DRAW_STROKE_NM,
 };
 
 /// Legend stroke width: 0.16 mm, above the 0.153 mm Fabricator minimum (DFM-010).
@@ -81,7 +82,7 @@ pub fn mask_openings(p: &Project, layer: CopperLayer) -> Vec<Opening> {
             continue;
         };
         for pad in &def.footprint.pads {
-            if pad.kind != PadKind::Tht && fp.side.copper() != layer {
+            if pad.kind != PadKind::Tht && pad.side_on(fp.side).copper() != layer {
                 continue;
             }
             let e = pad.mask_expansion_or(board);
@@ -109,6 +110,17 @@ fn courtyard(p: &Project, fp: &FootprintInstance) -> Option<Rect> {
         .rotation
         .apply_size(f.courtyard_half_w * 2, f.courtyard_half_h * 2);
     Some(Rect::centered(fp.position, w, h))
+}
+
+/// The parts on `side`: courtyard rectangle, and what ink of other parts keeps off (nothing in the
+/// room of a hollow part, where others stand).
+fn parts_on(p: &Project, side: Side) -> Vec<(&FootprintInstance, Rect, Area)> {
+    let fps = p.pcb.footprints.values().filter(|f| f.side == side);
+    fps.filter_map(|fp| {
+        let def = &p.library.get(&fp.component_id)?.footprint;
+        Some((fp, courtyard(p, fp)?, Standing::court(fp, def).area))
+    })
+    .collect()
 }
 
 /// The number of the one pad that is pin 1: `1`, else `A1` (ball grids, USB-C, whose first
@@ -165,17 +177,11 @@ fn pin1_search(p: &Project, r: &Rect, pad: &Rect) -> Vec<Point> {
 /// on another part or its dot. A part without an identifiable pin 1, or without such a place, gets
 /// none: a missing mark is safer than a wrong one, and DRC-038 names the part.
 pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
-    let parts: Vec<(&FootprintInstance, Rect)> = p
-        .pcb
-        .footprints
-        .values()
-        .filter(|f| f.side == side)
-        .filter_map(|f| Some((f, courtyard(p, f)?)))
-        .collect();
+    let parts = parts_on(p, side);
     let openings = mask_openings(p, side.copper());
     let edge = BoardEdge::new(p);
     let mut out: Vec<(Id, Stroke)> = vec![];
-    for (fp, r) in &parts {
+    for (fp, r, _) in &parts {
         let Some(number) = p.library.get(&fp.component_id).and_then(pin1_pad) else {
             continue;
         };
@@ -205,7 +211,7 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             let to_pin1 = distance(&ink, &pad.shape) + margin;
             !parts
                 .iter()
-                .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+                .any(|(q, _, body)| q.id != fp.id && body.meets_rect(&bb))
                 && !out.iter().any(|(_, dot)| {
                     let room = dot.shape().bbox().inflate(LINE_WIDTH);
                     room.intersects(&bb)
@@ -308,14 +314,8 @@ fn slots(id: &str, text: &str, r: &Rect, height: Nm) -> Vec<Label> {
 /// shrinks to `MIN_TEXT_HEIGHT` before it may cross a (tented) via, and is left out when nothing
 /// fits. Small parts choose first, because they have the fewest slots.
 pub fn labels(p: &Project, side: Side) -> Labels {
-    let mut parts: Vec<(&FootprintInstance, Rect)> = p
-        .pcb
-        .footprints
-        .values()
-        .filter(|f| f.side == side)
-        .filter_map(|f| Some((f, courtyard(p, f)?)))
-        .collect();
-    parts.sort_by_key(|(f, r)| (r.width() + r.height(), &f.refdes, &f.id));
+    let mut parts = parts_on(p, side);
+    parts.sort_by_key(|(f, r, _)| (r.width() + r.height(), &f.refdes, &f.id));
     let openings = mask_openings(p, side.copper());
     let mut taken: Vec<Rect> = openings.iter().map(|o| o.shape.bbox()).collect();
     let drawn = drawing_strokes(p, side);
@@ -336,7 +336,7 @@ pub fn labels(p: &Project, side: Side) -> Labels {
                 .all(|c| rect_clear_of_polygon(r, &c.outline, EDGE_CLEARANCE))
     };
     let mut out = Labels::default();
-    for (i, (fp, r)) in parts.iter().enumerate() {
+    for (i, (fp, r, _)) in parts.iter().enumerate() {
         if fp.refdes.is_empty() || (outline.len() >= 3 && !point_in_polygon(fp.position, &outline))
         {
             continue;
@@ -344,9 +344,13 @@ pub fn labels(p: &Project, side: Side) -> Labels {
         // Only what lies within reach of the slots matters.
         let near = r.inflate(text_width(&fp.refdes, TEXT_HEIGHT) + 4 * TEXT_HEIGHT);
         let bodies = parts.iter().enumerate().filter(|(j, _)| *j != i);
-        let bodies = bodies.map(|(_, (_, b))| b.inflate(LINE_WIDTH / 2));
-        let walls: Vec<Rect> = bodies
-            .chain(taken.iter().copied())
+        let bodies: Vec<&Area> = bodies
+            .map(|(_, (_, _, b))| b)
+            .filter(|b| b.meets_rect(&near.inflate(LINE_WIDTH / 2)))
+            .collect();
+        let walls: Vec<Rect> = taken
+            .iter()
+            .copied()
             .filter(|b| b.intersects(&near))
             .collect();
         let drills: Vec<&Rect> = vias.iter().filter(|b| b.intersects(&near)).collect();
@@ -357,7 +361,10 @@ pub fn labels(p: &Project, side: Side) -> Labels {
             .filter(|l| {
                 let ink = l.ink(&fp.refdes);
                 let room = ink.inflate(MASK_CLEARANCE);
-                !walls.iter().any(|b| b.intersects(&room)) && on_board(&ink)
+                let reach = room.inflate(LINE_WIDTH / 2);
+                !walls.iter().any(|b| b.intersects(&room))
+                    && !bodies.iter().any(|b| b.meets_rect(&reach))
+                    && on_board(&ink)
             })
             .collect();
         let clear = |l: &&Label| {
@@ -394,26 +401,28 @@ pub fn raw_legend(p: &Project, side: Side) -> Vec<Stroke> {
     out
 }
 
-/// The four sides of the courtyard of every footprint on `side`, by footprint, unclipped.
+/// The courtyard outline of every footprint on `side`, by footprint, unclipped.
 fn outlines(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
     let mut out = Vec::new();
     for fp in p.pcb.footprints.values().filter(|f| f.side == side) {
-        let Some(r) = courtyard(p, fp) else {
+        let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
-        let c = [
-            r.min,
-            Point::new(r.max.x, r.min.y),
-            r.max,
-            Point::new(r.min.x, r.max.y),
-        ];
-        for i in 0..4 {
-            let line = Stroke {
-                a: c[i],
-                b: c[(i + 1) % 4],
-                width: LINE_WIDTH,
-            };
-            out.push((fp.id.clone(), line));
+        let area = def.footprint.courtyard_area();
+        // A rectangle starts at its lower left corner however the part is turned.
+        let area = match courtyard(p, fp).filter(|_| area.as_rect().is_some()) {
+            Some(r) => Area::from_rect(r),
+            None => area.placed(fp.position, fp.rotation, fp.side),
+        };
+        for c in area.rings() {
+            for (i, a) in c.iter().enumerate() {
+                let line = Stroke {
+                    a: *a,
+                    b: c[(i + 1) % c.len()],
+                    width: LINE_WIDTH,
+                };
+                out.push((fp.id.clone(), line));
+            }
         }
     }
     out

@@ -35,7 +35,7 @@
 - **Context:** A library calls an MCU pin bidirectional, because it can be. In one circuit it only reads
   a signal, and ERC-014 warned about every output that drives such a pin.
 - **Decision:**
-  - `SymbolInstance.pin_uses` (schema v16) holds, per pin number, `input`, `output`, `bidirectional` or
+  - `SymbolInstance.pin_uses` (schema v17) holds, per pin number, `input`, `output`, `bidirectional` or
     `open_drain`. `SetPinUse {symbol_id, pin, use}` sets it, null removes it.
   - The library stays the limit: only a bidirectional pin has a choice. An input declared an output is
     refused; a wrong library type is corrected in the library part.
@@ -64,7 +64,7 @@
     rail only through a larger one. That stays an error.
 
 ## 4. Tolerance of a value
-- **Decision:** `SymbolInstance.tolerance_pct` (schema v16). `49.9 1%`, `10k ±0.1%` or `100n +/-10%` typed
+- **Decision:** `SymbolInstance.tolerance_pct` (schema v17). `49.9 1%`, `10k ±0.1%` or `100n +/-10%` typed
   as a value is split into value and tolerance; `SetSymbolValue` also takes `tolerance_pct`. Drawings, the
   KiCad export and the parts lists show both together, and parts of different tolerance are different lines.
   The parts list names a library part whose `tolerance` rating is worse than asked for.

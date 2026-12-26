@@ -362,7 +362,11 @@ pub(super) fn describe(args: &Value, p: &Project) -> Result<Value, String> {
         "pins": pins,
         "pads": d.footprint.pads,
         "courtyard_half_size": {"x": d.footprint.courtyard_half_w, "y": d.footprint.courtyard_half_h},
+        "courtyard": d.footprint.courtyard,
         "body_height": d.footprint.body_height,
+        "body_height_assumed": d.footprint.body_height_assumed,
+        "body_cavity": d.footprint.body_cavity,
+        "keepouts": d.footprint.keepouts,
         "params": d.ratings,
         "verification": {
             // The checks below compare the definition with itself, never with a datasheet.

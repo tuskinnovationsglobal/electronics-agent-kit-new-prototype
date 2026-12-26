@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 
 pub type Id = String;
 
@@ -421,15 +421,15 @@ pub struct SymbolInstance {
     /// empty; a field without an entry is placed clear of the symbol's own pins and wires.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_placement: BTreeMap<SymbolField, FieldPlacement>,
-    /// Tolerance of the value in percent (schema v16, ADR-0130), written beside it on the sheet
+    /// Tolerance of the value in percent (schema v17, ADR-0130), written beside it on the sheet
     /// and in the parts list. Omitted from the file when not stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance_pct: Option<f64>,
-    /// How this circuit uses pins that can work more than one way, by pin number (schema v16,
+    /// How this circuit uses pins that can work more than one way, by pin number (schema v17,
     /// ADR-0130). Read it through [`SymbolInstance::pin_type`]. Omitted from the file when empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pin_uses: BTreeMap<String, PinUse>,
-    /// The output net of a converter, as a person declared it (schema v16, ADR-0130). Omitted from
+    /// The output net of a converter, as a person declared it (schema v17, ADR-0130). Omitted from
     /// the file when nobody did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub converter_output: Option<String>,
@@ -697,6 +697,13 @@ impl Side {
         match self {
             Side::Top => CopperLayer::Top,
             Side::Bottom => CopperLayer::Bottom,
+        }
+    }
+
+    pub fn other(self) -> Side {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
         }
     }
 }
@@ -1536,7 +1543,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 36),
-    ("DRC", 47),
+    ("DRC", 48),
     ("DFM", 12),
     ("MECH", 5),
     ("SRC", 12),
