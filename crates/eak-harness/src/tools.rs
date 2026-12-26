@@ -768,7 +768,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
 }
 
 /// Tools that stop at a time limit, with the limit in seconds when the caller sets none.
-static LIMITED: [(&str, u64); 10] = [
+static LIMITED: [(&str, u64); 12] = [
     ("run_check", 300),
     ("run_gates", 300),
     (crate::stage::TOOL, 300),
@@ -778,6 +778,8 @@ static LIMITED: [(&str, u64); 10] = [
     ("analyze_placement", 120),
     ("get_connectivity", 120),
     ("power_analysis", 120),
+    ("thermal_analysis", 120),
+    (crate::eyes::RENDER, 120),
     (crate::eyes::READABILITY, 120),
 ];
 /// Below the ten minutes a client of the app's endpoint waits for its answer.
@@ -1057,7 +1059,7 @@ fn unfinished(tool: &str, why: Stopped, limit: Option<u64>, phase: &str) -> Valu
 
 const CONTINUE: &str = "call it again, with a larger max_seconds if it stops in the same place: checks that were finished are kept and not repeated";
 
-fn stopped_by(why: Stopped) -> &'static str {
+pub(crate) fn stopped_by(why: Stopped) -> &'static str {
     match why {
         Stopped::TimeLimit => "time_limit",
         Stopped::Cancelled => "cancelled",

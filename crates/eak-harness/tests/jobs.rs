@@ -75,16 +75,17 @@ fn a_cancelled_job_stops_and_is_no_pass() {
     ctx.project = Default::default();
     ctx.job = Some(ID.into());
     let mut e = Engine::snapshot(&dir).unwrap();
-    let v = handle(
-        &mut e,
-        &ctx,
-        "direct",
-        "run_check",
-        &json!({"check": "all"}),
-    );
-    let r = &v["result"];
-    assert_eq!(r["stopped_by"], "cancelled", "{v}");
-    assert_eq!((&r["partial"], &r["errors"]), (&json!(true), &Value::Null));
+    for (tool, args) in [
+        ("run_check", json!({"check": "all"})),
+        ("render_schematic", json!({})),
+        ("thermal_analysis", json!({})),
+    ] {
+        let v = handle(&mut e, &ctx, "direct", tool, &args);
+        let r = &v["result"];
+        assert_eq!(r["stopped_by"], "cancelled", "{v}");
+        assert_eq!((&r["partial"], &r["errors"]), (&json!(true), &Value::Null));
+        assert_eq!(r["complete"], false, "{v}");
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

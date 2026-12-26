@@ -5064,12 +5064,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             ));
         }
         AutoRoute { nets, options } => {
+            let begun = std::time::Instant::now();
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before routing".into(),
                 ));
             }
             let mut settings = route_options(p, nets, options)?;
+            settings.begun = Some(begun);
             // Areas for the nets that carry the load come first, so that the router works around
             // them. Only when the whole board is routed: a filtered call touches its nets, or its
             // region, alone.
@@ -5243,6 +5245,10 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 ));
             }
             warnings.extend(connectivity_proof(p));
+            if let Some(report) = &mut route {
+                let whole = begun.elapsed().as_millis() as u64;
+                report.timing.closing_ms = whole.saturating_sub(report.timing.search_ms);
+            }
         }
         StitchZones { net } => {
             if !p

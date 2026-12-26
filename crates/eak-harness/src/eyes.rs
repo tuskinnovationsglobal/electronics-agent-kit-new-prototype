@@ -9,6 +9,7 @@
 //! The board has its own tool in `board_eyes` (ADR-0085).
 
 use crate::tools::{fail, props, str_schema, Category, ErrorCode, Fail, UNITS};
+use eak_core::budget::{self, Stopped};
 use eak_core::{Id, Project, Rect};
 use eak_engineering::schematic_draw::{border, title_block, title_rows, Bounds};
 use eak_manufacturing::picture;
@@ -185,41 +186,42 @@ fn render(
     }
     let title = format!("{} schematic, revision {}", p.name, p.revision);
     let stem = eak_manufacturing::file_stem(p);
-    let mut files: Vec<(Value, String, Vec<u8>)> = vec![];
+    let (pages, title) = (&pages[..], title.as_str());
+    let mut files: Vec<Drawing> = vec![];
     if formats.contains(&"svg") {
-        for page in &pages {
-            let text = schematic_doc::svg(page, &format!("{title}, {}", page.sheet));
-            let name = format!("{stem}-sheet-{}.svg", page.number);
-            files.push((json!(page.sheet_id), name, text.into_bytes()));
+        for page in pages {
+            let named = move || format!("{title}, {}", page.sheet);
+            files.push(Drawing {
+                sheet_id: json!(page.sheet_id),
+                name: format!("{stem}-sheet-{}.svg", page.number),
+                make: Box::new(move || Ok(schematic_doc::svg(page, &named()).into_bytes())),
+            });
         }
     }
     if formats.contains(&"png") {
-        for page in &pages {
-            let png = picture::png(&picture::of_page(page), size)
-                .map_err(|e| fail(ErrorCode::Internal, e))?;
-            let name = format!("{stem}-sheet-{}.png", page.number);
-            files.push((json!(page.sheet_id), name, png.bytes));
+        for page in pages {
+            let png = move || picture::png(&picture::of_page(page), size);
+            files.push(Drawing {
+                sheet_id: json!(page.sheet_id),
+                name: format!("{stem}-sheet-{}.png", page.number),
+                make: Box::new(move || png().map(|p| p.bytes)),
+            });
         }
     }
     if formats.contains(&"pdf") {
-        let name = match &pages[..] {
+        let name = match pages {
             [page] if only.is_some() => format!("{stem}-sheet-{}.pdf", page.number),
             _ => format!("{stem}-schematic.pdf"),
         };
-        files.push((json!(only), name, schematic_doc::pdf(&pages, &title)));
+        files.push(Drawing {
+            sheet_id: json!(only),
+            name,
+            make: Box::new(move || Ok(schematic_doc::pdf(pages, title))),
+        });
     }
-    std::fs::create_dir_all(&out).map_err(storage)?;
-    let mut written = vec![];
-    for (sheet_id, name, bytes) in &files {
-        let path = out.join(name);
-        store::atomic_write(&path, bytes).map_err(storage)?;
-        let format = &name[name.len() - 3..];
-        written.push(json!({
-            "format": format, "path": path, "sheet_id": sheet_id, "bytes": bytes.len(),
-        }));
-    }
+    let (written, cut) = write(&out, files)?;
     let sheets: Vec<Value> = pages.iter().map(|page| describe(p, page)).collect();
-    Ok(json!({
+    let mut v = json!({
         "revision": p.revision,
         "out_dir": out,
         "files": written,
@@ -227,7 +229,66 @@ fn render(
         "units": UNITS,
         "axes": "x right, y up, origin at the sheet's lower-left corner; an SVG's y runs down (svg_y = height - y)",
         "next": "look at each sheet, then run schematic_readability and fix what it reports",
-    }))
+    });
+    if let Some((why, missing)) = cut {
+        let covered: Vec<&Value> = written.iter().map(|f| &f["path"]).collect();
+        let limit = json!({
+            "partial": true,
+            "complete": false,
+            "errors": null,
+            "summary": format!("INCOMPLETE: {} of the files were not drawn", missing.len()),
+            "stopped_by": crate::tools::stopped_by(why),
+            "covered": covered,
+            "not_covered": missing,
+            "next": "call it again with a larger max_seconds, or for one sheet or format at a time",
+        });
+        crate::tools::add_fields(&mut v, limit);
+    }
+    Ok(v)
+}
+
+/// One file of a render, drawn when its turn comes.
+struct Drawing<'a> {
+    sheet_id: Value,
+    name: String,
+    make: Box<dyn Fn() -> Result<Vec<u8>, String> + 'a>,
+}
+
+/// Draw and write the files. At the time limit the finished ones stay, the one being drawn is not
+/// written, and the answer has the reason with the names of all that are missing.
+#[allow(clippy::type_complexity)]
+fn write(
+    out: &Path,
+    files: Vec<Drawing>,
+) -> Result<(Vec<Value>, Option<(Stopped, Vec<String>)>), Fail> {
+    std::fs::create_dir_all(out).map_err(storage)?;
+    let mut written = vec![];
+    let mut cut: Option<(Stopped, Vec<String>)> = None;
+    for Drawing {
+        sheet_id,
+        name,
+        make,
+    } in files
+    {
+        let made = budget::part(|| {
+            budget::phase(&name);
+            make()
+        });
+        let bytes = match made {
+            Ok(bytes) => bytes.map_err(|e| fail(ErrorCode::Internal, e))?,
+            Err(why) => {
+                cut.get_or_insert((why, vec![])).1.push(name);
+                continue;
+            }
+        };
+        let path = out.join(&name);
+        store::atomic_write(&path, &bytes).map_err(storage)?;
+        let format = &name[name.len() - 3..];
+        written.push(json!({
+            "format": format, "path": path, "sheet_id": sheet_id, "bytes": bytes.len(),
+        }));
+    }
+    Ok((written, cut))
 }
 
 /// The `formats` argument: some of the `known` ones, each once and in that order.
@@ -364,4 +425,37 @@ pub(crate) fn readability(engine: &mut Engine, args: &Value) -> Result<Value, Fa
         m.insert("next".into(), json!(next_call(engine.project(), &r)));
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ADR-0124: what was drawn before the stop stays, and the rest is named, never left out.
+    #[test]
+    fn a_render_that_is_stopped_keeps_its_finished_files_and_names_the_others() {
+        let out = std::env::temp_dir().join(format!("eak-cut-{}", uuid::Uuid::new_v4().simple()));
+        let limit = budget::Budget::new(None);
+        let stop = &limit;
+        let file = |name: &str, stops: bool| Drawing {
+            sheet_id: json!("s1"),
+            name: name.into(),
+            make: Box::new(move || {
+                if stops {
+                    stop.cancel();
+                    budget::checkpoint();
+                }
+                Ok(b"drawing".to_vec())
+            }),
+        };
+        let files = vec![file("a.svg", false), file("b.svg", true), file("c.png", false)];
+        let r = budget::run(&limit, || write(&out, files));
+        let Ok(Ok((written, Some((why, missing))))) = r else {
+            panic!("the stop was not reported");
+        };
+        assert_eq!((written.len(), &written[0]["format"]), (1, &json!("svg")));
+        assert_eq!((why, missing), (Stopped::Cancelled, vec!["b.svg".into(), "c.png".into()]));
+        assert!(out.join("a.svg").exists() && !out.join("b.svg").exists());
+        let _ = std::fs::remove_dir_all(&out);
+    }
 }

@@ -252,6 +252,21 @@ pub struct RouteReport {
     /// Nothing was written: this is what the run would do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    #[serde(default)]
+    pub timing: RouteTiming,
+}
+
+/// Where the time of a run went, in milliseconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteTiming {
+    /// `max_seconds`, or what the board got without it.
+    pub limit_ms: u64,
+    /// From the start to the end of the last search.
+    pub search_ms: u64,
+    /// Kept back for the analysis of the finished board, from the time one took at the start.
+    pub reserved_ms: u64,
+    /// What that analysis took.
+    pub closing_ms: u64,
 }
 
 /// Why each open connection is open, one net at a time on the board as it is: `diagnose`.
@@ -426,6 +441,8 @@ pub struct RouteResult {
     pub crossing_region: Vec<String>,
     #[serde(default)]
     pub resumed: Vec<String>,
+    #[serde(default)]
+    pub timing: RouteTiming,
     /// Nets `diagnose` had no time for.
     #[serde(default)]
     pub not_evaluated: Vec<String>,
@@ -453,6 +470,7 @@ impl RouteResult {
             crossing_region: self.crossing_region.clone(),
             resumed: self.resumed.clone(),
             dry_run: false,
+            timing: self.timing,
         }
     }
 }
@@ -603,6 +621,9 @@ pub struct RouterOptions {
     /// Never move copper that is already there. Otherwise tracks of less important nets may be
     /// pushed aside for a connection that finds no other way.
     pub keep_existing: bool,
+    /// When the caller began: its own work before the run counts too. Unset: when `route` is called.
+    #[doc(hidden)]
+    pub begun: Option<Instant>,
     /// When `max_seconds` are over; set by `route`.
     #[doc(hidden)]
     pub clock: Clock,
@@ -661,6 +682,7 @@ impl Default for RouterOptions {
             max_seconds: None,
             region: None,
             keep_existing: true,
+            begun: None,
             clock: Clock::default(),
             hooks: Hooks::default(),
             diagnose: false,
@@ -890,25 +912,32 @@ const DIAGNOSE_SECONDS: u64 = 30;
 
 /// Runs with the nets that stayed open routed first, when the first run leaves some open.
 const RETRIES: usize = 2;
-/// Analyses of the whole board that follow the search, here and in the command that asked.
-const ANALYSES: u32 = 6;
+
+/// Analyses of the whole board that follow the search, here and in the command that asked: what is
+/// open, and the proof of connectivity; the declared pairs; what the routes did to the pours.
+fn closing_analyses(p: &Project) -> u32 {
+    2 + u32::from(!p.constraints.diff_pairs.is_empty()) + u32::from(!p.pcb.zones.is_empty())
+}
 
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut opts = opts.clone();
     opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
     let start = Instant::now();
     let geo = BoardGeometry::build(p);
-    let analysis = start.elapsed();
+    geo.connectivity();
+    // Half as much again: the finished board has more copper than this one.
+    let reserve = start.elapsed() * closing_analyses(p) * 3 / 2;
     let seconds = opts.max_seconds.unwrap_or_else(|| {
         let joined = |c: &&CopperItem| c.kind == ItemKind::Pad && !c.net.is_empty();
         (geo.copper.iter().filter(joined).count() as u64 * 2 / 5).max(120)
     });
     let stop = opts.hooks.stop.clone();
-    opts.clock = Clock::new(start, seconds, analysis * ANALYSES, stop);
+    opts.clock = Clock::new(opts.begun.unwrap_or(start), seconds, reserve, stop);
     let mut first: BTreeSet<String> = BTreeSet::new();
     let begun = Instant::now();
     let (mut run, mut open) = settle(p, &opts, &first);
     let took = begun.elapsed();
+    let mut searched = run.result.timing.search_ms;
     // Another order is worth less than a second search of the same size.
     opts.effort = (opts.effort / 4).max(1);
     if run.nets.is_empty() {
@@ -934,6 +963,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
             )
         });
         let (next, left) = settle(p, &opts, &first);
+        searched = next.result.timing.search_ms;
         if left.len() < open.len() {
             (run, open) = (next, left.clone());
         }
@@ -1010,6 +1040,12 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     notes.extend(told.into_iter().map(pair_note));
     notes.append(&mut res.notes);
     res.notes = notes;
+    res.timing = RouteTiming {
+        limit_ms: seconds.saturating_mul(1000),
+        search_ms: searched,
+        reserved_ms: reserve.as_millis() as u64,
+        closing_ms: opts.clock.spent_ms().saturating_sub(searched),
+    };
     res
 }
 
@@ -1149,6 +1185,7 @@ fn settle(
     if run.nets.is_empty() {
         return (run, vec![]);
     }
+    run.result.timing.search_ms = opts.clock.spent_ms();
     let mut after = with_routes(p, &run.result);
     let mut open = open_connections(&after, opts, &mut run);
     // A thin track is no repair for a pour that carries a load: that connection stays failed.
@@ -1173,6 +1210,7 @@ fn settle(
         }
         run.result.tracks.extend(more.tracks);
         run.result.vias.extend(more.vias);
+        run.result.timing.search_ms = opts.clock.spent_ms();
         after = with_routes(p, &run.result);
         open = open_connections(&after, opts, &mut run);
     }
