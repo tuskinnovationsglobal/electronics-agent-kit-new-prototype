@@ -1036,12 +1036,23 @@ impl<'a> Model<'a> {
 
     /// Seat the edge parts in this order, the first one turned to `turn` and with an antenna
     /// margin of at most `margin` when given. Returns how many found no place on an edge.
-    fn seat_edges(&self, st: &mut State, order: &[usize], turn: Option<Rotation>, margin: f64) -> usize {
+    fn seat_edges(
+        &self,
+        st: &mut State,
+        order: &[usize],
+        turn: Option<Rotation>,
+        margin: f64,
+    ) -> usize {
         let seated = |(k, i): (usize, &usize)| {
             let turn = turn.filter(|_| k == 0);
             self.seat_on_edge(st, *i, turn, margin)
         };
-        order.iter().enumerate().map(seated).filter(|on_edge| !on_edge).count()
+        order
+            .iter()
+            .enumerate()
+            .map(seated)
+            .filter(|on_edge| !on_edge)
+            .count()
     }
 
     /// Whether the part got a place on an edge; without one it stands wherever it fits.
@@ -1991,7 +2002,12 @@ mod tests {
         let of = |id: &Id| res.moves.iter().find(|m| m.footprint_id == *id).unwrap();
         let (module, plug) = (rect_of(&p, of(&u2)), rect_of(&p, of(&j1)));
         assert!(rect_gap(&module, &plug) >= 0, "{module:?} {plug:?}");
-        let to_edge = [plug.min.x, plug.min.y, mm(20.0) - plug.max.x, mm(25.0) - plug.max.y];
+        let to_edge = [
+            plug.min.x,
+            plug.min.y,
+            mm(20.0) - plug.max.x,
+            mm(25.0) - plug.max.y,
+        ];
         assert!(to_edge.iter().any(|d| *d <= mm(1.0)), "{plug:?}");
     }
 

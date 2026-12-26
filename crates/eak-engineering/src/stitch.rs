@@ -22,11 +22,11 @@
 use crate::copper::{
     core_center, distance, fill_zone_raw, CopperItem, Core, ItemKind, Shape, ZoneFill,
 };
+use crate::current::solid_pads;
+use crate::ipc;
 use crate::route_rules::{BoardRules, Obstacles};
 use crate::router::{RoutedTrack, RoutedVia};
 use crate::routing_intel::net_spec;
-use crate::current::solid_pads;
-use crate::ipc;
 use crate::via_in_pad::{smd_pads, PadUse};
 use eak_core::{CopperLayer, Point, Project, Rect};
 use serde::{Deserialize, Serialize};
@@ -496,7 +496,10 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             let bb = pad.shape().bbox();
             let own = |f: &&ZoneFill| f.layer == pad.item.layer;
             let away = |pt: Point| {
-                fills.iter().filter(|f| !own(f)).any(|f| cell_value(f, pt) != 0)
+                fills
+                    .iter()
+                    .filter(|f| !own(f))
+                    .any(|f| cell_value(f, pt) != 0)
             };
             let mut spots: Vec<Point> = vec![];
             let step = (ARRAY_PITCH_MM * 1e6) as i64;
@@ -507,30 +510,26 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             }
             // Beside the pad, in the pour both layers share.
             let near = bb.inflate((CURRENT_REACH_MM * 1e6) as i64);
-            let beside = lattice(&near, step * 3 / 4).into_iter().filter(|c| {
-                away(*c) && fills.iter().filter(own).any(|f| cell_value(f, *c) != 0)
-            });
+            let beside = lattice(&near, step * 3 / 4)
+                .into_iter()
+                .filter(|c| away(*c) && fills.iter().filter(own).any(|f| cell_value(f, *c) != 0));
             let beside: Vec<Point> = beside.collect();
             let have = |ctx: &Ctx| {
                 let old = copper.iter().filter(|i| {
                     i.kind == ItemKind::Via && i.net == *net && i.layer == pad.item.layer
                 });
                 let old = old.map(|i| core_center(&i.shape.core));
-                let new = ctx.placed.iter().filter(|(n, l, _)| n == net && l.is_none());
+                let new = ctx
+                    .placed
+                    .iter()
+                    .filter(|(n, l, _)| n == net && l.is_none());
                 let new = new.map(|(_, _, s)| core_center(&s.core));
                 old.chain(new).collect::<Vec<Point>>()
             };
-            let apart = |ctx: &Ctx, c: Point| {
-                have(ctx).iter().all(|v| v.dist(c) >= 2.0 * r + cl)
-            };
-            let within = |ctx: &Ctx| {
-                have(ctx).iter().filter(|v| near.contains(**v)).count()
-            };
+            let apart = |ctx: &Ctx, c: Point| have(ctx).iter().all(|v| v.dist(c) >= 2.0 * r + cl);
+            let within = |ctx: &Ctx| have(ctx).iter().filter(|v| near.contains(**v)).count();
             for c in spots {
-                if within(&ctx) < MAX_POWER_VIAS as usize
-                    && fits(&ctx, c, true)
-                    && apart(&ctx, c)
-                {
+                if within(&ctx) < MAX_POWER_VIAS as usize && fits(&ctx, c, true) && apart(&ctx, c) {
                     via_at(&mut ctx, &mut out, c);
                     out.power_vias += 1;
                 }

@@ -3,7 +3,11 @@
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::{PinType, Project};
-use eak_engineering::{calc::parse_value, netlist, power::{is_reference_net, net_voltage}};
+use eak_engineering::{
+    calc::parse_value,
+    netlist,
+    power::{is_reference_net, net_voltage},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn is_ground_net(name: &str) -> bool {
@@ -376,7 +380,11 @@ pub fn run(p: &Project) -> Report {
         }
         if net.label_names.len() > 1 {
             // Two grounds, or a ground and something else: whatever kept them apart is gone.
-            let grounds = net.label_names.iter().filter(|n| is_reference_net(n)).count();
+            let grounds = net
+                .label_names
+                .iter()
+                .filter(|n| is_reference_net(n))
+                .count();
             let severity = if grounds > 0 { Error } else { Warning };
             f.push(
                 finding(

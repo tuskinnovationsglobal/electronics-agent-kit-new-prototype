@@ -497,7 +497,10 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
             if let Some((f, _)) = near.iter().find(|(f, _)| filled_at(f, pt)) {
                 plane = Some(*f);
                 run = 0;
-            } else if near.iter().any(|(_, outline)| point_in_polygon(pt, outline)) {
+            } else if near
+                .iter()
+                .any(|(_, outline)| point_in_polygon(pt, outline))
+            {
                 if run == 0 {
                     run_start = pt;
                 }
@@ -634,7 +637,12 @@ mod tests {
     #[test]
     fn a_whole_plane_beside_a_cut_pour_is_reference_enough() {
         let square = |x0: f64, x1: f64| {
-            vec![Point::mm(x0, 0.0), Point::mm(x1, 0.0), Point::mm(x1, 20.0), Point::mm(x0, 20.0)]
+            vec![
+                Point::mm(x0, 0.0),
+                Point::mm(x1, 0.0),
+                Point::mm(x1, 20.0),
+                Point::mm(x0, 20.0),
+            ]
         };
         let mut p = Project::new("t");
         p.pcb.board.outline = square(0.0, 40.0);

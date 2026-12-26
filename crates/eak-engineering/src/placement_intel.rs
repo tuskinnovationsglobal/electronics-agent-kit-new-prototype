@@ -305,8 +305,16 @@ fn contact_row_side(def: &ComponentDef, contacts: &[Point]) -> Option<Point> {
     let tol = mm(0.3);
     let row = |along_x: bool| {
         let across = |p: &Point| if along_x { p.y } else { p.x };
-        let near = |at: Nm| contacts.iter().filter(|q| (across(q) - at).abs() <= tol).count();
-        contacts.iter().map(|p| (near(across(p)), across(p), along_x)).max()
+        let near = |at: Nm| {
+            contacts
+                .iter()
+                .filter(|q| (across(q) - at).abs() <= tol)
+                .count()
+        };
+        contacts
+            .iter()
+            .map(|p| (near(across(p)), across(p), along_x))
+            .max()
     };
     let (n, at, along_x) = row(true).max(row(false))?;
     let all: Vec<Point> = def.footprint.pads.iter().map(|p| p.position).collect();

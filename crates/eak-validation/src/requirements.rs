@@ -178,31 +178,57 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
     // Nets known to carry a high voltage: the distance that counts is the one kept round them.
     let c = &p.constraints;
     let volts = |net: &str| net_voltage(c, net).unwrap_or(0.0);
-    let high: Vec<&String> = c.net_voltages_v.iter().filter(|(_, v)| v.abs() > 50.0).map(|x| x.0).collect();
+    let high: Vec<&String> = c
+        .net_voltages_v
+        .iter()
+        .filter(|(_, v)| v.abs() > 50.0)
+        .map(|x| x.0)
+        .collect();
     if !high.is_empty() {
-        let pads = p.pcb.footprints.values().flat_map(|fp| fp.pad_nets.values());
-        let mut nets: BTreeSet<&str> = pads.chain(c.net_voltages_v.keys()).map(String::as_str).collect();
+        let pads = p
+            .pcb
+            .footprints
+            .values()
+            .flat_map(|fp| fp.pad_nets.values());
+        let mut nets: BTreeSet<&str> = pads
+            .chain(c.net_voltages_v.keys())
+            .map(String::as_str)
+            .collect();
         if nets.len() < 2 {
             // Nothing else is known yet: any other net.
             nets.insert("");
         }
         for net in high {
-            let short = nets.iter().filter(|o| **o != net.as_str()).filter_map(|other| {
-                let between = (volts(net) - volts(other)).abs();
-                if between <= 50.0 {
-                    return None;
-                }
-                let between = between.max(req_voltage.map_or(0.0, f64::abs));
-                let (need, creep) = iec_limits_mm(between, altitude_m);
-                let have = clearance::required(c, net, other, CopperLayer::Top) / 1e6;
-                (have + 1e-6 < need).then_some((need - have, *other, between, have, need, creep))
-            });
+            let short = nets
+                .iter()
+                .filter(|o| **o != net.as_str())
+                .filter_map(|other| {
+                    let between = (volts(net) - volts(other)).abs();
+                    if between <= 50.0 {
+                        return None;
+                    }
+                    let between = between.max(req_voltage.map_or(0.0, f64::abs));
+                    let (need, creep) = iec_limits_mm(between, altitude_m);
+                    let have = clearance::required(c, net, other, CopperLayer::Top) / 1e6;
+                    (have + 1e-6 < need).then_some((
+                        need - have,
+                        *other,
+                        between,
+                        have,
+                        need,
+                        creep,
+                    ))
+                });
             let mut short: Vec<_> = short.collect();
             short.sort_by(|a, b| b.0.total_cmp(&a.0));
             let Some(&(_, other, between, have, need, creep)) = short.first() else {
                 continue;
             };
-            let other = if other.is_empty() { "other nets" } else { other };
+            let other = if other.is_empty() {
+                "other nets"
+            } else {
+                other
+            };
             let more = match short.len() {
                 1 => String::new(),
                 n => format!(" and to {} more net(s)", n - 1),

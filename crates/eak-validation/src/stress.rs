@@ -452,27 +452,43 @@ fn series_currents(p: &Project) -> BTreeMap<String, Through> {
     let stated = |b: Basis| matches!(b, Basis::Declared | Basis::Requirement | Basis::Connector);
     let nets = |e: &power_path::Element| {
         let (a, b) = (e.a.net.clone(), e.b.net.clone());
-        if a < b { (a, b) } else { (b, a) }
+        if a < b {
+            (a, b)
+        } else {
+            (b, a)
+        }
     };
     let mut out = BTreeMap::new();
     for e in &path.elements {
-        let ends = [&e.a, &e.b].into_iter().filter(|x| !is_reference_net(&x.net));
+        let ends = [&e.a, &e.b]
+            .into_iter()
+            .filter(|x| !is_reference_net(&x.net));
         let known = ends.filter_map(|x| currents.get(&x.net));
         let Some(least) = known.min_by(|a, b| a.amps.total_cmp(&b.amps)) else {
             continue;
         };
-        let twins = path.elements.iter().filter(|o| o.kind == e.kind && nets(o) == nets(e));
+        let twins = path
+            .elements
+            .iter()
+            .filter(|o| o.kind == e.kind && nets(o) == nets(e));
         let through = Through {
             kind: Some(e.kind),
             amps: least.amps / twins.count().max(1) as f64,
             sure: stated(least.basis)
-                && matches!(e.kind, Kind::Transistor | Kind::Inductor | Kind::Fuse | Kind::Shunt),
+                && matches!(
+                    e.kind,
+                    Kind::Transistor | Kind::Inductor | Kind::Fuse | Kind::Shunt
+                ),
         };
         out.insert(e.part.clone(), through);
     }
     for t in &path.terminals {
         // A USB connector is rated for all its supply contacts together, others per contact.
-        let part = p.schematic.symbols.get(&t.part).map(|s| s.component_id.to_ascii_uppercase());
+        let part = p
+            .schematic
+            .symbols
+            .get(&t.part)
+            .map(|s| s.component_id.to_ascii_uppercase());
         let together = part.is_some_and(|id| id.contains("USB"));
         // The contact that carries most. Another connector on the net may share the load.
         let shares = |net: &str| {
@@ -646,7 +662,9 @@ pub(crate) fn check(
                 declared.reduce(f64::max)
             };
             let none = || format!("no declared current on {}", nets.join(", "));
-            let own = through.get(s.id.as_str()).filter(|t| t.sure && t.kind != Some(Kind::Shunt));
+            let own = through
+                .get(s.id.as_str())
+                .filter(|t| t.sure && t.kind != Some(Kind::Shunt));
             let current = own.map(|t| t.amps).or(bound).ok_or_else(none);
             let i = evaluate(s, def, &CURRENT, current, own.is_some(), f);
             why.push(("ERC-023", i));

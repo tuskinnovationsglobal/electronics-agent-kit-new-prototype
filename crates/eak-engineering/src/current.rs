@@ -11,9 +11,9 @@
 //! carry the load. A pour counts with the width of its necks. Capacities are IPC-2221 (`crate::ipc`, not verified against the standard text).
 
 use crate::copper::{distance, CopperItem, ItemKind, ZoneFill};
-use crate::power_path;
 use crate::ipc;
 use crate::placement_intel::is_ground;
+use crate::power_path;
 use crate::power_path::{amps_in, Kind, PowerPath};
 use eak_core::geom::to_mm;
 use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
@@ -234,7 +234,10 @@ pub fn power_pads(p: &Project) -> BTreeMap<(Id, String), f64> {
     let mut out = BTreeMap::new();
     // The largest current on the nets of a part.
     let most = |ends: &[&power_path::End]| {
-        let all = ends.iter().filter_map(|x| currents.get(&x.net)).map(|c| c.amps);
+        let all = ends
+            .iter()
+            .filter_map(|x| currents.get(&x.net))
+            .map(|c| c.amps);
         all.reduce(f64::max)
     };
     let mut add = |part: &Id, end: &power_path::End, amps: f64| {
@@ -250,13 +253,19 @@ pub fn power_pads(p: &Project) -> BTreeMap<(Id, String), f64> {
     for c in &path.converters {
         let live: Vec<_> = c.inputs.iter().chain(&c.switch).chain(&c.outputs).collect();
         if let Some(amps) = most(&live) {
-            live.into_iter().chain(&c.grounds).for_each(|x| add(&c.part, x, amps));
+            live.into_iter()
+                .chain(&c.grounds)
+                .for_each(|x| add(&c.part, x, amps));
         }
     }
     for t in path.terminals.iter().filter(|t| t.ends.len() <= 3) {
         for end in &t.ends {
             let all: Vec<_> = t.ends.iter().collect();
-            let amps = if is_ground(&end.net) { most(&all) } else { most(&[end]) };
+            let amps = if is_ground(&end.net) {
+                most(&all)
+            } else {
+                most(&[end])
+            };
             if let Some(amps) = amps {
                 add(&t.part, end, amps);
             }
@@ -401,7 +410,12 @@ fn capacity_a(p: &Project, kind: ItemKind, id: &str) -> Option<f64> {
         ItemKind::Via => {
             let v = p.pcb.vias.get(id)?;
             let mil = to_mm(v.drill) * ipc::MIL_PER_MM;
-            ipc::via_current_a(mil, c.via_plating_um.unwrap_or(GENEROUS_PLATING_UM) / 25.4, c.temp_rise_c).ok()
+            ipc::via_current_a(
+                mil,
+                c.via_plating_um.unwrap_or(GENEROUS_PLATING_UM) / 25.4,
+                c.temp_rise_c,
+            )
+            .ok()
         }
         _ => None,
     }
@@ -743,7 +757,14 @@ mod tests {
             let v0 = p.pcb.vias["v0"].clone();
             let at = Point::new(mid.x + if y == 0 { mm(0.7) } else { 0 }, mid.y + y);
             let id = format!("v{k}");
-            p.pcb.vias.insert(id.clone(), Via { id, position: at, ..v0 });
+            p.pcb.vias.insert(
+                id.clone(),
+                Via {
+                    id,
+                    position: at,
+                    ..v0
+                },
+            );
         }
         assert_eq!(check(&p), vec![]);
     }

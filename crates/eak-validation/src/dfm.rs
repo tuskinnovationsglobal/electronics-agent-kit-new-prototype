@@ -225,9 +225,15 @@ fn fine_pitch(p: &Project, f: &mut Vec<Finding>) {
                         continue;
                     }
                     fine = true;
-                    let size = if dx != 0 { a.size_x + b.size_x } else { a.size_y + b.size_y };
+                    let size = if dx != 0 {
+                        a.size_x + b.size_x
+                    } else {
+                        a.size_y + b.size_y
+                    };
                     let gap = to_mm(dx.abs() + dy.abs() - size / 2);
-                    let open = |x: &eak_core::PadDef| x.mask_expansion.unwrap_or(p.manufacturing.mask_expansion);
+                    let open = |x: &eak_core::PadDef| {
+                        x.mask_expansion.unwrap_or(p.manufacturing.mask_expansion)
+                    };
                     let web = gap - to_mm(open(a) + open(b));
                     if gap > 0.0 && dam.as_ref().is_none_or(|d| web < d.0) {
                         dam = Some((web, fp.id.clone(), fp.refdes.clone()));
@@ -247,7 +253,8 @@ fn fine_pitch(p: &Project, f: &mut Vec<Finding>) {
         let ids: Vec<String> = parts.iter().map(|x| x.0.clone()).collect();
         let finish = p.manufacturing.surface_finish.trim();
         if finish.to_ascii_uppercase().contains("HASL") {
-            let message = format!("{finish} finish is uneven on the fine-pitch pads of {names} ({where_})");
+            let message =
+                format!("{finish} finish is uneven on the fine-pitch pads of {names} ({where_})");
             f.push(
                 finding("DFM-011", Warning, message, ids.clone(), None)
                     .key(&format!("finish:{where_}"))
@@ -302,16 +309,15 @@ pub fn run(p: &Project, fab: &FabProfile) -> Report {
                     Some(t.a),
                 )
                 .mm_min(to_mm(t.width), least)
-                .fix(format!(
-                    "Widen track {} to at least {least:.3} mm.",
-                    t.id
-                )),
+                .fix(format!("Widen track {} to at least {least:.3} mm.", t.id)),
             );
         }
     }
     // DFM-002: clearance rules (DRC enforces geometry against these rules).
     let copper = p.pcb.board.stackup.layers.iter().map(|l| l.copper_oz);
-    let least_gap = fab.min_clearance_mm.max(etch_limit_mm(copper.fold(0.0, f64::max)));
+    let least_gap = fab
+        .min_clearance_mm
+        .max(etch_limit_mm(copper.fold(0.0, f64::max)));
     rule_below(
         &mut f,
         "DFM-002",

@@ -59,13 +59,22 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             assert!(poured(net), "{name}: no pour for {net}");
         }
         let r = drc::run(&p);
-        let errors: Vec<_> = r.findings.iter().filter(|f| f.severity == Severity::Error).collect();
+        let errors: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .collect();
         // 20 A through 1 oz copper stays too much at the pads of an SO-8: that must be said.
         let neck = |m: &str| name == "half_bridge" && m.contains("narrows to");
         let others: Vec<_> = errors.iter().filter(|f| !neck(&f.message)).collect();
         assert!(others.is_empty(), "{name}: {others:#?}");
         if name == "buck" {
-            let u1 = p.pcb.footprints.values().find(|f| f.refdes == "U1").unwrap();
+            let u1 = p
+                .pcb
+                .footprints
+                .values()
+                .find(|f| f.refdes == "U1")
+                .unwrap();
             let def = &p.library[&u1.component_id].footprint;
             let pad = def.pads.iter().find(|x| x.number == "9").unwrap();
             let at = p.pad_position(u1, pad);
@@ -115,11 +124,21 @@ fn overloaded_power_parts_fail() {
 /// Regression: a bootstrap capacitor was rated against ground instead of the voltage across it.
 #[test]
 fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
-    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
     let volts = &mut p.constraints.net_voltages_v;
     volts.insert("SW".into(), 24.0);
     volts.insert("BOOT".into(), 29.0);
-    let c4 = p.schematic.symbols.values().find(|s| s.refdes == "C4").unwrap().id.clone();
+    let c4 = p
+        .schematic
+        .symbols
+        .values()
+        .find(|s| s.refdes == "C4")
+        .unwrap()
+        .id
+        .clone();
     let of = |p: &eak_core::Project| {
         let r = erc::run(p);
         let on = |f: &&eak_validation::Finding| f.rule_id == "ERC-011" && f.objects.contains(&c4);
@@ -133,7 +152,10 @@ fn a_bootstrap_capacitor_sees_the_voltage_across_it() {
 /// Regression: a clamp with 24 V standoff on a 36 V rail passed.
 #[test]
 fn a_clamp_below_its_rail_is_an_error() {
-    let mut p = script::build("buck", &power_boards::buck()).unwrap().project().clone();
+    let mut p = script::build("buck", &power_boards::buck())
+        .unwrap()
+        .project()
+        .clone();
     let count = |p: &eak_core::Project| {
         let r = erc::run(p);
         let on = |f: &&eak_validation::Finding| {

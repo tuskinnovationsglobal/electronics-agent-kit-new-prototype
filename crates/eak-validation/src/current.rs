@@ -5,9 +5,7 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::Project;
 use eak_engineering::copper::ItemKind;
-use eak_engineering::current::{
-    net_currents, Basis, CopperCheck, NetCurrent, GENEROUS_PLATING_UM,
-};
+use eak_engineering::current::{net_currents, Basis, CopperCheck, NetCurrent, GENEROUS_PLATING_UM};
 use eak_engineering::ipc;
 use eak_engineering::power_path::{self, Kind};
 use std::collections::BTreeMap;
@@ -85,7 +83,8 @@ pub(crate) fn weak_findings(
             };
             let oz = p.pcb.board.stackup.copper_oz(zone.layer).unwrap_or(0.0);
             let inner = !zone.layer.is_outer();
-            let hot = ipc::temp_rise_c(w.needs_a, width * ipc::MIL_PER_MM, inner, oz).unwrap_or(f64::MAX);
+            let hot =
+                ipc::temp_rise_c(w.needs_a, width * ipc::MIL_PER_MM, inner, oz).unwrap_or(f64::MAX);
             let need = ipc::trace_width_mm(w.needs_a, inner, oz, rise).unwrap_or(0.0);
             // The formula is for a long track; copper on both sides cools a short neck.
             let severity = if hot > NECK_RISE_C { severity } else { Warning };
@@ -211,7 +210,11 @@ pub(crate) fn undeclared(p: &Project, f: &mut Vec<Finding>) {
         let at = p.schematic.symbols.get(&parts[0].0).map(|s| s.position);
         let objects = parts.iter().map(|x| x.0.clone()).collect();
         let fix = format!("Declare the {missing} of {net}: what the contact switches, at the highest supply it is sold for.");
-        f.push(finding("ERC-033", Error, message, objects, at).key(&format!("contact:{net}")).fix(fix));
+        f.push(
+            finding("ERC-033", Error, message, objects, at)
+                .key(&format!("contact:{net}"))
+                .fix(fix),
+        );
     }
     let path = power_path::of_schematic(p);
     let currents = net_currents(p, &path);

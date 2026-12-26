@@ -729,17 +729,25 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             }
             // An island also belongs to the net through a track, or through a via that meets
             // other copper of the net on another layer.
-            for it in items.iter().filter(|i| i.layer == fill.layer && i.net == fill.net) {
+            for it in items
+                .iter()
+                .filter(|i| i.layer == fill.layer && i.net == fill.net)
+            {
                 let joined = match it.kind {
                     ItemKind::Track => true,
                     ItemKind::Via => {
                         geo.fills.iter().any(|o| {
                             let barrel = |i: &&copper::CopperItem| {
-                                i.kind == ItemKind::Via && i.object_id == it.object_id && i.layer == o.layer
+                                i.kind == ItemKind::Via
+                                    && i.object_id == it.object_id
+                                    && i.layer == o.layer
                             };
                             o.net == fill.net
                                 && o.layer != fill.layer
-                                && items.iter().find(barrel).is_some_and(|i| !o.islands_touching(&i.shape).is_empty())
+                                && items
+                                    .iter()
+                                    .find(barrel)
+                                    .is_some_and(|i| !o.islands_touching(&i.shape).is_empty())
                         }) || items.iter().any(|i| {
                             i.net == fill.net
                                 && i.layer != fill.layer
@@ -1560,7 +1568,9 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
     let mut f = Vec::new();
     // With the power parts of the net known, only their pads carry the load: a capacitor or a gate
     // resistor on the same net does not.
-    let known = !power_path::of_board(p).trunk_terminals(&fill.net).is_empty();
+    let known = !power_path::of_board(p)
+        .trunk_terminals(&fill.net)
+        .is_empty();
     let power = current::power_pads(p);
     for rel in &fill.reliefs {
         let name = p
