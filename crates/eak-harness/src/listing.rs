@@ -502,7 +502,10 @@ mod tests {
         shorten_fields(&mut field);
         let fields = &field["properties"];
         assert_eq!(fields["cleared"]["anyOf"][1]["type"], "null");
-        assert_eq!(fields["optional"], json!({"type": "number", "description": "d"}));
+        assert_eq!(
+            fields["optional"],
+            json!({"type": "number", "description": "d"})
+        );
     }
 
     #[test]
