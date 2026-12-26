@@ -6,7 +6,7 @@ use eak_core::{LabelKind, Point, Project, Rotation};
 use eak_engineering::netlist;
 use eak_runtime::command::Command as C;
 use eak_runtime::engine::*;
-use eak_runtime::CommandError;
+use eak_runtime::{CommandError, OperationClass};
 
 fn run(e: &mut Engine, cmd: C) -> CommandResponse {
     let rev = e.project().revision;
@@ -599,4 +599,153 @@ fn l_shaped_wire_batch_is_one_revision_and_all_or_nothing() {
     );
     assert!(!bad.accepted);
     assert!(e.project().schematic.wires.is_empty(), "no partial wire");
+}
+
+fn place_part(e: &mut Engine, component: &str, value: &str, x: f64) -> String {
+    let place = C::PlaceSymbol {
+        sheet_id: None,
+        component_id: component.into(),
+        position: Point::mm(x, 60.0),
+        rotation: Default::default(),
+        refdes: None,
+        value: Some(value.to_string()).filter(|v| !v.is_empty()),
+        mirror: false,
+        no_connects: vec![],
+    };
+    ok(e, place).created[0].clone()
+}
+
+/// ADR-0130: a tolerance in the value text becomes a field of its own.
+#[test]
+fn a_tolerance_is_stored_beside_the_value() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let r = place_part(&mut e, "R_0603", "49.9 1%", 60.0);
+    let set = |value: &str, tolerance_pct| C::SetSymbolValue {
+        symbol_id: r.clone(),
+        value: value.into(),
+        tolerance_pct,
+    };
+    let now = |e: &Engine| {
+        let s = &e.project().schematic.symbols[&r];
+        (s.value.clone(), s.tolerance_pct)
+    };
+    assert_eq!(now(&e), ("49.9".into(), Some(1.0)));
+    ok(&mut e, set("10k 0.1%", None));
+    assert_eq!(now(&e), ("10k".into(), Some(0.1)));
+    ok(&mut e, set("22k", None));
+    assert_eq!(now(&e), ("22k".into(), Some(0.1)), "not stated: kept");
+    ok(&mut e, set("22k", Some(5.0)));
+    assert_eq!(now(&e), ("22k".into(), Some(5.0)));
+    ok(&mut e, set("22k", Some(0.0)));
+    assert_eq!(now(&e), ("22k".into(), None));
+    assert!(!run(&mut e, set("22k 1%", Some(5.0))).accepted);
+    assert!(!run(&mut e, set("22k", Some(-1.0))).accepted);
+    let rev = e.project().revision;
+    assert!(e.undo(rev, &Actor::human()).accepted);
+    assert_eq!(now(&e), ("22k".into(), Some(5.0)));
+}
+
+/// ADR-0130: a pin use is checked against what the library says the pin can do.
+#[test]
+fn a_pin_use_must_be_one_the_pin_can_have() {
+    use eak_core::{PinType, PinUse};
+    let mut e = Engine::in_memory(Project::new("x"));
+    let chip = place_part(&mut e, "ATTINY85_SOIC-8", "", 60.0);
+    let amp = place_part(&mut e, "MCP6001_SOT-23-5", "", 120.0);
+    let set = |symbol: &str, pin: &str, pin_use| C::SetPinUse {
+        symbol_id: symbol.into(),
+        pin: pin.into(),
+        pin_use,
+    };
+    let kind = |e: &Engine| {
+        let p = e.project();
+        let s = &p.schematic.symbols[&chip];
+        s.pin_type(p.library[&s.component_id].pin("5").unwrap())
+    };
+    ok(&mut e, set(&chip, "5", Some(PinUse::Input)));
+    assert_eq!(kind(&e), PinType::Input);
+    let again = run(&mut e, set(&chip, "5", Some(PinUse::Input)));
+    assert!(matches!(again.error, Some(CommandError::NothingTo(_))));
+    ok(&mut e, set(&chip, "5", None));
+    assert_eq!(kind(&e), PinType::Bidirectional);
+
+    // Pin 3 of the amplifier is an input, pin 1 its output, pin 5 its supply.
+    for (pin, used) in [
+        ("3", PinUse::Output),
+        ("1", PinUse::Input),
+        ("5", PinUse::Input),
+    ] {
+        let r = run(&mut e, set(&amp, pin, Some(used)));
+        let Some(CommandError::Invalid(why)) = r.error else {
+            panic!("pin {pin} as {used:?} must be refused");
+        };
+        assert!(why.contains("in the library"), "{why}");
+    }
+    let missing = run(&mut e, set(&chip, "99", Some(PinUse::Input)));
+    assert!(matches!(missing.error, Some(CommandError::NotFound(_))));
+}
+
+/// ADR-0130: only a person declares the output of a converter, and only a possible one.
+#[test]
+fn a_converter_output_is_a_persons_declaration() {
+    let mut e = Engine::in_memory(Project::new("x"));
+    let u = place_part(&mut e, "LMR33630_HSOIC-8", "", 60.0);
+    let l = place_part(&mut e, "L_SRP1038A", "", 120.0);
+    for (symbol, pin, net) in [
+        (&u, "2", "VIN"),
+        (&u, "8", "SW"),
+        (&u, "1", "GND"),
+        (&l, "1", "SW"),
+        (&l, "2", "VOUT"),
+    ] {
+        ok(
+            &mut e,
+            C::LabelPin {
+                symbol_id: symbol.clone(),
+                pin: pin.into(),
+                name: net.into(),
+                kind: LabelKind::Net,
+                scope: Default::default(),
+                power_style: None,
+            },
+        );
+    }
+    let set = |net: &str| C::SetConverterOutput {
+        symbol_id: u.clone(),
+        net: Some(net.into()),
+    };
+    let by_agent = |e: &mut Engine, command: C| {
+        e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::agent("a"),
+            command,
+            approval: Some(Approval {
+                approved_by: "harness".into(),
+                max_class: OperationClass::Destructive,
+                note: String::new(),
+            }),
+        })
+    };
+    let batch = C::Batch {
+        commands: vec![set("VOUT")],
+        label: None,
+    };
+    for command in [set("VOUT"), batch] {
+        let r = by_agent(&mut e, command);
+        let why = r.error.expect("refused").to_string();
+        assert!(why.contains("eak converter-output U1 VOUT"), "{why}");
+    }
+    for (net, why) in [
+        ("GND", "ground"),
+        ("VIN", "input"),
+        ("SW", "switch node"),
+        ("NONE", "no such net"),
+    ] {
+        let r = run(&mut e, set(net));
+        let said = r.error.expect("refused").to_string();
+        assert!(said.contains(why), "{net}: {said}");
+    }
+    ok(&mut e, set("VOUT"));
+    let s = &e.project().schematic.symbols[&u];
+    assert_eq!(s.converter_output.as_deref(), Some("VOUT"));
 }

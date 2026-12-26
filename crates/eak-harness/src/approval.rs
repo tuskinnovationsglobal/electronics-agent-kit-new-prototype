@@ -17,7 +17,9 @@ use crate::tools::{command_error, Fail};
 use eak_core::Project;
 use eak_engineering::{copper, netlist};
 use eak_runtime::store::{self, LockState};
-use eak_runtime::{command, delta, Command, CommandResponse, Engine, OperationClass};
+use eak_runtime::{
+    command, delta, Actor, Command, CommandRequest, CommandResponse, Engine, OperationClass,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, IsTerminal, Write};
@@ -609,6 +611,57 @@ pub(crate) fn allow_cli(ctx: &CallContext, minutes: Option<&str>) -> i32 {
         }
         Err(Fail(_, m, _)) => {
             eprintln!("eak allow-destructive: {m}");
+            1
+        }
+    }
+}
+
+/// `eak converter-output <REFDES> <NET|none>`: a person names the output net of a converter that
+/// ERC-031 does not recognise (ADR-0130). The rule then checks that net.
+pub(crate) fn converter_output_cli(ctx: &CallContext, refdes: &str, net: &str) -> i32 {
+    let Some(dir) = ctx.project.dir.as_ref() else {
+        eprintln!("eak converter-output: no project (pass --project)");
+        return 2;
+    };
+    let mut engine = match Engine::open(dir, true) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("eak converter-output: {e}; close the project in EAK first");
+            return 1;
+        }
+    };
+    let mut symbols = engine.project().schematic.symbols.values();
+    let Some(symbol_id) = symbols.find(|s| s.refdes == refdes).map(|s| s.id.clone()) else {
+        eprintln!("eak converter-output: there is no part {refdes}");
+        return 1;
+    };
+    let net = Some(net.to_string()).filter(|n| n != "none");
+    match &net {
+        Some(n) => println!(
+            "This records YOUR statement that {n} is the output of {refdes}. ERC-031 then checks the capacitors of that net."
+        ),
+        None => println!("This forgets the declared output of {refdes}."),
+    }
+    let phrase = format!("output {refdes}");
+    let who = match confirmed("converter-output", &phrase) {
+        Ok(who) => who,
+        Err(code) => return code,
+    };
+    let mut actor = Actor::human();
+    actor.name = who.trim_start_matches("human:").into();
+    let done = engine.execute(CommandRequest {
+        expected_revision: engine.project().revision,
+        actor,
+        command: Command::SetConverterOutput { symbol_id, net },
+        approval: None,
+    });
+    match done.error {
+        None => {
+            println!("recorded at revision {}", done.revision_after);
+            0
+        }
+        Some(e) => {
+            eprintln!("eak converter-output: {e}");
             1
         }
     }
