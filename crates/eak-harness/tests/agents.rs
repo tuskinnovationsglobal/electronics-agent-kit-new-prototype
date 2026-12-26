@@ -1,113 +1,127 @@
 //! `eak agent` end to end (ADR-0129): the real `eak` program against a real control API and real
-//! terminal sessions. The agent is a stand-in script (sh, on Windows PowerShell) that reports through `eak agent hook`,
-//! as Claude Code does through the hooks EAK gives it. No model, no network, no sign-in.
+//! terminal sessions. The agent is a stand-in program that reports through `eak agent hook`, as Claude
+//! Code does through the hooks EAK gives it. No model, no network, no sign-in.
 
 use eak_terminal::api::{request, serve};
 use eak_terminal::{AgentPlan, AgentRequest, AgentToolInfo, Launcher, Manager};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const EAK: &str = env!("CARGO_BIN_EXE_eak");
 
-/// Each line typed is one turn. `ask` asks a person first, `fail` ends in an error, `quit` ends.
-#[cfg(windows)]
-const STAND_IN: &str = r#"
-param([string]$Brief)
-$esc = [char]27
-# No cmdlets: finding the module of the first one takes PowerShell many seconds on some computers.
-function Say($text) { if ($env:EAK_BIN) { $text | & $env:EAK_BIN agent hook } }
-function Turn($line) {
-  Say '{"hook_event_name":"UserPromptSubmit","prompt":"private"}'
-  [Console]::Write("$esc[2Kworking...`r")
-  [Threading.Thread]::Sleep(1000)
-  if ($line -eq 'ask') {
-    Say '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"private"}}'
-    [Console]::WriteLine('May I? (y/n)')
-    [void][Console]::ReadLine()
-  }
-  if ($line -eq 'fail') { Say '{"hook_event_name":"StopFailure","error":"rate_limit"}'; return }
-  if ($line -eq 'quit') { exit 0 }
-  [Console]::WriteLine("$esc[2Kdid $line")
-  Say ('{"hook_event_name":"Stop","last_assistant_message":"did ' + $line + '"}')
-}
-[Console]::WriteLine("stand-in agent $env:EAK_SESSION_AGENT")
-Say '{"hook_event_name":"SessionStart","source":"startup"}'
-if ($Brief) { Turn $Brief }
-[Console]::Write('> ')
-while ($null -ne ($line = [Console]::ReadLine())) { Turn $line; [Console]::Write('> ') }
-"#;
-#[cfg(windows)]
-const RUNNER: &[&str] = &[
-    "powershell.exe",
-    "-NoProfile",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-File",
-];
 #[cfg(windows)]
 const BROKEN: &[&str] = &["cmd.exe", "/c", "echo no licence here& exit 3"];
 #[cfg(unix)]
-const RUNNER: &[&str] = &["/bin/sh"];
-#[cfg(unix)]
 const BROKEN: &[&str] = &["/bin/sh", "-c", "echo no licence here; exit 3"];
-#[cfg(unix)]
-const STAND_IN: &str = r#"
-say() { [ -z "$EAK_BIN" ] || printf '%s' "$1" | "$EAK_BIN" agent hook; }
-turn() {
-  say '{"hook_event_name":"UserPromptSubmit","prompt":"private"}'
-  printf '\033[2Kworking...\r'
-  sleep 1
-  case "$1" in
-    ask)
-      say '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"private"}}'
-      echo "May I? (y/n)"
-      IFS= read -r answer ;;
-    fail) say '{"hook_event_name":"StopFailure","error":"rate_limit"}'; return ;;
-    quit) exit 0 ;;
-  esac
-  printf '\033[2Kdid %s\n' "$1"
-  say "{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"did $1\"}"
-}
-echo "stand-in agent $EAK_SESSION_AGENT"
-say '{"hook_event_name":"SessionStart","source":"startup"}'
-[ -z "$1" ] || turn "$1"
-printf '> '
-while IFS= read -r line; do turn "$line"; printf '> '; done
-"#;
 
-struct StandIn(PathBuf);
+/// The stand-in agent: this test program, started again in a terminal session by [`StandIn`]. Run
+/// as a test it does nothing. Each line typed is one turn; `ask` asks a person first, `fail` ends
+/// in an error, `quit` ends the program. `STAND_IN` is `hooks` or `mute`.
+#[test]
+fn stand_in_agent() {
+    let Ok(kind) = std::env::var("STAND_IN") else {
+        return;
+    };
+    let say = |event: Value| {
+        if kind == "hooks" {
+            hook(&event, &[]);
+        }
+    };
+    let line = || {
+        let mut line = String::new();
+        match std::io::stdin().read_line(&mut line) {
+            Ok(n) if n > 0 => line.trim().to_string(),
+            _ => std::process::exit(0),
+        }
+    };
+    let turn = |text: &str| {
+        say(json!({"hook_event_name": "UserPromptSubmit", "prompt": "private"}));
+        print!("working...\r");
+        std::io::stdout().flush().unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        match text {
+            "ask" => {
+                say(json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                    "tool_input": {"command": "private"}}));
+                println!("May I? (y/n)");
+                line();
+            }
+            "fail" => {
+                say(json!({"hook_event_name": "StopFailure", "error": "rate_limit"}));
+                return;
+            }
+            "quit" => std::process::exit(0),
+            _ => {}
+        }
+        println!("{:<20}", format!("did {text}"));
+        say(json!({"hook_event_name": "Stop", "last_assistant_message": format!("did {text}")}));
+    };
+    let name = std::env::var("EAK_SESSION_AGENT").unwrap_or_default();
+    println!("stand-in agent {name}");
+    say(json!({"hook_event_name": "SessionStart", "source": "startup"}));
+    let brief = std::env::args().skip_while(|a| a != "--brief").nth(1);
+    if let Some(brief) = brief {
+        turn(&brief);
+    }
+    loop {
+        print!("> ");
+        std::io::stdout().flush().unwrap();
+        turn(&line());
+    }
+}
+
+/// Run `eak agent hook` as a tool does: the event on stdin, no shell between.
+fn hook(event: &Value, env: &[(&str, &str)]) -> Output {
+    let mut child = Command::new(EAK)
+        .args(["agent", "hook"])
+        .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // With the mark PowerShell can put before what it pipes.
+    let mut stdin = child.stdin.take().unwrap();
+    write!(stdin, "\u{feff}{event}").unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+struct StandIn;
 
 impl Launcher for StandIn {
     fn tools(&self) -> Vec<AgentToolInfo> {
         vec![AgentToolInfo {
             id: "stand-in".into(),
             label: "Stand-in".into(),
-            path: Some(RUNNER[0].into()),
+            path: Some("this test".into()),
             models: vec![],
             state_from: "hook",
         }]
     }
 
     fn plan(&self, r: &AgentRequest) -> Result<AgentPlan, String> {
-        let words: &[&str] = match r.tool.as_str() {
-            "stand-in" | "mute" => RUNNER,
-            "broken" => BROKEN,
-            "missing" => &["/no/such/program"],
+        let own = std::env::current_exe().unwrap().display().to_string();
+        let mut argv: Vec<String> = match r.tool.as_str() {
+            "stand-in" | "mute" => [own.as_str(), "stand_in_agent", "--exact", "--nocapture"]
+                .map(String::from)
+                .to_vec(),
+            "broken" => BROKEN.iter().map(|w| w.to_string()).collect(),
+            "missing" => vec!["/no/such/program".into()],
             other => return Err(format!("no tool named `{other}`; there are: stand-in")),
         };
-        let mut argv: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-        if words == RUNNER {
-            argv.push(self.0.display().to_string());
-            argv.extend(r.brief.clone());
+        if let Some(brief) = &r.brief {
+            // The test runner takes what follows as more names of tests.
+            argv.extend(["--".into(), "--brief".into(), brief.clone()]);
         }
         let hooks = r.tool == "stand-in";
-        let mut env = vec![("EAK_SESSION_AGENT".to_string(), r.name.clone())];
-        if hooks {
-            env.push(("EAK_BIN".into(), EAK.into()));
-        }
+        let env = vec![
+            ("EAK_SESSION_AGENT".to_string(), r.name.clone()),
+            ("STAND_IN".into(), if hooks { "hooks" } else { "mute" }.into()),
+        ];
         Ok(AgentPlan {
             argv,
             env,
@@ -129,19 +143,13 @@ impl App {
         let dir = std::env::temp_dir().join(format!("eak-agents-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join(if cfg!(windows) {
-            "agent.ps1"
-        } else {
-            "agent.sh"
-        });
-        std::fs::write(&script, STAND_IN).unwrap();
         let api = dir.join("terminal-api.json");
         let manager = Manager::new(Arc::new(|_| {}));
         manager.set_base_env(vec![(
             "EAK_TERMINAL_API_FILE".into(),
             api.display().to_string(),
         )]);
-        manager.set_launcher(Arc::new(StandIn(script)));
+        manager.set_launcher(Arc::new(StandIn));
         serve(Arc::clone(&manager), &api).unwrap();
         App { manager, dir, api }
     }
@@ -460,24 +468,17 @@ fn a_program_cannot_answer_for_a_person() {
 /// The hook command itself, as a tool runs it: it reports, prints nothing and is quick.
 #[test]
 fn a_hook_reports_and_stays_silent() {
-    use std::io::Write;
     let app = App::start("hook");
     let a = app.launch("plain", "mute", &[]);
     let start = Instant::now();
-    let mut hook = Command::new(EAK)
-        .args(["agent", "hook"])
-        .env("EAK_TERMINAL_API_FILE", &app.api)
-        .env("EAK_SESSION_ID", a["session_id"].to_string())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let said = r#"{"hook_event_name":"Stop","last_assistant_message":"all done"}"#;
-    // With the mark PowerShell can put before what it pipes.
-    let mut stdin = hook.stdin.take().unwrap();
-    write!(stdin, "\u{feff}{said}").unwrap();
-    drop(stdin);
-    let out = hook.wait_with_output().unwrap();
+    let api = app.api.display().to_string();
+    let session = a["session_id"].to_string();
+    let env = [
+        ("EAK_TERMINAL_API_FILE", api.as_str()),
+        ("EAK_SESSION_ID", session.as_str()),
+    ];
+    let said = json!({"hook_event_name": "Stop", "last_assistant_message": "all done"});
+    let out = hook(&said, &env);
     assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
     assert!(start.elapsed() < Duration::from_secs(20));
     let a = app.state("plain");
