@@ -257,6 +257,7 @@ fn moving_a_group_is_one_batch_of_member_moves() {
                 },
             ],
             label: Some("Move Group 1".into()),
+            reject_if_new: vec![],
         },
     );
     assert_eq!(e.project().schematic.groups, p.schematic.groups);

@@ -3,7 +3,8 @@
 //! stale revision.
 
 use eak_core::{Point, Rotation};
-use eak_desktop::eco::{sync_preview, sync_preview_export};
+use eak_desktop::eco::sync_preview;
+use eak_desktop::exports::update_pcb_report;
 use eak_desktop::workspace::operation_changes;
 use eak_desktop::*;
 use eak_runtime::command::Command as C;
@@ -56,6 +57,7 @@ fn apply_all() -> C {
     C::Batch {
         commands: vec![C::SyncSchematicToPcb],
         label: Some("Update PCB (ECO)".into()),
+        reject_if_new: vec![],
     }
 }
 
@@ -247,7 +249,7 @@ fn stale_preview_and_stale_apply_are_rejected() {
         .footprints
         .is_empty());
     assert!(
-        sync_preview_export(&s, rev, vec![]).is_err(),
+        update_pcb_report(&s, rev, vec![]).is_err(),
         "export is stale too"
     );
     close_project(&s).unwrap();
@@ -265,9 +267,19 @@ fn export_saves_the_engines_preview_as_evidence_without_applying() {
         assert!(r.accepted, "{:?}", r.error);
         rev = r.revision_after;
     }
-    let file = sync_preview_export(&s, rev, vec!["fp:R1".into()]).unwrap();
-    assert!(file.ends_with(&format!("eco-r{rev:06}.json")), "{file}");
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let ready = update_pcb_report(&s, rev, vec!["fp:R1".into()]).unwrap();
+    let file = d.join("evidence").join(format!("eco-r{rev:06}.json"));
+    assert!(!file.exists(), "nothing is recorded before it is saved");
+    let mine = d.join("report.json");
+    let saved = eak_desktop::export_save::ExportState::load(None)
+        .save(&ready.package, None, |_| Ok(Some(mine.clone())))
+        .unwrap()
+        .unwrap();
+    let saved = eak_desktop::exports::record(&s, ready, saved);
+    assert_eq!(saved.note, None);
+    let text = std::fs::read_to_string(&mine).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["kind"], "eco_preview");
     assert_eq!(v["revision"], rev);
     assert_eq!(v["excluded"][0], "fp:R1");
@@ -275,7 +287,7 @@ fn export_saves_the_engines_preview_as_evidence_without_applying() {
     let now = current_project(&s).unwrap().project;
     assert_eq!(now.revision, rev, "exporting applies nothing");
     assert!(now.pcb.footprints.is_empty());
-    assert!(sync_preview_export(&s, rev, vec!["x".repeat(300)]).is_err());
+    assert!(update_pcb_report(&s, rev, vec!["x".repeat(300)]).is_err());
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }

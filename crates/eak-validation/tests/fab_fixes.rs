@@ -254,6 +254,7 @@ fn hand_placed_copper_is_accepted_and_names_the_rules_it_breaks() {
             },
         ],
         label: None,
+        reject_if_new: vec![],
     };
     let r = run(&mut obstacle_board(), swap);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);

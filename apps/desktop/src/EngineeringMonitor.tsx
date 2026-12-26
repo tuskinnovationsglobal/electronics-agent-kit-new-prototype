@@ -18,7 +18,7 @@ interface Props {
   onObject?: (finding: Finding, check: Check, id: Id) => void;
   /** Id of the finding last navigated to; its measured/required detail is expanded. */
   activeFinding?: string | null;
-  /** Re-run the check on the current revision and write its report into the project's output folder. */
+  /** Re-run the check on the current revision and save its report where the person chooses. */
   onExport?: (check: Check, format: FindingsFormat) => void;
   /** Why exporting is unavailable right now (no project folder, an operation running); null when it is available. */
   exportBlocked?: string | null;
@@ -107,6 +107,7 @@ export function FindingDetail({ f }: { f: Finding }) {
 const OUTCOME_TEXT = {
   NO_ERRORS_IN_IMPLEMENTED_CHECKS: "No errors in implemented checks (not proof of a correct design)",
   ERRORS: "Errors found",
+  INCOMPLETE: "Only part of the checks ran",
 } as const;
 
 function ReportSection({
@@ -198,7 +199,7 @@ function ReportSection({
                 key={fmt}
                 type="button"
                 disabled={!!exportBlocked}
-                title={exportBlocked ?? `Re-run ${title} on revision ${snapshot.project.revision} and write its report as ${fmt.toUpperCase()} into the project's output folder`}
+                title={exportBlocked ?? `Re-run ${title} on revision ${snapshot.project.revision} and save its report as ${fmt.toUpperCase()}`}
                 onClick={() => onExport(check, fmt)}
               >
                 Export {fmt.toUpperCase()}

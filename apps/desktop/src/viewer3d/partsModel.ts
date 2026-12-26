@@ -154,6 +154,19 @@ export class PartsModel {
     return group;
   }
 
+  /** What the last `build` put on the graphics card: one draw call per mesh, triangles over all instances. */
+  stats(): { parts: number; drawCalls: number; triangles: number; uniqueTriangles: number } {
+    let [drawCalls, triangles, uniqueTriangles] = [0, 0, 0];
+    this.group?.children.forEach((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const one = (o.geometry as THREE.BufferGeometry).getAttribute("position").count / 3;
+      drawCalls += 1;
+      uniqueTriangles += one;
+      triangles += one * (o instanceof THREE.InstancedMesh ? o.count : 1);
+    });
+    return { parts: this.placed.size, drawCalls, triangles, uniqueTriangles };
+  }
+
   /** A tinted copy of one generated part for the selection and hover overlay (shares geometry). */
   ghost(footprintId: string, material: THREE.Material): THREE.Group | null {
     const p = this.placed.get(footprintId);

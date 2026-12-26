@@ -137,10 +137,9 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
   };
 
   const exportLibrary = async () => {
-    const folder = await pickFolder("Choose where to save the library file");
-    if (!folder) return;
     try {
-      setMsg([`Saved ${await api.userLibraryExport(exportLib, folder)}`]);
+      const saved = await api.userLibraryExport(exportLib);
+      if (saved) setMsg([`Saved ${saved.path}`]);
     } catch (e) {
       setMsg([String(e)]);
     }
