@@ -315,7 +315,11 @@ mod tests {
             p.pcb.board.outline = corners.map(|(x, y)| Point::mm(x, y)).to_vec();
             let def = eak_core::builtin::get("R_0603").unwrap();
             p.library.insert(def.id.clone(), def.clone());
-            for (refdes, x, net) in [("R1", 8.0, "NEAR"), ("R2", 32.0, "FAR"), ("R3", -30.0, "OFF")] {
+            for (refdes, x, net) in [
+                ("R1", 8.0, "NEAR"),
+                ("R2", 32.0, "FAR"),
+                ("R3", -30.0, "OFF"),
+            ] {
                 let part = FootprintInstance {
                     id: refdes.into(),
                     symbol_id: format!("sym-{refdes}"),
@@ -348,7 +352,9 @@ mod tests {
             args["formats"] = json!(["svg"]);
             let r = self.call(args);
             assert_eq!(r["ok"], true, "{r}");
-            let path = r["result"]["views"][0]["files"][0]["path"].as_str().unwrap();
+            let path = r["result"]["views"][0]["files"][0]["path"]
+                .as_str()
+                .unwrap();
             (r["result"].clone(), std::fs::read_to_string(path).unwrap())
         }
     }
@@ -364,8 +370,13 @@ mod tests {
     }
 
     fn box_mm(v: &Value) -> [i64; 4] {
-        [&v["min"]["x"], &v["min"]["y"], &v["max"]["x"], &v["max"]["y"]]
-            .map(|x| x.as_i64().unwrap() / 1_000_000)
+        [
+            &v["min"]["x"],
+            &v["min"]["y"],
+            &v["max"]["x"],
+            &v["max"]["y"],
+        ]
+        .map(|x| x.as_i64().unwrap() / 1_000_000)
     }
 
     #[test]
@@ -382,9 +393,16 @@ mod tests {
             assert_eq!(box_mm(&r["drawn_bbox"]), [2, 4, 14, 16], "{r}");
             assert!(draws(&svg, "R1") && !draws(&svg, "R2"), "{r}");
             let path = r["views"][0]["files"][0]["path"].as_str().unwrap();
-            assert!(path.contains("-detail"), "the whole board keeps its file: {path}");
+            assert!(
+                path.contains("-detail"),
+                "the whole board keeps its file: {path}"
+            );
         }
-        for wrong in [json!([0, 0, 0, 5]), json!({"min": {"x": 0, "y": 0}}), json!([1, 2])] {
+        for wrong in [
+            json!([0, 0, 0, 5]),
+            json!({"min": {"x": 0, "y": 0}}),
+            json!([1, 2]),
+        ] {
             let r = b.call(json!({"region": wrong}));
             assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
         }
@@ -443,7 +461,13 @@ mod tests {
         assert_eq!(svg.matches("zone-unfilled").count(), 1);
         let listed = r["unfilled_zones"].as_array().unwrap();
         assert_eq!(listed.len(), 1, "{r}");
-        assert_eq!((&listed[0]["zone_id"], &listed[0]["net"]), (&json!("empty"), &json!("NOWHERE")));
-        assert!(listed[0]["why"].as_str().unwrap().contains("its net"), "{r}");
+        assert_eq!(
+            (&listed[0]["zone_id"], &listed[0]["net"]),
+            (&json!("empty"), &json!("NOWHERE"))
+        );
+        assert!(
+            listed[0]["why"].as_str().unwrap().contains("its net"),
+            "{r}"
+        );
     }
 }

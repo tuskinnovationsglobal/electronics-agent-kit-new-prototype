@@ -776,7 +776,10 @@ mod tests {
         let r = ask(json!({"floor_zone": "right"}));
         assert_eq!(r["matching"]["findings"], 1, "{r}");
         let f = &r["findings"][0];
-        assert_eq!((&f["objects"][0], &f["floor_zone"]), (&json!("via_r"), &json!("RIGHT")));
+        assert_eq!(
+            (&f["objects"][0], &f["floor_zone"]),
+            (&json!("via_r"), &json!("RIGHT"))
+        );
         assert!(f["zone"].is_null(), "a via is on no sheet: {f}");
         assert_eq!(r["errors"], 2, "the totals stay those of the report");
         let r = ask(json!({"floor_zone": "NOWHERE"}));
@@ -787,9 +790,16 @@ mod tests {
         let found = r["findings"].as_array().unwrap();
         assert!(!found.is_empty(), "{r}");
         for f in found {
-            assert_eq!((&f["zone"], &f["floor_zone"]), (&json!(sheet), &json!("LEFT")));
+            assert_eq!(
+                (&f["zone"], &f["floor_zone"]),
+                (&json!(sheet), &json!("LEFT"))
+            );
         }
-        let r = b.ok("alpha", "run_check", json!({"check": "drc", "zone": "LEFT"}));
+        let r = b.ok(
+            "alpha",
+            "run_check",
+            json!({"check": "drc", "zone": "LEFT"}),
+        );
         assert_eq!(r["reports"][0]["matching"]["findings"], 0, "{r}");
         // A finding of the schematic has a place on a sheet, not on the board.
         let r = b.ok("alpha", "run_check", json!({"check": "erc", "full": true}));

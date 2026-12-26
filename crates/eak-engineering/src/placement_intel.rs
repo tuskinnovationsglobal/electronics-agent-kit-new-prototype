@@ -691,8 +691,7 @@ struct ServedPads {
 /// What `decoupling::served_pins` knows (ADR-0113), by the footprint of the capacitor.
 fn served_pads(p: &Project) -> BTreeMap<Id, ServedPads> {
     let parts = p.pcb.footprints.values();
-    let of: BTreeMap<&str, &FootprintInstance> =
-        parts.map(|f| (f.symbol_id.as_str(), f)).collect();
+    let of: BTreeMap<&str, &FootprintInstance> = parts.map(|f| (f.symbol_id.as_str(), f)).collect();
     let served = decoupling::served_pins(p, &netlist::build(p)).into_iter();
     served
         .filter_map(|(cap, s)| {
@@ -2079,8 +2078,9 @@ mod tests {
             }
         }
         let cap = eak_core::builtin::get("C_0603").unwrap();
-        p.pcb.board.outline =
-            [(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)].map(|(x, y)| Point::mm(x, y)).into();
+        p.pcb.board.outline = [(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .into();
         let sheet = p.schematic.sheets.keys().next().unwrap().clone();
         for (k, (refdes, x, y)) in parts.iter().enumerate() {
             let (def, nets) = match refdes.starts_with('U') {
@@ -2149,10 +2149,15 @@ mod tests {
     fn a_capacitor_is_measured_to_the_supply_pad_it_stands_at() {
         // Pin 8 is on the right and pin 1 on the left.
         let p = supplied(&[("U1", 20.0, 20.0), ("C1", 25.0, 21.9), ("C2", 15.0, 21.9)]);
-        assert_eq!((anchor(&p, "C1"), anchor(&p, "C2")), ("U1.8".into(), "U1.1".into()));
+        assert_eq!(
+            (anchor(&p, "C1"), anchor(&p, "C2")),
+            ("U1.8".into(), "U1.1".into())
+        );
         // Before a placement each pad still gets its own.
         let pl = plan(&p);
-        let pads: BTreeSet<&str> = ["fp-C1", "fp-C2"].map(|c| pl.anchors[c][0].pad.as_str()).into();
+        let pads: BTreeSet<&str> = ["fp-C1", "fp-C2"]
+            .map(|c| pl.anchors[c][0].pad.as_str())
+            .into();
         assert_eq!(pads, ["1", "8"].into());
     }
 
@@ -2170,7 +2175,10 @@ mod tests {
         assert_eq!(anchor(&p, "C1"), "U2.8");
         assert_eq!(plan(&p).anchors["fp-C1"][0].footprint_id, "fp-U2");
         let rules: Vec<String> = analyze(&p).findings.into_iter().map(|f| f.rule).collect();
-        assert!(rules.contains(&"PLACE-DECAP-DISTANCE".to_string()), "{rules:?}");
+        assert!(
+            rules.contains(&"PLACE-DECAP-DISTANCE".to_string()),
+            "{rules:?}"
+        );
     }
 
     #[test]

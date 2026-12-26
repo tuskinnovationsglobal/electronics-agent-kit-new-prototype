@@ -469,12 +469,18 @@ fn cli_converter_output_reads_its_arguments_and_needs_a_person() {
     for few in [&[][..], &["U1"][..]] {
         let (code, said, shown) = run(few);
         assert_ne!(code, 0);
-        assert!(format!("{said}{shown}").contains("<REFDES> <NET|none>"), "{said}{shown}");
+        assert!(
+            format!("{said}{shown}").contains("<REFDES> <NET|none>"),
+            "{said}{shown}"
+        );
     }
     let (code, said, _) = run(&["U9", "VOUT"]);
     assert_eq!(code, 1);
     assert!(said.contains("there is no part U9"), "{said}");
-    for (net, what) in [("VOUT", "VOUT is the output of U1"), ("none", "forgets the declared output of U1")] {
+    for (net, what) in [
+        ("VOUT", "VOUT is the output of U1"),
+        ("none", "forgets the declared output of U1"),
+    ] {
         let (code, said, shown) = run(&["U1", net]);
         assert_eq!(code, 1, "{said}");
         assert!(shown.contains(what), "{shown}");

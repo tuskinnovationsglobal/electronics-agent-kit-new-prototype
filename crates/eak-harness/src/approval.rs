@@ -769,7 +769,11 @@ mod tests {
             })
         };
         for (part, x, pins) in [
-            ("LMR33630_HSOIC-8", 50_800_000, vec![("2", "VIN"), ("8", "SW"), ("1", "GND")]),
+            (
+                "LMR33630_HSOIC-8",
+                50_800_000,
+                vec![("2", "VIN"), ("8", "SW"), ("1", "GND")],
+            ),
             ("L_SRP1038A", 127_000_000, vec![("1", "SW"), ("2", "VOUT")]),
         ] {
             let place = json!({"type": "PlaceSymbol", "component_id": part,
@@ -777,14 +781,18 @@ mod tests {
             let r = run(&mut e, serde_json::from_value(place).unwrap());
             assert!(r.accepted, "{:?}", r.error);
             for (pin, net) in pins {
-                let label = json!({"type": "LabelPin", "symbol_id": r.created[0], "pin": pin, "name": net});
+                let label =
+                    json!({"type": "LabelPin", "symbol_id": r.created[0], "pin": pin, "name": net});
                 let r = run(&mut e, serde_json::from_value(label).unwrap());
                 assert!(r.accepted, "{:?}", r.error);
             }
         }
         let recorded = |e: &Engine| {
             let mut all = e.project().schematic.symbols.values();
-            all.find(|s| s.refdes == "U1").unwrap().converter_output.clone()
+            all.find(|s| s.refdes == "U1")
+                .unwrap()
+                .converter_output
+                .clone()
         };
         for (net, after) in [("VOUT", Some("VOUT")), ("none", None)] {
             let command = converter_output(e.project(), "U1", net).unwrap();

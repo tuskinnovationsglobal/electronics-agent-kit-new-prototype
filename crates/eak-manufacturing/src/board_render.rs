@@ -212,9 +212,9 @@ pub fn unfilled<'a>(p: &'a Project, geo: &BoardGeometry) -> Vec<(&'a Zone, &'sta
         match view {
             None => Some("its outline is no usable polygon"),
             Some(v) if !v.rects.is_empty() => None,
-            Some(v) if v.removed_islands > 0 => {
-                Some("it touches no pad, track or via of its net on this layer, so its fill was removed")
-            }
+            Some(v) if v.removed_islands > 0 => Some(
+                "it touches no pad, track or via of its net on this layer, so its fill was removed",
+            ),
             Some(_) => Some("nothing is left of it after clearances, keep-outs and the board edge"),
         }
     };
