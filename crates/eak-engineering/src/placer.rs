@@ -15,7 +15,7 @@
 //! Costs are integers and parts are ordered by reference designator, so the same board always
 //! places the same way: there is no random step.
 
-use crate::courtyards::{meeting, Standing};
+use crate::courtyards::{meeting, Clash, Standing};
 use crate::placement_intel::{self as intel, Facing, Role};
 use crate::silk;
 use eak_core::geom::{
@@ -692,7 +692,9 @@ impl<'a> Model<'a> {
                 if hit && (part.shaped || other.shaped) {
                     let (a, b) = (part.standing(s, gap), other.standing(o, gap));
                     hit = if s.side == o.side {
-                        meeting(&a, &b).is_some()
+                        // An assumed height is good enough for a proposal; DRC-007 names it.
+                        let met = meeting(&a, &b);
+                        met.is_some_and(|m| !matches!(m.clash, Clash::Assumed { .. }))
                     } else {
                         a.area.meets(&b.area)
                     };
