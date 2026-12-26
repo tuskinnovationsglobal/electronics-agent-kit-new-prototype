@@ -398,7 +398,7 @@ mod tests {
         let args = json!({"count": 4, "reset": true});
         let r = call(&mut e, &ctx, "SetLayerCount", args);
         assert_eq!(r["ok"], true, "{r}");
-        let pair = json!({"positive": "D_P", "negative": "D_N", "target_zdiff_ohm": 100.0});
+        let pair = json!({"positive": "N_R1_1", "negative": "N_R1_2", "target_zdiff_ohm": 100.0});
         let r = call(&mut e, &ctx, "SetDiffPair", json!({"rule": pair}));
         assert_eq!(r["ok"], true, "{r}");
         let v = status(&e)["controlled_impedance"].clone();
