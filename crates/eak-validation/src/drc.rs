@@ -1054,7 +1054,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         rule("DRC-011", "Missing footprints", "", "EAK"),
         rule("DRC-012", "Dangling tracks", "", "EAK"),
         rule("DRC-013", "Zone islands", "", "EAK"),
-        rule("DRC-014", "Thermal-relief spokes", format!("4 axis spokes per same-net pad; gap = zone clearance; spoke = net-class track width (≥ {}); ≥ {MIN_SPOKES} must land in fill; a spoke that cannot be min track width wide is left out of the fill; connected spoke width vs declared net current", mm(c.min_track_width as f64)), "EAK relief geometry; current sizing IPC-2221 (via DESK audit; verified_against_standard = false)"),
+        rule("DRC-014", "Thermal-relief spokes", format!("4 axis spokes per same-net pad; gap = zone clearance; spoke = net-class track width (≥ {}); ≥ {MIN_SPOKES} must land in fill; a spoke that cannot be min track width wide is left out of the fill; connected spoke width vs the current of the part, for pads in the current path; pads of parts carrying 2 A or more join solidly", mm(c.min_track_width as f64)), "EAK relief geometry; current sizing IPC-2221 (via DESK audit; verified_against_standard = false)"),
         rule("DRC-015", "Silkscreen over soldermask openings", format!("legend ink ≥ {} from pad openings (mask expansion {})", mm(silk::MASK_CLEARANCE as f64), mm(p.manufacturing.mask_expansion as f64)), "EAK default (common fabricator practice, not an IPC value; unverified)"),
         rule("DRC-016", "Copper on layers of the stackup", "tracks, zones and via spans must use layers the stackup has", "EAK"),
         rule("DRC-017", "Plane layers carry a zone", "every plane layer needs at least one zone", "EAK"),
@@ -1160,7 +1160,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     ];
     let mut limitations: Vec<String> = vec![
         "Zone fill connectivity is evaluated on a 0.1 mm raster; necks narrower than the raster may be misjudged".into(),
-        "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet); vias and tracks connect solidly".into(),
+        "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet; pads of power parts carrying 2 A or more connect solidly); vias and tracks connect solidly".into(),
         "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
         "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
         "The autorouter routes every signal layer with through vias, and blind/buried vias of an allowed span (SetViaSpans) only where a through via does not fit. Via aspect ratio and drill-to-layer-span limits are not checked".into(),
@@ -1500,6 +1500,10 @@ pub const MIN_SPOKES: usize = 2;
 fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
     let c = &p.constraints;
     let mut f = Vec::new();
+    // With the power parts of the net known, only their pads carry the load: a capacitor or a gate
+    // resistor on the same net does not.
+    let known = !power_path::of_board(p).trunk_terminals(&fill.net).is_empty();
+    let power = current::power_pads(p);
     for rel in &fill.reliefs {
         let name = p
             .pcb
@@ -1538,7 +1542,12 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                 ));
             }
         }
-        let Some(&amps) = c.net_currents_a.get(&fill.net) else {
+        let amps = if known {
+            power.get(&(rel.footprint_id.clone(), rel.pad.clone()))
+        } else {
+            c.net_currents_a.get(&fill.net)
+        };
+        let Some(&amps) = amps else {
             continue;
         };
         if n == 0 {
@@ -1559,7 +1568,7 @@ fn thermal_reliefs(p: &Project, fill: &copper::ZoneFill) -> Vec<Finding> {
                         // current is only an upper bound (e.g. every decoupling-cap pad on a
                         // 3 A pour). Widen the zone net class to raise the spoke width.
                         Warning,
-                        format!("thermal relief of {name} has {n} spoke(s) totalling {have:.3} mm but {amps:.2} A on {} needs ≥ {req:.3} mm if the full declared net current flows through this pad: verify the pad current or widen the {} net class (IPC-2221 applied to the spoke cross-section; table not verified against standard text)", fill.net, fill.net),
+                        format!("thermal relief of {name} has {n} spoke(s) totalling {have:.3} mm but {amps:.2} A on {} needs ≥ {req:.3} mm if all of it flows through this pad: verify the pad current or widen the {} net class (IPC-2221 applied to the spoke cross-section; table not verified against standard text)", fill.net, fill.net),
                         objs.clone(),
                         Some(rel.center),
                     ));

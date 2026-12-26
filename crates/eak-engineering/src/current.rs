@@ -213,17 +213,25 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
 /// From this current on a pad joins its pour without thermal relief.
 pub const SOLID_FROM_A: f64 = 2.0;
 
-/// Pads that join a pour of their net solidly, as (footprint, pad), with the current of the part (A): the pads the load current of a
-/// power part runs through, its ground pads included. Four spokes would carry a few amps at most
-/// and keep the heat in the part. The price is a pad that needs more heat to solder.
+/// Pads that join a pour of their net solidly: those of [`power_pads`] from [`SOLID_FROM_A`] on.
+/// Four spokes would carry a few amps at most and keep the heat in the part. The price is a pad
+/// that needs more heat to solder.
 pub fn solid_pads(p: &Project) -> BTreeMap<(Id, String), f64> {
+    let mut pads = power_pads(p);
+    pads.retain(|_, amps| *amps >= SOLID_FROM_A);
+    pads
+}
+
+/// The pads the load current of a power part runs through, its ground pads included, as
+/// (footprint, pad), with the current of the part (A). Only parts with a known current.
+pub fn power_pads(p: &Project) -> BTreeMap<(Id, String), f64> {
     let path = power_path::of_board(p);
     let currents = net_currents(p, &path);
     let mut out = BTreeMap::new();
-    // The largest current on the nets of a part, when it is a strong one.
+    // The largest current on the nets of a part.
     let most = |ends: &[&power_path::End]| {
         let all = ends.iter().filter_map(|x| currents.get(&x.net)).map(|c| c.amps);
-        all.reduce(f64::max).filter(|a| *a >= SOLID_FROM_A)
+        all.reduce(f64::max)
     };
     let mut add = |part: &Id, end: &power_path::End, amps: f64| {
         for pad in &end.pads {
