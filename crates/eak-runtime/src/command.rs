@@ -744,6 +744,15 @@ pub enum Command {
     DeleteDiffPair {
         net: String,
     },
+    /// Declare nets whose track lengths have to match (schema v14, ADR-0099); replaces the group of
+    /// the same name.
+    SetLengthGroup {
+        rule: LengthGroupRule,
+    },
+    /// Remove the length group `name`.
+    DeleteLengthGroup {
+        name: String,
+    },
     /// Replace the via spans the router may use besides through vias (schema v8, ADR-0055).
     SetViaSpans {
         #[serde(default)]
@@ -823,6 +832,10 @@ pub struct AutoRouteOptions {
     /// not depend on the machine).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<u64>,
+    /// Seconds after which the search stops with what it has routed (default 120, or 0.4 for each pad with a
+    /// net if that is more).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_seconds: Option<u64>,
     /// Signal layers to route on; unset = all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<CopperLayer>>,
@@ -888,6 +901,7 @@ fn route_options(
         grid: o.grid,
         max_passes: o.max_passes.unwrap_or(d.max_passes),
         effort: o.effort.unwrap_or(d.effort),
+        max_seconds: o.max_seconds.or(d.max_seconds),
         layers: o.layers.clone(),
         directions: o.directions.clone().unwrap_or_default(),
         ..d
@@ -1049,6 +1063,8 @@ impl Command {
             | SetIsolationBarrier { .. }
             | SetDiffPair { .. }
             | DeleteDiffPair { .. }
+            | SetLengthGroup { .. }
+            | DeleteLengthGroup { .. }
             | SetViaSpans { .. }
             | SetEngineeringInputs { .. }
             | SetManufacturing { .. } => EngineeringImpacting,
@@ -1650,6 +1666,13 @@ fn rename_nets(p: &mut Project, map: &BTreeMap<String, String>) {
         re(&mut d.negative);
     }
     c.diff_pairs.retain(|d| d.positive != d.negative);
+    // So is a length group with fewer than two nets left.
+    for g in &mut c.length_groups {
+        g.nets.iter_mut().chain(&mut g.clock_net).for_each(re);
+        let mut seen = BTreeSet::new();
+        g.nets.retain(|n| seen.insert(n.clone()));
+    }
+    c.length_groups.retain(|g| g.nets.len() >= 2);
 }
 
 fn symbol<'a>(p: &'a Project, id: &str) -> Result<&'a SymbolInstance, CommandError> {
@@ -1849,6 +1872,34 @@ fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<P
         .filter(|q| !allowed.contains(q) && point_segment_distance(**q, a, b) <= 1_000.0)
         .copied()
         .collect()
+}
+
+/// Place the return vias controlled nets need at their layer changes (DRC-039); returns their ids.
+fn add_return_vias(p: &mut Project, warnings: &mut Vec<String>) -> Vec<Id> {
+    let (vias, notes) = eak_engineering::reference::return_vias(p);
+    if !vias.is_empty() {
+        warnings.push(format!(
+            "router: {} return via(s) placed beside layer changes of controlled nets",
+            vias.len()
+        ));
+    }
+    warnings.extend(notes.into_iter().map(|n| format!("router: {n}")));
+    let mut ids = vec![];
+    for v in vias {
+        let id = new_id("via");
+        let via = Via {
+            id: id.clone(),
+            position: v.position,
+            drill: v.drill,
+            diameter: v.diameter,
+            net: v.net,
+            from: v.from,
+            to: v.to,
+        };
+        p.pcb.vias.insert(id.clone(), via);
+        ids.push(id);
+    }
+    ids
 }
 
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
@@ -4313,6 +4364,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for note in res.notes.iter().take(10) {
                 warnings.push(format!("router: {note}"));
             }
+            created.extend(add_return_vias(p, &mut warnings));
             warnings.push(
                 "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
                     .into(),
@@ -4340,8 +4392,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
+            let returns = add_return_vias(p, &mut warnings);
             let plan = eak_engineering::stitch::plan(p, net.as_deref());
-            if plan.vias.is_empty() {
+            if plan.vias.is_empty() && returns.is_empty() {
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
                     "stitch: every pad and pour island is already joined".into()
                 } else {
@@ -4364,6 +4417,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 );
                 created.push(id);
             }
+            created.extend(returns);
             let n_vias = plan.vias.len();
             for v in plan.vias {
                 let id = new_id("via");
@@ -4503,6 +4557,32 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .find_map(|c| c.target_z0_ohm);
             }
             p.constraints.net_classes.retain(|c| c.name != class.name);
+            // The default class is not in the list: it holds for every net in no other class.
+            let default = &mut p.constraints.default_class;
+            if class.name.trim().eq_ignore_ascii_case(&default.name) {
+                let nets = std::mem::take(&mut class.nets);
+                for other in p.constraints.net_classes.iter_mut() {
+                    other.nets.retain(|x| !nets.contains(x));
+                }
+                let name = default.name.clone();
+                p.constraints.net_classes.retain(|c| c.name != name);
+                let target = match (*clear_target_z0, class.target_z0_ohm) {
+                    (false, None) => p.constraints.default_class.target_z0_ohm,
+                    (_, z) => z,
+                };
+                let nets = std::mem::take(&mut p.constraints.default_class.nets);
+                p.constraints.default_class = NetClass {
+                    name,
+                    nets,
+                    target_z0_ohm: target,
+                    ..class
+                };
+                return Ok(Applied {
+                    created,
+                    warnings,
+                    route,
+                });
+            }
             for n in &class.nets {
                 for other in p.constraints.net_classes.iter_mut() {
                     other.nets.retain(|x| x != n);
@@ -4664,6 +4744,22 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if pairs.len() == before {
                 return Err(CommandError::NothingTo(format!(
                     "{net} is not in a differential pair"
+                )));
+            }
+        }
+        SetLengthGroup { rule } => {
+            let groups = &mut p.constraints.length_groups;
+            groups.retain(|g| g.name != rule.name);
+            groups.push(rule.clone());
+            groups.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        DeleteLengthGroup { name } => {
+            let groups = &mut p.constraints.length_groups;
+            let before = groups.len();
+            groups.retain(|g| &g.name != name);
+            if groups.len() == before {
+                return Err(CommandError::NothingTo(format!(
+                    "there is no length group {name}"
                 )));
             }
         }

@@ -15,7 +15,7 @@
 use crate::ipc;
 use eak_core::{CopperLayer, Nm, Point, Project};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------- congestion
 
@@ -248,6 +248,99 @@ pub fn diff_pairs(nets: &BTreeSet<String>) -> Vec<(String, String)> {
     out
 }
 
+/// Differential interfaces by a word in the net name, and the differential impedance usual for them.
+const FAST_WORDS: [(&str, &str); 14] = [
+    ("USB", "90 ohm"),
+    ("HDMI", "100 ohm"),
+    ("TMDS", "100 ohm"),
+    ("LVDS", "100 ohm"),
+    ("PCIE", "85 or 100 ohm"),
+    ("SATA", "100 ohm"),
+    ("MIPI", "100 ohm"),
+    ("CSI", "100 ohm"),
+    ("DSI", "100 ohm"),
+    ("ETH", "100 ohm"),
+    ("MDI", "100 ohm"),
+    ("TRD", "100 ohm"),
+    ("SGMII", "100 ohm"),
+    ("SERDES", "100 ohm"),
+];
+
+/// Pairs among `nets` whose names say a fast differential interface: positive net, negative net and
+/// the usual impedance. Names prove nothing, so this only prompts a declaration.
+pub fn fast_pairs(nets: &BTreeSet<String>) -> Vec<(String, String, &'static str)> {
+    let usual = |net: &str| -> Option<&'static str> {
+        let up = net.to_ascii_uppercase();
+        // The bare names of the USB data lines.
+        if matches!(up.as_str(), "D+" | "DP") {
+            return Some("90 ohm");
+        }
+        let mut words = up.split(|c: char| !c.is_ascii_alphabetic());
+        words.find_map(|w| {
+            let known = FAST_WORDS.iter().find(|(name, _)| w.starts_with(name));
+            known.map(|(_, ohm)| *ohm)
+        })
+    };
+    let mut pairs = diff_pairs(nets);
+    if let (Some(p), Some(n)) = (nets.get("DP"), nets.get("DM").or(nets.get("DN"))) {
+        pairs.push((p.clone(), n.clone()));
+    }
+    let known = pairs.into_iter();
+    known
+        .filter_map(|(p, n)| usual(&p).map(|ohm| (p, n, ohm)))
+        .collect()
+}
+
+/// Fast pairs by name ([`fast_pairs`]) among the nets of the board that no declaration covers.
+pub fn undeclared_pairs(p: &Project) -> Vec<(String, String, &'static str)> {
+    let mut pads: BTreeMap<&String, usize> = BTreeMap::new();
+    for net in p.pcb.footprints.values().flat_map(|f| f.pad_nets.values()) {
+        *pads.entry(net).or_default() += 1;
+    }
+    let joined = pads.into_iter().filter(|(_, n)| *n >= 2);
+    let nets = joined.map(|(net, _)| net.clone()).collect();
+    let declared = |net: &str| p.constraints.diff_pairs.iter().any(|d| d.has(net));
+    let mut out = fast_pairs(&nets);
+    out.retain(|(a, b, _)| !declared(a) && !declared(b));
+    out
+}
+
+/// Parallel buses among the nets of the board whose names say a fast interface with matched lengths,
+/// and that no length group covers: the common part of the name and the nets. Prompts only.
+pub fn undeclared_groups(p: &Project) -> Vec<(String, Vec<String>)> {
+    const FAST: [&str; 7] = ["ULPI", "RGMII", "GMII", "DDR", "SDRAM", "FMC", "DQ"];
+    let mut pads: BTreeMap<&String, usize> = BTreeMap::new();
+    for net in p.pcb.footprints.values().flat_map(|f| f.pad_nets.values()) {
+        *pads.entry(net).or_default() += 1;
+    }
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (net, _) in pads.into_iter().filter(|(_, n)| *n >= 2) {
+        let base = net.trim_end_matches(|c: char| c.is_ascii_digit());
+        let up = base.to_ascii_uppercase();
+        let data = up.ends_with('D') || up.ends_with("DQ") || up.ends_with("DATA");
+        if base.len() < net.len() && data && FAST.iter().any(|w| up.contains(w)) {
+            out.entry(base.to_string()).or_default().push(net.clone());
+        }
+    }
+    // The pairs of one interface, such as the lanes of an HDMI connector.
+    const LANES: [&str; 8] = ["HDMI", "TMDS", "LVDS", "MIPI", "CSI", "DSI", "CAM", "PCIE"];
+    for d in &p.constraints.diff_pairs {
+        let up = d.positive.to_ascii_uppercase();
+        let lane = |c: char| c.is_ascii_digit();
+        if let Some(at) = up
+            .find(lane)
+            .filter(|_| LANES.iter().any(|w| up.contains(w)))
+        {
+            let nets = out.entry(d.positive[..at].to_string()).or_default();
+            nets.extend([d.positive.clone(), d.negative.clone()]);
+        }
+    }
+    let groups = &p.constraints.length_groups;
+    let covered = |net: &String| groups.iter().any(|g| g.nets.contains(net));
+    out.retain(|_, nets| nets.len() >= 4 && !nets.iter().any(covered));
+    out.into_iter().collect()
+}
+
 /// The partner of `net` in `pairs`, if any.
 pub fn partner_of<'a>(net: &str, pairs: &'a [(String, String)]) -> Option<&'a str> {
     pairs.iter().find_map(|(a, b)| {
@@ -277,6 +370,16 @@ pub struct NetSpec {
     /// a declared current or without inner signal layers).
     #[serde(default)]
     pub inner_track_width: Nm,
+    /// Width per signal layer of a class with a target impedance, where the stack-up gives one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_widths: Vec<(CopperLayer, Nm)>,
+    /// Narrowest track that may leave an outer-layer pad the full width does not fit out of, up
+    /// to `route_rules::FAN_OUT_NM` from the pad: never below the board minimum or, without an
+    /// impedance target, half the class width. The current declared for the whole net does not
+    /// count: a small pad is a branch, and DRC-008 judges the copper. Equal to `track_width` when the
+    /// track may not be narrowed.
+    #[serde(default)]
+    pub neck_width: Nm,
     pub clearance: Nm,
     pub via_drill: Nm,
     pub via_diameter: Nm,
@@ -289,6 +392,30 @@ pub struct NetSpec {
     pub notes: Vec<String>,
 }
 
+impl NetSpec {
+    /// Track width on `layer`.
+    pub fn width_on(&self, layer: CopperLayer) -> Nm {
+        let own = self.layer_widths.iter().find(|x| x.0 == layer);
+        own.map_or(
+            if layer.is_outer() {
+                self.track_width
+            } else {
+                self.inner_track_width
+            },
+            |x| x.1,
+        )
+    }
+
+    /// The neck width, or 0 when the track may not be narrowed.
+    pub(crate) fn neck_or_none(&self) -> Nm {
+        if self.neck_width < self.track_width {
+            self.neck_width
+        } else {
+            0
+        }
+    }
+}
+
 fn nm_ceil(mm: f64) -> Nm {
     (mm * 1_000_000.0).ceil() as Nm
 }
@@ -299,7 +426,8 @@ const TRACK_MAX_MM: f64 = 3.0;
 
 /// Track width and via size for `net`.
 ///
-/// * width = max(net class width, board minimum, IPC-2221 width for the declared current);
+/// * width = max(net class width, board minimum, IPC-2221 width for the declared current); a class
+///   with a target impedance has the width the stack-up gives for it in place of the class width;
 /// * via = the class via, with the diameter raised to keep the minimum annular ring;
 /// * a net with no declared current keeps its class width and the note says the width is not
 ///   current-sized (it never invents a current).
@@ -308,6 +436,48 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
     let class = c.class_for(net);
     let mut notes = vec![];
     let class_width = class.track_width.max(c.min_track_width);
+    // Width for the class's target impedance on the first signal layer of each group.
+    let mut for_target = |outer: bool| -> Nm {
+        let (Some(target), stack) = (class.target_z0_ohm, &p.pcb.board.stackup) else {
+            return class_width;
+        };
+        let mut layers = stack.layers.iter();
+        let Some(l) =
+            layers.find(|l| l.layer.is_outer() == outer && l.kind == eak_core::LayerKind::Signal)
+        else {
+            return class_width;
+        };
+        match crate::impedance::width_for(stack, l.layer, target) {
+            crate::impedance::Sizing::Known {
+                value,
+                achieved_ohm,
+                ..
+            } if value >= c.min_track_width => {
+                notes.push(format!(
+                    "width {:.3} mm on {} for {target} ohm (gives {achieved_ohm:.1} ohm)",
+                    value as f64 / 1e6,
+                    l.layer.name()
+                ));
+                value
+            }
+            crate::impedance::Sizing::Known { value, .. } => {
+                notes.push(format!(
+                    "class width kept on {}: {target} ohm needs {:.3} mm, below the board minimum [DRC-031]",
+                    l.layer.name(),
+                    value as f64 / 1e6
+                ));
+                class_width
+            }
+            crate::impedance::Sizing::Unknown { missing } => {
+                notes.push(format!(
+                    "class width kept on {}, not sized for {target} ohm: missing {missing} [DRC-031]",
+                    l.layer.name()
+                ));
+                class_width
+            }
+        }
+    };
+    let (outer_base, inner_base) = (for_target(true), for_target(false));
     let current = c.net_currents_a.get(net).copied().filter(|a| *a > 0.0);
     // A pour carries the load; what is left to route are branches to small parts.
     let poured = current.is_some()
@@ -341,6 +511,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         _ => false,
     };
     let mut sized = |internal: bool, oz: Option<f64>| -> Nm {
+        let class_width = if internal { inner_base } else { outer_base };
         let (Some(a), Some(oz)) = (current.filter(|_| !poured && !wide), oz) else {
             return class_width;
         };
@@ -369,6 +540,29 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         Some(oz) => sized(true, Some(oz)),
         None => width,
     };
+    // The distance to the plane may differ from layer to layer, and with it the width.
+    let mut layer_widths = vec![];
+    if let Some(target) = class.target_z0_ohm {
+        let signal = |l: &&eak_core::StackupLayer| l.kind == eak_core::LayerKind::Signal;
+        for l in stack.layers.iter().filter(signal) {
+            let sizing = crate::impedance::width_for(stack, l.layer, target);
+            let crate::impedance::Sizing::Known { value, .. } = sizing else {
+                continue;
+            };
+            let raised = match l.layer.is_outer() {
+                true => width > outer_base,
+                false => inner_width > inner_base,
+            };
+            if value >= c.min_track_width && !raised {
+                layer_widths.push((l.layer, value));
+            }
+        }
+    }
+    let half = match class.target_z0_ohm {
+        Some(_) => 0,
+        None => class.track_width / 2,
+    };
+    let neck_width = half.max(c.min_track_width).min(width);
     if current.is_none() {
         notes.push(
             "no declared current: class width kept (not current-sized; declare net_currents_a to size it)".into(),
@@ -407,6 +601,8 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         class: class.name.clone(),
         track_width: width,
         inner_track_width: inner_width,
+        layer_widths,
+        neck_width,
         clearance: class.clearance.max(c.min_clearance),
         via_drill: drill,
         via_diameter: diameter,
@@ -515,5 +711,21 @@ mod tests {
             .notes
             .iter()
             .any(|n| n.contains("no declared current")));
+    }
+
+    /// A target impedance needs another width on each layer with another distance to its plane.
+    #[test]
+    fn a_class_with_a_target_impedance_has_a_width_for_each_layer() {
+        let mut p = Project::new("z0");
+        p.pcb.board.stackup = eak_core::Stackup::template(6, 1_600_000, "FR-4", eak_core::FR4_ER);
+        p.constraints.default_class.target_z0_ohm = Some(50.0);
+        let s = net_spec(&p, "CLK");
+        assert!(s.layer_widths.len() >= 2, "{s:?}");
+        for (layer, width) in &s.layer_widths {
+            assert_eq!(s.width_on(*layer), *width);
+            let g = crate::impedance::geometry(&p.pcb.board.stackup, *layer).unwrap();
+            let z = crate::impedance::z0(g, *width).ohm().unwrap();
+            assert!((z - 50.0).abs() < 2.5, "{layer:?}: {z}");
+        }
     }
 }

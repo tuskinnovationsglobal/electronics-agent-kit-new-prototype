@@ -29,8 +29,7 @@ impl Set {
     }
 }
 
-/// Nets that should end up equally long. EAK has no rule for this (only pairs have a skew
-/// limit), so the benchmark measures it.
+/// Nets that should end up equally long: declared with `SetLengthGroup` at the end of the script.
 #[derive(Debug, Clone)]
 pub struct MatchGroup {
     pub name: &'static str,
@@ -56,14 +55,22 @@ pub struct Board {
 }
 
 impl Board {
-    /// The board's command script, placement included, without `AutoPlace` or `AutoRoute`.
+    /// The board's command script, placement and length groups included, without `AutoPlace` or `AutoRoute`.
     pub fn script(&self) -> Vec<Value> {
-        match self.source {
+        let mut script: Vec<Value> = match self.source {
             Source::Json(text) => {
                 serde_json::from_str(text).expect("fixture is a JSON array of commands")
             }
             Source::Generated(f) => f(),
-        }
+        };
+        script.extend(self.groups.iter().map(|g| {
+            serde_json::json!({"type": "SetLengthGroup", "rule": {
+                "name": g.name,
+                "nets": g.nets,
+                "tolerance": (g.max_spread_mm * 1e6) as i64
+            }})
+        }));
+        script
     }
 }
 

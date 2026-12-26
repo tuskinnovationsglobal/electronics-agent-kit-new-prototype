@@ -241,6 +241,18 @@ fn a_pair_declared_by_its_impedance_alone_is_sized_and_routed_to_it() {
         assert_eq!(res.sized_pairs.len(), 1);
         p.constraints.diff_pairs = res.sized_pairs.clone();
         commit(&mut p, &res);
+        let stack = &p.pcb.board.stackup;
+        let planes = stack.layers.iter().filter(|l| l.kind == LayerKind::Plane);
+        for layer in planes.map(|l| l.layer).collect::<Vec<_>>() {
+            let zone = eak_core::Zone {
+                id: layer.name(),
+                layer,
+                net: "GND".into(),
+                outline: p.pcb.board.outline.clone(),
+                clearance: 200_000,
+            };
+            p.pcb.zones.insert(zone.id.clone(), zone);
+        }
         let report = drc::run(&p);
         for rule in ["DRC-024", "DRC-025", "DRC-026"] {
             let why = || format!("{rule}: {:?} {:?}", report.findings, res.sized_pairs);
@@ -586,8 +598,9 @@ fn stripline_board(tolerance_pct: f64) -> (Project, f64, f64) {
 }
 
 #[test]
-fn a_pair_never_routes_coupled_on_a_layer_outside_its_impedance_band() {
-    // M7.7: the same width and gap are about 113 ohm on Top but about 88 ohm as In2 stripline.
+fn a_pair_on_another_layer_gets_the_width_that_meets_its_impedance_there() {
+    // M7.7: the same width and gap are about 113 ohm on Top but about 88 ohm as In2 stripline, so
+    // the tracks on In2 are narrower.
     let (p, top, in2) = stripline_board(10.0);
     assert!(
         (in2 - top).abs() > top * 0.1,
@@ -595,13 +608,12 @@ fn a_pair_never_routes_coupled_on_a_layer_outside_its_impedance_band() {
     );
     let res = router::route(&p, &RouterOptions::default());
     let pair = res.pairs.iter().find(|r| r.positive == P).unwrap();
-    assert!(pair.declared && !pair.coupled, "{pair:?}");
-    assert!(
-        pair.note.contains("impedance band") && pair.note.contains("In2"),
-        "{}",
-        pair.note
-    );
-    assert_ne!(pair.impedance_within_tolerance, Some(true), "{pair:?}");
+    assert!(pair.declared && pair.coupled, "{pair:?}");
+    assert_eq!(pair.impedance_within_tolerance, Some(true), "{pair:?}");
+    let inside = res.tracks.iter();
+    let inside = inside.filter(|t| t.net == P && t.layer == CopperLayer::Inner(2));
+    let widest = inside.map(|t| t.width).max().unwrap();
+    assert!(widest < WIDTH, "{widest}");
 
     // With a band that takes In2 in, the pair routes coupled through In2 and is within it.
     let (p, top, in2) = stripline_board(30.0);

@@ -379,6 +379,20 @@ fn engineering_inputs(c: &crate::ir::Constraints) -> Vec<String> {
             e.push(format!("{name} skew limit must not be negative"));
         }
     }
+    for (i, g) in c.length_groups.iter().enumerate() {
+        let name = format!("length group {}", g.name);
+        if g.name.trim().is_empty() || c.length_groups[..i].iter().any(|o| o.name == g.name) {
+            e.push(format!("{name} must have a name of its own"));
+        }
+        let nets: std::collections::BTreeSet<&String> = g.nets.iter().collect();
+        let blank = g.members().into_iter().any(String::is_empty);
+        if nets.len() < 2 || nets.len() != g.nets.len() || blank {
+            e.push(format!("{name} must name at least two different nets"));
+        }
+        if g.tolerance.is_some_and(|t| t <= 0) || g.max_skew_ps.is_some_and(|t| !pos(t)) {
+            e.push(format!("{name} tolerance and skew limit must be positive"));
+        }
+    }
     for (i, s) in c.via_spans.iter().enumerate() {
         if s.from == s.to || s.drill <= 0 || s.diameter <= s.drill {
             e.push(format!(

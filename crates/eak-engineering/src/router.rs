@@ -28,8 +28,9 @@
 //!   `Constraints::via_spans` allows; a via must clear every layer it spans.
 //!
 //! Track width comes from the net class and declared current (IPC-2221, external on the outer
-//! layers, internal on inner layers); a connection whose width does not fit fails and says why,
-//! it is never necked below its current-sized width. A pair found by name only is routed as two
+//! layers, internal on inner layers), or from the class's target impedance. Where that width does
+//! not fit out of a pad the track leaves it narrower (`NetSpec::neck_width`), for the shortest way to
+//! where the full width fits, and never below its current-sized width. A pair found by name only is routed as two
 //! nets, and the report says spacing and length are not controlled.
 //!
 //! Every segment and via is checked with exact geometry before it is returned (`violation`),
@@ -42,9 +43,12 @@
 use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
 use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
+use crate::netlen;
 use crate::pair_rules;
+use crate::protected::{self, Guard};
+use crate::route_rules::FanOut;
 use crate::routing_intel::{
-    self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
+    self as intel, undeclared_pairs, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
 use crate::via_in_pad::{smd_pads, PadUse, SmdPad};
 use eak_core::geom::{point_in_polygon, point_segment_distance, segment_segment_distance};
@@ -55,6 +59,8 @@ use eak_core::{
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 mod diffpair;
 mod negotiate;
@@ -130,6 +136,23 @@ pub enum FailReason {
     BudgetExhausted,
     /// The net's pour joined the pads until other routes cut it apart.
     PourSplit,
+    /// The declared current needs more copper than a track from the pad can carry
+    /// (`RouteFailure::pour`).
+    PourNeeded,
+}
+
+/// Copper area that carries a net no track can: the arguments of `AddZone`, and the vias.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PourRequest {
+    pub net: String,
+    pub layer: CopperLayer,
+    /// Rectangle around the net's pads, inside the board: a start, to be shaped around other nets.
+    pub outline: Vec<Point>,
+    pub amps: f64,
+    /// Width of copper the current needs on that layer.
+    pub width: Nm,
+    /// Parallel vias where the current changes layer.
+    pub vias: u32,
 }
 
 /// One open connection after routing.
@@ -146,6 +169,9 @@ pub struct RouteFailure {
     pub at: Option<Point>,
     #[serde(default)]
     pub layer: Option<CopperLayer>,
+    /// The copper area to add, for `FailReason::PourNeeded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pour: Option<PourRequest>,
     pub detail: String,
 }
 
@@ -222,7 +248,7 @@ pub struct PairOutcome {
 }
 
 /// Least share of a declared pair's length that runs coupled, in percent (DRC-037).
-pub const MIN_COUPLED_PCT: f64 = 60.0;
+pub const MIN_COUPLED_PCT: f64 = 90.0;
 
 /// A limit of a declared pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +522,28 @@ pub struct RouterOptions {
     /// Work limit in millions of grid steps. Counted, not timed, so results do not depend on
     /// the speed of the machine.
     pub effort: u64,
+    /// Vias may stand on SMD pads, at a price: only for boards whose vias are filled and capped, and
+    /// always when the project declares that (`ManufacturingConfig::vias_filled_capped`).
+    pub vias_in_pads: bool,
+    /// Seconds after which the search stops and what is routed is returned. Boards that need less
+    /// route the same on every machine. Unset: 120, or 0.4 for each pad with a net if that is more.
+    pub max_seconds: Option<u64>,
+    /// When `max_seconds` are over; set by `route`.
+    #[doc(hidden)]
+    pub deadline: Option<Instant>,
+}
+
+impl RouterOptions {
+    fn late(&self) -> bool {
+        self.deadline.is_some_and(|t| Instant::now() >= t)
+    }
+}
+
+static PROGRESS: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Have `tell` called with a line of text after each pass of every later run in this process.
+pub fn on_progress(tell: fn(&str)) {
+    let _ = PROGRESS.set(tell);
 }
 
 impl Default for RouterOptions {
@@ -511,6 +559,9 @@ impl Default for RouterOptions {
             max_passes: 30,
             patience: 4,
             effort: 400,
+            vias_in_pads: false,
+            max_seconds: None,
+            deadline: None,
         }
     }
 }
@@ -535,6 +586,8 @@ struct Placed {
     via_drill: Nm,
     via_diameter: Nm,
     segs: Vec<(usize, Point, Point)>,
+    /// Narrower tracks that leave a pad the full width does not fit out of.
+    necks: Vec<(usize, Point, Point, Nm)>,
     vias: Vec<Point>,
     /// Blind/buried vias (where a through via did not fit) and their span.
     blind: Vec<(Point, SpanRule)>,
@@ -543,6 +596,20 @@ struct Placed {
     pair: bool,
     /// The pre-existing track this copper replaces (moved aside by a shove).
     moved: Option<String>,
+}
+
+impl Placed {
+    /// Every track with its width.
+    fn tracks(&self) -> impl Iterator<Item = (usize, Point, Point, Nm)> + '_ {
+        let full = self.segs.iter();
+        let full = full.map(move |&(l, a, b)| (l, a, b, self.widths[l]));
+        full.chain(self.necks.iter().copied())
+    }
+
+    /// Track length in nm.
+    fn length(&self) -> f64 {
+        self.tracks().map(|(_, a, b, _)| a.dist(b)).sum()
+    }
 }
 
 /// A region polygon some objects may not touch.
@@ -584,9 +651,13 @@ struct Env<'a> {
     edges: &'a [(Point, Point)],
     track_keepouts: &'a [KeepOut],
     via_keepouts: &'a [KeepOut],
-    /// SMD pads vias keep off, with their plane, and the nets that need not.
+    /// Areas tracks of other nets keep out of (DRC-041).
+    guards: &'a [Guard],
+    /// SMD pads vias keep off, with their plane: with `RouterOptions::vias_in_pads` only the ones
+    /// narrower than a via.
     no_via_pads: &'a [(usize, Shape)],
-    on_pads: OnPads<'a>,
+    /// Centres of the balls of ball grids.
+    balls: &'a [Point],
     /// Grid inflation per plane: largest clearance + half the widest track on that layer + margin.
     inflate: Vec<f64>,
     /// Minimum drill-edge to drill-edge spacing (DRC-019).
@@ -599,16 +670,7 @@ impl Env<'_> {
     /// Track width of `net` on every plane.
     fn widths(&self, net: &str) -> Vec<Nm> {
         let spec = &self.specs[net];
-        self.layers
-            .iter()
-            .map(|l| {
-                if l.is_outer() {
-                    spec.track_width
-                } else {
-                    spec.inner_track_width
-                }
-            })
-            .collect()
+        self.layers.iter().map(|l| spec.width_on(*l)).collect()
     }
 }
 
@@ -679,26 +741,53 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     res
 }
 
+/// Runs with the nets that stayed open routed first, when the first run leaves some open.
+const RETRIES: usize = 2;
+
 fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
-    let (mut run, mut open) = settle(p, opts, OnPads::Never);
+    let mut opts = opts.clone();
+    opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
+    let geo = BoardGeometry::build(p);
+    let seconds = opts.max_seconds.unwrap_or_else(|| {
+        let joined = |c: &&CopperItem| c.kind == ItemKind::Pad && !c.net.is_empty();
+        (geo.copper.iter().filter(joined).count() as u64 * 2 / 5).max(120)
+    });
+    opts.deadline = Instant::now().checked_add(Duration::from_secs(seconds));
+    let mut first: BTreeSet<String> = BTreeSet::new();
+    let begun = Instant::now();
+    let (mut run, mut open) = settle(p, &opts, &first);
+    let took = begun.elapsed();
+    // Another order is worth less than a second search of the same size.
+    opts.effort = (opts.effort / 4).max(1);
     if run.nets.is_empty() {
         run.result.pair_outcomes = pair_outcomes(p, &run.result);
         return run.result;
     }
-    let geo = BoardGeometry::build(p);
     let pads = smd_pads(p, &geo.copper);
-    if !open.is_empty() && pads.iter().any(|x| x.usage == PadUse::Ordinary) {
-        let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
-        for on_pads in [OnPads::Nets(&nets), OnPads::Any] {
-            let (next, left) = settle(p, opts, on_pads);
-            if left.len() < open.len() {
-                (run, open) = (next, left);
-            }
-            if open.is_empty() {
-                break;
-            }
+    let mut last = open.clone();
+    for _ in 0..RETRIES {
+        let known = first.len();
+        first.extend(last.iter().map(|(net, _)| net.clone()));
+        // A run that would be cut short is no better, and makes the result depend on the machine.
+        let end = Instant::now().checked_add(took);
+        let short = opts.deadline.zip(end).is_some_and(|(d, end)| end > d);
+        let spent = run.result.effort_exhausted || short;
+        if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
+            break;
         }
+        let (next, left) = settle(p, &opts, &first);
+        if left.len() < open.len() {
+            (run, open) = (next, left.clone());
+        }
+        last = left;
+    }
+    if opts.vias_in_pads {
         note_vias_on_pads(p, &pads, &mut run.result);
+    } else if !open.is_empty() && guarded(p, &pads).contains(&true) {
+        run.result.notes.push(
+            "vias were kept off SMD pads. If the fabricator fills and caps them, declare it with SetManufacturing (vias_filled_capped): AutoRoute may then close more connections"
+                .into(),
+        );
     }
 
     let mut res = run.result;
@@ -739,7 +828,27 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     let mut told: Vec<&PairOutcome> = res.pair_outcomes.iter().collect();
     told.retain(|o| touched(&o.positive) || touched(&o.negative));
     told.sort_by_key(|o| o.unmet.is_empty());
-    let mut notes: Vec<String> = told.into_iter().map(pair_note).collect();
+    let mut notes: Vec<String> = undeclared_pairs(p)
+        .into_iter()
+        .filter(|(a, b, _)| touched(a) || touched(b))
+        .map(|(a, b, ohm)| {
+            format!(
+                "{a} / {b} look like a fast differential pair and are not declared: routed as two single nets. Declare them with SetDiffPair and target_zdiff_ohm (usually {ohm}), clear both and route again [DRC-037]"
+            )
+        })
+        .collect();
+    let after = with_routes(p, &res);
+    let cuts = protected::cuts(&after, &crate::copper::items(&after));
+    notes.extend(cuts.iter().map(|c| {
+        format!(
+            "NOT DONE: the {} pour on {} is cut into {} pieces by tracks or vias of {} [DRC-041]",
+            c.net,
+            c.layer.name(),
+            c.pieces,
+            c.by.join(", ")
+        )
+    }));
+    notes.extend(told.into_iter().map(pair_note));
     notes.append(&mut res.notes);
     res.notes = notes;
     res
@@ -752,6 +861,8 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
         return vec![];
     }
     let open = per_net(&crate::copper::analyse(after).ratsnest);
+    let copper = crate::copper::items(after);
+    let fan_out = FanOut::new(&copper);
     rules
         .iter()
         .map(|d| {
@@ -763,21 +874,17 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             };
             let (pos, neg) = (of(&d.positive), of(&d.negative));
             let length = |ts: &[&Track]| ts.iter().map(|t| t.length()).sum::<f64>();
-            let skew = (length(&pos) - length(&neg)).abs();
-            let pieces = |ts: &[&Track]| -> Vec<(CopperLayer, Point, Point, Nm)> {
-                let mut out = vec![];
-                for t in ts {
-                    let path = t.path();
-                    out.extend(path.windows(2).map(|w| (t.layer, w[0], w[1], t.width)));
-                }
-                out
-            };
+            let measured = netlen::pair_skew(after, &copper, &d.positive, &d.negative);
+            let skew = measured.unwrap_or((length(&pos) - length(&neg)).abs());
             let gap = d.gap;
-            let share = gap.map_or(0.0, |g| coupled_share(&pieces(&pos), &pieces(&neg), g).0);
+            let run = gap.map_or((0.0, 0.0), |g| fan_out.coupled_beyond(&pos, &neg, g));
+            let share = run.0;
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
             let mut worst: Option<f64> = None;
-            let tracks = crate::impedance::coupled_tracks(stack, d.gap, &pos, &neg);
+            let controlled: Vec<&Track> =
+                pos.iter().copied().filter(|t| !fan_out.holds(t)).collect();
+            let tracks = crate::impedance::coupled_tracks(stack, d.gap, &controlled, &neg);
             let mut judged = !tracks.is_empty() && d.zdiff_tolerance_pct.is_some();
             for (_, _, est) in tracks {
                 let (Ok(ohm), Some(target)) = (est, d.target_zdiff_ohm) else {
@@ -791,7 +898,7 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             let both = !pos.is_empty() && !neg.is_empty();
             let (mut unmet, mut not_evaluated) = (vec![], vec![]);
             match d.max_skew {
-                Some(_) if !both => not_evaluated.push(PairUnmet::Skew),
+                Some(_) if !both || measured.is_none() => not_evaluated.push(PairUnmet::Skew),
                 Some(m) if skew > m as f64 => unmet.push(PairUnmet::Skew),
                 _ => {}
             }
@@ -807,7 +914,7 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             }
             if !both || gap.is_none() {
                 not_evaluated.push(PairUnmet::Coupling);
-            } else if share * 100.0 < MIN_COUPLED_PCT {
+            } else if pair_rules::apart(d, run).is_some() {
                 unmet.push(PairUnmet::Coupling);
             }
             PairOutcome {
@@ -841,7 +948,7 @@ fn pair_note(o: &PairOutcome) -> String {
         s.push_str(match u {
             PairUnmet::Skew => "; FAILED TO MEET its skew limit [DRC-024]",
             PairUnmet::Impedance => "; FAILED TO MEET its impedance tolerance [DRC-026]",
-            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over 60 % of its length [DRC-037]",
+            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over enough of its length [DRC-037]",
         });
     }
     for u in &o.not_evaluated {
@@ -857,50 +964,51 @@ fn pair_note(o: &PairOutcome) -> String {
     s
 }
 
-/// Which nets may put vias on SMD pads.
-#[derive(Clone, Copy)]
-enum OnPads<'a> {
-    Never,
-    Nets(&'a BTreeSet<String>),
-    Any,
+/// `p` without the outer pours of nets that have a plane: every surface-mount pad of such a net then
+/// gets a via to the plane. A pour on its own side joins the pad too, but the way to the plane may
+/// be far, and the pour is cut up by whatever is routed there.
+fn on_planes(p: &Project) -> Project {
+    let mut out = p.clone();
+    let stack = &p.pcb.board.stackup;
+    let plane = |l: CopperLayer| stack.kind_of(l) == Some(LayerKind::Plane);
+    let zones = p.pcb.zones.values().filter(|z| plane(z.layer));
+    let nets: BTreeSet<&String> = zones.map(|z| &z.net).collect();
+    out.pcb
+        .zones
+        .retain(|_, z| plane(z.layer) || !nets.contains(&z.net));
+    out
 }
 
-impl OnPads<'_> {
-    fn allows(self, net: &str) -> bool {
-        match self {
-            OnPads::Never => false,
-            OnPads::Nets(nets) => nets.contains(net),
-            OnPads::Any => true,
-        }
-    }
-}
-
-/// One run with its split pours repaired, and the connections it leaves open.
+/// One run with its split pours repaired, and the connections it leaves open. The nets `first` are
+/// routed before the others.
 fn settle(
     p: &Project,
     opts: &RouterOptions,
-    on_pads: OnPads,
+    first: &BTreeSet<String>,
 ) -> (Run, Vec<(String, RouteFailure)>) {
-    let mut run = route_once(p, opts, true, on_pads);
+    let mut run = route_once(&on_planes(p), opts, true, first);
     if run.nets.is_empty() {
         return (run, vec![]);
     }
     let mut after = with_routes(p, &run.result);
     let mut open = open_connections(&after, &mut run);
+    // A thin track is no repair for a pour that carries a load: that connection stays failed.
+    let guards = protected::guards(p, &crate::copper::items(p));
+    let load = |net: &String| guards.iter().any(|g| g.pour && g.nets.contains(net));
     for _ in 0..POUR_REPAIRS {
         let split: BTreeSet<String> = open
             .iter()
-            .filter(|(_, f)| f.reason == FailReason::PourSplit)
+            .filter(|(net, f)| f.reason == FailReason::PourSplit && !load(net))
             .map(|(net, _)| net.clone())
             .collect();
-        if split.is_empty() {
+        if split.is_empty() || opts.late() {
             break;
         }
         let again = RouterOptions {
             nets: Some(split.into_iter().collect()),
             ..opts.clone()
         };
-        let more = route_once(&after, &again, false, on_pads).result;
+        let more = route_once(&after, &again, false, first).result;
         if more.tracks.is_empty() && more.vias.is_empty() {
             break;
         }
@@ -912,11 +1020,37 @@ fn settle(
     (run, open)
 }
 
+/// Which of `pads` vias keep off as long as no connection stays open for it: ordinary pads, and the
+/// balls of a grid that has room for a via between four of them (dog-bone fan-out). A finer grid has
+/// no other way out than a via in the ball, and thermal pads need their vias.
+fn guarded(p: &Project, pads: &[SmdPad]) -> Vec<bool> {
+    let center = |x: &SmdPad| x.shape().bbox().center();
+    let dog_bone = |x: &SmdPad| -> bool {
+        let same = |o: &&SmdPad| {
+            o.usage == PadUse::Ball && o.footprint() == x.footprint() && o.item.sub != x.item.sub
+        };
+        let others = pads.iter().filter(same).map(|o| center(o).dist(center(x)));
+        let pitch = others.fold(f64::INFINITY, f64::min);
+        let spec = intel::net_spec(p, &x.item.net);
+        let ball = x.shape().bbox().width() as f64 / 2.0;
+        let need = ball + spec.via_diameter as f64 / 2.0 + spec.clearance as f64;
+        pitch.is_finite() && pitch * std::f64::consts::FRAC_1_SQRT_2 >= need
+    };
+    pads.iter()
+        .map(|x| match x.usage {
+            PadUse::Ordinary => true,
+            PadUse::Ball => dog_bone(x),
+            PadUse::Thermal => false,
+        })
+        .collect()
+}
+
 /// Say in the notes which nets got a via on an SMD pad.
 fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
+    let guard = guarded(p, pads);
     let stack = &p.pcb.board.stackup;
     let on_pad = |v: &&RoutedVia| {
-        let mut own = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
+        let mut own = pads.iter().zip(&guard).filter(|x| *x.1).map(|x| x.0);
         own.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to)))
     };
     let nets: BTreeSet<String> = result
@@ -927,7 +1061,7 @@ fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
         .collect();
     for net in nets {
         result.notes.push(format!(
-            "{net}: a via is on an SMD pad, as more connections stay open without [DRC-036]"
+            "{net}: a via is on an SMD pad: order filled and capped vias [DRC-036]"
         ));
     }
 }
@@ -973,7 +1107,8 @@ fn with_routes(p: &Project, res: &RouteResult) -> Project {
 fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure)> {
     let ratsnest = crate::copper::analyse(after).ratsnest;
     for (net, n) in per_net(&ratsnest) {
-        if !run.before.contains_key(&net) {
+        // Whole before the run, or in fewer pieces: the run opened it.
+        if run.before.get(&net).is_none_or(|was| n > *was) {
             run.nets.entry(net).or_insert(n);
         }
     }
@@ -1003,6 +1138,7 @@ fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure
                     blocked_by: vec![],
                     at: Some(a),
                     layer: None,
+                    pour: None,
                     detail: format!(
                         "POUR_SPLIT: the pour of {net} no longer joins these pads once the other routes are in place"
                     ),
@@ -1011,6 +1147,37 @@ fn open_connections(after: &Project, run: &mut Run) -> Vec<(String, RouteFailure
             (net, failure)
         })
         .collect()
+}
+
+/// The copper area net `net` needs, if its declared current asks for more than its class width.
+fn pour_request(env: &Env, net: &str, l: usize) -> Option<PourRequest> {
+    let spec = env.specs.get(net)?;
+    let class = env.p.constraints.class_for(net);
+    let width = env.widths(net)[l];
+    let amps = spec.current_a.filter(|_| width > class.track_width)?;
+    let own = env.geo.copper.iter().filter(|it| it.net == net);
+    let corners: Vec<Point> = own
+        .map(|it| it.shape.bbox())
+        .flat_map(|b| [b.min, b.max])
+        .collect();
+    let board = Rect::from_points(&env.geo.outline)?;
+    let board = board.inflate(-env.p.constraints.board_edge_clearance);
+    let area = Rect::from_points(&corners)?.inflate(1_000_000);
+    let (x0, y0) = (area.min.x.max(board.min.x), area.min.y.max(board.min.y));
+    let (x1, y1) = (area.max.x.min(board.max.x), area.max.y.min(board.max.y));
+    Some(PourRequest {
+        net: net.to_string(),
+        layer: env.layers[l],
+        outline: vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        amps,
+        width,
+        vias: spec.vias_needed,
+    })
 }
 
 /// One routing run before its result is analysed.
@@ -1024,8 +1191,8 @@ struct Run {
 }
 
 /// One run over the open connections of `p`. `may_shove`: pre-existing tracks may be moved aside;
-/// `on_pads`: the nets whose vias may touch SMD pads, at a price.
-fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPads) -> Run {
+/// `first`: nets routed before the others, which then go around them.
+fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeSet<String>) -> Run {
     let mut result = RouteResult {
         grid_pitch: opts.pitch,
         ..Default::default()
@@ -1116,13 +1283,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         .map(|l| {
             specs
                 .values()
-                .map(|s| {
-                    if l.is_outer() {
-                        s.track_width
-                    } else {
-                        s.inner_track_width
-                    }
-                })
+                .map(|s| s.width_on(*l))
                 .chain(std::iter::once(c.default_class.track_width))
                 .max()
                 .unwrap_or(250_000) as f64
@@ -1225,17 +1386,26 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             via_keepouts.push(k);
         }
     }
-    // Vias keep off SMD pads (DRC-036). Balls and thermal pads are left out: a ball grid may have
-    // no other way out, and a thermal pad needs its vias.
-    let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
+    let guards = protected::guards(p, &geo.copper);
+    // Vias keep off SMD pads (DRC-036).
+    let pads = smd_pads(p, &geo.copper);
+    let no_via_pads: Vec<(usize, Shape)> = pads
         .iter()
-        .filter(|pad| pad.usage == PadUse::Ordinary)
-        .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
+        .zip(guarded(p, &pads))
+        .filter(|(pad, keep)| match opts.vias_in_pads {
+            true => pad.too_small_for(intel::net_spec(p, &pad.item.net).via_diameter),
+            false => *keep,
+        })
+        .filter_map(|(pad, _)| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
-    if !matches!(on_pads, OnPads::Any) {
-        for (_, s) in &no_via_pads {
-            base.forbid_via(s, max_via_d / 2.0);
-        }
+    let ball = |x: &&SmdPad| x.usage == PadUse::Ball;
+    let balls: Vec<Point> = pads
+        .iter()
+        .filter(ball)
+        .map(|x| x.shape().bbox().center())
+        .collect();
+    for (_, s) in &no_via_pads {
+        base.forbid_via(s, max_via_d / 2.0);
     }
     // Hole-to-hole spacing (DRC-019) around every drilled hole.
     let hole_min = c
@@ -1336,8 +1506,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         edges: &edges,
         track_keepouts: &track_keepouts,
         via_keepouts: &via_keepouts,
+        guards: &guards,
         no_via_pads: &no_via_pads,
-        on_pads,
+        balls: &balls,
         inflate,
         hole_min,
         via_hole_inflate,
@@ -1421,11 +1592,25 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             }
         }
     }
+    let ahead: Vec<String> = nets
+        .iter()
+        .filter(|n| first.contains(*n))
+        .cloned()
+        .collect();
+    if !ahead.is_empty() && ahead.len() < nets.len() {
+        let out = negotiate::start(&env, &ahead, &placed).finish();
+        // Nets that do not even fit alone take their turn with the others.
+        let stuck: BTreeSet<&str> = out.open.iter().map(|o| o.net.as_str()).collect();
+        nets.retain(|n| !first.contains(n) || stuck.contains(n.as_str()));
+        let whole = |pl: &Placed| !stuck.contains(pl.net.as_str());
+        placed.extend(out.placed.iter().filter(|pl| whole(pl)).cloned());
+        result.ripups += out.ripups;
+    }
     if !nets.is_empty() {
         let coupled_run = negotiate::start(&env, &nets, &placed);
         let left = coupled_run.open();
         let mut fuller = None;
-        if left > 0 && !escaped.is_empty() {
+        if left > 0 && !escaped.is_empty() && !env.opts.late() {
             // A coupled pair is never worth an open connection.
             let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
             let extra = |x: &Placed| x.conn == usize::MAX && finished.contains(&x.net);
@@ -1494,7 +1679,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
                 b: o.failure.to,
             };
             let costs = Costs { congestion: &cong };
-            let pushed = may_shove
+            let pushed = (may_shove && !env.opts.late())
                 .then(|| shove(&env, &conn, usize::MAX, &placed, &costs))
                 .flatten()
                 .filter(|(route, _)| via_on_pad(&env, route).is_none());
@@ -1516,14 +1701,18 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         matched.extend(match_note(&env, d, &mut placed));
     }
 
+    for g in &p.constraints.length_groups {
+        matched.extend(match_group(&env, g, &open_nets, &mut placed));
+    }
+
     let mut notes: BTreeSet<String> = matched.into_iter().map(|(_, n)| n).collect();
     for pl in &placed {
-        for (l, s, e) in &pl.segs {
+        for (l, a, b, width) in pl.tracks() {
             result.tracks.push(RoutedTrack {
-                layer: layers[*l],
-                a: *s,
-                b: *e,
-                width: pl.widths[*l],
+                layer: layers[l],
+                a,
+                b,
+                width,
                 net: pl.net.clone(),
             });
         }
@@ -1572,7 +1761,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
     }
     if result.effort_exhausted {
         notes.insert(
-            "the search effort limit was reached: a larger `effort` may connect more".into(),
+            "the search stopped at its effort or time limit: a larger `effort` and `max_seconds` may connect more".into(),
         );
     }
     result.replaced_tracks = moved_ids(placed.iter()).into_iter().collect();
@@ -1624,6 +1813,104 @@ fn class_of(it: &CopperItem, holes: &[Hole]) -> ObjectClass {
         ItemKind::Pad if holes.iter().any(|h| h.is_owner(it)) => ObjectClass::ThPad,
         ItemKind::Pad => ObjectClass::SmdPad,
     }
+}
+
+/// The way of each of `nets` from driver to receiver (`netlen::lengths`) with the copper of this
+/// run, and for each of its pieces the `placed[k].segs[i]` it is, if it is one.
+type Way = (Option<netlen::Length>, Vec<Option<(usize, usize)>>);
+
+fn ways(env: &Env, placed: &[Placed], nets: &[&str]) -> Vec<Way> {
+    let moved = moved_ids(placed.iter());
+    let stack = &env.p.pcb.board.stackup;
+    let last = env.layers.len() - 1;
+    let (mut paths, mut from) = (vec![], vec![]);
+    for &net in nets {
+        let (mut pieces, mut vias) = netlen::laid(env.p, net, |id| moved.contains(id));
+        let mut origin = vec![None; pieces.len()];
+        for (k, pl) in placed.iter().enumerate().filter(|(_, pl)| pl.net == net) {
+            for (i, piece) in pl.tracks().enumerate() {
+                pieces.push(piece);
+                origin.push((i < pl.segs.len()).then_some((k, i)));
+            }
+            let through = pl.vias.iter();
+            vias.extend(through.map(|&at| (at, pl.via_diameter, 0, last)));
+            let blind = pl.blind.iter();
+            vias.extend(blind.map(|(at, s)| (*at, s.diameter, s.lo, s.hi)));
+        }
+        let copper = &env.geo.copper;
+        paths.push(netlen::NetPaths::new(stack, net, copper, &pieces, &vias));
+        from.push(origin);
+    }
+    netlen::lengths(&paths).into_iter().zip(from).collect()
+}
+
+/// Lengthen the short nets of a length group; one note for each net that stays too short, and one
+/// for what was added.
+fn match_group(
+    env: &Env,
+    g: &eak_core::LengthGroupRule,
+    open: &BTreeSet<&str>,
+    placed: &mut [Placed],
+) -> Vec<(String, String)> {
+    let nets: Vec<&str> = g.members().into_iter().map(String::as_str).collect();
+    let note = |text: String| (g.name.clone(), format!("length group {}: {text}", g.name));
+    if !placed.iter().any(|pl| nets.contains(&pl.net.as_str())) {
+        return vec![];
+    }
+    let all = ways(env, placed, &nets);
+    let missing: Vec<&str> = (0..nets.len())
+        .filter(|&k| all[k].0.is_none() || open.contains(nets[k]))
+        .map(|k| nets[k])
+        .collect();
+    if !missing.is_empty() {
+        let text = format!("not matched, as {} is not complete", missing.join(", "));
+        return vec![note(text)];
+    }
+    let length = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.nm);
+    let longest = all.iter().map(length).fold(0.0, f64::max);
+    let delay = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.ps);
+    let last = all.iter().map(delay).fold(0.0, f64::max);
+    let first = all.iter().map(delay).fold(f64::INFINITY, f64::min);
+    // The slowest layer turns the least length into the allowed delay.
+    let slow = netlen::track_delays(&env.p.pcb.board.stackup);
+    let slow = slow.into_iter().fold(1.0, f64::max);
+    let timed = g.max_skew_ps.map(|ps| (ps / slow * 1e6) as Nm);
+    let Some(tolerance) = g.tolerance.into_iter().chain(timed).min() else {
+        return vec![note(format!(
+            "about {:.0} ps between the slowest and the fastest net, not evaluated: no max_skew_ps is declared, so nothing was lengthened [DRC-040]",
+            last - first
+        ))];
+    };
+    let tolerance = tolerance as f64;
+    let pairs = &env.p.constraints.diff_pairs;
+    let (mut out, mut tuned) = (vec![], vec![]);
+    for (net, way) in nets.iter().zip(&all) {
+        let short = longest - length(way);
+        if short <= tolerance {
+            continue;
+        }
+        // One member alone would leave its pair.
+        if pairs.iter().any(|d| d.has(net)) {
+            out.push(note(format!(
+                "{net} is {:.3} mm short and in a differential pair, which is not lengthened",
+                short / 1e6
+            )));
+            continue;
+        }
+        let width = env.specs.get(*net).map_or(0, |s| s.track_width);
+        let (extra, spare) = (short - tolerance / 2.0, tolerance / 2.0);
+        match diffpair::lengthen(env, placed, (net, way), width, extra, spare) {
+            Some(added) => tuned.push(format!("{net} +{:.3} mm", added / 1e6)),
+            None => out.push(note(format!(
+                "{net} is {:.3} mm short and no serpentine fits [DRC-040]",
+                short / 1e6
+            ))),
+        }
+    }
+    if !tuned.is_empty() {
+        out.push(note(format!("serpentines added: {}", tuned.join(", "))));
+    }
+    out
 }
 
 /// Match the lengths of a declared pair; the note says what was added.
@@ -1801,9 +2088,7 @@ fn best_trunk(
 fn trunk_price(rule: &diffpair::Coupled, members: &[Placed]) -> f64 {
     let length = |net: &str| -> f64 {
         let own = members.iter().filter(|pl| pl.net == net);
-        own.flat_map(|pl| pl.segs.iter())
-            .map(|(_, a, b)| a.dist(*b))
-            .sum()
+        own.map(Placed::length).sum()
     };
     let (p, n) = (length(&rule.positive), length(&rule.negative));
     let vias: usize = members.iter().map(|pl| pl.vias.len()).sum();
@@ -1851,24 +2136,39 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> (Vec<Conn>, Vec<
 fn beside(placed: &[Placed], a: &str, b: &str, gap: Nm) -> (f64, BTreeSet<usize>) {
     let of = |net: &str| -> Vec<(usize, Point, Point, Nm)> {
         let own = placed.iter().filter(|pl| pl.net == net);
-        own.flat_map(|pl| pl.segs.iter().map(|&(l, s, e)| (l, s, e, pl.widths[l])))
-            .collect()
+        own.flat_map(Placed::tracks).collect()
     };
     coupled_share(&of(a), &of(b), gap)
 }
 
 /// Share of the length of two members (layer, ends and width of each straight piece) that has the
 /// other one beside it, edge to edge at most one and a half times `gap`, and the layers where that
-/// is so. The router's `coupled_fraction` and DRC-037 both use it.
+/// is so.
 pub fn coupled_share<L: Copy + Ord>(
     pa: &[(L, Point, Point, Nm)],
     pb: &[(L, Point, Point, Nm)],
     gap: Nm,
 ) -> (f64, BTreeSet<L>) {
+    share_of(&[(pa, pb), (pb, pa)], gap)
+}
+
+/// [`coupled_share`] of the length of `own` alone.
+pub(crate) fn coupled_along<L: Copy + Ord>(
+    own: &[(L, Point, Point, Nm)],
+    other: &[(L, Point, Point, Nm)],
+    gap: Nm,
+) -> (f64, BTreeSet<L>) {
+    share_of(&[(own, other)], gap)
+}
+
+/// Straight pieces of track: layer, ends, width.
+type Pieces<'a, L> = &'a [(L, Point, Point, Nm)];
+
+fn share_of<L: Copy + Ord>(sides: &[(Pieces<L>, Pieces<L>)], gap: Nm) -> (f64, BTreeSet<L>) {
     const STEP: f64 = 100_000.0;
     let (mut all, mut near) = (0usize, 0usize);
     let mut planes = BTreeSet::new();
-    for (own, other) in [(pa, pb), (pb, pa)] {
+    for &(own, other) in sides {
         for &(l, s, e, w) in own {
             let n = (s.dist(e) / STEP).ceil().max(1.0) as usize;
             for i in 0..n {
@@ -1905,8 +2205,7 @@ fn pair_reports(
         placed
             .iter()
             .filter(|pl| pl.net == net)
-            .flat_map(|pl| pl.segs.iter())
-            .map(|(_, a, b)| a.dist(*b))
+            .map(Placed::length)
             .sum::<f64>()
     };
     let length_mm = |net: &str| length_nm(net) / 1e6;
@@ -1924,13 +2223,18 @@ fn pair_reports(
         .filter(|(a, b)| conns.iter().any(|c| &c.net == a || &c.net == b))
         .map(|(a, b)| {
             let (la, lb) = (length_mm(a), length_mm(b));
+            let way = ways(env, placed, &[a.as_str(), b.as_str()]);
+            let skew = match (&way[0].0, &way[1].0) {
+                (Some(x), Some(y)) => (x.nm - y.nm).abs(),
+                _ => (length_nm(a) - length_nm(b)).abs(),
+            };
             let fully_routed = complete(a) && complete(b);
             let mut r = PairReport {
                 positive: a.clone(),
                 negative: b.clone(),
                 length_positive_mm: (la * 1e3).round() / 1e3,
                 length_negative_mm: (lb * 1e3).round() / 1e3,
-                skew_mm: ((la - lb).abs() * 1e3).round() / 1e3,
+                skew_mm: (skew / 1e3).round() / 1e3,
                 vias_positive: vias(a),
                 vias_negative: vias(b),
                 fully_routed,
@@ -1964,9 +2268,7 @@ fn pair_reports(
             r.gap_mm = Some(rule.gap as f64 / 1e6);
             r.max_skew_mm = rule.max_skew.map(|s| s as f64 / 1e6);
             if fully_routed {
-                r.skew_within_tolerance = rule
-                    .max_skew
-                    .map(|s| (length_nm(a) - length_nm(b)).abs() <= s as f64 + 1.0);
+                r.skew_within_tolerance = rule.max_skew.map(|s| skew <= s as f64 + 1.0);
             }
             let (fraction, layers) = beside(placed, a, b, rule.gap);
             r.coupled_fraction = (fraction * 1e3).round() / 1e3;
@@ -2079,6 +2381,13 @@ fn grid_with<'a>(env: &Env, placed: impl Iterator<Item = &'a Placed>) -> Grid {
 /// All copper of `pl`: tracks, through vias on every layer, blind and buried vias on theirs.
 fn placed_shapes(pl: &Placed, nl: usize) -> Vec<(usize, Shape)> {
     let mut out = shapes_for(&pl.segs, &pl.vias, &pl.widths, pl.via_diameter, nl);
+    out.extend(pl.necks.iter().map(|&(l, a, b, width)| {
+        let track = Shape {
+            core: Core::Segment(a, b),
+            radius: width as f64 / 2.0,
+        };
+        (l, track)
+    }));
     for (at, s) in &pl.blind {
         out.extend((s.lo..=s.hi).map(|l| {
             let pad = Shape {
@@ -2103,9 +2412,6 @@ fn conflict(env: &Env, pl: &Placed, placed: &[Placed]) -> Option<String> {
 
 /// The first via of `pl` that touches an SMD pad it has to keep off (DRC-036).
 fn via_on_pad(env: &Env, pl: &Placed) -> Option<String> {
-    if env.on_pads.allows(&pl.net) {
-        return None;
-    }
     let through = pl.vias.iter();
     let through = through.map(|v| (*v, 0, env.layers.len() - 1, pl.via_diameter));
     let blind = pl.blind.iter().map(|(v, s)| (*v, s.lo, s.hi, s.diameter));
@@ -2133,47 +2439,43 @@ fn is_hidden(it: &CopperItem, hidden: &BTreeSet<String>) -> bool {
 /// Re-derive the grid cells the `hidden` pre-existing tracks covered as if they were gone:
 /// owned by whatever other copper or placed route still covers them, blocked by a track
 /// keep-out, free otherwise (the exact check in `violation_hiding` decides legality).
+///
+/// One pass over the copper: asking every copper item at every cell takes minutes on a board whose
+/// widest track is centimetres wide, as the tracks are inflated by half of that.
 fn unhide(g: &mut Grid, env: &Env, hidden: &BTreeSet<String>, placed: &[&Placed]) {
     let stack = &env.p.pcb.board.stackup;
+    let mut freed: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
     for it in env.geo.copper.iter().filter(|it| is_hidden(it, hidden)) {
         let Some(l) = stack.index_of(it.layer) else {
             continue;
         };
-        let inflate = env.inflate[l];
-        for i in g.cells(&it.shape, inflate) {
-            if env.outside[i] {
-                continue;
+        let mask = freed
+            .entry(l)
+            .or_insert_with(|| vec![false; env.outside.len()]);
+        for i in g.cells(&it.shape, env.inflate[l]) {
+            if !env.outside[i] {
+                mask[i] = true;
+                g.owner[l][i] = FREE;
             }
-            let pt = g.center(i % g.cols, i / g.cols);
-            let covers = |s: &Shape| {
-                Shape {
-                    core: s.core.clone(),
-                    radius: s.radius + inflate,
+        }
+    }
+    for (l, mask) in freed {
+        let copper = env.geo.copper.iter();
+        let left = copper.filter(|o| stack.index_of(o.layer) == Some(l) && !is_hidden(o, hidden));
+        let left = left.map(|o| (&o.shape, env.net_ids.get(&o.net).copied().unwrap_or(MULTI)));
+        let new = placed.iter().flat_map(move |pl| {
+            let own = pl.shapes.iter().filter(move |(sl, _)| *sl == l);
+            own.map(move |(_, s)| (s, pl.id))
+        });
+        let shut = env.track_keepouts.iter().filter(|k| k.layers[l]);
+        let shut = shut.map(|k| (&k.shape, MULTI));
+        for (shape, id) in left.chain(new).chain(shut) {
+            for i in g.cells(shape, env.inflate[l]) {
+                if mask[i] {
+                    let o = &mut g.owner[l][i];
+                    *o = if *o == FREE || *o == id { id } else { MULTI };
                 }
-                .contains(pt)
-            };
-            let mut ids: Vec<u32> = env
-                .geo
-                .copper
-                .iter()
-                .filter(|o| o.layer == it.layer && !is_hidden(o, hidden) && covers(&o.shape))
-                .map(|o| env.net_ids.get(&o.net).copied().unwrap_or(MULTI))
-                .collect();
-            for pl in placed {
-                if pl.shapes.iter().any(|(sl, s)| *sl == l && covers(s)) {
-                    ids.push(pl.id);
-                }
             }
-            if env
-                .track_keepouts
-                .iter()
-                .any(|k| k.layers[l] && covers(&k.shape))
-            {
-                ids.push(MULTI);
-            }
-            g.owner[l][i] =
-                ids.into_iter()
-                    .fold(FREE, |o, id| if o == FREE || o == id { id } else { MULTI });
         }
     }
 }
@@ -2346,6 +2648,7 @@ fn shove(
         via_drill: spec.via_drill,
         via_diameter: spec.via_diameter,
         segs,
+        necks: vec![],
         vias,
         blind: vec![],
         shapes,
@@ -2371,6 +2674,7 @@ fn shove(
             via_drill: 0,
             via_diameter: 0,
             segs,
+            necks: vec![],
             vias: vec![],
             blind: vec![],
             pair: false,
@@ -2446,6 +2750,12 @@ fn blocker(env: &Env, l: usize, pt: Point, net: &str, placed: &[Placed]) -> Stri
             regions.join(" and "),
             layer.name()
         );
+    }
+    let guard = env.guards.iter().find(|g| {
+        g.layer == layer && g.nets.iter().all(|n| n != net) && g.holds(pt, env.inflate[l])
+    });
+    if let Some(g) = guard {
+        return g.label.clone();
     }
     if let Some(pl) = placed.iter().find(|pl| {
         pl.net != net
@@ -2642,6 +2952,16 @@ fn violation_hiding(
                     me.label(),
                     layer.name(),
                     k.label
+                ));
+            }
+        }
+        if let (ObjectClass::Track, Core::Segment(a, b)) = (me, &s.core) {
+            let on = env.guards.iter().filter(|g| g.layer == layer);
+            if let Some(g) = on.clone().find(|g| g.crossed(net, (*a, *b), s.radius)) {
+                return Some(format!(
+                    "a track on {} would cross {}",
+                    layer.name(),
+                    g.label
                 ));
             }
         }

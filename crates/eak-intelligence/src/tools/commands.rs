@@ -860,13 +860,14 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
                     ("grid", nullable(nm("routing grid pitch, 25000 to 1000000; omit to let the router choose by board size"))),
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
+                    ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120, or 0.4 for each pad with a net if that is more"))),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",
@@ -897,7 +898,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         SetDesignRules { .. } => (
             D::Constraints,
-            "Change design rules; omitted fields are unchanged.",
+            "Change design rules; omitted fields are unchanged. The default via size is set with UpsertNetClass on the class named Default.",
             obj(
                 &[
                     ("min_track_width", nullable(nm("minimum track width"))),
@@ -916,7 +917,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         UpsertNetClass { .. } => (
             D::Constraints,
-            "Add or replace a net class (moves listed nets out of other classes).",
+            "Add or replace a net class (moves listed nets out of other classes). The class named Default holds for every net in no other class: use it to set the default track width, clearance and via size.",
             obj(
                 &[
                     ("class", net_class()),
@@ -1029,6 +1030,16 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             D::Constraints,
             "Remove the differential pair that contains a net.",
             obj(&[("net", string("either net of the pair"))], &["net"]),
+        ),
+        SetLengthGroup { .. } => (
+            D::Constraints,
+            "Declare nets whose tracks have to be equally long, such as a memory byte lane with its strobe or clock (replaces the group of the same name). Give max_skew_ps from the timing budget of the parts (clock period, setup, hold and output delays), or a tolerance the layout guide asks for: AutoRoute lengthens short nets only as far as that needs, and DRC-040 checks it. With neither nothing is lengthened and DRC-040 only says how far apart the nets are.",
+            obj(&[("rule", length_group_rule())], &["rule"]),
+        ),
+        DeleteLengthGroup { .. } => (
+            D::Constraints,
+            "Remove a length group.",
+            obj(&[("name", string("name of the group"))], &["name"]),
         ),
         SetViaSpans { .. } => (
             D::Constraints,
@@ -1506,6 +1517,7 @@ pub fn command_samples() -> Vec<Command> {
                 grid: Some(100_000),
                 max_passes: Some(10),
                 effort: Some(100),
+                max_seconds: Some(60),
                 layers: Some(vec![CopperLayer::Top]),
                 directions: Some(vec![eak_engineering::router::LayerDirection {
                     layer: CopperLayer::Top,
@@ -1586,6 +1598,18 @@ pub fn command_samples() -> Vec<Command> {
         },
         DeleteDiffPair {
             net: "USB_DN".into(),
+        },
+        SetLengthGroup {
+            rule: LengthGroupRule {
+                name: "BYTE0".into(),
+                nets: vec!["DQ0".into(), "DQ1".into(), "DQS0_P".into()],
+                tolerance: Some(500_000),
+                max_skew_ps: Some(100.0),
+                clock_net: Some("DQS0_P".into()),
+            },
+        },
+        DeleteLengthGroup {
+            name: "BYTE0".into(),
         },
         SetViaSpans {
             spans: vec![ViaSpanRule {
@@ -1742,8 +1766,9 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084, and SetIsolationDomain and SetIsolationBarrier of ADR-0110); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 107);
+        // ADR-0084, and SetIsolationDomain and SetIsolationBarrier of ADR-0110, and SetLengthGroup
+        // and DeleteLengthGroup of ADR-0099); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 109);
         for t in &tools {
             assert!(t
                 .spec

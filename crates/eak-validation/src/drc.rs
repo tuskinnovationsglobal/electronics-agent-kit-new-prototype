@@ -14,6 +14,7 @@ use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::insulation::Place;
 use eak_engineering::ipc;
+use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,8 +79,19 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let carried = current::weak_copper(p, &path, &currents, &geo.copper, &geo.fills);
     crate::current::weak_findings(p, &currents, &carried, &mut f);
     // DRC-001 / DRC-008: track widths, including IPC-2221 current capacity.
+    let fan_out = FanOut::new(&geo.copper);
     for t in p.pcb.tracks.values() {
-        let class_width = c.class_for(&t.net).track_width;
+        // An impedance sets the width of a pair with a declared width and of a class with a target
+        // (DRC-026, DRC-031), not the class; near its pads a track may be narrower than its class.
+        let pair_width = c.diff_pairs.iter().find(|d| d.has(&t.net));
+        let class = c.class_for(&t.net);
+        let class_width = match pair_width.and_then(|d| d.width) {
+            _ if fan_out.holds(t) => 0,
+            Some(_) if pair_width.is_some_and(|d| d.target_zdiff_ohm.is_some()) => 0,
+            Some(width) => width.min(class.track_width),
+            None if class.target_z0_ohm.is_some() => 0,
+            None => class.track_width,
+        };
         if t.width < c.min_track_width {
             f.push(
                 finding(
@@ -1085,7 +1097,13 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .map_or(SILK_TO_EDGE_MIN, |m| m.max(SILK_TO_EDGE_MIN));
     f.extend(holes::silk_to_edge(geo, silk_min));
     // DRC-024..026: declared differential pairs.
-    let pair_unknown = crate::pairs::check(p, &mut f);
+    let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
+    // DRC-040: length groups.
+    let group_unknown = crate::pairs::check_groups(p, &geo.copper, &mut f);
+    // DRC-041: pours that carry a load, and the gaps under series parts of controlled nets.
+    crate::protected::check(p, geo, &mut f);
+    // DRC-039: reference planes and return paths of controlled nets.
+    let plane_unknown = crate::reference::check(p, geo, &mut f);
     // DRC-027: via barrel current.
     let via_unknown = via_current(p, &carried.checked, &mut f);
     // DRC-028: DC voltage drop along the routed copper.
@@ -1104,7 +1122,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     crate::via_on_pour::check(p, geo, &mut f);
 
     let mut rules = vec![
-        rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
+        rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
         rule("DRC-002", "Copper clearance", format!("min {}, net classes, net voltages and insulation (declared, or bounded by the supplies of the parts on a net), clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 and IEC 60664-1 for voltages (tables unverified against standard text)"),
         rule("DRC-003", "Shorts between nets", "", "EAK"),
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
@@ -1203,10 +1221,13 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(rule(
         "DRC-036",
         "Via in SMD pad",
-        "no via copper on a surface-mount pad, of any net; exposed (thermal) pads and tabs are left out",
+        "no via copper on a surface-mount pad, of any net (error); on an exposed (thermal) pad or a tab the hole lies wholly inside or wholly outside (warning); not judged when the board's vias are declared filled and capped",
         "EAK default (common assembly practice; unverified)",
     ));
     rules.push(crate::silk_text::rule_info());
+    rules.push(crate::reference::rule_info(p));
+    rules.push(crate::protected::rule_info());
+    rules.push(crate::pairs::group_rule());
     rules.push(crate::plane_return::rule_info());
     rules.push(crate::plane_webs::rule_info());
     rules.push(crate::hardware_room::rule_info());
@@ -1214,7 +1235,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(crate::connector_text::rule_info());
     rules.push(crate::via_on_pour::rule_info());
     let not_implemented = vec![
-        "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
+        "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
         "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
         "Creepage paths longer than the straight distance (slots, cut-outs, board edges); DRC-029 uses the straight distance"
@@ -1237,8 +1258,10 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
         "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
         "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep those of zones to pads, tracks, vias and zones, not to holes, the outline or silkscreen (ADR-0046)".into(),
-        "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
-        "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
+        "Differential pairs: skew counts tracks and the depth between layers at a layer change, not delays; the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
+        "Impedance estimates (DRC-026, DRC-031) leave out solder mask, plating and etch taper, which lower the impedance of outer tracks by some percent: a value near the upper limit may be in the band on the finished board, one near the lower limit may be out of it".into(),
+        "DRC-039 judges only nets declared as a pair or in a net class with a target impedance: a fast net declared as neither is not checked (DRC-037 names those whose names say so)".into(),
+        "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; whether vias are filled is what SetManufacturing declares".into(),
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
     limitations.extend(crate::insulation::LIMITATIONS.iter().map(|l| l.to_string()));
@@ -1268,6 +1291,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             no_voltage.join(", ")
         );
         report = report.degrade("DRC-002", CheckState::Unknown, &why);
+    }
+    if let Some(why) = group_unknown {
+        report = report.degrade("DRC-040", CheckState::Unknown, &why);
+    }
+    if let Some(why) = plane_unknown {
+        report = report.degrade("DRC-039", CheckState::Unknown, &why);
     }
     if !voltage_open.is_empty() {
         let more = voltage_open.len() - 1;

@@ -433,6 +433,28 @@ pub fn diff_pair_rule() -> Value {
     )
 }
 
+pub fn length_group_rule() -> Value {
+    obj(
+        &[
+            ("name", string("name of the group")),
+            ("nets", array(string("net name"), "at least two nets")),
+            (
+                "tolerance",
+                nullable(nm("largest allowed difference between the longest and the shortest net")),
+            ),
+            (
+                "max_skew_ps",
+                nullable(number("largest allowed difference in delay in picoseconds, to clock_net where given, from the timing budget")),
+            ),
+            (
+                "clock_net",
+                nullable(string("clock or strobe the nets are sampled with")),
+            ),
+        ],
+        &["name", "nets"],
+    )
+}
+
 pub fn isolation_domain() -> Value {
     obj(
         &[
@@ -462,6 +484,7 @@ pub fn isolation_domain() -> Value {
         &["name", "nets", "working_v_rms", "ovc"],
     )
 }
+
 pub fn via_span() -> Value {
     obj(
         &[
@@ -561,6 +584,7 @@ pub fn manufacturing() -> Value {
                 "mask_expansion",
                 nm("solder mask expansion around pads (≥ 0)"),
             ),
+            ("vias_filled_capped", boolean("the fabricator fills and caps the vias (IPC-4761 type VII, extra cost): only then may vias stand in SMD pads (AutoRoute, DRC-036). Default false")),
         ],
         &[
             "fabricator_profile",

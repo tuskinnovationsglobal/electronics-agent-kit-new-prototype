@@ -1,4 +1,4 @@
-# ADR-0087: A target impedance is enough to route a pair to it
+# ADR-0087: A target impedance is enough to route to it
 - **Date:** 2026-12-26
 - **Status:** Accepted
 - **Context:** An agent that declares only "USB, 90 ohm" and runs `AutoRoute` got two single nets,
@@ -20,10 +20,23 @@
     track is laid. The fix names a size that meets it. The router does not overrule the declaration.
   - A pair with no gap and no derivable one runs coupled at its net-class clearance, not as two nets.
     Its impedance stays UNKNOWN.
+  - **A net class with a target impedance gives its nets the width the stack-up asks for**, per layer
+    group (outer, inner), in place of the class width. DRC-031 judges it.
+  - **Neck-down:** a track whose width has no way out of an outer pad leaves it narrower, straight
+    along an axis, until the full width fits. The neck is at least the board minimum and,
+    without an impedance target, half the class width. The current declared for the whole net does
+    not widen it: a small pad is a branch, and DRC-008 judges the copper.
+  - **Fan-out:** within 1.8 mm of a pad of its net a track may be narrower than its class (DRC-001),
+    and neither DRC-026 nor DRC-031 judges its impedance. A track without an estimate elsewhere
+    makes DRC-031 UNKNOWN, also beside tracks that have one.
 - **Consequences:**
   - No schema change. `RouteResult` gains `sized_pairs`.
   - After a stack-up change the stored width and gap may miss the target: DRC-026 then says so.
-  - One size is used on all layers. A layer where it is out of band is not used for the pair.
+  - The gap is the same on all layers. Where the stored width is out of band on a layer, a pair whose
+    members leave their pads alone uses the width that meets the target there at that gap. A class
+    with a target impedance has a width for each layer.
+  - A declared pair with no figure at all and a name such as USB, HDMI or PCIe gets the usual
+    impedance of that name (90 or 100 ohm), and a note says so.
   - The impedances are closed-form estimates (IPC-2141A, IPC-D-317A; typically ±10 %). The
     fabricator's controlled-impedance stack-up is authoritative.
 - **Source requirement:** product-owner instruction of 2026-12-26 (high-speed boards from default
