@@ -728,7 +728,11 @@ fn cut_back(
     // Each wire reaches from the first to the last thing on it, until nothing hangs loose.
     loop {
         let span = |(i, w): (usize, &Wire)| {
-            let mut on: Vec<Point> = held.iter().copied().filter(|q| near(*q, w.a, w.b)).collect();
+            let mut on: Vec<Point> = held
+                .iter()
+                .copied()
+                .filter(|q| near(*q, w.a, w.b))
+                .collect();
             for (j, o) in wires.iter().enumerate() {
                 if i != j {
                     on.extend([o.a, o.b].into_iter().filter(|q| near(*q, w.a, w.b)));
@@ -1262,7 +1266,11 @@ impl<'a> Ctx<'a> {
             let free = piece.pins.iter().find_map(|q| {
                 let s = rest.schematic.symbols.get(&q.symbol_id)?;
                 let (end, out) = pin_stub(&rest, s, &q.pin)?;
-                Some((rest.pin_position(s, &q.pin)?, end, LabelOrientation::towards(out)))
+                Some((
+                    rest.pin_position(s, &q.pin)?,
+                    end,
+                    LabelOrientation::towards(out),
+                ))
             });
             let on_pin = || {
                 let s = rest.schematic.symbols.get(&q.symbol_id)?;
