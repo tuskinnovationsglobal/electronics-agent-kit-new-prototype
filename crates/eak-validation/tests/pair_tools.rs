@@ -43,6 +43,7 @@ fn part(p: &mut Project, id: &str, at: &[(f64, f64, &str)]) {
         paste_expansion: None,
         slot: None,
         plated: true,
+        side: Default::default(),
     };
     def.footprint.pads = at.iter().enumerate().map(pad).collect();
     let nets = at.iter().enumerate();

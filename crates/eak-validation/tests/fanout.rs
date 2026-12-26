@@ -40,6 +40,7 @@ fn add(p: &mut Project, part: Part) {
         paste_expansion: None,
         slot: None,
         plated: true,
+        side: Default::default(),
     };
     def.footprint.pads = part.pads.iter().map(pad).collect();
     let nets = part.pads.iter().filter(|x| !x.3.is_empty());

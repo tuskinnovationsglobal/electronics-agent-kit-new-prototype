@@ -213,9 +213,28 @@ pub enum Command {
         symbol_id: Id,
         axis: FlipAxis,
     },
+    /// Set the value. A tolerance in the text (`49.9 1%`) or in `tolerance_pct` is stored beside it
+    /// (ADR-0130); stated in neither it stays as it was, 0 removes it.
     SetSymbolValue {
         symbol_id: Id,
         value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerance_pct: Option<f64>,
+    },
+    /// State how this circuit uses a pin that can work more than one way (ADR-0130), or null for
+    /// what the library says. Refused when the library's pin type cannot work that way.
+    SetPinUse {
+        symbol_id: Id,
+        pin: String,
+        #[serde(default, rename = "use")]
+        pin_use: Option<PinUse>,
+    },
+    /// Declare the output net of a converter EAK does not recognise, or null to forget it
+    /// (ADR-0130). Only a person: the output capacitor check then looks at that net.
+    SetConverterOutput {
+        symbol_id: Id,
+        #[serde(default)]
+        net: Option<String>,
     },
     SetRefdes {
         symbol_id: Id,
@@ -1120,6 +1139,8 @@ impl Command {
             | LabelPin { .. }
             | SetNoConnect { .. }
             | DeleteNoConnect { .. }
+            | SetPinUse { .. }
+            | SetConverterOutput { .. }
             | DeleteWire { .. }
             | DeleteNetLabel { .. }
             | MoveWire { .. }
@@ -1348,8 +1369,35 @@ pub fn human_only(p: &Project, cmd: &Command) -> Option<String> {
         Command::ResolveRequirementConflict { path, .. } => Some(format!(
             "only a person resolves the conflicting values of requirement {path}"
         )),
+        Command::SetConverterOutput { symbol_id, net } => {
+            let refdes = p.schematic.symbols.get(symbol_id).map(|s| &s.refdes)?;
+            let net = net.as_deref().unwrap_or("none");
+            Some(format!(
+                "only a person declares the output of a converter; ask them to run `eak converter-output {refdes} {net}` in a terminal"
+            ))
+        }
         Command::Batch { commands, .. } => commands.iter().find_map(|c| human_only(p, c)),
         _ => None,
+    }
+}
+
+/// A value text without its tolerance, and the tolerance stated in it or beside it.
+fn value_and_tolerance(
+    text: &str,
+    given: Option<f64>,
+) -> Result<(String, Option<f64>), CommandError> {
+    let (value, written) = units::split_tolerance(text);
+    if given.is_some_and(|t| !(0.0..=100.0).contains(&t)) {
+        return Err(CommandError::Invalid(
+            "tolerance_pct is a percentage from 0 (none) to 100".into(),
+        ));
+    }
+    match (written, given) {
+        (Some(a), Some(b)) if a != b => Err(CommandError::Invalid(format!(
+            "the value text says {a}% and tolerance_pct {b}%; state one"
+        ))),
+        (None, _) => Ok((text.to_string(), given)),
+        _ => Ok((value, written)),
     }
 }
 
@@ -1707,6 +1755,9 @@ fn rename_nets(p: &mut Project, map: &BTreeMap<String, String>) {
     };
     for f in p.pcb.footprints.values_mut() {
         f.pad_nets.values_mut().for_each(re);
+    }
+    for s in p.schematic.symbols.values_mut() {
+        s.converter_output.iter_mut().for_each(re);
     }
     p.pcb.tracks.values_mut().for_each(|t| re(&mut t.net));
     p.pcb.vias.values_mut().for_each(|v| re(&mut v.net));
@@ -2778,7 +2829,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 Some(r) => r.clone(),
                 None => next_refdes(p, &def.refdes_prefix),
             };
-            let value = value.clone().unwrap_or_else(|| def.default_value.clone());
+            let value = value.as_ref().unwrap_or(&def.default_value);
+            let (value, tolerance) = value_and_tolerance(value, None)?;
             let id = new_id("sym");
             let new_sym = SymbolInstance {
                 id: id.clone(),
@@ -2791,6 +2843,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 mirror: *mirror,
                 field_visibility: BTreeMap::new(),
                 field_placement: Default::default(),
+                tolerance_pct: tolerance.filter(|t| *t > 0.0),
+                pin_uses: Default::default(),
+                converter_output: None,
             };
             let new_box = symbol_bounds_nm(p, &new_sym);
             for other in p.schematic.symbols.values().filter(|s| s.sheet_id == sheet) {
@@ -2877,13 +2932,62 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 }
             }
         }
-        SetSymbolValue { symbol_id, value } => {
+        SetSymbolValue {
+            symbol_id,
+            value,
+            tolerance_pct,
+        } => {
             symbol(p, symbol_id)?;
-            p.schematic
-                .symbols
-                .get_mut(symbol_id)
-                .expect("checked")
-                .value = value.clone();
+            let (value, tolerance) = value_and_tolerance(value, *tolerance_pct)?;
+            let s = p.schematic.symbols.get_mut(symbol_id).expect("checked");
+            s.value = value;
+            if let Some(t) = tolerance {
+                s.tolerance_pct = Some(t).filter(|t| *t > 0.0);
+            }
+        }
+        SetPinUse {
+            symbol_id,
+            pin,
+            pin_use,
+        } => {
+            let s = symbol(p, symbol_id)?;
+            let name = format!("{}.{pin}", s.refdes);
+            let kind = p.library[&s.component_id]
+                .pin(pin)
+                .ok_or_else(|| CommandError::NotFound(format!("pin {name}")))?
+                .electrical_type;
+            if s.pin_uses.get(pin) == pin_use.as_ref() {
+                return Err(CommandError::NothingTo(format!(
+                    "pin use: {name} is already recorded that way"
+                )));
+            }
+            if pin_use.is_some_and(|u| !u.possible(kind)) {
+                return Err(CommandError::Invalid(format!(
+                    "pin use: {name} is {kind:?} in the library and cannot be used as {:?}; only a bidirectional pin has a choice. If the library is wrong, correct the part (UpsertComponentDefinition)",
+                    pin_use.expect("checked")
+                )));
+            }
+            let s = p.schematic.symbols.get_mut(symbol_id).expect("checked");
+            match pin_use {
+                Some(u) => s.pin_uses.insert(pin.clone(), *u),
+                None => s.pin_uses.remove(pin),
+            };
+        }
+        SetConverterOutput { symbol_id, net } => {
+            let s = symbol(p, symbol_id)?;
+            if s.converter_output == *net {
+                return Err(CommandError::NothingTo(format!(
+                    "converter output: {} is already recorded that way",
+                    s.refdes
+                )));
+            }
+            if let Some(net) = net {
+                if let Some(why) = eak_validation::converter_output_problem(p, symbol_id, net) {
+                    return Err(CommandError::Invalid(format!("converter output: {why}")));
+                }
+            }
+            let s = p.schematic.symbols.get_mut(symbol_id).expect("checked");
+            s.converter_output = net.clone();
         }
         SetRefdes { symbol_id, refdes } => {
             symbol(p, symbol_id)?;

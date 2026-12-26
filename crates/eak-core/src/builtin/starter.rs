@@ -121,6 +121,7 @@ fn footprint(name: &str, pads: Vec<PadDef>, court: (f64, f64), height: f64) -> F
         courtyard_half_w: mm(court.0),
         courtyard_half_h: mm(court.1),
         body_height: Some(mm(height)),
+        ..Default::default()
     }
 }
 

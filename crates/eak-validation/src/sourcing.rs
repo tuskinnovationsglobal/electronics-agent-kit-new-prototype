@@ -60,7 +60,7 @@ pub fn bom_rows(p: &Project) -> Vec<BomRow> {
     let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         groups
-            .entry((s.component_id.clone(), s.value.clone()))
+            .entry((s.component_id.clone(), s.value_text()))
             .or_default()
             .push(s.refdes.clone());
     }
@@ -471,6 +471,9 @@ mod tests {
                     mirror: false,
                     field_visibility: Default::default(),
                     field_placement: Default::default(),
+                    tolerance_pct: None,
+                    pin_uses: Default::default(),
+                    converter_output: None,
                 },
             );
         }

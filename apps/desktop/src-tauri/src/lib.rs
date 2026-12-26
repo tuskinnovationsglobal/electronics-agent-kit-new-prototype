@@ -309,6 +309,9 @@ pub struct PadGeom {
     pub slot: Option<(Point, Point)>,
     /// False for a bare hole (NPTH), drawn without copper.
     pub plated: bool,
+    /// Board side of an SMD pad that is not on the side of its part (ADR-0121); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
     pub net: Option<String>,
 }
 
@@ -323,6 +326,10 @@ pub struct FootprintGeom {
     pub position: Point,
     pub half_w: Nm,
     pub half_h: Nm,
+    /// Closed lines of the real courtyard on the board, holes too, arcs flattened (ADR-0121);
+    /// absent when the courtyard is the rectangle of `half_w` and `half_h`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub courtyard: Vec<Vec<Point>>,
     pub pads: Vec<PadGeom>,
 }
 
@@ -549,7 +556,7 @@ pub fn geometry(p: &Project) -> Geometry {
                 id: s.id.clone(),
                 sheet_id: s.sheet_id.clone(),
                 refdes: s.refdes.clone(),
-                value: s.value.clone(),
+                value: s.value_text(),
                 position: s.position,
                 half_w,
                 half_h,
@@ -589,6 +596,8 @@ pub fn geometry(p: &Project) -> Geometry {
                                 drill: pad.drill,
                                 slot: p.pad_hole(f, pad).filter(|(a, b)| a != b),
                                 plated: pad.plated,
+                                side: (pad.side == eak_core::PadSide::Back)
+                                    .then(|| pad.side_on(f.side)),
                                 net: f.pad_nets.get(&pad.number).cloned(),
                             }
                         })
@@ -603,6 +612,14 @@ pub fn geometry(p: &Project) -> Geometry {
                 position: f.position,
                 half_w,
                 half_h,
+                courtyard: def
+                    .filter(|d| !d.footprint.courtyard.is_empty())
+                    .map(|d| {
+                        let area = d.footprint.courtyard_area();
+                        let placed = area.placed(f.position, f.rotation, f.side);
+                        placed.rings().cloned().collect()
+                    })
+                    .unwrap_or_default(),
                 pads,
             }
         })

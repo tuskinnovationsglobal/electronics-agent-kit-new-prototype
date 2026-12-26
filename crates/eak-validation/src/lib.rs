@@ -5,6 +5,7 @@
 //! that are not implemented (unknown is never reported as pass).
 
 mod connector_text;
+mod courtyard_overlap;
 mod current;
 mod design_review;
 pub mod dfm;
@@ -30,6 +31,7 @@ pub mod report;
 pub mod requirements;
 mod silk_text;
 pub mod sourcing;
+mod stacked_pads;
 pub mod state;
 pub mod stress;
 pub mod tables;
@@ -40,6 +42,7 @@ mod via_on_pour;
 mod zone_clearance;
 
 pub use current::suggested_current;
+pub use design_review::converter_output_problem;
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};
 pub use state::{CheckState, Currency, RiskRecord, RuleResult};

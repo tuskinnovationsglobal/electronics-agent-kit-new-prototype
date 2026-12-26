@@ -332,12 +332,30 @@ pub(super) fn search(args: &Value, p: &Project) -> Result<Value, String> {
     }))
 }
 
+/// Library ids like `id`, the most alike first.
+pub fn alike_ids(p: &Project, id: &str) -> Vec<String> {
+    let parts = all_parts(p);
+    let ids = parts.iter().map(|(d, _)| d.id.as_str());
+    let near = super::arguments::alike(id, ids, 5);
+    near.into_iter().map(String::from).collect()
+}
+
+/// The refusal for a part id nobody has.
+pub fn no_part(p: &Project, id: &str) -> String {
+    let near = alike_ids(p, id);
+    let hint = match near.is_empty() {
+        true => String::new(),
+        false => format!("; the nearest ids are {}", near.join(", ")),
+    };
+    format!("no part {id}{hint}; find ids with search_parts")
+}
+
 pub(super) fn describe(args: &Value, p: &Project) -> Result<Value, String> {
     let id = text(args, "component_id")?.ok_or("missing required argument component_id")?;
     let (d, in_project) = all_parts(p)
         .into_iter()
         .find(|(d, _)| d.id == id)
-        .ok_or_else(|| format!("no part {id}; find ids with search_parts"))?;
+        .ok_or_else(|| no_part(p, id))?;
 
     let map = eak_core::pinmap::check_component(&d);
     let pads = eak_validation::pin_pad::verify(&d);
@@ -362,7 +380,11 @@ pub(super) fn describe(args: &Value, p: &Project) -> Result<Value, String> {
         "pins": pins,
         "pads": d.footprint.pads,
         "courtyard_half_size": {"x": d.footprint.courtyard_half_w, "y": d.footprint.courtyard_half_h},
+        "courtyard": d.footprint.courtyard,
         "body_height": d.footprint.body_height,
+        "body_height_assumed": d.footprint.body_height_assumed,
+        "body_cavity": d.footprint.body_cavity,
+        "keepouts": d.footprint.keepouts,
         "params": d.ratings,
         "verification": {
             // The checks below compare the definition with itself, never with a datasheet.
