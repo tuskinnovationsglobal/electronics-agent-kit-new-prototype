@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { resistorCode, type PackageInput } from "./classify";
 import { PartMaterials } from "./materials";
 import { DEFAULT_TRANSFORM, modelToWorld } from "./modelTransform";
-import { buildPackage, packageKey } from "./packages";
+import { buildPackage, packageKey, packageKind } from "./packages";
 import { surfaceOf, type BoardScene, type ScenePart } from "./scene";
 import type { Mark, PackageModel } from "./solid";
 
@@ -100,12 +100,19 @@ function buildMarks(placed: readonly Placed[]): THREE.Mesh | null {
   return mesh;
 }
 
+/** Whether a ray is tested against the sheet metal of a part instead of its box: others may stand inside. */
+const isHollow = (p: PackageInput) => packageKind(p) === "shield";
+const ANY_SIDE = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+
 /** Keeps package geometry and materials across rebuilds; `build` returns the group for one scene. */
 export class PartsModel {
   private readonly models = new Map<string, PackageModel | null>();
   private readonly materials = new PartMaterials();
   private placed = new Map<string, Placed>();
   private group: THREE.Group | null = null;
+  /** Meshes of the shield can lids; out of the group while the lids are off. */
+  private lids: THREE.InstancedMesh[] = [];
+  private lidsOn = true;
   /** World box per footprint id, from its generated model (also for parts drawn from their own file). */
   readonly boxes = new Map<string, THREE.Box3>();
 
@@ -145,13 +152,23 @@ export class PartsModel {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.castShadow = !material.transparent;
         mesh.receiveShadow = true;
-        group.add(mesh);
+        if (mat === "lid") this.lids.push(mesh);
+        if (mat !== "lid" || this.lidsOn) group.add(mesh);
       });
     });
     const marks = buildMarks([...this.placed.values()]);
     if (marks) group.add(marks);
     this.group = group;
     return group;
+  }
+
+  /** Puts the lids of the shield cans on, or takes them off: then they are neither drawn, measured nor picked. */
+  setLids(on: boolean) {
+    this.lidsOn = on;
+    for (const m of this.lids) {
+      if (on) this.group?.add(m);
+      else this.group?.remove(m);
+    }
   }
 
   /** What the last `build` put on the graphics card: one draw call per mesh, triangles over all instances. */
@@ -172,7 +189,9 @@ export class PartsModel {
     const p = this.placed.get(footprintId);
     if (!p) return null;
     const g = new THREE.Group();
-    p.model.solids.forEach((geometry) => g.add(new THREE.Mesh(geometry, material)));
+    p.model.solids.forEach((geometry, mat) => {
+      if (mat !== "lid" || this.lidsOn) g.add(new THREE.Mesh(geometry, material));
+    });
     g.applyMatrix4(p.matrix);
     return g;
   }
@@ -187,7 +206,8 @@ export class PartsModel {
       if (part.side === "top" ? ray.direction.y > 0 && ray.origin.y < surface : ray.direction.y < 0 && ray.origin.y > surface) continue;
       const box = this.boxes.get(part.footprintId);
       if (!box || !ray.intersectBox(box, at)) continue;
-      const d = at.distanceTo(ray.origin);
+      const placed = isHollow(part.pkg) ? this.placed.get(part.footprintId) : undefined;
+      const d = placed ? this.reach(placed, ray) : at.distanceTo(ray.origin);
       if (d < near) {
         near = d;
         best = part.footprintId;
@@ -196,7 +216,22 @@ export class PartsModel {
     return best;
   }
 
+  /** Distance along a ray to the first metal of a hollow part; infinite when it passes through the room. */
+  private reach(p: Placed, ray: THREE.Ray): number {
+    const caster = new THREE.Raycaster(ray.origin, ray.direction);
+    const hits: THREE.Intersection[] = [];
+    p.model.solids.forEach((geometry, mat) => {
+      if (mat === "lid" && !this.lidsOn) return;
+      const mesh = new THREE.Mesh(geometry, ANY_SIDE);
+      mesh.matrixWorld.copy(p.matrix);
+      mesh.raycast(caster, hits);
+    });
+    return Math.min(Infinity, ...hits.map((h) => h.distance));
+  }
+
   private clear() {
+    this.lids.forEach((m) => m.dispose());
+    this.lids = [];
     this.group?.children.forEach((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       else if (o instanceof THREE.Mesh) {
