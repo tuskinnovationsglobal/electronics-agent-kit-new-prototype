@@ -68,6 +68,23 @@ jobs:
           path: bench-out/export
           if-no-files-found: warn
 
+  # What each DRC rule costs on a board of 650 parts, thousands of tracks and 100 zones, and how
+  # much an edit adds (ADR-0123).
+  drc-speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build -p eak-bench --release --locked
+      - name: Time of every DRC stage
+        run: target/release/eak-bench drc drc-speed.md
+      - name: Table in the job summary
+        if: always()
+        run: cat drc-speed.md >> "$GITHUB_STEP_SUMMARY" || true
+
   # Independent referee: KiCad's own DRC on EAK's .kicad_pcb export. EAK's exporter still loses data
   # (listed in the docs page), so a violation here is a lead to look into, not a verdict on the
   # router, and does not fail the job. The control does: KiCad must apply the exported rule file.

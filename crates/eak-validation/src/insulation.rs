@@ -16,6 +16,8 @@ use eak_engineering::insulation::{self, NetFacts, Place, Spacing, JUDGED_ABOVE_V
 use eak_engineering::isolation::{self, Circuit};
 use eak_engineering::placement_intel::{classify, Role};
 use eak_engineering::power::net_voltage;
+use eak_engineering::spatial::Grid;
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const PARAMETERS: &str = "copper of two nets across an isolation barrier, of a mains-class net (over 120 V) and any other, or of nets more than 60 V apart: distance on every layer, pads, tracks, vias and zone fills, against the clearance and the creepage of the voltage between the two nets (not of the highest voltage on the board)";
@@ -226,35 +228,51 @@ fn between(a: &Rect, b: &Rect) -> Point {
     )
 }
 
-/// The smallest distance (nm) from `shape` to the copper `rects` below `limit`, and where.
-pub(crate) fn to_fill(shape: &Shape, rects: &[[i64; 4]], limit: f64) -> Option<(f64, Point)> {
-    let bb = shape.bbox();
-    let near = bb.inflate(limit.ceil() as i64 + 1);
-    let mut best: Option<(f64, Point)> = None;
-    for r in rects {
-        let cell = Rect {
-            min: Point::new(r[0], r[1]),
-            max: Point::new(r[2], r[3]),
-        };
-        if !near.intersects(&cell) {
-            continue;
-        }
-        let corners = vec![
-            cell.min,
-            Point::new(r[2], r[1]),
-            cell.max,
-            Point::new(r[0], r[3]),
-        ];
-        let square = Shape {
-            core: Core::Polygon(corners),
-            radius: 0.0,
-        };
-        let d = distance(shape, &square);
-        if d < limit && best.is_none_or(|b| d < b.0) {
-            best = Some((d, between(&bb, &cell)));
-        }
+/// The filled rectangles of a zone (`fill_view::rects_of`) with a grid to find the near ones.
+pub(crate) struct FillRects {
+    pub(crate) all: Vec<[i64; 4]>,
+    grid: Grid,
+}
+
+fn cell(r: &[i64; 4]) -> Rect {
+    Rect {
+        min: Point::new(r[0], r[1]),
+        max: Point::new(r[2], r[3]),
     }
-    best
+}
+
+impl FillRects {
+    pub(crate) fn new(fill: &ZoneFill) -> FillRects {
+        let all = rects_of(fill);
+        let grid = Grid::new(all.iter().map(cell).collect());
+        FillRects { all, grid }
+    }
+
+    /// The smallest distance (nm) from `shape` to the copper below `limit`, and where.
+    pub(crate) fn nearest(&self, shape: &Shape, limit: f64) -> Option<(f64, Point)> {
+        let bb = shape.bbox();
+        let near = bb.inflate(limit.ceil() as i64 + 1);
+        let mut best: Option<(f64, Point)> = None;
+        for i in self.grid.near(&near) {
+            let r = &self.all[i];
+            let cell = cell(r);
+            let corners = vec![
+                cell.min,
+                Point::new(r[2], r[1]),
+                cell.max,
+                Point::new(r[0], r[3]),
+            ];
+            let square = Shape {
+                core: Core::Polygon(corners),
+                radius: 0.0,
+            };
+            let d = distance(shape, &square);
+            if d < limit && best.is_none_or(|b| d < b.0) {
+                best = Some((d, between(&bb, &cell)));
+            }
+        }
+        best
+    }
 }
 
 /// Files a measured distance under what it breaks: the declared rule, or only the bound.
@@ -393,7 +411,7 @@ fn measure<'a>(
         }
     }
     for (k, f) in geo.fills.iter().enumerate() {
-        let mut rects: Option<Vec<[i64; 4]>> = None;
+        let rects = LazyCell::new(|| FillRects::new(f));
         for &(i, _) in items
             .iter()
             .filter(|x| x.0.layer == f.layer && x.0.net != f.net)
@@ -402,8 +420,7 @@ fn measure<'a>(
                 continue;
             };
             let limit = need.largest().map_or(0.0, |s| s.straight_mm() * 1e6);
-            let rects = rects.get_or_insert_with(|| rects_of(f));
-            let Some((d, at)) = to_fill(&i.shape, rects, limit) else {
+            let Some((d, at)) = rects.nearest(&i.shape, limit) else {
                 continue;
             };
             let have = d.max(0.0) / 1e6;

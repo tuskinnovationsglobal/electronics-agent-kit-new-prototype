@@ -64,6 +64,50 @@ pub fn point(desc: &str) -> Value {
 pub fn points(desc: &str) -> Value {
     array(point("vertex"), desc)
 }
+/// `RouteRegion`: where a routing run may work.
+pub fn route_region() -> Value {
+    let corners = obj(
+        &[("min", point("corner")), ("max", point("corner"))],
+        &["min", "max"],
+    );
+    let mut v = obj(
+        &[
+            ("rect", nullable(corners)),
+            ("outline", nullable(points("polygon, instead of rect"))),
+            (
+                "layers",
+                nullable(array(copper_layer(), "layers for new tracks")),
+            ),
+        ],
+        &[],
+    );
+    v["description"] = json!(
+        "route only between pads whose centres are inside this rectangle or polygon and keep new copper in it; of a net that crosses the boundary, the part inside"
+    );
+    v
+}
+/// Arguments of `ApplyFanout` and `plan_fanout`.
+pub fn fanout_fields() -> Vec<(&'static str, Value)> {
+    let via = obj(
+        &[("drill", nm("drill")), ("diameter", nm("diameter"))],
+        &["drill", "diameter"],
+    );
+    vec![
+        ("footprint_id", string("the ball grid's footprint")),
+        (
+            "layers",
+            nullable(array(
+                copper_layer(),
+                "signal layers the balls may leave on; omit for all",
+            )),
+        ),
+        ("via", nullable(via)),
+        (
+            "priority_nets",
+            array(string("net name"), "nets that choose first"),
+        ),
+    ]
+}
 pub fn rotation() -> Value {
     enumeration(&["R0", "R90", "R180", "R270"], "quarter-turn rotation")
 }

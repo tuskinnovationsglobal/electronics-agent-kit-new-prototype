@@ -31,7 +31,9 @@ gap in the numbers needs a change to that check first.
   0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0089 (branch `fable/hs-skew`), 0090 to 0098 (#232), 0099 (branch `fable/hs-length-groups`), 0100 (branch `fable/hs-protect`), 0103 (#287), 0110 (isolation domains), 0112 (schematic neatness, #272), 0113 (served pin, #272), 0114 (branch `fable/hs-protect`).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0115:** sign-in without a key (#269).
+- **ADR 0120:** exports ask where to save (desktop).
 - **ADR 0121:** real courtyards, hollow bodies and pad sides (branch `fable/r1-courtyard-shapes`).
+- **ADR 0126:** what a routing run may touch and how long it takes (branch `fable/r6-autoroute-regions`).
 - **ADR 0130:** impedance between two dielectrics, declared pin use, converter outputs, value tolerance (engine stream R10).
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
@@ -39,6 +41,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0129:** agents under one name, terminal API (branch `fable/r9-agent-api`).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
+- **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).
 - **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 

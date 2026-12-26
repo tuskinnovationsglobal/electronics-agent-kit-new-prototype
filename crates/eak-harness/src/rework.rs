@@ -1151,6 +1151,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
             Command::Batch {
                 commands,
                 label: Some(format!("{plan_id} {rid}")),
+                reject_if_new: vec![],
             }
         };
         let before = engine.project().revision;

@@ -3,6 +3,7 @@
 // checkbox per change. Nothing changes until Apply, which sends one Batch at the previewed revision
 // (a project that moved on rejects it as stale): the full sync with every change checked, or only
 // the checked changes through SyncSchematicToPcbSelected (ADR-0042). Either way one undo step.
+import type { Saved } from "./exportSave";
 import { useMemo, useState } from "react";
 import type { SyncChange } from "../types";
 import { applyState, buildEcoRows, groupRows, toggleRow, type EcoGroupBy, type SyncPreview } from "./ecoPreview";
@@ -14,8 +15,8 @@ interface Props {
   busy: boolean;
   /** Apply the previewed changes: null for all of them, otherwise only the checked ones. */
   onApply: (changes: SyncChange[] | null) => void;
-  /** Save the engine's preview as project evidence; resolves to the saved file path. */
-  onExport: (excluded: string[]) => Promise<string>;
+  /** Save the engine's preview where the person chooses; null when they cancel. */
+  onExport: (excluded: string[]) => Promise<Saved<null> | null>;
   onClose: () => void;
 }
 
@@ -31,7 +32,7 @@ export function EcoPreviewDialog({ preview, busy, onApply, onExport, onClose }: 
   const exportReport = async () => {
     try {
       const file = await onExport(rows.filter((r) => !selected.has(r.id)).map((r) => r.id));
-      setExported({ ok: true, text: `Report saved: ${file}` });
+      if (file) setExported({ ok: true, text: `Report saved: ${file.path}` });
     } catch (e) {
       setExported({ ok: false, text: `Report not saved: ${String(e)}` });
     }
@@ -81,7 +82,7 @@ export function EcoPreviewDialog({ preview, busy, onApply, onExport, onClose }: 
         )}
         {exported && <p role={exported.ok ? undefined : "alert"} aria-live="polite" className={exported.ok ? "muted" : "explorer-error"}>{exported.text}</p>}
         <div className="dlg-actions">
-          <button type="button" onClick={exportReport} disabled={busy} title="Save this preview as evidence/eco-r<revision>.json in the project">Export report</button>
+          <button type="button" onClick={exportReport} disabled={busy} title="Save this preview as a JSON file; the project keeps a copy in evidence/">Export report</button>
           <button type="button" className="primary" onClick={() => onApply(state.changes)} disabled={busy || !state.ok} title={state.reason ?? `Apply ${state.count === rows.length ? rows.length : `${state.count} of ${rows.length}`} change(s) as one undo step`}>Apply changes</button>
           <button type="button" onClick={onClose}>Cancel</button>
         </div>

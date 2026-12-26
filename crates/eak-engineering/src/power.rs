@@ -421,13 +421,8 @@ fn filled_at(f: &copper::ZoneFill, pt: Point) -> bool {
 pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
     let st = &p.pcb.board.stackup;
     let items = copper::items(p);
-    let fills: Vec<copper::ZoneFill> = p
-        .pcb
-        .zones
-        .iter()
-        .filter(|(_, z)| is_reference_net(&z.net))
-        .filter_map(|(id, _)| copper::fill_zone(p, id, &items))
-        .collect();
+    let mut fills = copper::fill_zones(p, &items);
+    fills.retain(|f| is_reference_net(&f.net));
     let mut reference_nets: Vec<String> = fills.iter().map(|f| f.net.clone()).collect();
     reference_nets.sort();
     reference_nets.dedup();

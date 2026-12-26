@@ -68,6 +68,7 @@ pub(crate) mod ownership;
 pub mod parts;
 pub(crate) mod person;
 pub mod proposal;
+mod quick;
 pub mod rework;
 pub mod route;
 pub mod stage;
@@ -81,7 +82,8 @@ pub mod weft;
 
 pub use context::{CallContext, ProjectRef};
 pub use tools::{
-    envelope_error, handle, handle_queued, reads_only, tool_specs, ErrorCode, Queued, ToolSpec,
+    envelope_error, handle, handle_queued, lock_free, reads_only, tool_specs, ErrorCode, Queued,
+    ToolSpec,
 };
 
 /// Agent-facing guide, embedded so `eak guide` and the MCP `guide` tool work from any folder.

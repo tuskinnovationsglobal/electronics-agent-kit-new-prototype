@@ -2,7 +2,9 @@
 //! rasterised zone fill and physical copper connectivity.
 
 use crate::clearance;
+use crate::fill::Filler;
 use crate::fill_view::rects_of;
+use crate::spatial::CopperIndex;
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_area2, segment_segment_distance,
 };
@@ -294,7 +296,7 @@ pub fn items(p: &Project) -> Vec<CopperItem> {
 /// Rasterised zone fill: zone polygon minus (other-net copper and higher-priority zones of other
 /// nets, inflated by clearance), with thermal reliefs around same-net pads (a copper-free gap
 /// bridged by up to four spokes).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ZoneFill {
     pub zone_id: Id,
     pub layer: CopperLayer,
@@ -333,8 +335,10 @@ impl ZoneFill {
         let bb = s.bbox();
         let c0 = ((bb.min.x - self.origin.x) / self.pitch).max(0) as usize;
         let r0 = ((bb.min.y - self.origin.y) / self.pitch).max(0) as usize;
-        let c1 = (((bb.max.x - self.origin.x) / self.pitch) as usize + 1).min(self.cols);
-        let r1 = (((bb.max.y - self.origin.y) / self.pitch) as usize + 1).min(self.rows);
+        // A shape left of the raster or below it covers no cell; without the bound its negative
+        // column would wrap round to the last one and every cell would be looked at.
+        let c1 = ((((bb.max.x - self.origin.x) / self.pitch).max(-1) + 1) as usize).min(self.cols);
+        let r1 = ((((bb.max.y - self.origin.y) / self.pitch).max(-1) + 1) as usize).min(self.rows);
         for r in r0..r1 {
             for c in c0..c1 {
                 let i = r * self.cols + c;
@@ -454,17 +458,30 @@ pub fn fill_gap(a: &ZoneFill, b: &ZoneFill, limit: f64) -> Option<(f64, Point)> 
     if a.layer != b.layer || !a.bbox().inflate(reach + 1).intersects(&b.bbox()) {
         return None;
     }
+    rects_gap((a, &rects_of(a)), (b, &rects_of(b)), limit)
+}
+
+/// [`fill_gap`] with the rectangles of both fills (`fill_view::rects_of`) at hand.
+pub fn rects_gap(
+    (a, rects_a): (&ZoneFill, &[[Nm; 4]]),
+    (b, rects_b): (&ZoneFill, &[[Nm; 4]]),
+    limit: f64,
+) -> Option<(f64, Point)> {
+    let reach = limit.max(0.0).ceil() as Nm;
+    if a.layer != b.layer || !a.bbox().inflate(reach + 1).intersects(&b.bbox()) {
+        return None;
+    }
     // Rectangles of `f` within reach of `other`, sorted by their first row.
-    let near = |f: &ZoneFill, other: &ZoneFill| {
+    let near = |rects: &[[Nm; 4]], other: &ZoneFill| {
         let bb = other.bbox().inflate(reach);
-        let mut rects = rects_of(f);
-        rects.retain(|r| {
+        let close = |r: &&[Nm; 4]| {
             r[0] <= bb.max.x && r[2] >= bb.min.x && r[1] <= bb.max.y && r[3] >= bb.min.y
-        });
+        };
+        let mut rects: Vec<[Nm; 4]> = rects.iter().filter(close).copied().collect();
         rects.sort_by_key(|r| r[1]);
         rects
     };
-    let (ra, rb) = (near(a, b), near(b, a));
+    let (ra, rb) = (near(rects_a, b), near(rects_b, a));
     let mut best: Option<(f64, Point)> = None;
     let mut first = 0;
     for r in &ra {
@@ -588,99 +605,19 @@ pub(crate) fn core_center(core: &Core) -> Point {
     }
 }
 
-/// Raster addressing shared by the fill passes.
-struct Grid {
-    origin: Point,
-    pitch: Nm,
-    cols: usize,
-    rows: usize,
-}
-
-impl Grid {
-    fn center(&self, c: usize, r: usize) -> Point {
-        Point::new(
-            self.origin.x + c as Nm * self.pitch + self.pitch / 2,
-            self.origin.y + r as Nm * self.pitch + self.pitch / 2,
-        )
-    }
-    /// Call `f` with the index of every cell whose centre lies inside `s`.
-    fn mark(&self, s: &Shape, mut f: impl FnMut(usize)) {
-        let ib = s.bbox();
-        let p = self.pitch;
-        let c0 = ((ib.min.x - self.origin.x) / p).max(0) as usize;
-        let r0 = ((ib.min.y - self.origin.y) / p).max(0) as usize;
-        let c1 = ((((ib.max.x - self.origin.x) / p).max(-1) + 1) as usize).min(self.cols);
-        let r1 = ((((ib.max.y - self.origin.y) / p).max(-1) + 1) as usize).min(self.rows);
-        for r in r0..r1 {
-            for c in c0..c1 {
-                if s.contains(self.center(c, r)) {
-                    f(r * self.cols + c);
-                }
-            }
-        }
-    }
-    fn cell_of(&self, pt: Point) -> Option<(i64, i64)> {
-        let c = (pt.x - self.origin.x).div_euclid(self.pitch);
-        let r = (pt.y - self.origin.y).div_euclid(self.pitch);
-        self.inside(c, r).then_some((c, r))
-    }
-    fn inside(&self, c: i64, r: i64) -> bool {
-        c >= 0 && r >= 0 && (c as usize) < self.cols && (r as usize) < self.rows
-    }
-    /// Walk a spoke's centre line from the pad centre outward. The spoke is connected when
-    /// every cell inside the relief void is filled and the first cell past the void is
-    /// filled zone copper. Returns (connected, narrowest raster width across the gap).
-    fn trace_spoke(
-        &self,
-        center: Point,
-        dir: (i64, i64),
-        pad: &Shape,
-        void: &Shape,
-        filled: &dyn Fn(usize) -> bool,
-    ) -> (bool, Option<Nm>) {
-        let Some((mut c, mut r)) = self.cell_of(center) else {
-            return (false, None);
-        };
-        let mut narrowest: Option<Nm> = None;
-        while self.inside(c, r) {
-            let i = r as usize * self.cols + c as usize;
-            let pt = self.center(c as usize, r as usize);
-            if !void.contains(pt) {
-                return (filled(i), narrowest);
-            }
-            if !filled(i) {
-                return (false, None);
-            }
-            if !pad.contains(pt) {
-                // In the gap: count filled void cells across the spoke.
-                let mut n = 1;
-                for side in [1, -1] {
-                    let (mut cc, mut rr) = (c - side * dir.1, r + side * dir.0);
-                    while self.inside(cc, rr) {
-                        let j = rr as usize * self.cols + cc as usize;
-                        if !filled(j) || !void.contains(self.center(cc as usize, rr as usize)) {
-                            break;
-                        }
-                        n += 1;
-                        cc -= side * dir.1;
-                        rr += side * dir.0;
-                    }
-                }
-                let w = n * self.pitch;
-                narrowest = Some(narrowest.map_or(w, |m| m.min(w)));
-            }
-            c += dir.0;
-            r += dir.1;
-        }
-        (false, None)
-    }
-}
-
 /// Zone fill as fabricated: the raw fill with dead islands removed (`remove_dead_islands`).
+/// For more than one zone use [`fill_zones`].
 pub fn fill_zone(p: &Project, zone_id: &str, copper: &[CopperItem]) -> Option<ZoneFill> {
-    let mut f = fill_zone_raw(p, zone_id, copper)?;
-    remove_dead_islands(&mut f, copper);
-    Some(f)
+    p.pcb.zones.get(zone_id)?;
+    Filler::new(p, copper).fill(zone_id)
+}
+
+/// The fills of every zone with a usable outline, in zone-id order.
+pub fn fill_zones(p: &Project, copper: &[CopperItem]) -> Vec<ZoneFill> {
+    if p.pcb.zones.is_empty() {
+        return vec![];
+    }
+    Filler::new(p, copper).fills()
 }
 
 /// Zone fill before dead-island removal (`removed_islands` is 0). Stitching uses it to find the
@@ -698,271 +635,14 @@ pub fn fill_zone_raw_with_relief(
     rule: ReliefRule,
 ) -> Option<ZoneFill> {
     let z = p.pcb.zones.get(zone_id)?;
-    let bb = Rect::from_points(&z.outline)?;
-    let pitch = adaptive_fill_pitch(&bb);
-    let grid = Grid {
-        origin: bb.min,
-        pitch,
-        cols: (bb.width() / pitch) as usize + 1,
-        rows: (bb.height() / pitch) as usize + 1,
-    };
-    let n = grid.cols * grid.rows;
-    // A filled cell's copper reaches up to ~0.71 pitch from its centre, so every keep-out
-    // is inflated by that much to keep the true clearance on the raster.
-    let halo = pitch as f64 * 0.71;
-    let board = p.pcb.board.outline_path();
-    let edge = p.constraints.board_edge_clearance as f64;
-    // Cut-outs are board edge too; keep-outs that forbid zones on this layer stay empty
-    // (schema v4, ADR-0042).
-    let cutouts: Vec<&Vec<Point>> = p.pcb.cutouts.values().map(|c| &c.outline).collect();
-    let regions = crate::placement_intel::pour_keepouts(p, &z.net, z.layer);
-    let keepouts: Vec<&Vec<Point>> = regions.iter().map(|r| &r.outline).collect();
-    // `allowed`: inside the zone and board-edge rule, clear of other-net copper.
-    let mut allowed = vec![false; n];
-    for r in 0..grid.rows {
-        eak_core::budget::checkpoint();
-        for c in 0..grid.cols {
-            let pt = grid.center(c, r);
-            if !point_in_polygon(pt, &z.outline) {
-                continue;
-            }
-            if board.len() >= 3
-                && (!point_in_polygon(pt, &board) || poly_boundary_dist(pt, &board) < edge)
-            {
-                continue;
-            }
-            if cutouts
-                .iter()
-                .any(|h| point_in_polygon(pt, h) || poly_boundary_dist(pt, h) < edge)
-            {
-                continue;
-            }
-            if keepouts.iter().any(|k| point_in_polygon(pt, k)) {
-                continue;
-            }
-            allowed[r * grid.cols + c] = true;
-        }
-    }
-    // Everything DRC-002 asks for between the nets counts, not only the zone's own clearance.
-    let rules = crate::isolation::effective(p);
-    let mut gaps: BTreeMap<(&str, ObjectClass), f64> = BTreeMap::new();
-    for it in copper
-        .iter()
-        .filter(|i| i.layer == z.layer && i.net != z.net)
-    {
-        let class = object_class(p, it);
-        let gap = *gaps
-            .entry((it.net.as_str(), class))
-            .or_insert_with(|| item_clearance(&rules, z, &it.net, class));
-        let keepout = Shape {
-            core: it.shape.core.clone(),
-            radius: it.shape.radius + gap + halo,
-        };
-        grid.mark(&keepout, |i| allowed[i] = false);
-    }
-    // Bare holes carry no copper to keep away from, but the pour must not reach their edge.
-    let hole_gap = z.clearance.max(p.constraints.min_clearance).max(0) as f64;
-    for h in crate::board::holes(p).iter().filter(|h| !h.plated) {
-        let mut keepout = h.shape();
-        keepout.radius += hole_gap + halo;
-        grid.mark(&keepout, |i| allowed[i] = false);
-    }
-    // Zones of other nets that outrank this one (ADR-0070): cut back from their whole outline, not
-    // their fill, so the result does not depend on fill order. Their copper reaches up to their
-    // own halo past the outline.
-    let outranking = |o: &&Zone| {
-        o.layer == z.layer && o.net != z.net && o.outline.len() >= 3 && zone_outranks(o, z)
-    };
-    for o in p.pcb.zones.values().filter(outranking) {
-        let Some(ob) = Rect::from_points(&o.outline) else {
-            continue;
-        };
-        let other_halo = adaptive_fill_pitch(&ob) as f64 * 0.71;
-        let keepout = Shape {
-            core: Core::Polygon(o.outline.clone()),
-            radius: zone_clearance(&rules, o, z) + halo + other_halo,
-        };
-        grid.mark(&keepout, |i| allowed[i] = false);
-    }
-    // Thermal reliefs: a void of `gap` around every same-net pad, bridged by spokes.
-    // Solid-connect skips the void completely so the pad connects directly to the pour.
-    let solid = crate::current::solid_pads(p);
-    let pads: Vec<(&CopperItem, Point, Shape)> = if rule.mode == ReliefMode::Solid {
-        vec![]
-    } else {
-        copper
-            .iter()
-            .filter(|i| {
-                i.kind == ItemKind::Pad && i.layer == z.layer && i.net == z.net && !z.net.is_empty()
-            })
-            .filter(|i| !solid.contains_key(&(i.object_id.clone(), i.sub.clone())))
-            .map(|pad| {
-                let void = Shape {
-                    core: pad.shape.core.clone(),
-                    radius: pad.shape.radius + rule.gap as f64 + halo,
-                };
-                (pad, core_center(&pad.shape.core), void)
-            })
-            .collect()
-    };
-    let mut in_void = vec![false; n];
-    for (_, _, void) in &pads {
-        grid.mark(void, |i| in_void[i] = true);
-    }
-    let spoke_shape = |center: Point, void: &Shape, dir: (i64, i64)| {
-        let vb = void.bbox();
-        let rx = match dir.0 {
-            1 => vb.max.x - center.x,
-            -1 => center.x - vb.min.x,
-            _ => 0,
-        };
-        let ry = match dir.1 {
-            1 => vb.max.y - center.y,
-            -1 => center.y - vb.min.y,
-            _ => 0,
-        };
-        let reach = rx.max(ry);
-        Shape {
-            core: Core::Segment(
-                center,
-                Point::new(center.x + dir.0 * reach, center.y + dir.1 * reach),
-            ),
-            // Paint every cell the nominal spoke overlaps, so the raster (fabricated) spoke
-            // is never narrower than nominal (and less than two pitches wider).
-            radius: (rule.spoke_width + pitch) as f64 / 2.0 - 1.0,
-        }
-    };
-    // A spoke squeezed below the minimum track width (fine-pitch neighbours) is dropped, never
-    // drawn: the pad keeps its other spokes, or is left for a track or an escape via.
-    let min_spoke = p.constraints.min_track_width;
-    // Try cardinal spokes first; if all 4 cardinal spokes fail for a pad, fall back to
-    // 45-degree diagonal spokes (`DIAG_SPOKE_DIRS`).
-    let mut use_diag = vec![false; pads.len()];
-    let mut active: Vec<Vec<bool>> = vec![vec![true; SPOKE_DIRS.len()]; pads.len()];
-    let (filled, reliefs) = loop {
-        eak_core::budget::checkpoint();
-        let mut spoke_mask = vec![false; n];
-        for ((_, center, void), (on, &diag)) in pads.iter().zip(active.iter().zip(&use_diag)) {
-            let dirs = if diag { &DIAG_SPOKE_DIRS } else { &SPOKE_DIRS };
-            for (dir, _) in dirs.iter().zip(on).filter(|(_, on)| **on) {
-                grid.mark(&spoke_shape(*center, void, *dir), |i| spoke_mask[i] = true);
-            }
-        }
-        let filled: Vec<bool> = (0..n)
-            .map(|i| allowed[i] && (!in_void[i] || spoke_mask[i]))
-            .collect();
-        let is_filled = |i: usize| filled[i];
-        let mut next = active.clone();
-        let mut next_diag = use_diag.clone();
-        let mut reliefs = Vec::new();
-        for (k, (pad, center, void)) in pads.iter().enumerate() {
-            let dirs = if use_diag[k] {
-                &DIAG_SPOKE_DIRS
-            } else {
-                &SPOKE_DIRS
-            };
-            let mut spokes = Vec::new();
-            for (d, dir) in dirs.iter().enumerate() {
-                let (connected, narrowest) = if active[k][d] {
-                    grid.trace_spoke(*center, *dir, &pad.shape, void, &is_filled)
-                } else {
-                    (false, None)
-                };
-                let connected = connected && narrowest.is_none_or(|w| w >= min_spoke);
-                next[k][d] = connected;
-                spokes.push(Spoke {
-                    dir: *dir,
-                    connected,
-                    // No raster cell inside the gap: the junction is as wide as the spoke.
-                    width: if connected {
-                        narrowest.unwrap_or(rule.spoke_width)
-                    } else {
-                        0
-                    },
-                });
-            }
-            if !use_diag[k]
-                && spokes.iter().all(|s| !s.connected)
-                && point_in_polygon(*center, &z.outline)
-            {
-                next_diag[k] = true;
-                next[k] = vec![true; DIAG_SPOKE_DIRS.len()];
-            }
-            if spokes.iter().any(|s| s.connected) || point_in_polygon(*center, &z.outline) {
-                reliefs.push(ThermalRelief {
-                    footprint_id: pad.object_id.clone(),
-                    pad: pad.sub.clone(),
-                    center: *center,
-                    spokes,
-                });
-            }
-        }
-        if next == active && next_diag == use_diag {
-            break (filled, reliefs);
-        }
-        active = next;
-        use_diag = next_diag;
-    };
-    let mut cells: Vec<u32> = filled
-        .iter()
-        .map(|&f| if f { u32::MAX } else { 0 })
-        .collect();
-    let cols = grid.cols;
-    let rows = grid.rows;
-    drop_slivers(&mut cells, cols, rows, p.constraints.min_track_width, pitch);
-    // Label islands (4-connectivity flood fill).
-    let mut islands = 0u32;
-    let mut stack = Vec::new();
-    for start in 0..cells.len() {
-        if cells[start] != u32::MAX {
-            continue;
-        }
-        islands += 1;
-        cells[start] = islands;
-        stack.push(start);
-        while let Some(i) = stack.pop() {
-            let (r, c) = (i / cols, i % cols);
-            let mut push = |j: usize| {
-                if cells[j] == u32::MAX {
-                    cells[j] = islands;
-                    stack.push(j);
-                }
-            };
-            if c > 0 {
-                push(i - 1);
-            }
-            if c + 1 < cols {
-                push(i + 1);
-            }
-            if r > 0 {
-                push(i - cols);
-            }
-            if r + 1 < rows {
-                push(i + cols);
-            }
-        }
-    }
-    let fill = ZoneFill {
-        zone_id: z.id.clone(),
-        layer: z.layer,
-        net: z.net.clone(),
-        origin: bb.min,
-        pitch,
-        cols,
-        rows,
-        cells,
-        islands,
-        removed_islands: 0,
-        reliefs,
-    };
-    Some(fill)
+    Filler::new(p, copper).raw_with(z, rule)
 }
 
 /// Empty the cells of a fill that lie in copper narrower than `min_width`, the narrowest track the
 /// board may have: a fab may etch such a sliver away, so it neither connects nor is drawn. A cell
 /// stays when a filled square of that width covers it. Widths count in whole cells, as
 /// `trace_spoke` measures the spokes; a raster coarser than `min_width` keeps everything.
-fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitch: Nm) {
+pub(crate) fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitch: Nm) {
     let k = ((min_width + pitch - 1) / pitch).max(1) as usize;
     if k == 1 {
         return;
@@ -986,13 +666,11 @@ fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitc
 /// Drop islands that touch no copper (pad, track or via) of the zone net on the zone layer and
 /// renumber the rest. Such copper carries no current and only adds antennas and sliver risk;
 /// DESK removes it after every fill (`desk/copper_fill.py`), as KiCad does with "remove islands".
-fn remove_dead_islands(fill: &mut ZoneFill, copper: &[CopperItem]) {
+/// `own` is the copper of the zone net on its layer.
+pub(crate) fn remove_dead_islands<'a>(fill: &mut ZoneFill, own: impl Iterator<Item = &'a Shape>) {
     let mut anchored = BTreeSet::new();
-    for it in copper
-        .iter()
-        .filter(|i| i.layer == fill.layer && i.net == fill.net)
-    {
-        anchored.extend(fill.islands_touching(&it.shape));
+    for shape in own {
+        anchored.extend(fill.islands_touching(shape));
     }
     if anchored.len() == fill.islands as usize {
         return;
@@ -1044,17 +722,21 @@ impl Dsu {
 
 pub fn analyse(p: &Project) -> Connectivity {
     let items = items(p);
-    let fills: Vec<ZoneFill> = p
-        .pcb
-        .zones
-        .keys()
-        .filter_map(|z| fill_zone(p, z, &items))
-        .collect();
+    let fills = fill_zones(p, &items);
     analyse_with(&items, &fills)
 }
 
 /// Connectivity of `items` joined through the zone `fills` built from them.
 pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
+    analyse_among(items, fills, &|_| true)
+}
+
+/// The same, counting and joining only the pads whose centre is `wanted`.
+pub(crate) fn analyse_among(
+    items: &[CopperItem],
+    fills: &[ZoneFill],
+    wanted: &dyn Fn(Point) -> bool,
+) -> Connectivity {
     // Node layout: items, then one node per (fill, island).
     let mut island_node: BTreeMap<(usize, u32), usize> = BTreeMap::new();
     let mut n = items.len();
@@ -1077,19 +759,12 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
         }
     }
     // Geometric contact on the same layer (bounding-box prefilter).
-    let boxes: Vec<Rect> = items.iter().map(|i| i.shape.bbox()).collect();
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by_key(|&i| boxes[i].min.x);
-    for (oi, &i) in order.iter().enumerate() {
+    let index = CopperIndex::new(items);
+    for (i, a) in items.iter().enumerate() {
         eak_core::budget::checkpoint();
-        for &j in &order[oi + 1..] {
-            if boxes[j].min.x > boxes[i].max.x {
-                break;
-            }
-            let (a, b) = (&items[i], &items[j]);
-            if a.layer != b.layer || !boxes[i].inflate(1).intersects(&boxes[j]) {
-                continue;
-            }
+        let window = a.shape.bbox().inflate(1);
+        for j in index.near(a.layer, &window).into_iter().filter(|j| *j > i) {
+            let b = &items[j];
             if a.kind == b.kind && a.object_id == b.object_id && a.sub == b.sub {
                 continue;
             }
@@ -1105,9 +780,9 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
     }
     // Zone islands connect same-net items they touch.
     for (fi, f) in fills.iter().enumerate() {
-        eak_core::budget::checkpoint();
-        for (i, it) in items.iter().enumerate() {
-            if it.layer != f.layer || it.net != f.net {
+        for i in index.near(f.layer, &f.bbox().inflate(f.pitch)) {
+            let it = &items[i];
+            if it.net != f.net {
                 continue;
             }
             for k in f.islands_touching(&it.shape) {
@@ -1138,7 +813,9 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
     for (i, it) in items.iter().enumerate() {
         if it.kind == ItemKind::Pad && !it.net.is_empty() {
             let c = core_center(&it.shape.core);
-            net_pads.entry(it.net.clone()).or_default().push((i, c));
+            if wanted(c) {
+                net_pads.entry(it.net.clone()).or_default().push((i, c));
+            }
         }
     }
     let mut conn = Connectivity {
@@ -1160,27 +837,39 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
         gs.iter_mut().for_each(|g| g.sort());
         gs.sort();
         if gs.len() > 1 {
+            // The shortest way from the tree to each group outside it, as (length, group of the
+            // tree, from, to). Of equal lengths the lower group and the earlier pads win.
+            let mut ways: Vec<Option<(f64, usize, Point, Point)>> = vec![None; gs.len()];
             let mut in_tree = vec![false; gs.len()];
             in_tree[0] = true;
+            let mut last = 0;
             for _ in 1..gs.len() {
-                let mut best: Option<(f64, usize, Point, Point)> = None;
-                for (a, ga) in gs.iter().enumerate().filter(|(a, _)| in_tree[*a]) {
-                    let _ = a;
-                    for (b, gb) in gs.iter().enumerate().filter(|(b, _)| !in_tree[*b]) {
-                        for pa in ga {
-                            for pb in gb {
-                                let d = pa.dist(*pb);
-                                if best.is_none_or(|x| d < x.0) {
-                                    best = Some((d, b, *pa, *pb));
-                                }
+                for (b, gb) in gs.iter().enumerate().filter(|(b, _)| !in_tree[*b]) {
+                    let mut best: Option<(f64, Point, Point)> = None;
+                    for pa in &gs[last] {
+                        for pb in gb {
+                            let d = pa.dist(*pb);
+                            if best.is_none_or(|x| d < x.0) {
+                                best = Some((d, *pa, *pb));
                             }
                         }
                     }
+                    let Some((d, pa, pb)) = best else { continue };
+                    if ways[b].is_none_or(|w| d < w.0 || (d == w.0 && last < w.1)) {
+                        ways[b] = Some((d, last, pa, pb));
+                    }
                 }
-                if let Some((_, b, pa, pb)) = best {
-                    in_tree[b] = true;
-                    conn.ratsnest.push((net.clone(), pa, pb));
-                }
+                let open = ways.iter().enumerate().filter(|(b, _)| !in_tree[*b]);
+                let open = open.filter_map(|(b, w)| w.map(|w| (b, w)));
+                let next = open.min_by(|(b, x), (c, y)| {
+                    x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)).then(b.cmp(c))
+                });
+                let Some((b, (_, _, pa, pb))) = next else {
+                    break;
+                };
+                in_tree[b] = true;
+                last = b;
+                conn.ratsnest.push((net.clone(), pa, pb));
             }
         }
     }

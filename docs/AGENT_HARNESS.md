@@ -40,7 +40,15 @@ rule does not open a gate. Only a person can waive, in an interactive terminal:
 not run; a failing release check cannot be waived.
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
-there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call.
+there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a
+board with more than 1,200 tracks and vias `delta` holds the fast DRC tier near what changed, and
+`coverage` says which rules ran and what did not.
+
+While you place and route, use `run_check {"check":"drc","tier":"fast"}`: shorts, clearance, board edge,
+holes, layers and connectivity in seconds. `rules`, `nets`, `objects`, `region` and `since_revision` narrow
+a DRC. Such a run is not evidence and opens no gate: finish with a whole `run_check drc`.
+Give every `Batch` that draws copper or moves parts `"reject_if_new":["DRC-002","DRC-003"]`: a batch that
+would bring a new clearance violation or short is then refused whole, with the objects, nets and places.
 
 ## Project context
 
@@ -292,7 +300,13 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    Keep copper out from under antennas (`AddRegion`) and pour the plane layers (`AddZone`) before you
    route. Then `AutoRoute` and `render_board` again.
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
-   and why; `nothing_to_do` names the nets still unrouted.
+   and why; `nothing_to_do` names the nets still unrouted. `region` keeps a run to one part of the
+   board, `max_seconds` limits it, and what it routed is kept either way (`allow_partial` false: all
+   or nothing). Copper that is there stays unless `keep_existing` is false. Under a ball grid, `plan_fanout` finds the
+   place of each via, the balls that parts below block, and a better pattern for those parts;
+   `ApplyFanout` lays it. Before routing,
+   `analyze_unrouted` and `AutoRoute {"dry_run":true}` say what is blocked and by what; they write
+   nothing and need no open gate.
 3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then
    `StitchZones {"net":"GND"}`: via + short track for each GND SMD pad with no via of
    its net within 1.5 mm, and a stitching via for each pour island without one. Islands that

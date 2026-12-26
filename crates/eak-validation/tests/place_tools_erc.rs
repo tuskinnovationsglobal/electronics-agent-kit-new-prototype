@@ -77,6 +77,7 @@ fn graphics_and_text_tools_leave_the_example_sheet_erc_unchanged() {
         command: C::Batch {
             commands,
             label: Some("B4 graphics".into()),
+            reject_if_new: vec![],
         },
         approval: None,
     });

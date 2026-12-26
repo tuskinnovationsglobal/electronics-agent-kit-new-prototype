@@ -34,3 +34,6 @@ uuid.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+eak-bench = { path = "../eak-bench" }

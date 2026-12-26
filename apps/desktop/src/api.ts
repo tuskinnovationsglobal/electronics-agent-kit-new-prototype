@@ -2,6 +2,7 @@
 // module that talks to Rust; every project change is an engine call made here.
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { saveExport, type Saved } from "./shell/exportSave";
 import type { PerformanceSettings, ResourceProfile } from "./resourceProfile";
 import type { ComponentSaved, FootprintReport, PinPadReport } from "./library/VerificationReport";
 import type {
@@ -9,7 +10,6 @@ import type {
   RouteStepReport,
   RouteStepRequest,
   Check,
-  FindingsExport,
   CheckResult,
   Command,
   CommandError,
@@ -157,6 +157,8 @@ export const IPC_COMMANDS = [
   "export_bom",
   "export_documents",
   "export_findings",
+  "export_view_image",
+  "export_open",
   "saved_checks",
   "release_check",
   "run_release_checks",
@@ -254,6 +256,9 @@ type IpcCommand = (typeof IPC_COMMANDS)[number];
 function call<T>(cmd: IpcCommand, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(cmd, args);
 }
+
+/** An export: every one goes through `saveExport`. */
+const save = <T>(cmd: IpcCommand, args?: Record<string, unknown>) => saveExport(() => call<Saved<T> | null>(cmd, args));
 
 /** Native folder picker (OS dialog). Resolves to the chosen absolute path, or null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
@@ -402,13 +407,18 @@ export const api = {
   domainClassification: () => call<DomainReport>("domain_classification"),
   requirementsReport: () => call<RequirementsView>("requirements_report"),
   intelligenceSummary: () => call<IntelligenceSummary>("intelligence_summary"),
-  exportManufacturing: () => call<ExportResult>("export_manufacturing"),
+  // Exports ask where to save and resolve to null when the person cancels (ADR-0120, exportSave.ts).
+  exportManufacturing: () => save<ExportResult>("export_manufacturing"),
   // D3 outputs: the BOM dialog preview and export, and the schematic/netlist documents.
   bomTable: (config: BomConfig) => call<BomTable>("bom_table", { config }),
-  exportBom: (config: BomConfig, format: BomFormat) => call<ExportResult>("export_bom", { bom: { config, format } }),
-  exportDocuments: (request: OutputRequest) => call<ExportResult>("export_documents", { request }),
-  /** B5: re-run `check` on the current revision and write its report as CSV or JSON into `output/rev-<N>/findings`. */
-  exportFindings: (check: Check, format: "csv" | "json") => call<FindingsExport>("export_findings", { check, format }),
+  exportBom: (config: BomConfig, format: BomFormat) => save<ExportResult>("export_bom", { bom: { config, format } }),
+  exportDocuments: (request: OutputRequest) => save<ExportResult>("export_documents", { request }),
+  /** B5: re-run `check` on the current revision and save its report as CSV or JSON. */
+  exportFindings: (check: Check, format: "csv" | "json") => save<CheckResult>("export_findings", { check, format }),
+  /** The 3D view as a PNG. */
+  exportViewImage: (png: Uint8Array) => save<null>("export_view_image", { png: Array.from(png) }),
+  /** Show a saved export in the file manager, or open it. `id` is from this session's `Saved`. */
+  exportOpen: (id: number, what: "folder" | "file") => call<void>("export_open", { id, what }),
   /** The saved ERC/DRC/DFM reports of the current revision, whoever ran them (this app, `eak` or an agent). */
   savedChecks: () => call<CheckResult[]>("saved_checks"),
   // E7 release check: read-only over the saved reports and the engineering gates; the run saves ERC/DRC/MECH/DFM evidence.
@@ -451,7 +461,7 @@ export const api = {
   kicadLibraryImport: (folder: string, licence: string, source: string) =>
     call<KicadFolderImportSummary>("kicad_library_import", { folder, licence, source }),
   libraryDbSearch: (query: string, kind?: string) => call<LibraryDbSearch>("library_db_search", { query, kind: kind ?? null }),
-  userLibraryExport: (library: string, folder: string) => call<string>("user_library_export", { library, folder }),
+  userLibraryExport: (library: string) => save<null>("user_library_export", { library }),
   userLibraryImport: (path: string, library?: string) => call<UserLibraryImportReport>("user_library_import", { path, library: library ?? null }),
   assemblyAttest: (distributor: string, cls: AssemblyClass) => call<unknown>("assembly_attest", { distributor, class: cls }),
   assemblyImportPartsFile: (path: string) =>
@@ -459,7 +469,7 @@ export const api = {
   manufacturingPreview: () => call<ManufacturingPreview>("manufacturing_preview"),
   /** Part standardisation (D1): the SOURCING check over the placed parts and the stored supplier records (read-only, offline). */
   partStandardisation: () => call<Report>("part_standardisation"),
-  fabricatorPrepare: (outDir: string) => call<PrepareResult>("fabricator_prepare", { out_dir: outDir }),
+  fabricatorPrepare: () => save<PrepareResult>("fabricator_prepare"),
   /** Footprint rules FP-001..FP-009 of one library part (read-only; UNKNOWN without a land-pattern table). */
   footprintVerify: (id: string) => call<FootprintReport>("footprint_verify", { id }),
   /** Pin-to-pad rules PP-001..PP-005 of one library part (read-only). */
@@ -475,7 +485,7 @@ export const api = {
   // ECO preview (slice C2): what Update PCB would change at `revision`, computed by the engine on a
   // copy (read-only); the export saves that preview as project evidence.
   syncPreview: (revision: number) => call<SyncPreview>("sync_preview", { expected_revision: revision }),
-  syncPreviewExport: (revision: number, excluded: string[]) => call<string>("sync_preview_export", { expected_revision: revision, excluded }),
+  syncPreviewExport: (revision: number, excluded: string[]) => save<null>("sync_preview_export", { expected_revision: revision, excluded }),
   // Agent proposals (slice S9, ADR-0051): an agent session in propose mode stores its edits as a
   // proposal; EAK reviews it on a copy (read-only) and only the person applies it, as one Batch at
   // the expected revision. `steps` null means every step.
@@ -483,7 +493,7 @@ export const api = {
   proposalReview: (id: string, steps: number[] | null) => call<ProposalReview>("proposal_review", { id, steps }),
   proposalApply: (id: string, revision: number, steps: number[] | null) => call<ApplyOutcome>("proposal_apply", { id, expected_revision: revision, steps }),
   proposalDiscard: (id: string) => call<ProposalSummary>("proposal_discard", { id }),
-  proposalExport: (id: string, steps: number[] | null) => call<string>("proposal_export", { id, steps }),
+  proposalExport: (id: string, steps: number[] | null) => save<null>("proposal_export", { id, steps }),
   // Agent activity (ADR-0053): revisions, proposal events, WEFT messages and saved checks, read from the project journals.
   activityTimeline: () => call<import("./shell/activity").ActivityItem[]>("activity_timeline"),
   // WEFT, the engineer's side (ADR-0053): conflicts among open proposals, review requests routed to

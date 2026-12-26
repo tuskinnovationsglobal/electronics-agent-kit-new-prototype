@@ -57,6 +57,19 @@ export class Solid {
     this.turn = angle;
   }
 
+  /** Adds what `draw` draws after moving it by `m` (a barrel drawn upright, then laid down). */
+  within(m: THREE.Matrix4, draw: () => void) {
+    const kept = this.frame;
+    this.frame = kept.clone().multiply(m);
+    draw();
+    this.frame = kept;
+  }
+
+  /** Lays what `draw` draws along +z down so that it points to -y, starting at y0 with its axis at (x, z). */
+  lying(x: number, y0: number, z: number, draw: () => void) {
+    this.within(new THREE.Matrix4().set(1, 0, 0, x, 0, 0, -1, y0, 0, 1, 0, z, 0, 0, 0, 1), draw);
+  }
+
   private add(mat: string, g: THREE.BufferGeometry) {
     const n = g.index ? g.toNonIndexed() : g;
     if (n !== g) g.dispose();
@@ -120,8 +133,8 @@ export class Solid {
     this.add(mat, g);
   }
 
-  sphere(mat: string, cx: number, cy: number, cz: number, r: number, squash = 1) {
-    const g = new THREE.SphereGeometry(r, 12, 8);
+  sphere(mat: string, cx: number, cy: number, cz: number, r: number, squash = 1, coarse = false) {
+    const g = coarse ? new THREE.SphereGeometry(r, 8, 6) : new THREE.SphereGeometry(r, 12, 8);
     g.scale(1, 1, squash);
     g.translate(cx, cy, cz);
     this.add(mat, g);

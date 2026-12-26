@@ -149,9 +149,9 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
             }
         }
     }
-    // 2. Reads, checks and analysis work on the last saved revision without the lock: they wait for
-    // nobody and keep nobody out (ADR-0104, ADR-0124).
-    if tools::reads_only(&spec) {
+    // 2. Reads, checks, analysis and dry runs work on the last saved revision without the lock: they
+    // wait for nobody and keep nobody out (ADR-0104, ADR-0124).
+    if tools::lock_free(&spec, args) {
         return match Engine::snapshot(&dir) {
             Ok(mut engine) => {
                 let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);
