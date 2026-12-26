@@ -210,59 +210,6 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
     out
 }
 
-/// What each part of the power path sends back through the ground net `ground`: the largest current
-/// on its other nets.
-fn returned(
-    path: &PowerPath,
-    currents: &BTreeMap<String, NetCurrent>,
-    ground: &str,
-) -> BTreeMap<Id, NetCurrent> {
-    let most = |nets: Vec<&power_path::End>| {
-        let known = nets.into_iter().filter(|x| !is_ground(&x.net));
-        let known = known.filter_map(|x| currents.get(&x.net));
-        known.max_by(|a, b| a.amps.total_cmp(&b.amps)).cloned()
-    };
-    let mut out = BTreeMap::new();
-    for e in &path.elements {
-        if e.ends().iter().any(|x| x.net == ground) {
-            out.extend(most(e.ends().to_vec()).map(|c| (e.part.clone(), c)));
-        }
-    }
-    for c in path.converters.iter().filter(|c| c.grounds.iter().any(|x| x.net == ground)) {
-        let live = c.inputs.iter().chain(&c.switch).chain(&c.outputs);
-        out.extend(most(live.collect()).map(|a| (c.part.clone(), a)));
-    }
-    for t in path.terminals.iter().filter(|t| t.ends.iter().any(|x| x.net == ground)) {
-        // A signal header: its supply pin says little about what it returns.
-        let power = |x: &&power_path::End| t.ends.len() <= 3 || x.pads.len() > 1;
-        out.extend(most(t.ends.iter().filter(power).collect()).map(|a| (t.part.clone(), a)));
-    }
-    out
-}
-
-/// Adds the ground nets nobody declared a current for: what a connector or a switch takes from a
-/// supply goes back through ground.
-pub fn add_returns(path: &PowerPath, currents: &mut BTreeMap<String, NetCurrent>) {
-    let elements = path.elements.iter().flat_map(|e| e.ends());
-    let grounds = path.converters.iter().flat_map(|c| &c.grounds);
-    let terminals = path.terminals.iter().flat_map(|t| &t.ends);
-    let all = elements.chain(grounds).chain(terminals).map(|x| &x.net);
-    let open = all.filter(|n| is_ground(n) && !currents.contains_key(*n));
-    let open: BTreeSet<String> = open.cloned().collect();
-    for net in open {
-        let back = returned(path, currents, &net);
-        let Some(most) = back.values().max_by(|a, b| a.amps.total_cmp(&b.amps)) else {
-            continue;
-        };
-        let source = format!("return current, {}", most.source);
-        let current = NetCurrent {
-            source,
-            ..most.clone()
-        };
-        currents.insert(net, current);
-    }
-}
-
 /// Barrel plating (µm) used while `via_plating_um` is not declared. More than most fabricators
 /// guarantee, so a via that fails with it fails anyway; one that passes stays UNKNOWN in DRC-027.
 pub const GENEROUS_PLATING_UM: f64 = 25.0;
@@ -589,29 +536,10 @@ pub fn weak_copper(
 ) -> CopperCheck {
     let mut out = CopperCheck::default();
     for (net, current) in currents {
-        let mut terminals = path.trunk_terminals(net);
-        if is_ground(net) && !p.constraints.net_currents_a.contains_key(net) {
-            // Each part returns its own current, not the largest on the net.
-            for c in &path.converters {
-                let on = c.grounds.iter().filter(|x| x.net == *net);
-                let pads: Vec<String> = on.flat_map(|x| x.pads.iter().cloned()).collect();
-                if !pads.is_empty() && terminals.iter().all(|t| t.part != c.part) {
-                    terminals.push(power_path::Trunk {
-                        part: c.part.clone(),
-                        pads,
-                        limit_a: None,
-                    });
-                }
-            }
-            let back = returned(path, currents, net);
-            terminals.retain_mut(|t| {
-                t.limit_a = back.get(&t.part).map(|c| c.amps);
-                t.limit_a.is_some()
-            });
-        }
+        let terminals = path.trunk_terminals(net);
         // One power part and many small loads: together they take the current.
         let loads = match terminals.as_slice() {
-            [one] if !is_ground(net) => loads(p, net, &one.part),
+            [one] => loads(p, net, &one.part),
             _ => vec![],
         };
         if terminals.len() < 2 && loads.is_empty() {
@@ -777,8 +705,7 @@ mod tests {
 
     fn check(p: &Project) -> Vec<(String, f64)> {
         let path = power_path::of_board(p);
-        let mut currents = net_currents(p, &path);
-        add_returns(&path, &mut currents);
+        let currents = net_currents(p, &path);
         let items = copper::items(p);
         let r = weak_copper(p, &path, &currents, &items, &[]);
         r.weak
@@ -838,23 +765,6 @@ mod tests {
                 },
             );
         }
-        assert_eq!(check(&p), vec![]);
-    }
-
-    /// Regression: the ground pads of a 5 A connector left through 0.25 mm tracks, and nothing
-    /// fired because ground had no declared current.
-    #[test]
-    fn ground_carries_what_the_supply_brings() {
-        let mut p = feed();
-        p.constraints.net_currents_a.insert("VIN".into(), 5.0);
-        let ends = |n: &str| (pad(&p, "fp_J1", n), pad(&p, "fp_J2", n));
-        let ((a, b), (c, d)) = (ends("1"), ends("2"));
-        track(&mut p, "supply", CopperLayer::Top, 4.0, a, b);
-        // On the other side, so that the two do not meet.
-        track(&mut p, "ground", CopperLayer::Bottom, 0.25, c, d);
-        p.pcb.tracks.get_mut("ground").unwrap().net = "GND".into();
-        assert_eq!(check(&p), vec![("ground".to_string(), 5.0)]);
-        p.pcb.tracks.get_mut("ground").unwrap().width = mm(4.0);
         assert_eq!(check(&p), vec![]);
     }
 

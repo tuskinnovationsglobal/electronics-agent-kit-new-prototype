@@ -71,9 +71,7 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             .filter(|f| f.severity == Severity::Error)
             .collect();
         // 20 A through 1 oz copper stays too much at the pads of an SO-8: that must be said.
-        let neck = |m: &str| {
-            name == "half_bridge" && (m.contains("narrows to") || m.contains("on GND can carry"))
-        };
+        let neck = |m: &str| name == "half_bridge" && m.contains("narrows to");
         let others: Vec<_> = errors.iter().filter(|f| !neck(&f.message)).collect();
         assert!(others.is_empty(), "{name}: {others:#?}");
         if name == "buck" {
