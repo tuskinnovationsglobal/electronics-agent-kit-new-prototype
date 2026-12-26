@@ -256,7 +256,7 @@ Rules:\n\
 - For engineering tasks, start with a brief step-by-step plan, then execute the required tools sequentially and report each key finding concisely.\n\
 - The design changes only through the typed EAK command tools; never invent object ids - read them with get_design_summary / get_netlist.\n\
 - Lengths are integer nanometres (1 mm = 1000000).\n\
-- Before drawing a USB-C input, LDO, MCU support circuit, I2C pull-ups, LED, crystal, reset button or divider by hand, use AddCircuitBlock (list_circuit_blocks, describe_circuit_block): it computes the values and connects every pin.\n\
+- Before drawing a USB-C input, LDO, MCU support circuit, I2C pull-ups, LED, crystal, reset button, divider, buck converter, supply input protection, half bridge or current sensing by hand, use AddCircuitBlock (list_circuit_blocks, describe_circuit_block): it computes the values and connects every pin.\n\
 - For clean, readable schematics (even on multi-sheet designs):\n\
   * Never create duplicate sheets; inspect existing sheet ids/names in get_design_summary first.\n\
   * Place symbols roughly, on a 2.54 mm (2540000 nm) grid about 25 mm (25000000 nm) apart, inside the sheet and without overlap, so pins of different nets never touch.\n\
