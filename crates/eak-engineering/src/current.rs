@@ -138,15 +138,26 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
         }
     };
     let mut nets: BTreeSet<&str> = BTreeSet::new();
-    nets.extend(path.elements.iter().flat_map(|e| e.ends().map(|x| x.net.as_str())));
+    nets.extend(
+        path.elements
+            .iter()
+            .flat_map(|e| e.ends().map(|x| x.net.as_str())),
+    );
     for c in &path.converters {
         let ends = c.inputs.iter().chain(&c.switch).chain(&c.outputs);
         nets.extend(ends.map(|x| x.net.as_str()));
     }
-    nets.extend(path.terminals.iter().flat_map(|t| t.ends.iter().map(|x| x.net.as_str())));
+    nets.extend(
+        path.terminals
+            .iter()
+            .flat_map(|t| t.ends.iter().map(|x| x.net.as_str())),
+    );
     let items = p.requirement_set.items.values();
     for item in items.filter(|i| i.kind == ReqItemKind::Rail) {
-        let amps = item.fields.get("current_continuous").and_then(requirement_amps);
+        let amps = item
+            .fields
+            .get("current_continuous")
+            .and_then(requirement_amps);
         for net in nets.iter().filter(|n| bare(n) == bare(&item.name)) {
             if let Some(amps) = amps {
                 let source = format!("requirement rail {}", item.name);
@@ -163,7 +174,12 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
         }
     }
     for t in &path.terminals {
-        let live: Vec<&str> = t.ends.iter().map(|e| e.net.as_str()).filter(|n| !is_ground(n)).collect();
+        let live: Vec<&str> = t
+            .ends
+            .iter()
+            .map(|e| e.net.as_str())
+            .filter(|n| !is_ground(n))
+            .collect();
         if let (Some(amps), [net]) = (amps_in(&t.value), live.as_slice()) {
             let source = format!("connector {} \"{}\"", t.refdes, t.value);
             state(net, amps, Basis::Connector, source);
@@ -363,7 +379,12 @@ fn capacity_a(p: &Project, kind: ItemKind, id: &str) -> Option<f64> {
             let t = p.pcb.tracks.get(id)?;
             let oz = p.pcb.board.stackup.copper_oz(t.layer).unwrap_or(0.0);
             let mil = to_mm(t.width) * ipc::MIL_PER_MM;
-            Some(ipc::trace_current_a(mil, !t.layer.is_outer(), oz, c.temp_rise_c))
+            Some(ipc::trace_current_a(
+                mil,
+                !t.layer.is_outer(),
+                oz,
+                c.temp_rise_c,
+            ))
         }
         ItemKind::Via => {
             let v = p.pcb.vias.get(id)?;
@@ -473,7 +494,10 @@ pub fn weak_copper(
             continue;
         }
         let mine: Vec<&CopperItem> = items.iter().filter(|i| i.net == *net).collect();
-        if !mine.iter().any(|i| matches!(i.kind, ItemKind::Track | ItemKind::Via)) {
+        if !mine
+            .iter()
+            .any(|i| matches!(i.kind, ItemKind::Track | ItemKind::Via))
+        {
             continue;
         }
         let mut g = Graph {
@@ -529,8 +553,11 @@ pub fn weak_copper(
         let mut found: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
         for (from, limit) in ends.clone() {
             let near = g.reach(from);
-            let sinks: Vec<(usize, f64)> =
-                ends.iter().copied().filter(|(k, _)| *k != from && near[*k]).collect();
+            let sinks: Vec<(usize, f64)> = ends
+                .iter()
+                .copied()
+                .filter(|(k, _)| *k != from && near[*k])
+                .collect();
             let want = limit.min(sinks.iter().map(|s| s.1).sum());
             // Every narrow place on the way, not only the first: each one found is taken as
             // fixed for the next look.
@@ -621,7 +648,10 @@ mod tests {
         let currents = net_currents(p, &path);
         let items = copper::items(p);
         let r = weak_copper(p, &path, &currents, &items, &[]);
-        r.weak.into_iter().map(|w| (w.object_id, w.needs_a)).collect()
+        r.weak
+            .into_iter()
+            .map(|w| (w.object_id, w.needs_a))
+            .collect()
     }
 
     /// Two terminals 30 mm apart and a small capacitor beside the first one.
@@ -638,7 +668,11 @@ mod tests {
     #[test]
     fn the_way_to_the_load_carries_the_current_and_a_branch_does_not() {
         let mut p = feed();
-        let (a, b, c) = (pad(&p, "fp_J1", "1"), pad(&p, "fp_J2", "1"), pad(&p, "fp_C1", "1"));
+        let (a, b, c) = (
+            pad(&p, "fp_J1", "1"),
+            pad(&p, "fp_J2", "1"),
+            pad(&p, "fp_C1", "1"),
+        );
         track(&mut p, "main", CopperLayer::Bottom, 1.5, a, b);
         track(&mut p, "branch", CopperLayer::Top, 0.25, a, c);
         assert!(check(&p).is_empty(), "{:?}", check(&p));
@@ -689,11 +723,23 @@ mod tests {
     fn currents_come_from_the_design_and_say_from_where() {
         let mut p = Project::new("bridge");
         let fet = "AO4406A_SO-8";
-        add(&mut p, "J1", "TERM_1x02_P5.08", 0.0, &[("1", "VBAT"), ("2", "GND")]);
+        add(
+            &mut p,
+            "J1",
+            "TERM_1x02_P5.08",
+            0.0,
+            &[("1", "VBAT"), ("2", "GND")],
+        );
         add(&mut p, "C1", "C_1210", 5.0, &[("1", "VBAT"), ("2", "GND")]);
         add(&mut p, "Q1", fet, 10.0, &[("5", "VBAT"), ("1", "SW")]);
         add(&mut p, "Q2", fet, 20.0, &[("5", "SW"), ("1", "GND")]);
-        add(&mut p, "U1", "LMR33630_HSOIC-8", 30.0, &[("2", "V12"), ("8", "LX")]);
+        add(
+            &mut p,
+            "U1",
+            "LMR33630_HSOIC-8",
+            30.0,
+            &[("2", "V12"), ("8", "LX")],
+        );
         let of = |p: &Project| net_currents(p, &power_path::of_board(p));
         assert!(!of(&p).contains_key("VBAT"), "nothing says how much");
         let lx = &of(&p)["LX"];
