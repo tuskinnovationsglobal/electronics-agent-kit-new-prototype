@@ -69,6 +69,8 @@ export interface RenderObject {
    * another layer active a track or via of that layer under the pointer is picked first.
    */
   sideLayer?: string;
+  /** Pads: the pad number (`ref` is the footprint, so tools that act on parts need not know pads). */
+  pad?: string;
   /** Footprint that owns it (pads, courtyard, refdes), for drag previews. */
   owner?: Id;
   ops: DrawOp[];
@@ -118,6 +120,10 @@ export interface OverlayItem {
 }
 
 export interface OverlayScene {
+  /** A canvas-coloured veil of this opacity over the scene, under `lit` and `items` (net highlight). */
+  veil?: number;
+  /** Scene objects drawn again over the veil at full opacity, back to front. */
+  lit?: RenderObject[];
   items: OverlayItem[];
   /** Footprints drawn translated by `delta` (view mm) while they are dragged. */
   moving?: { owners: Set<Id>; delta: Pt } | null;

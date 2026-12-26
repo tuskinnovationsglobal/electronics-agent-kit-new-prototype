@@ -495,6 +495,14 @@ pub enum Command {
         #[serde(default)]
         side: Option<Side>,
     },
+    /// Move several footprints as one, keeping their arrangement (ADR-0132): turned by `rotate`
+    /// about the middle of the box around them, then shifted by `by`. All of them or none.
+    MoveFootprints {
+        footprint_ids: Vec<Id>,
+        by: Point,
+        #[serde(default)]
+        rotate: Option<Rotation>,
+    },
     SetFootprintLocked {
         footprint_id: Id,
         locked: bool,
@@ -605,6 +613,26 @@ pub enum Command {
     DeleteRegion {
         region_id: Id,
     },
+    /// Plan a part of the board for the parts of some sheets (ADR-0132); replaces the floorplan
+    /// zone of the same name. `sheets` are sheet ids or names. The area budget and the placement
+    /// analysis follow the floorplan; it restricts nothing.
+    UpsertFloorZone {
+        name: String,
+        outline: Vec<Point>,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        sheets: Vec<String>,
+    },
+    /// Remove a floorplan zone, by name or id (ADR-0132).
+    DeleteFloorZone {
+        zone: String,
+    },
+    /// How full of courtyards an area may be in the area budget, in percent; null = EAK's default
+    /// (ADR-0132).
+    SetCourtyardFillLimit {
+        percent: Option<f64>,
+    },
     /// Add text on a silk or documentation layer (ADR-0042).
     AddPcbText {
         layer: DrawLayer,
@@ -624,6 +652,18 @@ pub enum Command {
         position: Point,
         #[serde(default)]
         rotation: Option<Rotation>,
+    },
+    /// Change a board text; omitted fields keep their value (ADR-0132).
+    EditPcbText {
+        text_id: Id,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        size: Option<Nm>,
+        #[serde(default)]
+        stroke_width: Option<Nm>,
+        #[serde(default)]
+        layer: Option<DrawLayer>,
     },
     DeletePcbText {
         text_id: Id,
@@ -692,6 +732,36 @@ pub enum Command {
         via: Option<eak_engineering::fanout::ViaSize>,
         #[serde(default)]
         priority_nets: Vec<String>,
+    },
+    /// Route one declared differential pair coupled (ADR-0126), or refuse with the reason: it is
+    /// never routed as two single nets.
+    RouteDiffPair {
+        /// Either net of the pair.
+        pair: String,
+        /// Layer for the coupled part; with `via_points` the layer between them.
+        #[serde(default)]
+        layer: Option<CopperLayer>,
+        /// Where the pair changes layer, in order.
+        #[serde(default)]
+        via_points: Option<Vec<Point>>,
+        /// A routed net whose length the pair should have.
+        #[serde(default)]
+        match_to: Option<String>,
+    },
+    /// Lengthen the tracks of a routed net, or of the short nets of a length group, with bumps
+    /// (ADR-0126). Nothing is shortened.
+    TuneLength {
+        #[serde(default)]
+        net: Option<String>,
+        /// Name of a length group, instead of `net`.
+        #[serde(default)]
+        group: Option<String>,
+        /// Omit for a group: its longest net.
+        #[serde(default)]
+        target: Option<Nm>,
+        /// Omit for a group: the one it declares.
+        #[serde(default)]
+        tolerance: Option<Nm>,
     },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
@@ -1151,6 +1221,7 @@ impl Command {
             | FlipSymbol { .. }
             | AddNetLabel { .. }
             | MoveFootprint { .. }
+            | MoveFootprints { .. }
             | SetFootprintLocked { .. }
             | Annotate { .. }
             | SetSymbolValue { .. }
@@ -1168,6 +1239,7 @@ impl Command {
             | SetSheetFormat { .. }
             | AddPcbText { .. }
             | MovePcbText { .. }
+            | EditPcbText { .. }
             | DeletePcbText { .. }
             | AddDimension { .. }
             | DeleteDimension { .. }
@@ -1217,11 +1289,16 @@ impl Command {
             | MoveVia { .. }
             | EditZone { .. }
             | AddRegion { .. }
+            | UpsertFloorZone { .. }
+            | DeleteFloorZone { .. }
+            | SetCourtyardFillLimit { .. }
             | AddBoardCutout { .. }
             | SetOutlineArc { .. }
             | AutoPlace { .. }
             | AutoRoute { .. }
             | ApplyFanout { .. }
+            | RouteDiffPair { .. }
+            | TuneLength { .. }
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -1290,7 +1367,7 @@ pub enum CommandError {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncChange {
-    /// Create the footprint of a symbol that has none (staged outside the board).
+    /// Create the footprint of a symbol that has none (parked beside the board).
     AddFootprint { symbol_id: Id },
     /// Remove a footprint whose symbol no longer exists (`symbol_id` is the footprint's).
     RemoveFootprint { symbol_id: Id },
@@ -1371,6 +1448,12 @@ pub fn sync_changes(before: &Project, after: &Project) -> Vec<SyncChange> {
         });
     }
     out
+}
+
+fn parked_note(parts: usize) -> String {
+    format!(
+        "{parts} new footprint(s) parked beside the board, grouped by sheet; they are not placed yet (AutoPlace with only_unplaced, or MoveFootprint)"
+    )
 }
 
 pub struct Applied {
@@ -2115,6 +2198,148 @@ fn add_return_vias(
     ids
 }
 
+/// Put a route result on the board: the figures the run worked out for its pairs, and its tracks
+/// and vias in place of the tracks it replaces. Returns the new ids.
+fn lay_routes(p: &mut Project, res: &router::RouteResult, warnings: &mut Vec<String>) -> Vec<Id> {
+    // The width, gap and limits the run worked out belong to the tracks laid with them:
+    // clearances, DRC and the exports read them from the declaration.
+    for rule in &res.sized_pairs {
+        let mut pairs = p.constraints.diff_pairs.iter_mut();
+        if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
+            *d = rule.clone();
+        }
+        let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
+        warnings.push(format!(
+            "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
+            rule.positive,
+            rule.negative,
+            mm(rule.width),
+            mm(rule.gap),
+            mm(rule.max_skew),
+            rule.target_zdiff_ohm.unwrap_or(0.0)
+        ));
+    }
+    // Their new polylines are among `res.tracks`.
+    for id in &res.replaced_tracks {
+        p.pcb.tracks.remove(id);
+    }
+    let mut created = vec![];
+    for t in &res.tracks {
+        let id = new_id("trk");
+        p.pcb.tracks.insert(
+            id.clone(),
+            Track {
+                id: id.clone(),
+                layer: t.layer,
+                width: t.width,
+                a: t.a,
+                b: t.b,
+                net: t.net.clone(),
+                arc_deg: None,
+            },
+        );
+        created.push(id);
+    }
+    for v in &res.vias {
+        let id = new_id("via");
+        p.pcb.vias.insert(
+            id.clone(),
+            Via {
+                id: id.clone(),
+                position: v.position,
+                drill: v.drill,
+                diameter: v.diameter,
+                net: v.net.clone(),
+                from: v.from,
+                to: v.to,
+            },
+        );
+        created.push(id);
+    }
+    created
+}
+
+/// Length of the routed net `to`, or of the pair it is in, and how far off `pair` may be from it: the
+/// tolerance of a length group with both, else the skew limit of the pair, else 0.1 mm.
+fn length_to_match(p: &Project, pair: &str, to: &str) -> Result<(Nm, Nm), CommandError> {
+    use eak_engineering::netlen;
+    const DEFAULT: Nm = 100_000;
+    let mut pairs = p.constraints.diff_pairs.iter();
+    let rule = pairs.clone().find(|d| d.has(pair));
+    if rule.is_some_and(|d| d.has(to)) {
+        return Err(CommandError::Invalid(format!(
+            "match_to {to} is a net of the pair itself: name another net or pair"
+        )));
+    }
+    let nets: Vec<&str> = match pairs.find(|d| d.has(to)) {
+        Some(d) => vec![d.positive.as_str(), d.negative.as_str()],
+        None => vec![to],
+    };
+    let copper = eak_engineering::copper::items(p);
+    let open = eak_engineering::copper::analyse(p).ratsnest;
+    let paths: Vec<_> = nets
+        .iter()
+        .map(|n| netlen::NetPaths::of(p, &copper, n))
+        .collect();
+    let lengths = netlen::lengths(&paths).into_iter().flatten();
+    let longest = lengths.map(|l| l.nm).fold(0.0, f64::max);
+    if longest <= 0.0 || open.iter().any(|x| nets.contains(&x.0.as_str())) {
+        return Err(CommandError::Precondition(format!(
+            "match_to {to} is not completely routed, so its length is not known: route it first"
+        )));
+    }
+    let mut groups = p.constraints.length_groups.iter();
+    let group = groups.find(|g| {
+        let has = |n: &str| g.members().iter().any(|m| m.as_str() == n);
+        has(pair) && has(to)
+    });
+    let tolerance = group.and_then(|g| netlen::group_tolerance(p, g));
+    let tolerance = tolerance.or(rule.and_then(|d| d.max_skew));
+    Ok((longest.round() as Nm, tolerance.unwrap_or(DEFAULT)))
+}
+
+/// What `TuneLength` asks for, or why it is refused.
+fn tune_request(
+    p: &Project,
+    net: &Option<String>,
+    group: &Option<String>,
+    target: Option<Nm>,
+    tolerance: Option<Nm>,
+) -> Result<router::TuneAsk, CommandError> {
+    let invalid = |why: String| Err(CommandError::Invalid(why));
+    if target.is_some_and(|t| t <= 0) || tolerance.is_some_and(|t| t <= 0) {
+        return invalid("target and tolerance must be above 0".into());
+    }
+    let (nets, declared) = match (net, group) {
+        (Some(net), None) => {
+            if target.is_none() {
+                return invalid("a single net needs a `target` length".into());
+            }
+            (vec![net.clone()], None)
+        }
+        (None, Some(name)) => {
+            let mut groups = p.constraints.length_groups.iter();
+            let Some(g) = groups.find(|g| &g.name == name) else {
+                return Err(CommandError::NotFound(format!("length group {name}")));
+            };
+            let nets = g.members().into_iter().cloned().collect();
+            (nets, eak_engineering::netlen::group_tolerance(p, g))
+        }
+        _ => return invalid("give either `net` or `group`".into()),
+    };
+    let Some(tolerance) = tolerance.or(declared) else {
+        return invalid(
+            "`tolerance` is needed: how far off the target a net may be (a length group can declare one)"
+                .into(),
+        );
+    };
+    Ok(router::TuneAsk {
+        nets,
+        target,
+        tolerance,
+    })
+}
+
 /// What to plan, or why it is refused.
 pub fn fanout_request(
     p: &Project,
@@ -2194,7 +2419,10 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     }
     let places = |c: &Command| {
         use Command::*;
-        matches!(c, AddTrack { .. } | AddVia { .. } | ApplyFanout { .. })
+        matches!(
+            c,
+            AddTrack { .. } | AddVia { .. } | ApplyFanout { .. } | RouteDiffPair { .. }
+        )
     };
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
@@ -2661,6 +2889,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 )));
             }
             p.schematic.sheets.remove(sheet_id);
+            for z in p.pcb.floor_zones.values_mut() {
+                z.sheets.retain(|s| s != sheet_id);
+            }
         }
         ReorderSheets { sheet_ids } => {
             let mut given: Vec<&Id> = sheet_ids.iter().collect();
@@ -3793,7 +4024,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // drag); otherwise edge numbers change meaning and the edges become straight.
             let keep = points.len() == p.pcb.board.outline.len()
                 && validate_outline_arcs(points, &p.pcb.board.outline_arcs).is_empty();
+            let waiting = p.unplaced();
             p.pcb.board.outline = points.clone();
+            let moved = crate::parking::step_aside(p, &waiting);
+            if moved > 0 {
+                warnings.push(format!(
+                    "{moved} part(s) without a place on the board were parked where it now reaches; they moved beside it again"
+                ));
+            }
             if !keep && !p.pcb.board.outline_arcs.is_empty() {
                 p.pcb.board.outline_arcs.clear();
                 warnings.push(
@@ -3825,10 +4063,6 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push(format!("removed footprint {o} (symbol deleted)"));
                 p.pcb.footprints.remove(&o);
             }
-            let staging_x = eak_core::Rect::from_points(&p.pcb.board.outline)
-                .map(|r| r.max.x + 5_000_000)
-                .unwrap_or(0);
-            let mut staging_y = 0;
             let symbols: Vec<SymbolInstance> = p.schematic.symbols.values().cloned().collect();
             for s in symbols {
                 let def = p.library[&s.component_id].clone();
@@ -3877,20 +4111,21 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                                 symbol_id: s.id.clone(),
                                 component_id: s.component_id.clone(),
                                 refdes: s.refdes.clone(),
-                                position: Point::new(staging_x, staging_y),
+                                position: Point::new(0, 0),
                                 rotation: Rotation::R0,
                                 side: Side::Top,
                                 pad_nets,
                                 locked: false,
                             },
                         );
-                        staging_y += def.footprint.courtyard_half_h * 2 + 1_000_000;
                         created.push(id);
                     }
                 }
             }
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!("{} new footprint(s) staged outside the board; place them (AutoPlace or manual)", created.len()));
+                warnings.push(parked_note(created.len()));
+                warnings.extend(eak_engineering::area_budget::budget(p).warnings);
             }
         }
         SyncSchematicToPcbSelected { changes } => {
@@ -3979,13 +4214,11 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             // Keep the full sync's notes that concern what was applied or left out (parts it
             // would not place), and say how much is left.
             warnings.extend(all.warnings.into_iter().filter(|w| {
-                !w.starts_with("removed footprint") && !w.contains("new footprint(s) staged")
+                !w.starts_with("removed footprint") && !w.contains("new footprint(s) parked")
             }));
+            crate::parking::park(p, &created);
             if !created.is_empty() {
-                warnings.push(format!(
-                    "{} new footprint(s) staged outside the board; place them (AutoPlace or manual)",
-                    created.len()
-                ));
+                warnings.push(parked_note(created.len()));
             }
             if chosen.len() < possible.len() {
                 warnings.push(format!(
@@ -4021,6 +4254,51 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             if !p.pcb.tracks.is_empty() {
                 warnings.push("existing tracks are not dragged with the footprint; run DRC".into());
+            }
+        }
+        MoveFootprints {
+            footprint_ids,
+            by,
+            rotate,
+        } => {
+            let ids: BTreeSet<&Id> = footprint_ids.iter().collect();
+            let mut around: Option<Rect> = None;
+            for id in &ids {
+                let fp = p.pcb.footprints.get(*id);
+                let fp = fp.ok_or_else(|| CommandError::NotFound(format!("footprint {id}")))?;
+                if fp.locked {
+                    return Err(CommandError::Precondition(format!(
+                        "{} is locked; nothing was moved",
+                        fp.refdes
+                    )));
+                }
+                let own = p.footprint_box(fp);
+                around = Some(around.map_or(own, |a| a.union(&own)));
+            }
+            let turn = rotate.unwrap_or_default();
+            let Some(around) = around else {
+                return Err(CommandError::Invalid("footprint_ids is empty".into()));
+            };
+            if turn == Rotation::R0 && *by == Point::new(0, 0) {
+                return Err(CommandError::NothingTo(
+                    "move: neither a shift nor a turn is given".into(),
+                ));
+            }
+            let middle = Point::new(
+                (around.min.x + around.max.x) / 2,
+                (around.min.y + around.max.y) / 2,
+            );
+            for id in ids {
+                if let Some(fp) = p.pcb.footprints.get_mut(id) {
+                    let from = fp.position.minus(middle);
+                    fp.position = middle.plus(turn.apply(from)).plus(*by);
+                    let degrees = fp.rotation.degrees() + turn.degrees();
+                    fp.rotation = Rotation::from_degrees(degrees.into()).unwrap_or_default();
+                }
+            }
+            if !p.pcb.tracks.is_empty() {
+                warnings
+                    .push("existing tracks are not dragged with the footprints; run DRC".into());
             }
         }
         SetFootprintLocked {
@@ -4391,6 +4669,60 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 .remove(region_id)
                 .ok_or_else(|| CommandError::NotFound(format!("region {region_id}")))?;
         }
+        UpsertFloorZone {
+            name,
+            outline,
+            owner,
+            sheets,
+        } => {
+            let name = name.trim().to_string();
+            let mut ids: Vec<Id> = vec![];
+            for given in sheets {
+                let mut all = p.schematic.sheets.values();
+                let id = match p.schematic.sheets.get(given) {
+                    Some(s) => &s.id,
+                    None => all
+                        .find(|s| s.name == *given)
+                        .map(|s| &s.id)
+                        .ok_or_else(|| {
+                            CommandError::NotFound(format!("sheet {given} (give an id or a name)"))
+                        })?,
+                };
+                ids.push(id.clone());
+            }
+            let known = p.pcb.floor_zones.values().find(|z| z.name == name);
+            let known = known.map(|z| z.id.clone());
+            let id = known.clone().unwrap_or_else(|| new_id("flz"));
+            let owner = owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+            let z = FloorZone {
+                id: id.clone(),
+                name,
+                outline: outline.clone(),
+                owner: owner.map(str::to_string),
+                sheets: ids,
+            };
+            refuse_problems(z.validate())?;
+            p.pcb.floor_zones.insert(id.clone(), z);
+            if known.is_none() {
+                created.push(id);
+            }
+        }
+        DeleteFloorZone { zone } => {
+            let mut all = p.pcb.floor_zones.values();
+            let id = all
+                .find(|z| z.id == *zone || z.name == *zone)
+                .map(|z| z.id.clone())
+                .ok_or_else(|| CommandError::NotFound(format!("floor zone {zone}")))?;
+            p.pcb.floor_zones.remove(&id);
+        }
+        SetCourtyardFillLimit { percent } => {
+            if percent.is_some_and(|v| v == 0.0 || !(0.0..=100.0).contains(&v)) {
+                return Err(CommandError::Invalid(
+                    "percent must be above 0 and at most 100".into(),
+                ));
+            }
+            p.constraints.courtyard_fill_limit_pct = *percent;
+        }
         AddPcbText {
             layer,
             position,
@@ -4431,6 +4763,33 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             }
             t.position = *position;
             t.rotation = r;
+        }
+        EditPcbText {
+            text_id,
+            text,
+            size,
+            stroke_width,
+            layer,
+        } => {
+            let t = p
+                .pcb
+                .texts
+                .get_mut(text_id)
+                .ok_or_else(|| CommandError::NotFound(format!("PCB text {text_id}")))?;
+            let mut next = t.clone();
+            if let Some(v) = text {
+                next.text = v.clone();
+            }
+            next.size = size.unwrap_or(next.size);
+            next.stroke_width = stroke_width.unwrap_or(next.stroke_width);
+            next.layer = layer.unwrap_or(next.layer);
+            if next == *t {
+                return Err(CommandError::NothingTo(
+                    "edit: the text already is like this".into(),
+                ));
+            }
+            refuse_problems(next.validate())?;
+            *t = next;
         }
         DeletePcbText { text_id } => {
             p.pcb
@@ -4749,60 +5108,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     why.join("; ")
                 )));
             }
-            // The width, gap and limits the run worked out belong to the tracks laid with them:
-            // clearances, DRC and the exports read them from the declaration.
-            for rule in &res.sized_pairs {
-                let mut pairs = p.constraints.diff_pairs.iter_mut();
-                if let Some(d) = pairs.find(|d| d.positive == rule.positive) {
-                    *d = rule.clone();
-                }
-                let mm = |v: Option<Nm>| v.map_or(0.0, geom::to_mm);
-                warnings.push(format!(
-                    "router: {} / {} declared with width {:.3} mm, gap {:.3} mm and skew limit {:.3} mm, worked out for {} ohm",
-                    rule.positive,
-                    rule.negative,
-                    mm(rule.width),
-                    mm(rule.gap),
-                    mm(rule.max_skew),
-                    rule.target_zdiff_ohm.unwrap_or(0.0)
-                ));
-            }
-            // Push-and-shove moved these aside: their new polylines are among `res.tracks`.
-            for id in &res.replaced_tracks {
-                p.pcb.tracks.remove(id);
-            }
-            for t in res.tracks {
-                let id = new_id("trk");
-                p.pcb.tracks.insert(
-                    id.clone(),
-                    Track {
-                        id: id.clone(),
-                        layer: t.layer,
-                        width: t.width,
-                        a: t.a,
-                        b: t.b,
-                        net: t.net,
-                        arc_deg: None,
-                    },
-                );
-                created.push(id);
-            }
-            for v in res.vias {
-                let id = new_id("via");
-                p.pcb.vias.insert(
-                    id.clone(),
-                    Via {
-                        id: id.clone(),
-                        position: v.position,
-                        drill: v.drill,
-                        diameter: v.diameter,
-                        net: v.net,
-                        from: v.from,
-                        to: v.to,
-                    },
-                );
-                created.push(id);
-            }
+            created.extend(lay_routes(p, &res, &mut warnings));
             warnings.push(format!(
                 "router: {} connection(s) routed, {} failed",
                 res.routed_connections,
@@ -4911,6 +5217,93 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 "stitch: connectivity is not certified here; run run_check drc (DRC-004/013/014)"
                     .into(),
             );
+        }
+        RouteDiffPair {
+            pair,
+            layer,
+            via_points,
+            match_to,
+        } => {
+            if p.pcb.board.outline.len() < 3 {
+                return Err(CommandError::Precondition(
+                    "set a board outline before routing".into(),
+                ));
+            }
+            let options = AutoRouteOptions {
+                layers: layer.map(|l| vec![l]),
+                ..Default::default()
+            };
+            route_options(p, &None, &options)?;
+            let via_points = via_points.clone().unwrap_or_default();
+            if !via_points.is_empty() && layer.is_none() {
+                return Err(CommandError::Invalid(
+                    "via_points need `layer`, the layer to change to".into(),
+                ));
+            }
+            let target = match match_to {
+                Some(net) => Some(length_to_match(p, pair, net)?),
+                None => None,
+            };
+            let ask = router::PairAsk {
+                net: pair.clone(),
+                layer: *layer,
+                via_points,
+                target,
+                max_seconds: None,
+            };
+            // No track may end up in the antenna area of a part (DRC-021).
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::route_pair(&board, &ask).map_err(|why| {
+                CommandError::Precondition(format!(
+                    "the pair of {pair} was not routed, and nothing was written: {why}"
+                ))
+            })?;
+            route = Some(res.report());
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(res.notes.iter().take(10).map(|n| format!("router: {n}")));
+            created.extend(add_return_vias(p, None, &mut warnings));
+            warnings.push(
+                "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
+                    .into(),
+            );
+        }
+        TuneLength {
+            net,
+            group,
+            target,
+            tolerance,
+        } => {
+            let ask = tune_request(p, net, group, *target, *tolerance)?;
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::tune(&board, &ask);
+            let mm = |v: Option<f64>| v.map_or("UNKNOWN".into(), |v| format!("{v:.3} mm"));
+            let told: Vec<String> = res
+                .tuned
+                .iter()
+                .map(|t| {
+                    let end = match &t.problem {
+                        _ if t.within => "within the tolerance".to_string(),
+                        Some(why) => format!("NOT within the tolerance: {why}"),
+                        None => "NOT within the tolerance".to_string(),
+                    };
+                    format!(
+                        "{}: {} before, {} now, {:.3} mm wanted, {end}",
+                        t.net,
+                        mm(t.before_mm),
+                        mm(t.after_mm),
+                        t.target_mm
+                    )
+                })
+                .collect();
+            if res.tracks.is_empty() {
+                let told = told.join("; ");
+                return Err(match res.tuned.iter().all(|t| t.within) {
+                    true => CommandError::NothingTo(format!("tune: {told}")),
+                    false => CommandError::Precondition(format!("nothing was lengthened: {told}")),
+                });
+            }
+            created.extend(lay_routes(p, &res, &mut warnings));
+            warnings.extend(told);
         }
         ApplyFanout {
             footprint_id,

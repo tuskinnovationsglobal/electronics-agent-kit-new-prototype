@@ -52,6 +52,9 @@ pub struct CallContext {
     /// The tool of an agent EAK launched under a name, so WEFT can enter it by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launched: Option<String>,
+    /// The job this call does the work of (`crate::jobs`), so it can be cancelled.
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -78,6 +81,7 @@ impl CallContext {
             socket: env(ENV_SOCKET),
             token_file: env(ENV_TOKEN_FILE).map(PathBuf::from),
             launched: None,
+            job: None,
         }
     }
 

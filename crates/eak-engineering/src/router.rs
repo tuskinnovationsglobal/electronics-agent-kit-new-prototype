@@ -65,8 +65,10 @@ use std::time::Instant;
 mod diffpair;
 mod negotiate;
 mod scope;
+mod single;
 
 pub use scope::{hooks, with_hooks, Checkpoint, Clock, Hooks, RouteRegion};
+pub use single::{route_pair, tune, PairAsk, PairPath, TuneAsk, TunedNet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutedTrack {
@@ -427,6 +429,9 @@ pub struct RouteResult {
     /// Nets `diagnose` had no time for.
     #[serde(default)]
     pub not_evaluated: Vec<String>,
+    /// What `tune` did to each net.
+    #[serde(default)]
+    pub tuned: Vec<TunedNet>,
 }
 
 impl RouteResult {
@@ -607,6 +612,12 @@ pub struct RouterOptions {
     /// Set by `diagnose`.
     #[doc(hidden)]
     pub diagnose: bool,
+    /// Set by `route_pair`.
+    #[doc(hidden)]
+    pub pair: Option<PairPath>,
+    /// Set by `tune`.
+    #[doc(hidden)]
+    pub tune: Option<TuneAsk>,
 }
 
 impl RouterOptions {
@@ -653,6 +664,8 @@ impl Default for RouterOptions {
             clock: Clock::default(),
             hooks: Hooks::default(),
             diagnose: false,
+            pair: None,
+            tune: None,
         }
     }
 }
@@ -1647,7 +1660,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
             .collect(),
         &pairs,
     );
-    if conns.is_empty() {
+    if conns.is_empty() && opts.tune.is_none() {
         return Run {
             result,
             nets: BTreeMap::new(),
@@ -1700,6 +1713,19 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
         hole_min,
         via_hole_inflate,
     };
+
+    if let Some(ask) = &opts.tune {
+        let (changed, tuned) = single::lengthen_nets(&env, ask);
+        (result.tracks, _) = copper_of(changed.iter(), &layers);
+        result.replaced_tracks = moved_ids(changed.iter()).into_iter().collect();
+        result.tuned = tuned;
+        return Run {
+            result,
+            nets: BTreeMap::new(),
+            before,
+            open: vec![],
+        };
+    }
 
     if opts.diagnose {
         let mut nets: BTreeMap<String, usize> = BTreeMap::new();
@@ -2167,11 +2193,7 @@ fn match_group(
     let delay = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.ps);
     let last = all.iter().map(delay).fold(0.0, f64::max);
     let first = all.iter().map(delay).fold(f64::INFINITY, f64::min);
-    // The slowest layer turns the least length into the allowed delay.
-    let slow = netlen::track_delays(&env.p.pcb.board.stackup);
-    let slow = slow.into_iter().fold(1.0, f64::max);
-    let timed = g.max_skew_ps.map(|ps| (ps / slow * 1e6) as Nm);
-    let Some(tolerance) = g.tolerance.into_iter().chain(timed).min() else {
+    let Some(tolerance) = netlen::group_tolerance(env.p, g) else {
         return vec![note(format!(
             "about {:.0} ps between the slowest and the fastest net, not evaluated: no max_skew_ps is declared, so nothing was lengthened [DRC-040]",
             last - first

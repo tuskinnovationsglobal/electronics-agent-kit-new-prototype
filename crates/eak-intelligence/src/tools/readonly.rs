@@ -53,7 +53,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_placement",
-            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
+            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close), the parts not placed yet, and the area budget: courtyard area per sheet against the board. Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
             obj(&[], &[]),
             true,
         ),
@@ -81,6 +81,12 @@ pub fn read_tools() -> Vec<ReadTool> {
                 ],
                 &[],
             ),
+            true,
+        ),
+        tool(
+            "analyze_length_matching",
+            "What the placement means for pairs and length groups, before routing; nothing is written. Every declared differential pair with the two parts it runs between and whether its members arrive swapped (they would have to cross). Every length group with the length of each net (from pin positions, or along its tracks once routed), the length each has to gain, the area that takes against the free room round the pins, and feasibility: likely, tight, unlikely, or unknown with what is missing. Estimates, no check: move parts while it is cheap.",
+            obj(&[], &[]),
             true,
         ),
         tool(
@@ -590,6 +596,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
                 json!(eak_engineering::placement_intel::analyze(p))
             });
             v["revision"] = json!(p.revision);
+            v["area_budget"] = json!(eak_engineering::area_budget::budget(p));
             Ok(v)
         }
         "analyze_routing" => {
@@ -606,6 +613,15 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
         }
         "analyze_unrouted" => analyze_unrouted(p, args),
         "plan_fanout" => plan_fanout(p, args),
+        "analyze_length_matching" => {
+            let plan = eak_engineering::length_plan::analyze(p);
+            serde_json::to_value(&plan)
+                .map(|mut v| {
+                    v["revision"] = json!(p.revision);
+                    v
+                })
+                .map_err(|e| e.to_string())
+        }
         "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
