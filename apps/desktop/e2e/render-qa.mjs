@@ -195,11 +195,15 @@ async function main() {
   // The parts gallery: every package kind on labelled boards, from above, from below through the board,
   // and without the board to see the undersides. `page:from-to` shows part of a page, larger.
   const gallery = async (full) => {
+    const closer = async (times) => {
+      for (let i = 0; i < times; i++) await press3d("+");
+      await settle3d();
+    };
     await open("");
     const pages = await cdp.eval("window.__qa.gallery");
     for (const { name, count } of pages) {
       await open(`?view=3d&fast=1&parts=${name}`);
-      await settle3d();
+      await closer(1);
       const generic = await cdp.eval("document.querySelector('[aria-label=\"Generic models\"]')?.textContent ?? ''");
       // Only the made-up part on the electromechanical page is unknown on purpose.
       check3d(`gallery page ${name}: generic models`, (generic !== "") === (name === "electromech"), generic || "none");
@@ -219,7 +223,7 @@ async function main() {
       await shot(`parts-${name}-underside.png`);
       for (let i = 0; full && i < count; i += 6) {
         await open(`?view=3d&fast=1&parts=${name}:${i}-${i + 6}`);
-        await settle3d();
+        await closer(name === "chips" || name === "ics" ? 2 : 1);
         await shot(`parts-${name}-close-${i / 6 + 1}.png`);
       }
     }

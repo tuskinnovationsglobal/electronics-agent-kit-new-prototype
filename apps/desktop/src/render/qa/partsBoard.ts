@@ -52,7 +52,7 @@ const PAGES: Record<string, () => Item[]> = {
     lib("PinHeader_1x04_P2.54mm", "1X4 2.54"), lib("PinHeader_2x05_P2.54mm", "2X5 2.54"), lib("PinHeader_2x07_P2mm", "2X7 2.0"), lib("PinHeader_1x06_P1.27mm", "1X6 1.27"), lib("PinHeader_2x05_P1.27mm_SMD", "SWD SMD"), sample("J5", "2X5 SMD"), sample("J1", "RA 1X4"), sample("J2", "RA 2X5"), sample("J3", "SOCKET 1X6"), sample("J4", "SOCKET 2X4"),
     sample("J6", "IDC 2X5"), sample("J7", "JTAG 2X7"), lib("JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical", "JST PH"), sample("J8", "JST XH"), sample("J9", "JST SH"), sample("J10", "JST PH RA"), sample("J11", "FFC 10"), lib("TerminalBlock_Phoenix_MKDS-1,5-2-5.08", "TERM 5.08"), lib("TerminalBlock_1x03_P3.5mm", "TERM 3.5"), lib("Lug_M4", "LUG M4"),
   ],
-  cables: () => ["USB-C 24", "MICRO USB", "MINI USB", "USB-A", "USB-B", "HDMI", "RJ45", "MICROSD", "M.2", "SMA VERT", "SMA EDGE", "SMA RA", "BNC RA", "BNC VERT", "U.FL", "BARREL", "AUDIO"].map((label, i) => sample(`J${13 + i}`, label)).concat(lib("USB_C_Receptacle_16P_TopMount", "USB-C 16")),
+  cables: () => ["USB-C 24", "MICRO USB", "MINI USB", "USB-A", "USB-B", "HDMI", "RJ45", "MICROSD", "M.2", "SMA VERT", "", "SMA RA", "BNC RA", "BNC VERT", "U.FL", "BARREL", "AUDIO"].map((label, i) => sample(`J${13 + i}`, label)).filter((i) => i.label).concat(lib("USB_C_Receptacle_16P_TopMount", "USB-C 16"), sample("J23", "")),
   electromech: () => [
     lib("SW_Tactile_6x6mm_THT", "TACT THT"), sample("SW1", "TACT SMD"), sample("SW2", "SLIDE"), sample("SW3", "DIP SW"), sample("SW4", "ENCODER"), sample("K1", "RELAY"), sample("BZ1", "BUZZER"), sample("BT1", "CR2032"), sample("F1", "FUSE 5X20"), sample("F2", "PTC"), sample("T1", "XFMR"), sample("TP1", "TP LOOP"), sample("H1", "STANDOFF"), sample("X1", "GENERIC"),
   ],
@@ -73,19 +73,27 @@ export function galleryBoard(view: string, loose = false): { snap: Snapshot; geo
     const [w, h] = flat ? [2 * i.pkg.halfH, 2 * i.pkg.halfW] : [2 * i.pkg.halfW, 2 * i.pkg.halfH];
     return { ...i, w, h, cw: Math.max(w, textWidth(i.label, letter)) + gap, ch: h + letter + 1.5 * gap };
   });
-  // Shelves of a width that gives the picture's shape; bottom-side parts start over on their own side.
-  const W = Math.sqrt(cells.filter((c) => !c.bottom).reduce((a, c) => a + c.cw * c.ch, 0) * 1.9) + 6;
-  let [x, y, shelf, side, low] = [3, -3, 0, false, 0];
-  const at = cells.map((c) => {
-    if (!!c.bottom !== side) [x, y, shelf, side] = [3, -3, 0, true];
-    if (x + c.cw > W - 2 && x > 3) [x, y, shelf] = [3, y - shelf, 0];
-    const pos: [number, number] = [x + c.cw / 2, y - letter - gap / 2 - c.h / 2];
-    x += c.cw;
-    shelf = Math.max(shelf, c.ch);
-    low = Math.min(low, y - shelf);
-    return pos;
+  // Shelves, with the label in front of its part; bottom-side parts start over on their own side.
+  const shelves = (width: number) => {
+    let [x, y, shelf, side, low, right] = [3, -2, 0, false, 0, 0];
+    const at = cells.map((c) => {
+      if (!!c.bottom !== side) [x, y, shelf, side] = [3, -2, 0, true];
+      if (x + c.cw > width && x > 3) [x, y, shelf] = [3, y - shelf, 0];
+      const pos: [number, number] = [x + c.cw / 2, y - gap / 2 - c.h / 2];
+      x += c.cw;
+      shelf = Math.max(shelf, c.ch);
+      [low, right] = [Math.min(low, y - shelf), Math.max(right, x)];
+      return pos;
+    });
+    return { at, W: right + 2, H: 2 - low };
+  };
+  // The width that leaves the least empty board.
+  const base = Math.sqrt(cells.filter((c) => !c.bottom).reduce((a, c) => a + c.cw * c.ch, 0));
+  const { at, W, H } = Array.from({ length: 24 }, (_, i) => shelves(Math.max(base * (0.9 + i * 0.05), ...cells.map((c) => c.cw + 3)))).reduce((a, b) => (Math.hypot(b.W, b.H) < Math.hypot(a.W, a.H) ? b : a));
+  // An edge-launch jack stands across the front edge of the board.
+  cells.forEach((c, i) => {
+    if (/EdgeMount/.test(c.pkg.footprint)) at[i][1] = -H + 0.1 - Math.min(...c.pkg.pads.map((q) => q.y - q.sy / 2));
   });
-  const H = 3 - low;
 
   const snap = structuredClone(REFERENCE_BOARDS[0].build());
   const { project } = snap;
@@ -99,7 +107,7 @@ export function galleryBoard(view: string, loose = false): { snap: Snapshot; geo
   snap.geometry.footprints = cells.map((c, n) => {
     const { pkg } = c;
     const [px, py] = at[n];
-    const [id, lid, sid, refdes] = [`fp_${n}`, `lib_${n}`, `sym_${n}`, `${/^[A-Z]*/.exec(pkg.refdes)?.[0] ?? ""}${n + 1}`];
+    const [id, lid, sid, refdes] = [`fp_${n}`, `lib_${n}`, `sym_${n}`, `${/^[A-Z]+/.exec(pkg.refdes)?.[0] ?? "U"}${n + 1}`];
     const on = c.bottom ? ("bottom" as const) : ("top" as const);
     const rot = c.rot ?? 0;
     const flat = rot % 180 !== 0;
@@ -124,7 +132,7 @@ export function galleryBoard(view: string, loose = false): { snap: Snapshot; geo
     });
     if (!loose) {
       const start = textWidth(c.label, letter) / 2;
-      silk[on].push(...text(c.label, px + (c.bottom ? start : -start), py + c.h / 2 + gap * 0.35, letter, c.bottom));
+      silk[on].push(...text(c.label, px + (c.bottom ? start : -start), py - c.h / 2 - gap * 0.35 - letter, letter, c.bottom));
     }
     return { id, symbol_id: sid, refdes, side: on, position: P(px, py), half_w: (c.w / 2) * MM, half_h: (c.h / 2) * MM, pads };
   });

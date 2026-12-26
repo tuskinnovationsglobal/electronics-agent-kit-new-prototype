@@ -23,7 +23,10 @@
   - **Zone fills** are the DRC raster. The painter joins the midpoints of its boundary edges, so no
     point moves by more than half a cell. This is for drawing only; DRC reads the cells.
   - **Parts.** `classify.ts` picks a package class from the footprint name, the part and the pads;
-    `packages.ts` builds it. A real model file still replaces the generated part when it loads. The
+    `packages.ts` builds it from one generator per family in `viewer3d/parts/`. `coverage.test.ts` holds
+    every built-in footprint and generated package family to a real generator and to its pads. A
+    footprint nothing recognises is drawn from its pads and courtyard and is listed in the side panel
+    as a generic model. A real model file still replaces the generated part when it loads. The
     status of a generated part is `GENERATED`, shown in the side panel; it is never
     `DERIVED_VALIDATED` and nothing is written over the board.
   - **Heights.** Without a library body height a nominal one for the package class is drawn and the

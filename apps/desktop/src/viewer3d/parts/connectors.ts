@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { leadLayout, type LocalPad } from "../classify";
 import type { MaterialKey } from "../materials";
 import { roundedRect } from "../solid";
-import { area, clamp, CLEAR, foot, gridPitch, HALF, hexagon, lead, leadWidth, M, mean, mouthDown, outline, padBox, thread, turned, wideRow, type Ctx } from "./kit";
+import { area, clamp, CLEAR, foot, gridPitch, HALF, hexagon, lead, leadWidth, M, mean, mouthDown, outline, padBox, spread, thread, turned, wideRow, type Ctx } from "./kit";
 
 /** Square plan with cut corners around one pin. */
 function cell(x: number, y: number, pitch: number): THREE.Shape {
@@ -19,11 +19,15 @@ export function header(c: Ctx) {
   const pitch = gridPitch(p.pads);
   const w = post(pitch);
   const female = kind === "socket";
-  const body = female ? h : pitch;
+  if (female) {
+    // One block over all contacts.
+    const [xs, ys] = [p.pads.map((q) => q.x), p.pads.map((q) => q.y)];
+    s.prism(M("plastic"), mean([Math.min(...xs), Math.max(...xs)]), mean([Math.min(...ys), Math.max(...ys)]), CLEAR, h, [spread(xs) + pitch - 0.04, spread(ys) + pitch - 0.04]);
+  }
   for (const pad of p.pads) {
-    s.extrude(M("plastic"), cell(pad.x, pad.y, pitch), CLEAR, body - CLEAR);
-    if (female) {
-      s.prism(M("cavity"), pad.x, pad.y, body, body + 0.006, [w * 1.7, w * 1.7]);
+    if (!female) s.extrude(M("plastic"), cell(pad.x, pad.y, pitch), CLEAR, pitch - CLEAR);
+    else {
+      s.prism(M("cavity"), pad.x, pad.y, h, h + 0.006, [w * 1.7, w * 1.7]);
       lead(c, pad, M("gold"), 0.2, w, true);
       continue;
     }
