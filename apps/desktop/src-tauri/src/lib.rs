@@ -556,7 +556,7 @@ pub fn geometry(p: &Project) -> Geometry {
                 id: s.id.clone(),
                 sheet_id: s.sheet_id.clone(),
                 refdes: s.refdes.clone(),
-                value: s.value.clone(),
+                value: s.value_text(),
                 position: s.position,
                 half_w,
                 half_h,

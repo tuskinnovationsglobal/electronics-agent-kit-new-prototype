@@ -320,6 +320,9 @@ fn a_schematic_is_written_with_y_down_and_read_back_unchanged() {
             mirror,
             field_visibility: BTreeMap::new(),
             field_placement: Default::default(),
+            tolerance_pct: None,
+            pin_uses: Default::default(),
+            converter_output: None,
         };
         p.schematic.symbols.insert(id.into(), symbol);
     }

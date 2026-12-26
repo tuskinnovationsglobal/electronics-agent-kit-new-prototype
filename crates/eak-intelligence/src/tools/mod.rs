@@ -3,7 +3,7 @@
 
 pub mod arguments;
 pub mod commands;
-mod parts;
+pub mod parts;
 pub mod readonly;
 pub mod schema;
 
