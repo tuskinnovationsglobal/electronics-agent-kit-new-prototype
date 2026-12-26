@@ -293,10 +293,10 @@ fn full_entry(t: &ToolSpec) -> Value {
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
-        ("project_dir", "default: this session's project"),
-        ("project_id", "optional check"),
+        ("project_dir", "default: current"),
+        ("project_id", "optional"),
         ("expected_revision", "current revision"),
-        (crate::tools::PLANNED_AT, "planned on, if older"),
+        (crate::tools::PLANNED_AT, "if older"),
         ("max_seconds", "then return what is finished"),
     ] {
         let shared = schema.pointer_mut(&format!("/properties/{key}"));

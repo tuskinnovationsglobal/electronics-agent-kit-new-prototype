@@ -17,6 +17,7 @@ use eak_core::{
 };
 use eak_engineering::board::{holes, Hole};
 use eak_engineering::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
+use eak_engineering::courtyards::{meeting, Standing};
 use eak_engineering::{clearance, insulation, isolation, schematic_draw};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -495,7 +496,7 @@ impl<'a> Since<'a> {
         let mut hits = Hits::new(self, sides);
         for (f, a) in &ours {
             for (g, b) in &theirs {
-                if f.side != g.side || !a.intersects(b) {
+                if !meeting(a, b).is_some_and(|m| m.is_error()) {
                     continue;
                 }
                 let key = (FOOTPRINTS.to_string(), g.id.clone());
@@ -934,7 +935,10 @@ fn touching<'x>(a: &'x [CopperItem], b: &'x [CopperItem]) -> Vec<(&'x CopperItem
     all
 }
 
-fn moved_parts<'x>(after: &'x Project, before: &Project) -> Vec<(&'x FootprintInstance, Rect)> {
+fn moved_parts<'x>(
+    after: &'x Project,
+    before: &Project,
+) -> Vec<(&'x FootprintInstance, Standing<'x>)> {
     let place = |f: &FootprintInstance| (f.position, f.rotation, f.side, f.component_id.clone());
     after
         .pcb
@@ -943,10 +947,7 @@ fn moved_parts<'x>(after: &'x Project, before: &Project) -> Vec<(&'x FootprintIn
         .filter(|f| before.pcb.footprints.get(&f.id).map(place) != Some(place(f)))
         .filter_map(|f| {
             let d = &after.library.get(&f.component_id)?.footprint;
-            let (w, h) = f
-                .rotation
-                .apply_size(d.courtyard_half_w * 2, d.courtyard_half_h * 2);
-            Some((f, Rect::centered(f.position, w, h)))
+            Some((f, Standing::court(f, d)))
         })
         .collect()
 }

@@ -56,6 +56,6 @@
 - A call that was changed a little and is sent with a new `expected_revision` and no
   `planned_at_revision` cannot be recognised as an old plan.
 - The same global net name added on two sheets by two agents joins those nets and is not a conflict.
-- Courtyards are compared as rectangles, and pours by their outlines.
+- Pours are compared by their outlines, not by their fill.
 - Conflicts are not a design check. `run_check` is still needed after an accepted call.
 - Areas claimed in advance (`ClaimScope`) are not part of this decision.
