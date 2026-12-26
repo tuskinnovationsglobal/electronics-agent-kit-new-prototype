@@ -17,25 +17,24 @@ const EAK: &str = env!("CARGO_BIN_EXE_eak");
 const STAND_IN: &str = r#"
 param([string]$Brief)
 $esc = [char]27
-function Say($event) {
-  if ($env:EAK_BIN) { ConvertTo-Json $event -Compress | & $env:EAK_BIN agent hook }
-}
+# No cmdlets: finding the module of the first one takes PowerShell many seconds on some computers.
+function Say($text) { if ($env:EAK_BIN) { $text | & $env:EAK_BIN agent hook } }
 function Turn($line) {
-  Say @{ hook_event_name = 'UserPromptSubmit'; prompt = 'private' }
+  Say '{"hook_event_name":"UserPromptSubmit","prompt":"private"}'
   [Console]::Write("$esc[2Kworking...`r")
-  Start-Sleep -Seconds 1
+  [Threading.Thread]::Sleep(1000)
   if ($line -eq 'ask') {
-    Say @{ hook_event_name = 'PermissionRequest'; tool_name = 'Bash'; tool_input = @{ command = 'private' } }
+    Say '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"private"}}'
     [Console]::WriteLine('May I? (y/n)')
     [void][Console]::ReadLine()
   }
-  if ($line -eq 'fail') { Say @{ hook_event_name = 'StopFailure'; error = 'rate_limit' }; return }
+  if ($line -eq 'fail') { Say '{"hook_event_name":"StopFailure","error":"rate_limit"}'; return }
   if ($line -eq 'quit') { exit 0 }
   [Console]::WriteLine("$esc[2Kdid $line")
-  Say @{ hook_event_name = 'Stop'; last_assistant_message = "did $line" }
+  Say ('{"hook_event_name":"Stop","last_assistant_message":"did ' + $line + '"}')
 }
 [Console]::WriteLine("stand-in agent $env:EAK_SESSION_AGENT")
-Say @{ hook_event_name = 'SessionStart'; source = 'startup' }
+Say '{"hook_event_name":"SessionStart","source":"startup"}'
 if ($Brief) { Turn $Brief }
 [Console]::Write('> ')
 while ($null -ne ($line = [Console]::ReadLine())) { Turn $line; [Console]::Write('> ') }
@@ -388,4 +387,94 @@ fn a_hook_with_a_wrong_token_changes_nothing() {
     let e = request(&forged, "agent.hook", hook).unwrap_err();
     assert!(e.contains("unauthorized"), "{e}");
     assert_eq!(app.state("safe")["state"], "idle");
+}
+
+/// A decision only a person takes is refused in a terminal a program typed into: through the
+/// session's own number, and through its processes when the number was removed (ADR-0129).
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_program_cannot_answer_for_a_person() {
+    const PERSON: &str = "holds no EAK project";
+    const PROGRAM: &str = "a program typed into this terminal";
+    let app = App::start("person");
+    let shell = || {
+        let opts = eak_terminal::CreateOptions {
+            cwd: Some(app.dir.clone()),
+            shell: Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into()),
+            cols: Some(250),
+            ..Default::default()
+        };
+        let id = app.manager.create(opts).unwrap().id;
+        app.manager.wait_ready(id, Duration::from_secs(60)).unwrap();
+        id
+    };
+    let seen = |id: u64, what: &str, times: usize| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let text = app.manager.read(id, None).unwrap();
+            if text.matches(what).count() >= times {
+                return;
+            }
+            assert!(Instant::now() < end, "`{what}` not seen {times} times:\n{text}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let waive = format!("{EAK} gate waive abc reason");
+
+    // The keyboard: the command gets as far as looking for the project.
+    let id = shell();
+    app.manager.write(id, format!("{waive}\r").as_bytes()).unwrap();
+    seen(id, PERSON, 1);
+    // The same line from a program, and from then on also from the keyboard.
+    let run = json!({"id": id, "command": waive});
+    request(&app.api, "session.run", run).unwrap();
+    seen(id, PROGRAM, 1);
+    app.manager.write(id, format!("{waive}\r").as_bytes()).unwrap();
+    seen(id, PROGRAM, 2);
+
+    // Without its number the session is found by its processes.
+    let id = shell();
+    let forget = match cfg!(windows) {
+        true => "set EAK_SESSION_ID=",
+        false => "unset EAK_SESSION_ID",
+    };
+    for command in [forget, &waive] {
+        let run = json!({"id": id, "command": command});
+        request(&app.api, "session.run", run).unwrap();
+    }
+    seen(id, PROGRAM, 1);
+
+    // An agent's own terminal never shows a person.
+    let a = app.launch("typist", "stand-in", &[]);
+    let agent = a["session_id"].as_u64();
+    assert!(app.manager.typed_by_program(&[], agent).is_some());
+}
+
+/// The hook command itself, as a tool runs it: it reports, prints nothing and is quick.
+#[test]
+fn a_hook_reports_and_stays_silent() {
+    use std::io::Write;
+    let app = App::start("hook");
+    let a = app.launch("plain", "mute", &[]);
+    let start = Instant::now();
+    let mut hook = Command::new(EAK)
+        .args(["agent", "hook"])
+        .env("EAK_TERMINAL_API_FILE", &app.api)
+        .env("EAK_SESSION_ID", a["session_id"].to_string())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let said = r#"{"hook_event_name":"Stop","last_assistant_message":"all done"}"#;
+    // With the mark PowerShell can put before what it pipes.
+    let mut stdin = hook.stdin.take().unwrap();
+    write!(stdin, "\u{feff}{said}").unwrap();
+    drop(stdin);
+    let out = hook.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    let a = app.state("plain");
+    assert_eq!(a["state"], "idle", "{a}");
+    assert_eq!(a["state_source"], "hook", "{a}");
+    assert_eq!(a["last_message"], "all done", "{a}");
 }

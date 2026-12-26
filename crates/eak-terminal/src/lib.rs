@@ -26,6 +26,7 @@ mod welcome;
 pub use roster::{
     AgentPlan, AgentRequest, AgentState, AgentToolInfo, AgentView, Launcher, LAUNCH_WAIT,
 };
+pub use proc_info::console_pids;
 pub use text::strip_ansi;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -283,6 +284,9 @@ struct Session {
     prompted: bool,
     /// When somebody last typed something other than a key code.
     typed_at: Option<Instant>,
+    /// A program started this session or typed into it (control API, a message to an agent), so
+    /// what it reads does not show that a person is there. Never taken back.
+    by_program: bool,
     /// Output position of a cursor-position query nobody has answered yet.
     asked: Option<u64>,
     /// The manager answered such a query, so a late answer from a view is dropped.
@@ -996,6 +1000,44 @@ impl Manager {
             drop(g);
             self.changed.notify_all();
         }
+    }
+
+    /// From now on this session does not show that a person is there. Called before the text is
+    /// typed, so nobody reads it as a person's.
+    pub(crate) fn mark_program(&self, id: SessionId) {
+        if let Some(s) = self.lock().sessions.get_mut(&id) {
+            s.by_program = true;
+        }
+    }
+
+    /// Why the terminal that the processes `pids` run in (or the session `id`) does not show that a
+    /// person typed, or `None`. The processes decide first: a program can change its environment.
+    pub fn typed_by_program(&self, pids: &[u32], id: Option<SessionId>) -> Option<String> {
+        let mut all = pids.to_vec();
+        for p in pids {
+            all.extend(proc_info::ancestors(*p));
+        }
+        all.sort_unstable();
+        all.dedup();
+        let named = self.agent_sessions();
+        let (known, found) = {
+            let g = self.lock();
+            let root = |s: &Session| s.live.as_ref().and_then(|l| l.pid);
+            let here = |s: &&Session| Some(s.id) == id || root(s).is_some_and(|p| all.contains(&p));
+            let found: Vec<(SessionId, bool)> = g
+                .sessions
+                .values()
+                .filter(here)
+                .map(|s| (s.id, s.by_program))
+                .collect();
+            (g.agents.clone(), found)
+        };
+        if let Some((s, _)) = found.iter().find(|(s, by)| *by || named.contains(s)) {
+            return Some(format!("a program typed into this terminal (session {s})"));
+        }
+        // A shell the person uses is no agent, but a program above the command may be.
+        let agent = all.iter().find_map(|p| proc_info::agent_itself(*p, &known));
+        agent.map(|name| format!("{name} runs this command"))
     }
 
     /// The folder of the active project.
@@ -1864,6 +1906,7 @@ fn new_session(name: String, space: SpaceId, tab: TabId, spec: Spec) -> Session 
         shown: false,
         prompted: false,
         typed_at: None,
+        by_program: false,
         asked: None,
         answered: false,
     }

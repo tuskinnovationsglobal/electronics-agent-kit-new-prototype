@@ -69,6 +69,12 @@ pub(crate) fn is_caller(ctx: &CallContext, actor: &str, age_ms: u128) -> bool {
     if actor == me {
         return true;
     }
+    // An agent EAK launched under a name could be recorded under its tool's name (ADR-0129).
+    let before = ctx.launched.iter();
+    let mut before = before.map(|t| Actor::agent_in_session(t, &ctx.session_id).label());
+    if before.any(|b| b == actor) {
+        return true;
+    }
     // Without a session every CLI call has a session id of its own.
     let nameless = |label: &str| {
         let (who, session) = label.rsplit_once('@')?;

@@ -194,7 +194,9 @@ fn create(m: &Arc<Manager>, params: &Value, opts: CreateOptions) -> Result<Value
     }
     let ready = opt::<u64>(params, "wait_ready_ms")?;
     let ready = ready.map(|ms| Duration::from_millis(ms.min(MAX_WAIT_MS)));
-    to_value(m.create_checked(opts, ready)?)
+    let info = m.create_checked(opts, ready)?;
+    m.mark_program(info.id);
+    to_value(info)
 }
 
 fn launch(m: &Arc<Manager>, params: &Value) -> Result<Value, String> {
@@ -269,7 +271,12 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
         "session.get" => to_value(m.info(id()?)?),
         "session.send_input" => {
             let text: String = arg(&params, "text")?;
+            m.mark_program(id()?);
             m.write(id()?, text.as_bytes()).map(|_| Value::Null)
+        }
+        "session.typed" => {
+            let pids: Vec<u32> = arg(&params, "pids")?;
+            Ok(json!({ "why": m.typed_by_program(&pids, opt(&params, "id")?) }))
         }
         "session.run" => {
             let command: String = arg(&params, "command")?;
@@ -279,6 +286,7 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
                 .map_err(|e| {
                     format!("the command was not typed: {e}. Read the session, or restart it")
                 })?;
+            m.mark_program(id);
             let since = m.run(id, &command)?;
             Ok(json!({ "since": since }))
         }
@@ -421,6 +429,7 @@ mod tests {
             for p in method.params.iter().filter(|p| p.required) {
                 params[p.name] = match p.ty {
                     "integer" => json!(999_999),
+                    "integers" => json!([999_999]),
                     _ => json!("x"),
                 };
             }

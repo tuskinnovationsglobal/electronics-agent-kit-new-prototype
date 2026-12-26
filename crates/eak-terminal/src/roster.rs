@@ -361,6 +361,12 @@ impl Manager {
         found.next().map(|(n, a)| (n.clone(), a.tool.clone()))
     }
 
+    /// The sessions agents were launched in.
+    pub(crate) fn agent_sessions(&self) -> Vec<SessionId> {
+        let r = self.roster();
+        r.agents.values().filter_map(|a| a.session).collect()
+    }
+
     /// `base`, or `base-2`, `base-3`, ... when an agent that still runs has it.
     pub fn free_agent_name(&self, base: &str) -> String {
         let r = self.roster();
@@ -535,9 +541,7 @@ impl Manager {
                 (AgentState::Exited, _) => {
                     return Err(format!("it ended at once ({}){}", v.detail, self.said(id)))
                 }
-                (AgentState::Starting, _)
-                    if waited >= timeout && self.last_line(id).is_empty() =>
-                {
+                (AgentState::Starting, _) if waited >= timeout && self.last_line(id).is_empty() => {
                     let secs = timeout.as_secs();
                     return Err(format!("it showed nothing for {secs} s"));
                 }
@@ -572,6 +576,7 @@ impl Manager {
             true => format!("\x1b[200~{}\x1b[201~", text.replace('\n', "\r")),
             false => text.replace('\n', " "),
         };
+        self.mark_program(session);
         self.write(session, body.as_bytes())?;
         std::thread::sleep(BEFORE_ENTER);
         self.change(name, |a| a.typed = Some((Instant::now(), a.prompts)));

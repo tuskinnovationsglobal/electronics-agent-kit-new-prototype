@@ -13,6 +13,7 @@ use crate::approval_request::{self, Asked, Item};
 use crate::context::CallContext;
 use crate::design::{append_jsonl, fingerprint, read_jsonl, FLOW_DIR};
 use crate::ownership::{is_caller, Owners, Whose};
+use crate::person::confirmed;
 use crate::tools::{command_error, Fail};
 use eak_core::Project;
 use eak_engineering::{copper, netlist};
@@ -20,7 +21,6 @@ use eak_runtime::store::{self, LockState};
 use eak_runtime::{command, delta, Command, CommandResponse, Engine, OperationClass};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 
 /// Permissions, one JSON object per line, in the project's `design-flow` folder.
@@ -548,26 +548,6 @@ pub(crate) fn proposable(engine: &Engine, ctx: &CallContext, command: &Command) 
         return OperationClass::Destructive;
     }
     ordinary
-}
-
-/// Ask the person at the terminal to type `phrase`. `Err` holds the process exit code.
-pub(crate) fn confirmed(command: &str, phrase: &str) -> Result<String, i32> {
-    if !std::io::stdin().is_terminal() {
-        eprintln!("eak {command}: needs an interactive terminal; this is a person's decision and is not available to agents, MCP or `eak call`");
-        return Err(1);
-    }
-    print!("Type '{phrase}' to go ahead: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != phrase {
-        eprintln!("nothing changed");
-        return Err(1);
-    }
-    let who = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
-    Ok(format!(
-        "human:{}",
-        who.unwrap_or_else(|_| "unknown".into())
-    ))
 }
 
 /// `eak allow-destructive [MINUTES]`.

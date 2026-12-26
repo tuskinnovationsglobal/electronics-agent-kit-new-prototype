@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 pub(crate) struct Param {
     pub name: &'static str,
-    /// JSON type; `strings` is a list of strings.
+    /// JSON type; `strings` and `integers` are lists.
     pub ty: &'static str,
     pub required: bool,
     pub about: &'static str,
@@ -219,6 +219,14 @@ pub(crate) const METHODS: &[Method] = &[
             may("timeout_ms", "integer", "default 30000, at most 600000"),
         ],
     ),
+    method(
+        "session.typed",
+        "why the terminal of these processes does not show that a person typed, or null",
+        &[
+            need("pids", "integers", "processes in that terminal"),
+            may("id", "integer", "the session id they were given"),
+        ],
+    ),
     method("session.focus", "show a session", &[ID]),
     method(
         "session.rename",
@@ -330,6 +338,7 @@ fn view(m: &Method) -> Value {
     for p in m.params {
         let mut schema = match p.ty {
             "strings" => json!({"type": "array", "items": {"type": "string"}}),
+            "integers" => json!({"type": "array", "items": {"type": "integer"}}),
             ty => json!({ "type": ty }),
         };
         schema["description"] = json!(p.about);

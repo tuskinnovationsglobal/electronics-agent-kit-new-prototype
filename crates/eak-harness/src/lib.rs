@@ -64,6 +64,7 @@ pub mod mcp;
 pub mod memory;
 pub(crate) mod ownership;
 pub mod parts;
+pub(crate) mod person;
 pub mod proposal;
 pub mod rework;
 pub mod route;

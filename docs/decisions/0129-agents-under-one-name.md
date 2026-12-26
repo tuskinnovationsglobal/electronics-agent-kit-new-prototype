@@ -34,6 +34,9 @@ Causes found in the code:
   ADR-0017). Codex runs hooks only after a person trusted them; EAK does not bypass that, so its state is
   a guess.
 - **Proposals by default.** `apply` has to be asked for, and a caller in propose mode cannot give it.
+- **A program cannot answer for a person.** The app marks every session that a program started or typed
+  into, and every agent's session. Commands only a person may give refuse there, and refuse when the app
+  of the terminal does not answer. The session is found by its processes, not by the environment alone.
 - **The API is strict.** One table describes every method, `describe` prints it and each call is checked
   against it.
 - **WEFT:** `wait_s` on `weft_inbox`, `unread_messages` on every answer to a registered agent,
@@ -46,4 +49,7 @@ Causes found in the code:
 - The roster lives as long as the app. After a restart of EAK the agents are gone, as their processes are.
 - An agent can start other agents. They run with the person's rights in visible tabs, like any program the
   agent could start from its shell.
+- The check for a person covers EAK's own terminals and agents that run below them. A process with the
+  person's rights can open a pseudo-terminal outside EAK, detach from its parents, or write the record
+  file. Only a decision in the app window, with a record a process cannot write, would close that.
 - CI uses a stand-in script. Real Claude Code and Codex sessions are not covered by a test.

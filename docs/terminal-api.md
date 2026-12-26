@@ -39,6 +39,12 @@ Request `{"token": "...", "method": "session.run", "params": {"id": 1, "command"
 | `agent.tools`, `agent.launch`, `agent.list`, `agent.send`, `agent.read`, `agent.wait`, `agent.stop` | see `describe` | what `eak agent` uses (see "Agents") |
 | `agent.hook` | `id`, `event`, `kind?`, `message?` | `{known}`; for the hooks EAK gives a launched tool |
 
+`session.typed` (`pids`, `id?`) answers `{why}`: why that terminal does not show that a person typed, or null.
+A session that a program started or typed into through this API, and the session of a launched agent,
+never counts as a person's again. `eak allow-destructive`, `eak gate waive`, `eak approvals deny`,
+`eak recover`, `eak design approve` and `eak rework approve` ask it before the question and after the
+answer, and refuse.
+
 An unknown method, an unknown parameter or a missing one is refused with the valid names (ADR-0129).
 Nothing has to be guessed: call `describe`, or `session.create` with `dry_run`.
 

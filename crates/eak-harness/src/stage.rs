@@ -17,7 +17,6 @@ use eak_intelligence::stage::{
 };
 use eak_runtime::{store, Command, Engine};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
 
 /// The harness tool that reports the stage.
@@ -259,14 +258,12 @@ pub(crate) fn status(engine: &Engine) -> Value {
 /// Refused unless stdin is an interactive terminal and the typed phrase matches. Returns the
 /// process exit code.
 pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
-    use std::io::{BufRead, IsTerminal};
     let Some(dir) = ctx.project.dir.as_ref() else {
         eprintln!("eak gate waive: no project (pass --project)");
         return 2;
     };
-    if !std::io::stdin().is_terminal() {
-        eprintln!("eak gate waive: needs an interactive terminal; a waiver is a human step and is not available to agents, MCP or `eak call`");
-        return 1;
+    if let Err(code) = crate::person::present("gate waive") {
+        return code;
     }
     let env = crate::route::invoke(ctx, TOOL, &json!({}));
     let gates = &env["result"]["gates"];
@@ -304,12 +301,8 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
     }
     println!("This records YOUR decision to go on in spite of this. It fixes and checks nothing.");
     let phrase = format!("waive {fp}");
-    print!("Type '{phrase}' to go ahead: ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim() != phrase {
-        eprintln!("not waived");
-        return 1;
+    if let Err(code) = crate::person::confirmed("gate waive", &phrase) {
+        return code;
     }
     let who = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
