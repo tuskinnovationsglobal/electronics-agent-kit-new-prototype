@@ -1009,10 +1009,10 @@ button.web-page { padding: 0; border: none; background: none; color: var(--fg); 
 button.web-page:hover:not(:disabled) { background: none; text-decoration-color: var(--accent); }
 
 /* PCB inspector lists: pads of a part, pads of a net. */
-.pad-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.pad-table { width: calc(100% - 2 * var(--s-2)); margin: 0 var(--s-2); border-collapse: collapse; font-size: var(--fs-xs); }
 .pad-table th { text-align: left; font-weight: 500; color: var(--fg-dim); }
-.pad-table td, .pad-table th { padding: var(--s-quarter) var(--s-half); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.pad-links { display: flex; flex-wrap: wrap; gap: var(--s-quarter) var(--s-1); margin: 0; padding: 0; list-style: none; }
+.pad-table td, .pad-table th { padding: var(--s-quarter) var(--s-half) var(--s-quarter) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.pad-links { display: flex; flex-wrap: wrap; gap: var(--s-quarter) var(--s-1); margin: 0 var(--s-2); padding: 0; list-style: none; }
 .pad-table .link, .pad-links .link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-family: var(--mono); font-size: var(--fs-xs); cursor: pointer; }
 .pad-table .link:hover, .pad-links .link:hover { text-decoration: underline; }
 
