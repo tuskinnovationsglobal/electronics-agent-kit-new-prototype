@@ -142,8 +142,9 @@ fn set_cell(e: &mut Engine, a: ObjectClass, b: ObjectClass, mm: f64) {
     );
 }
 
-/// The enforced cells, each with its rule. Zone / zone (DRC-032) is not built here: the zone fill
-/// itself keeps that cell, so DRC stays silent; `copper::tests` checks the gap it leaves.
+/// The enforced cells, each with its rule. Zone cells are not built here: the zone fill itself
+/// keeps them, so DRC stays silent; `copper::tests` checks the gap between zones and
+/// `tests/insulation.rs` the one to other copper.
 #[test]
 fn every_enforced_cell_is_enforced_by_its_rule() {
     use ObjectClass::*;
@@ -154,8 +155,8 @@ fn every_enforced_cell_is_enforced_by_its_rule() {
             let Some(rule) = matrix_cell_rule(*a, *b) else {
                 continue;
             };
-            if (*a, *b) == (Zone, Zone) {
-                assert_eq!(rule, "DRC-032");
+            if *b == Zone {
+                assert_eq!(rule, if *a == Zone { "DRC-032" } else { "DRC-002" });
                 continue;
             }
             let mut e = board();
@@ -206,7 +207,7 @@ fn every_enforced_cell_is_enforced_by_its_rule() {
         }
     }
     assert_eq!(checked, 20);
-    assert_eq!(unenforced_cells().len(), 36 - 21);
+    assert_eq!(unenforced_cells().len(), 36 - 25);
 }
 
 #[test]
@@ -239,9 +240,9 @@ fn a_configured_cell_no_rule_enforces_is_reported_never_assumed() {
     assert!(r
         .not_implemented
         .iter()
-        .any(|n| n.contains("Clearance-matrix cells not enforced") && n.contains("track / zone")));
+        .any(|n| n.contains("Clearance-matrix cells not enforced") && n.contains("zone / hole")));
     assert_ne!(r.state_of("DRC-002"), CheckState::Unknown);
-    set_cell(&mut e, ObjectClass::Zone, ObjectClass::Track, 1.0);
+    set_cell(&mut e, ObjectClass::Zone, ObjectClass::Hole, 1.0);
     let r = drc::run(e.project());
     assert_eq!(r.state_of("DRC-002"), CheckState::Unknown);
     let rr = r
@@ -249,7 +250,7 @@ fn a_configured_cell_no_rule_enforces_is_reported_never_assumed() {
         .iter()
         .find(|x| x.rule_id == "DRC-002")
         .unwrap();
-    assert!(rr.reason.contains("track / zone"), "{}", rr.reason);
+    assert!(rr.reason.contains("zone / hole"), "{}", rr.reason);
 }
 
 #[test]

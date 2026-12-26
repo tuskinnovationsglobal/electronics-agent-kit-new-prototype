@@ -139,6 +139,16 @@ pub const KNOWN: &[(&str, &str, &str)] = &[
     ),
     ("theta_ja", "°C/W", "junction-to-ambient thermal resistance"),
     ("theta_jc", "°C/W", "junction-to-case thermal resistance"),
+    (
+        "heatsink_thermal_resistance",
+        "°C/W",
+        "thermal resistance of the heatsink fitted to the part",
+    ),
+    (
+        "hardware_keepout_diameter",
+        "mm",
+        "room of the screw head and washer on a mounting hole",
+    ),
     ("tj_max", "°C", "highest junction temperature"),
     ("temperature_max", "°C", "highest ambient temperature"),
     (

@@ -22,18 +22,19 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Ask for a missing value, or record it as an assumption with its risk. Never fill a gap with a number you made up.
 - Ask first: which nets carry more than 1 A, and how much? Which are above 50 V? Declare `SetNetVoltage` and `SetNetCurrent` for every rail and every net on a terminal, relay, FET, fuse or shunt. The router is held until you do.
 - Choose the layer count (`SetLayerCount`) and the fabrication profile (`SetManufacturing`) before placement. Do not set design rules below the profile.
+- Mains, relays, isolated supplies: `SetIsolationDomain` per circuit and `SetIsolationBarrier` between them, before placing. Never join their grounds.
 
 ## 2. Architecture
 
 - Write the block diagram as text: source, protection, conversion, control, interfaces, outputs. Name the nets that cross blocks.
-- Draw the voltage tree. For each rail add up the load current, check the regulator's dissipation at the highest input, and leave margin. Use the `calc_*` tools, not mental arithmetic.
-- Decide one sheet per block now. A single crowded sheet is the usual cause of an unreadable design.
+- Draw the voltage tree. For each rail add up the load current, check the regulator's dissipation at the highest input, and leave margin. Use the `calc_*` tools.
+- Decide one sheet per block now.
 
 ## 3. Parts
 
 - Use `search_parts` and `describe_part`.
 - Check pin numbers, footprint, ratings and provenance against the datasheet. Derate capacitors and semiconductors.
-- If the library lacks a part, `import_kicad_part` adds one from the KiCad library on this machine (`kicad_symbol`, as `search_parts` lists it) or from files; read the `losses`. With a datasheet, `UpsertComponentDefinition` creates one: name the page in `provenance`. Both stay unverified until a person reviews them. Never substitute a part silently or raise a rating to pass a check.
+- A part the library lacks: `import_kicad_part` adds one from this machine's KiCad library (as `search_parts` lists it) or from files; read the `losses`. With a datasheet, `make_part` (through `call_tool`) draws one from package name and pin table. Both stay unverified until a person reviews them. Never substitute a part silently or raise a rating to pass a check.
 
 ## 4. Schematic, one block at a time
 

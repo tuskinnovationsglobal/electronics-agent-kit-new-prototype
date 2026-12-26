@@ -17,8 +17,8 @@
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Region,
-    RegionObject, Rotation, Side,
+    ComponentDef, CopperLayer, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect,
+    Region, RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,7 +132,7 @@ fn base_role(refdes: &str) -> Role {
 }
 
 /// Upper-case identity text of a library part (id, name, MPN, footprint name).
-fn identity(def: &ComponentDef) -> String {
+pub(crate) fn identity(def: &ComponentDef) -> String {
     format!(
         "{} {} {} {}",
         def.id,
@@ -420,7 +420,8 @@ pub fn antenna_keepout(
 ///
 /// * Module: no track, via or pour in the antenna area of the module itself, and no pour within
 ///   [`ANTENNA_MARGIN_MM`] of it.
-/// * Mounting hole without a net: no pour under the screw head (its radius plus 0.5 mm).
+/// * Mounting hole or bolted lug: no pour of another net under the screw head and washer, on both
+///   outer layers (`crate::hardware`). The pour of its own net may stay: see [`pour_keepouts`].
 /// * Antenna as a part of its own: no pour inside its courtyard; its feed runs there.
 pub fn part_keepouts(p: &Project) -> Vec<Region> {
     use RegionObject::{Tracks, Vias, Zones};
@@ -450,9 +451,18 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
                 add("antenna", "antenna area", own, &[Tracks, Vias, Zones]);
             }
             add("antenna-margin", "antenna margin", wide, &[Zones]);
-        } else if let Some(r) = bare_screw_head(fp, def) {
-            let square = Rect::centered(fp.position, 2 * r, 2 * r);
-            add("screw", "screw head area", square, &[Zones]);
+        } else if let Some(h) = crate::hardware::of(p, fp, def) {
+            let Some(d) = h.keepout else { continue };
+            out.push(Region {
+                id: format!("{SCREW}{}", fp.id),
+                name: format!("the screw head area of {}", fp.refdes),
+                // A filled cell reaches a little past its centre.
+                outline: crate::hardware::circle(h.center, d + mm(0.2)),
+                layers: vec![CopperLayer::Top, CopperLayer::Bottom],
+                forbid: [Zones].into(),
+                min_track_width: None,
+                max_track_width: None,
+            });
         } else if chip_antenna(def) {
             let f = &def.footprint;
             let half = Point::new(f.courtyard_half_w, f.courtyard_half_h);
@@ -466,15 +476,32 @@ pub fn part_keepouts(p: &Project) -> Vec<Region> {
     out
 }
 
-/// Radius to keep free of pours round a mounting hole whose pads carry no net: a head 1.75 times
-/// as wide as the hole (5.6 mm for a 3.2 mm hole), plus 0.5 mm.
-fn bare_screw_head(fp: &FootprintInstance, def: &ComponentDef) -> Option<Nm> {
-    if classify(&fp.refdes, Some(def)) != Role::MountingHole || !fp.pad_nets.is_empty() {
-        return None;
-    }
-    let drills = def.footprint.pads.iter().filter_map(|pad| pad.drill);
-    let drill = drills.max().filter(|d| *d > 0)?;
-    Some(drill * 7 / 8 + mm(0.5))
+/// Id prefix of the screw-head regions in [`part_keepouts`]; the footprint id follows.
+const SCREW: &str = "screw:";
+
+/// Every region in force except the screw heads, which concern other nets only.
+pub fn area_keepouts(p: &Project) -> Vec<Region> {
+    let mut out = regions(p);
+    out.retain(|r| !r.id.starts_with(SCREW));
+    out
+}
+
+/// The regions a pour of `net` on `layer` stays out of. A screw may stand on the copper of its own
+/// hole.
+pub fn pour_keepouts(p: &Project, net: &str, layer: CopperLayer) -> Vec<Region> {
+    let own = |r: &Region| {
+        let part =
+            r.id.strip_prefix(SCREW)
+                .and_then(|id| p.pcb.footprints.get(id));
+        part.is_some_and(|fp| {
+            let def = p.library.get(&fp.component_id);
+            let hole = def.and_then(|d| crate::hardware::of(p, fp, d));
+            !net.is_empty() && hole.is_some_and(|h| h.net == net)
+        })
+    };
+    let mut out = regions(p);
+    out.retain(|r| r.forbids(RegionObject::Zones) && r.applies_to(layer) && !own(r));
+    out
 }
 
 /// An antenna that is a part of its own, not a socket for one.
@@ -573,7 +600,7 @@ const W_BULK: i64 = 44;
 const W_RESERVOIR: i64 = 20;
 
 /// Capacitance of the capacitor on footprint `id`, from its symbol or its library value.
-fn capacitance(p: &Project, id: &str) -> Option<f64> {
+pub fn capacitance(p: &Project, id: &str) -> Option<f64> {
     let fp = p.pcb.footprints.get(id)?;
     let symbol = p.schematic.symbols.get(&fp.symbol_id);
     let value = match symbol {

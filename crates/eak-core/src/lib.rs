@@ -31,6 +31,7 @@ pub mod land_check;
 pub mod libmeta;
 pub mod library;
 pub mod migrate;
+pub mod package;
 pub mod pcb_objects;
 pub mod pinmap;
 pub mod rating_names;

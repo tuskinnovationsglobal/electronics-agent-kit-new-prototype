@@ -118,11 +118,12 @@ pub fn ipc_2221b_table_6_1() -> TableDataset {
 
 /// IEC 60664-1 Table F.4 (pollution degrees 1 and 2) as EAK's creepage rules read it.
 pub fn iec_60664_1_table_f4() -> TableDataset {
-    let columns: [(&str, &[f64; 21]); 4] = [
+    let columns: [(&str, &[f64; 21]); 5] = [
         ("PD1", &ipc::CREEPAGE_PD1),
         ("PD2-I", &ipc::CREEPAGE_PD2_I),
         ("PD2-II", &ipc::CREEPAGE_PD2_II),
         ("PD2-III", &ipc::CREEPAGE_PD2_III),
+        ("PD2-printed-wiring", &ipc::CREEPAGE_PD2_PRINTED),
     ];
     let mut cells = vec![];
     for (name, column) in columns {
@@ -138,7 +139,43 @@ pub fn iec_60664_1_table_f4() -> TableDataset {
             clause: "Annex F, creepage distances",
             table: "Table F.4",
         },
-        provenance: "transcribed by DESK desk/ipc.py (MIT); the 50 V step mixes printed-wiring and other-material columns (docs/engineering/ELECTRICAL_RULES.md); not compared with the standard text",
+        provenance: "transcribed by DESK desk/ipc.py (MIT), the PD2 printed-wiring column from general knowledge; the 50 V step of the PD2-I to III columns mixes printed-wiring and other-material columns (docs/engineering/ELECTRICAL_RULES.md); not compared with the standard text",
+        content_sha256: hash(&cells),
+        cells,
+    }
+}
+
+/// IEC 60664-1 clearance for basic and reinforced insulation: impulse voltage per mains voltage and
+/// overvoltage category (F.1), clearance per impulse voltage and its pollution-degree minimum
+/// (F.2), altitude factor (A.2, whose key column is metres, not volts).
+pub fn iec_60664_1_clearance() -> TableDataset {
+    let mut cells = vec![];
+    for (k, name) in ["F.1-I", "F.1-II", "F.1-III", "F.1-IV"].iter().enumerate() {
+        for (v, row) in ipc::IMPULSE_ROWS_V.iter().zip(ipc::IMPULSE_V) {
+            cells.push(cell(name, Some(*v), row[k], "V"));
+        }
+    }
+    for (kv, mm) in ipc::IMPULSE_CLEARANCE {
+        cells.push(cell("F.2", Some(kv), mm, "mm"));
+    }
+    for (metres, factor) in ipc::ALTITUDE_FACTOR {
+        cells.push(cell("A.2-metres", Some(metres), factor, "factor"));
+    }
+    for (name, mm) in ["F.2-min-PD1", "F.2-min-PD2", "F.2-min-PD3", "F.2-min-PD4"]
+        .iter()
+        .zip(ipc::CLEARANCE_FLOOR_MM)
+    {
+        cells.push(cell(name, None, mm, "mm"));
+    }
+    TableDataset {
+        id: "iec-60664-1-clearance",
+        standard: StandardRef {
+            id: "IEC 60664-1",
+            edition: "unconfirmed",
+            clause: "Annexes A and F, clearances",
+            table: "Tables F.1, F.2 (inhomogeneous field) and A.2",
+        },
+        provenance: "from general knowledge of the standard; not compared with the standard text",
         content_sha256: hash(&cells),
         cells,
     }
@@ -146,7 +183,11 @@ pub fn iec_60664_1_table_f4() -> TableDataset {
 
 /// Every dataset the spacing rules read.
 pub fn datasets() -> Vec<TableDataset> {
-    vec![ipc_2221b_table_6_1(), iec_60664_1_table_f4()]
+    vec![
+        ipc_2221b_table_6_1(),
+        iec_60664_1_table_f4(),
+        iec_60664_1_clearance(),
+    ]
 }
 
 /// The cell a clearance lookup reads (`ipc::clearance_mm`): the first band at or above |V|, or
@@ -237,7 +278,8 @@ mod tests {
                 assert!(t.cells.iter().any(|x| x.key == c.key), "{}", c.key);
             }
         }
-        assert_eq!(iec_60664_1_table_f4().cells.len(), 4 * 21);
+        assert_eq!(iec_60664_1_table_f4().cells.len(), 5 * 21);
+        assert_eq!(iec_60664_1_clearance().cells.len(), 4 * 6 + 9 + 9 + 4);
     }
 
     #[test]

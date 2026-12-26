@@ -26,6 +26,7 @@ const COPPER: ObjectClass[] = ["track", "smd_pad", "th_pad", "via"];
 export function matrixCellRule(x: ObjectClass, y: ObjectClass): string | null {
   const [a, b] = ordered(x, y);
   if (COPPER.includes(a) && COPPER.includes(b)) return "DRC-002";
+  if (COPPER.includes(a) && b === "zone") return "DRC-002";
   if (a === "zone" && b === "zone") return "DRC-032";
   if (COPPER.includes(a) && b === "hole") return "DRC-018";
   if (a === "hole" && b === "hole") return "DRC-019";

@@ -185,7 +185,7 @@ fn the_last_matching_rule_is_the_one_eak_applies() {
 #[test]
 fn a_voltage_rule_holds_per_layer_kind() {
     let mut c = Constraints::default();
-    c.net_voltages_v.insert("HV".into(), 300.0);
+    c.net_voltages_v.insert("HV".into(), 100.0);
     let mut p = project(c);
     for (id, net) in [("t1", "HV"), ("t2", "GND"), ("t3", "SIG")] {
         let track = Track {

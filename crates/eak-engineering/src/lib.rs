@@ -4,6 +4,8 @@
 //! * `calc`    – circuit calculations and engineering value parsing.
 //! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
 //!   reset, divider) planned as parts, nets and computed values (ADR-0077).
+//! * `insulation` – clearance and creepage between two nets: tables, insulation kinds (ADR-0110).
+//! * `isolation` – barrier parts, isolation domains and derived voltages from the schematic.
 //! * `netlist` – schematic connectivity → canonical nets.
 //! * `board`   – the one derived board geometry (outline, copper, fills, holes, silk) that DRC,
 //!   connectivity, the 3D scene and the desktop views all read (ADR-0052).
@@ -18,6 +20,7 @@
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
 //! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
 //!   shared by the route tool and zone stitching.
+//! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
@@ -40,10 +43,14 @@ pub mod copper;
 pub mod current;
 pub mod domain;
 pub mod fill_view;
+pub mod hardware;
 pub mod impedance;
+pub mod insulation;
 pub mod interactive;
 pub mod ipc;
+pub mod isolation;
 pub mod netlist;
+pub mod pad_via;
 pub mod pair_rules;
 pub mod pathres;
 pub mod placement_intel;

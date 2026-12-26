@@ -221,6 +221,8 @@ fn direct_paths(a: Point, b: Point, mode: BendMode) -> Vec<Vec<RouteSegment>> {
 
 /// Compute one interactive route step. Never returns geometry that violates clearance.
 pub fn route_step(p: &Project, req: &RouteStepRequest) -> RouteStepResult {
+    let rules = crate::isolation::effective_project(p);
+    let p = rules.as_ref();
     let committed = p;
     let owned;
     let p = if req.pending.is_empty() {
@@ -1287,10 +1289,11 @@ mod tests {
         // Without voltages the 0.75 mm gap is legal: the route goes straight.
         let plain = route_step(&p, &req(from, to, BendMode::Diagonal45));
         assert!(plain.reached && !plain.walkaround, "{plain:?}");
+        // 170 V between two mains-class nets: functional insulation, IPC-2221B.
         p.constraints.net_voltages_v.insert("SIG".into(), 300.0);
-        p.constraints.net_voltages_v.insert("GND".into(), 0.0);
+        p.constraints.net_voltages_v.insert("GND".into(), 130.0);
         let ipc = clearance::required(&p.constraints, "SIG", "GND", CopperLayer::Top);
-        assert!(ipc > 1_000_000.0, "300 V on an outer layer: {ipc}");
+        assert!(ipc > 1_000_000.0, "170 V on an outer layer: {ipc}");
         let r = route_step(&p, &req(from, to, BendMode::Diagonal45));
         let b = r
             .blocking
@@ -1320,8 +1323,9 @@ mod tests {
             Point::mm(45.0, 11.0),
             250_000,
         );
+        // 170 V between two mains-class nets: functional insulation, IPC-2221B.
         p.constraints.net_voltages_v.insert("SIG".into(), 300.0);
-        p.constraints.net_voltages_v.insert("GND".into(), 0.0);
+        p.constraints.net_voltages_v.insert("GND".into(), 130.0);
         let r = route_step(&p, &push(Point::mm(10.0, 10.0), Point::mm(40.0, 10.0)));
         assert!(r.reached && !r.walkaround, "{r:?}");
         assert_eq!(r.shoved.len(), 1, "{r:?}");
