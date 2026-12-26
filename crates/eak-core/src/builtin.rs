@@ -702,6 +702,7 @@ pub fn components() -> Vec<ComponentDef> {
             unverified("input_voltage_max", 15.0, "V"),
             unverified("output_current_max", 1.0, "A"),
             unverified("dropout_voltage", 1.3, "V"),
+            unverified("output_voltage", 3.3, "V"),
         ],
         model3d: Model3d {
             kind: "box".into(),
@@ -898,6 +899,7 @@ pub fn components() -> Vec<ComponentDef> {
             unverified("input_voltage_max", 6.0, "V"),
             unverified("output_current_max", 0.3, "A"),
             unverified("dropout_voltage", 0.25, "V"),
+            unverified("output_voltage", 3.3, "V"),
         ],
         model3d: Model3d {
             kind: "box".into(),
@@ -1720,6 +1722,9 @@ mod tests {
                 old.name_visible = new.name_visible;
                 old.number_visible = new.number_visible;
             }
+            // Ratings may be added after the old ones, which stay as they were.
+            assert!(now.ratings.starts_with(&g.ratings), "{} ratings", g.id);
+            g.ratings = now.ratings.clone();
             assert_eq!(now, g, "{} changed", g.id);
         }
     }

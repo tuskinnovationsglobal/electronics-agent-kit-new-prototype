@@ -11,7 +11,7 @@ parameters in one step (ADR-0077). Use one instead of drawing these circuits by 
 
 | Kind | Circuit | Required parameters |
 |---|---|---|
-| `usb_c_sink` | receptacle, 5.1 kΩ Rd on CC1 and on CC2, VBUS capacitor, shield tie, D+/D- with ESD array | none |
+| `usb_c_sink` | receptacle, 5.1 kΩ Rd on CC1 and on CC2 (none with `pd_controller: true`, up to 5 A), VBUS capacitor, shield tie, D+/D- with ESD array | none |
 | `ldo_regulator` | fixed regulator, input and output capacitors, optional output ESR, enable pull-up | `regulator`, `vin_v`, `vout_v`, `iout_a` |
 | `mcu_minimum` | MCU, 100 nF per supply pin, bulk capacitor, reset RC, straps, header | `mcu`, `supply_v` |
 | `i2c_pullups` | one pull-up pair for a bus | `supply_v`, `speed`, `bus_capacitance_f` |

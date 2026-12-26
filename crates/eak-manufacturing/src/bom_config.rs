@@ -28,6 +28,8 @@ pub enum BomField {
     ComponentId,
     Manufacturer,
     Mpn,
+    /// Ratings the part was chosen by.
+    Rating,
     DistributorPart,
     /// Every pad of the footprint is surface mount.
     Smd,
@@ -46,7 +48,7 @@ pub enum BomField {
 
 impl BomField {
     /// Every field, in the order the column picker lists them.
-    pub const ALL: [BomField; 15] = [
+    pub const ALL: [BomField; 16] = [
         BomField::Comment,
         BomField::Designator,
         BomField::Quantity,
@@ -54,6 +56,7 @@ impl BomField {
         BomField::ComponentId,
         BomField::Manufacturer,
         BomField::Mpn,
+        BomField::Rating,
         BomField::DistributorPart,
         BomField::Smd,
         BomField::Placed,
@@ -74,6 +77,7 @@ impl BomField {
             BomField::ComponentId => "Component",
             BomField::Manufacturer => "Manufacturer",
             BomField::Mpn => "MPN",
+            BomField::Rating => "Rating",
             BomField::DistributorPart => "Distributor Part #",
             BomField::Smd => "SMD",
             BomField::Placed => "Placed",
@@ -104,6 +108,7 @@ impl BomField {
             BomField::ComponentId => l.component_id.clone(),
             BomField::Manufacturer => opt(&l.manufacturer),
             BomField::Mpn => opt(&l.mpn),
+            BomField::Rating => l.rating.clone(),
             BomField::DistributorPart => opt(&l.distributor),
             BomField::Smd => yes(l.smd),
             BomField::Placed => l.placed.to_string(),
@@ -231,6 +236,7 @@ impl Default for BomConfig {
                 BomColumn::new(BomField::DistributorPart),
                 BomColumn::new(BomField::Manufacturer),
                 BomColumn::new(BomField::Mpn),
+                BomColumn::new(BomField::Rating),
                 BomColumn::new(BomField::Quantity),
             ],
             grouping: Grouping::Part,
@@ -529,7 +535,7 @@ pub(crate) mod tests {
         let p = project();
         let t = table(&p, &[], &BomConfig::default()).unwrap();
         assert_eq!(t.headers[0], "Comment");
-        assert_eq!(t.headers.len(), 7);
+        assert_eq!(t.headers.len(), 8);
         // Grouped by part, sorted by designator (natural order).
         let designators: Vec<&str> = t.rows.iter().map(|r| r[1].as_str()).collect();
         assert_eq!(designators, ["C1", "R1", "R2,R10"]);

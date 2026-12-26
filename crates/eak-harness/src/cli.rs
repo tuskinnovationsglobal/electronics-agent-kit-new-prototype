@@ -42,16 +42,19 @@ COMMANDS:
                                 status, value, source, owner, ...); a different value
                                 is recorded beside the old one as a conflict
   requirement classify <REV>    run the domain classifier (ClassifyDomain)
-  call <TOOL> [ARGS_JSON|-]     invoke any tool with a JSON object of arguments
-  exec <REV> <COMMAND_JSON|->   execute one typed command ({\"type\":\"PlaceSymbol\",...}) at revision REV
+  call <TOOL> [ARGS_JSON|FILE|-] invoke any tool with a JSON object of arguments (or a file
+                                holding it; the word call may be left out)
+  exec <REV> <COMMAND_JSON|FILE|-> execute one typed command ({\"type\":\"PlaceSymbol\",...}) at revision REV
   check <erc|drc|mech|dfm|all>  run verification; findings + evidence
   render [SHEET]                draw a sheet (id, name or number; default all) to SVG and
                                 PDF files; prints paths, sizes and bounding boxes
   render-board [VIEW]           draw the board to SVG and PNG files (top, bottom, all, layers,
                                 layer:F.Cu, ...; default top, bottom and all)
   readability [SHEET]           schematic readability report (SCH-001..016, neat, score)
-  parts [WORDS...]              search library parts (words, all must match)
+  parts [WORDS...]              search library parts (words, all must match); when none does, the
+                                KiCad library installed on this machine is searched too
   part <ID>                     one part: pins, pads, ratings, verification status
+  import-kicad <REV> <LIB:NAME> add a part of the installed KiCad library, unverified
   import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]
                                 add a part from a .kicad_sym and a .kicad_mod file to the
                                 project library, unverified; ARGS_JSON holds the other
@@ -82,15 +85,17 @@ COMMANDS:
   rework approve <PLAN_ID> <FP> human approval of a plan (interactive terminal only)
   mcp                           serve MCP over stdio";
 
-fn read_arg(s: &str) -> Result<Value, String> {
-    let text = if s == "-" {
-        let mut t = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut t).map_err(|e| e.to_string())?;
-        t
-    } else {
-        s.to_string()
-    };
-    serde_json::from_str(&text).map_err(|e| format!("invalid JSON: {e}"))
+fn read_stdin() -> Result<Value, String> {
+    let mut t = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut t).map_err(|e| e.to_string())?;
+    parse(&t)
+}
+
+/// Shells change quotes, so a JSON error also names the two ways round them.
+fn parse(text: &str) -> Result<Value, String> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+        format!("invalid JSON: {e}. If the shell changed the quotes, write the JSON to a file and pass its path, or pipe it in and pass -")
+    })
 }
 
 /// A path as the running app must see it: its working directory is not the caller's.
@@ -100,12 +105,23 @@ fn absolute(path: &str) -> PathBuf {
 
 /// A JSON argument: inline JSON, `-` for stdin, or a path to a JSON file.
 fn read_json_or_file(s: &str) -> Result<Value, String> {
-    let t = s.trim_start();
-    if s == "-" || t.starts_with('{') || t.starts_with('[') {
-        return read_arg(s);
+    if s == "-" {
+        return read_stdin();
     }
-    let text = std::fs::read_to_string(s).map_err(|e| format!("{s}: {e}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("{s}: invalid JSON: {e}"))
+    if s.trim_start().starts_with(['{', '[', '"']) {
+        return parse(s);
+    }
+    let text = std::fs::read_to_string(s)
+        .map_err(|e| format!("{s}: neither JSON nor a file that can be read ({e})"))?;
+    parse(&text).map_err(|e| format!("{s}: {e}"))
+}
+
+/// The first words of the usage text: every command `eak` knows.
+fn commands() -> impl Iterator<Item = &'static str> {
+    let list = USAGE.split("COMMANDS:\n").nth(1).unwrap_or("");
+    list.lines()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+        .filter_map(|l| l.split_whitespace().next())
 }
 
 fn sheet_args(sheet: Option<String>) -> Value {
@@ -205,12 +221,14 @@ pub fn main_with(args: Vec<String>) -> i32 {
             return 2;
         }
     }
+    // The whole usage text would bury the one line that says what was wrong.
     let usage = |m: &str| {
-        eprintln!("eak: {m}\n\n{USAGE}");
+        eprintln!("eak: {m}\nRun `eak --help` for every command, `eak stage` for what to do next.");
         2
     };
     let Some(cmd) = rest.first().cloned() else {
-        return usage("missing command");
+        eprintln!("eak: missing command\n\n{USAGE}");
+        return 2;
     };
     let a = |i: usize| rest.get(i).cloned();
     let (tool, args): (String, Value) = match cmd.as_str() {
@@ -260,7 +278,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
                     let Some(arg) = a(3) else {
                         return usage("requirement set <REV> <JSON|->");
                     };
-                    let mut v = match read_arg(&arg) {
+                    let mut v = match read_json_or_file(&arg) {
                         Ok(v) => v,
                         Err(e) => return usage(&e),
                     };
@@ -320,6 +338,13 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Some(id) => ("describe_part".into(), json!({"component_id": id})),
             None => return usage("part <ID>"),
         },
+        "import-kicad" if rest.len() == 3 => match a(1).and_then(|s| s.parse::<u64>().ok()) {
+            Some(rev) => (
+                crate::parts::IMPORT.into(),
+                json!({"expected_revision": rev, "kicad_symbol": a(2)}),
+            ),
+            None => return usage("import-kicad <REV> <LIB:NAME>"),
+        },
         "import-kicad" => {
             let how = "import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]";
             let rev = a(1).and_then(|s| s.parse::<u64>().ok());
@@ -328,7 +353,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
             else {
                 return usage(how);
             };
-            let mut args = match a(6).map(|s| read_arg(&s)) {
+            let mut args = match a(6).map(|s| read_json_or_file(&s)) {
                 Some(Ok(v)) if v.is_object() => v,
                 Some(Ok(_)) => return usage(how),
                 Some(Err(e)) => return usage(&e),
@@ -355,7 +380,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 return usage("call <TOOL> [ARGS_JSON|-]");
             };
             let args = match a(2) {
-                Some(s) => match read_arg(&s) {
+                Some(s) => match read_json_or_file(&s) {
                     Ok(v) => v,
                     Err(e) => return usage(&e),
                 },
@@ -367,7 +392,7 @@ pub fn main_with(args: Vec<String>) -> i32 {
             let (Some(rev), Some(c)) = (a(1).and_then(|s| s.parse::<u64>().ok()), a(2)) else {
                 return usage("exec <REV> <COMMAND_JSON|->");
             };
-            let mut v = match read_arg(&c) {
+            let mut v = match read_json_or_file(&c) {
                 Ok(v) => v,
                 Err(e) => return usage(&e),
             };
@@ -460,7 +485,20 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 }
             }
         }
-        other => return usage(&format!("unknown command {other}")),
+        // A tool name is as good as `call` with it.
+        tool if crate::tools::find_spec(tool).is_some() => {
+            let args = match a(1).map(|s| read_json_or_file(&s)) {
+                Some(Ok(v)) => v,
+                Some(Err(e)) => return usage(&format!("{tool}: {e}")),
+                None => json!({}),
+            };
+            (tool.to_string(), args)
+        }
+        other => {
+            let near = eak_intelligence::tools::arguments::nearest(other, commands());
+            let hint = near.map_or(String::new(), |c| format!("; did you mean `eak {c}`?"));
+            return usage(&format!("unknown command {other}{hint}"));
+        }
     };
     let env = route::invoke(&ctx, &tool, &args);
     if json_out {

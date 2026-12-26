@@ -14,6 +14,7 @@ eak-bench run [--set tuning|held-out|all] [--board NAME]... [--skip NAME]...
               [--mode given|autoplace|both] [--jobs N] [--out DIR] [--baseline FILE] [--export]
 eak-bench report RESULTS.json [--baseline FILE]
 eak-bench schematics DIR
+eak-bench power DIR
 
 `run` uses the tuning set unless told otherwise. It exits with 1 on a crash, a board that does
 not build, or a new kind of inconsistency; never on a low score or a timeout.";
@@ -281,6 +282,10 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
         "schematics" => {
             let dir = rest.first().ok_or(USAGE)?;
             eak_bench::schematics::write(Path::new(dir)).map(|()| true)
+        }
+        "power" => {
+            let dir = rest.first().ok_or(USAGE)?;
+            eak_bench::power_boards::write(Path::new(dir)).map(|()| true)
         }
         _ => Err(USAGE.into()),
     }
