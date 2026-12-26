@@ -1,4 +1,4 @@
-//! Reference planes and return paths of controlled nets (ADR-0088, DRC-039).
+//! Reference planes and return paths of controlled nets (ADR-0112, DRC-039).
 //!
 //! The return current of a fast signal flows in the copper next to its track. Where that copper has
 //! a gap, or changes to another net, the current has to go round: impedance, crosstalk and radiated

@@ -1,4 +1,4 @@
-# ADR-0088: Fast nets need an unbroken reference plane and a return path at layer changes
+# ADR-0112: Fast nets need an unbroken reference plane and a return path at layer changes
 - **Date:** 2026-12-26
 - **Status:** Accepted
 - **Context:** A pair could cross a split in its plane, or change layer with no ground via nearby, and
