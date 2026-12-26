@@ -333,8 +333,10 @@ pub(crate) fn untold(dir: &Path, ctx: &CallContext) -> Vec<Value> {
         let decided = matches!(r.state, State::Approved | State::Denied);
         if decided && !r.told && asked_by(ctx, &r) && append(dir, "told", &r.id, json!({})).is_ok()
         {
-            out.push(json!({"approval_request": r.id, "state": r.state, "title": r.title,
-                            "note": r.note, "next": next(&r)}));
+            out.push(
+                json!({"approval_request": r.id, "state": r.state, "title": r.title,
+                            "note": r.note, "next": next(&r)}),
+            );
         }
     }
     out
@@ -392,7 +394,10 @@ pub(crate) fn refuse(dir: &Path, p: &Project, ctx: &CallContext, asked: Asked) -
         if let Err(f) = append(dir, "attempt", &r.id, json!({})) {
             return f;
         }
-        return refusal(r);
+        return refusal(&Request {
+            attempts: r.attempts + 1,
+            ..r.clone()
+        });
     }
     let open = mine.iter().filter(|r| r.state == State::Pending).count();
     if open >= MAX_OPEN {
@@ -505,10 +510,7 @@ pub(crate) fn cli(ctx: &CallContext, verb: Option<&str>, id: Option<&str>, note:
                     println!("  reason (from the agent): {why}");
                 }
                 for o in &r.objects {
-                    println!(
-                        "  {} {}  {}  owner: {}",
-                        o.kind, o.name, o.detail, o.owner
-                    );
+                    println!("  {} {}  {}  owner: {}", o.kind, o.name, o.detail, o.owner);
                 }
                 if r.count > r.objects.len() {
                     println!("  and {} more", r.count - r.objects.len());

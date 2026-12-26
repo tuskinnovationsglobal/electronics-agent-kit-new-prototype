@@ -86,7 +86,12 @@ impl Admission {
 
     /// Record the outcome: an approval is used up, or free again when nothing ran, and the owners
     /// of what went are told. Returns what to add to the answer.
-    pub(crate) fn settle(self, engine: &Engine, ctx: &CallContext, resp: &CommandResponse) -> Value {
+    pub(crate) fn settle(
+        self,
+        engine: &Engine,
+        ctx: &CallContext,
+        resp: &CommandResponse,
+    ) -> Value {
         let mut out = json!({});
         let Some(dir) = engine.dir() else { return out };
         let ran = resp.accepted;
@@ -202,7 +207,12 @@ struct Judged {
     lines: Vec<Gone>,
 }
 
-fn judge(engine: &Engine, ctx: &CallContext, command: &Command, dir: &Path) -> Result<Option<Judged>, Fail> {
+fn judge(
+    engine: &Engine,
+    ctx: &CallContext,
+    command: &Command,
+    dir: &Path,
+) -> Result<Option<Judged>, Fail> {
     let mut lines = BTreeSet::new();
     named(command, &mut lines);
     let destructive = command.class() == OperationClass::Destructive;
@@ -212,9 +222,8 @@ fn judge(engine: &Engine, ctx: &CallContext, command: &Command, dir: &Path) -> R
     let owners = Owners::read(dir);
     let before = engine.project();
     let design = serde_json::to_value(before).unwrap_or(Value::Null);
-    let at = |path: &str, id: &str| -> Value {
-        path.split('.').fold(&design, |v, k| &v[k])[id].clone()
-    };
+    let at =
+        |path: &str, id: &str| -> Value { path.split('.').fold(&design, |v, k| &v[k])[id].clone() };
     if !destructive {
         // Trying the command out can take as long as running it: only when there is a reason to.
         let foreign = lines
@@ -426,7 +435,11 @@ fn title(command: &Command, items: &[Item]) -> String {
         .filter(|n| !n.is_empty())
         .collect();
     let shown: Vec<&str> = names.iter().take(8).copied().collect();
-    let more = if names.len() > shown.len() { ", …" } else { "" };
+    let more = if names.len() > shown.len() {
+        ", …"
+    } else {
+        ""
+    };
     let label = match command {
         Command::Batch {
             label: Some(label), ..
@@ -442,18 +455,17 @@ fn title(command: &Command, items: &[Item]) -> String {
 
 /// Whether `command` may run for this caller, and at which class. A refusal opens an approval
 /// request, or joins the one the same operation already has.
-pub(crate) fn admit(engine: &Engine, ctx: &CallContext, command: &Command) -> Result<Admission, Fail> {
+pub(crate) fn admit(
+    engine: &Engine,
+    ctx: &CallContext,
+    command: &Command,
+) -> Result<Admission, Fail> {
     let mut admission = Admission::ordinary(ctx);
     // A project without a folder has no journal, so nothing in it belongs to anybody.
     let Some(dir) = engine.dir() else {
         return Ok(admission);
     };
-    let Some(Judged {
-        after,
-        hard,
-        lines,
-    }) = judge(engine, ctx, command, dir)?
-    else {
+    let Some(Judged { after, hard, lines }) = judge(engine, ctx, command, dir)? else {
         return Ok(admission);
     };
     let covered = replaced(engine.project(), &after, &lines);
@@ -498,8 +510,10 @@ pub(crate) fn admit(engine: &Engine, ctx: &CallContext, command: &Command) -> Re
         return Ok(admission);
     }
     let objects: Vec<Item> = asked.iter().map(|g| item(g)).collect();
-    let keys: Vec<(String, Option<String>)> =
-        asked.iter().map(|g| (g.path.clone(), g.id.clone())).collect();
+    let keys: Vec<(String, Option<String>)> = asked
+        .iter()
+        .map(|g| (g.path.clone(), g.id.clone()))
+        .collect();
     let asked = Asked {
         command: command.name(),
         title: title(command, &objects),
@@ -920,7 +934,14 @@ mod tests {
         let label = json!({"symbol_id": id, "pin": "1", "name": "N"});
         let r = call(&mut e, &a, "LabelPin", label);
         assert_eq!(r["ok"], true, "{r}");
-        let old = e.project().schematic.labels.values().next().unwrap().clone();
+        let old = e
+            .project()
+            .schematic
+            .labels
+            .values()
+            .next()
+            .unwrap()
+            .clone();
         let again = |name: &str| {
             batch(vec![
                 Command::DeleteNetLabel {

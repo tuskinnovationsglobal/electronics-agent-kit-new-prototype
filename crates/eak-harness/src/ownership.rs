@@ -50,7 +50,8 @@ impl Whose {
 
 struct Held {
     author: (String, u128),
-    /// Other agents that changed its substance.
+    /// Agents that changed its substance. The creator is among them: whoever ran the sync is not
+    /// the author of the footprint, and a lock it sets later is still its work.
     others: Vec<(String, u128)>,
     /// A person changed it.
     person: bool,
@@ -218,8 +219,7 @@ fn note(held: &mut BTreeMap<Key, Held>, e: &JournalEntry, c: &Change) {
                     _ => &[],
                 };
                 h.person |= differs(before, after, copied);
-            } else if e.actor != h.author.0
-                && !is_line(&path)
+            } else if !is_line(&path)
                 && differs(before, after, arrangement(&path).unwrap_or(&[]))
                 && !h.others.iter().any(|o| o.0 == e.actor)
             {
@@ -304,7 +304,12 @@ mod tests {
         assert_eq!(log.whose(&b, FP, &footprint()), Whose::Agent(A.into()));
         // Placing it is not authorship; locking it is a decision somebody made.
         let moved = with(&footprint(), "position", json!({"x": 5, "y": 5}));
-        log.add(B, EntryKind::Do, FP, [Some(footprint()), Some(moved.clone())]);
+        log.add(
+            B,
+            EntryKind::Do,
+            FP,
+            [Some(footprint()), Some(moved.clone())],
+        );
         assert_eq!(log.whose(&a, FP, &moved), Whose::Mine);
         let locked = with(&moved, "locked", json!(true));
         log.add(B, EntryKind::Do, FP, [Some(moved), Some(locked.clone())]);
@@ -348,7 +353,10 @@ mod tests {
         let ends = [Some(renamed), Some(placed.clone())];
         log.add("human:user", EntryKind::Do, FP, ends);
         assert_eq!(log.whose(&a, FP, &placed), Whose::Person);
-        assert_eq!(log.whose(&a, "pcb.zones", &json!({"id": "z"})), Whose::Unknown);
+        assert_eq!(
+            log.whose(&a, "pcb.zones", &json!({"id": "z"})),
+            Whose::Unknown
+        );
     }
 
     #[test]
@@ -357,7 +365,12 @@ mod tests {
         let mut log = Log(vec![]);
         log.add(A, EntryKind::Do, SYM, [None, Some(symbol())]);
         log.add(B, EntryKind::Do, SYM, [Some(symbol()), None]);
-        log.add("human:user", EntryKind::Restore, SYM, [None, Some(symbol())]);
+        log.add(
+            "human:user",
+            EntryKind::Restore,
+            SYM,
+            [None, Some(symbol())],
+        );
         assert_eq!(log.whose(&a, SYM, &symbol()), Whose::Mine);
     }
 

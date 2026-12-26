@@ -202,7 +202,10 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     assert!(!cli(&["deny", apr]).0, "no interactive terminal");
     // Waiting ends with the answer or with the time, and holds no lock.
     let args = json!({"id": apr, "wait_s": 1}).to_string();
-    let (_, v) = eak(&dir, &["--session", "other", "call", "approval_status", &args]);
+    let (_, v) = eak(
+        &dir,
+        &["--session", "other", "call", "approval_status", &args],
+    );
     assert_eq!(v["result"]["state"], "pending", "{v}");
     let (_, v) = eak(&dir, &["call", "approval_decide", "{}"]);
     assert_eq!(v["error"]["code"], "unknown_tool", "{v}");

@@ -34,7 +34,8 @@ fn an_agent_asks_the_person_decides_and_the_agent_receives_it() {
     let s = Session::new(Index::in_memory());
     let snap = create_project(&s, &dir.display().to_string(), "Approvals IPC").expect("create");
     let project = snap.project.id;
-    let part = json!({"expected_revision": 0, "component_id": "C_0805", "position": {"x": 0, "y": 0}});
+    let part =
+        json!({"expected_revision": 0, "component_id": "C_0805", "position": {"x": 0, "y": 0}});
     let r = call(&s, &dir, "drawer", "PlaceSymbol", part);
     let symbol = r["result"]["created"][0].as_str().expect("placed");
 
