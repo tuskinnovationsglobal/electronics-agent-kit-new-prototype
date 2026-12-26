@@ -1,4 +1,4 @@
-# ADR-0110: Board checks that design audits found missing
+# ADR-0111: Board checks that design audits found missing
 - **Date:** 2026-12-26
 - **Context:** Senior engineers audited stress-test boards that ERC, DRC and both gates had passed or
   nearly passed. Bulk capacitors stood 17 to 25 mm from their ground via, an SDRAM had no ground via at
@@ -39,7 +39,7 @@
     default, an undeclared dissipation, an undeclared voltage at a connector.
   - Boards from `AutoRoute` and `StitchZones` alone usually fail DRC-039. `StitchZones` gives a pad an
     escape via only when no pour on its own layer reaches it, and none when a track already leads to a
-    via, however far. Until it does more, the vias are added with `AddVia` and `AddTrack`, as the
+    via, however far. Until it does more, the vias are added with the `AddVia` and `AddTrack` calls that the finding spells out, as the
     reference board now does.
   - Not covered: via inductance, slots made by tracks or cut-outs, junction temperature (ERC-025),
     hexagon spacers and spring washers, whether a text names the right terminal, whether a probe can

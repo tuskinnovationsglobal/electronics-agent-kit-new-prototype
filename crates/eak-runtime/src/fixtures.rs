@@ -7,10 +7,10 @@
 use crate::command::Command as C;
 use crate::engine::{Actor, CommandRequest, CommandResponse, Engine};
 use eak_core::{
-    CopperLayer, Enclosure, Id, LabelKind, PadDef, PadKind, Point, Rating, Rotation, Track, Via,
-    ViaSpanRule,
+    CopperLayer, Enclosure, Id, LabelKind, PadKind, Point, Rating, Rotation, ViaSpanRule,
 };
-use eak_engineering::route_rules::placement_warnings;
+use eak_engineering::copper::{self, CopperItem, ItemKind};
+use eak_engineering::pad_via::PadVias;
 
 pub struct Builder<'a> {
     pub engine: &'a mut Engine,
@@ -65,72 +65,40 @@ impl Builder<'_> {
     /// A via with a short track beside every surface-mount ground pad of the ICs and capacitors:
     /// the autorouter leaves them up to 6 mm of track from the pour (DRC-039).
     fn ground_vias(&mut self) -> Result<(), String> {
-        let (drill, diameter, width) = (300_000, 600_000, 300_000);
         let p = self.engine.project();
-        let mut pads = vec![];
-        for fp in p.pcb.footprints.values() {
-            let Some(def) = p.library.get(&fp.component_id) else {
-                continue;
-            };
-            let near = |pad: &&PadDef| {
-                pad.kind == PadKind::Smd
-                    && fp.refdes.starts_with(['C', 'U'])
-                    && fp.pad_nets.get(&pad.number).is_some_and(|n| n == "GND")
-            };
-            for pad in def.footprint.pads.iter().filter(near) {
-                let reach = pad.size_x.max(pad.size_y) / 2 + 500_000;
-                pads.push((fp.refdes.clone(), p.pad_position(fp, pad), reach));
-            }
-        }
+        let smd = |i: &CopperItem| {
+            let fp = p.pcb.footprints.get(&i.object_id)?;
+            let pads = &p.library.get(&fp.component_id)?.footprint.pads;
+            let pad = pads.iter().find(|pad| pad.number == i.sub)?;
+            (pad.kind == PadKind::Smd && fp.refdes.starts_with(['C', 'U']))
+                .then(|| (fp.refdes.clone(), i.sub.clone()))
+        };
+        let mut pads: Vec<((String, String), CopperItem)> = copper::items(p)
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::Pad && i.net == "GND")
+            .filter_map(|i| Some((smd(&i)?, i)))
+            .collect();
         // By name: the ids that order the footprints are random.
-        pads.sort();
-        for (refdes, a, reach) in pads {
+        pads.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, pad) in pads {
             let p = self.engine.project();
-            let spot = (0..80).find_map(|k| {
-                let angle = f64::from(k % 16) * std::f64::consts::TAU / 16.0;
-                let r = reach as f64 + f64::from(k / 16) * 200_000.0;
-                let b = Point::new(
-                    a.x + (r * angle.cos()).round() as i64,
-                    a.y + (r * angle.sin()).round() as i64,
-                );
-                let mut trial = p.clone();
-                let via = Via {
-                    id: "trial_via".into(),
-                    position: b,
-                    drill,
-                    diameter,
-                    net: "GND".into(),
-                    from: CopperLayer::Top,
-                    to: CopperLayer::Bottom,
-                };
-                let track = Track {
-                    id: "trial_track".into(),
-                    layer: CopperLayer::Top,
-                    width,
-                    a,
-                    b,
-                    net: "GND".into(),
-                    arc_deg: None,
-                };
-                let ids = [via.id.clone(), track.id.clone()];
-                trial.pcb.vias.insert(via.id.clone(), via);
-                trial.pcb.tracks.insert(track.id.clone(), track);
-                placement_warnings(&trial, &ids).is_empty().then_some(b)
-            });
-            let b = spot.ok_or(format!("no room for a ground via at {refdes}"))?;
+            let items = copper::items(p);
+            let via = PadVias::new(p, &items)
+                .beside(&pad, |_| true)
+                .ok_or(format!("no room for a ground via at {name:?}"))?;
             self.run(C::AddVia {
-                position: b,
+                position: via.at,
                 net: "GND".into(),
-                drill: Some(drill),
-                diameter: Some(diameter),
+                drill: Some(via.drill),
+                diameter: Some(via.diameter),
                 from: None,
                 to: None,
             })?;
             self.run(C::AddTrack {
-                layer: CopperLayer::Top,
-                a,
-                b,
-                width: Some(width),
+                layer: pad.layer,
+                a: via.from,
+                b: via.at,
+                width: Some(via.width),
                 net: "GND".into(),
                 arc_deg: None,
             })?;

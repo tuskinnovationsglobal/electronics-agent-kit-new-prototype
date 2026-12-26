@@ -13,7 +13,9 @@ use eak_core::{CopperLayer, Id, ObjectClass, PadKind, PinType, Point, Project};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use eak_engineering::current::{self, NetCurrent};
+use eak_engineering::pad_via::PadVias;
 use eak_engineering::placement_intel::{capacitance, classify, is_ground, Role};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const RULE: &str = "DRC-039";
@@ -346,6 +348,7 @@ pub(crate) fn check(
         by_part.entry(&it.object_id).or_default().push(it);
     }
     let mut no_plane: BTreeSet<&str> = BTreeSet::new();
+    let places = LazyCell::new(|| PadVias::new(p, &geo.copper));
     for fp in p.pcb.footprints.values() {
         if !p.library.contains_key(&fp.component_id) {
             why.push(format!("{} has no library part", fp.refdes));
@@ -380,7 +383,7 @@ pub(crate) fn check(
                 let large = to_mm(bb.width().max(bb.height())) >= LARGE_PAD_MM;
                 let near = ways.iter().filter(|(d, _)| *d <= limit * 1e6 + 1.0).count();
                 if kind == (Pad::Bulk { power: true }) && large && near < 2 {
-                    f.push(one_via(fp, pad, limit));
+                    f.push(one_via(p, geo, &places, fp, pad, limit));
                 }
                 continue;
             }
@@ -400,7 +403,10 @@ pub(crate) fn check(
                     (pad, severity, limit, along);
             }
         }
-        f.extend(worst.into_values().map(|x| too_far(geo, taps, fp, &x)));
+        f.extend(worst.into_values().map(|x| {
+            let calls = calls(p, geo, &places, x.pad);
+            too_far(geo, taps, fp, &x).fix(calls)
+        }));
     }
     dead_ends(p, geo, taps, f);
     if !no_plane.is_empty() {
@@ -413,6 +419,33 @@ pub(crate) fn check(
     why.sort();
     why.dedup();
     (!why.is_empty()).then(|| why.join("; "))
+}
+
+/// The two commands that join `pad` to its plane, with their arguments, for the nearest place the
+/// routing rules leave.
+fn calls(p: &Project, geo: &BoardGeometry, places: &PadVias, pad: &CopperItem) -> String {
+    let planes = under(p, geo, pad);
+    let lands = |at: Point| {
+        let dot = Shape {
+            core: Core::Segment(at, at),
+            radius: 200_000.0,
+        };
+        planes.iter().any(|z| !z.islands_touching(&dot).is_empty())
+    };
+    let net = &pad.net;
+    let Some(v) = places.beside(pad, lands) else {
+        return format!(
+            "No via fits within 1 mm of the pad at {}: move the tracks or parts around it (MoveFootprint, DeleteTrack), then place a {net} via beside it with AddVia and join it with AddTrack.",
+            at_mm(pad.shape.bbox().center())
+        );
+    };
+    let via = serde_json::json!({
+        "type": "AddVia", "position": v.at, "net": net, "drill": v.drill, "diameter": v.diameter,
+    });
+    let track = serde_json::json!({
+        "type": "AddTrack", "layer": pad.layer, "a": v.from, "b": v.at, "width": v.width, "net": net,
+    });
+    format!("Run these two commands (lengths in nm): {via} then {track}. Then run the DRC again: it names the next pad.")
 }
 
 fn at_mm(at: Point) -> String {
@@ -465,14 +498,7 @@ fn too_far(geo: &BoardGeometry, taps: &Taps, fp: &eak_core::FootprintInstance, x
         objects,
         Some(at),
     )
-    .key(&format!("{}|{net}", fp.refdes))
-    .fix(format!(
-        "Add a {net} via beside {}.{}, near {}, with AddVia and join it with a short, wide AddTrack; do the same for the other {net} pads of {}.",
-        fp.refdes,
-        pad.sub,
-        at_mm(at),
-        fp.refdes
-    ));
+    .key(&format!("{}|{net}", fp.refdes));
     if let Some((d, _)) = x.along {
         let bound = crate::report::Bound::Max;
         out = out
@@ -482,7 +508,14 @@ fn too_far(geo: &BoardGeometry, taps: &Taps, fp: &eak_core::FootprintInstance, x
     out
 }
 
-fn one_via(fp: &eak_core::FootprintInstance, pad: &CopperItem, limit: f64) -> Finding {
+fn one_via(
+    p: &Project,
+    geo: &BoardGeometry,
+    places: &PadVias,
+    fp: &eak_core::FootprintInstance,
+    pad: &CopperItem,
+    limit: f64,
+) -> Finding {
     let at = pad.shape.bbox().center();
     finding(
         RULE,
@@ -497,13 +530,7 @@ fn one_via(fp: &eak_core::FootprintInstance, pad: &CopperItem, limit: f64) -> Fi
     .key(&format!("one via|{}", pad.sub))
     .measured(1.0, "vias")
     .required(crate::report::Bound::Min, 2.0, "vias")
-    .fix(format!(
-        "Add a second {} via beside {}.{}, near {}, with AddVia.",
-        pad.net,
-        fp.refdes,
-        pad.sub,
-        at_mm(at)
-    ))
+    .fix(calls(p, geo, places, pad))
 }
 
 /// Pours under a pad that carries the load, on another layer, without a via near the pad: the

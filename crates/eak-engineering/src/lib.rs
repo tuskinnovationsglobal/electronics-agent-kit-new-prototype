@@ -48,6 +48,7 @@ pub mod ipc;
 pub mod netlist;
 pub mod pair_rules;
 pub mod pathres;
+pub mod pad_via;
 pub mod placement_intel;
 pub mod placer;
 pub mod power;

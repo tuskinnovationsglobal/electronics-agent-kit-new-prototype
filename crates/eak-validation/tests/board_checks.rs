@@ -204,6 +204,41 @@ fn ic_ground_and_supply_pins_need_a_via_and_no_plane_is_unknown() {
     assert_eq!(drc::run(&p).state_of("DRC-039"), CheckState::Unknown);
 }
 
+/// The suggested fix is two commands that can be run as they stand, and they clear the finding.
+#[test]
+fn the_suggested_commands_join_the_pad_to_its_plane() {
+    let mut p = board();
+    let nets = [("4", "GND"), ("8", "3V3"), ("5", "SIG")];
+    part(&mut p, "U1", "ATTINY85_SOIC-8", (30.0, 20.0), &nets);
+    // Copper of another net on one side of the pad.
+    track(&mut p, "sig", "SIG", (20.0, 16.5), (40.0, 16.5));
+    let f = found(&p, "DRC-039");
+    assert_eq!(f.len(), 1, "{f:?}");
+    let fix = f[0].suggested_fix.clone().unwrap();
+    let mut e = eak_runtime::Engine::in_memory(p);
+    let mut run = 0;
+    for part in fix.split(" then ") {
+        let (Some(a), Some(b)) = (part.find('{'), part.rfind('}')) else {
+            continue;
+        };
+        let command = serde_json::from_str(&part[a..=b]).unwrap_or_else(|x| panic!("{x}: {part}"));
+        let r = e.execute(eak_runtime::CommandRequest {
+            expected_revision: e.project().revision,
+            actor: eak_runtime::Actor::human(),
+            command,
+            approval: None,
+        });
+        assert!(r.accepted, "{r:?}");
+        run += 1;
+    }
+    assert_eq!(run, 2, "{fix}");
+    let r = drc::run(e.project());
+    assert!(of(&r, "DRC-039").is_empty(), "{:?}", r.findings);
+    for rule in ["DRC-002", "DRC-018", "DRC-019"] {
+        assert!(of(&r, rule).is_empty(), "{:?}", of(&r, rule));
+    }
+}
+
 /// Audit p03, D6: pours on inner layers ended 7 mm from the transistors they were to relieve.
 #[test]
 fn a_pour_no_via_joins_near_a_power_pad_is_a_dead_end() {
