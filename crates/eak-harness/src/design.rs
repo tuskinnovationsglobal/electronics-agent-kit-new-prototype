@@ -755,12 +755,7 @@ pub(crate) fn append_jsonl(path: &Path, v: &Value) -> Result<(), Fail> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(storage)?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(storage)?;
-    writeln!(f, "{v}").map_err(storage)
+    store::append_line(path, &v.to_string()).map_err(storage)
 }
 
 pub(crate) fn read_jsonl(path: &Path) -> Vec<Value> {

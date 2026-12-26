@@ -1,52 +1,12 @@
-// Paints one side of the board from the engine's layer data (ADR-0086): everything that lies under or
-// in the solder mask. The same shapes are drawn once per channel with different paints:
-//   colour   what the eye sees (sRGB), with drilled holes cut out through alpha
-//   surface  R = clear coat, G = roughness, B = metalness (the channels three.js reads)
-//   height   grey relief for the bump map: copper stands up under the mask
-// Pure 2D-canvas calls on a context, so the painter is tested against a recorded one. Pads and
-// silkscreen are real geometry on top (`boardGeometry.ts`), so they stay sharp at any zoom.
-import { fillContours } from "./fillContours";
-import type { BoardScene, SceneFill, SceneOpening, ScenePad } from "./scene";
-import type { MaskLook } from "./view";
+// Paints where the copper is on one side of the board, from the engine's layer data (ADR-0086): white
+// copper on black laminate, nothing else. `coverage.ts` turns that one map into solder mask with copper
+// under it, or into bare finish inside a mask opening. Pure 2D-canvas calls on a context, so the painter
+// is tested against a recorded one. Holes, mask openings, pads and silkscreen are geometry
+// (`boardGeometry.ts`), so they stay sharp at any zoom.
+import { fillContours, smoothLoop } from "./fillContours";
+import type { BoardScene, SceneFill, ScenePad } from "./scene";
 
-export type Channel = "colour" | "surface" | "height";
 export type Bounds = readonly [number, number, number, number];
-
-export interface PaintLayers {
-  mask: boolean;
-  copper: boolean;
-}
-
-export const LAMINATE = "#b5a36a";
-/** Resin-tinted laminate seen in mask openings and under bare copper. */
-const LAMINATE_SHADE = "#9c8c58";
-export const BARE_COPPER = "#d08a55";
-
-export interface Paints {
-  base: string;
-  /** Copper as covered by the mask (or bare when the mask is off). */
-  copper: string;
-  /** Laminate and copper inside mask openings. */
-  openBase: string;
-  openCopper: string;
-}
-
-const rgb = (r: number, g: number, b: number) => `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
-
-/** The four paints of a channel. `finish` is the exposed-copper colour. */
-export function paints(channel: Channel, mask: MaskLook, finish: string, layers: PaintLayers): Paints {
-  if (channel === "colour")
-    return layers.mask
-      ? { base: mask.laminate, copper: mask.copper, openBase: LAMINATE_SHADE, openCopper: finish }
-      : { base: LAMINATE, copper: BARE_COPPER, openBase: LAMINATE, openCopper: finish };
-  if (channel === "surface")
-    return layers.mask
-      ? { base: rgb(mask.clearcoat, mask.roughness, 0), copper: rgb(mask.clearcoat, mask.roughness * 0.9, 0.3), openBase: rgb(0, 0.85, 0), openCopper: rgb(0, 0.3, 1) }
-      : { base: rgb(0, 0.8, 0), copper: rgb(0, 0.34, 1), openBase: rgb(0, 0.8, 0), openCopper: rgb(0, 0.3, 1) };
-  return layers.mask
-    ? { base: rgb(0.45, 0.45, 0.45), copper: rgb(0.75, 0.75, 0.75), openBase: rgb(0.3, 0.3, 0.3), openCopper: rgb(0.62, 0.62, 0.62) }
-    : { base: rgb(0.35, 0.35, 0.35), copper: rgb(0.75, 0.75, 0.75), openBase: rgb(0.35, 0.35, 0.35), openCopper: rgb(0.75, 0.75, 0.75) };
-}
 
 /** Pixels per mm for a board: as sharp as asked, within the side and pixel limits of one texture. */
 export function pixelsPerMm(b: Bounds, maxSide: number, wanted = 100): number {
@@ -83,7 +43,7 @@ const contourCache = new WeakMap<SceneFill, number[][] | null>();
 function contoursOf(f: SceneFill) {
   let c = contourCache.get(f);
   if (c === undefined) {
-    c = fillContours(f.rects, f.pitch);
+    c = fillContours(f.rects, f.pitch)?.map((l) => smoothLoop(l, f.pitch)) ?? null;
     contourCache.set(f, c);
   }
   return c;
@@ -139,47 +99,14 @@ function toBoard(ctx: Ctx, b: Bounds, ppm: number) {
   ctx.setTransform(ppm, 0, 0, -ppm, -b[0] * ppm, b[3] * ppm);
 }
 
-function cutHoles(ctx: Ctx, sc: BoardScene) {
-  ctx.globalCompositeOperation = "destination-out";
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  // Slightly under size: the drilled wall sits at the true radius, so no gap shows between them.
-  for (const h of sc.holes) trace(ctx, { shape: h.slot ? "oval" : "circle", x: h.x, y: h.y, sx: (h.slot?.[0] ?? h.d) - 0.02, sy: (h.slot?.[1] ?? h.d) - 0.02 });
-  ctx.fill();
-  ctx.globalCompositeOperation = "source-over";
-}
-
-/** One channel of an outer side. */
-export function paintSide(ctx: Ctx, sc: BoardScene, side: "top" | "bottom", channel: Channel, p: Paints, layers: PaintLayers, ppm: number) {
-  const key = (side === "top" ? sc.layers[0] : sc.layers[sc.layers.length - 1]).key;
+/** Copper coverage of one layer, over the whole canvas. */
+export function paintCoverage(ctx: Ctx, sc: BoardScene, key: string, copper: boolean, ppm: number) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = p.base;
+  ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  if (!copper) return;
   ctx.save();
   toBoard(ctx, sc.bounds, ppm);
-  if (layers.copper) paintCopper(ctx, sc, key, p.copper);
-  const open = sc.openings.filter((o: SceneOpening) => o.side === side);
-  if (layers.mask && open.length) {
-    // Inside an opening the mask is gone: laminate, and whatever copper reaches in, in the finish.
-    ctx.save();
-    ctx.beginPath();
-    for (const o of open) trace(ctx, o);
-    ctx.clip();
-    ctx.fillStyle = p.openBase;
-    const [x0, y0, x1, y1] = sc.bounds;
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    if (layers.copper) paintCopper(ctx, sc, key, p.openCopper);
-    ctx.restore();
-  }
-  if (channel === "colour") cutHoles(ctx, sc);
-  ctx.restore();
-}
-
-/** An inner copper layer on a clear ground (exploded view). */
-export function paintInner(ctx: Ctx, sc: BoardScene, key: string, ppm: number) {
-  ctx.save();
-  toBoard(ctx, sc.bounds, ppm);
-  paintCopper(ctx, sc, key, BARE_COPPER);
-  cutHoles(ctx, sc);
+  paintCopper(ctx, sc, key, "#fff");
   ctx.restore();
 }

@@ -702,6 +702,17 @@ pub enum Command {
         net: String,
         amps: Option<f64>,
     },
+    /// Declare what single pins draw from their net or deliver to it (ADR-0127), or null to forget
+    /// it. `amps` is the current of each pin named, 0 for a pin that only senses. With the loads
+    /// known, DRC-008 and DRC-027 hold each track and via to the current it carries.
+    SetPinCurrent {
+        symbol_id: Id,
+        /// Pin numbers; several pins of a part in one call.
+        pins: Vec<String>,
+        amps: Option<f64>,
+        #[serde(default)]
+        flow: PinFlow,
+    },
     SetNetVoltage {
         net: String,
         volts: Option<f64>,
@@ -1131,6 +1142,7 @@ impl Command {
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
             | SetNetCurrent { .. }
+            | SetPinCurrent { .. }
             | SetNetVoltage { .. }
             | SetRuleConfig { .. }
             | SetClearanceCell { .. }
@@ -2715,6 +2727,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             p.schematic
                 .serves
                 .retain(|cap, at| cap != symbol_id && &at.symbol_id != symbol_id);
+            p.constraints.pin_currents.remove(symbol_id);
             let fps: Vec<Id> = p
                 .pcb
                 .footprints
@@ -4813,6 +4826,53 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 p.constraints.net_currents_a.remove(net);
             }
         },
+        SetPinCurrent {
+            symbol_id,
+            pins,
+            amps,
+            flow,
+        } => {
+            let part = symbol(p, symbol_id)?;
+            let refdes = part.refdes.clone();
+            if pins.is_empty() {
+                return Err(CommandError::Invalid("pin current: name a pin".into()));
+            }
+            if amps.is_some_and(|a| !(a.is_finite() && a >= 0.0)) {
+                return Err(CommandError::Invalid(
+                    "pin current: amps must be 0 or more; flow says which way it runs".into(),
+                ));
+            }
+            let def = &p.library[&part.component_id];
+            if let Some(pin) = pins.iter().find(|pin| def.pin(pin).is_none()) {
+                return Err(CommandError::NotFound(format!("pin {refdes}.{pin}")));
+            }
+            let old = p.constraints.pin_currents.get(symbol_id).cloned();
+            let mut new = old.clone().unwrap_or_default();
+            for pin in pins {
+                match amps {
+                    Some(amps) => {
+                        let current = PinCurrent {
+                            amps: *amps,
+                            flow: *flow,
+                        };
+                        new.insert(pin.clone(), current);
+                    }
+                    None => {
+                        new.remove(pin);
+                    }
+                }
+            }
+            if new == old.unwrap_or_default() {
+                return Err(CommandError::NothingTo(format!(
+                    "pin current: {refdes} is already declared that way"
+                )));
+            }
+            if new.is_empty() {
+                p.constraints.pin_currents.remove(symbol_id);
+            } else {
+                p.constraints.pin_currents.insert(symbol_id.clone(), new);
+            }
+        }
         SetNetVoltage { net, volts } => match volts {
             Some(v) if !v.is_finite() => {
                 return Err(CommandError::Invalid("voltage must be finite".into()))
