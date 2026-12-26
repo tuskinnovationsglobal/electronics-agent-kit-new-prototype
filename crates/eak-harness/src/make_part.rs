@@ -104,7 +104,7 @@ pub fn schema() -> Value {
     )
 }
 
-pub fn build(args: &Value, project: &Project) -> Result<(Command, Value), Fail> {
+pub(crate) fn build(args: &Value, project: &Project) -> Result<(Command, Value), Fail> {
     let invalid = |msg: String| fail(ErrorCode::InvalidArguments, msg);
     let mut spec = args.clone();
     let replace = spec["replace"].as_bool() == Some(true);

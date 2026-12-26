@@ -146,9 +146,15 @@ fn margin(d: &ComponentDef, value: f64, unit: &str) -> Option<f64> {
         let mut all = d.ratings.iter().filter(|r| r.unit == unit);
         all.find(|r| r.name == name).map(|r| r.value)
     };
-    // A fixed regulator is looked for by its output.
-    if let Some(v) = of("output_voltage").filter(|_| unit == "V") {
-        return ((v - value).abs() <= 0.01 * value).then_some(1.0);
+    // A fixed regulator is looked for by its output, or by the input it must stand.
+    let output = of("output_voltage").filter(|_| unit == "V");
+    if let Some(v) = output {
+        if (v - value).abs() <= 0.01 * value {
+            return Some(1.0);
+        }
+        if value < v {
+            return None;
+        }
     }
     let found = limits(unit).iter().find_map(|n| of(n))?;
     (value > 0.0 && found >= value * 0.999).then_some(found / value)

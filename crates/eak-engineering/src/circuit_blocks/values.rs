@@ -79,7 +79,10 @@ fn with_prefix(v: f64, prefixes: &[(f64, &str)]) -> String {
 
 /// Resistor value text, e.g. `5.1k`.
 pub fn ohm_text(v: f64) -> String {
-    with_prefix(v, &[(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m")])
+    if v < 0.1 {
+        return with_prefix(v, &[(1e-3, "m")]);
+    }
+    with_prefix(v, &[(1e6, "M"), (1e3, "k"), (1.0, "")])
 }
 
 /// Capacitor value text, e.g. `100n`.
@@ -127,6 +130,7 @@ mod tests {
             (1e6, "1M"),
             (49_900.0, "49.9k"),
             (0.22, "0.22"),
+            (0.01, "10m"),
         ] {
             assert_eq!(ohm_text(v), text);
             assert!(close(parse_value(text).unwrap(), v));
