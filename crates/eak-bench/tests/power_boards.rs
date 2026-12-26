@@ -85,7 +85,8 @@ fn overloaded_power_parts_fail() {
         .unwrap()
         .project()
         .clone();
-    p.constraints.net_voltages_v.insert("VBAT".into(), 24.0);
+    // A full 24 V battery: above 80 % of the 30 V of the transistors.
+    p.constraints.net_voltages_v.insert("VBAT".into(), 28.0);
     for net in ["VBAT", "SW", "SHUNT"] {
         p.constraints.net_currents_a.insert(net.into(), 30.0);
     }
@@ -98,7 +99,7 @@ fn overloaded_power_parts_fail() {
     for q in ["Q1", "Q2"] {
         let f = find(&p, "ERC-023", q).unwrap_or_else(|| panic!("no current finding for {q}"));
         assert_eq!(f.severity, Severity::Error, "{}", f.message);
-        assert!(find(&p, "ERC-022", q).is_some(), "24 V on the 30 V part {q}");
+        assert!(find(&p, "ERC-022", q).is_some(), "28 V on the 30 V part {q}");
     }
     // 30 A squared times 1 mOhm is 0.9 W.
     let id = p.schematic.symbols.values().find(|s| s.refdes == "R5").unwrap();

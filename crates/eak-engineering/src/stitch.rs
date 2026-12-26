@@ -295,11 +295,13 @@ fn hole_keeps_pour_whole(f: &ZoneFill, c: Point, radius: f64) -> bool {
 /// Points on a `step` grid around the middle of `area`, nearest to the middle first.
 fn lattice(area: &Rect, step: i64) -> Vec<Point> {
     let c = area.center();
-    let (nx, ny) = (area.width() / 2 / step, area.height() / 2 / step);
+    // As many rows and columns as fit, the whole grid centred on the area.
+    let (nx, ny) = (area.width().max(0) / step, area.height().max(0) / step);
+    let from = Point::new(c.x - nx * step / 2, c.y - ny * step / 2);
     let mut out = vec![];
-    for x in -nx..=nx {
-        for y in -ny..=ny {
-            out.push(Point::new(c.x + x * step, c.y + y * step));
+    for x in 0..=nx {
+        for y in 0..=ny {
+            out.push(Point::new(from.x + x * step, from.y + y * step));
         }
     }
     out.sort_by_key(|p| (p.dist(c) as i64, p.x, p.y));

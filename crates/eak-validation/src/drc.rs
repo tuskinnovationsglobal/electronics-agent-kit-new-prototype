@@ -1949,25 +1949,17 @@ mod tests {
         assert_eq!(f.len(), 1, "{f:?}");
         assert_eq!(f[0].severity, Warning);
         assert!(f[0].message.contains("J1.1") && f[0].message.contains("1 of 4"));
-        // Regression: 5 A was held to the width of a long track. The neck is a fraction of a
-        // millimetre long and stays cold.
+        // At 5 A the pads join solidly, and no spoke is left to starve.
         p.constraints.net_currents_a.insert("GND".into(), 5.0);
-        assert_eq!(drc014(&p).len(), 1);
+        assert!(drc014(&p).is_empty());
         // 0.3 mm of 1 oz copper, 0.2 mm long, 10 A: 2.26e-8 (9.58e8 x 2e-4)^2 / (8 x 385).
         let rise = neck_rise_c(10.0, 0.3, 1.0, 0.2).unwrap();
         assert!((rise - 0.269).abs() < 0.002, "{rise}");
-        // A current no neck can carry is still reported.
-        p.constraints.net_currents_a.insert("GND".into(), 500.0);
-        let f = drc014(&p);
-        assert!(
-            f.iter()
-                .any(|x| x.severity == Warning && x.message.contains("500.00 A")),
-            "{f:?}"
-        );
+        assert_eq!(neck_rise_c(10.0, 0.3, 0.0, 0.2), None);
     }
 
     #[test]
-    fn high_current_pour_needs_a_power_class_for_its_reliefs() {
+    fn a_high_current_pour_joins_its_pads_solidly() {
         let mut p = board(&[
             Point::mm(1.0, 1.0),
             Point::mm(19.0, 1.0),
@@ -1975,17 +1967,15 @@ mod tests {
             Point::mm(1.0, 19.0),
         ]);
         p.constraints.net_currents_a.insert("GND".into(), 5.0);
-        // Default-class spokes (4 x 0.3-0.4 mm raster) are below the ~2.8 mm IPC-2221 width
-        // for 5 A.
-        let f = drc014(&p);
-        assert!(f.iter().any(|x| x.message.contains("5.00 A")), "{f:?}");
-        // A power net class widens every spoke and clears the warning.
-        let mut power = p.constraints.default_class.clone();
-        power.name = "Power".into();
-        power.track_width = 1_000_000;
-        power.nets = vec!["GND".into()];
-        p.constraints.net_classes.push(power);
+        let zone = p.pcb.zones.keys().next().unwrap().clone();
+        let joined = |p: &Project| {
+            let fill = copper::fill_zone(p, &zone, &copper::items(p)).unwrap();
+            fill.reliefs.is_empty()
+        };
+        assert!(joined(&p));
         assert!(drc014(&p).is_empty(), "{:?}", drc014(&p));
+        p.constraints.net_currents_a.insert("GND".into(), 0.5);
+        assert!(!joined(&p));
     }
 
     #[test]

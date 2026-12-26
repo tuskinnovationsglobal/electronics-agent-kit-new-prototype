@@ -4073,7 +4073,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     created.push(id);
                 }
             }
-            let res = router::route(p, &route_options(p, nets, options)?);
+            // No track may end up in the antenna area of a part (DRC-021).
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::route(&board, &route_options(p, nets, options)?);
             route = Some(res.report());
             if res.routed_connections == 0
                 && res.failed_connections.is_empty()

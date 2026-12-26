@@ -482,6 +482,14 @@ pub fn regions(p: &Project) -> Vec<Region> {
     drawn.chain(part_keepouts(p)).collect()
 }
 
+/// The project as the router has to see it: the keep-outs of the parts are drawn regions too.
+pub fn with_part_keepouts(p: &Project) -> Project {
+    let mut q = p.clone();
+    let own = part_keepouts(p).into_iter().map(|r| (r.id.clone(), r));
+    q.pcb.regions.extend(own);
+    q
+}
+
 /// Pads of `fp` on `net`, supply pins first when the symbol types them. The flag says whether
 /// they are supply pins.
 fn supply_pads(fp: &FootprintInstance, def: Option<&ComponentDef>, net: &str) -> (Vec<Id>, bool) {

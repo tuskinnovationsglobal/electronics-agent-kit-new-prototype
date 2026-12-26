@@ -662,6 +662,13 @@ mod tests {
             p.pcb.tracks.insert(id.into(), track);
         };
         zone(&mut p, "z_bottom", CopperLayer::Bottom);
+        // Ground copper on both sides of the cut, or the fill drops the pieces as dead copper.
+        for (i, x) in [2.0, 36.0].into_iter().enumerate() {
+            for layer in [CopperLayer::Bottom, CopperLayer::Inner(1)] {
+                let (a, b) = (Point::mm(x, 2.0), Point::mm(x + 2.0, 2.0));
+                track(&mut p, &format!("gnd{i}{}", layer.name()), "GND", layer, a, b, 200_000);
+            }
+        }
         // A 6 mm wide track of another net cuts the bottom pour under the signal on inner 2.
         let (a, b) = (Point::mm(20.0, 2.0), Point::mm(20.0, 18.0));
         track(&mut p, "cut", "VCC", CopperLayer::Bottom, a, b, 6_000_000);

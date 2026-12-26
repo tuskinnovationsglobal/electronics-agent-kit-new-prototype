@@ -43,6 +43,17 @@ fn pours_stay_out_of_the_antenna_area_and_tracks_there_are_errors() {
             clearance: 200_000,
         };
         p.pcb.zones.insert(id.into(), zone);
+        // Ground copper away from the module: a pour that touches none is dropped as dead copper.
+        let ground = Track {
+            id: format!("gnd_{id}"),
+            layer,
+            width: 200_000,
+            a: Point::mm(3.0, 3.0),
+            b: Point::mm(6.0, 3.0),
+            net: "GND".into(),
+            arc_deg: None,
+        };
+        p.pcb.tracks.insert(ground.id.clone(), ground);
         let fill = copper::fill_zone(&p, id, &copper::items(&p)).unwrap();
         for i in (0..fill.cells.len()).filter(|i| fill.cells[*i] != 0) {
             let at = fill.cell_center(i % fill.cols, i / fill.cols);
