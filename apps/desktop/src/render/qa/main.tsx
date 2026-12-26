@@ -427,7 +427,7 @@ const qa = {
   look3d,
   stats3d: () => canvas3d()?.stats3d ?? null,
   sent: () => sent.map((c) => c.type),
-  selectionText: () => document.querySelector('[aria-label="Footprint selection"]')?.textContent ?? null,
+  selectionText: () => document.querySelector('[aria-label="Footprint selection"], [aria-label="Pad selection"]')?.textContent ?? null,
   renderer: () => (document.querySelector('canvas[data-renderer="canvas2d"]') ? "canvas" : document.querySelector("[data-footprint-id]") ? "svg" : "none"),
 };
 (window as unknown as { __qa: typeof qa }).__qa = qa;

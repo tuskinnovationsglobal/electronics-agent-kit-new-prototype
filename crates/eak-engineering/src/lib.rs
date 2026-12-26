@@ -1,6 +1,7 @@
 //! # eak-engineering — deterministic engineering core
 //!
 //! * `ipc`     – trace ampacity, clearance, creepage, via current (provenance: DESK audit).
+//! * `area_budget` – courtyard area the schematic's parts need against the board (ADR-0132).
 //! * `calc`    – circuit calculations and engineering value parsing.
 //! * `circuit_blocks` – parametric application circuits (USB-C sink, LDO, MCU, I2C, LED, crystal,
 //!   reset, divider) planned as parts, nets and computed values (ADR-0077).
@@ -23,9 +24,11 @@
 //! * `routing_intel` – congestion, stagnation, differential pairs, width/via selection (DESK-derived).
 //! * `route_rules` – what new copper must stay clear of (copper, holes, edges, cut-outs, regions),
 //!   shared by the route tool and zone stitching.
+//! * `fanout` – fan-out plan of a ball grid: via per ball, layers, blocked balls (ADR-0126).
 //! * `hardware` – room for the screw heads and washers of mounting holes and bolted lugs.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
+//! * `length_plan` – swapped pairs and feasible length groups from the placement (ADR-0126).
 //! * `netlen` – track length from driver to receiver (skew, DRC-024).
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
@@ -41,6 +44,7 @@
 //!   text) that the SVG/PDF export draws and the readability report measures (ADR-0073).
 //! * `verify`  – verification engines: typed inputs to PASS / FAIL / UNKNOWN / BLOCKED with sources.
 
+pub mod area_budget;
 pub mod board;
 pub mod calc;
 pub mod circuit_blocks;
@@ -50,6 +54,7 @@ pub mod courtyards;
 pub mod current;
 pub mod decoupling;
 pub mod domain;
+pub mod fanout;
 pub mod fill;
 pub mod fill_view;
 pub mod hardware;
@@ -58,6 +63,7 @@ pub mod insulation;
 pub mod interactive;
 pub mod ipc;
 pub mod isolation;
+pub mod length_plan;
 pub mod netlen;
 pub mod netlist;
 pub mod pad_via;

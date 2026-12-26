@@ -4,7 +4,7 @@
 
 use crate::eyes::{formats, output_dir, png_size, png_size_schema, storage};
 use crate::tools::{fail, props, Category, ErrorCode, Fail, UNITS};
-use eak_core::{Project, Rect};
+use eak_core::{Id, Point, Project, Rect};
 use eak_engineering::board::BoardGeometry;
 use eak_manufacturing::board_render::{self, Marker, Options, View};
 use eak_manufacturing::picture;
@@ -21,14 +21,17 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
     (
         RENDER,
         Category::Read,
-        "Draw the board as pictures you can look at (PNG, SVG) under <project>/output/board-rev-N: copper, zone fills, pads with numbers, vias, holes, silkscreen, part names, keep-outs, board edge, unrouted connections, rulers in board mm, scale bar and colour key. Open the PNG after placement (parts off the board, overlaps, long or crossing unrouted lines) and again after routing (what is still unrouted, detours, broken pours). Returns the file paths, the board's bounding box and per view the track, via, zone, hole and unrouted counts. Bottom views are mirrored: seen from below. Does not change the design and is not a check: run DRC as well.",
+        "Draw the board as pictures you can look at (PNG, SVG) under <project>/output/board-rev-N: copper, zone fills, pads with numbers, vias, holes, silkscreen, part names, keep-outs, board edge, unrouted connections, rulers in board mm, scale bar and colour key. Open the PNG after placement (overlaps, long or crossing unrouted lines) and after routing (unrouted, detours, broken pours). Parts not placed yet are left out and listed in unplaced, by sheet. Returns the file paths, the board's bounding box and per view the track, via, zone, hole and unrouted counts. Bottom views are mirrored: seen from below. Not a check: run DRC as well.",
         props(
             json!({
-                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or layer:NAME with F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline. Default: top, bottom and all"},
+                "view": {"type": "string", "description": "top, bottom, all (every copper layer through the board), layers (one picture per layer), or layer:NAME with F.Cu, In1.Cu, B.Cu, F.Silkscreen, B.Silkscreen, F.Mask, B.Mask, drills or outline. Several: separate with commas. Default: top, bottom and all"},
+                "region": {"type": "array", "items": {"type": "integer"}, "description": "crop to [x0, y0, x1, y1] in nm, y up"},
+                "nets": {"type": "array", "items": {"type": "string"}, "description": "crop to these nets and highlight them"},
+                "include_unplaced": {"type": "boolean", "description": "show the parts parked beside the board too"},
                 "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "png"]}, "description": "default: both"},
-                "highlight_nets": {"type": "array", "items": {"type": "string"}, "description": "net names to draw in magenta with all other copper faded"},
-                "show_ratsnest": {"type": "boolean", "description": "draw unrouted connections as dashed yellow lines (default true)"},
-                "show_drc": {"type": "boolean", "description": "run DRC and mark each finding that has a location with its number and rule (default false)"},
+                "highlight_nets": {"type": "array", "items": {"type": "string"}, "description": "nets drawn in magenta, all other copper faded"},
+                "show_ratsnest": {"type": "boolean", "description": "unrouted connections as dashed yellow lines (default true)"},
+                "show_drc": {"type": "boolean", "description": "run DRC and mark its findings with number and rule (default false)"},
                 "png_size": png_size_schema(),
             }),
             &[],
@@ -49,11 +52,23 @@ fn flag(args: &Value, name: &str, default: bool) -> Result<bool, Fail> {
 }
 
 fn views(p: &Project, args: &Value) -> Result<Vec<View>, Fail> {
-    let name = match args.get("view") {
+    let names = match args.get("view") {
         None | Some(Value::Null) => return Ok(vec![View::Top, View::Bottom, View::All]),
         Some(Value::String(s)) => s,
         Some(_) => return Err(invalid("view must be a string")),
     };
+    let mut out: Vec<View> = vec![];
+    for name in names.split(',') {
+        for view in views_named(p, name.trim())? {
+            if !out.contains(&view) {
+                out.push(view);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn views_named(p: &Project, name: &str) -> Result<Vec<View>, Fail> {
     let stackup = &p.pcb.board.stackup;
     let layers = View::layers(stackup);
     if name.trim().eq_ignore_ascii_case("layers") {
@@ -74,12 +89,12 @@ fn views(p: &Project, args: &Value) -> Result<Vec<View>, Fail> {
     }
 }
 
-/// The nets to highlight; an unknown name is refused rather than silently not shown.
-fn highlight(p: &Project, args: &Value) -> Result<BTreeSet<String>, Fail> {
-    let list = match args.get("highlight_nets") {
+/// The nets named in `field`; an unknown name is refused rather than silently not shown.
+fn net_list(p: &Project, args: &Value, field: &str) -> Result<BTreeSet<String>, Fail> {
+    let list = match args.get(field) {
         None | Some(Value::Null) => return Ok(BTreeSet::new()),
         Some(Value::Array(a)) => a,
-        Some(_) => return Err(invalid("highlight_nets must be a list of net names")),
+        Some(_) => return Err(invalid(format!("{field} must be a list of net names"))),
     };
     let pcb = &p.pcb;
     let mut known: BTreeSet<&str> = BTreeSet::new();
@@ -93,7 +108,7 @@ fn highlight(p: &Project, args: &Value) -> Result<BTreeSet<String>, Fail> {
     let mut out = BTreeSet::new();
     for net in list {
         let Some(net) = net.as_str() else {
-            return Err(invalid("highlight_nets must be a list of net names"));
+            return Err(invalid(format!("{field} must be a list of net names")));
         };
         if !known.contains(net) {
             return Err(Fail(
@@ -105,6 +120,54 @@ fn highlight(p: &Project, args: &Value) -> Result<BTreeSet<String>, Fail> {
         out.insert(net.to_string());
     }
     Ok(out)
+}
+
+/// Margin around the copper of the nets a picture is cropped to.
+const AROUND_NETS: i64 = 2_000_000;
+
+/// The part of the board to draw, when the caller asks for one.
+fn region(
+    args: &Value,
+    geo: &BoardGeometry,
+    nets: &BTreeSet<String>,
+    waiting: &BTreeSet<Id>,
+) -> Result<Option<Rect>, Fail> {
+    if let Some(v) = args.get("region").filter(|v| !v.is_null()) {
+        let four: Result<[i64; 4], _> = serde_json::from_value(v.clone());
+        return match four {
+            Ok([x0, y0, x1, y1]) if x0 != x1 && y0 != y1 => {
+                let ends = [Point::new(x0, y0), Point::new(x1, y1)];
+                Ok(Rect::from_points(&ends))
+            }
+            _ => Err(invalid(
+                "region is [x0, y0, x1, y1]: opposite corners in nm",
+            )),
+        };
+    }
+    if nets.is_empty() {
+        return Ok(None);
+    }
+    let own = geo.copper.iter().filter(|i| nets.contains(&i.net));
+    let own = own.filter(|i| !waiting.contains(&i.object_id));
+    let around = own.map(|i| i.shape.bbox()).reduce(|a, b| a.union(&b));
+    match around {
+        Some(r) => Ok(Some(r.inflate(AROUND_NETS))),
+        None => Err(fail(
+            ErrorCode::Precondition,
+            "none of these nets has a pad or copper on the board yet: place their parts first",
+        )),
+    }
+}
+
+/// The parts that are not on the board yet, by sheet.
+pub(crate) fn unplaced_json(p: &Project) -> Value {
+    let sheets = p.unplaced_by_sheet();
+    let count: usize = sheets.iter().map(|(_, parts)| parts.len()).sum();
+    let rows: Vec<Value> = sheets
+        .iter()
+        .map(|(sheet, parts)| json!({"sheet": sheet, "count": parts.len(), "parts": parts}))
+        .collect();
+    json!({"count": count, "by_sheet": rows})
 }
 
 /// `render_board`. `dir` and `proposal` are as for `eyes::render`.
@@ -120,10 +183,15 @@ pub(crate) fn render(
     let size = png_size(args)?;
     let geo = BoardGeometry::build(p);
     let rats = geo.connectivity();
+    let nets = net_list(p, args, "nets")?;
+    let mut lit = net_list(p, args, "highlight_nets")?;
+    lit.extend(nets.iter().cloned());
     let mut options = Options {
-        highlight: highlight(p, args)?,
+        highlight: lit,
         ratsnest: flag(args, "show_ratsnest", true)?,
         markers: vec![],
+        region: region(args, &geo, &nets, &p.unplaced())?,
+        include_unplaced: flag(args, "include_unplaced", false)?,
     };
     let mut drc_result = Value::Null;
     if flag(args, "show_drc", false)? {
@@ -163,7 +231,13 @@ pub(crate) fn render(
         let drawn = board_render::render(p, &geo, &rats, view, &options)
             .map_err(|e| fail(ErrorCode::Precondition, e))?;
         let name = view.name();
-        let part = name.replace([':', '.'], "-");
+        // A detail does not replace the picture of the whole board.
+        let detail = if options.region.is_some() {
+            "-detail"
+        } else {
+            ""
+        };
+        let part = name.replace([':', '.'], "-") + detail;
         let mut written = vec![];
         for format in &formats {
             let path = out.join(format!("{stem}-{part}.{format}"));
@@ -199,7 +273,8 @@ pub(crate) fn render(
         "out_dir": out,
         "views": shown,
         "board_bbox": Rect::from_points(&geo.outline),
-        "drawn_bbox": board_render::extent(p, &geo, &options.markers),
+        "drawn_bbox": board_render::frame(p, &geo, &options),
+        "unplaced": unplaced_json(p),
         "drc": drc_result,
         "units": UNITS,
         "axes": "board x right, y up; a mirrored view is seen from below, so its x runs left; the rulers show board millimetres",

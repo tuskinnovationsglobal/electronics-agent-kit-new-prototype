@@ -79,7 +79,7 @@ pub fn read_tools() -> Vec<ReadTool> {
         ),
         tool(
             "analyze_placement",
-            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close). Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
+            "Placement intelligence (DESK-derived mental models, deterministic): infers each footprint's role, finds which pin each decoupling, crystal, ESD and pull part serves with measured pad distances, functional clusters per IC, total and longest airwire length (MST), a rationale per part, and findings (decap > 2 mm from its IC pad or nearer to another IC, connector or antenna not at the board edge facing out, parts in an antenna keep-out, heat-generating parts too close), the parts not placed yet, and the area budget: courtyard area per sheet against the board. Lists what it does not evaluate; never a certification. AutoPlace applies the same rules.",
             obj(&[], &[]),
             true,
         ),
@@ -93,6 +93,32 @@ pub fn read_tools() -> Vec<ReadTool> {
                 )],
                 &[],
             ),
+            true,
+        ),
+        tool(
+            "analyze_unrouted",
+            "Why each open connection is open, without routing or writing anything, at any stage: every net is tried alone against the copper on the board. Per net: routed (true = it finds a way alone, with the length and vias it takes), or for each connection the reason (blocked_by_routes with the nets whose tracks are in the way, pad_not_escapable, no_path, layer_not_allowed, budget_exhausted, pour_needed), the place and the obstacle. Nets the time did not reach are in not_evaluated, not counted as blocked. AutoRoute with dry_run says what a whole run would do.",
+            obj(
+                &[
+                    ("nets", nullable(array(string("net name"), "only these nets"))),
+                    ("region", nullable(route_region())),
+                    ("layers", nullable(array(copper_layer(), "signal layers to route on"))),
+                    ("max_seconds", nullable(integer("seconds it may take; default 30"))),
+                ],
+                &[],
+            ),
+            true,
+        ),
+        tool(
+            "analyze_length_matching",
+            "What the placement means for pairs and length groups, before routing; nothing is written. Every declared differential pair with the two parts it runs between and whether its members arrive swapped (they would have to cross). Every length group with the length of each net (from pin positions, or along its tracks once routed), the length each has to gain, the area that takes against the free room round the pins, and feasibility: likely, tight, unlikely, or unknown with what is missing. Estimates, no check: move parts while it is cheap.",
+            obj(&[], &[]),
+            true,
+        ),
+        tool(
+            "plan_fanout",
+            "Fan-out plan of a ball grid, before or after placement is fixed; nothing is written. Per connected ball: its ring, how it escapes (on its own layer, by a via beside it, by a via in it), the exact via position and the layer it leaves on, in routing order. Also how many tracks fit per channel and layer, and every ball that cannot escape with the pads or tracks in the way, which includes parts on the other side. When parts under the grid block balls, `suggestion` gives a placement of them and the via shift that lets more out, checked by planning again. ApplyFanout lays the plan.",
+            obj(&fanout_fields(), &["footprint_id"]),
             true,
         ),
         tool(
@@ -596,6 +622,7 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
                 json!(eak_engineering::placement_intel::analyze(p))
             });
             v["revision"] = json!(p.revision);
+            v["area_budget"] = json!(eak_engineering::area_budget::budget(p));
             Ok(v)
         }
         "analyze_routing" => {
@@ -609,6 +636,17 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
             Ok(memo::result(name, &key, p, || {
                 analyze_routing(p, preview, seconds)
             }))
+        }
+        "analyze_unrouted" => analyze_unrouted(p, args),
+        "plan_fanout" => plan_fanout(p, args),
+        "analyze_length_matching" => {
+            let plan = eak_engineering::length_plan::analyze(p);
+            serde_json::to_value(&plan)
+                .map(|mut v| {
+                    v["revision"] = json!(p.revision);
+                    v
+                })
+                .map_err(|e| e.to_string())
         }
         "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
@@ -706,6 +744,53 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
     Some(r)
 }
 
+fn plan_fanout(p: &Project, args: &Value) -> Result<Value, String> {
+    let take = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let bad = |e: serde_json::Error| e.to_string();
+    let nets: Option<Vec<String>> = serde_json::from_value(take("priority_nets")).map_err(bad)?;
+    let footprint = args.get("footprint_id").and_then(Value::as_str);
+    let footprint = footprint.ok_or("missing required argument footprint_id")?;
+    let ask = eak_runtime::command::fanout_request(
+        p,
+        &footprint.to_string(),
+        serde_json::from_value(take("layers")).map_err(bad)?,
+        serde_json::from_value(take("via")).map_err(bad)?,
+        nets.unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let plan = eak_engineering::fanout::plan(p, &ask)?;
+    let mut out = serde_json::to_value(&plan).map_err(bad)?;
+    out["revision"] = json!(p.revision);
+    Ok(out)
+}
+
+/// Per-net diagnosis of the open connections, on the board as it is.
+fn analyze_unrouted(p: &Project, args: &Value) -> Result<Value, String> {
+    use eak_runtime::command::{route_options, AutoRouteOptions};
+    if p.pcb.board.outline.len() < 3 {
+        return Ok(json!({
+            "revision": p.revision,
+            "not_evaluated": "the board has no outline yet; draw it with SetBoardOutline",
+        }));
+    }
+    let take = |key: &str| args.get(key).cloned().unwrap_or(Value::Null);
+    let bad = |e: serde_json::Error| e.to_string();
+    let nets: Option<Vec<String>> = serde_json::from_value(take("nets")).map_err(bad)?;
+    let options = AutoRouteOptions {
+        region: serde_json::from_value(take("region")).map_err(bad)?,
+        layers: serde_json::from_value(take("layers")).map_err(bad)?,
+        max_seconds: serde_json::from_value(take("max_seconds")).map_err(bad)?,
+        ..Default::default()
+    };
+    let options = route_options(p, &nets, &options).map_err(|e| e.to_string())?;
+    let board = eak_engineering::placement_intel::with_part_keepouts(p);
+    let found = eak_engineering::router::diagnose(&board, &options);
+    let mut out = serde_json::to_value(&found).map_err(bad)?;
+    out["revision"] = json!(p.revision);
+    out["note"] = json!("each net was tried alone: nets that are routable here can still get in each other's way in one run. Nothing was written, and this is no check of the board");
+    Ok(out)
+}
+
 /// Time of the dry run unless the caller sets one. AutoRoute, which keeps its result, may take
 /// longer: 0.4 s for every pad made this analysis run for 15 minutes on a board of 650 parts.
 const DRY_RUN_S: u64 = 60;
@@ -767,7 +852,7 @@ fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
     // The router ends by itself when the call is stopped; what it has then is no answer to keep.
     eak_core::budget::checkpoint();
     let took = start.elapsed().as_secs_f64();
-    let limited = took >= seconds as f64;
+    let limited = res.time_limited || took >= seconds as f64;
     out["preview"] = json!({
         "routed_connections": res.routed_connections,
         "failed_connections": res.failed_connections.iter().take(20).map(|(net, a, b, why)| {
@@ -866,6 +951,8 @@ mod tests {
         let a = run("analyze_routing", &json!({}), &p).unwrap().unwrap();
         assert_eq!(a["unrouted_connections"], json!(0));
         assert!(a["preview"]["skipped"].is_string());
+        let u = run("analyze_unrouted", &json!({}), &p).unwrap().unwrap();
+        assert!(u["not_evaluated"].is_string(), "{u}");
         let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
         assert!(v["not_implemented"].as_array().unwrap().len() >= 4);
     }

@@ -130,7 +130,7 @@ fn host_id() -> Option<String> {
 }
 
 /// `Some(true/false)` when the process table answers, `None` when it cannot be asked.
-fn pid_alive(pid: u32) -> Option<bool> {
+pub fn pid_alive(pid: u32) -> Option<bool> {
     if pid == std::process::id() {
         return Some(true);
     }

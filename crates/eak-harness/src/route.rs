@@ -97,6 +97,20 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
             Value::Null,
         );
     }
+    if let Some(wait) = args.get("wait_s").filter(|v| !v.is_null()) {
+        if tools::can_be_job(tool) {
+            let Some(wait) = wait.as_u64().filter(|s| *s <= crate::jobs::MAX_WAIT) else {
+                let why = format!("wait_s must be 0 to {} seconds", crate::jobs::MAX_WAIT);
+                let code = ErrorCode::InvalidArguments;
+                return envelope_error(tool, &ctx, code, &why, Value::Null);
+            };
+            let mut args = args.clone();
+            if let Some(m) = args.as_object_mut() {
+                m.remove("wait_s");
+            }
+            return crate::jobs::start(&ctx, tool, &args, wait);
+        }
+    }
     // 1. The app has this project open: go through its engine.
     if let Some(rec) = endpoint::read_record(&dir) {
         match endpoint::call(&rec.endpoint, &rec.token_file, tool, args, &ctx) {
@@ -115,9 +129,9 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
             }
         }
     }
-    // 2. Reads, checks and analysis work on the last saved revision without the lock: they wait for
-    // nobody and keep nobody out (ADR-0104, ADR-0124).
-    if tools::reads_only(&spec) {
+    // 2. Reads, checks, analysis and dry runs work on the last saved revision without the lock: they
+    // wait for nobody and keep nobody out (ADR-0104, ADR-0124).
+    if tools::lock_free(&spec, args) {
         return match Engine::snapshot(&dir) {
             Ok(mut engine) => {
                 let mut v = tools::handle(&mut engine, &ctx, "direct", tool, args);

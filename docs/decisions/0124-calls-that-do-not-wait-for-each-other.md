@@ -43,8 +43,11 @@ Two more causes made each turn long:
    own limit, because its result is kept.
 5. **Checks are kept by the hash of their input** (`eak_validation::memo`): the project, the
    arguments, the check and the identity of the build. A second caller of a running check waits for
-   that run. Results that took 250 ms or more are also kept in `<project>/.eak-cache/`, at most 200
-   files and 64 MB, ignored by Git. The answer says `cached`, `compute_ms` and `computed_at_ms`.
+   that run. Results that took 250 ms or more are also kept on disk, at most 200 files
+   and 64 MB for each project, in the person's local application data
+   (`%LOCALAPPDATA%\EAK\cache\<project id>\`). They were first kept in the project folder; that one
+   is often synchronised, and a sync client would upload them and hold them open. A `.eak-cache`
+   left there is not used and not deleted; `project_info` and the call log name it. The answer says `cached`, `compute_ms` and `computed_at_ms`.
 6. **Edits and exports do not read that folder.** Anybody can write a file there, and it must not
    release fabrication files. They use only results of their own process.
 7. **Every answer and log line has the timing**: `queued_ms`, `exec_ms`, `queue_depth` and
@@ -52,12 +55,20 @@ Two more causes made each turn long:
    and a SHA-256 of the arguments, never the arguments themselves.
 8. **Files held by another program for a moment** (a sync client, a virus scanner) are tried again
    for about 2.5 s. Writers of the same file use separate temporary files.
+9. **Long tools can run as jobs.** The call blocks by default. With `wait_s` it returns a `job_id`
+   when the time is over; `job_status` and `job_cancel` do the rest. The worker is one more client
+   that makes the same call, so a job runs in the app or beside it and keeps every rule above. It is
+   a thread of `eak mcp`, and a process of its own for a one-shot `eak`. Records are in
+   `jobs/` of the same folder, at most 50, for a day. An edit (AutoRoute) can be a job but is not cancelled.
+10. **One MCP client can ask again before a long read is answered.** Those answers may come out of
+   order, matched by their id; edits stay in the order sent.
 
 ## Consequences
 
 - Several checks can run at the same time and compete for processor time and memory.
 - A read may answer for a revision that is no longer the newest. It says which.
-- One MCP client still gets its answers in the order it asked.
+- An MCP client that sends an edit while its check runs gets a check of the revision before or after
+  the edit; the answer says which.
+- A job that is a thread of `eak mcp` ends with it and is then reported as lost.
 - A person's edit in the window that is waited for shows only as "the EAK app".
 - `render_schematic` and `thermal_analysis` have no time limit yet.
-- Long tools cannot yet be started as a job and asked about later.

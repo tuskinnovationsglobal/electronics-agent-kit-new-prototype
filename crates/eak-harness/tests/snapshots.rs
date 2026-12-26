@@ -30,6 +30,11 @@ fn eak(project: &Path, args: &[&str]) -> (i32, Value) {
     (out.status.code().unwrap_or(-1), v)
 }
 
+fn cache_of(project: &Path) -> PathBuf {
+    let id = Engine::snapshot(project).unwrap().project().id.clone();
+    eak_harness::cache::home(&id).unwrap()
+}
+
 fn require(e: &mut Engine, text: &str) {
     let r = e.execute(CommandRequest {
         expected_revision: e.project().revision,
@@ -156,12 +161,24 @@ fn an_unchanged_design_is_checked_once_across_processes() {
     assert_eq!(eak(&dir, &["exec", "1", edit]).0, 0);
     let third = check();
     assert_eq!(third["cached"], false, "a new revision: {third}");
-    // The folder can go at any time, and Git does not see it.
-    let cache = dir.join(eak_harness::cache::DIR);
-    let ignore = std::fs::read_to_string(cache.join(".gitignore")).unwrap();
-    assert_eq!(ignore, "*\n");
-    std::fs::remove_dir_all(&cache).unwrap();
+    // The files can go at any time.
+    for f in std::fs::read_dir(cache_of(&dir)).unwrap().flatten() {
+        std::fs::remove_file(f.path()).unwrap();
+    }
     assert_eq!(check()["cached"], false);
+    // The project folder may be synchronised: nothing of this is in it.
+    let old = dir.join(eak_harness::cache::OLD_DIR);
+    assert!(!old.exists());
+    let info = || eak(&dir, &["info"]).1;
+    assert_eq!(info()["result"]["unused_cache"], Value::Null);
+    // The folder of an earlier version is left alone, and the person is told.
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("a.json"), "{}").unwrap();
+    assert_eq!(check()["cached"], true);
+    let note = info()["result"]["unused_cache"].clone();
+    assert!(note.as_str().unwrap().contains("no longer used"), "{note}");
+    assert_eq!(log(&dir).pop().unwrap()["unused_cache"], note);
+    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -176,8 +193,7 @@ fn an_export_does_not_believe_stored_results() {
         honest["result"]["errors"], 0,
         "an empty board fails: {honest}"
     );
-    let cache = dir.join(eak_harness::cache::DIR);
-    for f in std::fs::read_dir(&cache).unwrap().flatten() {
+    for f in std::fs::read_dir(cache_of(&dir)).unwrap().flatten() {
         let path = f.path();
         if path.extension().is_none_or(|x| x != "json") {
             continue;

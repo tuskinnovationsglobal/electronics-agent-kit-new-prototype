@@ -18,8 +18,8 @@ use crate::courtyards::Standing;
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, CopperLayer, FootprintInstance, FootprintKeepout, Id, KeepoutLayer, Nm, PadKind,
-    PinType, Point, Project, Rect, Region, RegionObject, Rotation, Side,
+    ComponentDef, CopperLayer, FloorZone, FootprintInstance, FootprintKeepout, Id, KeepoutLayer,
+    Nm, PadKind, PinType, Point, Project, Rect, Region, RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1186,13 +1186,17 @@ pub struct Analysis {
     /// One entry per footprint, sorted by reference designator.
     pub rationale: Vec<PartRationale>,
     pub findings: Vec<Finding>,
+    /// Designators of the parts that have no place on the board yet (`eak_core::placed`). They
+    /// are left out of the distances, the airwire length and the findings.
+    pub unplaced: Vec<String>,
     pub limitations: Vec<&'static str>,
 }
 
 pub fn analyze(p: &Project) -> Analysis {
     let pl = plan(p);
+    let waiting = p.unplaced();
     let outline = &p.pcb.board.outline;
-    let (total, longest) = airwire(p);
+    let (total, longest) = airwire(p, &waiting);
     let mut a = Analysis {
         total_airwire_mm: total,
         longest_nets: longest,
@@ -1208,12 +1212,17 @@ pub fn analyze(p: &Project) -> Analysis {
         clusters: vec![],
         rationale: vec![],
         findings: vec![],
+        unplaced: p
+            .unplaced_by_sheet()
+            .into_iter()
+            .flat_map(|(_, parts)| parts)
+            .collect(),
         limitations: vec![
             "roles are inferred from the library category, then reference-designator prefixes and net names (heuristic)",
             "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
             "mating faces and antenna ends are inferred from the pad pattern and a courtyard symmetric about the origin; state the library rating board_edge_offset (mm) to fix the overhang",
             "antenna areas keep out parts here, and tracks, vias and pours in DRC-021; the 5 mm margin is an EAK default, not the maker's figure",
-            "not evaluated: switching-node separation, analog/digital partitioning, differential pairs, escape feasibility, copper area",
+            "not evaluated: switching-node separation, analog/digital partitioning, differential pairs beyond swapped members, escape feasibility, copper area",
             "a clean result is not a certification; run DRC / MECH / DFM for verification",
         ],
     };
@@ -1226,10 +1235,14 @@ pub fn analyze(p: &Project) -> Analysis {
     a.roles.sort_by(|x, y| x.refdes.cmp(&y.refdes));
 
     for (id, cands) in &pl.anchors {
+        if waiting.contains(id) {
+            continue;
+        }
         let fp = &p.pcb.footprints[id];
         let role = pl.role(id);
         let best = cands
             .iter()
+            .filter(|c| !waiting.contains(&c.footprint_id))
             .filter_map(|c| {
                 let anchor = p.pcb.footprints.get(&c.footprint_id)?;
                 let pos = pad_at(p, &c.footprint_id, anchor.position, anchor.rotation, &c.pad)?;
@@ -1331,9 +1344,14 @@ pub fn analyze(p: &Project) -> Analysis {
     a.clusters.sort_by(|x, y| x.ic.cmp(&y.ic));
     thermal(p, &mut a);
     power_stage(p, &mut a);
+    crossed_pairs(p, &mut a);
     mounting_holes(p, &pl, &mut a);
     use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
+    outside_zone(p, &mut a);
+    // Where a part waits says nothing about where it will stand.
+    let off: BTreeSet<&str> = a.unplaced.iter().map(String::as_str).collect();
+    a.findings.retain(|f| !off.contains(f.refdes.as_str()));
     a
 }
 
@@ -1360,11 +1378,40 @@ fn faces_edge(fp: &FootprintInstance, f: Facing, outline: &[Point]) -> bool {
 
 /// The per-part rationale, and the findings on edge facing, antenna keep-outs and capacitors that
 /// stand nearer to another IC than to their own.
+/// Parts that stand outside the floorplan zones of their sheet.
+fn outside_zone(p: &Project, a: &mut Analysis) {
+    for fp in p.pcb.footprints.values() {
+        let Some(sheet) = p.sheet_of(fp) else {
+            continue;
+        };
+        let all = p.pcb.floor_zones.values();
+        let own: Vec<_> = all.filter(|z| z.sheets.contains(&sheet.id)).collect();
+        let inside = |z: &&FloorZone| point_in_polygon(fp.position, &z.outline);
+        if own.is_empty() || own.iter().any(inside) {
+            continue;
+        }
+        let names: Vec<&str> = own.iter().map(|z| z.name.as_str()).collect();
+        let there = p.floor_zone_at(fp.position);
+        let there = there.map_or("in no zone".into(), |z| format!("in zone {}", z.name));
+        a.findings.push(Finding {
+            rule: "PLACE-FLOOR-ZONE".into(),
+            refdes: fp.refdes.clone(),
+            message: format!(
+                "{} of sheet {} stands {there}; the floorplan puts it in {}",
+                fp.refdes,
+                sheet.name,
+                names.join(" or ")
+            ),
+        });
+    }
+}
+
 fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
     let outline = p.pcb.board.outline_path();
     let Some(bb) = Rect::from_points(&outline) else {
         return;
     };
+    let waiting = p.unplaced();
     let mut fps: Vec<&FootprintInstance> = p.pcb.footprints.values().collect();
     fps.sort_by(|x, y| x.refdes.cmp(&y.refdes));
     let snaps: BTreeMap<String, SnapEntry> = a
@@ -1383,7 +1430,7 @@ fn explain(p: &Project, pl: &Plan, a: &mut Analysis) {
         eak_core::budget::checkpoint();
         let role = pl.role(&fp.id);
         let def = p.library.get(&fp.component_id);
-        let on_board = point_in_polygon(fp.position, &outline);
+        let on_board = !waiting.contains(&fp.id);
         let mut why = PartRationale {
             refdes: fp.refdes.clone(),
             role,
@@ -1526,9 +1573,10 @@ pub fn rival_pads(p: &Project, pl: &Plan, own: &str, net: &str) -> Vec<(Id, Stri
 }
 
 /// Per-net airwire length: minimum spanning tree (Prim) over the pad positions of each net.
-fn airwire(p: &Project) -> (f64, Vec<NetLength>) {
+fn airwire(p: &Project, waiting: &BTreeSet<Id>) -> (f64, Vec<NetLength>) {
     let mut by_net: BTreeMap<&str, Vec<Point>> = BTreeMap::new();
-    for fp in p.pcb.footprints.values() {
+    let fps = p.pcb.footprints.values();
+    for fp in fps.filter(|f| !waiting.contains(&f.id)) {
         let Some(def) = p.library.get(&fp.component_id) else {
             continue;
         };
@@ -1603,6 +1651,24 @@ fn gap_mm(p: &Project, a: (&str, &[String]), b: (&str, &[String])) -> Option<f64
     let (from, to) = (points(a), points(b));
     let all = from.iter().flat_map(|x| to.iter().map(|y| x.dist(*y)));
     all.min_by(f64::total_cmp).map(|d| d / 1e6)
+}
+
+/// Declared pairs whose members would have to cross: cheap to put right now, two vias later.
+fn crossed_pairs(p: &Project, a: &mut Analysis) {
+    for x in crate::length_plan::pairs(p) {
+        if x.swapped != Some(true) {
+            continue;
+        }
+        let message = format!(
+            "{} / {} arrive swapped at {}: between {} and {} the members have to cross, which takes vias in both and costs symmetry. Turn or flip one of the parts (MoveFootprint), or swap the two nets at one end if the interface allows it, before routing",
+            x.positive, x.negative, x.to, x.from, x.to
+        );
+        a.findings.push(Finding {
+            rule: "PLACE-PAIR-SWAPPED".into(),
+            refdes: x.to,
+            message,
+        });
+    }
 }
 
 /// The switching loops and nodes of the power stages, measured.

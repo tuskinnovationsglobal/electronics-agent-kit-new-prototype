@@ -692,6 +692,18 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["footprint_id", "position"],
             ),
         ),
+        MoveFootprints { .. } => (
+            D::Pcb,
+            "Move several footprints as one, keeping their arrangement: turned about the middle of the box around them, then shifted. All or none: a locked one refuses. Tracks are not dragged. Turns are in quarters.",
+            obj(
+                &[
+                    ("footprint_ids", array(id("footprint id"), "the footprints to move together")),
+                    ("by", point("shift in x and y (y up)")),
+                    ("rotate", nullable(rotation())),
+                ],
+                &["footprint_ids", "by"],
+            ),
+        ),
         SetFootprintLocked { .. } => (
             D::Pcb,
             "Lock or unlock a footprint.",
@@ -828,6 +840,46 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Delete a keep-out or constraint region.",
             obj(&[("region_id", id("region id"))], &["region_id"]),
         ),
+        UpsertFloorZone { .. } => (
+            D::Pcb,
+            "Plan the floor: name a part of the board for the parts of some sheets, with an owner. Replaces the zone of the same name. design_stage and analyze_placement compare each zone with the area its sheets need and name parts that stand outside. It restricts neither copper nor parts (AddRegion does).",
+            obj(
+                &[
+                    ("name", string("zone name, unique on the board")),
+                    ("outline", points("zone outline (simple polygon)")),
+                    ("owner", nullable(string("person or agent responsible"))),
+                    ("sheets", array(string("sheet id or name"), "sheets whose parts belong here; a sheet may be in several zones")),
+                ],
+                &["name", "outline"],
+            ),
+        ),
+        DeleteFloorZone { .. } => (
+            D::Pcb,
+            "Remove a floorplan zone. Parts and copper stay.",
+            obj(&[("zone", string("zone name or id"))], &["zone"]),
+        ),
+        SetCourtyardFillLimit { .. } => (
+            D::Constraints,
+            "Set how full of courtyards the board or a floorplan zone may be before the area budget calls it full, in percent of one side; null = EAK's default of 70.",
+            obj(
+                &[("percent", nullable(json!({"type": "number", "description": "above 0, at most 100"})))],
+                &["percent"],
+            ),
+        ),
+        EditPcbText { .. } => (
+            D::Pcb,
+            "Change the wording, size, stroke width or layer of a board text; omitted fields keep their value.",
+            obj(
+                &[
+                    ("text_id", id("PCB text id")),
+                    ("text", nullable(string("one line of text"))),
+                    ("size", nullable(nm("character height"))),
+                    ("stroke_width", nullable(nm("stroke width; 0 = 0.16 mm"))),
+                    ("layer", nullable(draw_layer())),
+                ],
+                &["text_id"],
+            ),
+        ),
         AddPcbText { .. } => (
             D::Pcb,
             "Add text on the top silk, bottom silk or documentation layer (stroke font, anchored at the baseline centre).",
@@ -916,7 +968,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         AutoRoute { .. } => (
             D::Pcb,
-            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. Every option may be omitted.",
+            "Route the open connections with EAK's native multilayer router, all nets or only some. Declared differential pairs with a known gap are routed coupled where both members fit, and length matched to max_skew; other nets negotiate for space over several passes (rip-up and reroute), so call it once for all nets rather than net by net. Pads of a net with a pour or plane are joined to it with a via. The response's `route` lists every net: routed, or each open connection with a reason (no_path, blocked_by_routes with the nets in the way, pad_not_escapable, layer_not_allowed, budget_exhausted, pour_split, pour_needed with the copper area to add) and where it is blocked. What is routed is kept when the time runs out or connections stay open. Copper that is already there is not moved unless keep_existing is false. With dry_run nothing is written and no gate has to be open. Every option may be omitted.",
             obj(
                 &[
                     ("nets", nullable(array(string("net name"), "nets to route; omit for all"))),
@@ -924,6 +976,10 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("max_passes", nullable(integer("most routing passes; default 30"))),
                     ("effort", nullable(integer("search effort in millions of grid steps; raise it when a failure says budget_exhausted"))),
                     ("max_seconds", nullable(integer("seconds after which the search stops and returns what is routed, with the rest listed as open; default 120, or 0.4 for each pad with a net if that is more"))),
+                    ("region", nullable(route_region())),
+                    ("keep_existing", nullable(boolean("default true: never move copper that is there; false lets less important tracks be pushed aside"))),
+                    ("allow_partial", nullable(boolean("default true: keep what was routed; false: write nothing unless every connection is routed"))),
+                    ("dry_run", boolean("only report what would be routed; writes nothing")),
                     ("layers", nullable(array(copper_layer(), "signal layers to route on; omit for all"))),
                     (
                         "directions",
@@ -946,6 +1002,37 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             D::Pcb,
             "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper.",
             obj(&[("net", nullable(string("zone net, e.g. GND; omit for every zoned net")))], &[]),
+        ),
+        ApplyFanout { .. } => (
+            D::Pcb,
+            "Lay the fan-out of a ball grid as one edit: for every ball that needs one and has room, a via beside it (or in it when vias are declared filled and capped) and the short track to it. Balls that cannot escape are listed in the warnings with what is in the way. plan_fanout shows the same plan first, without writing. Do it before AutoRoute, once the parts under the grid stand.",
+            obj(&fanout_fields(), &["footprint_id"]),
+        ),
+        RouteDiffPair { .. } => (
+            D::Pcb,
+            "Route one declared differential pair (SetDiffPair) coupled at its width and gap, on the layer you name, or refuse with the reason and write nothing; it is never split into two single nets. With via_points the pair leaves its pads on their layer, changes to `layer` at the first point, back at the second, and so on. match_to names a routed net or pair whose length it should have: both members get coupled bumps. The warnings say how far skew, impedance and length are from their limits. Route such pairs before AutoRoute, which keeps them.",
+            obj(
+                &[
+                    ("pair", string("either net of the pair")),
+                    ("layer", nullable(copper_layer())),
+                    ("via_points", nullable(points("where the pair changes layer, in order; the nearest point of a 0.25 mm grid is used"))),
+                    ("match_to", nullable(string("routed net whose length the pair should have"))),
+                ],
+                &["pair"],
+            ),
+        ),
+        TuneLength { .. } => (
+            D::Pcb,
+            "Make routed nets longer with bumps in their own tracks, clear of all other copper: one `net` to a `target` length, or the short nets of a length `group` to its longest one or to `target`. Lengths are measured from driver to receiver as DRC-040 does. Nets that stay outside the tolerance are listed with how far off they are and why. Nothing is shortened, and members of a differential pair are left alone (RouteDiffPair with match_to).",
+            obj(
+                &[
+                    ("net", nullable(string("one net"))),
+                    ("group", nullable(string("length group, instead of net"))),
+                    ("target", nullable(nm("length to reach; omit for a group: its longest net"))),
+                    ("tolerance", nullable(nm("how far off it may be; omit for a group that declares one"))),
+                ],
+                &[],
+            ),
         ),
         ClearRouting { .. } => (
             D::Pcb,
@@ -1491,6 +1578,11 @@ pub fn command_samples() -> Vec<Command> {
             rotation: Some(Rotation::R270),
             side: Some(Side::Bottom),
         },
+        MoveFootprints {
+            footprint_ids: vec!["f".into(), "g".into()],
+            by: p,
+            rotate: Some(Rotation::R90),
+        },
         SetFootprintLocked {
             footprint_id: "f".into(),
             locked: true,
@@ -1561,6 +1653,25 @@ pub fn command_samples() -> Vec<Command> {
         DeleteRegion {
             region_id: "r".into(),
         },
+        UpsertFloorZone {
+            name: "Power".into(),
+            outline: vec![p, Point::new(1, 0), Point::new(1, 1)],
+            owner: Some("person A".into()),
+            sheets: vec!["Supply".into()],
+        },
+        DeleteFloorZone {
+            zone: "Power".into(),
+        },
+        SetCourtyardFillLimit {
+            percent: Some(65.0),
+        },
+        EditPcbText {
+            text_id: "x".into(),
+            text: Some("REV B".into()),
+            size: Some(1_500_000),
+            stroke_width: Some(200_000),
+            layer: Some(DrawLayer::BottomSilk),
+        },
         AddPcbText {
             layer: DrawLayer::TopSilk,
             position: p,
@@ -1616,10 +1727,42 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
+                region: Some(eak_engineering::router::RouteRegion {
+                    rect: Some(eak_core::Rect {
+                        min: Point::mm(0.0, 0.0),
+                        max: Point::mm(10.0, 10.0),
+                    }),
+                    outline: None,
+                    layers: Some(vec![CopperLayer::Top]),
+                }),
+                keep_existing: Some(false),
+                allow_partial: Some(false),
+                dry_run: true,
             },
         },
         StitchZones {
             net: Some("GND".into()),
+        },
+        ApplyFanout {
+            footprint_id: "f".into(),
+            layers: Some(vec![CopperLayer::Top, CopperLayer::Inner(2)]),
+            via: Some(eak_engineering::fanout::ViaSize {
+                drill: 200_000,
+                diameter: 450_000,
+            }),
+            priority_nets: vec!["CLK".into()],
+        },
+        RouteDiffPair {
+            pair: "D_P".into(),
+            layer: Some(CopperLayer::Inner(2)),
+            via_points: Some(vec![Point::mm(1.0, 1.0), Point::mm(9.0, 1.0)]),
+            match_to: Some("CLK".into()),
+        },
+        TuneLength {
+            net: Some("CLK".into()),
+            group: None,
+            target: Some(20_000_000),
+            tolerance: Some(100_000),
         },
         ClearRouting { net: None },
         SetDesignRules {
@@ -1868,7 +2011,9 @@ mod tests {
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
         // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 113);
+        // ApplyFanout, RouteDiffPair and TuneLength of ADR-0126.
+        // UpsertFloorZone, DeleteFloorZone, SetCourtyardFillLimit, MoveFootprints and EditPcbText of ADR-0132.
+        assert_eq!(tools.len(), 121);
         for t in &tools {
             assert!(t
                 .spec
