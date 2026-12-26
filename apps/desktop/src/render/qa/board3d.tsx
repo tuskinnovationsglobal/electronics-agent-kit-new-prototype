@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { BoardGeometry, CopperItem, CopperLayer, CopperShape, PadGeom, Point, SilkStroke, Snapshot } from "../../types";
 import { tuning } from "../../viewer3d/stage";
 import { Viewer3D } from "../../viewer3d/Viewer3D";
-import { REFERENCE_BOARDS } from "../fixtures";
+import { REFERENCE_BOARDS, shieldBoard } from "../fixtures";
 import { MM, P, text } from "./legend";
 import { galleryBoard } from "./partsBoard";
 
@@ -273,13 +273,40 @@ function tiled({ snap, geometry }: ReturnType<typeof makeBoard>, nx: number, ny:
   return many;
 }
 
+/** The shield can board (`fixtures.ts`) with its pads and tracks as engine copper. */
+function shieldDemo(): ReturnType<typeof makeBoard> {
+  const snap = shieldBoard();
+  const { project } = snap;
+  project.manufacturing = { fabricator_profile: "generic", surface_finish: "ENIG", solder_mask_color: "Green", mask_expansion: 50_000 };
+  const pads = snap.geometry.footprints.flatMap((f) =>
+    f.pads.map((p) => {
+      const at = (grow: number): CopperShape => {
+        const [a, b] = [p.size_x / 2 + grow, p.size_y / 2 + grow];
+        const { x, y } = p.position;
+        return { core: { polygon: [{ x: x - a, y: y - b }, { x: x + a, y: y - b }, { x: x + a, y: y + b }, { x: x - a, y: y + b }] }, radius: 0 };
+      };
+      return { f, p, side: p.side ?? f.side, at };
+    }),
+  );
+  const copper: CopperItem[] = [
+    ...pads.map(({ f, p, side, at }): CopperItem => ({ kind: "pad", object_id: f.id, sub: p.number, layer: side, net: p.net ?? "", shape: at(0) })),
+    ...Object.values(project.pcb.tracks).map((t): CopperItem => ({ kind: "track", object_id: t.id, sub: "", layer: t.layer, net: t.net, shape: { core: { segment: [t.a, t.b] }, radius: t.width / 2 } })),
+  ];
+  const mask = (side: "top" | "bottom") => pads.filter((q) => q.side === side).map((q) => q.at(50_000));
+  const geometry: BoardGeometry = {
+    revision: project.revision, outline: project.pcb.board.outline, cutouts: [], thickness: 1.6 * MM, copper, fill_views: [], holes: [], silk: { top: [], bottom: [] },
+    mask: { top: mask("top"), bottom: mask("bottom") }, outline_mm: [], thickness_mm: 1.6, bodies: [], missing_models: [],
+  };
+  return { snap, geometry };
+}
+
 /** The real viewer on the demo board. `tiles` repeats it. `look` picks mask and finish; `fast` skips the GPU speed test (CI has no GPU);
- * `parts` shows one page of the parts gallery instead, `loose` without its board. */
+ * `parts` shows the shield can board ("shield") or one page of the parts gallery instead, `loose` without its board. */
 export function Board3dPage({ mask, finish, fast, tiles, parts = null, loose = false }: { mask: string | null; finish: string | null; fast: boolean; tiles: [number, number] | null; parts?: string | null; loose?: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [project] = useState(() => {
     if (fast) tuning.slowFrameMs = Infinity;
-    const { snap, geometry } = parts ? galleryBoard(parts, loose) : tiles ? tiled(makeBoard(), ...tiles) : makeBoard();
+    const { snap, geometry } = parts === "shield" ? shieldDemo() : parts ? galleryBoard(parts, loose) : tiles ? tiled(makeBoard(), ...tiles) : makeBoard();
     const m = snap.project.manufacturing;
     if (m && mask) m.solder_mask_color = mask;
     if (m && finish) m.surface_finish = finish;

@@ -17,7 +17,7 @@ import { buildBoard, disposeGeometry, Skins } from "./boardModel";
 import { buildScene, explodeScene, modelStatus, surfaceOf, type BoardScene, type ModelStatus } from "./scene";
 import { evictModel, loadModel, modelKey } from "./modelLoader";
 import { modelToWorld } from "./modelTransform";
-import { isGenericModel } from "./packages";
+import { isGenericModel, packageKind } from "./packages";
 import { PartsModel } from "./partsModel";
 import { FOV, Stage } from "./stage";
 import { publishView3d } from "./controls";
@@ -54,6 +54,9 @@ const GROUPS = [
 ] as const;
 /** What "Bare board" hides: everything but laminate, copper and pads. */
 const BARE = GROUPS.map((g) => g.key as string);
+
+/** Offered only for a board with a closed shield can; not part of "Bare board", which hides the cans whole. */
+const LIDS = { key: "lids", label: "Shield can lids" };
 
 const HIGHLIGHT = 0x4fc3f7;
 /** Presets with their own toolbar button; the View menu has all of them. */
@@ -112,6 +115,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   }, [ownHidden, sharedKey]);
   const bare = BARE.every((k) => hidden.has(k));
   const partsShown = !hidden.has("parts");
+  const lidsShown = !hidden.has(LIDS.key);
   const [projection, setProjectionState] = useState<Projection>("perspective");
   const [measuring, setMeasuring] = useState(false);
   const [points, setPoints] = useState<V3[]>([]);
@@ -364,7 +368,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
   };
 
   // Board looks: painted once per board and appearance. The bottom side follows after the first frame.
-  const hiddenKey = [...hidden].filter((k) => k !== "parts").sort().join(",");
+  const hiddenKey = [...hidden].filter((k) => k !== "parts" && k !== LIDS.key).sort().join(",");
   useEffect(() => {
     const t = three.current;
     if (!t || !board || !look || board.outline.length < 3) {
@@ -458,7 +462,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       t.overlay.clear();
       own.forEach((o) => o.dispose());
     };
-  }, [scene, selectedFp, hover, points, partsShown, modelled, ready]);
+  }, [scene, selectedFp, hover, points, partsShown, lidsShown, modelled, ready]);
 
   // Real 3D models: loaded lazily through the cache (keyed by model file, not by revision or
   // transform), then placed with the one ECAD -> viewer transform. Instances are cheap clones.
@@ -501,6 +505,14 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       cancelled = true;
     };
   }, [scene, ready, reloadNonce]);
+
+  // Lids of the shield cans on or off, to see and pick what stands under them.
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    t.parts.setLids(lidsShown);
+    t.stage.refresh();
+  }, [lidsShown, ready]);
 
   // Component visibility.
   useEffect(() => {
@@ -569,8 +581,10 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
     });
   }
 
+  const hasLids = useMemo(() => (board?.parts ?? []).some((p) => !p.pkg.openTop && packageKind(p.pkg) === "shield"), [board]);
   const toggles: { key: string; label: string; colour?: string }[] = [
     ...GROUPS.map((g) => ({ key: g.key as string, label: g.label as string })),
+    ...(hasLids ? [LIDS] : []),
     ...(scene?.layers ?? []).map((l) => ({ key: `cu:${l.key}`, label: `${l.name} copper`, colour: l.colour })),
   ];
   const mfg = snapshot?.project.manufacturing;
