@@ -400,7 +400,13 @@ mod tests {
         assert_eq!(r["error"]["details"]["gate"], "release");
         let r = export(json!({"draft": true}));
         assert_eq!(r["error"]["code"], "precondition", "{r}");
-        assert!(r["error"]["message"].as_str().unwrap().contains("ERC 2 error(s)"), "{r}");
+        assert!(
+            r["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("ERC 2 error(s)"),
+            "{r}"
+        );
         let r = export(json!({"draft": "no"}));
         assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
         let dir = e.dir().unwrap().join("output");

@@ -8,14 +8,7 @@ use eak_runtime::command::Command as C;
 use eak_runtime::{Actor, CommandError, CommandRequest, CommandResponse, Engine};
 use std::collections::BTreeMap;
 
-/// ERC-003 is left out: a block alone on a sheet has no supply yet.
-/// ERC-003 is left out: a block alone on a sheet has no supply yet.
-fn assert_no_erc_errors(e: &Engine) {
-    let r = ;
-    let errors: Vec<_> = r
-        .findings
-        .iter()
-        .filter(|f| f.severity == eak_validation::Severity::Error && f.rule_id != "ERC-003")n engine() -> Engine {
+fn engine() -> Engine {
     Engine::in_memory(Project::new("blocks"))
 }
 
@@ -88,6 +81,7 @@ fn assert_values(e: &Engine, want: &[(&str, &str)]) {
     }
 }
 
+/// ERC-003 is left out: a block alone on a sheet has no supply yet.
 fn assert_no_erc_errors(e: &Engine) {
     let r = eak_validation::erc::run(e.project());
     let errors: Vec<_> = r

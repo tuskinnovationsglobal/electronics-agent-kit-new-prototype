@@ -217,7 +217,8 @@ pub fn main_with(args: Vec<String>) -> i32 {
             "--session" => val("--session").map(|v| ctx.session_id = v),
             "--agent" => val("--agent").map(|v| ctx.agent = v),
             "--allow-destructive" => Err(
-                "--allow-destructive is gone: a person runs `eak allow-destructive` in a terminal".into(),
+                "--allow-destructive is gone: a person runs `eak allow-destructive` in a terminal"
+                    .into(),
             ),
             "--propose" => {
                 ctx.apply_mode = crate::proposal::ApplyMode::Propose;

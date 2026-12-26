@@ -42,7 +42,17 @@ fn is(def: &ComponentDef, words: &[&str]) -> bool {
 
 /// Where a supply can enter a schematic.
 fn is_entry(def: &ComponentDef) -> bool {
-    is(def, &["connector", "terminal", "battery", "test point", "header", "solar"])
+    is(
+        def,
+        &[
+            "connector",
+            "terminal",
+            "battery",
+            "test point",
+            "header",
+            "solar",
+        ],
+    )
 }
 
 /// Whether a series part hands a supply on from one of its nets to another.
@@ -54,8 +64,17 @@ fn passes_supply(p: &Project, symbol_id: &str, def: &ComponentDef) -> bool {
             .is_some_and(|ohm| ohm <= SUPPLY_RESISTOR_OHM);
     }
     let through = [
-        "inductor", "ferrite", "diode", "transistor", "mosfet", "fuse", "switch", "relay",
-        "jumper", "transformer", "shunt",
+        "inductor",
+        "ferrite",
+        "diode",
+        "transistor",
+        "mosfet",
+        "fuse",
+        "switch",
+        "relay",
+        "jumper",
+        "transformer",
+        "shunt",
     ];
     is(def, &through)
 }
@@ -219,8 +238,8 @@ pub(crate) fn lone_names(
 fn loads_firmware(pin: &str) -> bool {
     let n = pin.to_ascii_uppercase();
     [
-        "SWD", "SWCLK", "SWDIO", "JTAG", "TCK", "TMS", "TDI", "UPDI", "PDI", "PGC", "PGD",
-        "ICSP", "TX", "RX", "D+", "D-", "USB", "DFU",
+        "SWD", "SWCLK", "SWDIO", "JTAG", "TCK", "TMS", "TDI", "UPDI", "PDI", "PGC", "PGD", "ICSP",
+        "TX", "RX", "D+", "D-", "USB", "DFU",
     ]
     .iter()
     .any(|w| n.contains(w))

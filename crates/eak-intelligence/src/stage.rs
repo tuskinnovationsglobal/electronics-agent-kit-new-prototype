@@ -55,9 +55,7 @@ impl Gate {
                 _ => "readability",
             };
             let mut held = report.findings;
-            held.retain(|f| {
-                f.severity == Severity::Error || HOLDING.contains(&f.rule_id.as_str())
-            });
+            held.retain(|f| f.severity == Severity::Error || HOLDING.contains(&f.rule_id.as_str()));
             rows.push(GateCheck {
                 check,
                 errors: held.len(),
@@ -81,7 +79,12 @@ impl Gate {
             .checks
             .iter()
             .filter(|c| c.errors > 0)
-            .map(|c| format!("{} has {} finding(s) to fix, see {}", c.check, c.errors, c.run))
+            .map(|c| {
+                format!(
+                    "{} has {} finding(s) to fix, see {}",
+                    c.check, c.errors, c.run
+                )
+            })
             .collect();
         let quoted: Vec<String> = self
             .findings

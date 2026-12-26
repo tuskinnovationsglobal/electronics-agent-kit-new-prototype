@@ -124,7 +124,10 @@ fn confirmed(command: &str, phrase: &str) -> Result<String, i32> {
         return Err(1);
     }
     let who = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
-    Ok(format!("human:{}", who.unwrap_or_else(|_| "unknown".into())))
+    Ok(format!(
+        "human:{}",
+        who.unwrap_or_else(|_| "unknown".into())
+    ))
 }
 
 /// `eak allow-destructive [MINUTES]`.
@@ -189,7 +192,9 @@ pub(crate) fn recover_cli(ctx: &CallContext) -> i32 {
         }
         LockState::Unverifiable { reason } => {
             println!("Whether the project is still open cannot be told: {reason}.");
-            println!("Remove the lock only when no EAK is running on this folder, on any computer.");
+            println!(
+                "Remove the lock only when no EAK is running on this folder, on any computer."
+            );
             if let Err(code) = confirmed("recover", "remove the lock") {
                 return code;
             }
@@ -257,7 +262,12 @@ mod tests {
 
     fn place(e: &mut Engine, ctx: &CallContext) -> String {
         let at = json!({"x": 101_600_000, "y": 101_600_000});
-        let r = call(e, ctx, "PlaceSymbol", json!({"component_id": "R_0603", "position": at}));
+        let r = call(
+            e,
+            ctx,
+            "PlaceSymbol",
+            json!({"component_id": "R_0603", "position": at}),
+        );
         r["result"]["created"][0].as_str().expect("placed").into()
     }
 
@@ -301,7 +311,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("eak-grant-{}", uuid::Uuid::new_v4().simple()));
         let file = root.join(FLOW_DIR).join(GRANTS);
         let now = store::now_ms() as u64;
-        let mut add = |by: &str, project: &str, expires: u64| {
+        let add = |by: &str, project: &str, expires: u64| {
             let line = json!({"approved_by": by, "project_id": project, "expires_ms": expires});
             assert!(append_jsonl(&file, &line).is_ok());
         };

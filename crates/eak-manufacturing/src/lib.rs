@@ -241,12 +241,23 @@ pub fn part_blockers(p: &Project) -> Vec<String> {
             continue;
         }
         let mpn = def.mpn.as_deref().unwrap_or("").trim().to_ascii_uppercase();
-        let placeholder = ["NOT-ORDERABLE", "NOT ORDERABLE", "REPRESENTATIVE", "PLACEHOLDER", "TBD"];
+        let placeholder = [
+            "NOT-ORDERABLE",
+            "NOT ORDERABLE",
+            "REPRESENTATIVE",
+            "PLACEHOLDER",
+            "TBD",
+        ];
         if mpn.is_empty() || placeholder.iter().any(|w| mpn.contains(w)) {
             unordered.push(line.clone());
         }
         let source = def.provenance.to_ascii_lowercase();
-        let guessed = ["from memory", "representative", "not a real", "pinout unverified"];
+        let guessed = [
+            "from memory",
+            "representative",
+            "not a real",
+            "pinout unverified",
+        ];
         if guessed.iter().any(|w| source.contains(w)) {
             unchecked.push(line);
         }

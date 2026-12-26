@@ -296,7 +296,14 @@ fn a_part_nobody_can_order_and_a_pinout_from_memory_block_release() {
         def.provenance = "manufacturer datasheet".into();
     }
     assert!(part_blockers(&p).is_empty(), "{:?}", part_blockers(&p));
-    let id = p.schematic.symbols.values().next().unwrap().component_id.clone();
+    let id = p
+        .schematic
+        .symbols
+        .values()
+        .next()
+        .unwrap()
+        .component_id
+        .clone();
     let def = p.library.get_mut(&id).unwrap();
     def.mpn = Some("REPRESENTATIVE-NOT-ORDERABLE".into());
     def.provenance = "ball map typed from memory".into();

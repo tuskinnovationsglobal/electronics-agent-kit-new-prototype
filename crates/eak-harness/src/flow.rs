@@ -714,8 +714,7 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
         let why = "no check sees everything: look at the finished board as a reviewer would";
         return Step::new("verify", "render_board", json!({}), why);
     }
-    let packaged =
-        |clear: bool| output(crate::tools::package_folder(p.revision, clear));
+    let packaged = |clear: bool| output(crate::tools::package_folder(p.revision, clear));
     if !packaged(true) && !packaged(false) {
         let why = match clear {
             true => "nothing holds the release",
@@ -980,7 +979,12 @@ impl Watch {
     }
 
     /// Connections the edit made that nobody may have meant. Cheap, so also on a large board.
-    pub(crate) fn connections(&self, engine: &Engine, tool: &str, created: &[String]) -> Vec<String> {
+    pub(crate) fn connections(
+        &self,
+        engine: &Engine,
+        tool: &str,
+        created: &[String],
+    ) -> Vec<String> {
         let p = engine.project();
         let built = netlist::build(p);
         let mut out: Vec<String> = joined(&built)
@@ -1325,7 +1329,10 @@ mod tests {
             let place = json!({"component_id": "R_0603", "position": {"x": 101_600_000, "y": y}});
             let r = b.ok("PlaceSymbol", place);
             let id = r["created"][0].clone();
-            b.ok("LabelPin", json!({"symbol_id": id, "pin": "1", "name": net}));
+            b.ok(
+                "LabelPin",
+                json!({"symbol_id": id, "pin": "1", "name": net}),
+            );
             let s = &b.e.project().schematic.symbols[id.as_str().unwrap()];
             at.push(b.e.project().pin_position(s, "1").unwrap());
         }
@@ -1348,7 +1355,11 @@ mod tests {
         let mut set = |amps: Value| b.ok("SetNetCurrent", json!({"net": "VIN", "amps": amps}));
         set(json!(2.0));
         set(Value::Null);
-        let about = |r: Release| r.reasons.iter().any(|w| w.contains("current of VIN was declared"));
+        let about = |r: Release| {
+            r.reasons
+                .iter()
+                .any(|w| w.contains("current of VIN was declared"))
+        };
         assert!(about(release(&b.e)));
         b.ok("SetNetCurrent", json!({"net": "VIN", "amps": 2.0}));
         assert!(!about(release(&b.e)));
