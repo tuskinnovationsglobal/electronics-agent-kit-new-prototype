@@ -39,10 +39,19 @@ fn over_mcp(project: &Path, calls: &[(&str, Value)]) -> Vec<Value> {
     }
     drop(stdin);
     let out = child.wait_with_output().unwrap();
-    String::from_utf8(out.stdout)
+    let mut answers: Vec<Value> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["structuredContent"].clone())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // A long read is answered when it is done (ADR-0124): the id says which call it answers.
+    answers.sort_by_key(|a| a["id"].as_u64());
+    let ids: Vec<_> = answers.iter().map(|a| a["id"].as_u64()).collect();
+    let sent: Vec<_> = (0..calls.len() as u64).map(Some).collect();
+    assert_eq!(ids, sent, "one answer for each call");
+    answers
+        .iter()
+        .map(|a| a["result"]["structuredContent"].clone())
         .collect()
 }
 

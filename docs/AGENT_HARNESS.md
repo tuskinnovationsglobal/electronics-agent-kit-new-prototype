@@ -80,8 +80,15 @@ revision, wait for nobody and keep nobody waiting; the answer names the revision
 - Long tools take `max_seconds`. When it is over they answer with `partial: true`, `covered` and
   `not_covered`; `errors` is then `null`. That is not a pass. Call again with more time: finished
   checks are not repeated.
+- A long tool blocks until it is done; that is all most agents need. With `wait_s` it answers after
+  that time at the latest, with its result or with a `job_id`. `job_status {"job_id", "wait_s"}`
+  gives the state (`running`, `done`, `failed`, `cancelled`, `lost`), the phase, and the tool's
+  answer in `answer`; `job_cancel {"job_id"}` stops it. AutoRoute takes `wait_s` too, but as an edit
+  it is not cancelled: `Undo` it. Jobs are kept for a day.
 - `cached: true` means the same input was checked before, in `compute_ms`. The files are in
-  `.eak-cache/` in the project folder, which may be deleted at any time. An export checks again.
+  `%LOCALAPPDATA%\EAK\cache\<project id>\` (Linux `~/.cache/eak/`, macOS `~/Library/Caches/EAK/`),
+  which may be deleted at any time. An export checks again. A `.eak-cache` folder in a project is
+  from an earlier version and not used; `eak info` names it in `unused_cache`.
 
 ## Live synchronisation (terminal → editor)
 

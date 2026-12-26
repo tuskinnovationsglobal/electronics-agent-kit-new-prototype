@@ -40,15 +40,10 @@ pub fn handle_message(ctx: &CallContext, listing: &mut Listing, msg: &Value) -> 
                 .cloned()
                 .unwrap_or(json!({}));
             let env = route::invoke(ctx, name, &args);
-            let is_error = env["ok"] != json!(true);
-            if name == DESCRIBE && !is_error {
+            if name == DESCRIBE && env["ok"] == json!(true) {
                 listing.reveal(env["result"]["name"].as_str().unwrap_or(""));
             }
-            Ok(json!({
-                "content": [{"type": "text", "text": env.to_string()}],
-                "structuredContent": env,
-                "isError": is_error,
-            }))
+            Ok(call_result(env))
         }
         m if m.starts_with("notifications/") => return None,
         _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
@@ -58,6 +53,38 @@ pub fn handle_message(ctx: &CallContext, listing: &mut Listing, msg: &Value) -> 
         Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
         Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
     })
+}
+
+fn call_result(env: Value) -> Value {
+    json!({
+        "content": [{"type": "text", "text": env.to_string()}],
+        "isError": env["ok"] != json!(true),
+        "structuredContent": env,
+    })
+}
+
+/// The tool and arguments of a call that may take minutes and changes nothing: it is answered when
+/// it is done, and the calls after it do not wait for it (ADR-0124).
+fn long_read(msg: &Value) -> Option<(String, Value)> {
+    msg.get("id")?;
+    if msg["method"] != json!("tools/call") {
+        return None;
+    }
+    let name = msg.pointer("/params/name")?.as_str()?;
+    let args = msg.pointer("/params/arguments");
+    let args = args.cloned().unwrap_or(json!({}));
+    let inner = match name == crate::listing::CALL {
+        true => args.get("tool")?.as_str()?,
+        false => name,
+    };
+    crate::tools::can_stop(inner).then(|| (name.to_string(), args.clone()))
+}
+
+/// One message, whole: answers come from several threads.
+fn send(msg: &Value) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{msg}")?;
+    out.flush()
 }
 
 /// Launch registration (ADR-0053): when the launcher set `EAK_AGENT_TOOL`, register the session
@@ -82,8 +109,16 @@ fn try_register(ctx: &CallContext, pending: &Option<Value>) -> bool {
 
 /// Serve MCP on stdin/stdout until EOF, showing the tools of `listing`.
 pub fn serve(ctx: &CallContext, mut listing: Listing) -> std::io::Result<()> {
+    crate::jobs::this_process_lives_on();
+    std::thread::scope(|threads| serve_in(threads, ctx, &mut listing))
+}
+
+fn serve_in<'s, 'e: 's>(
+    threads: &'s std::thread::Scope<'s, 'e>,
+    ctx: &'e CallContext,
+    listing: &mut Listing,
+) -> std::io::Result<()> {
     let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
     let mut launch = crate::weft::launch_registration(|k| std::env::var(k).ok());
     for line in stdin.lock().lines() {
         let line = line?;
@@ -92,7 +127,16 @@ pub fn serve(ctx: &CallContext, mut listing: Listing) -> std::io::Result<()> {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => {
-                let reply = handle_message(ctx, &mut listing, &msg);
+                if let (None, Some((tool, args))) = (&launch, long_read(&msg)) {
+                    threads.spawn(move || {
+                        let result = call_result(route::invoke(ctx, &tool, &args));
+                        let reply = json!({"jsonrpc": "2.0", "id": msg["id"], "result": result});
+                        // A client that is gone needs no answer.
+                        let _ = send(&reply);
+                    });
+                    continue;
+                }
+                let reply = handle_message(ctx, listing, &msg);
                 let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
                 if launch.is_some()
                     && matches!(method, "initialize" | "tools/call")
@@ -107,12 +151,11 @@ pub fn serve(ctx: &CallContext, mut listing: Listing) -> std::io::Result<()> {
             ),
         };
         if let Some(r) = reply {
-            writeln!(out, "{r}")?;
+            send(&r)?;
             if listing.take_changed() {
                 let method = "notifications/tools/list_changed";
-                writeln!(out, "{}", json!({"jsonrpc": "2.0", "method": method}))?;
+                send(&json!({"jsonrpc": "2.0", "method": method}))?;
             }
-            out.flush()?;
         }
     }
     Ok(())

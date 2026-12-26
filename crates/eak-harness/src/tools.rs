@@ -19,7 +19,7 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
-use eak_core::budget::{self, Budget, Stopped};
+use eak_core::budget::{self, Stopped};
 use eak_core::Project;
 use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};
@@ -267,6 +267,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         crate::eyes::tool_specs()
             .into_iter()
             .chain([crate::kicad_export::tool_spec()])
+            .chain(crate::jobs::tool_specs())
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -714,6 +715,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                        "description": "stop after this time and return what was finished, marked partial"}),
             );
         }
+        if let (true, Some(props)) = (
+            can_be_job(&s.name),
+            s.input_schema["properties"].as_object_mut(),
+        ) {
+            props.insert(
+                "wait_s".into(),
+                json!({"type": "integer", "minimum": 0, "maximum": crate::jobs::MAX_WAIT,
+                       "description": "answer after this time with a job_id if it still runs; omit to wait for the result"}),
+            );
+        }
     }
     v
 }
@@ -741,8 +752,20 @@ fn time_limit(tool: &str, args: &Value) -> Option<u64> {
     Some(asked.unwrap_or(*default).clamp(1, MAX_SECONDS))
 }
 
+/// Tools that can run as a job: the long ones, and AutoRoute.
+pub(crate) fn can_be_job(tool: &str) -> bool {
+    can_stop(tool) || tool == "AutoRoute"
+}
+
+/// Tools a cancelled job stops.
+pub(crate) fn can_stop(tool: &str) -> bool {
+    LIMITED.iter().any(|(name, _)| *name == tool)
+}
+
 /// Tools outside the reading categories that change no design either.
-const READS: [&str; 18] = [
+const READS: [&str; 20] = [
+    crate::jobs::STATUS,
+    crate::jobs::CANCEL,
     "design_spec_schema",
     "design_procedure",
     "design_spec_get",
@@ -897,9 +920,10 @@ pub fn handle_queued(
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let limit = time_limit(tool, args);
-    let budget = Budget::new(limit.map(Duration::from_secs));
-    let shelf = spec.as_ref().is_some_and(reads_only);
-    let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
+    let time = limit.map(Duration::from_secs);
+    let saved = engine.dir().map(|_| engine.project().id.clone());
+    let budget = crate::jobs::budget(time, saved.as_deref(), ctx.job.as_deref());
+    let shelf = saved.filter(|_| spec.as_ref().is_some_and(reads_only));
     let mut call = || match &spec {
         None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
@@ -1053,6 +1077,7 @@ fn log_call(
         "cached": out["cached"],
         "partial": out.pointer("/result/partial"),
         "error_message": message,
+        "unused_cache": out.pointer("/result/unused_cache"),
         // Tells equal calls from different ones without writing down what was sent.
         "args_sha256": crate::design::fingerprint(args),
     });
@@ -1096,6 +1121,10 @@ fn dispatch(
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
         Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
+        Category::Task if [crate::jobs::STATUS, crate::jobs::CANCEL].contains(&&*spec.name) => {
+            let saved = engine.dir().map(|_| engine.project().id.as_str());
+            crate::jobs::dispatch(saved, &spec.name, args)
+        }
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),
@@ -1725,6 +1754,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "id": p.id,
             "name": p.name,
             "dir": engine.dir(),
+            "unused_cache": engine.dir().and_then(crate::cache::old_folder),
             "revision": p.revision,
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),
@@ -2037,7 +2067,7 @@ mod tests {
     #[test]
     fn a_stopped_check_is_never_a_pass() {
         let mut e = Engine::in_memory(Project::new("stopped"));
-        let over = Budget::new(Some(Duration::ZERO));
+        let over = budget::Budget::new(Some(Duration::ZERO));
         let r = budget::run(&over, || run_checks(&mut e, "all"));
         let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
         assert_eq!(v["partial"], true, "{v}");
