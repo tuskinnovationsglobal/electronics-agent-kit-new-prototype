@@ -85,6 +85,8 @@ export const AGENT_IPC = [
   "weft_state",
   "agent_session_index_error",
   "agent_readiness",
+  "agent_tool_install",
+  "agent_setup_check",
 ] as const;
 
 // Terminal workspace commands: must match `TERMINAL_COMMANDS` in src-tauri/src/terminal.rs.
@@ -139,6 +141,10 @@ export const IPC_COMMANDS = [
   "model_set_default",
   "model_export_config",
   "model_import_config",
+  "provider_sign_in_start",
+  "provider_sign_in_finish",
+  "provider_sign_in_cancel",
+  "open_web_page",
   "library_components",
   "library_search",
   "library_footprint_candidates",
@@ -379,6 +385,13 @@ export const api = {
   setDefaultProvider: (id: string) => call<ProviderView[]>("model_set_default", { id }),
   exportProviders: () => call<string>("model_export_config"),
   importProviders: (json: string) => call<ProviderView[]>("model_import_config", { json }),
+  // Browser sign-in to a model provider (src-tauri/src/signin.rs, ADR-0087). The key goes from the
+  // provider to the OS credential store; it never comes here. `finish` answers when the browser is done.
+  providerSignInStart: (provider: string) => call<{ url: string; opened: boolean }>("provider_sign_in_start", { provider }),
+  providerSignInFinish: (provider: string) => call<ProviderView>("provider_sign_in_finish", { provider }),
+  providerSignInCancel: () => call<void>("provider_sign_in_cancel"),
+  /** Open a page EAK itself links to in the system browser; other addresses are refused. */
+  openWebPage: (url: string) => call<void>("open_web_page", { url }),
   libraryComponents: () => call<LibraryEntry[]>("library_components"),
   librarySearch: (query: string, category: string, source: string) => call<LibraryPart[]>("library_search", { query, category, source }),
   libraryFootprintCandidates: (componentId: string) => call<FootprintCandidate[]>("library_footprint_candidates", { component_id: componentId }),
@@ -500,6 +513,11 @@ export const api = {
   agentToolConnect: (tool: string) => call<ToolStatus>("agent_tool_connect", { tool }),
   agentToolDisconnect: (tool: string) => call<ToolStatus>("agent_tool_disconnect", { tool }),
   agentToolLogin: (tool: string) => call<TerminalSessionInfo>("agent_tool_login", { tool }),
+  /** Run the vendor's own install command in a tab of the Terminal workspace. */
+  agentToolInstall: (tool: string) => call<TerminalSessionInfo>("agent_tool_install", { tool }),
+  /** How the install or sign-in in that terminal tab is going, checked with the tool itself. */
+  agentSetupCheck: (tool: string, session: number, kind: "install" | "sign_in", already: boolean) =>
+    call<{ state: "waiting" | "done" | "unverified" | "failed"; detail: string }>("agent_setup_check", { tool, session, kind, already }),
   agentToolLaunch: (tool: string, surface: AgentSurface, prompt: string | null) =>
     call<AgentSession>("agent_tool_launch", { tool, surface, prompt }),
   agentSessions: () => call<AgentSession[]>("agent_sessions"),

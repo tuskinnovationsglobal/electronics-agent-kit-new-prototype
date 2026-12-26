@@ -144,8 +144,3 @@
 .ag-chat-advanced > summary { cursor: pointer; user-select: none; }
 .ag-chat-advanced > * + * { margin-top: var(--s-half); }
 .ag-setup { max-width: 860px; margin: var(--s-2) 0; }
-.ag-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-1h); }
-.ag-setup-card { display: flex; flex-direction: column; padding: var(--s-1h); border: var(--border) solid var(--line-strong); border-radius: var(--r-2); background: var(--bg-panel); }
-.agents-ws .ag-setup-card h3 { font-size: var(--fs-md); letter-spacing: normal; text-transform: none; color: var(--fg); }
-.ag-setup-card > p { flex: 1; }
-.ag-setup-more { display: flex; gap: var(--s-2); margin-top: var(--s-1h); }

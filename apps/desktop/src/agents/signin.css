@@ -1,0 +1,17 @@
+/* Ways to connect an agent (SignInList.tsx), in the Agents workspace and in Settings. */
+.si { display: grid; gap: var(--s-2); max-width: 760px; }
+.si h3, .agents-ws .si h3 { display: flex; align-items: center; gap: var(--s-1); margin: 0 0 var(--s-half); font-size: var(--fs-md); letter-spacing: normal; text-transform: none; color: var(--fg); }
+.si p { margin: 0 0 var(--s-1); }
+.si-list { list-style: none; margin: 0; padding: 0; border: var(--border) solid var(--line); border-radius: var(--r-2); background: var(--bg-panel); }
+.si-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-1) var(--s-1h); }
+.si-row + .si-row { border-top: var(--border) solid var(--line); }
+.si-text { display: grid; gap: var(--s-half); min-width: 0; }
+.si-name { display: flex; align-items: center; gap: var(--s-1); }
+.si-detail { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.si-command { display: flex; align-items: baseline; gap: var(--s-1); font-size: var(--fs-sm); }
+.si-command code { user-select: all; overflow-wrap: anywhere; }
+.si-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-1); flex-shrink: 0; }
+.si-key .si-actions { justify-content: flex-start; }
+.si-more > summary { cursor: pointer; padding: var(--s-half) 0; }
+.si-more > .si-list { margin-top: var(--s-half); }
+@media (max-width: 720px) { .si-row { flex-direction: column; align-items: stretch; } .si-actions { justify-content: flex-start; } }

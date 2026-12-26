@@ -81,12 +81,18 @@ pub struct RuntimeCapabilities {
 }
 
 /// One row of Settings › AI tools.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolStatus {
     pub id: String,
     pub label: String,
     /// Install page of the tool, for the "not found" row.
     pub install_url: String,
+    /// The vendor's own one-line install command for this OS, when it documents one.
+    pub install_command: Option<String>,
+    /// What the person should know before signing in (which account, what to choose).
+    pub sign_in_note: Option<String>,
+    /// The tool has a command that says whether it is signed in. Without one EAK never says it is.
+    pub reports_sign_in: bool,
     pub binary: Option<String>,
     pub version: Option<String>,
     /// Found, ran, and not known to be signed out.
@@ -167,6 +173,19 @@ pub trait AgentTool: Send + Sync {
     /// Executable name looked up on `PATH`.
     fn program(&self) -> &'static str;
     fn install_url(&self) -> &'static str;
+    /// The vendor's own one-line install command for this OS, copied from its documentation: for
+    /// PowerShell on Windows, for a POSIX shell elsewhere.
+    fn install_command(&self) -> Option<&'static str> {
+        None
+    }
+    /// What the person should know before signing in.
+    fn sign_in_note(&self) -> Option<&'static str> {
+        None
+    }
+    /// True when [`AgentTool::auth`] asks a status command of the tool.
+    fn reports_sign_in(&self) -> bool {
+        false
+    }
 
     /// Environment variables that this tool uses instead of its own sign-in. EAK asks only whether
     /// one is set; it never uses, stores or shows a value (ADR-0010, ADR-0017).
@@ -259,6 +278,9 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
         id: tool.id().into(),
         label: tool.label().into(),
         install_url: tool.install_url().into(),
+        install_command: tool.install_command().map(str::to_string),
+        sign_in_note: tool.sign_in_note().map(str::to_string),
+        reports_sign_in: tool.reports_sign_in(),
         binary: None,
         version: None,
         available: false,
@@ -431,6 +453,37 @@ pub fn login_plan(tool: &dyn AgentTool, bin: &Path, cwd: &Path) -> Result<Launch
     })
 }
 
+/// The vendor's install command, to run in a terminal tab where the person can watch it. Only the
+/// fixed command of the adapter is ever run: nothing from the UI reaches the shell.
+pub fn install_plan(tool: &dyn AgentTool, cwd: &Path) -> Result<LaunchPlan, String> {
+    let command = tool.install_command().ok_or_else(|| {
+        format!(
+            "EAK knows no install command for {}; see {}",
+            tool.label(),
+            tool.install_url()
+        )
+    })?;
+    let shell: &[&str] = if cfg!(windows) {
+        &[
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+        ]
+    } else {
+        &["/bin/sh", "-c"]
+    };
+    let mut argv: Vec<String> = shell.iter().map(|s| s.to_string()).collect();
+    argv.push(command.into());
+    Ok(LaunchPlan {
+        argv,
+        env: vec![],
+        cwd: cwd.to_path_buf(),
+        surface: Surface::Terminal,
+    })
+}
+
 /// The command EAK registers: `eak-mcp --project <dir> --agent <tool>`.
 pub fn server_command(server: &Path, project: &Path, agent: &str) -> Vec<String> {
     vec![
@@ -526,9 +579,28 @@ mod tests {
             "x"
         )
         .is_err());
-        assert!(login_plan(gemini, Path::new("/opt/gemini"), Path::new("/w")).is_err());
+        // Gemini CLI has no login command: its sign-in is the first screen of `gemini` itself.
+        let first_run = login_plan(gemini, Path::new("/opt/gemini"), Path::new("/w")).unwrap();
+        assert_eq!(first_run.argv, vec!["/opt/gemini"]);
         let login = login_plan(claude, Path::new("/opt/claude"), Path::new("/w")).unwrap();
         assert_eq!(login.argv, vec!["/opt/claude", "auth", "login"]);
         assert!(find_tool(&tools, "nope").is_err());
+    }
+
+    #[test]
+    fn every_tool_can_be_installed_and_signed_in_without_a_key() {
+        for t in builtin_tools() {
+            let id = t.id();
+            let st = probe(t.as_ref(), &Locator::only(vec![]), None);
+            assert!(st.can_login, "{id}: has a sign-in to start");
+            assert!(st.install_url.starts_with("https://"), "{id}");
+            let command = st.install_command.expect(id);
+            assert!(!command.contains('\n'), "{id}: one line");
+            let plan = install_plan(t.as_ref(), Path::new("/w")).unwrap();
+            assert_eq!(plan.argv.last(), Some(&command));
+            assert_eq!(plan.argv[0].contains("powershell"), cfg!(windows), "{id}");
+            // Tools that cannot say whether they are signed in explain what to do instead.
+            assert!(st.reports_sign_in || st.sign_in_note.is_some(), "{id}");
+        }
     }
 }

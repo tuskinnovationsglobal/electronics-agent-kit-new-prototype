@@ -29,6 +29,7 @@ pub mod parts;
 pub mod proposal;
 pub mod readiness;
 pub mod resources;
+pub mod signin;
 pub mod sync;
 pub mod terminal;
 pub mod workspace;
@@ -1617,7 +1618,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 126] = [
+pub const IPC_COMMANDS: [&str; 130] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1724,6 +1725,10 @@ pub const IPC_COMMANDS: [&str; 126] = [
     "model_set_default",
     "model_export_config",
     "model_import_config",
+    "provider_sign_in_start",
+    "provider_sign_in_finish",
+    "provider_sign_in_cancel",
+    "open_web_page",
     "resource_profile",
     "performance_settings",
     "set_performance_settings",
@@ -2178,6 +2183,7 @@ pub fn run() {
             // Find out once, in the background, what can answer in the Agents panel (ADR-0075). A
             // panel opened meanwhile waits for this probe instead of starting its own.
             app.manage(readiness::ReadinessState::system());
+            app.manage(signin::SignInState::system());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle.state::<readiness::ReadinessState>();
@@ -2214,6 +2220,10 @@ pub fn run() {
             models::cmd::model_set_default,
             models::cmd::model_export_config,
             models::cmd::model_import_config,
+            signin::cmd::provider_sign_in_start,
+            signin::cmd::provider_sign_in_finish,
+            signin::cmd::provider_sign_in_cancel,
+            signin::cmd::open_web_page,
             cmd::domain_classification,
             cmd::requirements_report,
             cmd::intelligence_summary,
@@ -2331,6 +2341,8 @@ pub fn run() {
             agents::cmd::weft_state,
             agents::cmd::agent_session_index_error,
             readiness::cmd::agent_readiness,
+            agents::cmd::agent_tool_install,
+            readiness::cmd::agent_setup_check,
             conversations::cmd::chat_list_conversations,
             conversations::cmd::chat_create_conversation,
             conversations::cmd::chat_get_conversation,

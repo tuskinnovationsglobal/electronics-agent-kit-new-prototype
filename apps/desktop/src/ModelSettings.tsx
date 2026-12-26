@@ -3,7 +3,8 @@
 // keep their own sign-in and EAK never reads their credentials.
 //
 // The connect flow is three plain steps for an electronics engineer: choose a provider from a
-// short list, paste the API key, press Connect. Connect saves and runs the backend's staged
+// short list, sign in on its web page (ADR-0087; only OpenRouter offers that to other programs) or
+// paste the API key, press Connect. Connect saves and runs the backend's staged
 // test, which also lists the provider's models; the engineer then picks a model from that list
 // (picking saves and tests again). Rarely needed fields sit under "Advanced". Provider types and
 // their endpoints come from the backend catalog. Keys go straight to the OS credential store
@@ -11,11 +12,15 @@
 // `has_key`. A provider shows "Connected" only after the backend's test streamed a real reply.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { ExternalUrl } from "./ExternalUrl";
+import { ERROR_TITLES, resultSummary } from "./connectionText";
+import { WebPage } from "./ExternalUrl";
+import { KEY_PAGES } from "./links";
 import { PerformancePanel } from "./PerformancePanel";
 import { confirmed } from "./confirm";
+import { OpenRouterButton, OpenRouterWait } from "./agents/SignInList";
+import { running, useProgress } from "./agents/signIn";
 import { isChatModel } from "./agents/readiness";
-import type { ConnectionReport, ErrorClass, ModelInfo, ProfileInput, ProviderSpec, ProviderView, StatusState } from "./types";
+import type { ConnectionReport, ModelInfo, ProfileInput, ProviderSpec, ProviderView, StatusState } from "./types";
 
 interface Draft {
   id: string | null;
@@ -29,41 +34,6 @@ interface Draft {
   key: string;
   hasKey: boolean;
 }
-
-export const ERROR_TITLES: Record<ErrorClass, string> = {
-  missing_api_key: "API key required",
-  invalid_api_key: "Invalid API key",
-  authentication_failed: "Authentication failed",
-  unsupported_model: "Unsupported model",
-  invalid_base_url: "Invalid base URL",
-  network_error: "Network error",
-  timeout: "Request timed out",
-  rate_limited: "Rate limit exceeded",
-  provider_unavailable: "Provider unavailable",
-  request_rejected: "Request rejected",
-  invalid_response: "Invalid response",
-  invalid_configuration: "Invalid configuration",
-  not_implemented: "Not implemented",
-  cancelled: "Cancelled",
-};
-
-/** What to do next, in plain words, for each failure class. */
-export const NEXT_STEP: Record<ErrorClass, string> = {
-  missing_api_key: "Paste your API key and press Connect.",
-  invalid_api_key: "The provider did not accept this key. Check that you copied all of it, or create a new key.",
-  authentication_failed: "The provider refused the sign-in. Check that the key belongs to an active account.",
-  unsupported_model: "Your account cannot use this model. Choose another model.",
-  invalid_base_url: "The server address is wrong. Check it and try again.",
-  network_error: "EAK could not reach the provider. Check your internet connection, or that the model program is running on this computer.",
-  timeout: "The provider did not answer in time. Try again.",
-  rate_limited: "The provider is limiting requests, or the account is out of credit. Wait a minute or check your plan.",
-  provider_unavailable: "The provider's service is not working right now. Try again later.",
-  request_rejected: "The provider refused the test message. Check the model and your account limits.",
-  invalid_response: "The server did not answer like this provider type. Check the provider and the server address.",
-  invalid_configuration: "Some settings are missing. Check the provider, key and model.",
-  not_implemented: "EAK cannot use this provider yet. Choose another one.",
-  cancelled: "The test was stopped. Press Connect to try again.",
-};
 
 const STATUS_NAMES: Record<StatusState, string> = {
   untested: "Not tested yet",
@@ -80,6 +50,7 @@ export function statusLabel(p: ProviderView): string {
 
 /** The short list shown first, in this order; everything else is under "Other provider". */
 const FEATURED: Record<string, string> = {
+  openrouter: "OpenRouter: sign in, no API key needed",
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI (GPT)",
   google: "Google Gemini",
@@ -87,20 +58,6 @@ const FEATURED: Record<string, string> = {
   lmstudio: "LM Studio: a model on this computer",
 };
 const FEATURED_ORDER = Object.keys(FEATURED);
-
-/**
- * Where to create an API key, shown with `ExternalUrl` as text with a Copy button (the webview
- * opens no external links). Only addresses we are sure of; a provider without one gets no hint
- * rather than a guess.
- */
-export const KEY_PAGES: Record<string, string> = {
-  anthropic: "https://console.anthropic.com/settings/keys",
-  openai: "https://platform.openai.com/api-keys",
-  google: "https://aistudio.google.com/app/apikey",
-  openrouter: "https://openrouter.ai/keys",
-  mistral: "https://console.mistral.ai/api-keys",
-  groq: "https://console.groq.com/keys",
-};
 
 const fmtTokens = (n: number | null) => (n == null ? "unknown" : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 const yesNo = (b: boolean | null) => (b == null ? "unknown" : b ? "yes" : "no");
@@ -111,14 +68,6 @@ export function mergeModels(spec: ProviderSpec | undefined, discovered: ModelInf
   for (const m of spec?.models ?? []) byId.set(m.id, m);
   for (const m of discovered) byId.set(m.id, m);
   return [...byId.values()];
-}
-
-/** One plain sentence for a connection test result. */
-export function resultSummary(r: ConnectionReport): string {
-  if (r.ok) return "Connected. The model answered a test message.";
-  if (r.state === "authenticated") return "Key accepted. Now choose a model.";
-  if (r.error_class) return `Could not connect: ${ERROR_TITLES[r.error_class]}. ${NEXT_STEP[r.error_class]}`;
-  return `Could not connect. ${r.message}`;
 }
 
 function draftFor(p: ProviderView): Draft {
@@ -265,6 +214,20 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
       if (now) setDraft(draftFor(now));
     });
 
+  // The browser sign-in saved the key and tested the connection: show what it found.
+  const signIn = useProgress().openrouter;
+  useEffect(() => {
+    if (!signIn?.profile || running(signIn)) return;
+    void reload()
+      .then((list) => {
+        const p = list.find((x) => x.id === signIn.profile);
+        if (!p) return;
+        setDraft((d) => (d?.provider === p.provider && (!d.id || d.id === p.id) ? draftFor(p) : d));
+        setDiscovered(p.models);
+      })
+      .catch((e) => setError(String(e)));
+  }, [signIn, reload]);
+
   // Picking a model from the provider's list saves it and tests again.
   const pickModel = (id: string) => {
     if (!draft) return;
@@ -338,11 +301,34 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
   const keyRequired = spec?.auth === "api_key";
   const needsAddress = spec?.group === "custom";
   const keyPage = spec ? KEY_PAGES[spec.id] : undefined;
+  const signsIn = spec?.id === "openrouter";
+  const keyField = spec && draft && keyRequired && (
+    <>
+      <label>
+        {signsIn ? "Paste your API key" : "2. Paste your API key"}
+        <input
+          type="password"
+          autoComplete="off"
+          value={draft.key}
+          placeholder={draft.hasKey ? "Saved on this computer (leave empty to keep it)" : "Paste the key here"}
+          onChange={(e) => setDraft({ ...draft, key: e.target.value })}
+        />
+      </label>
+      {keyPage && (
+        <p aria-label="Where to get a key">
+          <span className="muted">No key yet? </span>
+          <WebPage url={keyPage} label={`Get a key from ${spec.name}`} />
+        </p>
+      )}
+    </>
+  );
   // Connect stays disabled until the required inputs are there, and says why.
   const missing = !spec
     ? "Choose a provider first."
     : keyRequired && !draft?.key.trim() && !draft?.hasKey
-      ? "Paste your API key first."
+      ? spec.id === "openrouter"
+        ? "Sign in first, or paste an API key."
+        : "Paste your API key first."
       : needsAddress && !draft?.base_url.trim()
         ? "Enter the server address first."
         : null;
@@ -475,22 +461,28 @@ export function ModelSettings({ onClose, start }: { onClose: () => void; start?:
               )}
               {otherOpen && spec?.note && <p className="muted">{spec.note}</p>}
             </fieldset>
-            {spec && keyRequired && (
-              <label>
-                2. Paste your API key
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={draft.key}
-                  placeholder={draft.hasKey ? "Saved on this computer (leave empty to keep it)" : "Paste the key here"}
-                  onChange={(e) => setDraft({ ...draft, key: e.target.value })}
-                />
-              </label>
+            {signsIn && (
+              <div className="si" aria-label="Sign in with OpenRouter">
+                <p>
+                  <strong>2. Sign in</strong> <span className="muted">{signIn ? signIn.detail : "Your browser opens the OpenRouter page. One account gives you models from many companies; you pay OpenRouter for what you use."}</span>
+                </p>
+                <div className="row">
+                  <OpenRouterButton progress={signIn} again={draft.hasKey} />
+                  <OpenRouterWait progress={signIn} />
+                </div>
+              </div>
             )}
-            {spec && keyRequired && keyPage && (
-              <p aria-label="Where to get a key">
-                <span className="muted">No key yet? Create one on the provider's </span>
-                <ExternalUrl url={keyPage} label="API key page" />
+            {signsIn ? (
+              <details className="advanced">
+                <summary>Use an API key instead</summary>
+                {keyField}
+              </details>
+            ) : (
+              keyField
+            )}
+            {(spec?.id === "anthropic" || spec?.id === "openai") && (
+              <p className="muted">
+                {spec.name} lets other programs in only with an API key. To use your {spec.id === "anthropic" ? "Claude plan, sign in with Claude Code" : "ChatGPT plan, sign in with Codex"} in the Agents workspace instead.
               </p>
             )}
             {spec?.group === "local" && <p className="muted">Start {spec.name.replace(/ \(local\)$/, "")} on this computer first, then press Connect.</p>}

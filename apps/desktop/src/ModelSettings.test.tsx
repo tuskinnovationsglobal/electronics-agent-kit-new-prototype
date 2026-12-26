@@ -7,6 +7,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
+import { resetSignIns } from "./agents/signIn";
 import { ModelSettings } from "./ModelSettings";
 import type { ConnectionReport, ModelInfo, ProviderSpec, ProviderView } from "./types";
 
@@ -55,6 +56,7 @@ const CATALOG: ProviderSpec[] = [
     base_url: "https://api.anthropic.com",
     models: [model("claude-opus-5-5", { name: "Claude Opus 5.5", tools: true, source: "catalog" })],
   }),
+  spec({ id: "openrouter", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1" }),
   spec({ id: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1" }),
   spec({ id: "ollama", name: "Ollama (local)", group: "local", kind: "ollama", base_url: "http://localhost:11434", base_url_editable: true, auth: "optional_api_key" }),
   spec({
@@ -123,6 +125,7 @@ function view(p: Record<string, any>, hasKey: boolean): ProviderView {
 
 beforeEach(() => {
   calls = [];
+  resetSignIns();
   providers = [];
   modelListFails = false;
   performanceFails = false;
@@ -146,6 +149,15 @@ beforeEach(() => {
         const prev = providers.find((x) => x.id === args.profile.id);
         const v = view(args.profile, Boolean(args.api_key) || (prev?.has_key ?? false));
         providers = [...providers.filter((x) => x.id !== v.id), v];
+        return v;
+      }
+      case "open_web_page":
+        return null;
+      case "provider_sign_in_start":
+        return { url: "https://openrouter.ai/auth?state=x", opened: true };
+      case "provider_sign_in_finish": {
+        const v = view({ id: "or-1", label: "OpenRouter", provider: "openrouter", kind: "open_ai_compatible" }, true);
+        providers = [v];
         return v;
       }
       case "model_list_models":
@@ -200,6 +212,7 @@ describe("model provider sign-in", () => {
     const radios = within(form).getAllByRole("radio") as HTMLInputElement[];
     // The short list comes first in its own order, then "Other".
     expect(radios.map((r) => r.closest("label")!.textContent)).toEqual([
+      "OpenRouter: sign in, no API key needed",
       "Anthropic (Claude)",
       "OpenAI (GPT)",
       "Ollama: a model on this computer",
@@ -222,7 +235,8 @@ describe("model provider sign-in", () => {
     await openPanel();
     await choose("Anthropic (Claude)");
     expect(connectButton().title).toBe("Paste your API key first.");
-    expect(screen.getByLabelText("Where to get a key").textContent).toContain("https://console.anthropic.com/settings/keys");
+    fireEvent.click(screen.getByRole("button", { name: "Get a key from Anthropic" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "open_web_page")?.args).toEqual({ url: "https://console.anthropic.com/settings/keys" }));
     expect(screen.queryByLabelText("Server address")).toBeNull();
     expect(screen.queryByLabelText(/^3\. Model/)).toBeNull();
     fireEvent.click(screen.getByText("Advanced"));
@@ -231,6 +245,18 @@ describe("model provider sign-in", () => {
     expect(screen.queryByLabelText("Organization ID (optional)")).toBeNull();
     await choose("OpenAI (GPT)");
     expect(screen.getByLabelText("Organization ID (optional)")).toBeTruthy();
+  });
+
+  it("OpenRouter signs in on its web page: no key is asked, and Connected follows the test", async () => {
+    pickedModel = "vendor/model";
+    await openPanel();
+    await choose("OpenRouter: sign in, no API key needed");
+    expect(connectButton().title).toBe("Sign in first, or paste an API key.");
+    expect((screen.getByLabelText("Paste your API key").closest("details") as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with OpenRouter" }));
+    await waitFor(() => expect(screen.getByLabelText("Status of OpenRouter").textContent).toBe("Connected"));
+    expect(calls.map((c) => c.cmd).filter((c) => /sign_in|test_conn/.test(c))).toEqual(["provider_sign_in_start", "provider_sign_in_finish", "model_test_connection"]);
+    expect(saves()).toEqual([]);
   });
 
   it("Connect saves and tests in one step: key sent once, never rendered back, plain result", async () => {

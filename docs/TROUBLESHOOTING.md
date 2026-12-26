@@ -45,10 +45,16 @@ expected there.
 **Settings › AI tools shows a tool as not found, not signed in, unknown or unsupported**
 `crates/eak-agents` looks for installed CLIs (Claude Code, Codex, ...) and asks each one for its
 sign-in state with the tool's own command.
-- Not found: install the tool and put it on `PATH`.
-- Not signed in: sign in through the tool itself. EAK stores no key for it.
+- Not found: press *Install* in the list above the table, or install the tool and put it on `PATH`.
+- Not signed in: press *Sign in with …*. It runs the tool's own sign-in in the Terminal workspace; EAK stores no key for it.
 - Unknown: the tool did not say, and EAK does not guess.
 - Unsupported: EAK has no confirmed flag for that action with that tool, so it does not try one.
+
+**Sign in with OpenRouter does not finish**
+The browser comes back to `http://localhost:<port>/callback`, which EAK answers for five minutes.
+- No page opened: use *Copy the address* and open it yourself, on the same computer.
+- The browser shows an error for `localhost`: a proxy or security program blocks it. Sign in again, or use an API key.
+- Signed in, but the test failed: the row says why, for example an account without credit.
 
 **Terminal sessions have no harness variables**
 Sessions get `EAK_HARNESS_SOCKET` and `EAK_HARNESS_TOKEN_FILE` only when the app's harness
