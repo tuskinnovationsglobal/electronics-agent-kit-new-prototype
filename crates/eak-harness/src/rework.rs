@@ -1227,7 +1227,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         "apply_complete",
         json!({"plan_id": plan_id}),
     )?;
-    let checks = run_checks(engine, "all")?;
+    let checks = run_checks(engine, "all", &json!({}))?;
     Ok(json!({
         "plan_id": plan_id,
         "applied": applied,

@@ -110,6 +110,7 @@ fn colliding_ids_get_a_deterministic_suffix() {
         measured: None,
         required: None,
         suggested_fix: None,
+        trace: Default::default(),
     };
     let r = Report::new(
         "DRC",

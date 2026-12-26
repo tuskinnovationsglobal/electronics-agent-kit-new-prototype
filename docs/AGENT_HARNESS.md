@@ -193,7 +193,7 @@ a larger y is higher. The board is always described as seen from its top side, b
 | `read` | none | `project_info`, `list_symbols`, `get_component`, `list_footprints`, `get_board`, `get_connectivity`, `get_history`, `get_design_summary`, `get_requirements`, `get_netlist`, `list_library_components`, `search_parts`, `describe_part`, `list_circuit_blocks`, `describe_circuit_block`, `classify_domain`, `render_schematic` (writes only `output/schematic-rev-N/`), `render_board` (writes only `output/board-rev-N/`), `export_kicad` (writes only `output/kicad-rev-N/`), `calc_*` (incl. `calc_copper_trace_width`, `calc_copper_voltage_drop`: every input explicit; `calc_impedance`: width and gap for a target on each layer of the stack-up), `power_analysis`, `spacing_tables`, `thermal_analysis`, `fab_profile` |
 | `design` | one new revision (needs `expected_revision`) | one tool per EAK command (`PlaceSymbol`, `ConnectPins`, `SyncSchematicToPcb`, `SetBoardOutline`, `MoveFootprint`, `AddTrack`, `AddVia`, `AddZone`, `AutoRoute`, `StitchZones`, `Batch`, ...), `add_circuit_block` (the `AddCircuitBlock` command: a computed USB-C, LDO, MCU, I2C, LED, crystal, reset or divider circuit; `docs/agents/CIRCUIT_BLOCKS.md`), `import_ses`, `import_kicad_part`, `make_part` (a part from a package name and a pin table), `Undo`, `Redo` |
 | `simulation` | none (ngspice on a snapshot) | `simulation_status`, `run_simulation` |
-| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
+| `validation` | stores evidence only | `run_check` (`erc`, `drc`, `mech`, `dfm`, `all`; causes first, with filters, ADR-0128), `run_gates` (fail-closed gates, ADR-0021; only PASS passes; `fab_profile` is optional, see "Board flow"), `schematic_readability` (SCH-001..015, ADR-0073) |
 | `manufacturing` | writes `output/rev-N/` or, for a draft, `output/rev-N-DRAFT-not-for-fabrication/`; nothing while a check has errors | `export_manufacturing` |
 | `flow` | spec/plan/claim/report records in `design-flow/`; `design_apply` = one new revision | `design_spec_set`, `design_spec_get`, `design_plan`, `design_apply`, `design_validate`, `design_claim`, `design_iteration_log`, `design_report` (ADR-0020; loop in `docs/agents/AUTONOMOUS_DESIGN.md`) |
 | `rework` | evidence in `rework/<session>/`; `rework_apply` = one revision per repair after human approval (`eak rework approve`) | `rework_inspect`, `rework_baseline`, `rework_audit`, `rework_protect`, `rework_plan`, `rework_apply`, `rework_report` (ADR-0022; loop in `docs/agents/REWORK.md`) |
@@ -350,12 +350,25 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    `StitchZones {"net":"GND"}`: via + short track for each GND SMD pad with no via of
    its net within 1.5 mm, and a stitching via for each pour island without one. Islands that
    touch no GND copper are dropped from the fill as dead copper.
-4. `run_check all`; fix what it reports, supply what `not_checked` asks for, and repeat. Nothing here certifies
+4. `run_check all`. Read `causes` first: each says how many findings it explains, which gates it
+   blocks and, in `run`, the call that fixes it. Fix a cause, run again; supply what `not_checked`
+   asks for. See "Reading a check report". Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
    capabilities (1-2 layers); `"eak_multilayer"` holds a 3-6 layer board to EAK's own defaults,
    which are no fabricator's figures. Without the argument the profile the project declares (`SetManufacturing`,
    `fabricator_profile`) is used, and one EAK has no data for (or `"none"`) leaves the capability
    gate UNKNOWN.
+
+**Reading a check report** (ADR-0128). The counts are always those of the whole report, and a gate
+reads every finding, shown or not. By default a report holds its causes and the first findings of
+each. Ask for more: `{"check":"drc","cause":"C-1a2b3c4d"}` for all findings of a cause, `rules`,
+`net`, `owner` (an agent name), `zone` (a schematic sheet) and `introduced_since` (a revision) as
+filters (`rules` on a DRC makes it a partial run, see above), `not_evaluated` with a rule id for the whole list of what that rule could not judge,
+`"full":true` for everything. `owner` is the author of the object (ADR-0131);
+`introduced_at_revision` and `introduced_by` say which edit brought it, `introduced_estimated` that
+no earlier report confirms it, and `introduced_after_revision` that several edits come into
+question. Findings on another agent's objects are that agent's to fix. *Stitching pending* is the
+normal state between pouring and `StitchZones`; it still holds the release.
 
 What the checks assume: ground nets (`GND*`, `*GND`, `VSS`, `0V`) are 0 V unless you declare
 another voltage. `supply_voltage_max` is compared directly with the part's supply rail, not derated.

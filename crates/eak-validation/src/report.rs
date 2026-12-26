@@ -1,6 +1,7 @@
 //! Revision-bound verification evidence (Spec §9; Execution Instructions §9.1).
 //! A report always lists what was NOT checked; "no errors" never means "design correct".
 
+use crate::causes::Cause;
 use crate::state::{
     subsystem_of, CheckState, Currency, Detectability, Likelihood, RiskRecord, RuleResult,
     Severity as RiskSeverity,
@@ -66,6 +67,46 @@ pub struct Finding {
     /// Suggested correction in engineering language; never a guarantee of correctness.
     #[serde(default)]
     pub suggested_fix: Option<String>,
+    /// Cause, net, sheet, owner and origin (ADR-0128); written beside the fields above.
+    #[serde(flatten)]
+    pub trace: Trace,
+}
+
+/// Where a finding belongs and where it comes from (ADR-0128). `net` and `cause` follow from the
+/// project; the rest needs the journal and is absent for a project without one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Trace {
+    /// Id of the entry of [`Report::causes`] that explains this finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    /// Set by a rule that knows better than the grouping which findings belong together, for
+    /// example a net and the kind of its copper. Findings of one rule with one key are one cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    /// The second net of a short or a clearance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_net: Option<String>,
+    /// Name of the schematic sheet the part or drawing belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// Whose the object is: its author (ADR-0131).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced_at_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced_by: Option<String>,
+    /// No earlier report bounds the origin: the revision is the last edit of the objects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub introduced_estimated: bool,
+    /// Which of several edits brought the finding is not known: it came after this revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced_after_revision: Option<u64>,
+    /// The call that settles this finding, tried on a copy: `{"tool", "arguments"}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<serde_json::Value>,
 }
 
 /// Deterministic finding id: rule id plus the first 12 hex digits of SHA-256 over the rule id,
@@ -153,6 +194,9 @@ pub struct Report {
     pub input_sha256: String,
     pub tool: String,
     pub rules: Vec<RuleInfo>,
+    /// What the findings come down to, most errors first (ADR-0128). Every finding belongs to one.
+    #[serde(default)]
+    pub causes: Vec<Cause>,
     pub findings: Vec<Finding>,
     pub outcome: Outcome,
     pub errors: usize,
@@ -160,6 +204,13 @@ pub struct Report {
     /// Checks a professional flow would include that this build does not perform.
     pub not_implemented: Vec<String>,
     pub limitations: Vec<String>,
+    /// What could not be judged, by rule and reason, with the length of long lists (ADR-0128).
+    #[serde(default)]
+    pub not_evaluated: Vec<NotEvaluated>,
+    /// The texts that `not_evaluated`, `limitations` and the rule reasons shorten, whole: the
+    /// saved report stays complete evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub full_lists: Vec<FullText>,
     /// One explicit state per rule; a rule that could not be evaluated is `UNKNOWN`, never `PASS`.
     #[serde(default)]
     pub rule_results: Vec<RuleResult>,
@@ -170,6 +221,81 @@ pub struct Report {
     /// that ran whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<crate::partial::Coverage>,
+}
+
+/// One rule that could not be judged, wholly or in part (ADR-0128).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NotEvaluated {
+    pub rule_id: String,
+    pub state: CheckState,
+    pub reason: String,
+    /// Length of the list the reason names, when it was too long to print; 0 when it is whole.
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub first: Vec<String>,
+}
+
+/// A text that was shortened: the reason of a rule, or a limitation (no rule id).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FullText {
+    pub rule_id: String,
+    pub text: String,
+}
+
+/// Lists up to this length are printed whole.
+const LIST_WHOLE: usize = 20;
+/// Entries printed of a longer list.
+const LIST_SHOWN: usize = 6;
+
+/// `text` as it is printed: a long list keeps its first entries and its length.
+pub fn shortened(text: &str) -> String {
+    shorten(text).map_or_else(|| text.to_string(), |s| s.text)
+}
+
+pub(crate) struct Short {
+    pub(crate) text: String,
+    pub(crate) items: Vec<String>,
+}
+
+/// `text` with every list in it cut to its first entries and its length; `None` when no list is
+/// long. Lists are what the rules join with `; ` or, inside one clause, with `, `.
+pub(crate) fn shorten(text: &str) -> Option<Short> {
+    let clauses: Vec<&str> = text.split("; ").collect();
+    if clauses.len() > LIST_WHOLE {
+        let shown = clauses[..LIST_SHOWN].join("; ");
+        return Some(Short {
+            text: format!("{shown}; and {} more", clauses.len() - LIST_SHOWN),
+            items: clauses.into_iter().map(String::from).collect(),
+        });
+    }
+    let mut items = vec![];
+    let mut out = vec![];
+    for clause in clauses {
+        let words: Vec<&str> = clause.split(", ").collect();
+        if words.len() <= LIST_WHOLE {
+            out.push(clause.to_string());
+            continue;
+        }
+        // The first entry follows the lead-in, the last one is followed by the rest of the clause.
+        let (lead, first) = words[0].rsplit_once(": ").unwrap_or(("", words[0]));
+        let end = words[words.len() - 1];
+        let (last, rest) = end.split_at(end.find(" (").unwrap_or(end.len()));
+        let mut names = vec![first];
+        names.extend(&words[1..words.len() - 1]);
+        names.push(last);
+        let colon = if lead.is_empty() { "" } else { ": " };
+        out.push(format!(
+            "{lead}{colon}{} and {} more{rest}",
+            names[..LIST_SHOWN].join(", "),
+            names.len() - LIST_SHOWN
+        ));
+        items.extend(names.into_iter().map(String::from));
+    }
+    (!items.is_empty()).then(|| Short {
+        text: out.join("; "),
+        items,
+    })
 }
 
 pub fn project_hash(p: &Project) -> String {
@@ -259,6 +385,7 @@ impl Report {
             input_sha256: project_hash(p),
             tool: format!("eak-validation {}", env!("CARGO_PKG_VERSION")),
             rules,
+            causes: vec![],
             findings,
             outcome: if errors == 0 {
                 Outcome::NoErrorsInImplementedChecks
@@ -269,12 +396,39 @@ impl Report {
             warnings,
             not_implemented,
             limitations,
+            not_evaluated: vec![],
+            full_lists: vec![],
             rule_results,
             overall: CheckState::Pass,
             coverage: None,
         };
+        for i in 0..report.limitations.len() {
+            if let Some(short) = shorten(&report.limitations[i]) {
+                let whole = std::mem::replace(&mut report.limitations[i], short.text);
+                report.full_lists.push(FullText {
+                    rule_id: String::new(),
+                    text: whole,
+                });
+            }
+        }
+        crate::causes::locate(p, &mut report.findings);
+        report.group(p, false);
         report.recompute_overall();
         report
+    }
+
+    /// Groups the findings by cause again, after their origin has been filled in.
+    /// `stitching_pending`: copper was poured and `StitchZones` has not run since.
+    pub fn group(&mut self, p: &Project, stitching_pending: bool) {
+        self.causes = crate::causes::assign(
+            p,
+            &self.rules,
+            &self.rule_results,
+            &mut self.findings,
+            stitching_pending,
+        );
+        self.causes
+            .extend(crate::causes::unevaluated(&self.not_evaluated));
     }
 
     fn recompute_overall(&mut self) {
@@ -300,10 +454,33 @@ impl Report {
             .iter_mut()
             .find(|r| r.rule_id == rule_id && r.state != CheckState::Disabled)
         {
+            // The part that was not judged is listed also when the rest of the rule failed.
+            let mut row = NotEvaluated {
+                rule_id: rule_id.into(),
+                state,
+                reason: reason.into(),
+                count: 0,
+                first: vec![],
+            };
+            if let Some(short) = shorten(reason) {
+                self.full_lists.push(FullText {
+                    rule_id: rule_id.into(),
+                    text: reason.into(),
+                });
+                row.reason = short.text;
+                row.count = short.items.len();
+                row.first = short.items.into_iter().take(LIST_SHOWN).collect();
+            }
             if r.state.worst(state) != r.state {
                 r.state = state;
-                r.reason = reason.into();
+                r.reason = row.reason.clone();
             }
+            if !self.not_evaluated.contains(&row) {
+                self.not_evaluated.push(row);
+            }
+            self.causes.retain(|c| c.unknown_rules.is_empty());
+            self.causes
+                .extend(crate::causes::unevaluated(&self.not_evaluated));
         }
         self.recompute_overall();
         self
@@ -459,5 +636,52 @@ pub(crate) fn finding(
         measured: None,
         required: None,
         suggested_fix: None,
+        trace: Trace::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_keeps_its_length_and_the_words_around_it() {
+        let nets: Vec<String> = (0..212).map(|i| format!("NET_{i}")).collect();
+        let text = format!(
+            "no voltage for: {} (class checked; voltage not)",
+            nets.join(", ")
+        );
+        let s = shorten(&text).unwrap();
+        assert_eq!(s.items, nets);
+        assert_eq!(
+            s.text,
+            "no voltage for: NET_0, NET_1, NET_2, NET_3, NET_4, NET_5 and 206 more (class checked; voltage not)"
+        );
+        let clauses: Vec<String> = (0..30).map(|i| format!("N{i}: no path")).collect();
+        let s = shorten(&clauses.join("; ")).unwrap();
+        assert!(s.text.ends_with("N5: no path; and 24 more"), "{}", s.text);
+        assert!(shorten("no current for: A, B, C").is_none());
+    }
+
+    #[test]
+    fn a_shortened_reason_is_a_row_with_its_count_and_the_whole_list_stays_at_hand() {
+        let p = Project::new("long");
+        let nets: Vec<String> = (0..50).map(|i| format!("N{i}")).collect();
+        let why = format!("no declared current for: {}", nets.join(", "));
+        let rules = vec![rule("DRC-008", "", "", ""), rule("DRC-027", "", "", "")];
+        let r = Report::new("DRC", &p, rules, vec![], vec![], vec![])
+            .degrade("DRC-008", CheckState::Unknown, &why)
+            .degrade("DRC-027", CheckState::Unknown, &why);
+        assert_eq!(r.state_of("DRC-008"), CheckState::Unknown);
+        assert_eq!(r.not_evaluated.len(), 2);
+        assert_eq!(
+            (r.not_evaluated[0].count, r.not_evaluated[0].first.len()),
+            (50, 6)
+        );
+        assert_eq!(r.full_lists[0].text, why);
+        // One missing declaration behind two rules is one cause.
+        assert_eq!(r.causes.len(), 1, "{:?}", r.causes);
+        assert_eq!(r.causes[0].unknown_rules, ["DRC-008", "DRC-027"]);
+        assert_eq!(r.causes[0].findings, 0);
     }
 }

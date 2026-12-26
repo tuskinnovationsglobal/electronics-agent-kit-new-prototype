@@ -304,16 +304,32 @@ const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
         "array",
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
+    (
+        "run_check",
+        "region",
+        "object",
+        r#"drc: only in {"min":{"x":0,"y":0},"max":{"x":0,"y":0}}, nm"#,
+    ),
 ];
 
 /// A core entry: the arguments every tool shares are named without their long descriptions.
 fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
+<<<<<<< HEAD
     if let Some(p) = schema.pointer_mut("/properties/expected_revision") {
         *p = json!({"type": "integer", "description": "current revision"});
+=======
+    if let Some(p) = schema.pointer_mut("/properties/project_dir") {
+        p["description"] = json!("session default");
+>>>>>>> origin/main
     }
-    // The bounds and defaults of these two are in describe_tool, and a call is held to them.
+    // An empty list says nothing; without it the schema means the same.
+    if schema["required"].as_array().is_some_and(Vec::is_empty) {
+        schema.as_object_mut().map(|o| o.remove("required"));
+    }
+    // The bounds and defaults of these are in describe_tool, and a call is held to them.
     for (key, text) in [
+        ("expected_revision", "current revision"),
         ("max_seconds", "stop then, with what is finished"),
         ("wait_s", "then answer with a job_id"),
     ] {

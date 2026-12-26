@@ -960,7 +960,9 @@ pub fn run_check(s: &Session, check: Check) -> Result<CheckResult, String> {
     // evidence is saved only if the project is still at the revision it checked: a stale result
     // is rejected, never recorded against a newer revision.
     let (key, p) = s.shared_project()?;
-    let report = check_report(&p, check);
+    let mut report = check_report(&p, check);
+    let reports = std::slice::from_mut(&mut report);
+    eak_harness::provenance::annotate(key.dir.as_deref(), &p, reports);
     let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
     s.with_engine_at(&key, |e| {
         let evidence_path = match e.dir() {

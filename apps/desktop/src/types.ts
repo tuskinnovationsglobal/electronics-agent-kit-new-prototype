@@ -586,6 +586,37 @@ export interface Finding {
   measured?: Quantity | null;
   required?: Limit | null;
   suggested_fix?: string | null;
+  /** ADR-0128: the entry of `Report.causes` that explains the finding. */
+  cause?: string;
+  net?: string;
+  other_net?: string;
+  /** Schematic sheet of the part or drawing. */
+  zone?: string;
+  /** Whose the object is: its author in the journal (ADR-0131). */
+  owner?: string;
+  introduced_at_revision?: number;
+  introduced_by?: string;
+  introduced_estimated?: boolean;
+  introduced_after_revision?: number;
+}
+/** One thing to do and the findings it explains (ADR-0128). */
+export interface Cause {
+  id: string;
+  title: string;
+  findings: number;
+  errors: number;
+  warnings: number;
+  rules: string[];
+  unknown_rules?: string[];
+  blocks: string[];
+  fix_kind: string;
+  fix: string;
+  run?: { tool: string; arguments: Record<string, unknown> };
+  net?: string;
+  objects?: Id[];
+  owners?: Record<string, number>;
+  introduced_at_revision?: number;
+  introduced_by?: string;
 }
 export type CheckState = "PASS" | "FAIL" | "WARNING" | "UNKNOWN" | "NOT_APPLICABLE" | "REQUIRES_HUMAN_APPROVAL" | "DISABLED";
 export interface RuleResult {
@@ -612,6 +643,8 @@ export interface Report {
   tool: string;
   /** The rules the check declares (absent in older test fixtures). */
   rules?: RuleInfo[];
+  /** ADR-0128; absent in reports saved before it. */
+  causes?: Cause[];
   findings: Finding[];
   outcome: "NO_ERRORS_IN_IMPLEMENTED_CHECKS" | "ERRORS" | "INCOMPLETE";
   errors: number;

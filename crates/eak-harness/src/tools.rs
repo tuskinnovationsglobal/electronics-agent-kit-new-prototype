@@ -26,10 +26,11 @@ use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::{Actor, Approval, CommandError, CommandRequest, Engine, OperationClass};
+use eak_validation::digest::{self, Query};
 use eak_validation::memo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 /// File (inside the project folder) recording every harness call: who, what, outcome, revision.
@@ -151,6 +152,24 @@ fn spec(name: &str, category: Category, description: &str, schema: Value) -> Too
     }
 }
 
+/// The arguments of `run_check`: the check, and what to show of its report (ADR-0128).
+fn check_args() -> Value {
+    let mut v = crate::quick::schema();
+    let show = json!({
+        "cause": str_schema("all findings of this cause (C-...)"),
+        "net": str_schema("show only this net"),
+        "owner": str_schema("show only this author's objects: agent name or journal label"),
+        "zone": str_schema("show only this schematic sheet, by name"),
+        "introduced_since": {"type": "integer", "minimum": 0, "description": "show only what an edit from this revision on brought"},
+        "not_evaluated": str_schema("a rule id: all that it could not judge"),
+        "full": {"type": "boolean", "description": "every finding and list; can be large"},
+    });
+    for (key, schema) in show.as_object().into_iter().flatten() {
+        v[key] = schema.clone();
+    }
+    v
+}
+
 fn empty() -> Value {
     json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false})
 }
@@ -211,7 +230,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, until every part is placed an area_budget (do the parts fit the board), and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, until every part is placed an area_budget (do the parts fit the board), and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", props(json!({"full": {"type": "boolean", "description": "every reason and finding, not the first 20"}}), &[])),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -258,8 +277,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "run_check",
         Validation,
-        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Returns structured findings (rule_id, severity, message, location, objects, measured/required, suggested_fix) plus not_implemented and limitations, and stores each report as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
-        props(crate::quick::schema(), &["check"]),
+        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
+        props(check_args(), &["check"]),
     ));
     v.push(spec(
         "run_gates",
@@ -1572,19 +1591,6 @@ fn save_checkpoint(engine: &mut Engine, ctx: &CallContext, args: &Value) -> Resu
     Ok(json!({"checkpoint": id, "revision": engine.project().revision}))
 }
 
-fn report_json(r: &eak_validation::Report, evidence: Option<&Path>) -> Value {
-    let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
-    if let Some(m) = v.as_object_mut() {
-        let rules = m
-            .remove("rules")
-            .and_then(|r| r.as_array().map(Vec::len))
-            .unwrap_or(0);
-        m.insert("rules_evaluated".into(), json!(rules));
-        m.insert("evidence_path".into(), json!(evidence));
-    }
-    v
-}
-
 const CHECKS: [&str; 4] = ["erc", "drc", "mech", "dfm"];
 
 fn report_of(check: &str, p: &Project) -> eak_validation::Report {
@@ -1607,10 +1613,12 @@ fn run_check(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         return Ok(partial);
     }
     let check = args.get("check").and_then(Value::as_str).unwrap_or("");
-    run_checks(engine, check)
+    run_checks(engine, check, args)
 }
 
-pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail> {
+/// Runs the checks, stores the whole reports as evidence and returns what `args` asks to see.
+pub(crate) fn run_checks(engine: &mut Engine, check: &str, args: &Value) -> Result<Value, Fail> {
+    let query = Query::from_args(args).map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
     let p = engine.project();
     let wanted: Vec<&str> = CHECKS
         .into_iter()
@@ -1625,7 +1633,7 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
     // The DRC is the long one: it goes last, so a time limit still leaves the others.
     let mut order = wanted.clone();
     order.sort_by_key(|c| *c == "drc");
-    let mut done = std::collections::BTreeMap::new();
+    let mut done = BTreeMap::new();
     let mut stopped = None;
     for c in order {
         match budget::part(|| report_of(c, p)) {
@@ -1640,7 +1648,11 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
         .copied()
         .filter(|c| !done.contains_key(c))
         .collect();
-    let reports: Vec<_> = wanted.iter().filter_map(|c| done.remove(c)).collect();
+    let mut reports: Vec<_> = wanted.iter().filter_map(|c| done.remove(c)).collect();
+    crate::provenance::annotate(engine.dir(), engine.project(), &mut reports);
+    if stopped.is_none() {
+        known_filters(&reports, &query)?;
+    }
     let mut out = vec![];
     for r in &reports {
         let path = match engine.dir() {
@@ -1656,7 +1668,9 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
             }
             None => None,
         };
-        out.push(report_json(r, path.as_deref()));
+        let mut v = digest::report(r, &query);
+        v["evidence_path"] = json!(path);
+        out.push(v);
     }
     let errors: usize = reports.iter().map(|r| r.errors).sum();
     let warnings: usize = reports.iter().map(|r| r.warnings).sum();
@@ -1693,6 +1707,27 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
     }))
 }
 
+/// A filter that names nothing in these reports is a mistake, not an empty result.
+pub(crate) fn known_filters(reports: &[eak_validation::Report], q: &Query) -> Result<(), Fail> {
+    let known = |id: &String| reports.iter().any(|r| r.rules.iter().any(|x| x.id == *id));
+    let unknown = q.rules.iter().chain(&q.not_evaluated).find(|id| !known(id));
+    if let Some(id) = unknown {
+        let checks: Vec<&str> = reports.iter().map(|r| r.check.as_str()).collect();
+        return Err(fail(
+            ErrorCode::InvalidArguments,
+            format!("no rule {id} in {}", checks.join(", ")),
+        ));
+    }
+    let mut causes = reports.iter().flat_map(|r| &r.causes);
+    match &q.cause {
+        Some(id) if !causes.any(|c| c.id.eq_ignore_ascii_case(id)) => Err(fail(
+            ErrorCode::NotFound,
+            format!("no cause {id} at this revision: its findings are fixed, or it belongs to another check"),
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     let r = crate::engineering::run_gates(engine.project(), args)
         .map_err(|e| fail(ErrorCode::InvalidArguments, e))?;
@@ -1709,6 +1744,12 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     };
     let mut v = serde_json::to_value(&r).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["evidence_path"] = json!(path);
+    let mut states: BTreeMap<String, usize> = BTreeMap::new();
+    for g in &r.gates {
+        let state = json!(g.state).as_str().unwrap_or("?").to_string();
+        *states.entry(state).or_default() += 1;
+    }
+    v["states"] = json!(states);
     v["routing_waivers"] = json!(crate::stage::routing_waivers(
         engine.dir(),
         engine.project()
@@ -1900,7 +1941,10 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             },
             "units": UNITS,
         })),
-        crate::stage::TOOL => Ok(crate::stage::status(engine)),
+        crate::stage::TOOL => {
+            let full = args.get("full").and_then(Value::as_bool).unwrap_or(false);
+            Ok(crate::stage::status(engine, full))
+        }
         "list_symbols" => Ok(list_symbols(p)),
         "get_component" => {
             let id = args
@@ -2197,7 +2241,7 @@ mod tests {
     fn a_stopped_check_is_never_a_pass() {
         let mut e = Engine::in_memory(Project::new("stopped"));
         let over = budget::Budget::new(Some(Duration::ZERO));
-        let r = budget::run(&over, || run_checks(&mut e, "all"));
+        let r = budget::run(&over, || run_checks(&mut e, "all", &json!({})));
         let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
         assert_eq!(v["partial"], true, "{v}");
         assert_eq!(v["not_covered"], json!(CHECKS));
