@@ -2315,7 +2315,9 @@ fn leave_straight(
     let units = f64::from(STEP) / field.pitch as f64;
     let bb = q.shape.bbox();
     let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-    let ways = ways.into_iter().flat_map(|u| asides.iter().map(move |s| (u, *s)));
+    let ways = ways
+        .into_iter()
+        .flat_map(|u| asides.iter().map(move |s| (u, *s)));
     for ((ux, uy), s) in ways {
         let size = if ux != 0 { bb.width() } else { bb.height() };
         let (mut t, mut found, mut last) = (0, 0, None);
