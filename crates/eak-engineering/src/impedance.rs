@@ -31,7 +31,8 @@
 //! track is ignored too: it is thinner than the embedded model's range, and typically lowers Z0
 //! by a few ohms.
 
-use eak_core::{CopperLayer, LayerKind, Nm, Stackup, StackupLayer, COPPER_UM_PER_OZ};
+use eak_core::geom::segment_segment_distance;
+use eak_core::{CopperLayer, LayerKind, Nm, Stackup, StackupLayer, Track, COPPER_UM_PER_OZ};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -343,6 +344,46 @@ pub fn z0(g: Geometry, width_nm: Nm) -> Estimate {
             }
         }
     }
+}
+
+/// Edge-to-edge distance between two tracks (nm); ≤ 0 when they touch.
+pub fn track_gap(a: &Track, b: &Track) -> f64 {
+    let (pa, pb) = (a.path(), b.path());
+    let mut best = f64::INFINITY;
+    for s in pa.windows(2) {
+        for t in pb.windows(2) {
+            best = best.min(segment_segment_distance(s[0], s[1], t[0], t[1]));
+        }
+    }
+    best - (a.width + b.width) as f64 / 2.0
+}
+
+/// The coupled tracks of a pair as DRC-026 and the router judge them: each positive track with a
+/// negative one on its layer within twice the pair `gap`, the nearest such track, and the
+/// estimate in ohm or the input it lacks.
+pub fn coupled_tracks<'a>(
+    st: &Stackup,
+    gap: Option<Nm>,
+    pos: &[&'a Track],
+    neg: &[&'a Track],
+) -> Vec<(&'a Track, &'a Track, Result<f64, String>)> {
+    let mut out = vec![];
+    for &a in pos {
+        let reach = 2.0 * gap.unwrap_or(a.width) as f64;
+        let on_layer = neg.iter().filter(|b| b.layer == a.layer);
+        let near = on_layer.map(|&b| (track_gap(a, b), b));
+        let coupled_to = near.filter(|(g, _)| *g <= reach);
+        let Some((g, b)) = coupled_to.min_by(|x, y| x.0.total_cmp(&y.0)) else {
+            continue;
+        };
+        let est = geometry(st, a.layer).map(|geo| zdiff(geo, a.width, g as Nm));
+        let ohm = match est {
+            Err(missing) | Ok(Estimate::Unknown { missing }) => Err(missing),
+            Ok(Estimate::Known { ohm, .. }) => Ok(ohm),
+        };
+        out.push((a, b, ohm));
+    }
+    out
 }
 
 /// Differential impedance of two `width_nm` tracks `gap_nm` apart (edge to edge) in `g`.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "9c7a74744ab82a849bf37ec011b4d789313c9994",
+  "commit": "f96709634e31b448a0a6e27907dedcbe65079ee6",
   "cases": [
     {
       "board": "usbc_sensor_2l",
@@ -30,41 +30,41 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 561.568,
+      "track_mm": 554.896,
       "reference_mm": 518.056,
       "half_perimeter_mm": 476.025,
-      "length_ratio": 1.084,
+      "length_ratio": 1.071,
       "worst_detour": {
-        "net": "NRST",
-        "ratio": 1.268
+        "net": "SWDIO",
+        "ratio": 1.166
       },
-      "vias": 48,
+      "vias": 46,
       "vias_by_kind": {
-        "through": 48
+        "through": 46
       },
       "layer_mm": {
-        "B.Cu": 218.857,
-        "F.Cu": 342.711
+        "B.Cu": 157.291,
+        "F.Cu": 397.605
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.1,
-        "columns": 501,
-        "rows": 351,
+        "pitch_mm": 0.05,
+        "columns": 1001,
+        "rows": 701,
         "layers": 2,
-        "cells": 351702
+        "cells": 1403402
       },
       "router": {
         "routed": 92,
         "failed": 0,
-        "passes": 16,
-        "rip_ups": 80,
+        "passes": 7,
+        "rip_ups": 73,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.817,
-      "fingerprint": "6d2c0d19f06f9691",
+      "route_s": 6.0,
+      "fingerprint": "b84e6ac434a6e6b5",
       "inconsistencies": [],
       "failures": []
     },
@@ -98,44 +98,44 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 322.77,
+      "track_mm": 349.373,
       "reference_mm": 313.781,
       "half_perimeter_mm": 252.635,
-      "length_ratio": 1.038,
+      "length_ratio": 1.124,
       "worst_detour": {
-        "net": "RX",
-        "ratio": 1.239
+        "net": "LED",
+        "ratio": 1.443
       },
-      "vias": 36,
+      "vias": 38,
       "vias_by_kind": {
-        "through": 36
+        "through": 38
       },
       "layer_mm": {
-        "B.Cu": 110.303,
-        "F.Cu": 212.468
+        "B.Cu": 124.948,
+        "F.Cu": 224.426
       },
       "pairs": [],
       "groups": [],
       "grid": {
-        "pitch_mm": 0.05,
-        "columns": 1001,
-        "rows": 701,
+        "pitch_mm": 0.1,
+        "columns": 501,
+        "rows": 351,
         "layers": 2,
-        "cells": 1403402
+        "cells": 351702
       },
       "router": {
         "routed": 91,
         "failed": 1,
-        "passes": 10,
-        "rip_ups": 73,
+        "passes": 11,
+        "rip_ups": 65,
         "refused": null
       },
-      "place_s": 0.073,
-      "route_s": 2.334,
-      "fingerprint": "bd40784e0beb5086",
+      "place_s": 0.091,
+      "route_s": 8.877,
+      "fingerprint": "7c35cbd19a2429fd",
       "inconsistencies": [],
       "failures": [
-        "NRST (13.75,11.00) to (15.60,9.10) mm: BlockedByRoutes: BLOCKED: routes of +3V3 close the path, first at (13.75, 10.45) mm on F.Cu; neither could be moved without opening another connection"
+        "NRST (13.75,11.00) to (15.60,9.10) mm: BlockedByRoutes: BLOCKED: routes of +3V3, LED close the path, first at (13.75, 10.35) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -165,21 +165,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 905.959,
+      "track_mm": 905.04,
       "reference_mm": 894.4,
       "half_perimeter_mm": 845.805,
-      "length_ratio": 1.013,
+      "length_ratio": 1.012,
       "worst_detour": {
-        "net": "LED",
-        "ratio": 1.117
+        "net": "DRV4",
+        "ratio": 1.113
       },
-      "vias": 38,
+      "vias": 42,
       "vias_by_kind": {
-        "through": 38
+        "through": 42
       },
       "layer_mm": {
-        "B.Cu": 410.446,
-        "F.Cu": 495.514
+        "B.Cu": 396.491,
+        "F.Cu": 508.549
       },
       "pairs": [],
       "groups": [],
@@ -194,12 +194,12 @@
         "routed": 79,
         "failed": 0,
         "passes": 6,
-        "rip_ups": 58,
+        "rip_ups": 63,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.824,
-      "fingerprint": "8a666ebe0c697bb2",
+      "route_s": 2.363,
+      "fingerprint": "37b4efc25e4ae6ca",
       "inconsistencies": [],
       "failures": []
     },
@@ -230,21 +230,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 642.472,
+      "track_mm": 636.978,
       "reference_mm": 631.887,
       "half_perimeter_mm": 554.825,
-      "length_ratio": 1.017,
+      "length_ratio": 1.008,
       "worst_detour": {
-        "net": "SCK",
-        "ratio": 1.426
+        "net": "MOSI",
+        "ratio": 1.175
       },
-      "vias": 25,
+      "vias": 27,
       "vias_by_kind": {
-        "through": 25
+        "through": 27
       },
       "layer_mm": {
-        "B.Cu": 193.902,
-        "F.Cu": 448.57
+        "B.Cu": 182.412,
+        "F.Cu": 454.566
       },
       "pairs": [],
       "groups": [],
@@ -258,13 +258,13 @@
       "router": {
         "routed": 79,
         "failed": 0,
-        "passes": 8,
-        "rip_ups": 37,
+        "passes": 6,
+        "rip_ups": 33,
         "refused": null
       },
-      "place_s": 0.132,
-      "route_s": 1.02,
-      "fingerprint": "b4842be64f083e87",
+      "place_s": 0.181,
+      "route_s": 1.086,
+      "fingerprint": "4becccf36f938d6a",
       "inconsistencies": [],
       "failures": []
     },
@@ -298,21 +298,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 709.075,
+      "track_mm": 712.523,
       "reference_mm": 643.592,
       "half_perimeter_mm": 607.705,
-      "length_ratio": 1.13,
+      "length_ratio": 1.133,
       "worst_detour": {
         "net": "IO3",
         "ratio": 1.385
       },
-      "vias": 41,
+      "vias": 39,
       "vias_by_kind": {
-        "through": 41
+        "through": 39
       },
       "layer_mm": {
-        "B.Cu": 281.914,
-        "F.Cu": 427.161
+        "B.Cu": 272.434,
+        "F.Cu": 440.089
       },
       "pairs": [],
       "groups": [],
@@ -326,17 +326,17 @@
       "router": {
         "routed": 65,
         "failed": 2,
-        "passes": 6,
-        "rip_ups": 39,
+        "passes": 8,
+        "rip_ups": 54,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.574,
-      "fingerprint": "576d2fa2f7f0a14b",
+      "route_s": 8.613,
+      "fingerprint": "267a9731c7d8cce0",
       "inconsistencies": [],
       "failures": [
-        "GND (32.25,27.50) to (34.00,25.00) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (32.10, 27.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (34.00, 25.50) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]",
-        "GND (34.00,25.00) to (35.75,22.50) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (35.60, 23.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (35.90, 22.60) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]"
+        "GND (32.25,27.50) to (34.00,25.00) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (31.80, 27.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (34.00, 25.20) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]",
+        "GND (34.00,25.00) to (35.75,22.50) mm: NoPath: NO_LEGAL_PATH: only keep-out regions close the path; at (35.60, 23.40) mm on B.Cu: no vias under radio, which keep(s) vias out of B.Cu [DRC-021]; at (36.20, 22.60) mm on F.Cu: no vias under radio, which keep(s) vias out of F.Cu [DRC-021]"
       ]
     },
     {
@@ -369,21 +369,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 395.099,
+      "track_mm": 375.923,
       "reference_mm": 360.916,
       "half_perimeter_mm": 358.075,
-      "length_ratio": 1.13,
+      "length_ratio": 1.076,
       "worst_detour": {
-        "net": "TX",
-        "ratio": 1.695
+        "net": "LED",
+        "ratio": 1.475
       },
-      "vias": 33,
+      "vias": 32,
       "vias_by_kind": {
-        "through": 33
+        "through": 32
       },
       "layer_mm": {
-        "B.Cu": 198.015,
-        "F.Cu": 197.084
+        "B.Cu": 169.291,
+        "F.Cu": 206.632
       },
       "pairs": [],
       "groups": [],
@@ -397,17 +397,17 @@
       "router": {
         "routed": 65,
         "failed": 2,
-        "passes": 12,
-        "rip_ups": 165,
+        "passes": 13,
+        "rip_ups": 117,
         "refused": null
       },
-      "place_s": 0.135,
-      "route_s": 0.549,
-      "fingerprint": "07ff507e27a3ffe3",
+      "place_s": 0.172,
+      "route_s": 1.861,
+      "fingerprint": "9ee28d3ce0d39615",
       "inconsistencies": [],
       "failures": [
-        "SWD (8.50,39.25) to (10.27,46.50) mm: BlockedByRoutes: BLOCKED: routes of RX, +3V3, SDA, SCL, ANT close the path, first at (9.15, 39.25) mm on F.Cu; neither could be moved without opening another connection",
-        "XOUT (6.75,36.50) to (9.20,34.30) mm: BlockedByRoutes: BLOCKED: routes of NRST, IO5 close the path, first at (6.75, 35.85) mm on F.Cu; neither could be moved without opening another connection"
+        "NRST (7.25,36.50) to (10.40,38.10) mm: BlockedByRoutes: BLOCKED: routes of XOUT, IO5, IO3, IO4 close the path, first at (7.25, 35.85) mm on F.Cu; neither could be moved without opening another connection",
+        "RX (7.73,46.50) to (8.50,38.75) mm: BlockedByRoutes: BLOCKED: routes of SWD, ANT, +3V3, TX close the path, first at (9.70, 39.30) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -437,21 +437,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 2704.25,
+      "track_mm": 2705.907,
       "reference_mm": 2661.984,
       "half_perimeter_mm": 2743.44,
-      "length_ratio": 1.016,
+      "length_ratio": 1.017,
       "worst_detour": {
         "net": "BUS13",
         "ratio": 1.067
       },
-      "vias": 36,
+      "vias": 44,
       "vias_by_kind": {
-        "through": 36
+        "through": 44
       },
       "layer_mm": {
-        "B.Cu": 282.823,
-        "F.Cu": 2421.427
+        "B.Cu": 294.113,
+        "F.Cu": 2411.794
       },
       "pairs": [],
       "groups": [],
@@ -465,13 +465,13 @@
       "router": {
         "routed": 66,
         "failed": 0,
-        "passes": 4,
-        "rip_ups": 47,
+        "passes": 5,
+        "rip_ups": 54,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 3.543,
-      "fingerprint": "454630f0f1d76c78",
+      "route_s": 4.635,
+      "fingerprint": "93d14f8892d682ab",
       "inconsistencies": [],
       "failures": []
     },
@@ -502,21 +502,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1382.664,
+      "track_mm": 1385.747,
       "reference_mm": 1354.226,
       "half_perimeter_mm": 1820.115,
-      "length_ratio": 1.021,
+      "length_ratio": 1.023,
       "worst_detour": {
         "net": "BUS0",
         "ratio": 1.193
       },
-      "vias": 33,
+      "vias": 32,
       "vias_by_kind": {
-        "through": 33
+        "through": 32
       },
       "layer_mm": {
-        "B.Cu": 703.648,
-        "F.Cu": 679.016
+        "B.Cu": 693.563,
+        "F.Cu": 692.184
       },
       "pairs": [],
       "groups": [],
@@ -530,13 +530,13 @@
       "router": {
         "routed": 66,
         "failed": 0,
-        "passes": 4,
-        "rip_ups": 58,
+        "passes": 5,
+        "rip_ups": 66,
         "refused": null
       },
-      "place_s": 0.008,
-      "route_s": 1.53,
-      "fingerprint": "60ecaae2e49981e4",
+      "place_s": 0.01,
+      "route_s": 2.098,
+      "fingerprint": "11b9b2a53447b2a3",
       "inconsistencies": [],
       "failures": []
     },
@@ -570,21 +570,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 829.354,
+      "track_mm": 838.575,
       "reference_mm": 1023.248,
       "half_perimeter_mm": 1096.095,
-      "length_ratio": 1.109,
+      "length_ratio": 1.108,
       "worst_detour": {
-        "net": "PB3",
-        "ratio": 1.396
+        "net": "OSC_IN",
+        "ratio": 1.495
       },
-      "vias": 84,
+      "vias": 81,
       "vias_by_kind": {
-        "through": 84
+        "through": 81
       },
       "layer_mm": {
-        "B.Cu": 295.966,
-        "F.Cu": 533.388
+        "B.Cu": 289.544,
+        "F.Cu": 549.031
       },
       "pairs": [],
       "groups": [],
@@ -598,13 +598,13 @@
       "router": {
         "routed": 87,
         "failed": 1,
-        "passes": 10,
-        "rip_ups": 96,
+        "passes": 9,
+        "rip_ups": 90,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 1.115,
-      "fingerprint": "0dc2cf081167436b",
+      "route_s": 4.152,
+      "fingerprint": "72bfadaabbe71f56",
       "inconsistencies": [],
       "failures": [
         "CRS (32.85,22.25) to (47.50,25.25) mm: BlockedByRoutes: BLOCKED: routes of REFCLK, RXD1 close the path, first at (38.35, 22.25) mm on F.Cu; neither could be moved without opening another connection"
@@ -640,21 +640,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 537.131,
+      "track_mm": 566.571,
       "reference_mm": 635.101,
       "half_perimeter_mm": 652.51,
-      "length_ratio": 1.217,
+      "length_ratio": 1.25,
       "worst_detour": {
-        "net": "NRST",
-        "ratio": 7.001
+        "net": "SDA",
+        "ratio": 3.327
       },
-      "vias": 77,
+      "vias": 73,
       "vias_by_kind": {
-        "through": 77
+        "through": 73
       },
       "layer_mm": {
-        "B.Cu": 277.346,
-        "F.Cu": 259.785
+        "B.Cu": 272.846,
+        "F.Cu": 293.725
       },
       "pairs": [],
       "groups": [],
@@ -668,16 +668,16 @@
       "router": {
         "routed": 87,
         "failed": 1,
-        "passes": 10,
-        "rip_ups": 173,
+        "passes": 12,
+        "rip_ups": 166,
         "refused": null
       },
-      "place_s": 0.082,
-      "route_s": 0.75,
-      "fingerprint": "97d78b6f347c064d",
+      "place_s": 0.1,
+      "route_s": 3.568,
+      "fingerprint": "77ec362eda26f498",
       "inconsistencies": [],
       "failures": [
-        "PA3 (54.35,21.25) to (64.27,21.73) mm: BlockedByRoutes: BLOCKED: routes of PA4, PA2, OSC_OUT close the path, first at (55.35, 21.25) mm on F.Cu; neither could be moved without opening another connection"
+        "RXD1 (38.00,21.25) to (44.65,21.25) mm: BlockedByRoutes: BLOCKED: routes of CRS close the path, first at (41.35, 21.25) mm on F.Cu; neither could be moved without opening another connection"
       ]
     },
     {
@@ -709,21 +709,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 606.695,
+      "track_mm": 613.213,
       "reference_mm": 865.464,
       "half_perimeter_mm": 872.27,
-      "length_ratio": 1.067,
+      "length_ratio": 1.063,
       "worst_detour": {
         "net": "USB_P",
-        "ratio": 1.317
+        "ratio": 1.23
       },
       "vias": 48,
       "vias_by_kind": {
         "through": 48
       },
       "layer_mm": {
-        "B.Cu": 75.514,
-        "F.Cu": 531.181
+        "B.Cu": 76.662,
+        "F.Cu": 536.55
       },
       "pairs": [
         {
@@ -754,8 +754,8 @@
           "positive": "USB_P",
           "negative": "USB_N",
           "fully_routed": true,
-          "coupled_fraction": 0.557,
-          "skew_mm": 0.0,
+          "coupled_fraction": 0.86,
+          "skew_mm": 0.075,
           "max_skew_mm": 0.15
         }
       ],
@@ -777,13 +777,13 @@
       "router": {
         "routed": 80,
         "failed": 0,
-        "passes": 4,
-        "rip_ups": 7,
+        "passes": 6,
+        "rip_ups": 8,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.761,
-      "fingerprint": "4a459526ef1979aa",
+      "route_s": 1.23,
+      "fingerprint": "63ef969659df1696",
       "inconsistencies": [],
       "failures": []
     },
@@ -816,21 +816,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 316.143,
+      "track_mm": 329.38,
       "reference_mm": 498.521,
       "half_perimeter_mm": 518.83,
-      "length_ratio": 1.066,
+      "length_ratio": 1.08,
       "worst_detour": {
-        "net": "LVC_P",
-        "ratio": 1.143
+        "net": "USB_P",
+        "ratio": 1.192
       },
-      "vias": 44,
+      "vias": 43,
       "vias_by_kind": {
-        "through": 44
+        "through": 43
       },
       "layer_mm": {
-        "B.Cu": 37.689,
-        "F.Cu": 278.453
+        "B.Cu": 17.863,
+        "F.Cu": 311.516
       },
       "pairs": [
         {
@@ -861,8 +861,8 @@
           "positive": "USB_P",
           "negative": "USB_N",
           "fully_routed": true,
-          "coupled_fraction": 0.0,
-          "skew_mm": 0.0,
+          "coupled_fraction": 0.869,
+          "skew_mm": 0.075,
           "max_skew_mm": 0.15
         }
       ],
@@ -884,13 +884,13 @@
       "router": {
         "routed": 80,
         "failed": 0,
-        "passes": 4,
-        "rip_ups": 8,
+        "passes": 2,
+        "rip_ups": 0,
         "refused": null
       },
-      "place_s": 0.032,
-      "route_s": 0.502,
-      "fingerprint": "81c39eafc5893735",
+      "place_s": 0.037,
+      "route_s": 0.684,
+      "fingerprint": "be9d61e5f921d956",
       "inconsistencies": [],
       "failures": []
     },
@@ -922,23 +922,23 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 2386.43,
+      "track_mm": 2400.365,
       "reference_mm": 2692.052,
       "half_perimeter_mm": 2713.71,
-      "length_ratio": 1.017,
+      "length_ratio": 1.018,
       "worst_detour": {
-        "net": "LED2",
-        "ratio": 1.087
+        "net": "W10",
+        "ratio": 1.116
       },
-      "vias": 144,
+      "vias": 135,
       "vias_by_kind": {
-        "through": 144
+        "through": 135
       },
       "layer_mm": {
-        "B.Cu": 156.58,
-        "F.Cu": 1686.867,
-        "In2.Cu": 284.417,
-        "In3.Cu": 258.565
+        "B.Cu": 160.629,
+        "F.Cu": 1761.224,
+        "In2.Cu": 282.603,
+        "In3.Cu": 195.91
       },
       "pairs": [],
       "groups": [],
@@ -952,13 +952,13 @@
       "router": {
         "routed": 196,
         "failed": 0,
-        "passes": 5,
+        "passes": 7,
         "rip_ups": 130,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 2.936,
-      "fingerprint": "fbe22a1a0dceb213",
+      "route_s": 3.574,
+      "fingerprint": "3d7d9cea1a7f6b1f",
       "inconsistencies": [],
       "failures": []
     },
@@ -990,23 +990,23 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 1828.358,
+      "track_mm": 1834.071,
       "reference_mm": 1863.776,
       "half_perimeter_mm": 1990.67,
-      "length_ratio": 1.135,
+      "length_ratio": 1.13,
       "worst_detour": {
-        "net": "M0",
-        "ratio": 3.306
+        "net": "M7",
+        "ratio": 2.11
       },
-      "vias": 246,
+      "vias": 237,
       "vias_by_kind": {
-        "through": 246
+        "through": 237
       },
       "layer_mm": {
-        "B.Cu": 414.755,
-        "F.Cu": 440.31,
-        "In2.Cu": 630.285,
-        "In3.Cu": 343.008
+        "B.Cu": 392.427,
+        "F.Cu": 492.366,
+        "In2.Cu": 618.461,
+        "In3.Cu": 330.817
       },
       "pairs": [],
       "groups": [],
@@ -1020,13 +1020,13 @@
       "router": {
         "routed": 196,
         "failed": 0,
-        "passes": 12,
-        "rip_ups": 350,
+        "passes": 15,
+        "rip_ups": 394,
         "refused": null
       },
-      "place_s": 0.134,
-      "route_s": 5.33,
-      "fingerprint": "c161def07be0fa1d",
+      "place_s": 0.157,
+      "route_s": 8.143,
+      "fingerprint": "bf4b05c941fca58f",
       "inconsistencies": [],
       "failures": []
     },
@@ -1060,7 +1060,7 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 4896.789,
+      "track_mm": 4909.631,
       "reference_mm": 5368.064,
       "half_perimeter_mm": 5374.74,
       "length_ratio": 1.011,
@@ -1068,21 +1068,22 @@
         "net": "SER3_P",
         "ratio": 1.333
       },
-      "vias": 328,
+      "vias": 327,
       "vias_by_kind": {
-        "blind": 28,
+        "blind": 32,
         "buried": 3,
-        "through": 297
+        "through": 292
       },
       "layer_mm": {
-        "B.Cu": 1.883,
-        "F.Cu": 2124.772,
+        "B.Cu": 5.166,
+        "F.Cu": 2141.949,
         "In10.Cu": 81.266,
         "In13.Cu": 81.209,
-        "In2.Cu": 1601.376,
-        "In3.Cu": 694.055,
-        "In5.Cu": 178.98,
-        "In7.Cu": 133.249
+        "In2.Cu": 1650.913,
+        "In3.Cu": 693.614,
+        "In5.Cu": 92.0,
+        "In7.Cu": 133.049,
+        "In8.Cu": 30.466
       },
       "pairs": [
         {
@@ -1130,12 +1131,12 @@
         "routed": 320,
         "failed": 0,
         "passes": 5,
-        "rip_ups": 167,
+        "rip_ups": 158,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 41.375,
-      "fingerprint": "a098d3879ab16855",
+      "route_s": 50.835,
+      "fingerprint": "d43265b8ff723c50",
       "inconsistencies": [],
       "failures": []
     },
@@ -1167,7 +1168,7 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 3001.579,
+      "track_mm": 3010.182,
       "reference_mm": 3194.037,
       "half_perimeter_mm": 3724.31,
       "length_ratio": 1.051,
@@ -1175,23 +1176,23 @@
         "net": "SER1_P",
         "ratio": 1.267
       },
-      "vias": 334,
+      "vias": 337,
       "vias_by_kind": {
-        "blind": 43,
+        "blind": 50,
         "buried": 5,
-        "through": 286
+        "through": 282
       },
       "layer_mm": {
-        "B.Cu": 108.791,
-        "F.Cu": 1322.384,
-        "In10.Cu": 22.787,
-        "In12.Cu": 137.562,
-        "In13.Cu": 22.598,
-        "In2.Cu": 672.787,
-        "In3.Cu": 332.159,
-        "In5.Cu": 232.439,
-        "In7.Cu": 33.226,
-        "In8.Cu": 116.847
+        "B.Cu": 111.651,
+        "F.Cu": 1348.71,
+        "In10.Cu": 33.894,
+        "In12.Cu": 137.38,
+        "In13.Cu": 22.863,
+        "In2.Cu": 646.676,
+        "In3.Cu": 337.964,
+        "In5.Cu": 203.449,
+        "In7.Cu": 60.71,
+        "In8.Cu": 106.885
       },
       "pairs": [
         {
@@ -1239,12 +1240,12 @@
         "routed": 320,
         "failed": 0,
         "passes": 7,
-        "rip_ups": 187,
+        "rip_ups": 189,
         "refused": null
       },
-      "place_s": 0.11,
-      "route_s": 20.323,
-      "fingerprint": "f25045585689d66a",
+      "place_s": 0.123,
+      "route_s": 25.075,
+      "fingerprint": "e8834b4e1959fc29",
       "inconsistencies": [],
       "failures": []
     },
@@ -1276,21 +1277,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 372.106,
+      "track_mm": 372.725,
       "reference_mm": 350.456,
       "half_perimeter_mm": 324.345,
-      "length_ratio": 1.062,
+      "length_ratio": 1.064,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.36
+        "ratio": 1.385
       },
-      "vias": 31,
+      "vias": 34,
       "vias_by_kind": {
-        "through": 31
+        "through": 34
       },
       "layer_mm": {
-        "B.Cu": 101.675,
-        "F.Cu": 270.431
+        "B.Cu": 103.229,
+        "F.Cu": 269.496
       },
       "pairs": [],
       "groups": [],
@@ -1309,8 +1310,8 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.469,
-      "fingerprint": "4b03cb42e04875da",
+      "route_s": 0.637,
+      "fingerprint": "1eb42415fd6fc379",
       "inconsistencies": [],
       "failures": []
     },
@@ -1344,21 +1345,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 228.935,
+      "track_mm": 231.218,
       "reference_mm": 223.281,
       "half_perimeter_mm": 202.77,
-      "length_ratio": 1.057,
+      "length_ratio": 1.068,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.598
+        "ratio": 1.689
       },
-      "vias": 22,
+      "vias": 21,
       "vias_by_kind": {
-        "through": 22
+        "through": 21
       },
       "layer_mm": {
-        "B.Cu": 93.754,
-        "F.Cu": 135.18
+        "B.Cu": 88.788,
+        "F.Cu": 142.431
       },
       "pairs": [],
       "groups": [],
@@ -1373,12 +1374,12 @@
         "routed": 61,
         "failed": 1,
         "passes": 10,
-        "rip_ups": 91,
+        "rip_ups": 95,
         "refused": null
       },
-      "place_s": 0.037,
-      "route_s": 1.765,
-      "fingerprint": "4484eb0c21c212d0",
+      "place_s": 0.046,
+      "route_s": 5.974,
+      "fingerprint": "e59d1da747917b8f",
       "inconsistencies": [],
       "failures": []
     },
@@ -1442,7 +1443,7 @@
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 24.814,
+      "route_s": 86.602,
       "fingerprint": "964a71f82600a087",
       "inconsistencies": [],
       "failures": []
@@ -1506,8 +1507,8 @@
         "rip_ups": 362,
         "refused": null
       },
-      "place_s": 0.042,
-      "route_s": 11.316,
+      "place_s": 0.052,
+      "route_s": 37.136,
       "fingerprint": "a491a4679c2c885c",
       "inconsistencies": [],
       "failures": []
@@ -1543,7 +1544,7 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 331.411,
+      "track_mm": 339.736,
       "reference_mm": 523.958,
       "half_perimeter_mm": 506.74,
       "length_ratio": 1.045,
@@ -1556,8 +1557,8 @@
         "through": 40
       },
       "layer_mm": {
-        "B.Cu": 17.732,
-        "F.Cu": 313.678
+        "B.Cu": 17.166,
+        "F.Cu": 322.569
       },
       "pairs": [
         {
@@ -1580,8 +1581,8 @@
           "positive": "USB_P",
           "negative": "USB_N",
           "fully_routed": true,
-          "coupled_fraction": 0.813,
-          "skew_mm": 0.0,
+          "coupled_fraction": 0.831,
+          "skew_mm": 0.075,
           "max_skew_mm": 0.15
         }
       ],
@@ -1603,13 +1604,13 @@
       "router": {
         "routed": 71,
         "failed": 1,
-        "passes": 10,
+        "passes": 12,
         "rip_ups": 42,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 0.932,
-      "fingerprint": "9f3d61934009166b",
+      "route_s": 6.478,
+      "fingerprint": "bebdd648b4753076",
       "inconsistencies": [],
       "failures": []
     },
@@ -1644,21 +1645,21 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 282.471,
+      "track_mm": 288.893,
       "reference_mm": 353.592,
       "half_perimeter_mm": 360.43,
-      "length_ratio": 1.235,
+      "length_ratio": 1.224,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.434
+        "ratio": 1.653
       },
-      "vias": 47,
+      "vias": 43,
       "vias_by_kind": {
-        "through": 47
+        "through": 43
       },
       "layer_mm": {
-        "B.Cu": 124.412,
-        "F.Cu": 158.059
+        "B.Cu": 70.827,
+        "F.Cu": 218.067
       },
       "pairs": [
         {
@@ -1681,8 +1682,8 @@
           "positive": "USB_P",
           "negative": "USB_N",
           "fully_routed": true,
-          "coupled_fraction": 0.721,
-          "skew_mm": 0.0,
+          "coupled_fraction": 0.689,
+          "skew_mm": 0.075,
           "max_skew_mm": 0.15
         }
       ],
@@ -1705,12 +1706,12 @@
         "routed": 71,
         "failed": 1,
         "passes": 11,
-        "rip_ups": 61,
+        "rip_ups": 64,
         "refused": null
       },
-      "place_s": 0.053,
-      "route_s": 0.97,
-      "fingerprint": "0d220111d433b26a",
+      "place_s": 0.067,
+      "route_s": 5.152,
+      "fingerprint": "d29df3c2a2a14420",
       "inconsistencies": [],
       "failures": []
     },
@@ -1741,25 +1742,25 @@
         "DRC-029",
         "DRC-030"
       ],
-      "track_mm": 2268.597,
+      "track_mm": 2274.84,
       "reference_mm": 2446.988,
       "half_perimeter_mm": 2578.7,
-      "length_ratio": 1.042,
+      "length_ratio": 1.041,
       "worst_detour": {
         "net": "withheld",
-        "ratio": 1.167
+        "ratio": 1.177
       },
-      "vias": 134,
+      "vias": 131,
       "vias_by_kind": {
-        "through": 134
+        "through": 131
       },
       "layer_mm": {
-        "B.Cu": 2.007,
-        "F.Cu": 1140.217,
-        "In2.Cu": 319.255,
-        "In3.Cu": 470.1,
+        "B.Cu": 5.187,
+        "F.Cu": 1184.835,
+        "In2.Cu": 318.255,
+        "In3.Cu": 362.351,
         "In4.Cu": 41.199,
-        "In5.Cu": 295.82
+        "In5.Cu": 363.013
       },
       "pairs": [],
       "groups": [],
@@ -1773,13 +1774,13 @@
       "router": {
         "routed": 168,
         "failed": 0,
-        "passes": 8,
-        "rip_ups": 126,
+        "passes": 10,
+        "rip_ups": 121,
         "refused": null
       },
       "place_s": 0.0,
-      "route_s": 6.308,
-      "fingerprint": "22ad8a78e66ea0c0",
+      "route_s": 6.988,
+      "fingerprint": "13841a3540140094",
       "inconsistencies": [],
       "failures": []
     },
@@ -1848,8 +1849,8 @@
         "rip_ups": 254,
         "refused": null
       },
-      "place_s": 0.053,
-      "route_s": 6.848,
+      "place_s": 0.057,
+      "route_s": 23.88,
       "fingerprint": "d947a48428a6835f",
       "inconsistencies": [],
       "failures": []

@@ -3,9 +3,9 @@
 //! declare, or a member without tracks, leaves the rule UNKNOWN naming it, never PASS.
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
-use eak_core::geom::{segment_segment_distance, to_mm};
+use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
-use eak_engineering::impedance::{self, Estimate};
+use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
 use eak_engineering::router::coupled_share;
 use std::collections::BTreeMap;
 
@@ -40,18 +40,6 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
             "EAK default (engineering judgement, not a standard value)",
         ),
     ]
-}
-
-/// Edge-to-edge distance between two tracks (nm); ≤ 0 when they touch.
-fn gap(a: &Track, b: &Track) -> f64 {
-    let (pa, pb) = (a.path(), b.path());
-    let mut best = f64::INFINITY;
-    for s in pa.windows(2) {
-        for t in pb.windows(2) {
-            best = best.min(segment_segment_distance(s[0], s[1], t[0], t[1]));
-        }
-    }
-    best - (a.width + b.width) as f64 / 2.0
 }
 
 fn tracks<'a>(p: &'a Project, net: &str) -> Vec<&'a Track> {
@@ -172,26 +160,16 @@ fn check_pair(
         note("DRC-026", format!("{name}: {missing}"));
         return;
     };
-    let st = &p.pcb.board.stackup;
-    let mut coupled = 0;
-    for a in &pos {
-        let reach = 2.0 * pair.gap.unwrap_or(a.width) as f64;
-        let on_layer = neg.iter().filter(|b| b.layer == a.layer);
-        let near = on_layer.map(|b| (gap(a, b), *b));
-        let coupled_to = near.filter(|(g, _)| *g <= reach);
-        let Some((g, b)) = coupled_to.min_by(|x, y| x.0.total_cmp(&y.0)) else {
-            continue;
-        };
-        coupled += 1;
-        let geo = impedance::geometry(st, a.layer);
-        let est = geo.map(|geo| impedance::zdiff(geo, a.width, g as Nm));
+    let coupled = coupled_tracks(&p.pcb.board.stackup, pair.gap, &pos, &neg);
+    let none = coupled.is_empty();
+    for (a, b, est) in coupled {
         let ohm = match est {
-            Err(missing) | Ok(Estimate::Unknown { missing }) => {
+            Err(missing) => {
                 let why = format!("{name}: track {} needs {missing}", a.id);
                 note("DRC-026", why);
                 continue;
             }
-            Ok(Estimate::Known { ohm, .. }) => ohm,
+            Ok(ohm) => ohm,
         };
         let band = target * tol / 100.0;
         if (ohm - target).abs() > band {
@@ -215,7 +193,7 @@ fn check_pair(
             );
         }
     }
-    if coupled == 0 {
+    if none {
         let why = format!("{name}: no coupled segment (the members never run side by side)");
         note("DRC-026", why);
     }

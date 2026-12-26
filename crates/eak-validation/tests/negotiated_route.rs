@@ -590,3 +590,114 @@ fn a_pour_the_new_routes_cut_apart_is_a_failed_connection() {
     assert_eq!(failed.len(), 1, "{:?}", res.outcomes);
     assert_eq!(failed[0].0, "GND");
 }
+
+/// D+ and D- from a USB-C receptacle (two pads each, interleaved) through an ESD array to a
+/// microcontroller, with the pads around them, as on a real board.
+fn usb_c_board(name: &str, stackup: Stackup) -> Project {
+    let mut p = empty(name, 50.0, 35.0, stackup);
+    p.constraints.min_clearance = 150_000;
+    p.constraints.default_class.clearance = 200_000;
+    let row = |n: usize, x: f64, y: f64, dx: f64, dy: f64, tag: &str| -> Vec<(f64, f64, String)> {
+        let at = |i: usize| (x + dx * i as f64, y + dy * i as f64, format!("{tag}{i}"));
+        (0..n).map(at).collect()
+    };
+    let mut put = |id: &str, size: (f64, f64), row: &[(f64, f64, String)]| {
+        let at: Vec<(f64, f64, &str)> = row.iter().map(|(x, y, n)| (*x, *y, n.as_str())).collect();
+        pads(&mut p, id, Side::Top, size, &at);
+    };
+    let mut j1 = row(8, 17.25, 6.725, 0.5, 0.0, "J");
+    for (i, net) in [(2, "SER_N"), (3, "SER_P"), (4, "SER_N"), (5, "SER_P")] {
+        j1[i].2 = net.into();
+    }
+    put("J1", (0.3, 1.45), &j1);
+    let mut u1 = row(3, 14.15, 8.7, 0.95, 0.0, "E");
+    u1.extend(row(3, 14.15, 10.9, 0.95, 0.0, "F"));
+    for (i, net) in [(0, "SER_P"), (2, "SER_N"), (3, "SER_P"), (5, "SER_N")] {
+        u1[i].2 = net.into();
+    }
+    put("U1", (0.6, 1.1), &u1);
+    let mut left = row(12, 16.25, 16.25, 0.0, 0.5, "L");
+    left[3].2 = "SER_P".into();
+    left[4].2 = "SER_N".into();
+    put("U2L", (1.2, 0.3), &left);
+    put("U2B", (0.3, 1.2), &row(12, 17.75, 14.75, 0.5, 0.0, "B"));
+    let mut r20 = row(2, 13.7, 18.5, 1.0, 0.0, "R");
+    r20[1].2 = "SER_P".into();
+    put("R20", (0.6, 0.6), &r20);
+    declare(&mut p, Some(150_000));
+    let pair = &mut p.constraints.diff_pairs[0];
+    pair.width = Some(250_000);
+    pair.max_skew = Some(2_000_000);
+    p
+}
+
+/// Share of the pair's length outside its breakouts (1.5 mm around its pads) that runs coupled.
+fn coupled_outside_breakouts(p: &Project, res: &RouteResult) -> f64 {
+    let own = |net: &str| net == "SER_P" || net == "SER_N";
+    let copper = copper::obstacles(p);
+    let pads: Vec<Point> = copper
+        .iter()
+        .filter(|it| own(&it.net))
+        .map(|it| it.shape.bbox().center())
+        .collect();
+    let mut pieces = [vec![], vec![]];
+    for t in res.tracks.iter().filter(|t| own(&t.net)) {
+        let n = (t.a.dist(t.b) / 100_000.0).ceil().max(1.0) as i64;
+        let at = |i: i64| {
+            let (dx, dy) = (t.b.x - t.a.x, t.b.y - t.a.y);
+            Point::new(t.a.x + dx * i / n, t.a.y + dy * i / n)
+        };
+        for i in 0..n {
+            let (a, b) = (at(i), at(i + 1));
+            if pads.iter().all(|q| q.dist(a) > 1_500_000.0) {
+                pieces[usize::from(t.net == "SER_N")].push((t.layer, a, b, t.width));
+            }
+        }
+    }
+    router::coupled_share(&pieces[0], &pieces[1], 150_000).0
+}
+
+/// Coupled without a skew limit; with one, length matched, which takes the members apart again.
+#[test]
+fn a_usb_c_pair_stays_coupled_through_its_esd_array() {
+    for (name, stackup) in [("usb2", layers(2, &[])), ("usb4", layers(4, &[1, 2]))] {
+        for limit in [None, Some(2_000_000)] {
+            let mut p = usb_c_board(name, stackup.clone());
+            p.constraints.diff_pairs[0].max_skew = limit;
+            let res = default_route(&p);
+            assert_complete(&p, &res);
+            let share = coupled_outside_breakouts(&p, &res);
+            let vias = |net: &str| res.vias.iter().filter(|v| v.net == net).count();
+            let vias = (vias("SER_P"), vias("SER_N"));
+            let pair = &res.report().pairs[0];
+            let seen = format!("{name} {limit:?}: {share:.3} {vias:?} {pair:?}");
+            assert!(limit.is_some() || share >= 0.8, "{seen}");
+            assert!(vias.0 <= 2 && vias.1 <= 2, "{seen}");
+            assert!(pair.fully_routed && pair.unmet.is_empty(), "{seen}");
+            assert!(!pair.layers.is_empty());
+            assert_eq!(count(&commit(&p, &res), "DRC-024"), 0);
+        }
+    }
+}
+
+/// Between two walls there is no room for a serpentine, so the skew is reported as not met.
+#[test]
+fn a_pair_that_misses_its_skew_limit_says_so() {
+    let mut p = empty("skew", 30.0, 10.0, layers(2, &[]));
+    let ends = [
+        (5.0, 4.0, "SER_P"),
+        (5.0, 4.6, "SER_N"),
+        (25.0, 4.0, "SER_P"),
+        (22.0, 4.6, "SER_N"),
+    ];
+    pads(&mut p, "J1", Side::Top, (0.3, 0.3), &ends);
+    declare(&mut p, Some(150_000));
+    let both = [CopperLayer::Top, CopperLayer::Bottom];
+    wall(&mut p, "low", (0.5, 29.5), (3.0, 3.8), &both);
+    wall(&mut p, "high", (0.5, 29.5), (4.8, 5.6), &both);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let pair = &res.report().pairs[0];
+    assert_eq!(pair.unmet, [router::PairUnmet::Skew]);
+    assert_eq!(count(&commit(&p, &res), "DRC-024"), 1);
+}
