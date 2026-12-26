@@ -757,7 +757,9 @@ mod tests {
         let cold = start.elapsed();
         let start = std::time::Instant::now();
         annotate(Some(&dir), b.e.project(), &mut reports);
-        println!("R8 origin: 60 edits, first {cold:?}, again {:?}", start.elapsed());
+        let again = start.elapsed();
+        let line = format!("R8 origin: 60 edits, first {cold:?}, again {again:?}");
+        std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes()).unwrap();
         let of_parts = |f: &&Finding| f.rule_id == "ERC-001";
         let mut found = reports[0].findings.iter().filter(of_parts);
         assert!(found.all(|f| f.trace.introduced_at_revision.is_some()));

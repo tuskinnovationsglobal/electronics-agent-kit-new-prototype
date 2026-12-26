@@ -9,6 +9,7 @@ use eak_validation::report::finding_id;
 use eak_validation::{drc, gates, Cause, Finding, FixKind, Report, Severity, Trace};
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::io::Write;
 
 fn board(w: f64, h: f64) -> Project {
     let mut p = Project::new("causes");
@@ -317,12 +318,14 @@ fn the_report_of_a_large_board_stays_small() {
             f.as_object_mut().unwrap().remove(key);
         }
     }
-    println!(
+    // Written to stderr itself: the test harness hides what a passing test prints.
+    let line = format!(
         "R8 size: {} findings in {} causes; before {} bytes, now {slim} bytes; drc {checked:?}, grouping {grouped:?}",
         r.findings.len(),
         r.causes.len(),
         old.to_string().len(),
     );
+    writeln!(std::io::stderr(), "{line}").unwrap();
     assert!(slim < 60_000, "{slim} bytes");
     let full = Query {
         full: true,
