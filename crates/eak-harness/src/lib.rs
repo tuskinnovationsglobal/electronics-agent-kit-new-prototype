@@ -32,6 +32,7 @@
 //!   messages and review verdicts in one journal; proposal conflict detection.
 //! * `agent_files` – the `AGENTS.md` / `CLAUDE.md` notes in a project folder.
 //! * `cache`    – check results kept by the hash of their input (ADR-0124).
+//! * `jobs`     – long calls that answer with a job id (ADR-0124).
 //! * `cli`      – the `eak` command line.
 
 pub mod activity;
@@ -51,6 +52,7 @@ pub mod eyes;
 pub(crate) mod flow;
 pub mod intake;
 pub mod intel;
+pub mod jobs;
 pub mod kicad_export;
 pub mod kicad_stock;
 pub mod knowledge;

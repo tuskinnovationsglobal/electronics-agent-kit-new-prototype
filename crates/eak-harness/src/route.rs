@@ -66,6 +66,20 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
             Value::Null,
         );
     }
+    if let Some(wait) = args.get("wait_s").filter(|v| !v.is_null()) {
+        if tools::can_be_job(tool) {
+            let Some(wait) = wait.as_u64().filter(|s| *s <= crate::jobs::MAX_WAIT) else {
+                let why = format!("wait_s must be 0 to {} seconds", crate::jobs::MAX_WAIT);
+                let code = ErrorCode::InvalidArguments;
+                return envelope_error(tool, &ctx, code, &why, Value::Null);
+            };
+            let mut args = args.clone();
+            if let Some(m) = args.as_object_mut() {
+                m.remove("wait_s");
+            }
+            return crate::jobs::start(&ctx, tool, &args, wait);
+        }
+    }
     // 1. The app has this project open: go through its engine.
     if let Some(rec) = endpoint::read_record(&dir) {
         match endpoint::call(&rec.endpoint, &rec.token_file, tool, args, &ctx) {

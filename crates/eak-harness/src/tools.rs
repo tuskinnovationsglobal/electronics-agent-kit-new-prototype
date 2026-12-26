@@ -254,6 +254,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         crate::eyes::tool_specs()
             .into_iter()
             .chain([crate::kicad_export::tool_spec()])
+            .chain(crate::jobs::tool_specs())
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -701,6 +702,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                        "description": "stop after this time and return what was finished, marked partial"}),
             );
         }
+        if let (true, Some(props)) = (
+            can_be_job(&s.name),
+            s.input_schema["properties"].as_object_mut(),
+        ) {
+            props.insert(
+                "wait_s".into(),
+                json!({"type": "integer", "minimum": 0, "maximum": crate::jobs::MAX_WAIT,
+                       "description": "answer after this time with a job_id if it still runs; omit to wait for the result"}),
+            );
+        }
     }
     v
 }
@@ -728,8 +739,20 @@ fn time_limit(tool: &str, args: &Value) -> Option<u64> {
     Some(asked.unwrap_or(*default).clamp(1, MAX_SECONDS))
 }
 
+/// Tools that can run as a job: the long ones, and AutoRoute.
+pub(crate) fn can_be_job(tool: &str) -> bool {
+    can_stop(tool) || tool == "AutoRoute"
+}
+
+/// Tools a cancelled job stops.
+pub(crate) fn can_stop(tool: &str) -> bool {
+    LIMITED.iter().any(|(name, _)| *name == tool)
+}
+
 /// Tools outside the reading categories that change no design either.
-const READS: [&str; 18] = [
+const READS: [&str; 20] = [
+    crate::jobs::STATUS,
+    crate::jobs::CANCEL,
     "design_spec_schema",
     "design_procedure",
     "design_spec_get",
@@ -876,7 +899,8 @@ pub fn handle_queued(
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let limit = time_limit(tool, args);
-    let budget = Budget::new(limit.map(Duration::from_secs));
+    let time = limit.map(Duration::from_secs);
+    let budget = crate::jobs::budget(time, engine.dir(), ctx.job.as_deref());
     let shelf = spec.as_ref().is_some_and(reads_only);
     let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
     let mut call = || match &spec {
@@ -1067,6 +1091,9 @@ fn dispatch(
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
         Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
+        Category::Task if [crate::jobs::STATUS, crate::jobs::CANCEL].contains(&&*spec.name) => {
+            crate::jobs::dispatch(engine.dir(), &spec.name, args)
+        }
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),

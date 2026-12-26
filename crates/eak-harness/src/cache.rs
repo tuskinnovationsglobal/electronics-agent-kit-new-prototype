@@ -38,13 +38,10 @@ impl Shelf for Disk {
 
     /// Best effort: a result that cannot be stored is computed again next time.
     fn store(&self, entry: &Entry) {
-        if entry.compute_ms < self.min_ms || std::fs::create_dir_all(&self.dir).is_err() {
+        if entry.compute_ms < self.min_ms {
             return;
         }
-        let ignore = self.dir.join(".gitignore");
-        if !ignore.exists() {
-            let _ = std::fs::write(ignore, "*\n");
-        }
+        prepare(&self.dir);
         let Ok(text) = serde_json::to_string(entry) else {
             return;
         };
@@ -52,6 +49,14 @@ impl Shelf for Disk {
         if eak_runtime::store::atomic_write(&path, text.as_bytes()).is_ok() {
             trim(&self.dir, FILES, BYTES);
         }
+    }
+}
+
+/// Make the folder, unseen by Git.
+pub(crate) fn prepare(dir: &Path) {
+    let ignore = dir.join(".gitignore");
+    if std::fs::create_dir_all(dir).is_ok() && !ignore.exists() {
+        let _ = std::fs::write(ignore, "*\n");
     }
 }
 

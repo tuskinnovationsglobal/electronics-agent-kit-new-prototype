@@ -47,6 +47,9 @@ pub struct CallContext {
     pub socket: Option<String>,
     #[serde(default)]
     pub token_file: Option<PathBuf>,
+    /// The job this call does the work of (`crate::jobs`), so it can be cancelled.
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -72,6 +75,7 @@ impl CallContext {
             },
             socket: env(ENV_SOCKET),
             token_file: env(ENV_TOKEN_FILE).map(PathBuf::from),
+            job: None,
         }
     }
 

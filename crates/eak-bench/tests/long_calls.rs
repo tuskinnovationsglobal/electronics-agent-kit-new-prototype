@@ -111,3 +111,32 @@ fn a_check_out_of_time_says_what_it_did_not_cover() {
     assert!(took < Duration::from_secs(20), "{took:?}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+#[ignore = "minutes without optimisation; run by the benchmark workflow"]
+fn a_cancelled_job_ends_soon() {
+    let (root, mut e) = project("cancel", 0);
+    let id = "job_0123456789abcdef";
+    let jobs = root
+        .join("p.eak")
+        .join(eak_harness::cache::DIR)
+        .join("jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let mut ctx = CallContext::from_env();
+    ctx.project = Default::default();
+    ctx.job = Some(id.into());
+    let cancel = jobs.join(format!("{id}.cancel"));
+    let stop = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::write(cancel, "true").unwrap();
+    });
+    let start = Instant::now();
+    let args = json!({"max_seconds": 300});
+    let v = handle(&mut e, &ctx, "app", "analyze_routing", &args);
+    stop.join().unwrap();
+    let took = start.elapsed();
+    println!("cancelled after {:.2} s", took.as_secs_f64());
+    assert!(took < Duration::from_secs(30), "{took:?}");
+    assert_eq!(v["result"]["partial"], true, "{}", v["result"]);
+    let _ = std::fs::remove_dir_all(root);
+}
