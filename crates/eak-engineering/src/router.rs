@@ -192,6 +192,39 @@ pub struct RouteReport {
     pub effort_exhausted: bool,
     pub grid_pitch: Nm,
     pub routing_layers: Vec<CopperLayer>,
+    /// The declared pairs.
+    #[serde(default)]
+    pub pairs: Vec<PairOutcome>,
+}
+
+/// What became of one declared pair, over all its copper on the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PairOutcome {
+    pub positive: String,
+    pub negative: String,
+    pub fully_routed: bool,
+    /// Share of both members' length that has the other one beside it, 0 to 1.
+    pub coupled_fraction: f64,
+    pub skew_mm: f64,
+    pub max_skew_mm: Option<f64>,
+    /// Layers with tracks of the pair.
+    pub layers: Vec<CopperLayer>,
+    /// The estimate farthest from the declared target.
+    pub worst_zdiff_ohm: Option<f64>,
+    /// Declared limits the routed pair misses; DRC reports each as an error.
+    pub unmet: Vec<PairUnmet>,
+    /// Why (part of) it was routed as two single nets.
+    pub not_coupled: Option<PairFail>,
+}
+
+/// A declared limit a routed pair misses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairUnmet {
+    /// The members differ in length by more than `max_skew`: no room for a serpentine was found.
+    Skew,
+    /// A coupled track is outside the impedance tolerance.
+    Impedance,
 }
 
 /// Why a declared pair with a known gap was not routed coupled.
@@ -276,6 +309,9 @@ pub struct RouteResult {
     pub congestion: Vec<Hotspot>,
     #[serde(default)]
     pub pairs: Vec<PairReport>,
+    /// The declared pairs, measured on the board with the result on it.
+    #[serde(default)]
+    pub pair_outcomes: Vec<PairOutcome>,
     /// Width / via / layer decisions that differ from the plain net class.
     #[serde(default)]
     pub notes: Vec<String>,
@@ -309,6 +345,7 @@ impl RouteResult {
             effort_exhausted: self.effort_exhausted,
             grid_pitch: self.grid_pitch,
             routing_layers: self.routing_layers.clone(),
+            pairs: self.pair_outcomes.clone(),
         }
     }
 }
@@ -641,7 +678,89 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .into_iter()
         .map(|(net, f)| (net, f.from, f.to, f.detail))
         .collect();
+    res.pair_outcomes = pair_outcomes(&with_routes(p, &res), &res);
+    for o in &res.pair_outcomes {
+        res.notes.push(pair_note(o));
+    }
     res
+}
+
+/// Measure the declared pairs the run touched on `after`, the way DRC-024, 026 and 037 do.
+fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
+    let rules = after.constraints.diff_pairs.iter();
+    rules
+        .filter_map(|d| {
+            let r = res.pairs.iter().find(|r| r.positive == d.positive)?;
+            let of = |net: &str| -> Vec<&Track> {
+                let all = after.pcb.tracks.values();
+                all.filter(|t| t.net == net).collect()
+            };
+            let (pos, neg) = (of(&d.positive), of(&d.negative));
+            let length = |ts: &[&Track]| ts.iter().map(|t| t.length()).sum::<f64>();
+            let skew = (length(&pos) - length(&neg)).abs();
+            let pieces = |ts: &[&Track]| -> Vec<(CopperLayer, Point, Point, Nm)> {
+                let mut out = vec![];
+                for t in ts {
+                    let path = t.path();
+                    out.extend(path.windows(2).map(|w| (t.layer, w[0], w[1], t.width)));
+                }
+                out
+            };
+            let gap = r.gap_mm.map(|g| (g * 1e6).round() as Nm).or(d.gap);
+            let share = gap.map_or(0.0, |g| coupled_share(&pieces(&pos), &pieces(&neg), g).0);
+            let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
+            let stack = &after.pcb.board.stackup;
+            let mut worst: Option<f64> = None;
+            for (_, _, est) in crate::impedance::coupled_tracks(stack, d.gap, &pos, &neg) {
+                let (Ok(ohm), Some(target)) = (est, d.target_zdiff_ohm) else {
+                    continue;
+                };
+                if worst.is_none_or(|w| (ohm - target).abs() > (w - target).abs()) {
+                    worst = Some(ohm);
+                }
+            }
+            let mut unmet = vec![];
+            if r.fully_routed && d.max_skew.is_some_and(|m| skew > m as f64) {
+                unmet.push(PairUnmet::Skew);
+            }
+            if let (Some(w), Some(t), Some(tol)) =
+                (worst, d.target_zdiff_ohm, d.zdiff_tolerance_pct)
+            {
+                if (w - t).abs() > t * tol / 100.0 {
+                    unmet.push(PairUnmet::Impedance);
+                }
+            }
+            Some(PairOutcome {
+                positive: d.positive.clone(),
+                negative: d.negative.clone(),
+                fully_routed: r.fully_routed,
+                coupled_fraction: (share * 1e3).round() / 1e3,
+                skew_mm: (skew / 1e3).round() / 1e3,
+                max_skew_mm: d.max_skew.map(|m| m as f64 / 1e6),
+                layers: layers.into_iter().collect(),
+                worst_zdiff_ohm: worst.map(|w| (w * 10.0).round() / 10.0),
+                unmet,
+                not_coupled: r.not_coupled,
+            })
+        })
+        .collect()
+}
+
+fn pair_note(o: &PairOutcome) -> String {
+    let mut s = format!(
+        "pair {} / {}: {:.0} % of its length coupled, skew {:.3} mm",
+        o.positive,
+        o.negative,
+        o.coupled_fraction * 100.0,
+        o.skew_mm
+    );
+    for u in &o.unmet {
+        s.push_str(match u {
+            PairUnmet::Skew => "; FAILED TO MEET its skew limit [DRC-024]",
+            PairUnmet::Impedance => "; FAILED TO MEET its impedance tolerance [DRC-026]",
+        });
+    }
+    s
 }
 
 /// Which nets may put vias on SMD pads.
@@ -1072,7 +1191,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         .iter()
         .map(|d| (d.positive.clone(), diffpair::resolve(p, d)))
         .collect();
-    let conns = group_pairs(
+    let (conns, partners) = group_pairs(
         todo.into_iter()
             .map(|(net, a, b)| Conn { net, a, b })
             .collect(),
@@ -1086,18 +1205,20 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             open: vec![],
         };
     }
-    // A routable declared pair's connections were put back to back by `group_pairs`.
-    let mut mates: Vec<Option<usize>> = vec![None; conns.len()];
-    for i in 1..conns.len() {
-        let (x, y) = (&conns[i - 1].net, &conns[i].net);
-        let coupled_ok = |pos: &String| coupled.get(pos).is_some_and(|r| r.is_ok());
-        let is_pair = (coupled_ok(x) && intel::partner_of(x, &pairs) == Some(y.as_str()))
-            || (coupled_ok(y) && intel::partner_of(y, &pairs) == Some(x.as_str()));
-        if is_pair && mates[i - 1].is_none() {
-            mates[i - 1] = Some(i);
-            mates[i] = Some(i - 1);
-        }
-    }
+    // Only declared pairs with a known gap are routed coupled, and not their short hops, such as
+    // between the two D+ pads of a USB-C receptacle.
+    let coupled_ok = |ci: usize| {
+        let ok = coupled.get(&conns[ci].net);
+        ok.is_some_and(|r| r.is_ok())
+    };
+    let mates: Vec<Option<usize>> = partners
+        .iter()
+        .enumerate()
+        .map(|(ci, mate)| {
+            let mate = mate.filter(|&cj| coupled_ok(ci) || coupled_ok(cj));
+            mate.filter(|&cj| !is_hop(&conns, ci) && !is_hop(&conns, cj))
+        })
+        .collect();
 
     let env = Env {
         p,
@@ -1146,11 +1267,12 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             continue;
         };
         let costs = Costs { congestion: &cong };
-        let (pos, neg) = ((&conns[ip], ip), (&conns[inn], inn));
-        match diffpair::attempt(&env, rule, pos, neg, &placed, &costs) {
+        let hops = |net: &String| conns.iter().filter(|c| &c.net == net).count() > 1;
+        let hops = hops(&conns[ip].net) || hops(&conns[inn].net);
+        match best_trunk(&env, rule, &conns, [ip, inn], &placed, &costs) {
             Ok(pr) => {
                 pair_notes.insert(ip, pr.note);
-                if pr.escaped {
+                if pr.escaped || hops {
                     escaped.insert(ip, inn);
                 }
                 placed.extend(pr.placed);
@@ -1174,8 +1296,34 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         let nets: BTreeSet<&String> = left.map(|(_, c)| &c.net).collect();
         nets.into_iter().cloned().collect()
     };
-    let nets = unplaced(&placed);
+    let mut nets = unplaced(&placed);
     let mut open: Vec<negotiate::Open> = vec![];
+    let mut matched: Vec<String> = vec![];
+    // First what is left of the nets of coupled pairs, and their lengths, while there is room.
+    let begun: BTreeSet<&str> = placed.iter().map(|pl| pl.net.as_str()).collect();
+    let rest: Vec<String> = nets
+        .iter()
+        .filter(|n| begun.contains(n.as_str()))
+        .cloned()
+        .collect();
+    let mut finished: BTreeSet<String> = BTreeSet::new();
+    if !rest.is_empty() {
+        let out = negotiate::start(&env, &rest, &placed).finish();
+        if out.open.is_empty() {
+            placed.extend(out.placed);
+            result.passes = out.passes;
+            result.ripups = out.ripups;
+            result.grid_pitch = out.pitch;
+            finished = rest.into_iter().collect();
+            nets.retain(|n| !finished.contains(n));
+            for d in &declared {
+                let whole = |n: &String| finished.contains(n) || !nets.contains(n);
+                if whole(&d.positive) && whole(&d.negative) {
+                    matched.extend(match_note(&env, d, &mut placed));
+                }
+            }
+        }
+    }
     if !nets.is_empty() {
         let coupled_run = negotiate::start(&env, &nets, &placed);
         let left = coupled_run.open();
@@ -1183,7 +1331,9 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         if left > 0 && !escaped.is_empty() {
             // A coupled pair is never worth an open connection.
             let gone = |ci: usize| escaped.iter().any(|(p, n)| ci == *p || ci == *n);
-            let kept: Vec<Placed> = placed.iter().filter(|x| !gone(x.conn)).cloned().collect();
+            let extra = |x: &Placed| x.conn == usize::MAX && finished.contains(&x.net);
+            let kept = placed.iter().filter(|x| !gone(x.conn) && !extra(x));
+            let kept: Vec<Placed> = kept.cloned().collect();
             let alone = negotiate::start(&env, &unplaced(&kept), &kept);
             let alone_left = alone.open();
             if alone_left < left {
@@ -1201,6 +1351,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         let out = match fuller {
             Some((alone, kept)) => {
                 drop(coupled_run);
+                matched.clear();
                 placed = kept;
                 alone
             }
@@ -1229,8 +1380,8 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
                 placed.extend(pr.placed);
             }
         }
-        result.passes = out.passes;
-        result.ripups = out.ripups;
+        result.passes.extend(out.passes);
+        result.ripups += out.ripups;
         result.stagnated = out.stagnated;
         result.effort_exhausted = out.exhausted;
         result.grid_pitch = out.pitch;
@@ -1259,19 +1410,11 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
     }
     let open_nets: BTreeSet<&str> = open.iter().map(|o| o.net.as_str()).collect();
     // Length matching of declared pairs over their whole nets, now that all copper is known.
-    let mut matched: Vec<String> = vec![];
     for d in &declared {
         if open_nets.contains(d.positive.as_str()) || open_nets.contains(d.negative.as_str()) {
             continue;
         }
-        if let Some(added) = diffpair::match_lengths(&env, d, &mut placed) {
-            matched.push(format!(
-                "{} / {}: {:.3} mm of serpentine added to the shorter net to match lengths",
-                d.positive,
-                d.negative,
-                added / 1e6
-            ));
-        }
+        matched.extend(match_note(&env, d, &mut placed));
     }
 
     let mut notes: BTreeSet<String> = matched.into_iter().collect();
@@ -1384,13 +1527,141 @@ fn class_of(it: &CopperItem, holes: &[Hole]) -> ObjectClass {
     }
 }
 
-/// Put each pair partner's connection right after the matching connection of its mate.
-fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> Vec<Conn> {
+/// Match the lengths of a declared pair; the note says what was added.
+fn match_note(env: &Env, d: &eak_core::DiffPairRule, placed: &mut [Placed]) -> Option<String> {
+    let added = diffpair::match_lengths(env, d, placed)?;
+    Some(format!(
+        "{} / {}: {:.3} mm of serpentine added to the shorter net to match lengths",
+        d.positive,
+        d.negative,
+        added / 1e6
+    ))
+}
+
+/// A connection shorter than this between pads of a net that also goes farther is a hop.
+const HOP_NM: f64 = 3_000_000.0;
+/// End pads tried at each end of a coupled connection.
+const MAX_ENDS: usize = 3;
+
+fn is_hop(conns: &[Conn], ci: usize) -> bool {
+    let len = |c: &Conn| c.a.dist(c.b);
+    let mut same = conns.iter().filter(|c| c.net == conns[ci].net);
+    len(&conns[ci]) < HOP_NM && same.any(|c| len(c) >= HOP_NM)
+}
+
+/// Pads of the net of connection `ci` that hops join to its end `at`, that one first: a track may
+/// end on any of them.
+fn joined_pads(env: &Env, conns: &[Conn], ci: usize, at: Point) -> Vec<Point> {
+    let net = &conns[ci].net;
+    let pads = env.geo.copper.iter();
+    let pads: Vec<&CopperItem> = pads
+        .filter(|it| &it.net == net && it.kind == ItemKind::Pad)
+        .collect();
+    let pad_at = |p: Point| pads.iter().position(|it| it.shape.contains(p));
+    let Some(first) = pad_at(at) else {
+        return vec![at];
+    };
+    let mut found = vec![first];
+    let mut k = 0;
+    while k < found.len() {
+        for (i, c) in conns.iter().enumerate() {
+            if &c.net != net || !is_hop(conns, i) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (pad_at(c.a), pad_at(c.b)) else {
+                continue;
+            };
+            for (x, y) in [(a, b), (b, a)] {
+                if x == found[k] && !found.contains(&y) {
+                    found.push(y);
+                }
+            }
+        }
+        k += 1;
+    }
+    let others = found[1..].iter().map(|&i| pads[i].shape.bbox().center());
+    std::iter::once(at).chain(others).collect()
+}
+
+/// Route the matched connections `[positive, negative]` coupled between the end pads that give the
+/// shortest pair with the fewest vias. Pads that hops join are as good as the ones the
+/// connections name, and with some of them the members need not cross.
+fn best_trunk(
+    env: &Env,
+    rule: &diffpair::Coupled,
+    conns: &[Conn],
+    [ip, inn]: [usize; 2],
+    placed: &[Placed],
+    costs: &Costs,
+) -> Result<diffpair::PairRoute, (PairFail, String)> {
+    let (cp, cn) = (&conns[ip], &conns[inn]);
+    let (na, nb) = diffpair::partner_ends(cp, cn);
+    let ends = |p: Point, n: Point| -> Vec<(Point, Point)> {
+        let ns = joined_pads(env, conns, inn, n);
+        let ps = joined_pads(env, conns, ip, p);
+        let mut all: Vec<(Point, Point)> = ps
+            .iter()
+            .flat_map(|&x| ns.iter().map(move |&y| (x, y)))
+            .collect();
+        all.sort_by(|x, y| x.0.dist(x.1).total_cmp(&y.0.dist(y.1)));
+        all.truncate(MAX_ENDS);
+        all
+    };
+    let mut best: Option<(f64, diffpair::PairRoute)> = None;
+    let mut why = None;
+    let far = ends(cp.b, nb);
+    for (pa, qa) in ends(cp.a, na) {
+        for &(pb, qb) in &far {
+            let conn = |c: &Conn, a: Point, b: Point| Conn {
+                net: c.net.clone(),
+                a,
+                b,
+            };
+            let (p, n) = (conn(cp, pa, pb), conn(cn, qa, qb));
+            match diffpair::attempt(env, rule, (&p, ip), (&n, inn), placed, costs) {
+                Ok(pr) => {
+                    let price = trunk_price(rule, &pr.placed);
+                    if best.as_ref().is_none_or(|(b, _)| price < *b) {
+                        best = Some((price, pr));
+                    }
+                }
+                Err(e) => {
+                    why.get_or_insert(e);
+                }
+            }
+        }
+    }
+    match (best, why) {
+        (Some((_, pr)), _) => Ok(pr),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err((PairFail::NoCorridor, "NO_NET: no end pads".into())),
+    }
+}
+
+/// Length in nm, with uncoupled length and skew counted twice and a via as three millimetres.
+fn trunk_price(rule: &diffpair::Coupled, members: &[Placed]) -> f64 {
+    let length = |net: &str| -> f64 {
+        let own = members.iter().filter(|pl| pl.net == net);
+        own.flat_map(|pl| pl.segs.iter())
+            .map(|(_, a, b)| a.dist(*b))
+            .sum()
+    };
+    let (p, n) = (length(&rule.positive), length(&rule.negative));
+    let vias: usize = members.iter().map(|pl| pl.vias.len()).sum();
+    let share = beside(members, &rule.positive, &rule.negative, rule.gap).0;
+    (p + n) * (2.0 - share) + (p - n).abs() + 3e6 * vias as f64
+}
+
+/// Put each pair partner's connection right after the matching connection of its mate, and say
+/// which connections are mates. Two connections match when none of the first one's net is nearer
+/// to the second.
+fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> (Vec<Conn>, Vec<Option<usize>>) {
     let gap = |x: &Conn, y: &Conn| -> f64 {
         (x.a.dist(y.a) + x.b.dist(y.b)).min(x.a.dist(y.b) + x.b.dist(y.a))
     };
     let mut taken = vec![false; conns.len()];
     let mut out = Vec::with_capacity(conns.len());
+    let mut mates = vec![None; conns.len()];
     for i in 0..conns.len() {
         if taken[i] {
             continue;
@@ -1401,13 +1672,19 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> Vec<Conn> {
             let mate = (i + 1..conns.len())
                 .filter(|&j| !taken[j] && conns[j].net == partner)
                 .min_by(|&x, &y| gap(&conns[i], &conns[x]).total_cmp(&gap(&conns[i], &conns[y])));
-            if let Some(j) = mate {
+            let nearer = |j: usize| {
+                let mut rivals = (i + 1..conns.len()).filter(|&k| conns[k].net == conns[i].net);
+                rivals.any(|k| !taken[k] && gap(&conns[k], &conns[j]) < gap(&conns[i], &conns[j]))
+            };
+            if let Some(j) = mate.filter(|&j| !nearer(j)) {
                 taken[j] = true;
+                mates[out.len() - 1] = Some(out.len());
+                mates[out.len()] = Some(out.len() - 1);
                 out.push(conns[j].clone());
             }
         }
     }
-    out
+    (out, mates)
 }
 
 /// Share of the length of nets `a` and `b` that has the other one beside it (edge to edge at most

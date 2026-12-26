@@ -547,7 +547,7 @@ pub(super) fn attempt(
 }
 
 /// The ends of the negative connection nearest to the positive one's `a` and `b`.
-fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
+pub(super) fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
     if cp.a.dist(cn.a) + cp.b.dist(cn.b) <= cp.a.dist(cn.b) + cp.b.dist(cn.a) {
         (cn.a, cn.b)
     } else {

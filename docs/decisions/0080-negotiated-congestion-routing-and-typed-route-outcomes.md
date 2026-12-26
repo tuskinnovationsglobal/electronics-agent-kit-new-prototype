@@ -51,6 +51,15 @@
     matching of net groups, no layer assignment by impedance for single nets. The router remains a
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
+- **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**
+  - **Short hops of a pair net are not coupled**: a connection under 3 mm of a net that also goes
+    farther, such as the one between the two D+ pads of a USB-C receptacle. The coupled part may
+    end on any pad such hops join, and the cheapest choice of end pads is kept.
+  - **A pair is completed and length matched before other nets are routed**, and they route around
+    it. It is given up only where it costs a connection.
+  - **`RouteReport.pairs`** lists every declared pair with its coupled fraction, skew, layers and
+    impedance estimate. `unmet` names the declared limits it misses (`skew`, `impedance`), measured
+    as DRC-024 and DRC-026 do. The field is additive.
 - **Addition of 2026-12-25, after the engineer test of release candidate 8:**
   - **No via on an SMD pad**, of its own net either. If connections stay open that way, the
     board is routed again with such vias allowed, first for the nets left open, then for all nets,
