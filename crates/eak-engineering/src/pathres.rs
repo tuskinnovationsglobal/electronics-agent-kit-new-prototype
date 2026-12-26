@@ -12,7 +12,7 @@
 //! part ties them internally). Without one the worst pad pair is reported instead: it bounds
 //! the drop for any choice of source, so it can prove a pass but never a failure.
 
-use crate::copper::{self, Core, ItemKind};
+use crate::copper::{self, CopperItem, Core, ItemKind, ZoneFill};
 use crate::power::{copper_resistance_ohm, copper_thickness_from_oz, COPPER_UM_PER_OZ};
 use crate::verify::Verdict;
 use eak_core::{CopperLayer, Id, PinType, Point, Project};
@@ -63,13 +63,13 @@ fn unknown(why: impl Into<String>) -> PathError {
     (Verdict::Unknown, why.into())
 }
 
-struct Dsu(Vec<usize>);
+pub(crate) struct Dsu(Vec<usize>);
 impl Dsu {
     fn add(&mut self) -> usize {
         self.0.push(self.0.len());
         self.0.len() - 1
     }
-    fn find(&mut self, x: usize) -> usize {
+    pub fn find(&mut self, x: usize) -> usize {
         let mut r = x;
         while self.0[r] != r {
             r = self.0[r];
@@ -77,7 +77,7 @@ impl Dsu {
         self.0[x] = r;
         r
     }
-    fn union(&mut self, a: usize, b: usize) {
+    pub fn union(&mut self, a: usize, b: usize) {
         let (ra, rb) = (self.find(a), self.find(b));
         if ra != rb {
             self.0[ra] = rb;
@@ -182,7 +182,7 @@ pub fn driven_nets(p: &Project) -> BTreeSet<String> {
 }
 
 /// Conductance network: adjacency lists of (node, siemens).
-type Network = Vec<Vec<(usize, f64)>>;
+pub(crate) type Network = Vec<Vec<(usize, f64)>>;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -191,12 +191,27 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// Node voltages for 1 A injected at `inject` with `ground` held at 0 V; `None` if the
 /// solver did not converge.
 fn solve(g: &Network, ground: usize, inject: usize) -> Option<Vec<f64>> {
+    let mut amps = vec![0.0; g.len()];
+    amps[inject] = 1.0;
+    solve_for(g, &[ground], amps, 1e-12)
+}
+
+/// Node voltages for the currents `amps` put in at the nodes, with every node of `grounds` held at
+/// 0 V: one for each connected part of the network. The residual falls to `accuracy` amps.
+pub(crate) fn solve_for(
+    g: &Network,
+    grounds: &[usize],
+    amps: Vec<f64>,
+    accuracy: f64,
+) -> Option<Vec<f64>> {
     let n = g.len();
+    let mut held = vec![false; n];
+    grounds.iter().for_each(|&k| held[k] = true);
     let diag: Vec<f64> = g
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            if i == ground {
+            if held[i] || e.is_empty() {
                 1.0
             } else {
                 e.iter().map(|x| x.1).sum()
@@ -205,7 +220,7 @@ fn solve(g: &Network, ground: usize, inject: usize) -> Option<Vec<f64>> {
         .collect();
     let mul = |v: &[f64], out: &mut [f64]| {
         for (i, o) in out.iter_mut().enumerate() {
-            *o = if i == ground {
+            *o = if held[i] {
                 0.0
             } else {
                 g[i].iter().map(|&(j, s)| s * (v[i] - v[j])).sum()
@@ -215,8 +230,11 @@ fn solve(g: &Network, ground: usize, inject: usize) -> Option<Vec<f64>> {
     let precondition =
         |r: &[f64]| -> Vec<f64> { r.iter().zip(&diag).map(|(a, d)| a / d).collect() };
     let mut x = vec![0.0; n];
-    let mut r = vec![0.0; n];
-    r[inject] = 1.0;
+    let mut r = amps;
+    (0..n).filter(|i| held[*i]).for_each(|i| r[i] = 0.0);
+    if dot(&r, &r).sqrt() <= accuracy {
+        return Some(x);
+    }
     let mut dir = precondition(&r);
     let mut rz = dot(&r, &dir);
     let mut ad = vec![0.0; n];
@@ -231,7 +249,7 @@ fn solve(g: &Network, ground: usize, inject: usize) -> Option<Vec<f64>> {
             .zip(&dir)
             .for_each(|(xi, di)| *xi += alpha * di);
         r.iter_mut().zip(&ad).for_each(|(ri, ai)| *ri -= alpha * ai);
-        if dot(&r, &r).sqrt() <= 1e-12 {
+        if dot(&r, &r).sqrt() <= accuracy {
             return Some(x);
         }
         let z = precondition(&r);
@@ -252,25 +270,93 @@ fn root_index(dsu: &mut Dsu, x: usize, idx: &mut BTreeMap<usize, usize>) -> usiz
     *idx.entry(r).or_insert(n)
 }
 
-/// Copper network of `net` and the resistance from its source to each sink pad.
-pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
-    let c = &p.constraints;
-    let st = &p.pcb.board.stackup;
-    let ambient = c
-        .ambient_temp_c
-        .ok_or_else(|| unknown("missing input: ambient temperature"))?;
-    let temp_k = ambient + c.temp_rise_c + 273.15;
-    if p.pcb.zones.values().any(|z| z.net == net) {
-        // shortcut: pours are not in the network yet, so a poured net is UNKNOWN; next increment.
-        return Err(unknown(
-            "net has a copper zone: conduction through zones is not modelled yet",
-        ));
-    }
-    let items: Vec<_> = copper::items(p)
-        .into_iter()
-        .filter(|i| i.net == net)
-        .collect();
+/// One resistor of a net's copper, between two nodes of [`Resistors::dsu`].
+pub(crate) struct Resistor {
+    pub a: usize,
+    pub b: usize,
+    pub ohm: f64,
+    /// The track or via it is a piece of; `None` for a piece of a pour.
+    pub of: Option<(ItemKind, Id)>,
+}
 
+/// The copper of a net as resistors.
+pub(crate) struct Resistors {
+    pub dsu: Dsu,
+    pub pad_node: BTreeMap<(Id, String), usize>,
+    pub res: Vec<Resistor>,
+}
+
+/// Squares along the longer side of a pour at most. Finer than the necks that matter, coarse enough
+/// to solve a board of a hundred pours in seconds.
+const MESH_SQUARES: usize = 60;
+
+/// A pour as a mesh of squares: a node for every connected piece of copper in a square, a link
+/// where two pieces meet, as wide as they touch.
+struct Mesh {
+    /// Raster cells along a square.
+    size: usize,
+    /// Node of every filled cell.
+    node: Vec<usize>,
+    count: usize,
+    /// Cells two nodes share along their border.
+    links: BTreeMap<(usize, usize), usize>,
+}
+
+impl Mesh {
+    fn of(f: &ZoneFill) -> Mesh {
+        let size = f.cols.max(f.rows).div_ceil(MESH_SQUARES).max(1);
+        let square = |i: usize| ((i % f.cols) / size, (i / f.cols) / size);
+        let around = |i: usize| {
+            let (c, r) = (i % f.cols, i / f.cols);
+            let near = [
+                (c > 0).then(|| i - 1),
+                (c + 1 < f.cols).then_some(i + 1),
+                (r > 0).then(|| i - f.cols),
+                (r + 1 < f.rows).then_some(i + f.cols),
+            ];
+            near.into_iter().flatten().filter(|j| f.cells[*j] != 0)
+        };
+        let mut m = Mesh {
+            size,
+            node: vec![usize::MAX; f.cells.len()],
+            count: 0,
+            links: BTreeMap::new(),
+        };
+        for start in 0..f.cells.len() {
+            if f.cells[start] == 0 || m.node[start] != usize::MAX {
+                continue;
+            }
+            m.node[start] = m.count;
+            let mut stack = vec![start];
+            while let Some(i) = stack.pop() {
+                for j in around(i) {
+                    if m.node[j] == usize::MAX && square(j) == square(i) {
+                        m.node[j] = m.count;
+                        stack.push(j);
+                    }
+                }
+            }
+            m.count += 1;
+        }
+        for i in (0..f.cells.len()).filter(|i| f.cells[*i] != 0) {
+            for j in around(i).filter(|j| *j > i && m.node[*j] != m.node[i]) {
+                let (a, b) = (m.node[i].min(m.node[j]), m.node[i].max(m.node[j]));
+                *m.links.entry((a, b)).or_insert(0) += 1;
+            }
+        }
+        m
+    }
+}
+
+/// The resistors of one net: `items` are all its copper items, `fills` its pours.
+pub(crate) fn resistors(
+    p: &Project,
+    items: &[&CopperItem],
+    fills: &[&ZoneFill],
+    temp_k: f64,
+    plating_um: Option<f64>,
+) -> Result<Resistors, PathError> {
+    let st = &p.pcb.board.stackup;
     let mut dsu = Dsu(vec![]);
     let mut pad_node: BTreeMap<(Id, String), usize> = BTreeMap::new();
     let mut via_node: BTreeMap<(Id, CopperLayer), usize> = BTreeMap::new();
@@ -288,17 +374,21 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
             _ => continue,
         };
     }
-    if pad_node.len() < 2 {
-        return Err(unknown("net has fewer than two pads: no path to evaluate"));
-    }
     let seg = |i: usize| match &items[i].shape.core {
         Core::Segment(a, b) => (f2(*a), f2(*b)),
         Core::Polygon(v) => (f2(v[0]), f2(v[0])),
     };
     let boxes: Vec<_> = items.iter().map(|i| i.shape.bbox()).collect();
-    for i in 0..items.len() {
-        for j in i + 1..items.len() {
-            let (a, b) = (&items[i], &items[j]);
+    // Only items whose boxes overlap in x can touch.
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| (boxes[i].min.x, i));
+    for (k, &first) in order.iter().enumerate() {
+        for &second in &order[k + 1..] {
+            if boxes[second].min.x > boxes[first].max.x + 1 {
+                break;
+            }
+            let (i, j) = (first.min(second), first.max(second));
+            let (a, b) = (items[i], items[j]);
             if a.layer != b.layer
                 || !boxes[i].inflate(1).intersects(&boxes[j])
                 || copper::distance(&a.shape, &b.shape) > 0.0
@@ -337,8 +427,53 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
             }
         }
     }
-    // Resistors (node, node, Ω), resolved to DSU roots once every zero-ohm join is known.
-    let mut res: Vec<(usize, usize, f64)> = vec![];
+    // Resolved to DSU roots once every zero-ohm join is known.
+    let mut res: Vec<Resistor> = vec![];
+    for f in fills {
+        let Some(oz) = st.copper_oz(f.layer).filter(|oz| *oz > 0.0) else {
+            return Err(unknown(format!(
+                "missing input: copper weight of layer {}",
+                f.layer.name()
+            )));
+        };
+        let thick = copper_thickness_from_oz(oz)
+            .map_err(|e| unknown(e.to_string()))?
+            .si_magnitude();
+        // One square of the pour.
+        let square = copper_resistance_ohm(1e-3, 1e-3, thick, temp_k)
+            .map_err(|e| (Verdict::Blocked, format!("pour {}: {e}", f.zone_id)))?;
+        let mesh = Mesh::of(f);
+        let nodes: Vec<usize> = (0..mesh.count).map(|_| dsu.add()).collect();
+        for (&(a, b), &width) in &mesh.links {
+            res.push(Resistor {
+                a: nodes[a],
+                b: nodes[b],
+                ohm: square * mesh.size as f64 / width as f64,
+                of: None,
+            });
+        }
+        for (i, it) in items.iter().enumerate().filter(|x| x.1.layer == f.layer) {
+            if !boxes[i].intersects(&f.bbox()) {
+                continue;
+            }
+            // Where the item lies on the pour: the pieces of mesh, each at the middle of the cells
+            // they share.
+            let mut on: BTreeMap<usize, (f64, f64, f64)> = BTreeMap::new();
+            for cell in f.cells_under(&it.shape) {
+                let at = f2(f.cell_center(cell % f.cols, cell / f.cols));
+                let e = on.entry(mesh.node[cell]).or_insert((0.0, 0.0, 0.0));
+                *e = (e.0 + at.0, e.1 + at.1, e.2 + 1.0);
+            }
+            for (piece, (x, y, n)) in on {
+                if it.kind == ItemKind::Track {
+                    let (p0, p1) = seg(i);
+                    contacts[i].push((nearest_t(p0, p1, (x / n, y / n)), nodes[piece]));
+                } else {
+                    dsu.union(base[i], nodes[piece]);
+                }
+            }
+        }
+    }
     for (i, it) in items.iter().enumerate() {
         if it.kind != ItemKind::Track || contacts[i].len() < 2 {
             continue;
@@ -367,19 +502,23 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
             } else {
                 let r = copper_resistance_ohm(l, w_m, thick, temp_k)
                     .map_err(|e| (Verdict::Blocked, format!("track {}: {e}", it.object_id)))?;
-                res.push((w[0].1, w[1].1, r));
+                res.push(Resistor {
+                    a: w[0].1,
+                    b: w[1].1,
+                    ohm: r,
+                    of: Some((ItemKind::Track, it.object_id.clone())),
+                });
             }
         }
     }
-    for v in p.pcb.vias.values().filter(|v| v.net == net) {
+    let vias: BTreeSet<&str> = via_node.keys().map(|k| k.0.as_str()).collect();
+    let vias: Vec<_> = vias.iter().filter_map(|id| p.pcb.vias.get(*id)).collect();
+    for v in vias {
         let layers = v.layers(st);
         if layers.len() < 2 {
             continue;
         }
-        let tp = c
-            .via_plating_um
-            .ok_or_else(|| unknown("missing input: via plating thickness"))?
-            * 1e-6;
+        let tp = plating_um.ok_or_else(|| unknown("missing input: via plating thickness"))? * 1e-6;
         let d = v.drill as f64 * 1e-9;
         let foil = |k: usize| st.layers[k].copper_oz * COPPER_UM_PER_OZ;
         for w in layers.windows(2) {
@@ -397,8 +536,43 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
             let annulus = std::f64::consts::PI * (d + tp);
             let r = copper_resistance_ohm(h_um * 1e-6, annulus, tp, temp_k)
                 .map_err(|e| (Verdict::Blocked, format!("via {}: {e}", v.id)))?;
-            res.push((na, nb, r));
+            res.push(Resistor {
+                a: na,
+                b: nb,
+                ohm: r,
+                of: Some((ItemKind::Via, v.id.clone())),
+            });
         }
+    }
+    Ok(Resistors { dsu, pad_node, res })
+}
+
+/// Copper network of `net` and the resistance from its source to each sink pad.
+pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
+    let c = &p.constraints;
+    let ambient = c
+        .ambient_temp_c
+        .ok_or_else(|| unknown("missing input: ambient temperature"))?;
+    let temp_k = ambient + c.temp_rise_c + 273.15;
+    if p.pcb.zones.values().any(|z| z.net == net) {
+        // shortcut: pours are not in the network yet, so a poured net is UNKNOWN; next increment.
+        return Err(unknown(
+            "net has a copper zone: conduction through zones is not modelled yet",
+        ));
+    }
+    let items: Vec<_> = copper::items(p)
+        .into_iter()
+        .filter(|i| i.net == net)
+        .collect();
+
+    let net_items: Vec<&CopperItem> = items.iter().collect();
+    let Resistors {
+        mut dsu,
+        pad_node,
+        res,
+    } = resistors(p, &net_items, &[], temp_k, c.via_plating_um)?;
+    if pad_node.len() < 2 {
+        return Err(unknown("net has fewer than two pads: no path to evaluate"));
     }
     let label = |(fp, pad): &(Id, String)| {
         let refdes = p
@@ -431,9 +605,9 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
         .collect();
     let edges: Vec<(usize, usize, f64)> = res
         .iter()
-        .map(|&(a, b, r)| {
-            let na = root_index(&mut dsu, a, &mut idx);
-            (na, root_index(&mut dsu, b, &mut idx), r)
+        .map(|r| {
+            let na = root_index(&mut dsu, r.a, &mut idx);
+            (na, root_index(&mut dsu, r.b, &mut idx), r.ohm)
         })
         .filter(|e| e.0 != e.1)
         .collect();
