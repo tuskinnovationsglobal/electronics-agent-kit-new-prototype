@@ -274,6 +274,11 @@ fn regulators() -> Vec<ComponentDef> {
                 datasheet_rating("input_voltage_max", 15.0, "V", src),
                 unverified("output_current_max", iout, "A"),
                 unverified("dropout_voltage", 1.3, "V"),
+                unverified(
+                    "output_voltage",
+                    if id.contains("5.0") { 5.0 } else { 3.3 },
+                    "V",
+                ),
             ],
         );
         let with_tab = ["2", "4"].map(String::from).to_vec();
@@ -328,6 +333,7 @@ fn regulators() -> Vec<ComponentDef> {
             vec![
                 datasheet_rating("input_voltage_abs_max", abs_max, "V", src),
                 unverified("output_current_max", iout, "A"),
+                unverified("output_voltage", 3.3, "V"),
             ],
         );
         v.push(made_by(c, maker, mpn, ds));
@@ -1578,7 +1584,7 @@ fn connectors() -> Vec<ComponentDef> {
         let pads = (1..=n)
             .map(|i| {
                 let x = 2.0 * (i as f64 - (n + 1) as f64 / 2.0);
-                let mut p = tht(&i.to_string(), x, 0.55, 1.2, 0.75, i == 1);
+                let mut p = tht(&i.to_string(), x, 0.55, 1.25, 0.75, i == 1);
                 p.size_y = mm(1.75);
                 if i > 1 {
                     p.shape = PadShape::Oval;

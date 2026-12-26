@@ -27,7 +27,7 @@ gap in the numbers needs a change to that check first.
 - **Schema version 12:** #237.
 - **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0075 (#231), 0076 (#234), 0077 (#241), 0078 (#242), 0079 (#237),
   0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0084 (#236), 0085 (#235),
-  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232).
+  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232), 0103 (branch `fable/lib-definition-checks`).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 

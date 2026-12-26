@@ -87,7 +87,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             number: "3".into(),
             kind: PadKind::Smd,
             shape: PadShape::Rect,
-            position: Point::new(2_500_000, 1_270_000),
+            position: Point::new(2_500_000, -1_270_000),
             size_x: 1_500_000,
             size_y: 600_000,
             drill: None,
@@ -100,7 +100,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             number: "4".into(),
             kind: PadKind::Smd,
             shape: PadShape::Rect,
-            position: Point::new(2_500_000, -1_270_000),
+            position: Point::new(2_500_000, 1_270_000),
             size_x: 1_500_000,
             size_y: 600_000,
             drill: None,
@@ -117,7 +117,7 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
     pin_map.insert("3".into(), vec!["3".into()]);
     pin_map.insert("4".into(), vec!["4".into()]);
 
-    let def = ComponentDef {
+    let mut def = ComponentDef {
         id: "TPS5430DDA".into(),
         name: "TPS5430 Step-Down Converter".into(),
         category: "Power".into(),
@@ -153,7 +153,19 @@ fn validate_component_definition_and_stage_to_schematic_and_pcb() {
             .into(),
     };
 
-    // 2. Test `validate_component_definition` tool
+    // 2. Four pads are not the SOIC-8 with an exposed pad that the name states.
+    let refused = handle(
+        &mut engine,
+        &ctx,
+        "direct",
+        "validate_component_definition",
+        &json!({"definition": serde_json::to_value(&def).unwrap()}),
+    );
+    assert_eq!(refused["result"]["valid"], false, "{refused}");
+    assert_eq!(refused["result"]["verdict"], "rejected", "{refused}");
+    def.footprint.name = "Generic_4pad_5.0x2.54mm".into();
+
+    // The same pads under a name that promises nothing pass.
     let val_res = handle(
         &mut engine,
         &ctx,

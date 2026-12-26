@@ -25,6 +25,8 @@ fn on<'a>(r: &'a Report, rule: &str, refdes: &str) -> Vec<&'a Finding> {
     r.findings
         .iter()
         .filter(|f| f.rule_id == rule && f.message.starts_with(&head))
+        // The note on ratings no check reads is not a verdict on the part.
+        .filter(|f| f.severity != Severity::Info)
         .collect()
 }
 
