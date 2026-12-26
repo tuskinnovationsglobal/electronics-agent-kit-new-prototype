@@ -36,6 +36,8 @@
     another net runs through the box around a port or label and its name. A block without
     room for a label is built again with wider spacing; when a port still has no clear place the
     command refuses. Rule SCH-016 of the readability report checks the result.
+  - A wire that `TidySheet` draws again goes around the power ports of other nets where a clean way
+    around them exists. Wires it moves as they are, and a pin right beside a port, are not covered.
   - `TidySheet` compares its result with this layout by readability score and names this command
     when it scores higher. `eak-runtime` depends on `eak-validation` for that.
 - **Consequences:**

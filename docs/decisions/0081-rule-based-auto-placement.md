@@ -41,7 +41,8 @@
     neighbours take that room it stands inside the courtyard, near pad 1; a dot under the body shows
     on the drawing and before assembly only. It is left out when the footprint has no single pin 1 or
     no place is free of other parts, pads and the board edge, and DRC-038 names an oriented part
-    (IC, connector, diode, LED, crystal, polarised capacitor) without one.
+    (IC, connector, diode, LED, crystal, polarised capacitor) without one, and one whose dot is
+    inside the outline. The dots of two parts never share a place.
   - `AutoPlace` gains `only_unplaced` and `bottom_passives`, both false by default. No IR change.
   - Reasons and unmet rules are measured on the finished board by `placement_intel::analyze`, not
     reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,

@@ -162,8 +162,8 @@ fn pin1_search(p: &Project, r: &Rect, pad: &Rect) -> Vec<Point> {
 /// Pin-1 dots of the parts on `side`, by footprint: just outside the courtyard, beside pad 1 where
 /// it stands on the board, or inside the courtyard where neighbours take that room. A dot is nearer
 /// to pad 1 than to any other pad of its part, clear of mask openings and the board edge, and never
-/// on another part. A part without an identifiable pin 1, or without such a place, gets none: a
-/// missing mark is safer than a wrong one, and DRC-038 names the part.
+/// on another part or its dot. A part without an identifiable pin 1, or without such a place, gets
+/// none: a missing mark is safer than a wrong one, and DRC-038 names the part.
 pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
     let parts: Vec<(&FootprintInstance, Rect)> = p
         .pcb
@@ -174,7 +174,7 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
         .collect();
     let openings = mask_openings(p, side.copper());
     let edge = BoardEdge::new(p);
-    let mut out = vec![];
+    let mut out: Vec<(Id, Stroke)> = vec![];
     for (fp, r) in &parts {
         let Some(number) = p.library.get(&fp.component_id).and_then(pin1_pad) else {
             continue;
@@ -206,6 +206,10 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             !parts
                 .iter()
                 .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+                && !out.iter().any(|(_, dot)| {
+                    let room = dot.shape().bbox().inflate(LINE_WIDTH);
+                    room.intersects(&bb)
+                })
                 && others.iter().all(|o| distance(&ink, &o.shape) > to_pin1)
                 && !clip(&dot, &openings, MASK_CLEARANCE).is_empty()
                 && !edge.clip(&dot).is_empty()
@@ -220,6 +224,12 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
         }
     }
     out
+}
+
+/// Whether a pin-1 dot of `fp` lies inside its outline, where the body can hide it once the part is
+/// soldered.
+pub fn dot_inside_outline(p: &Project, fp: &FootprintInstance, dot: &Stroke) -> bool {
+    courtyard(p, fp).is_some_and(|r| r.contains(dot.a))
 }
 
 /// A reference designator on the legend.
@@ -1009,6 +1019,25 @@ mod tests {
         part.footprint.pads[0].number = "1".into();
         part.footprint.pads[1].number = "1".into();
         assert!(pin1_dots(&p, Side::Bottom).is_empty());
+    }
+
+    #[test]
+    fn the_pin_1_dots_of_two_parts_never_share_a_place() {
+        // Turned half round and shifted so that the first choice of both is the same point.
+        let mut p = resistors(&[(12.0, 3.2), (6.6, 9.2)]);
+        let def = eak_core::builtin::get("ATTINY85_SOIC-8").unwrap();
+        p.library.insert(def.id.clone(), def.clone());
+        for (id, rotation) in [("fp_0", Rotation::R0), ("fp_1", Rotation::R180)] {
+            let fp = p.pcb.footprints.get_mut(id).unwrap();
+            (fp.component_id, fp.rotation) = (def.id.clone(), rotation);
+        }
+        let dots = pin1_dots(&p, Side::Top);
+        assert_eq!(dots.len(), 2);
+        let gap = distance(&dots[0].1.shape(), &dots[1].1.shape());
+        assert!(gap >= LINE_WIDTH as f64, "{dots:?}");
+        for (id, dot) in &dots {
+            assert!(!dot_inside_outline(&p, &p.pcb.footprints[id], dot));
+        }
     }
 
     #[test]

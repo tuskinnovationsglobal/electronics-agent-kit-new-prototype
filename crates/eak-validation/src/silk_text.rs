@@ -1,7 +1,7 @@
 //! DRC-038: silkscreen text that will not read on the board. The legend is clipped off mask
 //! openings and to the board (`eak_engineering::silk`), so text that crosses one of them loses
 //! ink; text over other ink is a blot; a designator without a free slot is not printed at all. A
-//! part that can be soldered the wrong way round needs its pin-1 dot.
+//! part that can be soldered the wrong way round needs its pin-1 dot, outside its outline.
 
 use crate::report::{finding, rule, Finding, RuleInfo, Severity::Warning};
 use eak_core::geom::{point_in_polygon, to_mm};
@@ -17,7 +17,7 @@ pub(crate) fn rule_info() -> RuleInfo {
         RULE,
         "Silkscreen over pad or exposed copper, overlapping silkscreen, or silkscreen off board",
         format!(
-            "every reference designator has a free slot around its part at a height of at least {} mm; PCB text keeps {} mm to mask openings and {} mm to the board edge and crosses no part outline, pin-1 dot or other PCB text; ICs, connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors have a pin-1 mark",
+            "every reference designator has a free slot around its part at a height of at least {} mm; PCB text keeps {} mm to mask openings and {} mm to the board edge and crosses no part outline, pin-1 dot or other PCB text; ICs, connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors have a pin-1 mark outside the part outline",
             to_mm(silk::MIN_TEXT_HEIGHT),
             to_mm(silk::MASK_CLEARANCE),
             to_mm(silk::EDGE_CLEARANCE)
@@ -36,7 +36,26 @@ pub(crate) fn check(p: &Project) -> Vec<Finding> {
             let on_board = outline.len() < 3 || point_in_polygon(fp.position, &outline);
             let def = p.library.get(&fp.component_id);
             let needed = def.is_some_and(|d| oriented(&fp.refdes, d));
-            if !on_board || !needed || dots.iter().any(|(id, _)| *id == fp.id) {
+            if !on_board || !needed {
+                continue;
+            }
+            if let Some((_, dot)) = dots.iter().find(|(id, _)| *id == fp.id) {
+                if silk::dot_inside_outline(p, fp, dot) {
+                    f.push(
+                        finding(
+                            RULE,
+                            Warning,
+                            format!(
+                                "the pin-1 mark of {} is inside the part outline on the {side:?} silkscreen: the body can hide it once the part is soldered, and no place outside the outline near pad 1 is free",
+                                fp.refdes
+                            ),
+                            vec![fp.id.clone()],
+                            Some(dot.a),
+                        )
+                        .key("pin1-inside")
+                        .fix(format!("Leave about 0.6 mm free beside pad 1 of {}.", fp.refdes)),
+                    );
+                }
                 continue;
             }
             f.push(
@@ -224,6 +243,33 @@ mod tests {
         let fp = p.pcb.footprints.get_mut("fp_1").unwrap();
         (fp.component_id, fp.refdes) = ("R_0603".into(), "R1".into());
         assert!(messages(&p).is_empty(), "{:?}", messages(&p));
+    }
+
+    #[test]
+    fn a_pin_1_mark_inside_the_part_outline_is_reported() {
+        let mut p = board();
+        let c = Point::mm;
+        p.pcb.board.outline = vec![c(0.0, 0.0), c(40.0, 0.0), c(40.0, 40.0), c(0.0, 40.0)];
+        let def = eak_core::builtin::get("ATTINY85_SOIC-8").unwrap();
+        let mut ic = p.pcb.footprints["fp_1"].clone();
+        (ic.component_id, ic.refdes) = (def.id.clone(), "U1".into());
+        (ic.position, ic.rotation) = (c(20.0, 20.0), Rotation::R90);
+        p.library.insert(def.id.clone(), def);
+        p.pcb.footprints.insert(ic.id.clone(), ic.clone());
+        assert!(messages(&p).is_empty(), "{:?}", messages(&p));
+
+        // The same part all round, 0.2 mm away: the mark of U1 has only the place under its body.
+        for i in (0..9).filter(|i| *i != 4) {
+            let mut other = ic.clone();
+            (other.id, other.refdes) = (format!("near_{i}"), format!("U{}", i + 10));
+            let (dx, dy) = ((i % 3 - 1) as f64 * 5.6, (i / 3 - 1) as f64 * 7.6);
+            other.position = c(20.0 + dx, 20.0 + dy);
+            p.pcb.footprints.insert(other.id.clone(), other);
+        }
+        let m = messages(&p);
+        let inside = |m: &&String| m.starts_with("the pin-1 mark of U1 is inside the part outline");
+        assert_eq!(m.iter().filter(inside).count(), 1, "{m:?}");
+        assert!(!m.iter().any(|m| m.contains("no pin-1 mark")), "{m:?}");
     }
 
     #[test]

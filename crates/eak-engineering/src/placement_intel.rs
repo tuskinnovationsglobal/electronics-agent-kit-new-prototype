@@ -171,19 +171,35 @@ pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
 }
 
 /// Whether a part can be soldered the wrong way round, so its legend needs a pin-1 mark: ICs,
-/// connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors.
+/// connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors. Solder
+/// jumpers, net ties, test points and fiducials are copper only: nothing is soldered there.
 pub fn oriented(refdes: &str, def: &ComponentDef) -> bool {
     let pads = def.footprint.pads.len();
     match classify(refdes, Some(def)) {
         Role::MountingHole | Role::Switch => false,
+        Role::Other if def.category.to_ascii_lowercase().contains("diode") => pads > 1,
+        Role::Other if ["JP", "NT", "TP", "FID"].contains(&prefix(refdes).as_str()) => false,
         Role::Crystal | Role::Other => pads > 2,
         Role::Passive | Role::DecouplingCapacitor | Role::CrystalLoadCapacitor => {
-            let id = identity(def);
-            let polar = ["ELECTROLYTIC", "TANTAL", "POLARI"];
-            pads > 1 && polar.iter().any(|k| id.contains(k))
+            pads > 1 && polarised(def)
         }
         _ => pads > 1,
     }
+}
+
+/// Whether a capacitor has a plus side: a pin named `+`, the KiCad footprint prefix `CP_`, or its
+/// type in the text. "Non-polarised" says the opposite of the word in it.
+fn polarised(def: &ComponentDef) -> bool {
+    let id = identity(def);
+    let any = |keys: &[&str]| keys.iter().any(|k| id.contains(k));
+    if def.symbol.pins.iter().any(|q| q.name == "+") {
+        return true;
+    }
+    if any(&["NON-POLAR", "NON POLAR", "NONPOLAR", "UNPOLAR", "BIPOLAR"]) {
+        return false;
+    }
+    let mut words = id.split([' ', ':']);
+    any(&["ELECTROLYTIC", "TANTAL", "POLARI"]) || words.any(|w| w.starts_with("CP_"))
 }
 
 /// Which way a part must face at the board edge, in footprint coordinates.
@@ -1218,6 +1234,47 @@ mod tests {
         let f = antenna(&get("ESP32-C3-MINI-1")).unwrap();
         assert_eq!((f.dir, f.edge_offset), (Point::new(0, 1), mm(8.55)));
         assert!(facing(Role::Connector, &get("CONN_1x04_P2.54"), 300_000).is_none());
+    }
+
+    #[test]
+    fn only_parts_that_can_be_turned_wrongly_need_a_pin_1_mark() {
+        let get = |id: &str| eak_core::builtin::get(id).unwrap();
+        for (refdes, id) in [
+            ("U1", "ATTINY85_SOIC-8"),
+            ("J1", "CONN_1x02_P2.54"),
+            ("D1", "D_SMA"),
+            ("CR1", "D_SMA"),
+            ("D2", "LED_0603"),
+            ("Y1", "XTAL_3225"),
+            ("C1", "CP_Elec_6.3x5.4"),
+        ] {
+            assert!(oriented(refdes, &get(id)), "{refdes} {id}");
+        }
+        for (refdes, id) in [
+            ("R1", "R_0603"),
+            ("C1", "C_0603"),
+            ("Y1", "XTAL_HC-49US"),
+            ("H1", "CONN_1x02_P2.54"),
+        ] {
+            assert!(!oriented(refdes, &get(id)), "{refdes} {id}");
+        }
+
+        // The word "polarised" in "non-polarised", and the KiCad name of a polarised land.
+        let mut cap = get("C_0603");
+        for name in ["Non-polarised capacitor", "Unpolarized capacitor"] {
+            cap.name = name.into();
+            assert!(!oriented("C1", &cap), "{name}");
+        }
+        cap.name = "Capacitor".into();
+        cap.footprint.name = "CP_Radial_D5.0mm_P2.00mm".into();
+        assert!(oriented("C1", &cap));
+
+        // A three-pad solder jumper is copper, not a part.
+        let mut jumper = get("ATTINY85_SOIC-8");
+        jumper.category = "Jumper".into();
+        jumper.footprint.pads.truncate(3);
+        assert!(!oriented("JP1", &jumper));
+        assert!(oriented("K1", &jumper));
     }
 
     #[test]

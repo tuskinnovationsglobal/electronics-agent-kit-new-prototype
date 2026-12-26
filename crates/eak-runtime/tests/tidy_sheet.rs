@@ -3,6 +3,7 @@
 
 use eak_core::*;
 use eak_engineering::netlist;
+use eak_engineering::schematic_draw as draw;
 use eak_runtime::command::Command as C;
 use eak_runtime::engine::*;
 use eak_runtime::CommandError;
@@ -271,6 +272,39 @@ fn wires_that_would_cross_foreign_pins_are_routed_around_them() {
     assert_eq!(n["N_R1_1"].0, ["R1.1", "R8.1"]);
     assert_eq!(n.len(), 12);
     tidied(d);
+}
+
+#[test]
+fn a_new_wire_goes_around_a_ground_port_and_its_name() {
+    let sheet = || {
+        let mut d = Draw::new();
+        d.part("R1", "R_0603", 50.0, 50.0);
+        d.part("R2", "R_0603", 90.0, 50.0);
+        let (a, b) = (d.pin("R1", "2"), d.pin("R2", "1"));
+        d.wire(&[a, b]);
+        d
+    };
+    let (free, _) = tidied(sheet());
+    let wires: Vec<&Wire> = free.schematic.wires.values().collect();
+    assert_eq!(wires.len(), 1, "{wires:?}");
+    let (a, b) = (wires[0].a, wires[0].b);
+    assert_eq!(a.y, b.y);
+
+    // A ground port in the way: that wire would run between its symbol and its name, 2.54 mm
+    // below its connection point.
+    let mut d = sheet();
+    d.power("GND", Point::new((a.x + b.x) / 2, a.y + GRID));
+    let (after, _) = tidied(d);
+    let port = after.schematic.labels.values().next().unwrap();
+    let ink = draw::draw_label(port);
+    let ink = ink.iter().map(|d| d.shape.bounds());
+    let ink = ink.reduce(draw::Bounds::union).unwrap();
+    assert!(ink.length_inside(draw::pos(a), draw::pos(b)) > 0.0);
+    assert!(after.schematic.wires.len() > 1);
+    for w in after.schematic.wires.values() {
+        let inside = ink.length_inside(draw::pos(w.a), draw::pos(w.b));
+        assert!(inside <= 0.0, "{w:?} runs through the port");
+    }
 }
 
 #[test]
