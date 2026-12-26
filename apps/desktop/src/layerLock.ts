@@ -81,6 +81,7 @@ export function commandLayers(s: Snapshot, c: Command): string[] {
     case "DeleteVia":
       return objectLayers(s, "via", c.via_id);
     case "AutoRoute":
+    case "ApplyFanout":
     case "ClearRouting":
     case "StitchZones":
       return all;

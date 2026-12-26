@@ -54,3 +54,19 @@ to end a run early with what it has.
   no longer pushes tracks aside.
 - `analyze_routing` runs its preview for 60 s at most (`max_seconds` changes that).
 - A result that used its time up depends on the machine, as before.
+
+## Fan-out of a ball grid
+
+The router places vias under a ball grid one net at a time and says afterwards which balls it could not
+reach. What stands under the grid is decided earlier, at placement. So there is a plan of its own:
+
+- **`plan_fanout`** (read tool) gives every connected ball a ring, a way out (its own layer, a via beside it,
+  or a via in it when `vias_filled_capped` is declared), the exact position of the via and an estimated layer.
+  Positions are checked with the exact rules of `route_rules`, so parts on the other side and existing copper
+  count. The middle between four balls comes first, then the nearest legal place up to a quarter of the
+  pitch beside it. Which ball takes which gap is a matching, so one ball does not shut out another needlessly.
+- Every ball that cannot escape is listed with what stands in the way.
+- When two-pad parts under the grid block balls, they are tried on every second row or column of balls. The
+  plan is made again with them there, and the placement is offered only if fewer balls stay blocked.
+- **`ApplyFanout`** (command) lays the plan as `AddTrack` and `AddVia` steps in one edit.
+- The layer of a ball is an estimate from the tracks that fit between vias, and the plan says so.
