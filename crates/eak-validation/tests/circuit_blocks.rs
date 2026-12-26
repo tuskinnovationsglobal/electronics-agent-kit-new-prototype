@@ -675,3 +675,117 @@ fn contradictions_with_the_design_are_refused() {
     assert!(matches!(r.error, Some(CommandError::Precondition(_))));
     assert_eq!(e.project().revision, revision);
 }
+
+/// Refdes, pin name -> net.
+fn net_of(e: &Engine, refdes: &str, pin: &str) -> String {
+    let p = e.project();
+    let s = p.schematic.symbols.values().find(|s| s.refdes == refdes);
+    let s = s.unwrap_or_else(|| panic!("no {refdes}"));
+    let def = &p.library[&s.component_id];
+    let number = &def.symbol.pins.iter().find(|x| x.name == pin).unwrap().number;
+    let want = format!("{refdes}.{number}");
+    let hit = topology(e).into_iter().find(|(_, pins)| pins.contains(&want));
+    hit.map(|h| h.0).unwrap_or_default()
+}
+
+fn part_of(e: &Engine, refdes: &str) -> String {
+    let mut all = e.project().schematic.symbols.values();
+    all.find(|s| s.refdes == refdes).unwrap().component_id.clone()
+}
+
+#[test]
+fn buck_converter_with_divider_and_an_inductor_above_the_current_limit() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(8));
+    assert_topology(
+        &e,
+        &[
+            ("24V", "U1.2 C1.1 C2.1 R3.1"),
+            ("5V", "L1.2 C5.1 C6.1 R1.1"),
+            ("GND", "U1.1 U1.9 C1.2 C2.2 C4.2 C5.2 C6.2 R2.2"),
+            ("U1_SW", "U1.8 C3.2 L1.1"),
+            ("U1_BOOT", "U1.7 C3.1"),
+            ("U1_VCC", "U1.6 C4.1"),
+            ("U1_FB", "U1.5 R1.2 R2.1"),
+            ("U1_EN", "U1.3 R3.2"),
+        ],
+    );
+    assert_values(&e, &[("L1", "22u"), ("R1", "40.2k"), ("R2", "10k")]);
+    let coil = builtin::get(&part_of(&e, "L1")).unwrap();
+    let saturation = coil.ratings.iter().find(|r| r.name == "saturation_current");
+    assert!(saturation.unwrap().value >= 5.05, "{}", coil.id);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn buck_converter_refuses_what_it_cannot_judge() {
+    let q = |converter: &str, vin_v: f64, vout_v: f64| {
+        CircuitBlock::BuckConverter(BuckConverter {
+            converter: converter.into(),
+            vin_v,
+            vout_v,
+            iout_a: 1.0,
+            ..Default::default()
+        })
+    };
+    for (block, want) in [
+        (q("TPS563200_SOT-23-6", 24.0, 5.0), "input_voltage_max"),
+        (q("AP63203_TSOT-26", 24.0, 5.0), "its output is 3.3 V"),
+        (q("TPS563200_SOT-23-6", 5.0, 5.0), "above output voltage"),
+        // Needs parts the block does not draw.
+        (q("TPS54560B_HSOIC-8", 24.0, 5.0), "switching_frequency_hz"),
+    ] {
+        let r = add_bound(&mut engine(), block, &[]);
+        assert!(format!("{:?}", r.error).contains(want), "{want}: {r:?}");
+    }
+    // A fixed version has no divider: FB sits on the output.
+    let mut e = engine();
+    add(&mut e, q("AP63203_TSOT-26", 24.0, 3.3));
+    assert_eq!(net_of(&e, "U1", "FB"), "3V3");
+}
+
+#[test]
+fn input_protection_puts_the_body_diode_towards_the_load() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(9));
+    assert_eq!(net_of(&e, "Q1", "D"), "Q1_FUSED");
+    assert_eq!(net_of(&e, "Q1", "S"), "24V");
+    assert_eq!(net_of(&e, "D1", "K"), "Q1_FUSED");
+    assert_eq!(net_of(&e, "D1", "A"), "GND");
+    assert_eq!(net_of(&e, "D2", "K"), "24V");
+    assert_eq!(net_of(&e, "D2", "A"), "Q1_GATE");
+    assert_values(&e, &[("F1", "4A")]);
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn half_bridge_boots_from_the_phase_and_drives_both_gates() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(10));
+    for (part, pin, net) in [
+        ("Q1", "D", "24V"),
+        ("Q1", "S", "U1_PHASE"),
+        ("Q2", "D", "U1_PHASE"),
+        ("Q2", "S", "GND"),
+        ("Q1", "G", "U1_GH"),
+        ("Q2", "G", "U1_GL"),
+        ("U1", "HS", "U1_PHASE"),
+        ("D1", "A", "12V"),
+        ("D1", "K", "U1_BOOT"),
+    ] {
+        assert_eq!(net_of(&e, part, pin), net, "{part}.{pin}");
+    }
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn current_sense_keeps_the_sense_lines_apart_from_the_current() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(11));
+    assert_values(&e, &[("R1", "10m")]);
+    assert_eq!(part_of(&e, "R1"), "R_Shunt_2512_4T");
+    assert_eq!(net_of(&e, "U1", "IN+"), net_of(&e, "R1", "S1"));
+    assert_eq!(net_of(&e, "U1", "IN-"), net_of(&e, "R1", "S2"));
+    assert_ne!(net_of(&e, "R1", "I1"), net_of(&e, "R1", "S1"));
+    assert_no_erc_errors(&e);
+}

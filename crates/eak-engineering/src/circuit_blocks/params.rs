@@ -20,6 +20,10 @@ pub enum CircuitBlock {
     Crystal(Crystal),
     ResetButton(ResetButton),
     ResistorDivider(ResistorDivider),
+    BuckConverter(BuckConverter),
+    InputProtection(InputProtection),
+    HalfBridge(HalfBridge),
+    CurrentSense(CurrentSense),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -217,6 +221,88 @@ pub struct ResistorDivider {
     pub filter_f: Option<f64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuckConverter {
+    pub converter: String,
+    pub vin_v: f64,
+    pub vout_v: f64,
+    pub iout_a: f64,
+    #[serde(default)]
+    pub switching_frequency_hz: Option<f64>,
+    #[serde(default)]
+    pub feedback_v: Option<f64>,
+    #[serde(default)]
+    pub ripple_ratio: Option<f64>,
+    #[serde(default)]
+    pub inductance_h: Option<f64>,
+    #[serde(default)]
+    pub inductor: Option<String>,
+    #[serde(default)]
+    pub input_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub output_capacitance_f: Option<f64>,
+    #[serde(default)]
+    pub enable_pullup: Option<bool>,
+    #[serde(default)]
+    pub efficiency: Option<f64>,
+    #[serde(default)]
+    pub ambient_c: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputProtection {
+    pub vin_v: f64,
+    pub current_a: f64,
+    #[serde(default)]
+    pub fuse: Option<bool>,
+    #[serde(default)]
+    pub fuse_part: Option<String>,
+    #[serde(default)]
+    pub tvs: Option<bool>,
+    #[serde(default)]
+    pub reverse: Option<bool>,
+    #[serde(default)]
+    pub mosfet: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HalfBridge {
+    pub bus_v: f64,
+    pub current_a: f64,
+    #[serde(default)]
+    pub drive_v: Option<f64>,
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub mosfet: Option<String>,
+    #[serde(default)]
+    pub gate_ohm: Option<f64>,
+    #[serde(default)]
+    pub gate_charge_c: Option<f64>,
+    #[serde(default)]
+    pub low_side_shunt: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurrentSense {
+    pub current_a: f64,
+    pub supply_v: f64,
+    #[serde(default)]
+    pub gain: Option<f64>,
+    #[serde(default)]
+    pub amplifier: Option<String>,
+    #[serde(default)]
+    pub shunt: Option<String>,
+    #[serde(default)]
+    pub shunt_ohm: Option<f64>,
+    #[serde(default)]
+    pub bidirectional: Option<bool>,
+}
+
 impl CircuitBlock {
     /// The serde tag, which is the id the catalogue lists.
     pub fn kind(&self) -> &'static str {
@@ -229,6 +315,10 @@ impl CircuitBlock {
             CircuitBlock::Crystal(_) => "crystal",
             CircuitBlock::ResetButton(_) => "reset_button",
             CircuitBlock::ResistorDivider(_) => "resistor_divider",
+            CircuitBlock::BuckConverter(_) => "buck_converter",
+            CircuitBlock::InputProtection(_) => "input_protection",
+            CircuitBlock::HalfBridge(_) => "half_bridge",
+            CircuitBlock::CurrentSense(_) => "current_sense",
         }
     }
 
@@ -288,6 +378,28 @@ impl CircuitBlock {
                 vin_v: 12.0,
                 vout_v: 3.0,
                 ..ResistorDivider::default()
+            }),
+            CircuitBlock::BuckConverter(BuckConverter {
+                converter: "LMR33630_HSOIC-8".into(),
+                vin_v: 24.0,
+                vout_v: 5.0,
+                iout_a: 2.0,
+                ..BuckConverter::default()
+            }),
+            CircuitBlock::InputProtection(InputProtection {
+                vin_v: 24.0,
+                current_a: 3.0,
+                ..InputProtection::default()
+            }),
+            CircuitBlock::HalfBridge(HalfBridge {
+                bus_v: 24.0,
+                current_a: 15.0,
+                ..HalfBridge::default()
+            }),
+            CircuitBlock::CurrentSense(CurrentSense {
+                current_a: 10.0,
+                supply_v: 3.3,
+                ..CurrentSense::default()
             }),
         ]
     }
@@ -565,6 +677,101 @@ pub const CATALOGUE: &[BlockInfo] = &[
             GND,
         ],
         parts: "none",
+    },
+    BlockInfo {
+        kind: "buck_converter",
+        title: "Buck converter",
+        summary: "Synchronous step-down converter with inductor (saturation above the converter's current limit), input, output, bootstrap and internal-supply capacitors, feedback divider, enable pull-up and loss estimate.",
+        params: &[
+            part("converter", "library id of a synchronous, internally compensated buck converter: LMR33630_HSOIC-8 (36 V 3 A), TPS563200_SOT-23-6 (17 V 3 A), AP63203_TSOT-26 (32 V 2 A, fixed 3.3 V)"),
+            req("vin_v", "V", "highest input voltage"),
+            req("vout_v", "V", "output voltage"),
+            req("iout_a", "A", "highest output current"),
+            num("switching_frequency_hz", "Hz", "from the datasheet; default: the part's switching_frequency rating"),
+            num("feedback_v", "V", "reference at the FB pin, from the datasheet; default: the part's feedback_voltage rating"),
+            num("ripple_ratio", "", "inductor ripple as a share of the output current; default 0.3"),
+            num("inductance_h", "H", "default: computed from the ripple"),
+            opt("inductor", ParamType::Text, "", "library id of the inductor; default: the smallest one with enough saturation current"),
+            num("input_capacitance_f", "F", "input capacitor beside a 100 nF bypass; default 10 µF"),
+            num("output_capacitance_f", "F", "total output capacitance, drawn as 22 µF parts; default: computed"),
+            opt("enable_pullup", ParamType::Boolean, "", "100 kΩ from EN to the input; default true"),
+            num("efficiency", "", "for the loss estimate, 0 to 1; default 0.88"),
+            num("ambient_c", "°C", "ambient for the junction estimate; default: the project's declared ambient, else 25"),
+        ],
+        ports: &[
+            port("vin", "", NetKind::Supply, "converter input"),
+            port("vout", "", NetKind::Supply, "converter output"),
+            GND,
+            port("en", "", NetKind::Signal, "enable, when the part has the pin"),
+        ],
+        parts: "the named converter (pins VIN, GND, SW, FB, optional BOOT, EN, VCC, PG) and a power inductor",
+    },
+    BlockInfo {
+        kind: "input_protection",
+        title: "Supply input protection",
+        summary: "Fuse, TVS and P-channel MOSFET against reverse polarity, with gate resistor and gate clamp, between a supply connector and the board's rail.",
+        params: &[
+            req("vin_v", "V", "highest normal input voltage"),
+            req("current_a", "A", "highest input current"),
+            opt("fuse", ParamType::Boolean, "", "default true"),
+            opt("fuse_part", ParamType::Text, "", "library id of the fuse; default F_1206"),
+            opt("tvs", ParamType::Boolean, "", "surge clamp behind the fuse; default true"),
+            opt("reverse", ParamType::Boolean, "", "P-channel MOSFET against reverse polarity; default true"),
+            opt("mosfet", ParamType::Text, "", "library id of the P-channel MOSFET; default: the smallest one that carries voltage and current"),
+        ],
+        ports: &[
+            port("vin", "VIN_RAW", NetKind::Supply, "from the supply connector"),
+            port("vout", "", NetKind::Supply, "protected rail"),
+            GND,
+        ],
+        parts: "fuse, TVS, P-channel MOSFET, zener diode",
+    },
+    BlockInfo {
+        kind: "half_bridge",
+        title: "Half bridge",
+        summary: "Two N-channel MOSFETs with a bootstrapped gate driver, gate resistors and pull-downs, bootstrap diode and capacitor, driver supply and bus capacitors. Three of them make a three-phase stage.",
+        params: &[
+            req("bus_v", "V", "highest bus voltage"),
+            req("current_a", "A", "highest continuous phase current"),
+            num("drive_v", "V", "gate drive supply; default 12"),
+            opt("driver", ParamType::Text, "", "library id of a high and low side driver; default LM5109B_SOIC-8"),
+            opt("mosfet", ParamType::Text, "", "library id of the N-channel MOSFET; default: the smallest one that carries voltage and current"),
+            num("gate_ohm", "Ω", "gate resistor; default 10"),
+            num("gate_charge_c", "C", "total gate charge of the MOSFET; default 100 nC"),
+            opt("low_side_shunt", ParamType::Boolean, "", "true: the low-side source is the port low_source, for a current_sense block; default false (to ground)"),
+        ],
+        ports: &[
+            port("vbus", "", NetKind::Supply, "power bus"),
+            port("vdrive", "", NetKind::Supply, "gate drive supply"),
+            GND,
+            port("phase", "", NetKind::Signal, "switched output"),
+            port("in_high", "", NetKind::Signal, "high-side input of the driver"),
+            port("in_low", "", NetKind::Signal, "low-side input of the driver"),
+            port("low_source", "", NetKind::Signal, "low-side source, a port only with low_side_shunt"),
+        ],
+        parts: "gate driver (pins VDD, HI, LI, VSS, LO, HS, HO, HB), two N-channel MOSFETs, bootstrap diode",
+    },
+    BlockInfo {
+        kind: "current_sense",
+        title: "Current sensing",
+        summary: "Shunt with separate sense terminals and a current-sense amplifier, sized for the output swing and the shunt's power.",
+        params: &[
+            req("current_a", "A", "highest current to measure"),
+            req("supply_v", "V", "amplifier supply, the full scale of the output"),
+            num("gain", "V/V", "gain of the amplifier version; default 20"),
+            opt("amplifier", ParamType::Text, "", "library id; default INA240A1_SOIC-8"),
+            opt("shunt", ParamType::Text, "", "library id of the shunt; default: the smallest four-terminal land with twice the dissipation"),
+            num("shunt_ohm", "Ω", "default: the largest stock value the output swing allows"),
+            opt("bidirectional", ParamType::Boolean, "", "zero current at half the supply (parts with REF1 and REF2); default false"),
+        ],
+        ports: &[
+            port("in", "", NetKind::Signal, "current enters the shunt"),
+            port("out", "", NetKind::Signal, "current leaves the shunt"),
+            port("signal", "", NetKind::Signal, "amplifier output"),
+            port("vs", "", NetKind::Supply, "amplifier supply"),
+            GND,
+        ],
+        parts: "current-sense amplifier (pins IN+, IN-, OUT, VS, GND, optional REF) and a shunt",
     },
 ];
 

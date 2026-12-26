@@ -368,6 +368,9 @@ fn regulators() -> Vec<ComponentDef> {
             datasheet_rating("input_voltage_abs_max", 19.0, "V", TPS563200_DS),
             datasheet_rating("input_voltage_max", 17.0, "V", TPS563200_DS),
             datasheet_rating("output_current_max", 3.0, "A", TPS563200_DS),
+            datasheet_rating("current_limit_max", 5.3, "A", TPS563200_DS),
+            datasheet_rating("feedback_voltage", 0.765, "V", TPS563200_DS),
+            datasheet_rating("switching_frequency", 650e3, "Hz", TPS563200_DS),
         ],
     );
     v.push(made_by(c, TI, "TPS563200DDCR", Some(TPS563200_DS)));
@@ -399,6 +402,9 @@ fn regulators() -> Vec<ComponentDef> {
             datasheet_rating("input_voltage_abs_max", 35.0, "V", AP63203_DS),
             datasheet_rating("input_voltage_max", 32.0, "V", AP63203_DS),
             datasheet_rating("output_current_max", 2.0, "A", AP63203_DS),
+            datasheet_rating("output_voltage", 3.3, "V", AP63203_DS),
+            datasheet_rating("high_side_current_limit_max", 3.1, "A", AP63203_DS),
+            datasheet_rating("switching_frequency", 1.1e6, "Hz", AP63203_DS),
         ],
     );
     v.push(made_by(c, DIODES, "AP63203WU-7", Some(AP63203_DS)));

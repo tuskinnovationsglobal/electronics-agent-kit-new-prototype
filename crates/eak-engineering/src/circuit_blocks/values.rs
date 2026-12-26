@@ -79,12 +79,17 @@ fn with_prefix(v: f64, prefixes: &[(f64, &str)]) -> String {
 
 /// Resistor value text, e.g. `5.1k`.
 pub fn ohm_text(v: f64) -> String {
-    with_prefix(v, &[(1e6, "M"), (1e3, "k"), (1.0, "")])
+    with_prefix(v, &[(1e6, "M"), (1e3, "k"), (1.0, ""), (1e-3, "m")])
 }
 
 /// Capacitor value text, e.g. `100n`.
 pub fn farad_text(v: f64) -> String {
     with_prefix(v, &[(1e-6, "u"), (1e-9, "n"), (1e-12, "p")])
+}
+
+/// Inductor value text, e.g. `4.7u`.
+pub fn henry_text(v: f64) -> String {
+    with_prefix(v, &[(1e-3, "m"), (1e-6, "u"), (1e-9, "n")])
 }
 
 /// Frequency text, e.g. `16MHz`.

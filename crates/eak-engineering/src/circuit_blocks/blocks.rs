@@ -16,6 +16,10 @@ pub(super) fn build(b: &mut Builder, block: &CircuitBlock) -> Result<(), BlockEr
         CircuitBlock::Crystal(q) => crystal(b, q),
         CircuitBlock::ResetButton(q) => reset_button(b, q),
         CircuitBlock::ResistorDivider(q) => resistor_divider(b, q),
+        CircuitBlock::BuckConverter(q) => power::buck_converter(b, q),
+        CircuitBlock::InputProtection(q) => power::input_protection(b, q),
+        CircuitBlock::HalfBridge(q) => power::half_bridge(b, q),
+        CircuitBlock::CurrentSense(q) => power::current_sense(b, q),
     }
 }
 
@@ -27,12 +31,12 @@ fn segments(name: &str) -> Vec<String> {
     name.split('/').map(|s| s.trim().to_string()).collect()
 }
 
-fn named_any(pin: &str, names: &[&str]) -> bool {
+pub(super) fn named_any(pin: &str, names: &[&str]) -> bool {
     segments(pin).iter().any(|s| names.contains(&s.as_str()))
 }
 
 /// A segment without its digits and underscores is one of `names` (`VBUS_A4`, `GND2`).
-fn stem_any(pin: &str, names: &[&str]) -> bool {
+pub(super) fn stem_any(pin: &str, names: &[&str]) -> bool {
     segments(pin).iter().any(|s| {
         let stem = s.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
         names.contains(&stem)
@@ -40,7 +44,7 @@ fn stem_any(pin: &str, names: &[&str]) -> bool {
 }
 
 /// `GND`, `PGND`, `GNDA`, `VSS`, `VSSA`, `AVSS`, ...
-fn is_ground(pin: &str) -> bool {
+pub(super) fn is_ground(pin: &str) -> bool {
     let ground = |s: &String| {
         s.contains("GND") || s.starts_with("VSS") || s.starts_with("AVSS") || s.starts_with("DVSS")
     };
@@ -544,7 +548,7 @@ fn regulator_capacitor(
 
 /// Junction temperature and package limit of a part that dissipates `watts`, as far as the
 /// library knows its thermal data.
-fn thermal(
+pub(super) fn thermal(
     b: &mut Builder,
     def: &ComponentDef,
     watts: f64,

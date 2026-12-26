@@ -11,6 +11,7 @@
 mod blocks;
 mod layout;
 mod params;
+mod power;
 pub mod values;
 
 pub use params::*;
@@ -603,8 +604,14 @@ impl<'a> Builder<'a> {
                         .pin(&x.pin)
                         .is_some_and(|d| d.electrical_type == PinType::PowerOut)
                 });
-            let from_cable = self.info.kind == "usb_c_sink";
-            if net.kind == NetKind::Supply && !driven && !from_cable {
+            // A buck feeds its output through the inductor, and a connector feeds the others.
+            let port = net.port.as_deref();
+            let fed = match self.info.kind {
+                "usb_c_sink" | "input_protection" => true,
+                "buck_converter" => port == Some("vout"),
+                _ => false,
+            };
+            if net.kind == NetKind::Supply && !driven && !fed {
                 let text = format!(
                     "net {} has no source in the design yet; the block's power port declares it supplied, so ERC-003 will not report a missing regulator",
                     net.name

@@ -1323,6 +1323,8 @@ fn board_parts() -> Vec<ComponentDef> {
                 datasheet_rating("input_voltage_abs_max", 38.0, "V", LMR33630_DS),
                 datasheet_rating("output_current_max", 3.0, "A", LMR33630_DS),
                 datasheet_rating("high_side_current_limit_max", 5.05, "A", LMR33630_DS),
+                datasheet_rating("feedback_voltage", 1.0, "V", LMR33630_DS),
+                datasheet_rating("switching_frequency", 400e3, "Hz", LMR33630_DS),
             ],
             model3d: model("#1a1a1a"),
             provenance: format!(
