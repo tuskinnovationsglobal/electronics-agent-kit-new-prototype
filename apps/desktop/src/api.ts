@@ -385,7 +385,7 @@ export const api = {
   setDefaultProvider: (id: string) => call<ProviderView[]>("model_set_default", { id }),
   exportProviders: () => call<string>("model_export_config"),
   importProviders: (json: string) => call<ProviderView[]>("model_import_config", { json }),
-  // Browser sign-in to a model provider (src-tauri/src/signin.rs, ADR-0087). The key goes from the
+  // Browser sign-in to a model provider (src-tauri/src/signin.rs, ADR-0088). The key goes from the
   // provider to the OS credential store; it never comes here. `finish` answers when the browser is done.
   providerSignInStart: (provider: string) => call<{ url: string; opened: boolean }>("provider_sign_in_start", { provider }),
   providerSignInFinish: (provider: string) => call<ProviderView>("provider_sign_in_finish", { provider }),

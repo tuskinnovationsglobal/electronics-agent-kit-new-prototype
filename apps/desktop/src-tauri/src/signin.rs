@@ -1,4 +1,4 @@
-//! Sign in to a model provider in the browser, without pasting a key (ADR-0087).
+//! Sign in to a model provider in the browser, without pasting a key (ADR-0088).
 //!
 //! Only for a provider that documents this for third-party desktop apps. Today that is OpenRouter
 //! (<https://openrouter.ai/docs/guides/overview/auth/oauth>): OAuth with PKCE, no client id and no
