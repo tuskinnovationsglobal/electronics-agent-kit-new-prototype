@@ -385,11 +385,19 @@ fn connect_pins_finds_a_way_through_a_full_sheet() {
     assert_eq!(netlist::build(e.project()).nets.len(), nets - 1);
     neat(e.project());
     // Once more: they are joined already.
-    let again = ok(&mut e, c);
+    let again = run(&mut e, c.clone()).error;
     assert!(
-        again.created.is_empty() && again.warnings[0].contains("already"),
+        matches!(&again, Some(CommandError::NothingTo(m)) if m.contains("already")),
         "{again:?}"
     );
+    // In a batch it does not stop the other steps.
+    let name = C::SetProjectName { name: "y".into() };
+    let batch = C::Batch {
+        commands: vec![c, name],
+        label: None,
+    };
+    let r = ok(&mut e, batch);
+    assert!(r.warnings[0].contains("already"), "{:?}", r.warnings);
 }
 
 /// A pin with pins of other nets on all sides: the refusal names the tools that help.

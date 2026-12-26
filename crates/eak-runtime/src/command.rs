@@ -1830,6 +1830,10 @@ fn connectivity_proof(p: &Project) -> Vec<String> {
 pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     let before = moved_symbol(cmd).map(|id| (p.clone(), BTreeSet::from([id.clone()])));
     let mut done = apply_step(p, cmd)?;
+    // In a batch the pins may be joined by an earlier step, so there it is only a warning.
+    if matches!(cmd, Command::ConnectPins { .. }) && done.created.is_empty() {
+        return Err(CommandError::NothingTo(done.warnings.join("; ")));
+    }
     if let Some((before, moved)) = before {
         let (created, warnings) = schematic_wires::follow(p, &before, &moved)?;
         done.created.extend(created);
