@@ -170,6 +170,22 @@ pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
     }
 }
 
+/// Whether a part can be soldered the wrong way round, so its legend needs a pin-1 mark: ICs,
+/// connectors, diodes, LEDs, crystals with more than two pads and polarised capacitors.
+pub fn oriented(refdes: &str, def: &ComponentDef) -> bool {
+    let pads = def.footprint.pads.len();
+    match classify(refdes, Some(def)) {
+        Role::MountingHole | Role::Switch => false,
+        Role::Crystal | Role::Other => pads > 2,
+        Role::Passive | Role::DecouplingCapacitor | Role::CrystalLoadCapacitor => {
+            let id = identity(def);
+            let polar = ["ELECTROLYTIC", "TANTAL", "POLARI"];
+            pads > 1 && polar.iter().any(|k| id.contains(k))
+        }
+        _ => pads > 1,
+    }
+}
+
 /// Which way a part must face at the board edge, in footprint coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facing {
