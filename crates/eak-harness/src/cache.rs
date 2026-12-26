@@ -68,7 +68,7 @@ fn trim(dir: &Path, files: usize, bytes: u64) {
             Some((m.modified().ok()?, m.len(), e.path()))
         })
         .collect();
-    kept.sort_by(|a, b| b.0.cmp(&a.0));
+    kept.sort_by_key(|f| std::cmp::Reverse(f.0));
     let mut sum = 0;
     for (i, (_, len, path)) in kept.iter().enumerate() {
         sum += len;
