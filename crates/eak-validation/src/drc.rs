@@ -727,6 +727,32 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             {
                 touched.extend(fill.islands_touching(&it.shape));
             }
+            // An island also belongs to the net through a track, or through a via that meets
+            // other copper of the net on another layer.
+            for it in items.iter().filter(|i| i.layer == fill.layer && i.net == fill.net) {
+                let joined = match it.kind {
+                    ItemKind::Track => true,
+                    ItemKind::Via => {
+                        geo.fills.iter().any(|o| {
+                            let barrel = |i: &&copper::CopperItem| {
+                                i.kind == ItemKind::Via && i.object_id == it.object_id && i.layer == o.layer
+                            };
+                            o.net == fill.net
+                                && o.layer != fill.layer
+                                && items.iter().find(barrel).is_some_and(|i| !o.islands_touching(&i.shape).is_empty())
+                        }) || items.iter().any(|i| {
+                            i.net == fill.net
+                                && i.layer != fill.layer
+                                && matches!(i.kind, ItemKind::Track | ItemKind::Pad)
+                                && distance(&i.shape, &it.shape) <= 0.0
+                        })
+                    }
+                    _ => false,
+                };
+                if joined {
+                    touched.extend(fill.islands_touching(&it.shape));
+                }
+            }
             let isolated = (1..=fill.islands).filter(|k| !touched.contains(k)).count();
             if fill.islands == 0 && fill.removed_islands > 0 {
                 f.push(
@@ -757,7 +783,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             } else if isolated > 0 {
                 f.push(
                     finding("DRC-013", Warning, format!("zone {} has {isolated} isolated copper island(s) not connected to any {} pad", z, fill.net), vec![z.clone()], at)
-                        .fix(format!("Reshape zone {z} so the isolated island(s) are not created, or so they reach a {} pad; this check counts an island as connected only when it touches a pad of the zone net.", fill.net)),
+                        .fix(format!("Reshape zone {z} so the isolated island(s) are not created, or so they reach a {} pad; an island counts as connected when it touches a pad or track of the net, or a via that reaches other copper of it.", fill.net)),
                 );
             }
             f.extend(thermal_reliefs(p, fill));

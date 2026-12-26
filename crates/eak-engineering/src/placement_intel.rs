@@ -293,6 +293,30 @@ pub fn antenna(def: &ComponentDef) -> Option<Facing> {
     })
 }
 
+/// The side opposite the one row that holds most contacts, seen from the middle of all pads. A card
+/// socket has switch and shield pads all round, which hide the row in the extent of its pads.
+fn contact_row_side(def: &ComponentDef, contacts: &[Point]) -> Option<Point> {
+    let tol = mm(0.3);
+    let row = |along_x: bool| {
+        let across = |p: &Point| if along_x { p.y } else { p.x };
+        let near = |at: Nm| contacts.iter().filter(|q| (across(q) - at).abs() <= tol).count();
+        contacts.iter().map(|p| (near(across(p)), across(p), along_x)).max()
+    };
+    let (n, at, along_x) = row(true).max(row(false))?;
+    let all: Vec<Point> = def.footprint.pads.iter().map(|p| p.position).collect();
+    let middle = Rect::from_points(&all)?.center();
+    let off = at - if along_x { middle.y } else { middle.x };
+    // Clearly one row, and other pads beyond it: a plain header has neither.
+    if n < 4 || n * 3 < contacts.len() * 2 || n == all.len() || off.abs() <= mm(1.0) {
+        return None;
+    }
+    Some(if along_x {
+        Point::new(0, -off.signum())
+    } else {
+        Point::new(-off.signum(), 0)
+    })
+}
+
 /// Mating side of a connector: opposite its row of signal pads, when that row is clearly off the
 /// footprint centre. A vertical header has none.
 fn mating_side(def: &ComponentDef) -> Option<Point> {
@@ -305,6 +329,9 @@ fn mating_side(def: &ComponentDef) -> Option<Point> {
         .filter(|p| !p.number.starts_with('S') && !p.number.starts_with("MP"))
         .map(|p| p.position)
         .collect();
+    if let Some(dir) = contact_row_side(def, &contacts) {
+        return Some(dir);
+    }
     let bb = Rect::from_points(&contacts)?;
     let c = bb.center();
     let (dir, off, spread, row) = if bb.width() >= bb.height() {
