@@ -1,7 +1,7 @@
 // Deterministic boards for the renderer: three reference boards for the pixel-diff snapshots and
 // the benchmark board (2,000 footprints and 20,000 track segments, the target size from the
 // archived EDA desktop architecture). Synthetic engine-shaped snapshots; no project files.
-import type { CopperLayer, FootprintGeom, FootprintInstance, PadGeom, Point, Snapshot, Stackup, Track, Via, Zone } from "../types";
+import type { CopperLayer, FillView, FootprintGeom, FootprintInstance, PadGeom, Point, Snapshot, Stackup, Track, Via, Zone } from "../types";
 
 const MM = 1_000_000;
 const pt = (x: number, y: number): Point => ({ x: Math.round(x * MM), y: Math.round(y * MM) });
@@ -147,6 +147,32 @@ export function referenceFourLayer(): Snapshot {
     { id: "z2", layer: "top", net: "GND", outline: [pt(38, 28), pt(48, 28), pt(48, 38), pt(38, 38)], clearance: 0.3 * MM },
   ];
   return snapshot({ name: "ref-four-layer", outline: rect(50, 40), layers: 4, footprints: fps, tracks, vias, zones });
+}
+
+/**
+ * Fills of reference board 2, as the engine would send them: the In1.Cu plane (the whole zone) and
+ * the F.Cu pour (with a gap), so a snapshot with F.Cu active shows the pour and no plane.
+ */
+export function referenceFourLayerFills(): FillView[] {
+  const fill = (zone_id: string, layer: CopperLayer, rects: FillView["rects"]): FillView => ({
+    zone_id,
+    layer,
+    net: "GND",
+    islands: 1,
+    removed_islands: 0,
+    filled_area_mm2: rects.reduce((a, [x0, y0, x1, y1]) => a + ((x1 - x0) / MM) * ((y1 - y0) / MM), 0),
+    pitch: 0.1 * MM,
+    rects,
+  });
+  return [
+    fill("z1", { inner: 1 }, [[1 * MM, 1 * MM, 49 * MM, 39 * MM]]),
+    fill("z2", "top", [
+      [38 * MM, 28 * MM, 48 * MM, 32 * MM],
+      [38 * MM, 32 * MM, 42 * MM, 34 * MM],
+      [44 * MM, 32 * MM, 48 * MM, 34 * MM],
+      [38 * MM, 34 * MM, 48 * MM, 38 * MM],
+    ]),
+  ];
 }
 
 /**
