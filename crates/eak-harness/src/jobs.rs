@@ -174,9 +174,28 @@ fn spawn(project: &Path, id: &str) -> std::io::Result<u32> {
     {
         const NEW_GROUP: u32 = 0x200;
         const NO_WINDOW: u32 = 0x0800_0000;
+        keep_own_output();
         std::os::windows::process::CommandExt::creation_flags(&mut c, NEW_GROUP | NO_WINDOW);
     }
     Ok(c.spawn()?.id())
+}
+
+/// Windows gives a new process every handle marked as inheritable, also those not named for it. The
+/// output pipe of a one-shot `eak` is one: the job would hold it open, and whoever reads the answer
+/// of the call would wait for the end of the job.
+#[cfg(windows)]
+fn keep_own_output() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    let own = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for handle in own {
+        // SAFETY: a standard handle of this process, valid or null; a refusal changes nothing.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// The worker: make the call and keep the answer.
@@ -209,7 +228,11 @@ fn wait_for(job: &Job, seconds: u64) -> Option<Value> {
 }
 
 /// The budget of a call: with a job behind it, one that can be cancelled and says how far it is.
-pub(crate) fn budget(limit: Option<Duration>, project: Option<&Path>, id: Option<&str>) -> Arc<Budget> {
+pub(crate) fn budget(
+    limit: Option<Duration>,
+    project: Option<&Path>,
+    id: Option<&str>,
+) -> Arc<Budget> {
     let Some(job) = project.zip(id).and_then(|(p, id)| Job::of(p, id)) else {
         return Budget::new(limit);
     };

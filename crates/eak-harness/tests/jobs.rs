@@ -78,6 +78,25 @@ fn a_cancelled_job_stops_and_is_no_pass() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The caller reads the answer from a pipe; the job must not hold that pipe open.
+#[test]
+fn the_answer_does_not_wait_for_the_job() {
+    let (root, dir) = project("pipe");
+    // While this holds the project, the job's edit waits for it.
+    let holder = Engine::open(&dir, false).unwrap();
+    let args = json!({"expected_revision": 0, "wait_s": 0});
+    let (code, v) = call(&dir, "AutoRoute", args);
+    assert_eq!(code, 5, "{v}");
+    let id = v["result"]["job_id"].as_str().unwrap();
+    let (_, now) = call(&dir, "job_status", json!({ "job_id": id }));
+    assert_eq!(now["result"]["state"], "running", "{now}");
+    let (_, v) = call(&dir, "job_status", json!({"job_id": id, "wait_s": 60}));
+    assert_eq!(v["result"]["state"], "failed", "{v}");
+    assert_eq!(v["result"]["answer"]["error"]["code"], "project_locked", "{v}");
+    drop(holder);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn record(dir: &Path, tool: &str, pid: u32) {
     let record = json!({"id": ID, "tool": tool, "args": {}, "context": CallContext::from_env(),
         "pid": pid, "started_ms": 1});
