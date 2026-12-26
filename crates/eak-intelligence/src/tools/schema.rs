@@ -433,6 +433,35 @@ pub fn diff_pair_rule() -> Value {
     )
 }
 
+pub fn isolation_domain() -> Value {
+    obj(
+        &[
+            ("name", string("short name, such as MAINS or LOGIC")),
+            (
+                "nets",
+                array(
+                    string("net name"),
+                    "nets of this circuit; [] removes the domain",
+                ),
+            ),
+            (
+                "working_v_rms",
+                number("highest working voltage between this circuit and the others, V rms or DC"),
+            ),
+            (
+                "ovc",
+                json!({"type": "integer", "minimum": 1, "maximum": 4, "description": "overvoltage category of its supply: 1 protected electronics, 2 mains appliance, 3 fixed installation, 4 origin of the installation"}),
+            ),
+            (
+                "ground",
+                nullable(string(
+                    "the net its voltages are measured from, one of nets",
+                )),
+            ),
+        ],
+        &["name", "nets", "working_v_rms", "ovc"],
+    )
+}
 pub fn via_span() -> Value {
     obj(
         &[

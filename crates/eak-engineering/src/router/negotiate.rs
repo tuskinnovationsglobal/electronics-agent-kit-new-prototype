@@ -62,7 +62,7 @@ const POCKET_NM: Nm = 2_000_000;
 const RECOVERY_ROUNDS: usize = 12;
 const CLEANUP_ROUNDS: usize = 2;
 
-/// Spacing between nets, by group of nets with the same rules (class, voltage, pair rules).
+/// Spacing between nets, by group of nets with the same rules (class, voltage, domain, pair rules).
 /// Group 0 is copper without a net.
 pub(super) struct Rules {
     group: BTreeMap<String, usize>,
@@ -74,7 +74,7 @@ pub(super) struct Rules {
 impl Rules {
     pub(super) fn new<'n>(p: &Project, nets: impl Iterator<Item = &'n String>) -> Rules {
         let c = &p.constraints;
-        type Key = (String, Nm, Option<u64>, String);
+        type Key = (String, Nm, Option<u64>, Option<String>, String);
         let key = |net: &str| -> Key {
             let class = c.class_for(net);
             let in_pair_rule = c
@@ -87,7 +87,8 @@ impl Rules {
             (
                 class.name.clone(),
                 class.clearance,
-                c.net_voltages_v.get(net).map(|v| v.to_bits()),
+                crate::power::net_voltage(c, net).map(|v| v.to_bits()),
+                c.isolation_domain(net).map(|d| d.name.clone()),
                 if in_pair_rule || close_pair {
                     net.to_string()
                 } else {

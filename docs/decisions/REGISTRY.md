@@ -13,7 +13,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-016 | none | **SCH-017** |
 | ADR | 0115 | 0089: routing (#290); 0099, 0100: open stacks; 0101 to 0109: agent harness; 0110 to 0114: open pull requests | **0116** |
-| IR schema version | 12 | none | **13** |
+| IR schema version | 13 | 14: high speed (#290) | **15** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),
 `RULES` in `crates/eak-validation/src/readability.rs` (SCH), the files in this folder (ADR),
@@ -25,11 +25,11 @@ gap in the numbers needs a change to that check first.
 - **DRC-032, DRC-033:** #224. **DRC-034, DRC-035:** #237. **DRC-036, DRC-037:** router fixes for release candidate 8 (ADR-0080). **DRC-038:** #256.
 - **DRC-042 to DRC-047, DFM-012:** board checks from design audits (ADR-0111).
 - **ERC-026 to ERC-032:** #240. **ERC-033:** current intent (ADR-0088). **MECH-005:** #232. **SCH-001 to SCH-015:** #229. **SCH-016:** layout fixes (branch `fable/v3-layout-fixes`).
-- **Schema version 12:** #237.
 - **ADR 0115:** sign-in without a key (#269).
+- **Schema version 12:** #237. **Schema version 13:** isolation domains (ADR-0110).
 - **ADR on `main`:** 0070 (#224), 0072 (#227), 0073 (#229), 0075 (#231), 0076 (#234), 0077 (#241), 0078 (#242), 0079 (#237),
   0080 (#243, extended by #248), 0081 (#239, extended by #251), 0082 (#238), 0083 (#244), 0084 (#236), 0085 (#235),
-  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232), 0103 (#287).
+  0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0090 to 0098 (#232), 0103 (#287), 0110 (isolation domains).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
