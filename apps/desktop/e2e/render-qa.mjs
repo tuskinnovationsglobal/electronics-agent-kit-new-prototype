@@ -7,7 +7,8 @@
 //   3. screenshots of the PCB editor (Canvas2D and the SVG fallback, and the benchmark board);
 //   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
 //   5. the 3D board view on a populated demo board: it draws, a real click picks the right part from
-//      above (the view is not mirrored), and screenshots for people to look at.
+//      above (the view is not mirrored), its shaders compile, a 700-footprint board stays in few draw
+//      calls, and screenshots for people to look at, each taken after the stage's settled signal.
 //   6. the PCB layer view on the synthetic 6-layer board: real clicks on the layer tabs and the Layers
 //      panel's eye boxes, then pixels of each screenshot are judged against the panel's own colours
 //      (`layer-view.mjs`).
@@ -307,7 +308,8 @@ async function main() {
   const press3d = (label) =>
     cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
   const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
-  const settle3d = () => sleep(3500); // software rendering: the settled frame takes a while
+  // Waits for the stage's own signal that the final image is drawn and on screen; no fixed sleep.
+  const settle3d = () => cdp.eval("window.__qa.settled3d()");
   const wheel = async (x, y, ticks) => {
     for (let i = 0; i < Math.abs(ticks); i++) {
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
@@ -318,9 +320,11 @@ async function main() {
     if (!ok) failed = true;
     results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
   };
+  // Shader errors do not throw: three.js logs them and draws nothing.
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__errors = []; const e = console.error; console.error = (...a) => { window.__errors.push(a.map(String).join(' ').slice(0, 1500)); e(...a); };" });
   await open("?view=3d&fast=1");
   const firstMs = await cdp.eval("window.__qa.shown3d()");
-  await settle3d();
+  if (await cdp.eval("document.querySelector('.v3d-msg') === null")) await settle3d();
   const message = await cdp.eval("document.querySelector('.v3d-msg')?.textContent ?? null");
   check3d("draws the demo board", message === null, message ?? `first picture after ${Math.round(firstMs)} ms (software rendering, development build)`);
   if (message === null) {
@@ -359,6 +363,50 @@ async function main() {
     await open("?view=3d&fast=1&theme=light&mask=Matte%20black&finish=ENIG");
     await settle3d();
     await shot("3d-light-matte-black.png");
+
+    // The bare facts of the board itself: finish, mask, legend and holes, near enough to judge.
+    const look = async (file, x, y, from) => {
+      await cdp.eval(`window.__qa.look3d(${x}, ${y}, ${JSON.stringify(from)})`);
+      await settle3d();
+      await shot(file);
+    };
+    const parts = () => cdp.eval("document.querySelector('[aria-label=\"3D layers\"] input').click()");
+    await open("?view=3d&fast=1");
+    await settle3d();
+    await shot("board-1-top-iso.png");
+    await press3d("Flip");
+    await settle3d();
+    await shot("board-2-bottom-iso.png");
+    await press3d("Top");
+    await settle3d();
+    await shot("board-3-top.png");
+    await look("board-4-grazing-parts.png", 34, 24, [6, -26, 6]);
+    await parts();
+    await look("board-5-grazing-bare-pads.png", 32, 24, [4, -16, 4]);
+    await look("board-6-silk-text.png", 46.5, 33.2, [0.5, -9, 9]);
+    await look("board-7-mounting-hole.png", 60, 4, [3, -8, 8]);
+    await look("board-8-vias.png", 32, 34, [0.6, -3.2, 4]);
+    await look("board-9-heat-vias-and-open-copper.png", 17, 19.5, [3, -14, 13]);
+    await look("board-10-npth-and-slot.png", 54.5, 12, [3, -10, 10]);
+    await look("board-11-pads-macro.png", 28, 18, [-1, -3.4, 3]);
+    await look("board-12-bottom-silk.png", 34, 35, [0, 10, -12]);
+    for (const [mask, finish] of [["Blue", "HASL"], ["Black", "ENIG"], ["White", "Immersion silver"]]) {
+      await open(`?view=3d&fast=1&mask=${encodeURIComponent(mask)}&finish=${encodeURIComponent(finish)}`);
+      await settle3d();
+      await parts();
+      await look(`board-look-${mask.toLowerCase()}-${finish.toLowerCase().replaceAll(" ", "-")}.png`, 30, 19, [2, -13, 9]);
+    }
+    const errors = await cdp.eval("window.__errors.filter((e) => /THREE|WebGL|shader/i.test(e))");
+    check3d("shaders compile, no errors logged", errors.length === 0, errors.join(" | ").replaceAll("\n", " ") || "none");
+
+    // Load of a board the size of a real product: 20 demo boards in one.
+    await open("?view=3d&fast=1&tiles=4x5");
+    const big = await cdp.eval("window.__qa.shown3d()");
+    await settle3d();
+    await shot("board-large.png");
+    const s = await cdp.eval("window.__qa.stats3d()");
+    const count = await cdp.eval("document.querySelectorAll('.v3d-models li').length");
+    check3d(`${count} footprints stay in few draw calls`, s.calls < 400, `${s.calls} draw calls, ${s.triangles} triangles, ${s.geometries} geometries, ${s.textures} textures; first picture after ${Math.round(big)} ms; WebGL on ${s.gpu}`);
     await open("?view=3d&mask=Blue&finish=HASL");
     await settle3d();
     await shot("3d-slow-gpu-blue.png");
