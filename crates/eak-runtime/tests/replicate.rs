@@ -77,7 +77,10 @@ fn add(p: &mut Project, sheet: &str, refdes: &str, part: &str, at: Point, pads: 
         position: at,
         rotation: Rotation::R0,
         side: Side::Top,
-        pad_nets: pads.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        pad_nets: pads
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect(),
         locked: false,
     };
     p.schematic.symbols.insert(symbol.id.clone(), symbol);
@@ -149,7 +152,13 @@ fn channels(n: usize) -> Project {
             _ => Point::mm(-40.0, 20.0 * k as f64),
         };
         let at = |x: f64, y: f64| o.plus(Point::mm(x, y));
-        let amp = [("1", &*fb), ("3", &*input), ("4", "GND"), ("5", &*out), ("8", "VCC")];
+        let amp = [
+            ("1", &*fb),
+            ("3", &*input),
+            ("4", "GND"),
+            ("5", &*out),
+            ("8", "VCC"),
+        ];
         add(&mut p, &sheet, &u, "ATTINY85_SOIC-8", at(0.0, 0.0), &amp);
         let ends = [("1", &*out), ("2", &*fb)];
         add(&mut p, &sheet, &r1, "R_0603", at(-6.0, 1.905), &ends);

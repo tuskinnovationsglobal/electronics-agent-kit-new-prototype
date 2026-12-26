@@ -11,7 +11,7 @@ use crate::command::{CommandError, RouteHold};
 use eak_core::geom::point_in_polygon;
 use eak_core::*;
 use eak_engineering::channels::{self, ChannelMatch, Loose, OpenChoice};
-use eak_engineering::copper::{self, Core, CopperItem, ItemKind, Shape};
+use eak_engineering::copper::{self, CopperItem, Core, ItemKind, Shape};
 use eak_engineering::courtyards::{meeting, Standing};
 use eak_engineering::placement_intel;
 use eak_validation::fast::{self, State};
@@ -243,11 +243,9 @@ fn members(p: &Project, set: &ChannelParts, side: &str) -> Result<Vec<Id>, Comma
                 }
             }
         }
-        _ => {
-            return invalid(format!(
-                "{side} needs exactly one of parts, sheet and zone, e.g. {{\"parts\":[\"U1\",\"R1\"]}}"
-            ))
-        }
+        _ => return invalid(format!(
+            "{side} needs exactly one of parts, sheet and zone, e.g. {{\"parts\":[\"U1\",\"R1\"]}}"
+        )),
     };
     match ids.is_empty() {
         true => invalid(format!("{side} names no part on the board")),
@@ -338,7 +336,8 @@ fn given(
     }
     for (a, b) in &parts {
         let (a, b) = (&p.pcb.footprints[a], &p.pcb.footprints[b]);
-        let pads = |f: &FootprintInstance| p.library.get(&f.component_id).map(|d| &d.footprint.pads);
+        let pads =
+            |f: &FootprintInstance| p.library.get(&f.component_id).map(|d| &d.footprint.pads);
         if a.component_id != b.component_id && (pads(a).is_none() || pads(a) != pads(b)) {
             return invalid(format!(
                 "mapping pairs {} ({}) with {} ({}), which has another land pattern",
@@ -410,7 +409,11 @@ fn prepare(p: &Project, ask: &Replicate, plan: bool) -> Result<Prepared, Command
     let refdes = |id: &Id| p.pcb.footprints[id].refdes.clone();
     let mut r = Replication {
         dry_run: plan || ask.dry_run,
-        mapping: m.parts.iter().map(|(a, b)| (refdes(a), refdes(b))).collect(),
+        mapping: m
+            .parts
+            .iter()
+            .map(|(a, b)| (refdes(a), refdes(b)))
+            .collect(),
         ..Default::default()
     };
     let row = |(n, m): (&String, &String)| ReplicatedNet {
@@ -680,10 +683,7 @@ fn choose(
         let bit = bits.entry(&i.object_id).or_insert_with(|| Bit {
             id: &i.object_id,
             items: vec![],
-            ends: match (
-                p.pcb.tracks.get(&i.object_id),
-                p.pcb.vias.get(&i.object_id),
-            ) {
+            ends: match (p.pcb.tracks.get(&i.object_id), p.pcb.vias.get(&i.object_id)) {
                 (Some(t), _) => [t.a, t.b].map(|q| dot(q, t.width)).to_vec(),
                 (_, Some(v)) => vec![dot(v.position, v.diameter)],
                 _ => vec![],
@@ -721,14 +721,16 @@ fn choose(
                 let on = |i: &CopperItem| {
                     layers.contains(&i.layer) && copper::distance(end, &i.shape) <= 0.0
                 };
-                let pads = pads.iter().filter(|i| on(i)).map(|i| (&i.object_id, &i.sub));
+                let pads = pads
+                    .iter()
+                    .filter(|i| on(i))
+                    .map(|i| (&i.object_id, &i.sub));
                 let pads: BTreeSet<_> = pads.collect();
                 let others = kept.iter().filter(|o| o.id != b.id);
                 let others = others.filter(|o| o.items.iter().any(|i| on(i))).count();
                 let q = middle(end);
-                let poured = |z: &&&Zone| {
-                    layers.contains(&z.layer) && point_in_polygon(q, &z.outline)
-                };
+                let poured =
+                    |z: &&&Zone| layers.contains(&z.layer) && point_in_polygon(q, &z.outline);
                 pads.len() + others + zones.iter().filter(poured).count()
             };
             let needed = if b.via { 2 } else { 1 };
@@ -994,9 +996,8 @@ fn old_copper(
         };
         let wires = |i: &&&CopperItem| i.kind != ItemKind::Pad && !used.contains(&i.object_id);
         let left = |i: &&CopperItem| {
-            was.iter().any(|q| {
-                q.kind == ItemKind::Pad && d.moved.contains(&q.object_id) && meets(q, i)
-            })
+            was.iter()
+                .any(|q| q.kind == ItemKind::Pad && d.moved.contains(&q.object_id) && meets(q, i))
         };
         let under = |i: &&CopperItem| {
             is.iter().any(|q| {
@@ -1085,9 +1086,8 @@ fn keepouts(ask: &Replicate, d: &Prepared, created: &BTreeSet<Id>) -> Vec<Collis
     }
     for a in ask.hold.iter().flat_map(|h| &h.areas) {
         let on = |l: &CopperLayer| a.layers.is_empty() || a.layers.contains(l);
-        let shut = |i: &&&CopperItem| {
-            i.kind != ItemKind::Pad && on(&i.layer) && in_ring(i, &a.outline)
-        };
+        let shut =
+            |i: &&&CopperItem| i.kind != ItemKind::Pad && on(&i.layer) && in_ring(i, &a.outline);
         if mine.iter().any(|i| shut(&i)) {
             out.push(Collision {
                 kind: "held_area".into(),
@@ -1134,7 +1134,8 @@ fn judge(p: &Project, d: &Prepared, created: &BTreeSet<Id>) -> (ReplicationDrc, 
         })
         .collect();
     let new_total = c.new.len();
-    c.new.sort_by_key(|f| std::cmp::Reverse(f.severity == Severity::Error));
+    c.new
+        .sort_by_key(|f| std::cmp::Reverse(f.severity == Severity::Error));
     c.new.truncate(SHOWN);
     let drc = ReplicationDrc {
         new: c.new,

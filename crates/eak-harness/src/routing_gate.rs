@@ -1061,7 +1061,9 @@ mod tests {
         let y = 25 * MM;
         let t = json!({"id": "t1", "layer": "top", "width": 250_000, "net": "FAR",
             "a": {"x": 34 * MM, "y": y}, "b": {"x": 30 * MM, "y": y}});
-        p.pcb.tracks.insert("t1".into(), serde_json::from_value(t).unwrap());
+        p.pcb
+            .tracks
+            .insert("t1".into(), serde_json::from_value(t).unwrap());
         let copy = |to: &str, include: Value, dry: bool| -> Command {
             let c = json!({"type": "ReplicateLayout", "from": {"parts": ["R3"]},
                 "to": {"parts": [to]}, "anchor": {"part": to}, "include": include, "dry_run": dry});
