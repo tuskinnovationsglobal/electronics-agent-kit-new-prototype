@@ -414,6 +414,25 @@ fn graphics_half_extents(graphics: &[Graphic]) -> Option<(f64, f64)> {
     (hw > 0 && hh > 0).then_some((hw as f64 / 1e6, hh as f64 / 1e6))
 }
 
+/// `sym` and the symbols it derives from, itself first. `Err` when a parent is missing.
+fn ancestry<'a>(root: &'a Node, sym: &'a Node) -> Result<Vec<&'a Node>, String> {
+    let mut line = vec![sym];
+    while let Some(parent) = line[line.len() - 1].child("extends") {
+        let name = items(parent).get(1).and_then(Node::text).unwrap_or("");
+        let named = |s: &&Node| items(s).get(1).and_then(Node::text) == Some(name);
+        let Some(next) = root.children("symbol").find(named) else {
+            return Err(format!(
+                "it extends {name}, which is not in this file; use the complete library file"
+            ));
+        };
+        if line.iter().any(|s| std::ptr::eq(*s, next)) {
+            return Err(format!("it extends {name}, which extends it in turn"));
+        }
+        line.push(next);
+    }
+    Ok(line)
+}
+
 pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, ParseError> {
     let root = parse(src, limits)?;
     let mut report = ImportReport {
@@ -450,14 +469,16 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
             rejected(&mut report, &name, "duplicate symbol name in this library");
             continue;
         }
-        if sym.child("extends").is_some() {
-            rejected(
-                &mut report,
-                &name,
-                "derived symbol (extends) is not supported; import its parent",
-            );
-            continue;
-        }
+        // A derived symbol has its parent's drawing and pins, and its own properties.
+        let line = match ancestry(&root, sym) {
+            Ok(line) => line,
+            Err(why) => {
+                rejected(&mut report, &name, &why);
+                continue;
+            }
+        };
+        let base = line[line.len() - 1];
+        let stated = |key: &str| line.iter().find_map(|s| property(s, key));
         track_unknown(
             &mut report.unsupported,
             "symbol",
@@ -470,17 +491,22 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                 "property",
                 "symbol",
                 "exclude_from_sim",
+                "extends",
             ],
         );
         let mut notes: Vec<String> = Vec::new();
+        if line.len() > 1 {
+            let parent = items(base).get(1).and_then(Node::text).unwrap_or("");
+            notes.push(format!("drawing and pins come from its parent {parent}"));
+        }
         let mut pins: Vec<SymbolPin> = Vec::new();
         let mut numbers: BTreeSet<String> = BTreeSet::new();
         let mut body: Option<(f64, f64)> = None;
         let mut graphics: Vec<Graphic> = Vec::new();
-        let names_hidden = hides(sym.child("pin_names"));
-        let numbers_hidden = hides(sym.child("pin_numbers"));
+        let names_hidden = hides(base.child("pin_names"));
+        let numbers_hidden = hides(base.child("pin_numbers"));
         let mut units: BTreeSet<u32> = BTreeSet::new();
-        for sub in sym.children("symbol") {
+        for sub in base.children("symbol") {
             // Sub-symbol names are `<name>_<unit>_<style>`; style 2 is the alternate drawing.
             let sname = items(sub).get(1).and_then(Node::text).unwrap_or("");
             let mut it = sname.rsplit('_');
@@ -627,7 +653,7 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
         if item_id != name {
             notes.push(format!("item id sanitised to '{item_id}'"));
         }
-        let refdes = property(sym, "Reference").filter(|r| r != "#PWR" && !r.contains('?'));
+        let refdes = stated("Reference").filter(|r| r != "#PWR" && !r.contains('?'));
         symbols.push(SymbolImport {
             name: name.clone(),
             item_id,
@@ -641,10 +667,10 @@ pub fn import_symbol_lib(src: &str, limits: Limits) -> Result<SymbolLibImport, P
                     graphics,
                 }
             },
-            footprint: property(sym, "Footprint"),
-            datasheet: property(sym, "Datasheet").filter(|d| d != "~"),
+            footprint: stated("Footprint"),
+            datasheet: stated("Datasheet").filter(|d| d != "~"),
             refdes_prefix: refdes,
-            value: property(sym, "Value"),
+            value: stated("Value"),
         });
         report.items.push(ImportItem {
             name,
@@ -695,8 +721,54 @@ fn free_number(taken: &BTreeSet<String>, prefix: &str, mut k: u32) -> String {
     }
 }
 
+/// Pads that share a number are one terminal in several pieces: a split thermal pad, the two clips
+/// of a battery holder, the tabs of a shell. Each piece keeps its copper as `N`, `N_2`, `N_3`, ...;
+/// [`crate::pinmap::suggest_by_number`] puts them all on pin `N`.
+fn separate_repeats(
+    pads: &mut Vec<PadDef>,
+    numbers: &mut BTreeSet<String>,
+    notes: &mut Vec<String>,
+) {
+    let lands: Vec<PadDef> = pads
+        .iter()
+        .filter(|p| p.kind == PadKind::Smd)
+        .cloned()
+        .collect();
+    let mut vias: BTreeMap<String, usize> = BTreeMap::new();
+    pads.retain(|p| {
+        let inside = |l: &PadDef| {
+            let d = p.position.minus(l.position);
+            l.number == p.number && d.x.abs() * 2 <= l.size_x && d.y.abs() * 2 <= l.size_y
+        };
+        let via = p.kind == PadKind::Tht && p.plated && lands.iter().any(inside);
+        if via {
+            *vias.entry(p.number.clone()).or_default() += 1;
+        }
+        !via
+    });
+    for (number, n) in vias {
+        notes.push(format!(
+            "{n} thermal vias inside pad {number} are not part of an EAK footprint; add them on the board"
+        ));
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for p in pads.iter_mut() {
+        if seen.insert(p.number.clone()) {
+            continue;
+        }
+        let next = free_number(numbers, &format!("{}_", p.number), 2);
+        notes.push(format!(
+            "pad number {} repeated; this one is imported as {next}, on the same pin",
+            p.number
+        ));
+        numbers.insert(next.clone());
+        p.number = next;
+    }
+}
+
 /// Parse one footprint file. The file measures Y downwards and EAK upwards, so pad positions are
-/// converted here, once, for every caller; pads keep their size, and the courtyard is symmetric.
+/// converted here, once, for every caller. EAK's courtyard is centred on the origin, so the origin
+/// moves to the middle of the file's courtyard; the report says by how much.
 pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport, ParseError> {
     let root = parse(src, limits)?;
     let mut report = ImportReport {
@@ -782,20 +854,15 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             // `MP...` is the number of a mechanical pad throughout EAK.
             number = free_number(&numbers, "MPH", 1);
         }
-        if numbers.contains(&number) {
-            // Connector shells repeat one number on several tabs; each tab needs its own hole.
-            let holes = |q: &PadDef| q.number == number && q.kind == PadKind::Tht;
-            if kind != PadKind::Tht || !pads.iter().any(holes) {
-                notes.push(format!(
-                    "pad number {number} repeated; kept the first (split or thermal pads are not merged)"
-                ));
-                continue;
-            }
-            let next = free_number(&numbers, &format!("{number}_"), 2);
+        let on_copper = |l: &Node| {
+            let mut layers = items(l).iter().skip(1).filter_map(Node::text);
+            layers.any(|l| l.ends_with(".Cu"))
+        };
+        if plated && p.child("layers").is_some_and(|l| !on_copper(l)) {
             notes.push(format!(
-                "through-hole pad number {number} repeated; this one is imported as {next}"
+                "pad {number} is a stencil or mask opening without copper; skipped"
             ));
-            number = next;
+            continue;
         }
         numbers.insert(number.clone());
         let (x, y, rot) = match p.child("at") {
@@ -874,11 +941,12 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             report,
         });
     }
+    separate_repeats(&mut pads, &mut numbers, &mut notes);
     for pad in &mut pads {
         pad.position.y = -pad.position.y;
     }
-    // Courtyard: extent of graphics on the courtyard layers.
-    let (mut cx, mut cy, mut have_court) = (0.0f64, 0.0f64, false);
+    // Courtyard: extent of graphics on the courtyard layers, Y down as in the file.
+    let mut court: Vec<(f64, f64)> = Vec::new();
     for g in items(&root) {
         let Some(h) = g.head() else { continue };
         if !matches!(h, "fp_line" | "fp_rect" | "fp_circle" | "fp_poly") {
@@ -911,26 +979,41 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
                 }
             }
         }
-        for (x, y) in pts {
-            cx = cx.max(x.abs());
-            cy = cy.max(y.abs());
-            have_court = true;
+        // A circle is its centre and a point on it.
+        if let ("fp_circle", [centre, on]) = (h, &pts[..]) {
+            let r = (centre.0 - on.0).hypot(centre.1 - on.1);
+            pts = vec![
+                (centre.0 - r, centre.1 - r),
+                (centre.0 + r, centre.1 + r),
+            ];
+        }
+        court.extend(pts);
+    }
+    let mut corners: Vec<Point> = court.iter().map(|(x, y)| Point::mm(*x, -*y)).collect();
+    if corners.is_empty() {
+        notes.push("no courtyard in the file; derived from pad extents plus 0.25 mm".into());
+        for p in &pads {
+            let half = Point::new(p.size_x / 2 + 250_000, p.size_y / 2 + 250_000);
+            corners.extend([p.position.minus(half), p.position.plus(half)]);
         }
     }
-    let (court_w, court_h) = if have_court {
-        (cx, cy)
-    } else {
-        notes.push("no courtyard in the file; derived from pad extents plus 0.25 mm".into());
-        let ex = pads
-            .iter()
-            .map(|p| (p.position.x.abs() + p.size_x / 2) as f64 / 1e6)
-            .fold(0.0, f64::max);
-        let ey = pads
-            .iter()
-            .map(|p| (p.position.y.abs() + p.size_y / 2) as f64 / 1e6)
-            .fold(0.0, f64::max);
-        (ex + 0.25, ey + 0.25)
+    let span = |of: fn(&Point) -> Nm| {
+        let low = corners.iter().map(of).min().unwrap_or(0);
+        let high = corners.iter().map(of).max().unwrap_or(0);
+        ((low + high) / 2, (high - low + 1) / 2)
     };
+    let ((mid_x, court_w), (mid_y, court_h)) = (span(|p| p.x), span(|p| p.y));
+    let middle = Point::new(mid_x, mid_y);
+    if middle != Point::new(0, 0) {
+        for pad in &mut pads {
+            pad.position = pad.position.minus(middle);
+        }
+        notes.push(format!(
+            "the courtyard is not centred on the file's origin; the EAK origin is its middle, {:.3}, {:.3} mm (Y up) from the file's",
+            mid_x as f64 / 1e6,
+            mid_y as f64 / 1e6
+        ));
+    }
     let model_path = root
         .child("model")
         .and_then(|m| items(m).get(1))
@@ -959,8 +1042,8 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             def: FootprintDef {
                 name,
                 pads,
-                courtyard_half_w: mm_nm(court_w),
-                courtyard_half_h: mm_nm(court_h),
+                courtyard_half_w: court_w,
+                courtyard_half_h: court_h,
                 body_height: None,
             },
             description,
@@ -1138,9 +1221,10 @@ mod tests {
     fn footprint_import_keeps_pads_courtyard_and_reports_skips() {
         let r = import_footprint(FP, Limits::default()).unwrap();
         let f = r.footprint.expect("imported");
-        // Two pads and the unnumbered non-plated hole.
-        assert_eq!(f.def.pads.len(), 3);
-        let bare = &f.def.pads[2];
+        // Two pads, the second piece of pad 2 and the unnumbered non-plated hole.
+        assert_eq!(f.def.pads.len(), 4);
+        assert_eq!(f.def.pads[2].number, "2_2");
+        let bare = &f.def.pads[3];
         assert_eq!((bare.number.as_str(), bare.plated), ("MPH1", false));
         assert_eq!((bare.kind, bare.drill), (PadKind::Tht, Some(1_000_000)));
         assert_eq!(f.def.pads[0].shape, PadShape::Rect);
@@ -1198,6 +1282,68 @@ mod tests {
         assert_eq!(f.def.pads[4].position, Point::mm(2.9, 3.0));
     }
 
+    /// A buck's thermal pad drawn in two pieces with vias, and an opening only in the stencil.
+    #[test]
+    fn copper_that_repeats_a_number_is_kept_on_one_pin() {
+        let src = r#"(footprint "SPLIT"
+          (pad "1" smd rect (at -2 0) (size 1 0.6) (layers "F.Cu" "F.Paste" "F.Mask"))
+          (pad "9" thru_hole circle (at 0 0.5) (size 0.5 0.5) (drill 0.2) (layers "*.Cu"))
+          (pad "9" smd rect (at 0 -0.5) (size 2 0.9) (layers "F.Cu" "F.Mask"))
+          (pad "9" smd rect (at 0 0.5) (size 2 0.9) (layers "F.Cu" "F.Mask"))
+          (pad "9" smd rect (at 0 0) (size 0.8 0.8) (layers "F.Paste")))"#;
+        let r = import_footprint(src, Limits::default()).unwrap();
+        let def = r.footprint.expect("imported").def;
+        let numbers: Vec<&str> = def.pads.iter().map(|p| p.number.as_str()).collect();
+        assert_eq!(numbers, ["1", "9", "9_2"]);
+        assert!(def.is_surface_mount());
+        let notes = r.report.items[0].notes.join("; ");
+        assert!(notes.contains("1 thermal vias inside pad 9"), "{notes}");
+        assert!(notes.contains("stencil"), "{notes}");
+        let pin = |n: &str| SymbolPin::new(n, n, PinType::Passive, Point::new(0, 0));
+        let symbol = SymbolDef::boxed(vec![pin("1"), pin("9")], 1, 1);
+        let map = crate::pinmap::suggest_by_number(&symbol, &def);
+        assert_eq!(map["9"], ["9", "9_2"]);
+    }
+
+    /// A barrel jack: pad 1 at the origin, the body to one side.
+    #[test]
+    fn a_courtyard_off_the_origin_keeps_its_size() {
+        let src = r#"(footprint "JACK"
+          (fp_rect (start -1.5 -4) (end 12.5 6) (layer "F.CrtYd"))
+          (pad "1" thru_hole rect (at 0 0) (size 2 2) (drill 1) (layers "*.Cu")))"#;
+        let r = import_footprint(src, Limits::default()).unwrap();
+        let def = r.footprint.expect("imported").def;
+        assert_eq!(
+            (def.courtyard_half_w, def.courtyard_half_h),
+            (7_000_000, 5_000_000)
+        );
+        // The file's courtyard middle is (5.5, 1) with Y down, so pad 1 is at (-5.5, +1).
+        assert_eq!(def.pads[0].position, Point::mm(-5.5, 1.0));
+        assert!(r.report.items[0].notes[0].contains("not centred"));
+    }
+
+    #[test]
+    fn a_derived_symbol_has_its_parents_pins_and_its_own_value() {
+        let src = r#"(kicad_symbol_lib (version 20231120) (generator "x")
+          (symbol "SMAJ5.0A" (property "Reference" "D" (at 0 0 0)) (property "Value" "SMAJ5.0A" (at 0 0 0))
+            (property "Datasheet" "https://example.com/smaj.pdf" (at 0 0 0))
+            (symbol "SMAJ5.0A_1_1"
+              (rectangle (start -1 -1) (end 1 1))
+              (pin passive line (at -3.81 0 0) (length 2.54) (name "K") (number "1"))
+              (pin passive line (at 3.81 0 180) (length 2.54) (name "A") (number "2"))))
+          (symbol "SMAJ12A" (extends "SMAJ5.0A") (property "Value" "SMAJ12A" (at 0 0 0)))
+          (symbol "LOOP" (extends "LOOP")))"#;
+        let r = import_symbol_lib(src, Limits::default()).unwrap();
+        assert_eq!(r.symbols.len(), 2);
+        let d = &r.symbols[1];
+        assert_eq!((d.name.as_str(), d.def.pins.len()), ("SMAJ12A", 2));
+        assert_eq!(d.def.pins[0].name, "K");
+        assert_eq!(d.value.as_deref(), Some("SMAJ12A"));
+        assert_eq!(d.refdes_prefix.as_deref(), Some("D"));
+        assert_eq!(d.datasheet, r.symbols[0].datasheet);
+        assert_eq!(r.report.rejected(), 1, "{:?}", r.report);
+    }
+
     /// KiCad's `MountingHole:MountingHole_3.2mm_M3` with `Mechanical:MountingHole`: one
     /// unnumbered non-plated hole and a symbol without pins.
     #[test]
@@ -1207,6 +1353,10 @@ mod tests {
           (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))"#;
         let fp = import_footprint(fp, Limits::default()).unwrap();
         let fp = fp.footprint.expect("imported").def;
+        assert_eq!(
+            (fp.courtyard_half_w, fp.courtyard_half_h),
+            (3_450_000, 3_450_000)
+        );
         assert_eq!(fp.pads.len(), 1);
         assert!(!fp.pads[0].plated && fp.pads[0].drill == Some(3_200_000));
         let sym = r#"(kicad_symbol_lib (symbol "MountingHole"

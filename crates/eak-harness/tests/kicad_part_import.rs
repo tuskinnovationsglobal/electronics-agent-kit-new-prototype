@@ -77,6 +77,10 @@ fn an_imported_part_lands_in_the_project_library_unverified_and_not_mirrored() {
 
     let part = &engine.project().library["EAK_REG"];
     assert_eq!(part.default_value, "REG33");
+    // "part.kicad_sym" and the letter U say nothing about the kind of part.
+    assert_eq!(part.category, "Imported");
+    let category = v["result"]["import"]["category"].as_str().unwrap();
+    assert!(category.contains("UNKNOWN"), "{category}");
     assert!(part.provenance.starts_with("unverified"));
     assert!(part.provenance.contains("licence: own work"));
     // Top left in KiCad stays top left in EAK, where Y points up.
@@ -114,4 +118,28 @@ fn a_part_that_does_not_fit_or_already_exists_changes_nothing() {
     }
     assert_eq!(engine.project().revision, revision);
     assert!(engine.project().library.is_empty());
+}
+
+#[test]
+fn the_category_comes_from_the_library_file_and_a_refused_symbol_says_why() {
+    let files = Files::new("category");
+    let mut engine = Engine::in_memory(Project::new("t"));
+    let regulators = files.0.join("Regulator_Linear.kicad_sym");
+    let orphan = "(symbol \"ORPHAN\" (extends \"GONE\"))\n)";
+    let text = SYMBOL.trim_end().strip_suffix(')').unwrap();
+    std::fs::write(&regulators, format!("{text}{orphan}")).unwrap();
+    let args = files.args(
+        &engine,
+        json!({"symbol_path": regulators, "pin_map": {"3": ["TAB"]}, "symbol_name": "EAK_REG"}),
+    );
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(engine.project().library["EAK_REG"].category, "Power");
+
+    let args = files.args(
+        &engine,
+        json!({"symbol_path": regulators, "symbol_name": "ORPHAN"}),
+    );
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert!(v.to_string().contains("extends GONE"), "{v}");
 }

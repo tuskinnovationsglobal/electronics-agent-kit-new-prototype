@@ -32,7 +32,7 @@ pub fn schema() -> Value {
             "source": str_schema("where the files came from"),
             "symbol_name": str_schema("which symbol to take; needed when the library holds more than one"),
             "component_id": str_schema("id of the new part; default: the symbol name"),
-            "category": str_schema("library category, e.g. Connector; default Imported"),
+            "category": str_schema("library category, e.g. Connector; default: inferred from the reference letters and the library file, which the result reports"),
             "manufacturer": str_schema("manufacturer, when known"),
             "mpn": str_schema("exact manufacturer part number, when known; never guess one"),
             "pin_map": {
@@ -98,7 +98,73 @@ fn rejections(report: &ImportReport) -> String {
     lines.join("; ")
 }
 
-fn choose(symbols: Vec<SymbolImport>, name: Option<&str>) -> Result<SymbolImport, Fail> {
+/// The library category a KiCad part belongs to, from its reference letters and, for ICs, the
+/// name of the library file (`Regulator_Switching.kicad_sym`). The ERC and stress rules pick the
+/// parts they judge by category, so `None` is reported and never papered over.
+fn infer_category(prefix: Option<&str>, library: &str, name: &str) -> Option<&'static str> {
+    let library = library.to_lowercase();
+    let name = name.to_uppercase();
+    let from_file = [
+        ("mcu_", "MCU"),
+        ("rf_module", "MCU"),
+        ("regulator_", "Power"),
+        ("converter_dcdc", "Power"),
+        ("converter_acdc", "Power"),
+        ("battery_management", "Power"),
+        ("power_management", "Power"),
+        ("driver_fet", "Driver"),
+        ("driver_", "Driver"),
+        ("transistor_", "Transistor"),
+        ("diode", "Diode"),
+        ("led", "LED"),
+        ("connector", "Connector"),
+        ("interface_", "Interface"),
+        ("memory_", "Memory"),
+        ("amplifier_", "Amplifier"),
+        ("comparator", "Amplifier"),
+        ("sensor", "Sensor"),
+        ("isolator", "Isolator"),
+        ("relay", "Relay"),
+        ("switch", "Switch"),
+        ("power_protection", "Protection"),
+        ("timer", "Timing"),
+        ("oscillator", "Timing"),
+        ("mechanical", "Mechanical"),
+    ];
+    match prefix.unwrap_or("").trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "R" | "RN" => return Some("Resistor"),
+        "C" => return Some("Capacitor"),
+        "L" => return Some("Inductor"),
+        "FB" => return Some("Ferrite bead"),
+        "F" => return Some("Fuse"),
+        "D" if library.starts_with("led") || name.contains("LED") => return Some("LED"),
+        "D" => return Some("Diode"),
+        "Q" => return Some("Transistor"),
+        "J" | "P" | "CN" => return Some("Connector"),
+        "Y" | "X" => return Some("Crystal"),
+        "SW" => return Some("Switch"),
+        "K" => return Some("Relay"),
+        "TP" => return Some("Test point"),
+        "H" | "MH" => return Some("Mechanical"),
+        _ => {}
+    }
+    let hit = from_file.iter().find(|(start, _)| library.starts_with(start));
+    hit.map(|(_, category)| *category)
+}
+
+fn choose(
+    symbols: Vec<SymbolImport>,
+    report: &ImportReport,
+    name: Option<&str>,
+) -> Result<SymbolImport, Fail> {
+    // A symbol that is there but could not be read gets its reason, not a list of the others.
+    let refused = report
+        .items
+        .iter()
+        .find(|i| i.status == ImportStatus::Rejected && Some(i.name.as_str()) == name);
+    if let Some(i) = refused {
+        return Err(invalid(format!("{} cannot be imported: {}", i.name, i.notes.join(", "))));
+    }
     let names: Vec<String> = symbols.iter().map(|s| s.name.clone()).collect();
     let found = match name {
         Some(n) => symbols.into_iter().find(|s| s.name == n),
@@ -139,7 +205,11 @@ pub(crate) fn build(
         let why = rejections(&library.report);
         return Err(invalid(format!("{symbol_path}: no usable symbol: {why}")));
     }
-    let symbol = choose(library.symbols, text(args, "symbol_name")?.as_deref())?;
+    let symbol = choose(
+        library.symbols,
+        &library.report,
+        text(args, "symbol_name")?.as_deref(),
+    )?;
 
     let footprint_text = read(&footprint_path, "kicad_mod", project_dir)?;
     let file = import_footprint(&footprint_text, Limits::default())
@@ -167,9 +237,20 @@ pub(crate) fn build(
 
     let mut pin_map = pinmap::suggest_by_number(&symbol.def, &footprint.def);
     pin_map.extend(pin_map_argument(args)?);
+    let given = text(args, "category")?;
+    let file = Path::new(&symbol_path).file_stem();
+    let file = file.and_then(|s| s.to_str()).unwrap_or("");
+    let inferred = infer_category(symbol.refdes_prefix.as_deref(), file, &symbol.name);
+    let category_note = match (&given, inferred) {
+        (Some(_), _) => "as given".to_string(),
+        (None, Some(c)) => format!("{c}, inferred from the reference letters and the library file; pass category if that is wrong"),
+        (None, None) => "UNKNOWN: recorded as Imported. The checks that judge parts by category skip this part; import it again with category (e.g. Power, Interface, Sensor) and replace=true".to_string(),
+    };
     let def = ComponentDef {
         name: symbol.name.clone(),
-        category: text(args, "category")?.unwrap_or_else(|| "Imported".into()),
+        category: given
+            .or(inferred.map(String::from))
+            .unwrap_or_else(|| "Imported".into()),
         refdes_prefix: symbol.refdes_prefix.unwrap_or_else(|| "U".into()),
         default_value: symbol.value.unwrap_or_else(|| symbol.name.clone()),
         manufacturer: text(args, "manufacturer")?,
@@ -202,6 +283,7 @@ pub(crate) fn build(
     }
     let notes = json!({
         "component_id": def.id,
+        "category": category_note,
         "verification": "unverified: compare pinout and land pattern with the datasheet",
         "footprint_y_axis": "converted from KiCad (down) to EAK (up)",
         "pin_map_messages": map.messages(),
