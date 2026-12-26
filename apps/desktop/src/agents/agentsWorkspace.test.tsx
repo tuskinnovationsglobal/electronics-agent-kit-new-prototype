@@ -75,6 +75,8 @@ const ready = (over: Partial<Readiness> = {}): Readiness => ({ checked_at_ms: 1,
 let readiness: Readiness;
 /** Set: `chat_send_message` is refused with this text and stores nothing. */
 let refusal: string | null;
+/** Set: a CLI that is started with its key variable is refused. */
+let keyRefused = false;
 let indexError: string | null = null;
 let calls: { cmd: string; args: Record<string, unknown> }[];
 let conversationsMap: Record<string, Conversation>;
@@ -84,6 +86,7 @@ beforeEach(() => {
   conversationsMap = {};
   readiness = ready();
   refusal = null;
+  keyRefused = false;
   forgetConsent();
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
@@ -216,6 +219,13 @@ beforeEach(() => {
           tool_calls: [],
           proposal_ids: [],
         };
+        if (keyRefused && !args.own_sign_in) {
+          const text = "Invalid API key · Fix external API key";
+          const failed = { ...userMsg, id: `a_${c.messages.length + 2}`, role: "assistant" as const, text, outcome: "failed", error: text };
+          const failedRun = { run_id: "run_0", conversation_id: cid, project_id: "prj_1", base_revision: 4, status: "failed" as const, domain: "general", tasks: [], started_at_ms: 1001, finished_at_ms: 1002, error: text };
+          c.messages.push(userMsg, failed);
+          return { conversation: { ...c, messages: [...c.messages] }, message: failed, proposal: null, run: failedRun, auth_failure: { tool: "claude", label: "Claude Code", key_variables: ["ANTHROPIC_API_KEY"], own_sign_in: false } };
+        }
         const assistantMsg = {
           id: `a_${c.messages.length + 2}`,
           role: "assistant" as const,
@@ -489,6 +499,26 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0].args).toMatchObject({ prompt: "What is a via?", connect_tools: false, without_tools: true });
     expect(hasConsent("claude")).toBe(false);
+  });
+
+  it("a refused key variable is explained, and the retry uses the CLI's own sign-in from then on", async () => {
+    const status = "signed in · an API key variable is also set and will be used instead";
+    readiness = ready({ backends: [{ ...claude, status, key_variables: ["ANTHROPIC_API_KEY"] }], suggested: "cli:claude" });
+    keyRefused = true;
+    mount();
+    await waitFor(() => expect(shown()).toBe(`Claude Code · ${status}`));
+    type("What is a via?");
+    fireEvent.click(button("Send"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send without EAK's tools" }));
+    const card = within(await screen.findByRole("alert", { name: "Claude Code could not sign in" }));
+    expect(card.getByText(/ANTHROPIC_API_KEY is set in this computer's environment/)).toBeTruthy();
+    expect(card.getByRole("button", { name: "Open Claude Code in a terminal" })).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "Retry using my Claude Code sign-in" }));
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent().map((c) => c.args.own_sign_in)).toEqual([false, true]);
+    expect(sent()[1].args).toMatchObject({ prompt: "What is a via?", without_tools: true });
+    await waitFor(() => expect(screen.queryByRole("alert", { name: "Claude Code could not sign in" })).toBeNull());
+    expect(shown()).toBe("Claude Code · own sign-in, without the API key variable");
   });
 
   it("a chosen agent is preselected again the next time", async () => {

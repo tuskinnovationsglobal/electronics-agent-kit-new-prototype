@@ -553,6 +553,7 @@ export const api = {
     mode?: import("./agents/chatTypes").AgentMode | null,
     connectTools?: boolean,
     withoutTools?: boolean,
+    ownSignIn?: boolean,
   ) =>
     call<import("./agents/chatTypes").ChatSendResult>("chat_send_message", {
       conversation_id: conversationId,
@@ -562,6 +563,7 @@ export const api = {
       mode: mode ?? null,
       connect_tools: connectTools ?? null,
       without_tools: withoutTools ?? null,
+      own_sign_in: ownSignIn ?? null,
     }),
   chatStopGeneration: (conversationId: string) =>
     call<boolean>("chat_stop_generation", { conversation_id: conversationId }),

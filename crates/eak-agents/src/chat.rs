@@ -56,6 +56,8 @@ pub enum ChatEvent {
         ok: bool,
         text: String,
     },
+    /// The provider refused the key or the sign-in the tool used.
+    AuthFailed,
     /// A problem the tool reported; it may recover from it (a reconnect).
     Error(String),
 }
@@ -88,6 +90,8 @@ pub struct ChatTurn<'a> {
     pub message: &'a str,
     /// See [`ChatOptions::no_tools`].
     pub no_tools: bool,
+    /// Leave the tool's key variables out of its environment, so it uses its own sign-in.
+    pub own_sign_in: bool,
 }
 
 /// How a turn ended.
@@ -99,6 +103,8 @@ pub struct ChatOutcome {
     pub cancelled: bool,
     /// Why the turn failed.
     pub error: Option<String>,
+    /// It failed because the key or sign-in the tool used was refused.
+    pub auth_failed: bool,
     /// The session to resume no longer exists; run the turn again without it.
     pub session_lost: bool,
     /// EAK's tools were still starting when the session began and none was used.
@@ -247,6 +253,11 @@ fn run_once(
         cmd.env(k, v);
     }
     cmd.env("EAK_SESSION_ID", turn.turn_id);
+    if turn.own_sign_in {
+        for name in tool.key_variables() {
+            cmd.env_remove(name);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -296,6 +307,7 @@ fn run_once(
     let mut last_error: Option<String> = None;
     let mut pending_tools = false;
     let mut used_tool = false;
+    let mut auth_failed = false;
     let mut killed = false;
     loop {
         if cancelled() {
@@ -339,6 +351,7 @@ fn run_once(
                     }
                 }
                 ChatEvent::Finished { ok, text } => finished = Some((ok, text)),
+                ChatEvent::AuthFailed => auth_failed = true,
                 ChatEvent::Error(m) => last_error = Some(m),
                 other => {
                     used_tool |= matches!(other, ChatEvent::ToolStarted { .. });
@@ -388,9 +401,20 @@ fn run_once(
             ]));
         }
     }
+    out.auth_failed = out
+        .error
+        .as_deref()
+        .is_some_and(|e| auth_failed || reads_unauthorized(e));
     // A session that cannot be resumed fails before it starts.
     out.session_lost = out.error.is_some() && turn.resume.is_some() && out.session_id.is_none();
     Ok((out, None))
+}
+
+/// For a tool or version without a typed field for it (Codex reports the HTTP status as text).
+fn reads_unauthorized(error: &str) -> bool {
+    ["Invalid API key", "401 Unauthorized"]
+        .iter()
+        .any(|t| error.contains(t))
 }
 
 fn first_text(options: &[&str]) -> String {

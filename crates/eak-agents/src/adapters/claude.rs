@@ -45,8 +45,24 @@ impl AgentTool for Claude {
         "https://docs.anthropic.com/en/docs/claude-code/setup"
     }
 
-    fn auth(&self, bin: &Path) -> Auth {
-        match probe::run(bin, &["auth", "status", "--json"], None, PROBE_TIMEOUT) {
+    /// Claude Code prefers these over its own sign-in when it runs without a terminal.
+    fn key_variables(&self) -> &'static [&'static str] {
+        &[
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+        ]
+    }
+
+    fn auth(&self, bin: &Path, without: &[&str]) -> Auth {
+        match probe::run_without(
+            bin,
+            &["auth", "status", "--json"],
+            None,
+            PROBE_TIMEOUT,
+            without,
+        ) {
             Ok(o) => parse_auth(&o),
             Err(e) => Auth {
                 signed_in: None,
@@ -202,6 +218,14 @@ pub fn parse_chat(line: &str) -> Vec<ChatEvent> {
     if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
         return vec![];
     }
+    let mut out = chat_events(&v);
+    if sign_in_refused(&v) {
+        out.push(ChatEvent::AuthFailed);
+    }
+    out
+}
+
+fn chat_events(v: &Value) -> Vec<ChatEvent> {
     let s = |p: &str| v.pointer(p).and_then(Value::as_str);
     let blocks = || {
         v.pointer("/message/content")
@@ -215,7 +239,7 @@ pub fn parse_chat(line: &str) -> Vec<ChatEvent> {
             if let Some(id) = s("/session_id") {
                 out.push(ChatEvent::Session { id: id.into() });
             }
-            out.push(ChatEvent::Tools(eak_server(&v)));
+            out.push(ChatEvent::Tools(eak_server(v)));
             out
         }
         Some("stream_event") => {
@@ -268,6 +292,12 @@ pub fn parse_chat(line: &str) -> Vec<ChatEvent> {
         }
         _ => vec![],
     }
+}
+
+/// The typed fields that say the key or sign-in was refused, on an answer or on the result.
+fn sign_in_refused(v: &Value) -> bool {
+    v.get("error").and_then(Value::as_str) == Some("authentication_failed")
+        || v.get("api_error_status").and_then(Value::as_i64) == Some(401)
 }
 
 /// EAK's entry in the `mcp_servers` list of the init event.
@@ -541,6 +571,17 @@ mod tests {
             .unwrap();
         assert!(has(&bare, "--tools", "") && bare.iter().any(|a| a == "--strict-mcp-config"));
         assert!(!bare.iter().any(|a| a.contains("eak")), "{bare:?}");
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_read_from_the_typed_fields() {
+        let refused = |line: &str| parse_chat(line).contains(&ChatEvent::AuthFailed);
+        let answer = r#"{"type":"assistant","error":"authentication_failed"}"#;
+        let result = r#"{"type":"result","is_error":true,"api_error_status":401}"#;
+        assert!(refused(answer) && refused(result));
+        let limited = r#"{"type":"assistant","error":"rate_limit"}"#;
+        let busy = r#"{"type":"result","is_error":true,"api_error_status":429}"#;
+        assert!(!refused(limited) && !refused(busy));
     }
 
     #[test]

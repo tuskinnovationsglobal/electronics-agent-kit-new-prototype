@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { IDLE, reduceStream } from "./chatStream";
 import type { ChatEventKind } from "./chatTypes";
-import { choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, isChatModel, lastPick, leftOut, modelOf, optionsOf, optionValue, parseOption, rememberPick, type Backend, type Readiness } from "./readiness";
+import { choosePick, cliTool, fixFor, forgetConsent, giveConsent, hasConsent, isChatModel, lastPick, leftOut, modelOf, optionsOf, optionValue, parseOption, rememberPick, setOwnSignIn, usesOwnSignIn, type Backend, type Readiness } from "./readiness";
 
 const info = (id: string) => ({ id, name: null, context_window: null, max_output_tokens: null, tools: null, vision: null, source: "catalog" as const });
 const backend = (over: Partial<Backend> = {}): Backend => ({ id: "cli:claude", kind: "cli", label: "Claude Code", status: "signed in", ready: true, failed: false, model: null, models: [info("opus")], ...over });
@@ -33,6 +33,16 @@ describe("which agent the composer shows", () => {
     expect(choosePick(all({ suggested: null }), null, null, null)).toBeNull();
   });
 
+  it("says which sign-in a CLI uses when a key variable is set", () => {
+    const status = "signed in · an API key variable is also set and will be used instead";
+    const b = backend({ status, key_variables: ["ANTHROPIC_API_KEY"] });
+    expect(optionsOf(b, "")[0].text).toBe(`Claude Code · ${status}`);
+    setOwnSignIn("claude", true);
+    expect(optionsOf(b, "")[0].text).toBe("Claude Code · own sign-in, without the API key variable");
+    setOwnSignIn("claude", false);
+    expect(usesOwnSignIn("claude")).toBe(false);
+  });
+
   it("remembers the last used agent, and ignores a damaged record", () => {
     expect(lastPick()).toBeNull();
     rememberPick({ backend: "p1", model: "gpt" });
@@ -43,12 +53,13 @@ describe("which agent the composer shows", () => {
 
   it("leaves out models that do not chat, by what the provider says or else by a plain name", () => {
     const chats = (id: string, over = {}) => isChatModel({ ...info(id), ...over });
-    for (const id of ["nvidia/nv-embedqa-e5-v5", "baai/bge-m3", "text-embedding-3-small", "nomic-embed-text:latest", "nvidia/llama-3.2-nv-rerankqa-1b-v2", "openai/whisper-large-v3", "nvidia/parakeet-ctc-1.1b-asr", "nvidia/magpie-tts-multilingual", "gpt-4o-mini-tts", "google/lyria-3-pro", "stabilityai/stable-diffusion-3-medium", "black-forest-labs/flux.1-dev", "dall-e-3", "gpt-image-1", "omni-moderation-latest", "meta/llama-guard-4-12b", "nvidia/nvclip"])
+    for (const id of ["nvidia/nv-embedqa-e5-v5", "baai/bge-m3", "text-embedding-3-small", "nomic-embed-text:latest", "nvidia/llama-3.2-nv-rerankqa-1b-v2", "openai/whisper-large-v3", "nvidia/parakeet-ctc-1.1b-asr", "nvidia/magpie-tts-multilingual", "gpt-4o-mini-tts", "google/lyria-3-pro", "stabilityai/stable-diffusion-3-medium", "black-forest-labs/flux.1-dev", "dall-e-3", "gpt-image-1", "omni-moderation-latest", "meta/llama-guard-4-12b", "nvidia/nvclip", "bigcode/starcoder2-15b", "nvidia/gliner-pii", "nvidia/gliner2-pii", "nvidia/llama-3.1-nemotron-safety-guard-8b-v3", "nvidia/nemotron-3-content-safety", "genie-4", "nano-banana-pro-preview"])
       expect(chats(id), id).toBe(false);
-    for (const id of ["nvidia/nemotron-3.5-lightning-30b-a3b", "gpt-5.1", "claude-opus-5-5", "gemini-2.5-pro", "qwen3:8b", "meta/llama-3.2-90b-vision-instruct", "mistralai/mixtral-8x22b-instruct-v0.1", "deepseek-chat", "x"])
+    for (const id of ["nvidia/nemotron-3.5-lightning-30b-a3b", "gpt-5.1", "claude-opus-5-5", "gemini-2.5-pro", "qwen3:8b", "meta/llama-3.2-90b-vision-instruct", "mistralai/mixtral-8x22b-instruct-v0.1", "deepseek-chat", "qwen/qwen3-coder-480b-a35b-instruct", "openai/gpt-oss-120b", "x"])
       expect(chats(id), id).toBe(true);
-    expect(chats("my-voice", { chat: true })).toBe(true);
-    expect(chats("my-voice", { tools: true })).toBe(true);
+    // A provider's "it writes text" does not make a filter or an image model an agent.
+    expect(chats("nvidia/nemotron-content-safety-reasoning-4b", { chat: true, tools: true })).toBe(false);
+    expect(chats("gemini-3-pro", { name: "Nano Banana Pro" })).toBe(false);
     expect(chats("gpt-x", { chat: false })).toBe(false);
     // The configured model is always offered, and "all" offers everything.
     const b = { ...api, model: "whisper-1", models: [info("whisper-1"), info("gpt"), info("tts-1")] };

@@ -31,6 +31,11 @@
     The question names the file that changes and how to undo it. Without agreement a message can go
     to Claude Code with no tools at all (`--tools ""`, `--strict-mcp-config`); Codex has no
     documented equivalent. A registration that starts another install's `eak-mcp` is replaced.
+  - **Key variables.** A CLI may use a variable such as `ANTHROPIC_API_KEY` instead of its sign-in.
+    EAK checks only whether one is set and says so by name. After a refused key the person can
+    choose the CLI's own sign-in: EAK then removes those variables from the environment of the
+    programs it starts for that CLI's chat, never from the computer. The choice is kept per CLI. No
+    value is used, stored or shown (ADR-0010, ADR-0017).
   - **The CLI only proposes.** Its session is in propose mode (ADR-0051), it gets read-only file
     tools of its own, and its changes are proposals reviewed in EAK's proposal review.
   - **A model without choosing one.** A connection test with no model tries one the provider lists
@@ -52,7 +57,7 @@
   - Amends ADR-0058: the roster's Runtimes and the runtime launch form are removed. A running
     terminal session still cannot be sent a message; a conversation is how to talk to an agent.
   - `chat_runtime_capabilities` is replaced by `agent_readiness`; `chat_send_message` gains
-    `connect_tools` and `without_tools`; conversations store the CLI session id and the ids of its
+    `connect_tools`, `without_tools` and `own_sign_in`; conversations store the CLI session id and the ids of its
     proposals.
   - A CLI needs a saved project, because it works in the project's folder.
   - The Claude Code flags were checked against `claude --help` (2.1.358) and its documentation. The

@@ -96,6 +96,10 @@ pub struct ToolStatus {
     pub signed_in: Option<bool>,
     /// How the tool says it is signed in (e.g. "claude.ai account"); never an account name.
     pub auth_detail: Option<String>,
+    /// Names of the set variables the tool uses instead of its sign-in ([`set_key_variables`]).
+    pub key_variables: Vec<String>,
+    /// Signed in when those variables are left out (the same as `signed_in` when none is set).
+    pub own_sign_in: Option<bool>,
     /// EAK's MCP server registered with this tool for the open project. `None` = unknown or no
     /// project open (see `connection_detail`).
     pub connected: Option<bool>,
@@ -164,8 +168,14 @@ pub trait AgentTool: Send + Sync {
     fn program(&self) -> &'static str;
     fn install_url(&self) -> &'static str;
 
-    /// Sign-in state from the tool's own status command.
-    fn auth(&self, _bin: &Path) -> Auth {
+    /// Environment variables that this tool uses instead of its own sign-in. EAK asks only whether
+    /// one is set; it never uses, stores or shows a value (ADR-0010, ADR-0017).
+    fn key_variables(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Sign-in state from the tool's own status command, run without the variables in `without`.
+    fn auth(&self, _bin: &Path, _without: &[&str]) -> Auth {
         Auth {
             signed_in: None,
             detail: Some("this tool has no sign-in status command EAK can read".into()),
@@ -255,6 +265,8 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
         reason: None,
         signed_in: None,
         auth_detail: None,
+        key_variables: vec![],
+        own_sign_in: None,
         connected: None,
         connection_detail: None,
         connection_scope: tool.connect_scope().map(str::to_string),
@@ -293,9 +305,15 @@ pub fn probe(tool: &dyn AgentTool, loc: &Locator, project: Option<&Path>) -> Too
             return st;
         }
     }
-    let auth = tool.auth(&bin);
+    let auth = tool.auth(&bin, &[]);
     st.signed_in = auth.signed_in;
     st.auth_detail = auth.detail;
+    st.key_variables = set_key_variables(tool);
+    st.own_sign_in = if st.key_variables.is_empty() {
+        st.signed_in
+    } else {
+        tool.auth(&bin, tool.key_variables()).signed_in
+    };
     if st.signed_in == Some(false) {
         st.reason = Some(Unavailable::NotSignedIn);
     }
@@ -328,6 +346,15 @@ pub fn find_tool<'a>(
         .find(|t| t.id() == id)
         .map(|t| t.as_ref())
         .ok_or_else(|| format!("no AI tool named {id}"))
+}
+
+/// Which of the tool's key variables are set for the programs EAK starts: names only.
+pub fn set_key_variables(tool: &dyn AgentTool) -> Vec<String> {
+    tool.key_variables()
+        .iter()
+        .filter(|name| std::env::var_os(name).is_some())
+        .map(|name| name.to_string())
+        .collect()
 }
 
 /// The environment the harness reads in every session EAK starts.

@@ -8,8 +8,8 @@ import type { AiProposal, AiStep } from "../types";
 import { AgentPicker } from "./AgentPicker";
 import { AgentSetup } from "./AgentSetup";
 import type { StreamingState } from "./chatStream";
-import type { AgentMode, ChatAttachment, Conversation, ConversationMessage, OrchestratedTaskStatus } from "./chatTypes";
-import { anyReady, backendOf, canSendWithoutTools, cliTool, CONNECT_CHANGES, fixFor, giveConsent, hasConsent, modelOf, type AgentPick, type CliRef } from "./readiness";
+import type { AgentMode, AuthFailure, ChatAttachment, Conversation, ConversationMessage, OrchestratedTaskStatus } from "./chatTypes";
+import { anyReady, backendOf, canSendWithoutTools, cliTool, CONNECT_CHANGES, fixFor, giveConsent, hasConsent, modelOf, setOwnSignIn, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
 import type { ReadinessApi } from "./useReadiness";
 
 export const LEAD_AGENTS = [
@@ -218,6 +218,14 @@ function ToolStepRow({
 
 export type StepStates = Record<number, { status: "pending" | "applied" | "rejected" | "error"; opId?: string; message?: string }>;
 
+/** Why the last message failed. `retry`: it is in the conversation and can be sent again. */
+export interface ChatError {
+  text: string;
+  retry: boolean;
+  /** A CLI's key or sign-in was refused. */
+  auth?: AuthFailure;
+}
+
 interface ConversationPanelProps {
   conversation: Conversation | null;
   projectId: string | null;
@@ -229,8 +237,7 @@ interface ConversationPanelProps {
   selectedLeadAgent: string;
   selectedMode: AgentMode;
   streaming: StreamingState;
-  /** `retry`: the message is in the conversation and can be sent again. */
-  error: { text: string; retry: boolean } | null;
+  error: ChatError | null;
   proposalsById: Record<number, AiProposal>;
   stepStates: StepStates;
   busyStepId: number | null;
@@ -246,10 +253,38 @@ interface ConversationPanelProps {
   onSend: (prompt: string, attachments: ChatAttachment[], withoutTools?: boolean) => Promise<boolean>;
   onStop: () => Promise<void>;
   onRetry: () => Promise<void>;
+  /** Retry with the CLI's own sign-in instead of a key variable, and keep to it. */
+  onRetryWithSignIn: (tool: string) => Promise<void>;
   onAcceptStep: (step: AiStep) => Promise<void>;
   onRejectStep: (step: AiStep) => Promise<void>;
   onRollbackStep: (stepId: number, opId: string) => Promise<void>;
   onNewConversation: () => Promise<void>;
+}
+
+/** What to do when a CLI's key or sign-in was refused. */
+function AuthCard({ failure, text, onRetry, onRetryWithSignIn, onOpenInTerminal }: { failure: AuthFailure; text: string; onRetry: () => void; onRetryWithSignIn: () => void; onOpenInTerminal: (cli: CliRef) => void }) {
+  const { tool, label, key_variables: names, own_sign_in: own } = failure;
+  const overridden = names.length > 0 && !own;
+  return (
+    <section className="ag-consent" role="alert" aria-label={`${label} could not sign in`}>
+      <strong>{label} could not sign in, so there is no answer</strong>
+      <p>It said: {text}</p>
+      <p>
+        {overridden
+          ? `${names.join(", ")} is set in this computer's environment. ${label} uses that instead of your own sign-in, and it was refused. EAK does not read its value.`
+          : `${label}'s own sign-in was refused. Open it in a terminal to sign in again, then retry.`}
+      </p>
+      {overridden && <p className="muted">Retrying with your sign-in leaves the variable out for {label} in EAK only, from now on. Your computer's settings stay as they are. Undo it under Advanced.</p>}
+      <div className="ag-actions">
+        <button type="button" className="primary" onClick={overridden ? onRetryWithSignIn : onRetry}>
+          {overridden ? `Retry using my ${label} sign-in` : "Retry"}
+        </button>
+        <button type="button" onClick={() => onOpenInTerminal({ tool, label })}>
+          Open {label} in a terminal
+        </button>
+      </div>
+    </section>
+  );
 }
 
 export function ConversationPanel({
@@ -278,6 +313,7 @@ export function ConversationPanel({
   onSend,
   onStop,
   onRetry,
+  onRetryWithSignIn,
   onAcceptStep,
   onRejectStep,
   onRollbackStep,
@@ -288,6 +324,7 @@ export function ConversationPanel({
   const [attaching, setAttaching] = useState(false);
   /** The CLI whose first message waits for the person's agreement. */
   const [asking, setAsking] = useState<string | null>(null);
+  const [, redraw] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
   const attachFileRef = useRef<HTMLInputElement>(null);
   const attachFolderRef = useRef<HTMLInputElement>(null);
@@ -298,6 +335,11 @@ export function ConversationPanel({
   const tool = cliTool(backend?.id);
   const cli: CliRef | null = backend && tool ? { tool, label: backend.label } : null;
   const fix = backend ? fixFor(backend) : null;
+  const ownSignIn = tool !== null && usesOwnSignIn(tool);
+  const chooseSignIn = (id: string, own: boolean) => {
+    setOwnSignIn(id, own);
+    redraw((n) => n + 1);
+  };
   const setup = readiness !== null && !anyReady(readiness);
   const consent = cli !== null && asking === cli.tool ? cli : null;
   const terminalOnly = readiness?.terminal_only ?? [];
@@ -559,7 +601,16 @@ export function ConversationPanel({
           </article>
         )}
 
-        {error && (
+        {error?.auth && !streaming.active && (
+          <AuthCard
+            failure={error.auth}
+            text={error.text}
+            onRetry={() => void onRetry()}
+            onRetryWithSignIn={() => void onRetryWithSignIn(error.auth?.tool ?? "")}
+            onOpenInTerminal={onOpenInTerminal}
+          />
+        )}
+        {error && !error.auth && (
           <div className="ag-chat-error" role="alert">
             <span>{error.text}</span>
             {error.retry && !streaming.active && (
@@ -620,6 +671,16 @@ export function ConversationPanel({
                 Check again
               </button>
             )}
+          </p>
+        )}
+        {cli && backend && backend.ready && !error?.auth && !ownSignIn && (backend.key_variables?.length ?? 0) > 0 && (
+          <p className="ag-fix">
+            <span>
+              {backend.key_variables?.join(", ")} is set on this computer, so {cli.label} uses it instead of your sign-in.
+            </span>
+            <button type="button" title="In EAK only. Undo it under Advanced." onClick={() => chooseSignIn(cli.tool, true)}>
+              Use my sign-in
+            </button>
           </p>
         )}
         {consent && (
@@ -722,6 +783,16 @@ export function ConversationPanel({
         </div>
         <details className="ag-chat-advanced">
           <summary className="muted">Advanced</summary>
+          {cli && backend && (backend.key_variables?.length ?? 0) > 0 && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={ownSignIn}
+                onChange={(e) => chooseSignIn(cli.tool, e.target.checked)}
+              />{" "}
+              Use my {cli.label} sign-in, not {backend.key_variables?.join(", ")} (in EAK only)
+            </label>
+          )}
           <div className="ag-chat-controls">
             <label className="ag-chat-select-label">
               <span>Role</span>
