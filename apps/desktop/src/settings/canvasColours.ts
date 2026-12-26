@@ -2,7 +2,8 @@
 // The theme's tokens stay the default; a preset ("paper": printable black on white) and the user's
 // own colours override single `--c-*` tokens on the document element, so every renderer that reads
 // the tokens (SVG schematic, Canvas2D PCB scene; both redraw on a style change) follows. Copper
-// layer colours are per layer in the Layers panel (`layers.ts`) and are not repeated here.
+// layer colours (tracks, SMD pads, zones) are per layer in the Layers panel (`layers.ts`) and are not
+// repeated here.
 import { useSyncExternalStore } from "react";
 
 export interface CanvasObject {
@@ -21,10 +22,9 @@ export const CANVAS_OBJECTS: readonly CanvasObject[] = [
   { token: "--c-sym-line", label: "Symbol outline", editor: "Schematic" },
   { token: "--c-sym-sel-fill", label: "Selected symbol", editor: "Schematic" },
   { token: "--c-board", label: "Board", editor: "PCB" },
-  { token: "--c-pad", label: "Pad (top)", editor: "PCB" },
-  { token: "--c-pad-bottom", label: "Pad (bottom)", editor: "PCB" },
+  { token: "--c-pad", label: "Pad (footprint editor)", editor: "PCB" },
   { token: "--c-courtyard", label: "Courtyard", editor: "PCB" },
-  { token: "--c-via", label: "Via", editor: "PCB" },
+  { token: "--c-via", label: "Via and through-hole pad", editor: "PCB" },
   { token: "--c-preview", label: "Route preview", editor: "PCB" },
 ];
 
@@ -46,7 +46,6 @@ export const PAPER: Readonly<Record<string, string>> = {
   "--c-sym-sel-fill": "#d9d9d9",
   "--c-board": "#f2f2f2",
   "--c-pad": "#4d4d4d",
-  "--c-pad-bottom": "#808080",
   "--c-courtyard": "#999999",
   "--c-via": "#333333",
   "--c-preview": "#000000",
