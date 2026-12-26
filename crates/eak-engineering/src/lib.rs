@@ -48,6 +48,7 @@ pub mod placement_intel;
 pub mod placer;
 pub mod power;
 pub mod power_path;
+pub mod power_pour;
 pub mod priority;
 pub mod rating;
 pub mod route_rules;

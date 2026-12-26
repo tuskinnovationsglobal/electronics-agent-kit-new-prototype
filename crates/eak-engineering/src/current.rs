@@ -8,15 +8,16 @@
 //!
 //! [`weak_copper`] checks routed copper against these currents as a flow through the net: tracks
 //! and vias side by side add up, and a branch to a divider or a bypass capacitor is not asked to
-//! carry the load. Capacities are IPC-2221 (`crate::ipc`, not verified against the standard text).
+//! carry the load. A pour counts with the width of its necks. Capacities are IPC-2221 (`crate::ipc`, not verified against the standard text).
 
 use crate::copper::{distance, CopperItem, ItemKind, ZoneFill};
+use crate::power_path;
 use crate::ipc;
 use crate::placement_intel::is_ground;
 use crate::power_path::{amps_in, Kind, PowerPath};
 use eak_core::geom::to_mm;
 use eak_core::requirements::{ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
-use eak_core::{Id, Project};
+use eak_core::{Id, Point, Project};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Where the current of a net comes from, strongest first.
@@ -193,7 +194,50 @@ pub fn net_currents(p: &Project, path: &PowerPath) -> BTreeMap<String, NetCurren
     out
 }
 
-/// A track or via too small for the current that has to pass it.
+/// From this current on a pad joins its pour without thermal relief.
+pub const SOLID_FROM_A: f64 = 2.0;
+
+/// Pads that join a pour of their net solidly, as (footprint, pad), with the current of the part (A): the pads the load current of a
+/// power part runs through, its ground pads included. Four spokes would carry a few amps at most
+/// and keep the heat in the part. The price is a pad that needs more heat to solder.
+pub fn solid_pads(p: &Project) -> BTreeMap<(Id, String), f64> {
+    let path = power_path::of_board(p);
+    let currents = net_currents(p, &path);
+    let mut out = BTreeMap::new();
+    // The largest current on the nets of a part, when it is a strong one.
+    let most = |ends: &[&power_path::End]| {
+        let all = ends.iter().filter_map(|x| currents.get(&x.net)).map(|c| c.amps);
+        all.reduce(f64::max).filter(|a| *a >= SOLID_FROM_A)
+    };
+    let mut add = |part: &Id, end: &power_path::End, amps: f64| {
+        for pad in &end.pads {
+            out.insert((part.clone(), pad.clone()), amps);
+        }
+    };
+    for e in &path.elements {
+        if let Some(amps) = most(&e.ends()) {
+            e.ends().into_iter().for_each(|end| add(&e.part, end, amps));
+        }
+    }
+    for c in &path.converters {
+        let live: Vec<_> = c.inputs.iter().chain(&c.switch).chain(&c.outputs).collect();
+        if let Some(amps) = most(&live) {
+            live.into_iter().chain(&c.grounds).for_each(|x| add(&c.part, x, amps));
+        }
+    }
+    for t in path.terminals.iter().filter(|t| t.ends.len() <= 3) {
+        for end in &t.ends {
+            let all: Vec<_> = t.ends.iter().collect();
+            let amps = if is_ground(&end.net) { most(&all) } else { most(&[end]) };
+            if let Some(amps) = amps {
+                add(&t.part, end, amps);
+            }
+        }
+    }
+    out
+}
+
+/// A track, via or neck of a pour too small for the current that has to pass it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Weak {
     pub kind: ItemKind,
@@ -202,6 +246,8 @@ pub struct Weak {
     /// What it can carry, and what it has to carry beside the copper in parallel with it (A).
     pub carries_a: f64,
     pub needs_a: f64,
+    /// Where, and how wide (mm), for the neck of a pour.
+    pub neck: Option<(Point, f64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -216,6 +262,7 @@ struct Graph {
     capacity: Vec<f64>,
     links: Vec<Vec<usize>>,
     objects: Vec<Option<(ItemKind, Id)>>,
+    necks: BTreeMap<usize, (Point, f64)>,
 }
 
 const UNLIMITED: f64 = f64::INFINITY;
@@ -327,6 +374,89 @@ fn capacity_a(p: &Project, kind: ItemKind, id: &str) -> Option<f64> {
     }
 }
 
+/// Join the copper in `touching` (item, node) through the pour `f`. The pour is taken apart from its
+/// widest places down: where two pieces with copper on them meet, the width of that neck limits
+/// what passes between them. Copper joins at the cells it covers.
+fn join_pour(
+    g: &mut Graph,
+    f: &ZoneFill,
+    touching: &[(&CopperItem, usize)],
+    amps: impl Fn(f64) -> f64,
+) {
+    let depth = f.depths();
+    let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (item, node) in touching {
+        for cell in f.cells_under(&item.shape) {
+            at.entry(cell).or_default().push(*node);
+        }
+    }
+    let mut cells: Vec<usize> = (0..f.cells.len()).filter(|i| f.cells[*i] != 0).collect();
+    cells.sort_by_key(|i| (std::cmp::Reverse(depth[*i]), *i));
+    let mut parent: Vec<usize> = (0..f.cells.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // Per piece (by its root cell): the graph node that stands for its copper.
+    let mut piece: BTreeMap<usize, usize> = BTreeMap::new();
+    // Where a node already joined the pour: one place in each piece is enough.
+    let mut homes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut done = vec![false; f.cells.len()];
+    for i in cells {
+        done[i] = true;
+        let (c, r) = (i % f.cols, i / f.cols);
+        let width = (2.0 * f64::from(depth[i]) / 5.0 - 1.0) * f.pitch as f64 / 1e6;
+        // A piece of pour this wide between two nodes.
+        let link = |g: &mut Graph, x: usize, y: usize| {
+            let neck = g.node(amps(width), Some((ItemKind::Zone, f.zone_id.clone())));
+            g.necks.insert(neck, (f.cell_center(c, r), width));
+            g.join(x, neck);
+            g.join(neck, y);
+            neck
+        };
+        let around = [
+            (c > 0).then(|| i - 1),
+            (c + 1 < f.cols).then_some(i + 1),
+            (r > 0).then(|| i - f.cols),
+            (r + 1 < f.rows).then_some(i + f.cols),
+        ];
+        for j in around.into_iter().flatten().filter(|j| done[*j]) {
+            let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+            if a == b {
+                continue;
+            }
+            parent[b] = a;
+            let node = match (piece.remove(&a), piece.remove(&b)) {
+                // What joins later meets both sides at their neck.
+                (Some(x), Some(y)) if x != y => Some(link(g, x, y)),
+                (x, y) => x.or(y),
+            };
+            if let Some(node) = node {
+                piece.insert(a, node);
+            }
+        }
+        let a = root(&mut parent, i);
+        for node in at.get(&i).into_iter().flatten() {
+            let before = homes.entry(*node).or_default().clone();
+            if before.into_iter().any(|h| root(&mut parent, h) == a) {
+                continue;
+            }
+            homes.entry(*node).or_default().push(i);
+            match piece.get(&a) {
+                Some(have) => {
+                    link(g, *have, *node);
+                }
+                None => {
+                    piece.insert(a, *node);
+                }
+            }
+        }
+    }
+}
+
 /// Check the tracks and vias of every net with a known current against what has to flow between
 /// its power parts. A net with fewer than two power parts on its copper is not judged.
 pub fn weak_copper(
@@ -350,6 +480,7 @@ pub fn weak_copper(
             capacity: vec![],
             links: vec![],
             objects: vec![],
+            necks: BTreeMap::new(),
         };
         // One node per object: an arc is several items, a via or through-hole pad has one per layer.
         let mut nodes: BTreeMap<(ItemKind, &str, &str), usize> = BTreeMap::new();
@@ -373,14 +504,14 @@ pub fn weak_copper(
             }
         }
         for f in fills.iter().filter(|f| f.net == *net) {
-            let islands: Vec<usize> = (0..f.islands).map(|_| g.node(UNLIMITED, None)).collect();
-            for (a, x) in mine.iter().enumerate().filter(|(_, x)| x.layer == f.layer) {
-                for k in f.islands_touching(&x.shape) {
-                    if let Some(island) = islands.get(k as usize - 1) {
-                        g.join(of[a], *island);
-                    }
-                }
-            }
+            let touching = mine.iter().zip(&of).filter(|(x, _)| x.layer == f.layer);
+            let touching: Vec<(&CopperItem, usize)> = touching.map(|(x, k)| (*x, *k)).collect();
+            let oz = p.pcb.board.stackup.copper_oz(f.layer).unwrap_or(0.0);
+            let amps = |width: f64| {
+                let mil = width * ipc::MIL_PER_MM;
+                ipc::trace_current_a(mil, !f.layer.is_outer(), oz, p.constraints.temp_rise_c)
+            };
+            join_pour(&mut g, f, &touching, amps);
         }
         // The pads of one part are joined inside it: a lead frame, a cable.
         let mut ends: Vec<(usize, f64)> = vec![];
@@ -426,6 +557,7 @@ pub fn weak_copper(
                     net: net.clone(),
                     carries_a,
                     needs_a,
+                    neck: g.necks.get(&k).copied(),
                 });
             }
         }

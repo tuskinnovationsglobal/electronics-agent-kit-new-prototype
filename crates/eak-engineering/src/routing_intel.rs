@@ -305,6 +305,15 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
     let mut notes = vec![];
     let class_width = class.track_width.max(c.min_track_width);
     let current = c.net_currents_a.get(net).copied().filter(|a| *a > 0.0);
+    // A pour carries the load; what is left to route are branches to small parts.
+    let poured = current.is_some()
+        && p.pcb.zones.values().any(|z| z.net == net)
+        && crate::power_path::of_board(p).trunk_terminals(net).len() >= 2;
+    if poured {
+        notes.push(format!(
+            "{net} has a pour for the current between its power parts: tracks keep the class width for the branches (DRC-008 checks the copper between the power parts)"
+        ));
+    }
     let stack = &p.pcb.board.stackup;
     // The thinnest copper of each group needs the widest track.
     let thinnest = |outer: bool| {
@@ -316,7 +325,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
             .reduce(f64::min)
     };
     let mut sized = |internal: bool, oz: Option<f64>| -> Nm {
-        let (Some(a), Some(oz)) = (current, oz) else {
+        let (Some(a), Some(oz)) = (current.filter(|_| !poured), oz) else {
             return class_width;
         };
         let kind = if internal { "internal" } else { "external" };

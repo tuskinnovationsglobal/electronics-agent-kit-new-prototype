@@ -10,6 +10,9 @@ use eak_engineering::power_path::{self, Kind};
 use eak_engineering::ipc;
 use std::collections::BTreeMap;
 
+/// A neck of a pour that would get hotter than this (°C above ambient) is an error, below it a
+/// warning. EAK default.
+const NECK_RISE_C: f64 = 40.0;
 /// A transistor rated for at least this much (A) is there to switch power.
 const POWER_TRANSISTOR_A: f64 = 5.0;
 /// Above this rating, or beside a shunt, a net with no known current stops the design.
@@ -24,7 +27,7 @@ pub(crate) fn rule_033() -> RuleInfo {
     )
 }
 
-/// Tracks and vias that cannot carry what flows between the power parts of their net.
+/// Tracks, vias and necks of pours that cannot carry what flows between the power parts of their net.
 pub(crate) fn weak_findings(
     p: &Project,
     currents: &BTreeMap<String, NetCurrent>,
@@ -63,6 +66,31 @@ pub(crate) fn weak_findings(
                 finding("DRC-008", severity, message, vec![id.clone()], Some(t.a))
                     .mm_min(to_mm(t.width), need)
                     .fix(pour),
+            );
+        } else if let Some((at, width)) = w.neck {
+            let Some(zone) = p.pcb.zones.get(id) else {
+                continue;
+            };
+            let oz = p.pcb.board.stackup.copper_oz(zone.layer).unwrap_or(0.0);
+            let inner = !zone.layer.is_outer();
+            let hot = ipc::temp_rise_c(w.needs_a, width * ipc::MIL_PER_MM, inner, oz).unwrap_or(f64::MAX);
+            let need = ipc::trace_width_mm(w.needs_a, inner, oz, rise).unwrap_or(0.0);
+            // The formula is for a long track; copper on both sides cools a short neck.
+            let severity = if hot > NECK_RISE_C { severity } else { Warning };
+            let message = format!(
+                "pour of {} on {} narrows to {width:.2} mm, enough for {:.2} A, but the way between its power parts carries {why}: ΔT {rise} °C needs {need:.2} mm, and this neck would rise about {hot:.0} °C as a long track (IPC-2221, {oz} oz; table not verified against standard text)",
+                w.net,
+                zone.layer.name(),
+                w.carries_a
+            );
+            f.push(
+                finding("DRC-008", severity, message, vec![id.clone()], Some(at))
+                    .key(&format!("neck:{}:{}", at.x, at.y))
+                    .mm_min(width, need)
+                    .fix(format!(
+                        "Widen the pour here: move the tracks and parts that cut it, pour {} on another layer too and join the pours with vias, use heavier copper (SetStackup), or allow a higher temperature rise (SetDesignRules temp_rise_c).",
+                        w.net
+                    )),
             );
         } else if let Some(v) = p.pcb.vias.get(id) {
             let each = ipc::MIL_PER_MM * to_mm(v.drill);
@@ -104,7 +132,7 @@ pub(crate) fn limitations(
     if !carried.checked.is_empty() {
         let nets: Vec<&str> = carried.checked.iter().map(String::as_str).collect();
         out.push(format!(
-            "DRC-008 and DRC-027 check the way between the power parts of {}; the current in a branch to another part, ripple current in capacitors, copper pours and the split between parallel paths are not checked",
+            "DRC-008 and DRC-027 check the way between the power parts of {}; the current in a branch to another part, ripple current in capacitors and the split between parallel paths are not checked",
             nets.join(", ")
         ));
     }
