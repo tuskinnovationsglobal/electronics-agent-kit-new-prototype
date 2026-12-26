@@ -52,7 +52,7 @@ to end a run early with what it has.
 
 - No change to the IR. `AutoRoute` files and journals without the new fields read as before, but a replay
   no longer pushes tracks aside.
-- `analyze_routing` runs its preview for 60 s at most (`max_seconds` changes that).
+- `analyze_routing` runs its preview for 60 s at most, or half of its `max_seconds`.
 - A result that used its time up depends on the machine, as before.
 
 ## Fan-out of a ball grid
