@@ -14,9 +14,9 @@ import { netDetails, pinModel, pinRows, specFields } from "./schematicInspect";
 import { forgetViewports } from "./viewState";
 
 const ROWS: NetRow[] = [
-  { name: "GND", pins: ["D1.1"], label_names: ["GND"], has_power_port: true },
-  { name: "N1", pins: ["R1.2", "D1.2"], label_names: [], has_power_port: false },
-  { name: "N_R1_1", pins: ["R1.1"], label_names: [], has_power_port: false },
+  { name: "GND", pins: ["D1.1"], label_names: ["GND"] },
+  { name: "N1", pins: ["R1.2", "D1.2"], label_names: [] },
+  { name: "N_R1_1", pins: ["R1.1"], label_names: [] },
 ];
 const ctx = (editor: "schematic" | "pcb", sel: Partial<SelectionRef>, net: EditorContext["net"] = null): EditorContext => ({ editor, tool: "select", toolLabel: "Select", options: [], selection: { ...NO_SELECTION, ...sel }, net });
 

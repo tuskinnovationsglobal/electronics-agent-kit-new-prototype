@@ -57,8 +57,8 @@ describe("net membership over sheets", () => {
   sch.wires.wir_2 = { id: "wir_2", sheet_id: "sht_2", a: pt(10, 10), b: pt(20, 10) };
   sch.labels.lab_2 = { id: "lab_2", sheet_id: "sht_2", name: "GND", position: pt(20, 10), kind: "power" };
   const rows: NetRow[] = [
-    { name: "GND", pins: ["D1.1"], label_names: ["GND"], has_power_port: true },
-    { name: "N1", pins: ["R1.2", "D1.2"], label_names: [], has_power_port: false },
+    { name: "GND", pins: ["D1.1"], label_names: ["GND"] },
+    { name: "N1", pins: ["R1.2", "D1.2"], label_names: [] },
   ];
   it("a wire, its pins and a pin itself name the same net", () => {
     const g = sheetGroups(s, "sht_1");
