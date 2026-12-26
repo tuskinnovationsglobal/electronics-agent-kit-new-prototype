@@ -706,9 +706,11 @@ pub fn draw_sheet(p: &Project, sheet: Option<&str>) -> Vec<Drawn> {
         sink.push(None, Role::Junction, Shape::dot(pos(at), 0.45));
     }
     for s in &symbols {
+        eak_core::budget::checkpoint();
         symbol(p, s, &segments, &mut sink);
     }
     for l in sch.labels.values().filter(|l| on(&l.sheet_id)) {
+        eak_core::budget::checkpoint();
         let body = pins
             .iter()
             .find(|q| q.at == l.position)

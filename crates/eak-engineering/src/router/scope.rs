@@ -69,6 +69,7 @@ pub(crate) fn holds(ring: &[Point], (a, b): (Point, Point), radius: f64) -> bool
 /// search stops where it is.
 #[derive(Debug, Clone, Default)]
 pub struct Clock {
+    begun: Option<Instant>,
     pub(super) soft: Option<Instant>,
     hard: Option<Instant>,
     stop: Option<Arc<AtomicBool>>,
@@ -88,10 +89,16 @@ impl Clock {
         let all = Duration::from_secs(seconds);
         let search = all.saturating_sub(after.min(all / 2));
         Clock {
+            begun: Some(begun),
             soft: begun.checked_add(search * 5 / 6),
             hard: begun.checked_add(search.max(LEAST)),
             stop,
         }
+    }
+
+    /// Milliseconds since the run began.
+    pub(super) fn spent_ms(&self) -> u64 {
+        self.begun.map_or(0, |t| t.elapsed().as_millis() as u64)
     }
 
     fn stopped(&self) -> bool {
