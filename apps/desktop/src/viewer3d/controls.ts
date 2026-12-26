@@ -16,6 +16,8 @@ export interface View3dControls {
   /** Number of parts that reference a model file (what Reload re-reads). */
   modelCount: number;
   preset: (p: View3dPreset) => void;
+  /** Put the camera at a world position looking at a world point (render QA close-ups). */
+  look?: (position: [number, number, number], target: [number, number, number]) => void;
   /** Look at the other side of the board. */
   flip: () => void;
   reset: () => void;

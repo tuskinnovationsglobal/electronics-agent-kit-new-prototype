@@ -9,7 +9,7 @@
 use crate::copper::{core_center, distance, CopperItem, ItemKind};
 use crate::route_rules::BoardRules;
 use crate::router::{RoutedTrack, RoutedVia};
-use crate::routing_intel::net_spec;
+use crate::routing_intel::{net_spec, NetSpec};
 use crate::via_in_pad::{smd_pads, PadUse, SmdPad};
 use eak_core::{CopperLayer, Id, LayerKind, Nm, Point, Project, Rect, Rotation};
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,8 @@ pub struct FanoutPlan {
     pub balls: usize,
     /// Balls whose net has another pad somewhere.
     pub connected: usize,
-    /// Of the connected balls, how many have a legal via in the middle between four balls.
+    /// Of the connected balls, how many get out at the same time if every via has to stand exactly in
+    /// the middle between four balls. Balls that need no via count.
     pub fit_plain_grid: usize,
     /// Every ball that escapes, in the order to route them: by ring, outermost first, the priority
     /// nets first in each ring.
@@ -252,6 +253,8 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
     }
     let connected = balls.len();
 
+    let nets = balls.iter().map(|b| b.net).chain([""]);
+    let specs: BTreeMap<&str, NetSpec> = nets.map(|n| (n, net_spec(p, n))).collect();
     // What a typical signal net needs decides how many tracks pass between two pads or vias.
     let widest = |of: &dyn Fn(&str) -> Nm| {
         let signals = balls.iter().filter(|b| !b.poured);
@@ -259,16 +262,15 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
         all.sort_unstable();
         all.get(all.len() / 2).copied().unwrap_or(of(""))
     };
-    let gap = widest(&|n| net_spec(p, n).clearance);
+    let gap = widest(&|n| specs[n].clearance);
     let via_of = |net: &str| {
-        let s = net_spec(p, net);
         ask.via.unwrap_or(ViaSize {
-            drill: s.via_drill,
-            diameter: s.via_diameter,
+            drill: specs[net].via_drill,
+            diameter: specs[net].via_diameter,
         })
     };
     let via_width = widest(&|n| via_of(n).diameter);
-    let track_on = |l: CopperLayer| widest(&|n| net_spec(p, n).width_on(l));
+    let track_on = |l: CopperLayer| widest(&|n| specs[n].width_on(l));
     let between = |thing: Nm, l: CopperLayer| -> usize {
         let room = pitch - thing - gap;
         (room / (track_on(l) + gap).max(1)).max(0) as usize
@@ -300,10 +302,7 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
         Point::new(b.at.x + dx * pitch / 2, b.at.y + dy * pitch / 2)
     };
     let filled = p.manufacturing.vias_filled_capped;
-    let clear_of_pads = |at: Point, diameter: Nm| {
-        let ends = (layers[0], layers[layers.len() - 1]);
-        !pads.iter().any(|x| x.under(stack, (at, diameter), ends))
-    };
+    let ends = (layers[0], layers[layers.len() - 1]);
     let mut shifts: Vec<(Nm, Nm)> = vec![];
     let most = pitch / 4 / SHIFT_STEP;
     for i in -most..=most {
@@ -315,8 +314,11 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
 
     // The first position beside `site` where the via and its track keep every rule.
     let fits = |rules: &BoardRules, b: &Ball, plain_only: bool| -> Vec<(usize, Point)> {
-        let (via, spec) = (via_of(b.net), net_spec(p, b.net));
+        eak_core::budget::checkpoint();
+        let (via, spec) = (via_of(b.net), &specs[b.net]);
         let near = Rect::centered(b.at, 4 * pitch, 4 * pitch);
+        let around = |x: &&SmdPad| x.shape().bbox().intersects(&near);
+        let around: Vec<&SmdPad> = pads.iter().filter(around).collect();
         let round = rules.via(b.net, via.drill, via.diameter).near(&near);
         let track = rules.track(b.net, ball_layer, spec.neck_width).near(&near);
         let mut out = vec![];
@@ -325,9 +327,10 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
             let tries = if plain_only { 1 } else { shifts.len() };
             let found = shifts[..tries].iter().find_map(|(x, y)| {
                 let at = Point::new(middle.x + x, middle.y + y);
-                let ok = clear_of_pads(at, via.diameter)
-                    && round.clear(at, at, 0.0)
-                    && track.clear(b.at, at, 0.0);
+                let on_pad = |x: &&SmdPad| x.under(stack, (at, via.diameter), ends);
+                let ok = round.clear(at, at, 0.0)
+                    && track.clear(b.at, at, 0.0)
+                    && !around.iter().any(on_pad);
                 ok.then_some(at)
             });
             out.extend(found.map(|at| (k, at)));
@@ -335,10 +338,6 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
         out
     };
 
-    let fit_plain_grid = balls
-        .iter()
-        .filter(|b| !fits(&rules, b, true).is_empty())
-        .count();
 
     // Which gap each ball takes: a matching, so that no ball is shut out by another's choice
     // when there is a way to serve both. Priority nets first, then from the inside out, because the
@@ -353,22 +352,28 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
         .copied()
         .filter(|&i| !surface(&balls[i]) && !joined(&balls[i]))
         .collect();
-    let options: BTreeMap<usize, Vec<(i64, i64)>> = need
-        .iter()
-        .map(|&i| {
+    let options = |plain_only: bool| -> BTreeMap<usize, Vec<(i64, i64)>> {
+        let gaps = |&i: &usize| {
             let b = &balls[i];
             let all = sites(b);
-            let gaps = fits(&rules, b, false).into_iter().map(|(k, _)| {
+            let gaps = fits(&rules, b, plain_only).into_iter().map(|(k, _)| {
                 let (dx, dy) = all[k];
                 (2 * b.cell.0 as i64 + dx, 2 * b.cell.1 as i64 + dy)
             });
             (i, gaps.collect())
-        })
-        .collect();
-    let mut taken: BTreeMap<(i64, i64), usize> = BTreeMap::new();
-    for &i in &need {
-        assign(i, &options, &mut taken, &mut BTreeSet::new());
-    }
+        };
+        need.iter().map(gaps).collect()
+    };
+    let shared = |options: &BTreeMap<usize, Vec<(i64, i64)>>| {
+        let mut taken: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+        for &i in &need {
+            assign(i, options, &mut taken, &mut BTreeSet::new());
+        }
+        taken
+    };
+    let fit_plain_grid = connected - need.len() + shared(&options(true)).len();
+    let options = options(false);
+    let taken = shared(&options);
     let gap_of: BTreeMap<usize, (i64, i64)> = taken.iter().map(|(g, i)| (*i, *g)).collect();
 
     let mut plan: Vec<BallPlan> = vec![];
@@ -393,14 +398,14 @@ fn plan_once(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
             plan.push(entry(b, Escape::Surface));
             continue;
         }
-        let (via, spec) = (via_of(b.net), net_spec(p, b.net));
+        let (via, spec) = (via_of(b.net), &specs[b.net]);
         let through = |at: Point| RoutedVia {
             position: at,
             drill: via.drill,
             diameter: via.diameter,
             net: b.net.into(),
-            from: layers[0],
-            to: layers[layers.len() - 1],
+            from: ends.0,
+            to: ends.1,
         };
         // Its own gap first, with the vias and tracks placed so far on the board.
         let mut found = fits(&rules, b, false);

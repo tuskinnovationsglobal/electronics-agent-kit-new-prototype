@@ -11,6 +11,7 @@ use eak_core::Project;
 use eak_engineering::circuit_blocks::{CircuitBlock, CATALOGUE};
 use eak_engineering::{calc, decoupling, ipc, netlist};
 use eak_runtime::{plan_circuit_block, Command};
+use eak_validation::memo;
 use serde_json::{json, Value};
 
 pub struct ReadTool {
@@ -60,10 +61,10 @@ pub fn read_tools() -> Vec<ReadTool> {
             "analyze_routing",
             "Routing intelligence (DESK-derived, deterministic, nothing is placed): unrouted connections in routing-priority order, differential pairs (declared ones are routed coupled where they fit, and length matched), per-net track width and via chosen from net class and declared current (IPC-2221) with reasons, and by default a dry-run of the native router (passes, rip-ups, stagnation, congestion hotspots, failures with causes). Heuristic; never a certification: call verify_routing after AutoRoute.",
             obj(
-                &[
-                    ("preview", boolean("dry-run the router (default true); false returns only the analysis")),
-                    ("max_seconds", nullable(integer("seconds the dry run may take; default 60"))),
-                ],
+                &[(
+                    "preview",
+                    json!({"type": "boolean", "description": "dry-run the router (default true); false returns only the analysis"}),
+                )],
                 &[],
             ),
             true,
@@ -578,23 +579,27 @@ pub fn run(name: &str, args: &Value, p: &Project) -> Option<Result<Value, String
             serde_json::to_value(crate::domain::classify_project(p)).map_err(|e| e.to_string())
         }
         "analyze_placement" => {
-            let mut v = serde_json::to_value(eak_engineering::placement_intel::analyze(p))
-                .map_err(|e| e.to_string());
-            if let Ok(o) = v.as_mut() {
-                o["revision"] = json!(p.revision);
-            }
-            v
+            let mut v = memo::result(name, "", p, || {
+                json!(eak_engineering::placement_intel::analyze(p))
+            });
+            v["revision"] = json!(p.revision);
+            Ok(v)
         }
-        "analyze_routing" => Ok(analyze_routing(
-            p,
-            args.get("preview").and_then(Value::as_bool).unwrap_or(true),
-            args.get("max_seconds")
-                .and_then(Value::as_u64)
-                .unwrap_or(60),
-        )),
+        "analyze_routing" => {
+            let preview = args.get("preview").and_then(Value::as_bool);
+            let preview = preview.unwrap_or(true);
+            // The rest of the time is for the analysis around the dry run.
+            let limit = args.get("max_seconds").and_then(Value::as_u64);
+            let seconds = limit.map_or(DRY_RUN_S, |s| (s / 2).max(1));
+            // A run that hit its limit answers the question for that limit only.
+            let key = format!("preview {preview}, {seconds} s");
+            Ok(memo::result(name, &key, p, || {
+                analyze_routing(p, preview, seconds)
+            }))
+        }
         "analyze_unrouted" => analyze_unrouted(p, args),
         "plan_fanout" => plan_fanout(p, args),
-        "verify_routing" => Ok(verify_routing(p)),
+        "verify_routing" => Ok(memo::result(name, "", p, || verify_routing(p))),
         "search_parts" => parts::search(args, p),
         "describe_part" => parts::describe(args, p),
         "list_library_components" => Ok(json!({"revision": p.revision, "components": library(p)})),
@@ -737,8 +742,13 @@ fn analyze_unrouted(p: &Project, args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// Routing analysis: priority order, pairs, per-net width/via, and (optionally) a dry-run route.
-fn analyze_routing(p: &Project, preview: bool, max_seconds: u64) -> Value {
+/// Time of the dry run unless the caller sets one. AutoRoute, which keeps its result, may take
+/// longer: 0.4 s for every pad made this analysis run for 15 minutes on a board of 650 parts.
+const DRY_RUN_S: u64 = 60;
+
+/// Routing analysis: priority order, pairs, per-net width/via, and (optionally) a dry-run route of
+/// at most `seconds`.
+fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
     use eak_engineering::{copper, priority, router, routing_intel as ri};
     let conn = copper::analyse(p);
     let mut todo = conn.ratsnest.clone();
@@ -785,10 +795,15 @@ fn analyze_routing(p: &Project, preview: bool, max_seconds: u64) -> Value {
         return out;
     }
     let options = router::RouterOptions {
-        max_seconds: Some(max_seconds),
+        max_seconds: Some(seconds),
         ..Default::default()
     };
+    let start = std::time::Instant::now();
     let res = router::route(p, &options);
+    // The router ends by itself when the call is stopped; what it has then is no answer to keep.
+    eak_core::budget::checkpoint();
+    let took = start.elapsed().as_secs_f64();
+    let limited = res.time_limited || took >= seconds as f64;
     out["preview"] = json!({
         "routed_connections": res.routed_connections,
         "failed_connections": res.failed_connections.iter().take(20).map(|(net, a, b, why)| {
@@ -807,7 +822,18 @@ fn analyze_routing(p: &Project, preview: bool, max_seconds: u64) -> Value {
         "notes": res.notes,
         "grid_pitch_nm": res.grid_pitch,
         "applied": false,
+        "seconds": (took * 10.0).round() / 10.0,
+        "time_limit_s": seconds,
+        "time_limited": limited,
     });
+    if limited {
+        out["partial"] = json!(true);
+        out["complete"] = json!(false);
+        out["covered"] = json!(["priority_order", "differential_pairs", "net_specs"]);
+        out["not_covered"] = json!([format!(
+            "the dry run stopped at its limit of {seconds} s: a connection it lists as failed may only have had no turn; raise max_seconds, or run AutoRoute"
+        )]);
+    }
     out
 }
 
@@ -857,6 +883,18 @@ fn verify_routing(p: &Project) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The router ends by itself when its caller is stopped: such a run must not be kept as whole.
+    #[test]
+    fn a_stopped_routing_analysis_gives_no_result() {
+        use eak_core::budget::{run as limited, Budget, Stopped};
+        let mut p = Project::new("stopped");
+        let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
+        p.pcb.board.outline = corners.map(|(x, y)| eak_core::Point::mm(x, y)).to_vec();
+        let over = Budget::new(Some(std::time::Duration::ZERO));
+        let r = limited(&over, || run("analyze_routing", &json!({}), &p));
+        assert_eq!(r.err(), Some(Stopped::TimeLimit));
+    }
 
     #[test]
     fn routing_tools_work_on_an_empty_project() {

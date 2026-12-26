@@ -96,7 +96,7 @@ impl Clock {
 
     fn stopped(&self) -> bool {
         let flag = self.stop.as_ref();
-        flag.is_some_and(|s| s.load(Ordering::Relaxed))
+        flag.is_some_and(|s| s.load(Ordering::Relaxed)) || eak_core::budget::stopping().is_some()
     }
 
     pub(super) fn late(&self) -> bool {

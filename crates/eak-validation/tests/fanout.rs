@@ -80,6 +80,8 @@ fn bga(pitch: f64, ball: f64, via: (f64, f64), clearance: f64, caps: usize) -> P
     let c = &mut p.constraints;
     c.min_clearance = nm(clearance);
     c.min_track_width = 90_000;
+    c.min_drill = nm(via.0);
+    c.min_annular_ring = nm((via.1 - via.0) / 2.0);
     c.default_class.clearance = nm(clearance);
     c.default_class.track_width = 100_000;
     c.default_class.via_drill = nm(via.0);

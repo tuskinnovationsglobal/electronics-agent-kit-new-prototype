@@ -724,6 +724,7 @@ pub fn fill_zone_raw_with_relief(
     // `allowed`: inside the zone and board-edge rule, clear of other-net copper.
     let mut allowed = vec![false; n];
     for r in 0..grid.rows {
+        eak_core::budget::checkpoint();
         for c in 0..grid.cols {
             let pt = grid.center(c, r);
             if !point_in_polygon(pt, &z.outline) {
@@ -843,6 +844,7 @@ pub fn fill_zone_raw_with_relief(
     let mut use_diag = vec![false; pads.len()];
     let mut active: Vec<Vec<bool>> = vec![vec![true; SPOKE_DIRS.len()]; pads.len()];
     let (filled, reliefs) = loop {
+        eak_core::budget::checkpoint();
         let mut spoke_mask = vec![false; n];
         for ((_, center, void), (on, &diag)) in pads.iter().zip(active.iter().zip(&use_diag)) {
             let dirs = if diag { &DIAG_SPOKE_DIRS } else { &SPOKE_DIRS };
@@ -1092,6 +1094,7 @@ pub(crate) fn analyse_among(
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by_key(|&i| boxes[i].min.x);
     for (oi, &i) in order.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for &j in &order[oi + 1..] {
             if boxes[j].min.x > boxes[i].max.x {
                 break;
@@ -1115,6 +1118,7 @@ pub(crate) fn analyse_among(
     }
     // Zone islands connect same-net items they touch.
     for (fi, f) in fills.iter().enumerate() {
+        eak_core::budget::checkpoint();
         for (i, it) in items.iter().enumerate() {
             if it.layer != f.layer || it.net != f.net {
                 continue;
