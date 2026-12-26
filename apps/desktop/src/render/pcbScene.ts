@@ -267,6 +267,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       objects.push({
         key: `pad:${f.id}:${p.number}`,
         ref: { kind: "footprint", id: f.id },
+        pad: p.number,
         layerKey: tht ? "multi" : `${fside}:copper`,
         bbox: pb,
         hit: (hx, hy, tol) => inBox(pb, hx, hy, tol),
