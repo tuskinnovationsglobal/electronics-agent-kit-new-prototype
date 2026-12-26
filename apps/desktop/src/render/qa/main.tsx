@@ -6,6 +6,8 @@
 //   - `__qa.bench()`: the 2,000-footprint / 20,000-segment benchmark (pan and zoom frame rates);
 //   - `?view=pcb&board=…&renderer=canvas|svg`: the real PCB editor component on a reference board,
 //     for screenshots and real-input picking checks (`__qa.clientOf`, `__qa.selectionText`);
+//   - `?view=layers&stage=placement|routed`: the PCB editor with the Layers panel on the synthetic
+//     6-layer board (`layerView.tsx`), with `__qa.pixels` to sample a screenshot;
 //   - `?view=3d&mask=…&finish=…&fast=1&theme=light`: the real 3D view on a populated demo board.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,6 +25,7 @@ import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
 import { Board3dPage } from "./board3d";
+import { LayerViewPage } from "./layerView";
 
 const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
@@ -333,6 +336,19 @@ function mountPcb(name: string, renderer: string) {
   );
 }
 
+// ---- Layer view (screenshots and pixel checks) ----
+let execute: EditCtx["execute"] | null = null;
+function mountLayers(stage: string) {
+  createRoot(document.getElementById("root")!).render(<LayerViewPage stage={stage === "placement" ? "placement" : "routed"} onExecute={(run) => (execute = run)} />);
+}
+/** RGBA bytes of the 5 x 5 px patch around each point of a screenshot. */
+async function pixels(png: string, points: Record<string, [number, number]>): Promise<Record<string, number[]>> {
+  const img = await load(png);
+  const { ctx } = canvas({ width: img.naturalWidth, height: img.naturalHeight });
+  ctx.drawImage(img, 0, 0);
+  return Object.fromEntries(Object.entries(points).map(([k, [x, y]]) => [k, [...ctx.getImageData(Math.floor(x) - 2, Math.floor(y) - 2, 5, 5).data]]));
+}
+
 // ---- 3D view (screenshots, picking and time to the first picture) ----
 let shown3d: Promise<number> | null = null;
 function mount3d(p: URLSearchParams) {
@@ -370,6 +386,8 @@ const qa = {
   diff,
   bench,
   clientOf,
+  pixels,
+  execute: async (c: Command) => execute?.(c),
   shown3d: () => shown3d,
   sent: () => sent.map((c) => c.type),
   selectionText: () => document.querySelector('[aria-label="Footprint selection"]')?.textContent ?? null,
@@ -377,6 +395,7 @@ const qa = {
 };
 (window as unknown as { __qa: typeof qa }).__qa = qa;
 if (params.get("view") === "3d") mount3d(params);
+if (params.get("view") === "layers") mountLayers(params.get("stage") ?? "routed");
 if (params.get("view") === "pcb") mountPcb(params.get("board") ?? "ref-four-layer", params.get("renderer") ?? "canvas");
 void frame()
   .then(frame)
