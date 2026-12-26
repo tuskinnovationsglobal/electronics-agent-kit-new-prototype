@@ -2,14 +2,17 @@
 // root or folder) and an aggregated Agents list in the left sidebar, a tab strip, split panes with
 // their own headers, an optional details panel and a status bar. Every session is a real OS process
 // on a pseudo-terminal owned by the backend, so it keeps running while the EDA workspace is shown or
-// the window reloads. The default action opens a normal shell; the user runs whichever coding agent
-// CLI they installed themselves. Agents are only detected passively (see ./agents.ts), never started.
+// the window reloads. The default action opens a normal shell; a Start button opens one and types the
+// plain command of a coding agent the user installed (./StartAgent.tsx). Which agent runs where is
+// detected passively (./agents.ts).
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentTask, taskSummary, taskTitle, useAgentTasks } from "../agentTasks";
-import { describeStatus, term, type Overview, type SessionInfo, type Space, type Tab } from "./api";
-import { disposeTerminal, XTermView } from "./XTermView";
+import { describeStatus, term, type Launcher, type Overview, type SessionInfo, type Space, type Tab } from "./api";
+import { disposeTerminal, setWindowsBuild, XTermView } from "./XTermView";
+import { InstallHint, StartChoices } from "./StartAgent";
+import { shellChoices } from "./shells";
 import { StatusDot } from "../design/ui";
-import { AGENT_DOT, agentEntries, rollup, STATE_WORD, tabTitle } from "./agents";
+import { AGENT_DOT, AGENT_WORD, agentEntries, rollup, STATE_WORD, tabTitle } from "./agents";
 import { boundToOtherProject, spaceForProject } from "./projectSpace";
 
 export interface ProjectContext { dir: string; name: string; id: string; revision?: number | null }
@@ -21,18 +24,27 @@ interface Props {
   newSpaceNonce: number;
 }
 
-type Menu = { x: number; y: number; items: { label: string; run: () => void; disabled?: boolean }[] };
+type Menu = { x: number; y: number; items: { label: string; title?: string; run: () => void; disabled?: boolean }[] };
 type Confirm = { text: string; action: string; run: () => Promise<void> };
 type Rename = { label: string; value: string; save: (v: string) => Promise<void> };
 
 const live = (s: SessionInfo) => !["ended", "completed", "failed"].includes(s.status.state);
 const needsAttention = (s: SessionInfo) => s.status.state === "waiting_for_input" || s.status.state === "blocked";
 const key = (e: React.KeyboardEvent, k: string) => e.ctrlKey && e.shiftKey && e.key.toLowerCase() === k;
+/** Keeps a menu opened near the right edge inside the window. */
+const keepInWindow = (el: HTMLElement | null) => {
+  if (!el) return;
+  const over = el.getBoundingClientRect().right + 8 - window.innerWidth;
+  if (over > 0) el.style.left = `${Math.max(8, parseFloat(el.style.left) - over)}px`;
+};
 const folder = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
   const [ov, setOv] = useState<Overview | null>(null);
   const [shells, setShells] = useState<string[]>([]);
+  const [launchers, setLaunchers] = useState<Launcher[]>([]);
+  /** The missing agent whose install command is shown (from the toolbar menu). */
+  const [installing, setInstalling] = useState<string | null>(null);
   const [activeSpace, setActiveSpace] = useState<number | null>(null);
   const [sizes, setSizes] = useState<Record<number, number[]>>({});
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -45,7 +57,11 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
   // Same revision and task phase as the EDA status bar (ADR-0036).
   const agentTask = currentTask(useAgentTasks(project?.id ?? null, project?.revision ?? 0));
 
-  const refresh = useCallback(async () => setOv(await term.overview()), []);
+  const refresh = useCallback(async () => {
+    const now = await term.overview();
+    setWindowsBuild(now.windows_build ?? null);
+    setOv(now);
+  }, []);
   const act = useCallback(
     (f: () => Promise<unknown>) =>
       void f()
@@ -58,6 +74,12 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
     void refresh();
     void term.shells().then(setShells).catch(() => {});
   }, [refresh]);
+  // Looked up again each time the workspace is shown: an agent may have been installed meanwhile.
+  const findAgents = useCallback(() => void term.launchers().then((l) => setLaunchers(Array.isArray(l) ? l : [])).catch(() => {}), []);
+  useEffect(() => {
+    if (visible) findAgents();
+  }, [visible, findAgents]);
+  const missing = launchers.find((l) => l.name === installing && !l.path);
   // The backend binds spaces opened on the project folder to this project, so their sessions
   // export EAK_PROJECT_DIR / EAK_PROJECT_ID for the harness (docs/AGENT_HARNESS.md).
   const [pDir, pName, pId] = [project?.dir ?? null, project?.name ?? null, project?.id ?? null];
@@ -115,7 +137,7 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
     const running = list.filter(live);
     if (running.length === 0) return act(run);
     setConfirm({
-      text: `Close ${what}? ${running.length} running process(es) (${running.map((s) => s.status.foreground ?? "shell").join(", ")}) are hung up: SIGHUP, then killed if they do not exit.`,
+      text: `Close ${what}? This stops ${running.map((s) => s.status.agent ?? s.status.foreground ?? "the shell").join(", ")}. Unsaved work in it is lost.`,
       action: "Close and terminate",
       run,
     });
@@ -145,16 +167,32 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
   // A session inherits EAK_PROJECT_DIR / EAK_PROJECT_ID from its space: an agent started in a
   // space bound to another project edits that project, and nothing appears in the open editors.
   const otherProject = boundToOtherProject(space, project);
-  const projectSpace = useCallback(async () => {
-    if (!project) return;
+  const spaceOf = async (p: ProjectContext) => {
     const ovNow = await term.overview();
     // By project id, else by folder (separators, trailing slash, Windows drive case ignored).
-    const have = spaceForProject(ovNow.spaces, project);
-    const sp = have ?? (await term.spaceCreate(project.name, project.dir));
+    const sp = spaceForProject(ovNow.spaces, p) ?? (await term.spaceCreate(p.name, p.dir));
+    return { sp, used: ovNow.sessions.some((s) => s.space === sp.id) };
+  };
+  const projectSpace = useCallback(async () => {
+    if (!project) return;
+    const { sp, used } = await spaceOf(project);
     setActiveSpace(sp.id);
-    if (!ovNow.sessions.some((s) => s.space === sp.id)) await term.create({ space: sp.id });
+    if (!used) await term.create({ space: sp.id });
     await refresh();
   }, [project, refresh]);
+  /** A new shell in the open project's folder (else in the space shown) with the agent's command typed in it. */
+  const startAgent = (a: Launcher) =>
+    act(async () => {
+      const at = project ? (await spaceOf(project)).sp.id : spaceId;
+      const n = sessions.filter((s) => s.space === at && (s.name === a.label || s.name.startsWith(`${a.label} `))).length;
+      const s = await term.create({
+        ...(at != null ? { space: at } : {}),
+        name: n > 0 ? `${a.label} ${n + 1}` : a.label,
+        env: [["EAK_AGENT_NAME", a.agent_name]],
+        run: a.command,
+      });
+      setActiveSpace(s.space);
+    });
 
   useEffect(() => {
     if (newSpaceNonce > 0) void projectSpace().catch((e) => setMessage(String(e)));
@@ -273,8 +311,8 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
                       role="button"
                       tabIndex={0}
                       data-agent={a.agent}
-                      aria-label={`${a.agent}, ${a.state}, ${a.tabTitle} pane ${a.pane}`}
-                      title={`${a.agent}: ${a.state}`}
+                      aria-label={`${a.agent}, ${AGENT_WORD[a.state]}, ${a.tabTitle} pane ${a.pane}`}
+                      title={`${a.agent}: ${AGENT_WORD[a.state]}`}
                       onClick={() => {
                         const s = byId.get(a.session);
                         if (s) focus(s);
@@ -321,12 +359,12 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
                     {a.spaceName} / {a.tabTitle} / pane {a.pane}
                   </small>
                 </span>
-                <span className={`sess-state st-${AGENT_DOT[a.state]}`}>{a.state}</span>
+                <span className={`sess-state st-${AGENT_DOT[a.state]}`}>{AGENT_WORD[a.state]}</span>
               </div>
             ))}
             {agents.length === 0 && (
               <p className="muted pad">
-                No coding agent detected. Run your own CLI in any terminal; EAK only watches the foreground program name and never starts, installs or configures an agent.
+                No coding agent is running. Press Start agent, or run your own CLI in any terminal. EAK starts an agent only when you press Start, and never installs or configures one.
               </p>
             )}
           </section>
@@ -381,6 +419,28 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
               })}
             </div>
             <div className="term-sessctl" role="toolbar" aria-label="New terminal">
+              {launchers.length > 0 && (
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  title="Open a shell in the project folder and start a coding agent in it"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setMenu({
+                      x: r.left,
+                      y: r.bottom,
+                      items: launchers.map((l) =>
+                        l.path
+                          ? { label: `Start ${l.label} here`, title: `Types: ${l.command}`, run: () => startAgent(l) }
+                          : { label: `${l.label} is not installed…`, title: "Show its install command", run: () => setInstalling(l.name) },
+                      ),
+                    });
+                  }}
+                >
+                  Start agent ▾
+                </button>
+              )}
               <button type="button" className="tab-plus" aria-label="New terminal" title="New terminal: a normal shell (Ctrl+Shift+T)" onClick={() => newTerminal()}>
                 +
               </button>
@@ -397,7 +457,7 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
                     y: r.bottom,
                     items: [
                       { label: "Default shell", run: () => newTerminal() },
-                      ...shells.map((s) => ({ label: s, run: () => newTerminal(spaceId, s) })),
+                      ...shellChoices(shells).map((s) => ({ label: s.label, title: s.path, run: () => newTerminal(spaceId, s.path) })),
                     ],
                   });
                 }}
@@ -421,6 +481,12 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
               <button type="button" onClick={() => void projectSpace().catch((e) => setMessage(String(e)))}>
                 Go to {project.name}’s space
               </button>
+            </div>
+          )}
+          {missing && tab && (
+            <div className="term-msg">
+              <InstallHint agent={missing} onRecheck={findAgents} />
+              <button type="button" onClick={() => setInstalling(null)}>Dismiss</button>
             </div>
           )}
           {message && (
@@ -482,7 +548,7 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
                 })}
               </div>
             ) : (
-              <p className="pad muted">No terminal in this space yet: press “+” (Ctrl+Shift+T) to open a shell.</p>
+              <StartChoices agents={launchers} onStart={startAgent} onRecheck={findAgents} onShell={() => newTerminal()} />
             )}
             {details && (
               <aside className="term-aside" aria-label="Session details">
@@ -520,10 +586,10 @@ export function TerminalWorkspace({ project, visible, newSpaceNonce }: Props) {
         )}
       </footer>
       {menu && (
-        <ul className="term-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+        <ul key={`${menu.x},${menu.y}`} className="term-menu" role="menu" ref={keepInWindow} style={{ left: menu.x, top: menu.y }}>
           {menu.items.map((it) => (
             <li key={it.label}>
-              <button type="button" role="menuitem" disabled={it.disabled} onClick={() => { setMenu(null); it.run(); }}>{it.label}</button>
+              <button type="button" role="menuitem" title={it.title} disabled={it.disabled} onClick={() => { setMenu(null); it.run(); }}>{it.label}</button>
             </li>
           ))}
         </ul>

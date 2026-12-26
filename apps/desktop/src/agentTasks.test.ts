@@ -38,6 +38,13 @@ describe("agent task status", () => {
     expect(taskSummary(task({ revision: 7 }), 9)).toContain("task last saw rev 7");
   });
 
+  // Regression: "Schematic approved for PCB sync" was shown although nobody had approved anything.
+  it("says that an automatic check, not a person, cleared the schematic gate", () => {
+    const text = taskSummary(task({ phase: "schematic_approved", agent: "claude-code" }), 9);
+    expect(text).toBe("rev 9 · Schematic gate clear (automatic check) · claude-code");
+    expect(text).not.toMatch(/approved/i);
+  });
+
   it("explains the phase from the recorded detail and starting revision", () => {
     const t = taskTitle(task({ phase: "blocked", detail: "ERC has not run" }));
     expect(t).toContain("started at revision 4");

@@ -27,14 +27,16 @@ export interface SessionInfo {
 }
 export interface Space { id: number; name: string; root: string; project_id: string | null }
 export interface Tab { id: number; space: number; name: string | null; direction: "row" | "column"; panes: number[] }
-export interface Overview { spaces: Space[]; tabs: Tab[]; sessions: SessionInfo[]; focused: number | null; layout_seq: number }
-export interface CreateOptions { space?: number; name?: string; cwd?: string; shell?: string; command?: string[]; split_of?: number; direction?: "row" | "column"; cols?: number; rows?: number }
+export interface Overview { spaces: Space[]; tabs: Tab[]; sessions: SessionInfo[]; focused: number | null; layout_seq: number; /** Windows build number; absent or null on other systems. */ windows_build?: number | null }
+export interface CreateOptions { space?: number; name?: string; cwd?: string; shell?: string; command?: string[]; env?: [string, string][]; /** Typed, then Enter, once the new shell shows its prompt. */ run?: string; split_of?: number; direction?: "row" | "column"; cols?: number; rows?: number }
+/** Must match `Launcher` in src-tauri/src/terminal.rs. `path` is null when it is not installed. */
+export interface Launcher { name: string; label: string; command: string; path: string | null; agent_name: string; install: string | null }
 export interface OutputEvent { id: number; data: string; seq: number }
 
 export const term = {
   overview: () => call<Overview>("terminal_overview"),
   shells: () => call<string[]>("terminal_shells"),
-  launchers: () => call<{ name: string; command: string; path: string | null }[]>("terminal_launchers"),
+  launchers: () => call<Launcher[]>("terminal_launchers"),
   rename: (id: number, name: string) => call<void>("terminal_rename", { id, name }),
   run: (id: number, command: string) => call<number>("terminal_run", { id, command }),
   spaceCreate: (name: string, root: string) => call<Space>("terminal_space_create", { name, root }),
@@ -55,7 +57,7 @@ export const term = {
 };
 
 export const STATE_LABEL: Record<SessionState, string> = {
-  running: "Working",
+  running: "Running",
   idle: "Idle",
   waiting_for_input: "Waiting for input",
   blocked: "Blocked",

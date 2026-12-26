@@ -1,5 +1,6 @@
 // Pure view logic for the Terminal workspace: the aggregated Agents list, tab titles and the
-// per-space status roll-up. EAK never starts, installs or configures a coding agent: a session is
+// per-space status roll-up. EAK never installs or configures a coding agent, and starts one only when
+// the user presses Start (see ./StartAgent.tsx). However it was started, a session is
 // listed as an agent only when the backend recognised an agent CLI as its foreground program
 // (`status.agent`, from the executable name; see crates/eak-terminal). A plain shell is never
 // shown as an agent. Anything the process facts cannot settle is reported as "unknown".
@@ -37,6 +38,15 @@ export function agentState(s: SessionInfo): AgentState {
       return "unknown";
   }
 }
+
+/** The state in words, as the lists show it. */
+export const AGENT_WORD: Record<AgentState, string> = {
+  working: "running",
+  blocked: "waiting for input",
+  idle: "idle",
+  done: "done",
+  unknown: "unknown",
+};
 
 export interface AgentEntry {
   session: number;

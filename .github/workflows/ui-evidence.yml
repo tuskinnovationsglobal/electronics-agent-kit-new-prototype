@@ -68,6 +68,9 @@ jobs:
         run: |
           npm ci
           npx tauri build --debug --no-bundle
+      # Beside the app, as an installer puts it: terminals find it there (scenario T2 runs it).
+      - name: eak CLI
+        run: cargo build --locked -p eak-harness --bin eak
       - name: Scenario dependencies
         working-directory: apps/desktop/e2e
         run: npm ci
@@ -495,6 +498,31 @@ jobs:
           UI_SCENARIO: scenarios/m4-requirements.json
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # T1 (terminal, first use): choices of the empty terminal, install commands of missing agents,
+      # the welcome text, shell names, the live revision. The key is a placeholder whose NAME must
+      # appear in the terminal and whose value must not reach it.
+      - name: Run T1 terminal scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/t1
+          UI_SCENARIO: scenarios/t1-shell-terminal.json
+          GDK_BACKEND: x11
+          SHELL: /bin/bash
+          ANTHROPIC_API_KEY: placeholder-not-a-key
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
+      # T2 (terminal, start an agent): a stand-in program named claude, started with the Start button.
+      - name: Run T2 start-an-agent scenario under Xvfb
+        if: always()
+        working-directory: apps/desktop/e2e
+        env:
+          EAK_APP: ${{ github.workspace }}/target/debug/eak-desktop
+          UI_OUT: ${{ runner.temp }}/ui-evidence/t2
+          UI_SCENARIO: scenarios/t2-shell-agent.json
+          GDK_BACKEND: x11
+          SHELL: /bin/bash
+        run: PATH="$PWD/fake-agents:$PATH" xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # Fails the job when a scenario wrote no results file (it crashed or never ran); failing
       # rows already failed their own step. Runs before the upload, which still runs (always()).
       # The scenario list is every UI_OUT of this file, so a new scenario step is gated (and

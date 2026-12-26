@@ -112,6 +112,8 @@ interface Props {
   landing?: HomeTarget | null;
   /** Help › Take the tour. */
   onTour?: () => void;
+  /** The revision on screen, on opening and after every change, for the other workspaces. */
+  onRevision?: (projectId: string, revision: number) => void;
 }
 
 
@@ -136,7 +138,7 @@ const writeFlag = (key: string, on: boolean) => {
   }
 };
 
-export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, onHome, apps, libraryRequest = 0 }: Props) {
+export function Workspace({ initial, visible, onClosed, onOpened, onSettings, theme, onTheme, projects, onProjectsChanged, landing = null, onTour, onHome, apps, libraryRequest = 0, onRevision }: Props) {
   const [dialog, setDialog] = useState<null | "new" | "open" | "export" | "rules" | "bom" | "outputs" | "annotate" | "sheet" | "release" | "proposals" | "activity" | "status">(null);
   /** The sheet the Sheet properties dialog shows; null = the one in the active document. */
   const [propsSheet, setPropsSheet] = useState<string | null>(null);
@@ -213,6 +215,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     setSelected((s) => reconcileSelection(s, snapshot.project));
   }, [snapshot]);
   onScreen.current = { projectId: snapshot.project.id, revision };
+  const shownId = snapshot.project.id;
+  useEffect(() => onRevision?.(shownId, revision), [onRevision, shownId, revision]);
   const rank = (k: string) => (k === "schematic" ? 0 : k === "pcb" ? 1 : k === "view" ? 3 : 2);
   // What a view document (3D) gets: the selection and cross-probing, the engine path the editors
   // use, and the PCB layer manager's colours.

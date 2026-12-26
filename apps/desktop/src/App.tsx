@@ -48,6 +48,9 @@ export function App() {
   const [projects, setProjects] = useState<OpenProject[]>([]);
   /** Counts the Library entry's clicks in the shell's rail; the workspace opens the library on each. */
   const [libraryRequest, setLibraryRequest] = useState(0);
+  /** The open project's revision as the editors show it; `opened` stays the snapshot of opening. */
+  const [live, setLive] = useState<{ id: string; revision: number } | null>(null);
+  const onRevision = useCallback((id: string, revision: number) => setLive({ id, revision }), []);
   useRegistryVersion();
   const apps = listWorkspaces("app");
   const active = current === "home" || apps.some((a) => a.id === current) ? current : "eda";
@@ -121,7 +124,7 @@ export function App() {
     projectId: opened?.project.id ?? null,
     projectName: opened?.project.name ?? null,
     projectDir: opened?.dir ?? null,
-    revision: opened?.project.revision ?? null,
+    revision: opened && live?.id === opened.project.id ? live.revision : (opened?.project.revision ?? null),
     openProjects: projects,
     active: isActive,
     openModelSettings: () => setSettings({}),
@@ -164,6 +167,7 @@ export function App() {
             onHome={() => show("home")}
             apps={appAreas}
             libraryRequest={libraryRequest}
+            onRevision={onRevision}
           />
         )}
       </div>

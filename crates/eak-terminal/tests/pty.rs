@@ -780,3 +780,67 @@ fn session_environment_is_not_persisted() {
     assert!(!saved.contains("do-not-persist-4f2a"), "{saved}");
     assert!(!saved.contains("SECRET_TOKEN"), "{saved}");
 }
+
+/// The welcome text is at the top of a new shell and of a restarted one, and a command given with
+/// the session is typed once the prompt is there.
+#[test]
+fn a_new_shell_shows_the_welcome_text_and_types_the_first_command() {
+    let (m, seen) = manager();
+    m.set_welcome(Arc::new(|root: &std::path::Path| {
+        vec![format!("EAK project {}\x1b[2J", root.is_dir())]
+    }));
+    let id = m
+        .create(CreateOptions {
+            cwd: Some(tmp("welcome")),
+            shell: Some("/bin/sh".into()),
+            env: vec![("EAK_AGENT_NAME".into(), "claude-code".into())],
+            run: Some("echo name:$EAK_AGENT_NAME:end".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .id;
+    let raw = m.scrollback(id).unwrap().0;
+    // Control characters in the text never reach the terminal.
+    assert!(raw.starts_with("EAK project true__2J\r\n"), "{raw:?}");
+    wait_output(&m, id, "name:claude-code:end");
+    assert_eq!(
+        m.info(id).unwrap().history,
+        ["echo name:$EAK_AGENT_NAME:end"]
+    );
+    m.restart(id).unwrap();
+    let restarted = "--- restarted ---\x1b[0m\r\nEAK project true__2J\r\n";
+    assert!(m.scrollback(id).unwrap().0.contains(restarted));
+    let events = seen.lock().unwrap();
+    assert!(events.iter().any(|e| e.data.contains(restarted)));
+    drop(events);
+    m.close(id).unwrap();
+}
+
+/// Regression: an agent that is thinking or waits for an answer was shown as idle. A copy of the
+/// shell named `claude` stands in for the real program: its name is what EAK recognises.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_in_front_is_never_idle() {
+    let (m, _) = manager();
+    let dir = tmp("agent-state");
+    std::fs::copy("/bin/sh", dir.join("claude")).unwrap();
+    let id = sh(&m, &dir);
+
+    // A conversation whose screen stands still: probably waiting for the user, and only a guess.
+    m.run(id, "./claude -c 'sleep 4; echo bye'").unwrap();
+    let st = wait_state(&m, id, State::WaitingForInput);
+    assert_eq!(st.agent.as_deref(), Some("claude"));
+    assert_eq!(st.source, Source::Heuristic);
+    wait_state(&m, id, State::Idle);
+
+    // One request (`claude -p`): it works, however quiet it is, until the prompt is back.
+    m.run(id, "./claude -c 'sleep 4; echo bye' -p").unwrap();
+    wait_state(&m, id, State::Running);
+    std::thread::sleep(Duration::from_millis(2500));
+    let st = m.info(id).unwrap().status;
+    assert_eq!((st.state, st.source), (State::Running, Source::Process));
+    assert_eq!(st.agent.as_deref(), Some("claude"));
+    let st = wait_state(&m, id, State::Idle);
+    assert_eq!((st.source, st.agent), (Source::Process, None));
+    m.close(id).unwrap();
+}

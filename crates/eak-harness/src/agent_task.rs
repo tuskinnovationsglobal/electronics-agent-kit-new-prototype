@@ -347,7 +347,7 @@ impl Ledger {
                         let note = format!("ERC: {n} error(s) at revision {}", ev.rev_after);
                         t.set(Phase::RunningErc, ev.rev_after, ev.now, Some(note));
                         if *n == 0 && ev.symbols > 0 {
-                            let ok = "ERC clean; schematic approved for PCB synchronisation (not a correctness claim)".to_string();
+                            let ok = "ERC has no error, so the automatic check lets the PCB sync go ahead (nobody approved the schematic)".to_string();
                             t.set(Phase::SchematicApproved, ev.rev_after, ev.now, Some(ok));
                         }
                     }

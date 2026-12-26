@@ -728,6 +728,17 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .term-pick { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-1); color: var(--fg-dim); font-size: var(--fs-lg); }
 .term-pick button { height: var(--h-xl); padding: 0 var(--s-2); font-size: var(--fs-lg); }
 
+/* Wide enough for its labels even when it opens at the right edge (the component then moves it in). */
+.term-menu { width: max-content; max-width: calc(100vw - 16px); }
+
+/* Empty terminal: start an agent or a shell; a missing agent shows its vendor's install command. */
+.term-start { flex: 1; min-width: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); padding: var(--s-2); color: var(--fg-dim); font-size: var(--fs-md); }
+.term-start p { margin: 0; }
+.term-start-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-1); }
+.term-start-row button { height: var(--h-xl); padding: 0 var(--s-2); font-size: var(--fs-lg); }
+.term-install { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-half) var(--s-1); max-width: 100%; }
+.term-install code { user-select: text; overflow-wrap: anywhere; padding: var(--s-half) var(--s-1); border: 1px solid var(--line); border-radius: var(--r-1); background: var(--bg-panel); color: var(--fg); font-family: var(--mono); font-size: var(--fs-sm); }
+
 /* Agent launch bar (creates processes) is separate from the session tabs (existing sessions). */
 .term-sessbar { display: flex; align-items: flex-end; gap: var(--s-1); padding: 0 var(--s-1); background: var(--bg-panel); border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
 .term-tabs { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: var(--s-quarter); flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }

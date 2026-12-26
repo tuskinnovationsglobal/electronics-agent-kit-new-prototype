@@ -598,6 +598,10 @@ fn install(
         guard.active = guard.engines.len().checked_sub(1);
     }
     let engine = open()?;
+    // Tell a coding agent started in this folder about `eak`. The project works without the notes.
+    if let Err(e) = eak_harness::agent_files::ensure(dir) {
+        eprintln!("eak-desktop: {e}");
+    }
     s.touch_recent(&engine);
     s.advertise(Some(&engine), None);
     let snap = snapshot(&engine);
@@ -2103,12 +2107,22 @@ pub fn run() {
                     let handler: eak_harness::endpoint::Handler =
                         std::sync::Arc::new(move |req: &eak_harness::endpoint::Request| {
                             let emitter = handle.clone();
+                            // Journal the call under the agent CLI that runs in its terminal.
+                            let mut req = req.clone();
+                            let named =
+                                handle.try_state::<terminal::TerminalState>().and_then(|t| {
+                                    let c = &req.context;
+                                    terminal::caller_name(&t.manager, &c.agent, &c.session_id)
+                                });
+                            if let Some(name) = named {
+                                req.context.agent = name;
+                            }
                             // The task ledger can move without a revision change (an ERC run),
                             // so it has its own event (ADR-0036).
                             let dir = req.context.project.dir.clone();
                             let before = dir.as_deref().map(eak_harness::agent_task::stamp);
                             let out =
-                                harness_call(&handle.state::<Session>(), req, &move |change| {
+                                harness_call(&handle.state::<Session>(), &req, &move |change| {
                                     if let Err(e) = emitter.emit(sync::REVISION_EVENT, change) {
                                         eprintln!("eak-desktop: revision event not emitted: {e}");
                                     }
@@ -2388,8 +2402,10 @@ fn terminal_state(app: &tauri::App) -> terminal::TerminalState {
         .app_config_dir()
         .ok()
         .map(|d| d.join("terminal-agents.json"));
-    let (launchers, extra) = terminal::discover_launchers(agents_file.as_deref());
-    manager.add_agents(extra);
+    manager.add_agents(terminal::discover_launchers(agents_file.as_deref()).1);
+    manager.set_welcome(Arc::new(|root: &Path| {
+        terminal::welcome(root, &eak_terminal::withheld_variables())
+    }));
     let api = match &data {
         Some(d) => {
             let file = d.join("terminal-api.json");
@@ -2416,6 +2432,6 @@ fn terminal_state(app: &tauri::App) -> terminal::TerminalState {
     terminal::TerminalState {
         manager,
         api,
-        launchers,
+        agents_file,
     }
 }

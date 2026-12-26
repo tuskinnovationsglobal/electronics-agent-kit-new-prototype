@@ -1,0 +1,30 @@
+{
+  "name": "T1 Terminal: first use",
+  "description": "The Terminal workspace on a machine without a coding agent (finding of the 0.2.0-rc.10 live test). The empty state offers a shell and shows the vendors' install commands for Claude Code and Codex, which EAK does not run. A new shell prints the project, how to start an agent and which credential variables are withheld (by name; the workflow sets a placeholder ANTHROPIC_API_KEY for EAK), and the variable is really absent in the shell. The shell menu names the shells. Tabs count per kind from 1. A scripted agent session (SETUP) then edits the project: the header shows the new revision without reopening. Covered also by src/terminal.test.tsx, src/liveSync.test.tsx, src-tauri/src/terminal.rs and crates/eak-terminal.",
+  "steps": [
+    { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000, "shot": false },
+    { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "T1 Terminal", "folder": "t1-terminal", "shot": false },
+    { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "T1 Terminal", "expect": "nav[aria-label=\"Application menu\"]", "shot": false },
+    { "id": "t1-open", "do": "click", "title": "T1: the rail's Terminal opens with choices, not with a blank page", "selector": "nav button[data-nav=\"terminal\"]", "expect": ".term-start button", "expectText": "Open a shell" },
+    { "id": "t1-claude", "do": "wait", "title": "T1: Claude Code is not installed: its own install command is shown", "selector": ".term-start .term-install[data-agent=\"claude\"] code", "text": "curl -fsSL https://claude.ai/install.sh | bash", "shot": false },
+    { "id": "t1-codex", "do": "wait", "title": "T1: Codex is not installed: its own install command is shown", "selector": ".term-start .term-install[data-agent=\"codex\"] code", "text": "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "shot": false },
+    { "id": "t1-no-start", "do": "absent", "title": "T1: no Start button for an agent that is missing", "selector": ".term-start button", "text": "Start Claude Code here", "shot": false },
+    { "id": "t1-shell", "do": "click", "title": "T1: Open a shell; the first line names the project and its revision", "selector": ".term-start button", "text": "Open a shell", "expect": ".xterm-rows > div", "expectText": "EAK project T1 Terminal, revision 0" },
+    { "id": "t1-agents-line", "do": "wait", "title": "T1: the shell says how to start an agent", "selector": ".xterm-rows > div", "text": "Agents: run `claude` (or your CLI); it will find AGENTS.md.", "shot": false },
+    { "id": "t1-key-line", "do": "wait", "title": "T1: the shell says that API key variables are not passed", "selector": ".xterm-rows > div", "text": "API key variables are not passed to this terminal; your CLI uses its own sign-in", "shot": false },
+    { "id": "t1-tab-name", "do": "wait", "title": "T1: the first bash tab is bash 1", "selector": "[role=\"tab\"] .sess-name", "text": "bash 1", "shot": false },
+    { "id": "t1-idle", "do": "wait", "title": "T1: the shell is at its prompt", "selector": "[role=\"tab\"] .sess-state", "text": "idle", "shot": false },
+    { "id": "t1-type", "do": "type", "title": "T1: the notes are in the project folder, and the key is not in the shell", "selector": ".xterm-screen", "value": "ls AGENTS.md CLAUDE.md; echo key:${ANTHROPIC_API_KEY:-absent}", "shot": false },
+    { "id": "t1-enter", "do": "key", "title": "T1: AGENTS.md is listed and the variable is absent", "keys": "Return", "expect": ".xterm-rows > div", "expectText": "key:absent" },
+    { "id": "t1-files", "do": "wait", "title": "T1: AGENTS.md and CLAUDE.md exist in a new project", "selector": ".xterm-rows > div", "text": "AGENTS.md", "shot": false },
+    { "id": "t1-menu", "do": "click", "title": "T1: the shell menu names the shells; the path is the tooltip", "selector": "button[aria-label=\"Choose shell\"]", "expect": "ul.term-menu [role=\"menuitem\"][title$=\"/bash\"]", "expectText": "bash" },
+    { "id": "t1-menu-fits", "do": "fits", "title": "T1: the shell menu is inside the window", "selector": "ul.term-menu", "shot": false },
+    { "id": "t1-menu-hover", "do": "move", "title": "T1: the pointer on the bash entry", "selector": "ul.term-menu [role=\"menuitem\"][title$=\"/bash\"]" },
+    { "id": "t1-second", "do": "click", "title": "T1: a second bash is bash 2", "selector": "ul.term-menu [role=\"menuitem\"]", "text": "Default shell", "expect": "[role=\"tab\"] .sess-name", "expectText": "bash 2", "shot": false },
+    { "id": "t1-agent-menu", "do": "click", "title": "T1: the toolbar's Start agent menu says what is missing", "selector": ".term-sessctl button", "text": "Start agent", "expect": "ul.term-menu [role=\"menuitem\"]", "expectText": "Claude Code is not installed" },
+    { "id": "t1-agent-hint", "do": "click", "title": "T1: choosing it shows the install command and runs nothing", "selector": "ul.term-menu [role=\"menuitem\"]", "text": "Claude Code is not installed", "expect": ".term-msg .term-install code", "expectText": "curl -fsSL https://claude.ai/install.sh" },
+    { "id": "t1-rev0", "do": "wait", "title": "T1: the header shows revision 0", "selector": "[data-testid=\"agent-task\"]", "text": "T1 Terminal: rev 0", "shot": false },
+    { "id": "t1-edit", "do": "fixture-agent-calls", "title": "T1: an agent session edits the project (SETUP)", "folder": "t1-terminal", "agent": "external-agent", "session": "t1-outside", "mode": "apply", "calls": [{ "tool": "AddSheet", "args": { "expected_revision": 0, "name": "Second" } }], "shot": false },
+    { "id": "t1-live", "do": "wait", "title": "T1: the header follows to revision 1 while the terminal stays open; a program EAK does not know stays external-agent", "selector": "[data-testid=\"agent-task\"]", "text": "T1 Terminal: rev 1 · Generating schematic · external-agent" }
+  ]
+}

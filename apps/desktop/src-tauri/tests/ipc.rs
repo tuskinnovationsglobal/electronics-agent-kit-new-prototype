@@ -1488,3 +1488,27 @@ fn chat_autonomous_emits_live_revision_events_and_preserves_partial_progress_on_
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A coding agent started in the project folder reads AGENTS.md: it is there from the start, comes
+/// back when it is missing, and the user's own text is never changed.
+#[test]
+fn a_project_folder_tells_agents_about_eak() {
+    let d = tmpdir("agent-notes");
+    let s = session();
+    create_project(&s, &path(&d), "Notes").unwrap();
+    let notes = d.join("AGENTS.md");
+    assert!(std::fs::read_to_string(&notes)
+        .unwrap()
+        .contains("`eak guide`"));
+    assert!(d.join("CLAUDE.md").is_file());
+    close_project(&s).unwrap();
+
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::write(d.join("CLAUDE.md"), "my own rules\n").unwrap();
+    open_project(&s, &path(&d), false).unwrap();
+    assert!(notes.is_file());
+    let own = std::fs::read_to_string(d.join("CLAUDE.md")).unwrap();
+    assert_eq!(own, "my own rules\n");
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}

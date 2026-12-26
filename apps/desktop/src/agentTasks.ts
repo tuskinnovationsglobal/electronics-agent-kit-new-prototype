@@ -57,7 +57,7 @@ export const PHASE_LABEL: Record<TaskPhase, string> = {
   generating_schematic: "Generating schematic",
   schematic_committed: "Schematic committed",
   running_erc: "ERC run",
-  schematic_approved: "Schematic approved for PCB sync",
+  schematic_approved: "Schematic gate clear (automatic check)",
   syncing_pcb: "PCB synchronised",
   placement: "Placement",
   routing: "Routing",

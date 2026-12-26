@@ -47,24 +47,25 @@ pub fn reading_terminal(_pid: u32) -> bool {
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 const RUNTIMES: &[&str] = &["node", "bun", "deno", "python", "python3", "env"];
 
-/// The known agent this process is, judged from its command line: the program name, or
-/// the script a runtime such as node runs.
+/// The known agent this process is and its command line, judged from that command line: the
+/// program name, or the script a runtime such as node runs.
 #[cfg(target_os = "linux")]
-pub fn agent(pid: u32, known: &[String]) -> Option<String> {
+pub fn agent(pid: u32, known: &[String]) -> Option<(String, Vec<String>)> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let argv: Vec<String> = raw
         .split(|b| *b == 0)
         .filter(|a| !a.is_empty())
         .map(|a| String::from_utf8_lossy(a).into_owned())
         .collect();
-    agent_from_argv(&argv, known)
+    agent_from_argv(&argv, known).map(|a| (a, argv))
 }
 
 /// The known agent this process is, or the first one among its descendants (breadth first,
 /// a few levels): on Windows a shell often starts an agent through a wrapper such as
 /// `claude.cmd` -> `cmd.exe` -> `node.exe cli.js`.
 #[cfg(windows)]
-pub fn agent(pid: u32, known: &[String]) -> Option<String> {
+pub fn agent(pid: u32, known: &[String]) -> Option<(String, Vec<String>)> {
+    let argv = |p| win::command_line(p).unwrap_or_default();
     let procs = win::snapshot();
     let mut level = vec![pid];
     for _ in 0..4 {
@@ -73,25 +74,23 @@ pub fn agent(pid: u32, known: &[String]) -> Option<String> {
                 continue;
             };
             if let Some(label) = crate::agents::canonical(exe) {
-                return Some(label.to_string());
+                return Some((label.to_string(), argv(p)));
             }
             let base = exe.strip_suffix(".exe").unwrap_or(exe).to_ascii_lowercase();
             if known.contains(&base) {
-                return Some(base);
+                return Some((base, argv(p)));
             }
             if RUNTIMES.contains(&base.as_str()) || base == "cmd" {
-                if let Some(argv) = win::command_line(p) {
-                    if let Some(a) =
-                        agent_from_argv(&argv, known).or_else(|| agent_from_package(&argv))
-                    {
-                        return Some(a);
-                    }
+                let argv = argv(p);
+                if let Some(a) = agent_from_argv(&argv, known).or_else(|| agent_from_package(&argv))
+                {
+                    return Some((a, argv));
                 }
             }
         }
         level = procs
             .iter()
-            .filter(|e| level.contains(&e.parent) && !win::is_console_host(&e.exe))
+            .filter(|e| level.contains(&e.parent) && !is_console_host(&e.exe))
             .map(|e| e.pid)
             .collect();
         if level.is_empty() {
@@ -105,15 +104,61 @@ pub fn agent(pid: u32, known: &[String]) -> Option<String> {
 /// host. `None` when the shell has no child (it is at its prompt).
 #[cfg(windows)]
 pub fn foreground_child(shell: u32) -> Option<u32> {
-    win::snapshot()
-        .into_iter()
-        .filter(|p| p.parent == shell && p.pid != shell && !win::is_console_host(&p.exe))
-        .map(|p| p.pid)
-        .next_back()
+    front_of(&win::snapshot(), shell)
+}
+
+/// One process of a Windows snapshot.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone)]
+pub struct Proc {
+    pub pid: u32,
+    pub parent: u32,
+    pub exe: String,
+}
+
+/// Console hosts ConPTY attaches to console programs; never the program the user runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_console_host(exe: &str) -> bool {
+    exe.eq_ignore_ascii_case("conhost.exe") || exe.eq_ignore_ascii_case("OpenConsole.exe")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn front_of(procs: &[Proc], shell: u32) -> Option<u32> {
+    let child = |of: u32| {
+        procs
+            .iter()
+            .rfind(|p| p.parent == of && p.pid != of && !is_console_host(&p.exe))
+    };
+    let is_bash = |p: &Proc| p.exe.eq_ignore_ascii_case("bash.exe");
+    let front = child(shell)?;
+    // Git for Windows' `bin\bash.exe` only starts the real bash and waits for it.
+    if is_bash(front) && procs.iter().any(|p| p.pid == shell && is_bash(p)) {
+        return child(front.pid).map(|p| p.pid);
+    }
+    Some(front.pid)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub fn agent(_pid: u32, _known: &[String]) -> Option<String> {
+pub fn agent(_pid: u32, _known: &[String]) -> Option<(String, Vec<String>)> {
+    None
+}
+
+/// The Windows build number, such as 22631.
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut v = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `v` is a valid OSVERSIONINFOW whose size field is set as the API requires.
+    let status = unsafe { RtlGetVersion(&mut v) };
+    (status >= 0).then_some(v.dwBuildNumber)
+}
+
+#[cfg(not(windows))]
+pub fn windows_build() -> Option<u32> {
     None
 }
 
@@ -156,6 +201,7 @@ pub fn agent_from_argv(argv: &[String], known: &[String]) -> Option<String> {
 /// Windows process snapshot and command-line reader.
 #[cfg(windows)]
 mod win {
+    use super::Proc;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use windows_sys::Wdk::System::Threading::{
@@ -167,18 +213,6 @@ mod win {
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
-    #[derive(Clone)]
-    pub struct Proc {
-        pub pid: u32,
-        pub parent: u32,
-        pub exe: String,
-    }
-
-    /// Console hosts ConPTY attaches to console programs; never the program the user runs.
-    pub fn is_console_host(exe: &str) -> bool {
-        exe.eq_ignore_ascii_case("conhost.exe") || exe.eq_ignore_ascii_case("OpenConsole.exe")
-    }
 
     /// Every process (pid, parent pid, exe name). Status is computed for each session on every
     /// poll, so one snapshot is shared for a short while instead of taken per call.
@@ -305,7 +339,29 @@ fn split_command_line(s: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{agent_from_argv, agent_from_package, split_command_line};
+    use super::{agent_from_argv, agent_from_package, front_of, split_command_line, Proc};
+
+    #[test]
+    fn the_program_in_front_of_a_windows_shell() {
+        let p = |pid, parent, exe: &str| Proc {
+            pid,
+            parent,
+            exe: exe.into(),
+        };
+        let cmd = vec![p(10, 1, "cmd.exe"), p(11, 10, "conhost.exe")];
+        assert_eq!(front_of(&cmd, 10), None, "at its prompt");
+        let mut busy = cmd.clone();
+        busy.push(p(12, 10, "claude.exe"));
+        assert_eq!(front_of(&busy, 10), Some(12));
+        // Git Bash: the wrapper's bash is the shell itself, not a program it runs.
+        let mut git = vec![p(20, 1, "bash.exe"), p(21, 20, "bash.exe")];
+        assert_eq!(front_of(&git, 20), None, "at its prompt");
+        git.push(p(22, 21, "claude.exe"));
+        assert_eq!(front_of(&git, 20), Some(22));
+        // A script run by PowerShell in PowerShell is a program, not the prompt.
+        let ps = vec![p(30, 1, "powershell.exe"), p(31, 30, "powershell.exe")];
+        assert_eq!(front_of(&ps, 30), Some(31));
+    }
 
     #[test]
     fn windows_command_lines_and_npm_agents() {
