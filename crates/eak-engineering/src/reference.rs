@@ -318,7 +318,7 @@ pub fn analyse(p: &Project, geo: &BoardGeometry) -> ReferenceReport {
             if poured.is_empty() {
                 let bare = |t: &&&Track| {
                     let far = |x: &&CopperItem| distance(&dot(t.b), &x.shape) > FAN_OUT_NM;
-                    own.iter().all(|x| far(x))
+                    own.iter().all(far)
                 };
                 if let Some(t) = run.tracks.iter().find(bare) {
                     let what = "no layer next to it carries a plane or a pour".to_string();
