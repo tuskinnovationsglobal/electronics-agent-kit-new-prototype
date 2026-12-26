@@ -3,14 +3,15 @@
 // context (jsdom has none). Real-browser pixels and frame rates are measured by the render QA
 // page in CI (`e2e/render-qa.mjs`), not here.
 import { describe, expect, it } from "vitest";
+import { layerKey } from "../layers";
 import type { CopperLayer } from "../types";
 import { Canvas2DRenderer, diffBoxes, MAX_DIRTY_RECTS, SETTLE_MS, STALE_ZOOM_RANGE } from "./canvas2d";
 import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, referenceBasic, referenceFourLayer } from "./fixtures";
 import { GridIndex } from "./geometry";
-import { buildPcbScene, FAR_SIDE_ALPHA, pcbLayers, type PcbSceneOptions } from "./pcbScene";
+import { buildPcbScene, copperDrawOrder, INACTIVE_ALPHA, MULTI_LAYER_COLOUR, pcbLayers, type PcbSceneOptions } from "./pcbScene";
 import { PickIndex } from "./pick";
 import { stubContext, stubSurfaces, type Call } from "./stubContext.test-util";
-import type { PickOptions, RenderObject, Scene, ViewTransform } from "./types";
+import type { DrawOp, PickOptions, RenderObject, Scene, ViewTransform } from "./types";
 
 const FOUR: CopperLayer[] = ["top", { inner: 1 }, { inner: 2 }, "bottom"];
 const opts = (order: CopperLayer[], o: Partial<PcbSceneOptions> = {}): PcbSceneOptions => ({
@@ -25,7 +26,7 @@ const basic = (o: Partial<PcbSceneOptions> = {}) => buildPcbScene(referenceBasic
 const count = (s: Scene, prefix: string) => s.objects.filter((o) => o.key.startsWith(prefix)).length;
 
 describe("layer draw-order stack", () => {
-  it("runs bottom side < inner layers (deepest first) < top side < multi-layer < outline < ratsnest < drill", () => {
+  it("runs the inactive layers from the bottom up < the active layer < multi-layer < outline < ratsnest < drill", () => {
     const keys = pcbLayers(FOUR, "top").map((l) => l.key);
     expect(keys).toEqual([
       "bottom:zone",
@@ -39,6 +40,7 @@ describe("layer draw-order stack", () => {
       "in1:zone",
       "in1:copper",
       "in1:netNames",
+      "multi:off",
       "top:zone",
       "top:copper",
       "top:netNames",
@@ -52,14 +54,14 @@ describe("layer draw-order stack", () => {
     ]);
   });
 
-  it("draws the far side semi-transparent and marks pad numbers / net names as annotation layers", () => {
+  it("dims every layer but the active one and marks pad numbers / net names as annotation layers", () => {
     const fromTop = new Map(pcbLayers(FOUR, "top").map((l) => [l.key, l]));
-    expect(fromTop.get("bottom:copper")!.alpha).toBe(FAR_SIDE_ALPHA);
+    expect(fromTop.get("bottom:copper")!.alpha).toBe(INACTIVE_ALPHA);
     expect(fromTop.get("top:copper")!.alpha).toBe(1);
-    expect(fromTop.get("in1:copper")!.alpha).toBe(0.7);
+    expect(fromTop.get("in1:copper")!.alpha).toBe(INACTIVE_ALPHA);
     expect(fromTop.get("multi")!.alpha).toBe(1);
     const fromBottom = new Map(pcbLayers(FOUR, "bottom").map((l) => [l.key, l]));
-    expect(fromBottom.get("top:copper")!.alpha).toBe(FAR_SIDE_ALPHA);
+    expect(fromBottom.get("top:copper")!.alpha).toBe(INACTIVE_ALPHA);
     expect(fromBottom.get("bottom:copper")!.alpha).toBe(1);
     expect([...fromTop.values()].filter((l) => l.annotation).map((l) => l.key)).toEqual([
       "bottom:netNames",
@@ -118,6 +120,113 @@ describe("render-object table", () => {
     const s = buildPcbScene(benchmarkBoard(), opts(FOUR));
     expect(count(s, "footprint:")).toBe(BENCH_FOOTPRINTS);
     expect(count(s, "track:")).toBe(BENCH_SEGMENTS);
+  });
+});
+
+describe("active layer on a 6-layer board: on top, opaque, in its Layers panel colour", () => {
+  const SIX: CopperLayer[] = ["top", { inner: 1 }, { inner: 2 }, { inner: 3 }, { inner: 4 }, "bottom"];
+  const KEYS = SIX.map(layerKey);
+  const COLOURS: Record<string, string> = { top: "#ff0000", in1: "#ffbf00", in2: "#00ff00", in3: "#8000ff", in4: "#ff8000", bottom: "#0000ff" };
+  /** The four-layer board (SMD parts on both sides, a DIP) with a net-named track on each of six layers. */
+  const board = () => {
+    const s = referenceFourLayer();
+    const { pcb } = s.project;
+    pcb.zones = {};
+    pcb.tracks = {};
+    SIX.forEach((layer, i) => {
+      const y = 2_000_000 + i * 1_000_000;
+      pcb.tracks[`k${i}`] = { id: `k${i}`, layer, width: 200_000, a: { x: 2_000_000, y }, b: { x: 9_000_000, y }, net: `N${i}` };
+      pcb.zones[`z${i}`] = { id: `z${i}`, layer, net: "GND", outline: [{ x: 0, y: 0 }, { x: 50_000_000, y: 0 }, { x: 50_000_000, y: 40_000_000 }], clearance: 300_000 };
+    });
+    return s;
+  };
+  const scene = (o: Partial<PcbSceneOptions> = {}) => buildPcbScene(board(), opts(SIX, { colourOf: (l) => COLOURS[layerKey(l)], ...o }));
+  const colours = (ops: DrawOp[]) => [...new Set(ops.map((op) => ("colour" in op ? op.colour : op.fill)))];
+
+  it("every layer, once active, is the last copper layer drawn and the only one at full strength", () => {
+    expect(INACTIVE_ALPHA).toBeGreaterThan(0.2);
+    expect(INACTIVE_ALPHA).toBeLessThanOrEqual(0.4);
+    for (const active of KEYS) {
+      expect(copperDrawOrder(SIX, active)[5]).toBe(active);
+      const layers = pcbLayers(SIX, active);
+      expect(layers.map((l) => l.order)).toEqual(layers.map((_, i) => i));
+      const last = (k: string) => Math.max(...layers.filter((l) => l.key.startsWith(`${k}:`)).map((l) => l.order));
+      const first = Math.min(...layers.filter((l) => l.key.startsWith(`${active}:`)).map((l) => l.order));
+      for (const k of KEYS) {
+        const own = layers.filter((l) => l.key.startsWith(`${k}:`));
+        expect(own.length).toBeGreaterThan(0);
+        for (const l of own) expect(l.alpha, `${l.key}, ${active} active`).toBe(k === active ? 1 : INACTIVE_ALPHA);
+        if (k !== active) expect(last(k)).toBeLessThan(first);
+      }
+      expect(layers.find((l) => l.key === "multi")!.order).toBeGreaterThan(last(active));
+    }
+  });
+
+  it("tracks and SMD pads carry their layer's colour; through-hole pads and vias the multi-layer one", () => {
+    const by = new Map(scene().objects.map((o) => [o.key, o]));
+    KEYS.forEach((k, i) => {
+      expect(by.get(`track:k${i}`)!.layerKey).toBe(`${k}:copper`);
+      expect(colours(by.get(`track:k${i}`)!.ops)).toEqual([COLOURS[k]]);
+    });
+    expect(colours(by.get("pad:fp_1:1")!.ops)).toEqual([COLOURS.top]);
+    expect(colours(by.get("pad:fp_2:1")!.ops)).toEqual([COLOURS.bottom]);
+    expect(colours(by.get("pad:fp_3:1")!.ops)).toEqual([MULTI_LAYER_COLOUR]);
+    expect(colours(by.get("via:v2")!.ops)).toEqual([MULTI_LAYER_COLOUR]);
+  });
+
+  it("a colour change alters the signatures of that layer's copper only", () => {
+    const a = new Map(scene().objects.map((o) => [o.key, o.sig]));
+    const changed = scene({ colourOf: (l) => (l === "bottom" ? "#123456" : COLOURS[layerKey(l)]) }).objects.filter((o) => a.get(o.key) !== o.sig).map((o) => o.key);
+    expect(changed.sort()).toEqual(["pad:fp_2:1", "pad:fp_2:2", "track:k5", "zone:z5"]);
+  });
+
+  it("a hidden layer yields no copper, pad numbers, net names or zones, also while it is active; showing restores", () => {
+    for (const [i, k] of KEYS.entries()) {
+      const on = scene({ activeLayer: k }).objects;
+      expect(on.some((o) => o.key === `netname:k${i}`)).toBe(true);
+      const off = scene({ activeLayer: k, hidden: new Set([k]) }).objects;
+      expect(off.filter((o) => o.layerKey.startsWith(`${k}:`) && !o.layerKey.endsWith(":silk")).map((o) => o.key)).toEqual([]);
+      expect(off.filter((o) => o.key.startsWith("track:"))).toHaveLength(5);
+      expect(off.some((o) => o.key === "pad:fp_3:1")).toBe(true); // through-hole: still on the other layers
+    }
+    const none = scene({ hidden: new Set(KEYS) }).objects;
+    expect(none.filter((o) => /^(track|zone|via|viadrill|pad|paddrill|padnum|netname):/.test(o.key))).toEqual([]);
+  });
+
+  it("only the active layer's net names are built: text is painted over the composited copper", () => {
+    const names = (activeLayer: string) => scene({ activeLayer }).objects.filter((o) => o.key.startsWith("netname:")).map((o) => o.key);
+    expect(names("in2")).toEqual(["netname:k2"]);
+    expect(names("bottom")).toEqual(["netname:k5"]);
+  });
+
+  it("a blind via that does not reach the active layer is dimmed under it, hole included", () => {
+    const at = (activeLayer: string, key: string) => scene({ activeLayer }).objects.find((o) => o.key === key)!.layerKey;
+    expect([at("in1", "via:v1"), at("in1", "viadrill:v1")]).toEqual(["multi", "drill"]); // F.Cu to In2.Cu
+    expect([at("bottom", "via:v1"), at("bottom", "viadrill:v1")]).toEqual(["multi:off", "multi:off"]);
+    expect([at("bottom", "via:v2"), at("bottom", "viadrill:v2")]).toEqual(["multi", "drill"]);
+  });
+
+  it("every change of the active layer redraws the canvas", () => {
+    const target = stubContext(600, 400);
+    const r = new Canvas2DRenderer(target.ctx, { createSurface: stubSurfaces([]).create, resolveColour: () => "#123456", now: () => 0 });
+    const v: ViewTransform = { x0: 0, y0: -40, scale: 10, width: 600, height: 400, dpr: 1 };
+    r.setScene(scene({ activeLayer: "top" }));
+    r.render(v);
+    for (const k of ["bottom", "in2", "in1", "in4", "in3", "top"]) {
+      r.setScene(scene({ activeLayer: k }));
+      expect(r.render(v).fullLayers, k).toBeGreaterThan(0);
+      expect(r.render(v).fullLayers, k).toBe(0);
+    }
+  });
+
+  it("picks the active layer's track over a part on another layer, and that part over a pour", () => {
+    const s = referenceBasic();
+    s.project.pcb.tracks.under = { id: "under", layer: "bottom", width: 200_000, a: { x: 8_000_000, y: 10_000_000 }, b: { x: 12_000_000, y: 10_000_000 }, net: "GND" };
+    const pk = new PickIndex(buildPcbScene(s, opts(["top", "bottom"])));
+    const at = (y: number, activeLayer: string) => pk.pick(10, -y, { tol: 0.05, activeLayer })?.ref ?? null;
+    expect(at(10, "top")).toEqual({ kind: "footprint", id: "fp_0" });
+    expect(at(10, "bottom")).toEqual({ kind: "track", id: "under" });
+    expect(at(10.5, "bottom")).toEqual({ kind: "footprint", id: "fp_0" }); // over the B.Cu zone
   });
 });
 

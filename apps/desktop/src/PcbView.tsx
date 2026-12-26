@@ -1,6 +1,6 @@
 // PCB editor: board outline, zones, tracks, vias and footprints from the snapshot, with
 // tools that turn clicks into typed engine commands (outline, move, route, via, delete).
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api } from "./api";
 import { Canvas, type DragHandler } from "./Canvas";
 import { isTyping, type EditCtx } from "./EditContext";
@@ -10,7 +10,7 @@ import * as P from "./tools/pcb/selection";
 import * as O from "./tools/pcb/outline";
 import { OutlinePanel } from "./tools/pcb/OutlinePanel";
 import * as D from "./tools/pcb/drawTools";
-import { layerCountOptions, layerKey, layerName, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
+import { activeLayerOf, layerCountOptions, layerKey, layerName, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
 import { stepLayer, useLayerView, type LayerView } from "./layerView";
 import { isLockKind, lockProblem, objectLocked, pickableOn } from "./layerLock";
 import { focusBounds, type Focus } from "./pcbFocus";
@@ -41,13 +41,13 @@ import {
   widthPresetValue,
   type RouteDraft,
 } from "./routeTool";
-import type { BendMode, BoardGeometry, Command, ConflictMode, CopperLayer, DrawLayer, FillView, Id, PadGeom, Point, RouteStepReport, Snapshot } from "./types";
+import type { BendMode, BoardGeometry, Command, ConflictMode, CopperLayer, DrawLayer, FillView, FootprintGeom, Id, PadGeom, Point, RouteStepReport, Snapshot } from "./types";
 import { isActiveEditor, useDocId, useRegisterTools } from "./shell/viewState";
 import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
 import { pcbRenderer } from "./render/flag";
-import { buildPcbScene, fillPath } from "./render/pcbScene";
+import { buildPcbScene, copperDrawOrder, fillPath, INACTIVE_ALPHA } from "./render/pcbScene";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
 import { ATTR_KIND, PickIndex } from "./render/pick";
@@ -104,7 +104,8 @@ const poly = (pts: Point[]) => pts.map((p) => toView(p).join(",")).join(" ");
 const hit = (e: { target: EventTarget }, attr: string): string | null =>
   e.target instanceof Element ? (e.target.closest(`[${attr}]`)?.getAttribute(attr) ?? null) : null;
 
-function Pad({ pad, active }: { pad: PadGeom; active?: boolean }) {
+/** `colour`: the layer colour of an SMD pad; absent for a through-hole pad (the multi-layer colour). */
+function Pad({ pad, active, colour }: { pad: PadGeom; active?: boolean; colour?: string }) {
   const [x, y] = toView(pad.position);
   const w = mm(pad.size_x);
   const h = mm(pad.size_y);
@@ -113,7 +114,7 @@ function Pad({ pad, active }: { pad: PadGeom; active?: boolean }) {
   const dr = mm(pad.drill ?? 0) / 2;
   const [[ax, ay], [bx, by]] = pad.slot ? [toView(pad.slot[0]), toView(pad.slot[1])] : [[x, y], [x, y]];
   return (
-    <g className={`pad ${pad.kind}${bare ? " npth" : ""}${active ? " net-active" : ""}`} data-pad={pad.number}>
+    <g className={`pad ${pad.kind}${bare ? " npth" : ""}${active ? " net-active" : ""}`} data-pad={pad.number} style={colour ? { color: colour } : undefined}>
       <title>{`pad ${pad.number}${pad.net ? ` · ${pad.net}` : ""}`}</title>
       <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={r} ry={r} />
       {pad.drill !== null && !pad.slot && <circle className="drill" cx={x} cy={y} r={dr} />}
@@ -185,7 +186,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   // SVG view: copper off the active layer (or on a locked one) lets the pointer through.
   const offLayer = (l: CopperLayer) => layerKey(l) !== activeKey || lv.locked.has(layerKey(l));
   // The active layer must exist in the current stackup (it may have been removed).
-  const layer: CopperLayer = order.find((o) => layerKey(o) === lv.active) ?? order[0] ?? "top";
+  const layer: CopperLayer = activeLayerOf(order, lv.active);
   const setLayer = lv.setActive;
   const layerColour = lv.colourOf;
   const [zoneClearance, setZoneClearance] = useState("");
@@ -1007,6 +1008,110 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
     if (edit) onPoint(x, y, e);
   };
 
+  // SVG fallback: the canvas scene's order, colours and dimming (`pcbScene.ts`). Copper is drawn layer
+  // by layer with the active one last, then through-hole pads and vias. A selected or highlighted
+  // object is never dimmed.
+  const dim = (k: string, lit: boolean) => (k === activeKey || lit ? undefined : INACTIVE_ALPHA);
+  const trackEls = (k: string) =>
+    Object.values(pcb.tracks)
+      .filter((t) => layerKey(t.layer) === k && shown(t.layer))
+      .map((t) => {
+        const [x1, y1] = toView(t.a);
+        const [x2, y2] = toView(t.b);
+        const lit = highlighted.has(t.id) || t.id === trackSel || netHit(t.net) !== "";
+        const cls = `${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}${offLayer(t.layer) ? " off-layer" : ""}` || undefined;
+        if (t.arc_deg) {
+          // Arc track (schema v4): drawn as its chords.
+          const pts = poly(trackPath(t));
+          return (
+            <g key={t.id} data-track-id={t.id} className={cls} opacity={dim(k, lit)}>
+              <polyline className={`track ${k}`} style={{ stroke: layerColour(t.layer), fill: "none" }} points={pts} strokeWidth={mm(t.width)}>
+                <title>{`${t.net} (${layerName(t.layer)}, arc ${t.arc_deg}°)`}</title>
+              </polyline>
+              <polyline className="hit" points={pts} style={{ fill: "none" }} />
+            </g>
+          );
+        }
+        return (
+          <g key={t.id} data-track-id={t.id} className={cls} opacity={dim(k, lit)}>
+            {lv.outline ? (
+              <polygon className={`track-outline ${k}`} style={{ stroke: layerColour(t.layer) }} points={segOutline(x1, y1, x2, y2, mm(t.width))}>
+                <title>{`${t.net} (${layerName(t.layer)})`}</title>
+              </polygon>
+            ) : (
+              <line className={`track ${k}`} style={{ stroke: layerColour(t.layer) }} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={mm(t.width)}>
+                <title>{`${t.net} (${layerName(t.layer)})`}</title>
+              </line>
+            )}
+            <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
+          </g>
+        );
+      });
+  const sideOf = (f: FootprintGeom): "top" | "bottom" => (f.side === "bottom" ? "bottom" : "top");
+  const dragShift = (f: FootprintGeom) => (dragDelta && movingIds?.has(f.id) ? `translate(${mm(dragDelta.x)} ${-mm(dragDelta.y)})` : undefined);
+  const footprintEls = (k: string) =>
+    snapshot.geometry.footprints
+      .filter((f) => sideOf(f) === k)
+      .map((f) => {
+        const [x, y] = toView(f.position);
+        const hw = mm(f.half_w);
+        const hh = mm(f.half_h);
+        const hot = highlighted.has(f.id) || highlighted.has(f.symbol_id);
+        return (
+          <g
+            key={f.id}
+            data-footprint-id={f.id}
+            data-symbol-id={f.symbol_id}
+            data-refdes={f.refdes}
+            className={`footprint ${f.side}${hot ? " finding-hit" : ""}${sel.includes(f.id) ? " selected" : ""}${pcb.footprints[f.id]?.locked ? " locked" : ""}${aiPreview.includes(f.symbol_id) ? " ai-preview" : ""}`}
+            opacity={dim(k, hot || sel.includes(f.id) || aiPreview.includes(f.symbol_id))}
+            transform={dragShift(f)}
+            onClick={() => onSelect(f.symbol_id)}
+          >
+            <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
+            {sel.includes(f.id) && <rect className="sel-box" x={x - hw - 0.3} y={y - hh - 0.3} width={2 * hw + 0.6} height={2 * hh + 0.6} />}
+            {shown(sideOf(f)) &&
+              f.pads
+                .filter((p) => p.kind !== "tht")
+                .map((p) => <Pad key={p.number} pad={p} active={!!routeNet && p.net === routeNet} colour={layerColour(sideOf(f))} />)}
+            <text className="refdes" x={x} y={y - hh - 0.5}>
+              {f.refdes}
+            </text>
+          </g>
+        );
+      });
+  /** Through-hole pads: on every copper layer, so over all of them; hidden with the last one. */
+  const multiPadEls = () =>
+    snapshot.geometry.footprints.flatMap((f) => {
+      const pads = f.pads.filter((p) => p.kind === "tht" && (p.plated === false || order.some(shown)));
+      return pads.length
+        ? [
+            <g key={f.id} className="multi-pads" data-footprint-id={f.id} data-refdes={f.refdes} transform={dragShift(f)} onClick={() => onSelect(f.symbol_id)}>
+              {pads.map((p) => (
+                <Pad key={p.number} pad={p} active={!!routeNet && p.net === routeNet} />
+              ))}
+            </g>,
+          ]
+        : [];
+    });
+  /** Vias that reach the active layer, or (dimmed, under it) the blind and buried ones that do not. */
+  const viaEls = (reaching: boolean) =>
+    Object.values(pcb.vias)
+      .filter((v) => {
+        const span = viaLayers(order, v.from ?? "top", v.to ?? "bottom");
+        return span.some(shown) && span.some((l) => layerKey(l) === activeKey) === reaching;
+      })
+      .map((v) => {
+        const [x, y] = toView(v.position);
+        const lit = highlighted.has(v.id) || netHit(v.net) !== "";
+        return (
+          <g key={v.id} className={`${highlighted.has(v.id) ? "via finding-hit" : "via"}${netHit(v.net)}`} data-via-id={v.id} opacity={reaching || lit ? undefined : INACTIVE_ALPHA}>
+            <title>{`${viaKind(v.from ?? "top", v.to ?? "bottom")} via ${v.net} (${layerName(v.from ?? "top")}→${layerName(v.to ?? "bottom")})`}</title>
+            <circle cx={x} cy={y} r={mm(v.diameter) / 2} />
+            <circle className="drill" cx={x} cy={y} r={mm(v.drill) / 2} />
+          </g>
+        );
+      });
   return (
     <section className={`view pcb-view${lv.outline ? " outline-view" : ""}`} aria-label="PCB view" data-tool={tool} data-flip={lv.flip ? "true" : undefined} data-outline-view={lv.outline ? "true" : undefined} data-zone-fills={zoneFills ? zoneFills.length : undefined} data-regions={Object.keys(pcb.regions ?? {}).length} data-cutouts={cutouts.length} data-texts={Object.keys(pcb.texts ?? {}).length} data-dimensions={Object.keys(pcb.dimensions ?? {}).length}>
       {edit && showOptions && (
@@ -1317,38 +1422,15 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
             ];
           })}
         {!scene &&
-          Object.values(pcb.tracks)
-          .filter((t) => shown(t.layer))
-          .map((t) => {
-          const [x1, y1] = toView(t.a);
-          const [x2, y2] = toView(t.b);
-          if (t.arc_deg) {
-            // Arc track (schema v4): drawn as its chords.
-            const pts = poly(trackPath(t));
-            return (
-              <g key={t.id} data-track-id={t.id} className={`${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}` || undefined}>
-                <polyline className={`track ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer), fill: "none" }} points={pts} strokeWidth={mm(t.width)}>
-                  <title>{`${t.net} (${layerName(t.layer)}, arc ${t.arc_deg}°)`}</title>
-                </polyline>
-                <polyline className="hit" points={pts} style={{ fill: "none" }} />
-              </g>
-            );
-          }
-          return (
-            <g key={t.id} data-track-id={t.id} className={`${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}${offLayer(t.layer) ? " off-layer" : ""}` || undefined}>
-              {lv.outline ? (
-                <polygon className={`track-outline ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer) }} points={segOutline(x1, y1, x2, y2, mm(t.width))}>
-                  <title>{`${t.net} (${layerName(t.layer)})`}</title>
-                </polygon>
-              ) : (
-                <line className={`track ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer) }} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={mm(t.width)}>
-                  <title>{`${t.net} (${layerName(t.layer)})`}</title>
-                </line>
-              )}
-              <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
-            </g>
-          );
-        })}
+          copperDrawOrder(order, activeKey).map((k) => (
+            <Fragment key={k}>
+              {k === activeKey && viaEls(false)}
+              {trackEls(k)}
+              {footprintEls(k)}
+            </Fragment>
+          ))}
+        {!scene && multiPadEls()}
+        {!scene && viaEls(true)}
         {[...fixedSegs.map((g) => ({ ...g, cls: "fixed" })), ...liveSegs.map((g) => ({ ...g, cls: "proposal" })), ...shovedSegs.map((g) => ({ ...g, cls: "shoved" }))].map((g, i) => {
           const [x1, y1] = toView(g.a);
           const [x2, y2] = toView(g.b);
@@ -1389,45 +1471,6 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
           <circle className="finding-marker" cx={toView(focus.location)[0]} cy={toView(focus.location)[1]} r={1.6} />
         )}
         {corners.length > 0 && <polyline className="outline-draft" points={poly([...corners, ...(hoverSnap ? [hoverSnap] : [])])} />}
-        {!scene &&
-          snapshot.geometry.footprints.map((f) => {
-          const [x, y] = toView(f.position);
-          const hw = mm(f.half_w);
-          const hh = mm(f.half_h);
-          return (
-            <g
-              key={f.id}
-              data-footprint-id={f.id}
-              data-symbol-id={f.symbol_id}
-              data-refdes={f.refdes}
-              className={`footprint ${f.side}${highlighted.has(f.id) || highlighted.has(f.symbol_id) ? " finding-hit" : ""}${sel.includes(f.id) ? " selected" : ""}${pcb.footprints[f.id]?.locked ? " locked" : ""}${aiPreview.includes(f.symbol_id) ? " ai-preview" : ""}`}
-              transform={dragDelta && movingIds?.has(f.id) ? `translate(${mm(dragDelta.x)} ${-mm(dragDelta.y)})` : undefined}
-              onClick={() => onSelect(f.symbol_id)}
-            >
-              <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
-              {sel.includes(f.id) && <rect className="sel-box" x={x - hw - 0.3} y={y - hh - 0.3} width={2 * hw + 0.6} height={2 * hh + 0.6} />}
-              {f.pads.map((p) => (
-                <Pad key={p.number} pad={p} active={!!routeNet && p.net === routeNet} />
-              ))}
-              <text className="refdes" x={x} y={y - hh - 0.5}>
-                {f.refdes}
-              </text>
-            </g>
-          );
-        })}
-        {!scene &&
-          Object.values(pcb.vias)
-          .filter((v) => viaLayers(order, v.from ?? "top", v.to ?? "bottom").some(shown))
-          .map((v) => {
-          const [x, y] = toView(v.position);
-          return (
-            <g key={v.id} className={`${highlighted.has(v.id) ? "via finding-hit" : "via"}${netHit(v.net)}`} data-via-id={v.id}>
-              <title>{`${viaKind(v.from ?? "top", v.to ?? "bottom")} via ${v.net} (${layerName(v.from ?? "top")}→${layerName(v.to ?? "bottom")})`}</title>
-              <circle cx={x} cy={y} r={mm(v.diameter) / 2} />
-              <circle className="drill" cx={x} cy={y} r={mm(v.drill) / 2} />
-            </g>
-          );
-        })}
         {draft && <circle className="anchor" cx={toView(draft.anchor)[0]} cy={toView(draft.anchor)[1]} r={0.5} />}
         {drag?.mode === "marquee" && (
           <rect

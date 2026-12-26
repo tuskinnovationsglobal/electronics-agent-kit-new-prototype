@@ -28,18 +28,23 @@ const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
 const CHANNEL_TOL = 48;
 
-function boardOf(name: string): Snapshot {
+/** Snapshots: every reference board with F.Cu active, and the four-layer one on two other layers. */
+const SNAPSHOTS = [...REFERENCE_BOARDS.map((b) => b.name), "ref-four-layer@in2", "ref-four-layer@bottom"];
+
+/** `name` is a board, optionally with its active layer: "ref-four-layer@bottom". */
+function boardOf(id: string): Snapshot {
+  const name = id.split("@")[0];
   if (name === "benchmark") return benchmarkBoard();
   const b = REFERENCE_BOARDS.find((x) => x.name === name);
   if (!b) throw new Error(`unknown board ${name}`);
   return b.build();
 }
 const airwiresOf = (name: string): [string, Point, Point][] | null =>
-  name === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
+  name.split("@")[0] === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
 
 function sceneOf(snap: Snapshot, name: string): Scene {
   const order = stackLayers(snap.project.pcb.board.stackup).map((s) => s.layer);
-  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: "top", airwires: airwiresOf(name) });
+  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: name.split("@")[1] ?? "top", airwires: airwiresOf(name) });
 }
 
 function canvas(size: Size): { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -358,7 +363,7 @@ function clientOf(x: number, y: number): [number, number] | null {
 const params = new URLSearchParams(location.search);
 const qa = {
   ready: false,
-  boards: REFERENCE_BOARDS.map((b) => b.name),
+  boards: SNAPSHOTS,
   snapshot: async (name: string) => drawBoard(name).toDataURL("image/png"),
   diff,
   bench,

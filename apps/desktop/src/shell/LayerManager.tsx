@@ -5,7 +5,7 @@
 // with the engine's fill of each and StitchZones per net (slice E5).
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { layerCountOptions, layerKey, layerName, stackLayers } from "../layers";
+import { activeLayerOf, layerCountOptions, layerKey, layerName, stackLayers } from "../layers";
 import { COLOUR_PRESETS, type LayerView } from "../layerView";
 import type { Command, CopperLayer, FillView, Snapshot } from "../types";
 import { LayerStackDialog } from "./LayerStackDialog";
@@ -31,6 +31,7 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
   const stack = stackLayers(snapshot.project.pcb.board.stackup);
   const st = snapshot.project.pcb.board.stackup;
   const order = stack.map((s) => s.layer);
+  const activeKey = layerKey(activeLayerOf(order, view.active));
   return (
     <div className="panel-body layer-manager">
       <h3>Copper layers</h3>
@@ -51,7 +52,7 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
         {stack.map((s, i) => {
           const k = layerKey(s.layer);
           const name = layerName(s.layer);
-          const active = view.active === k;
+          const active = activeKey === k;
           const locked = view.locked.has(k);
           const group = layerGroup(s.layer);
           const head = i === 0 || layerGroup(stack[i - 1].layer) !== group;
@@ -67,7 +68,7 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
               <input type="checkbox" aria-label={`Show ${name}`} checked={!view.hidden.has(k)} onChange={() => view.toggle(s.layer)} title="Show / hide" />
               <input type="checkbox" className="lock" aria-label={`Lock ${name}`} checked={locked} onChange={() => view.toggleLock(s.layer)} title="Lock: objects on this layer cannot be selected or edited" />
               <input type="color" aria-label={`Colour ${name}`} value={view.colourOf(s.layer)} onChange={(e) => view.setColour(s.layer, e.target.value)} title="Layer colour (display only)" />
-              <span className="grow">
+              <span className="grow layer-name" onClick={() => view.setActive(s.layer)} title="Make it the active layer">
                 {name}
                 {locked && <span className="tab-flag" role="img" aria-label="locked" title="Locked layer">🔒</span>}
               </span>

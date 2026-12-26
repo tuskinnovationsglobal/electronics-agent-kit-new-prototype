@@ -267,11 +267,13 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .footprint .courtyard { fill: none; stroke: var(--c-courtyard); stroke-width: 0.05; }
 .footprint.selected .courtyard { stroke: var(--accent); stroke-width: 0.25; fill: var(--accent-soft); }
 .footprint text { font-size: 0.9px; }
-.pad rect { fill: var(--c-pad); }
+/* SMD pads: their layer's colour (set per pad); through-hole pads: the multi-layer colour. */
+g.pad { color: var(--c-via); }
+.pad rect { fill: currentColor; }
 .pad.npth rect { fill: transparent; }
 .pad rect.drill { fill: var(--bg-canvas); }
 .pad.npth .drill { stroke: var(--c-edge); stroke-width: 0.05; }
-.footprint.bottom .pad.smd rect { fill: var(--c-pad-bottom); }
+.multi-pads { cursor: pointer; }
 .drill { fill: var(--bg-canvas); }
 .via circle { fill: var(--c-via); }
 .via .drill { fill: var(--bg-canvas); }
@@ -333,6 +335,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .hint { font-size: var(--fs-sm); }
 .canvas.tool { cursor: crosshair; }
 .hit { stroke: transparent; stroke-width: 1.4; pointer-events: stroke; fill: none; }
+.via.preview { pointer-events: none; }
 .wire.preview, .track.preview { opacity: 0.55; stroke-dasharray: 0.6 0.4; pointer-events: none; }
 .outline-draft { fill: none; stroke: var(--accent); stroke-width: 0.2; stroke-dasharray: 0.6 0.4; pointer-events: none; }
 .anchor { fill: var(--accent); pointer-events: none; }
@@ -364,6 +367,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .layer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .layer-row { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-half) var(--s-1); border-radius: var(--r-1); }
 .layer-row.active { background: var(--accent-soft); }
+.layer-name { cursor: pointer; }
 .layer-row input[type="color"] { width: 24px; height: var(--h-sm); padding: 0; border: 1px solid var(--line-strong); background: transparent; }
 .tag.plain { background: var(--bg-raised); color: var(--fg-dim); margin: 0; }
 .stackup td select { padding: 0 var(--s-half); }
@@ -881,7 +885,7 @@ button.danger { color: var(--err); border-color: var(--err); }
 .layer-tab .tab-flag { font-size: 0.8em; }
 .off-layer { pointer-events: none; }
 .outline-view .zone { fill: none !important; stroke-width: 0.05; }
-.outline-view .pad rect, .outline-view .via circle { fill: none; stroke: var(--c-pad); stroke-width: 0.05; }
+.outline-view .pad rect, .outline-view .via circle { fill: none; stroke: currentColor; stroke-width: 0.05; }
 .outline-view .via circle { stroke: var(--c-via); }
 .outline-view .drill { display: none; }
 .track-outline { fill: none; stroke-width: 0.05; }
