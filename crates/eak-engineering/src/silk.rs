@@ -39,6 +39,12 @@ pub const EDGE_CLEARANCE: Nm = 200_000;
 /// Step between the designator slots along one side of a part.
 const SLOT_STEP: Nm = 500_000;
 
+/// Grid of, and reach around pad 1 for, the search for a pin-1 dot with no room beside the pad.
+const PIN1_STEP: Nm = 100_000;
+const PIN1_SEARCH: Nm = 2_000_000;
+/// How much nearer to pad 1 than to any other pad a dot found by that search must be.
+const PIN1_MARGIN: f64 = 100_000.0;
+
 /// One legend stroke: a round-ended line of `width` (a == b draws a round dot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Stroke {
@@ -120,10 +126,44 @@ fn pin1_pad(def: &ComponentDef) -> Option<&str> {
     (single && pads.len() > 1).then_some(number)
 }
 
+/// Places for the pin-1 dot of a part with courtyard `r` whose pad 1 fills `pad`, when none of the
+/// four beside the pad is free: every point near the pad on a 0.1 mm grid, just outside the
+/// courtyard first, then inside it, off vias where possible, nearest first.
+fn pin1_search(p: &Project, r: &Rect, pad: &Rect) -> Vec<Point> {
+    let c = pad.center();
+    let near = pad.inflate(PIN1_SEARCH);
+    let vias: Vec<Rect> = p
+        .pcb
+        .vias
+        .values()
+        .map(|v| Rect::centered(v.position, v.diameter + PIN1_DOT, v.diameter + PIN1_DOT))
+        .filter(|v| v.intersects(&near))
+        .collect();
+    let beyond = r.inflate(PIN1_DOT - 1);
+    let band = r.inflate(2 * PIN1_DOT);
+    let within = r.inflate(-PIN1_DOT);
+    let nx = near.width() / 2 / PIN1_STEP;
+    let ny = near.height() / 2 / PIN1_STEP;
+    let mut out = vec![];
+    for i in -nx..=nx {
+        for k in -ny..=ny {
+            let at = Point::new(c.x + i * PIN1_STEP, c.y + k * PIN1_STEP);
+            let inside = within.contains(at);
+            if inside || (band.contains(at) && !beyond.contains(at)) {
+                let on_via = vias.iter().any(|v| v.contains(at));
+                out.push(((inside, on_via, i * i + k * k, i, k), at));
+            }
+        }
+    }
+    out.sort_by_key(|(rank, _)| *rank);
+    out.into_iter().map(|(_, at)| at).collect()
+}
+
 /// Pin-1 dots of the parts on `side`, by footprint: just outside the courtyard, beside pad 1 where
-/// it stands on the board. A dot is nearer to pad 1 than to any other pad of its part, clear of mask
-/// openings and the board edge, and never on another part. A part without an identifiable pin 1, or
-/// without such a place, gets none: a missing mark is safer than a wrong one.
+/// it stands on the board, or inside the courtyard where neighbours take that room. A dot is nearer
+/// to pad 1 than to any other pad of its part, clear of mask openings and the board edge, and never
+/// on another part. A part without an identifiable pin 1, or without such a place, gets none: a
+/// missing mark is safer than a wrong one, and DRC-038 names the part.
 pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
     let parts: Vec<(&FootprintInstance, Rect)> = p
         .pcb
@@ -144,7 +184,8 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
         let Some(pad) = first.first() else {
             continue;
         };
-        let c = pad.shape.bbox().center();
+        let pad_box = pad.shape.bbox();
+        let c = pad_box.center();
         let mut places = [
             (c.x - r.min.x, Point::new(r.min.x - PIN1_DOT, c.y)),
             (r.max.y - c.y, Point::new(c.x, r.max.y + PIN1_DOT)),
@@ -152,24 +193,30 @@ pub fn pin1_dots(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             (c.y - r.min.y, Point::new(c.x, r.min.y - PIN1_DOT)),
         ];
         places.sort_by_key(|(depth, _)| *depth);
-        let mut dots = places.iter().map(|(_, at)| Stroke {
-            a: *at,
-            b: *at,
+        let dot_at = |at: Point| Stroke {
+            a: at,
+            b: at,
             width: PIN1_DOT,
-        });
-        let good = |dot: &Stroke| {
+        };
+        let good = |at: Point, margin: f64| {
+            let dot = dot_at(at);
             let ink = dot.shape();
             let bb = ink.bbox();
-            let to_pin1 = distance(&ink, &pad.shape);
-            others.iter().all(|o| distance(&ink, &o.shape) > to_pin1)
-                && !clip(dot, &openings, MASK_CLEARANCE).is_empty()
-                && !edge.clip(dot).is_empty()
-                && !parts
-                    .iter()
-                    .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+            let to_pin1 = distance(&ink, &pad.shape) + margin;
+            !parts
+                .iter()
+                .any(|(q, body)| q.id != fp.id && body.intersects(&bb))
+                && others.iter().all(|o| distance(&ink, &o.shape) > to_pin1)
+                && !clip(&dot, &openings, MASK_CLEARANCE).is_empty()
+                && !edge.clip(&dot).is_empty()
         };
-        if let Some(dot) = dots.find(good) {
-            out.push((fp.id.clone(), dot));
+        let beside = places.iter().map(|(_, at)| *at).find(|at| good(*at, 0.0));
+        let found = beside.or_else(|| {
+            let mut wider = pin1_search(p, r, &pad_box).into_iter();
+            wider.find(|at| good(*at, PIN1_MARGIN))
+        });
+        if let Some(at) = found {
+            out.push((fp.id.clone(), dot_at(at)));
         }
     }
     out
@@ -942,6 +989,45 @@ mod tests {
         part.footprint.pads[0].number = "1".into();
         part.footprint.pads[1].number = "1".into();
         assert!(pin1_dots(&p, Side::Bottom).is_empty());
+    }
+
+    #[test]
+    fn a_crowded_ic_carries_its_pin_1_dot_inside_the_outline() {
+        let packages = [
+            "STM32F103CB_LQFP-48",
+            "STM32L432KC_QFN-32",
+            "ATTINY85_SOIC-8",
+        ];
+        for part in packages {
+            let mut p = resistors(&[(20.0, 20.0)]);
+            let c = Point::mm;
+            p.pcb.board.outline = vec![c(0.0, 0.0), c(40.0, 0.0), c(40.0, 40.0), c(0.0, 40.0)];
+            let def = eak_core::builtin::get(part).unwrap();
+            p.library.insert(def.id.clone(), def.clone());
+            let fp = p.pcb.footprints.get_mut("fp_0").unwrap();
+            (fp.component_id, fp.rotation) = (def.id.clone(), Rotation::R90);
+            let ic = fp.clone();
+            let body = courtyard(&p, &ic).unwrap();
+            // The same part all round, corners too, 0.2 mm away.
+            let (dx, dy) = (body.width() + 200_000, body.height() + 200_000);
+            for i in (0..9).filter(|i| *i != 4) {
+                let mut other = ic.clone();
+                other.id = format!("near_{i}");
+                let step = Point::new((i % 3 - 1) * dx, (i / 3 - 1) * dy);
+                other.position = ic.position.plus(step);
+                p.pcb.footprints.insert(other.id.clone(), other);
+            }
+            let dots = pin1_dots(&p, Side::Top);
+            let dot = dots.iter().find(|(id, _)| id == "fp_0").expect(part).1;
+            assert!(body.contains(dot.a), "{part}: {dot:?}");
+            let gap = |o: &Opening| distance(&dot.shape(), &o.shape);
+            let openings = mask_openings(&p, Side::Top.copper());
+            let near = openings.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)));
+            let near = near.unwrap();
+            assert_eq!(near.footprint_id, "fp_0", "{part}");
+            assert_eq!(near.pad, "1", "{part}");
+            assert!(gap(near) >= MASK_CLEARANCE as f64);
+        }
     }
 
     #[test]
