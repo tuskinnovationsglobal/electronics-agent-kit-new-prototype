@@ -254,6 +254,26 @@ fn an_open_grid_at_0_8_mm_fans_out_completely_and_cleanly() {
     assert_eq!(done.count(), vias);
 }
 
+/// ADR-0122: the balls of a held net and the held area get no copper; the others are laid.
+#[test]
+fn a_held_net_and_a_held_area_are_left_out_of_the_fan_out() {
+    let mut p = bga(0.8, 0.4, (0.2, 0.4), 0.1, 0);
+    let area = [(24.0, 26.0), (30.0, 26.0), (30.0, 32.0), (24.0, 32.0)];
+    let hold = serde_json::json!({"nets": ["GND"], "areas": [
+        {"finding": "DRC-007-x", "layers": [], "outline": area.map(|(x, y)| Point::mm(x, y))}]});
+    let c = serde_json::json!({"type": "ApplyFanout", "footprint_id": "U1", "hold": hold});
+    let c: Command = serde_json::from_value(c).unwrap();
+    let told = apply(&mut p, &c).unwrap().warnings;
+    assert!(told.iter().any(|w| w.contains("left alone")), "{told:?}");
+    assert!(p.pcb.vias.values().any(|v| v.net == "VCC"));
+    for v in p.pcb.vias.values() {
+        assert_ne!(v.net, "GND");
+        let inside = v.position.x < 30_000_000 && v.position.y < 32_000_000;
+        assert!(!inside, "{v:?}");
+    }
+    assert!(p.pcb.tracks.values().all(|t| t.net != "GND"));
+}
+
 #[test]
 fn a_via_goes_into_the_ball_only_when_the_fabricator_fills_it() {
     // 0.5 mm pitch: no via fits between the balls.

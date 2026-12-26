@@ -11,6 +11,8 @@ export const layerName = (l: CopperLayer): string =>
   l === "top" ? "F.Cu" : l === "bottom" ? "B.Cu" : `In${l.inner}.Cu`;
 
 export const sameLayer = (a: CopperLayer, b: CopperLayer): boolean => layerKey(a) === layerKey(b);
+/** Outer layer an SMD pad is on: its own side when it has one (ADR-0121), else its part's. */
+export const padSide = (f: { side: string }, p: { side?: string }): "top" | "bottom" => ((p.side ?? f.side) === "bottom" ? "bottom" : "top");
 
 /** Status-bar name of the active copper layer: Top, Inner 1, …, Bottom. */
 export const statusLayerName = (l: CopperLayer): string => (l === "top" ? "Top" : l === "bottom" ? "Bottom" : `Inner ${l.inner}`);

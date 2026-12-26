@@ -28,7 +28,7 @@ Request `{"token": "...", "method": "session.run", "params": {"id": 1, "command"
 | `session.create` | `space?`, `cwd?`, `shell?`, `command?` (argv), `name?`, `env?` (`{"NAME": "value"}`), `run?` (a command typed once the shell shows its prompt), `cols?`, `rows?`, `wait_ready_ms?`, `dry_run?` | session; with `wait_ready_ms` a shell that shows no prompt in time is closed and the call fails |
 | `session.split` | `id`, `direction` (`row`/`column`), create params | session |
 | `session.get` | `id` | session with `status` |
-| `session.send_input` | `id`, `text` (exact bytes; `\r` is Enter) | - |
+| `session.send_input` | `id`, `text` (exact bytes; `\r` is Enter) | -. Waits up to 20 s for a new Windows shell to print something; if it does not come up, it fails and types nothing |
 | `session.run` | `id`, `command`, `timeout_ms?` (20 s) | `{since}` output cursor. Waits for a new shell's prompt; without one it fails and types nothing |
 | `session.read` | `id`, `lines?`, `clean?`, `since?` | `{text}` (escape codes removed); with `clean` what the screen showed, without overdrawn frames, plus `cursor` |
 | `session.wait` | `id`, `until` = `exit`/`idle`/`output`, `pattern?`, `since?`, `timeout_ms?` (max 10 min) | `{met, status}` |
@@ -67,7 +67,8 @@ hooks run `eak agent hook`, which sends the event name, the notification text, t
 last message; never a tool's input or the transcript. The person's own settings are not changed.
 
 A Windows shell starts only after somebody answers the terminal's question for the cursor position. EAK
-answers it when no terminal view does, so a session opened in the background comes up too.
+answers it when no terminal view does, so a session created or restarted in the background comes up too,
+at 80 x 24 unless `cols` and `rows` say otherwise. A view that shows it later gives it its own size.
 
 ## `eak-term` CLI
 `eak-term describe | list | new | split | get | send | run | read | wait | focus | rename | restart |
@@ -86,6 +87,10 @@ close | report | release` (`eak-term --help`). Exit code 2 when `wait` times out
 Every session exports `EAK_SESSION_ID`, `EAK_PROJECT_DIR` (its space root) and, for project
 spaces, `EAK_PROJECT_ID`; a session of a launched agent also `EAK_SESSION_AGENT`, its one name. A harness call that names no agent is recorded under the agent CLI in
 front of its terminal (ADR-0019, amendment).
+
+These come from the session's space at every start, so a session listed again after EAK was closed gets
+them when it is restarted. Variables given in `env` are kept for a restart while EAK runs, but are never
+saved: after EAK was closed they are gone.
 
 ## Session environment
 

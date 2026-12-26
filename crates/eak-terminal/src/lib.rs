@@ -260,7 +260,10 @@ struct Session {
     name: String,
     space: SpaceId,
     tab: TabId,
+    /// What it runs; `start` puts the variables of its space in front of `given_env`.
     spec: Spec,
+    /// The variables its creator gave. Not saved: they can carry credentials.
+    given_env: Vec<(String, String)>,
     live: Option<Live>,
     exit: Option<Exit>,
     spawn_error: Option<String>,
@@ -598,6 +601,12 @@ impl Session {
         matches!(self.spec.program, Program::Shell { .. })
     }
 
+    /// A running Windows shell that has shown nothing yet and that nobody has typed into.
+    fn coming_up(&self) -> bool {
+        let runs = self.live.is_some() && self.exit.is_none();
+        cfg!(windows) && runs && self.is_shell() && !self.shown && !self.prompted
+    }
+
     fn status(&self, agents: &[String]) -> Status {
         let st = |state, source, detail: String| Status {
             state,
@@ -641,7 +650,7 @@ impl Session {
             return st(State::Failed, Source::Process, "no process".into());
         };
         // On Windows a shell that never came up looks like one at its prompt: both have no child.
-        if cfg!(windows) && self.is_shell() && !self.shown && !self.prompted {
+        if self.coming_up() {
             let quiet = self.started.elapsed();
             return if quiet < SHELL_SILENT {
                 let detail = "starting: the shell has not shown its prompt yet";
@@ -1247,15 +1256,8 @@ impl Manager {
             program,
             cwd,
             project: Some(sp.name.clone()),
-            env: {
-                // Shared context contract with the engineering harness (docs/terminal-api.md).
-                let mut env = vec![("EAK_PROJECT_DIR".to_string(), sp.root.display().to_string())];
-                if let Some(pid) = &sp.project_id {
-                    env.push(("EAK_PROJECT_ID".to_string(), pid.clone()));
-                }
-                env.extend(opts.env);
-                env
-            },
+            // `start` adds the variables of the space.
+            env: opts.env,
         };
         let id = g.alloc();
         let tab = match opts.split_of {
@@ -1353,6 +1355,29 @@ impl Manager {
         }
     }
 
+    /// Wait until a new Windows shell has printed something. Unlike [`Manager::wait_ready`] it does
+    /// not need a prompt, so a question the shell asks at its start can be answered.
+    pub fn wait_up(&self, id: SessionId, timeout: Duration) -> Result<(), String> {
+        let end = Instant::now() + timeout;
+        loop {
+            let coming_up = {
+                let g = self.lock();
+                let s = g.sessions.get(&id).ok_or_else(|| no_session(id))?;
+                s.coming_up()
+            };
+            if !coming_up {
+                return Ok(());
+            }
+            if Instant::now() >= end {
+                return Err(format!(
+                    "the shell of session {id} printed nothing within {} ms, so it did not come up",
+                    timeout.as_millis()
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Answer a cursor-position query that no terminal view answered: ConPTY starts the shell only
     /// after the answer, so a session opened while no view shows it used to stay dead.
     fn answer_later(self: &Arc<Self>, id: SessionId, generation: u64, asked: u64) {
@@ -1390,9 +1415,17 @@ impl Manager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let Some(s) = g.sessions.get_mut(&id) else {
+        let Inner {
+            sessions, spaces, ..
+        } = g;
+        let Some(s) = sessions.get_mut(&id) else {
             return String::new();
         };
+        // Taken from the space at every start: a session listed again after EAK was closed has none
+        // saved, and the space may have been bound to its project since.
+        let space = spaces.iter().find(|sp| sp.id == s.space);
+        s.spec.env = space.map(project_env).unwrap_or_default();
+        s.spec.env.extend(s.given_env.iter().cloned());
         s.generation += 1;
         s.exit = None;
         s.spawn_error = None;
@@ -1751,8 +1784,11 @@ impl Manager {
                 .filter_map(|s| s.live.take())
                 .collect()
         };
-        for live in lives {
-            hang_up(live);
+        // All at once: closing the app waits for the slowest one, not for the sum.
+        let ends: Vec<_> = lives.into_iter().map(begin_hang_up).collect();
+        let end = Instant::now() + HANG_UP_WAIT;
+        for over in ends {
+            let _ = over.recv_timeout(end.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -1845,14 +1881,19 @@ impl Inner {
 /// process we spawned, then drop the PTY master so the kernel hangs up the terminal and
 /// any job still attached to it receives SIGHUP too. Returns whether that was over within
 /// [`HANG_UP_WAIT`]; otherwise it goes on in the background and the caller does not hang.
-fn hang_up(mut live: Live) -> bool {
+fn hang_up(live: Live) -> bool {
+    begin_hang_up(live).recv_timeout(HANG_UP_WAIT).is_ok()
+}
+
+/// [`hang_up`] without the wait: the receiver hears when it is over.
+fn begin_hang_up(mut live: Live) -> std::sync::mpsc::Receiver<()> {
     let (done, over) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = live.killer.kill();
         drop(live);
         let _ = done.send(());
     });
-    over.recv_timeout(HANG_UP_WAIT).is_ok()
+    over
 }
 
 /// Agent executables recognised in a session's foreground command line. Users can add
@@ -1881,6 +1922,7 @@ fn new_session(name: String, space: SpaceId, tab: TabId, spec: Spec) -> Session 
         name,
         space,
         tab,
+        given_env: spec.env.clone(),
         spec,
         live: None,
         exit: None,
@@ -1926,6 +1968,15 @@ fn default_name<'a>(p: &Program, taken: impl Iterator<Item = &'a str>) -> String
         .max()
         .unwrap_or(0);
     format!("{base} {}", last + 1)
+}
+
+/// Shared context contract with the engineering harness (docs/terminal-api.md).
+fn project_env(sp: &Space) -> Vec<(String, String)> {
+    let mut env = vec![("EAK_PROJECT_DIR".to_string(), sp.root.display().to_string())];
+    if let Some(pid) = &sp.project_id {
+        env.push(("EAK_PROJECT_ID".to_string(), pid.clone()));
+    }
+    env
 }
 
 fn no_space(id: SpaceId) -> String {

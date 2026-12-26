@@ -29,7 +29,8 @@ const MAX_LINE: u64 = 1024 * 1024;
 const MAX_WAIT_MS: u64 = 10 * 60 * 1000;
 /// Longest launch a client may ask for.
 const MAX_LAUNCH_MS: u64 = 5 * 60 * 1000;
-/// How long `session.run` waits for a new shell's prompt by default.
+/// How long `session.run` waits for a new shell's prompt by default, and `session.send_input` for
+/// its first output.
 const RUN_WAIT_MS: u64 = 20_000;
 /// How long the client waits for a reply, on top of the waiting it asked for.
 const REPLY_WAIT: Duration = Duration::from_secs(90);
@@ -271,8 +272,11 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
         "session.get" => to_value(m.info(id()?)?),
         "session.send_input" => {
             let text: String = arg(&params, "text")?;
-            m.mark_program(id()?);
-            m.write(id()?, text.as_bytes()).map(|_| Value::Null)
+            let id = id()?;
+            m.wait_up(id, Duration::from_millis(RUN_WAIT_MS))
+                .map_err(|e| format!("the text was not typed: {e}. Restart the session"))?;
+            m.mark_program(id);
+            m.write(id, text.as_bytes()).map(|_| Value::Null)
         }
         "session.typed" => {
             let pids: Vec<u32> = arg(&params, "pids")?;
