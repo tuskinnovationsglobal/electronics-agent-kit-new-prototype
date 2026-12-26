@@ -2,7 +2,7 @@
 //! no other mutation path into EAK-IR.
 
 use crate::conflict::Conflict;
-use crate::schematic_wires;
+use crate::{schematic_layout, schematic_wires};
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
 };
@@ -176,10 +176,16 @@ pub enum Command {
     /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
     /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
     /// It takes a larger sheet or adds sheets when the parts need them (ADR-0112). Refused, with
-    /// nothing changed, when the sheet has buses or the netlist would differ.
+    /// nothing changed, when the sheet has buses or the netlist would differ. The symbols in
+    /// `keep`, or all but those in `only`, stay as they are with the wires between them, and the
+    /// rest is arranged round them (ADR-0134). Give one of the two or neither.
     LayoutSchematic {
         #[serde(default)]
         sheet_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keep: Vec<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<Vec<Id>>,
     },
     /// Place a symbol. Refused when `position` is off the sheet (ADR-0084).
     PlaceSymbol {
@@ -2317,7 +2323,7 @@ fn on_page(s: &Sheet, at: Point) -> bool {
 /// Where a label stub from a pin ends, and its offset from the pin: two grid units away from the
 /// body, or one where two do not fit. `None` when the pin has no direction, already touches a wire
 /// or another pin, or a stub would touch anything it must not connect to.
-fn pin_stub(p: &Project, s: &SymbolInstance, pin: &str) -> Option<(Point, Point)> {
+pub(crate) fn pin_stub(p: &Project, s: &SymbolInstance, pin: &str) -> Option<(Point, Point)> {
     let def = p.library.get(&s.component_id)?;
     let placed = schematic_draw::placed_pins(&def.symbol, s);
     let from = placed.iter().find(|q| q.number == pin)?;
@@ -3143,9 +3149,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             created.extend(done.created);
             warnings.extend(done.warnings);
         }
-        LayoutSchematic { sheet_id } => {
+        LayoutSchematic {
+            sheet_id,
+            keep,
+            only,
+        } => {
             let sheet = sheet_or_first(p, sheet_id)?;
-            let done = crate::schematic_layout::layout_sheet(p, &sheet)?;
+            let kept = schematic_layout::kept_symbols(p, &sheet, keep, only.as_deref())?;
+            let done = schematic_layout::layout_around(p, &sheet, &kept)?;
             created.extend(done.created);
             warnings.extend(done.warnings);
         }
@@ -5263,12 +5274,14 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             ));
         }
         AutoRoute { nets, options } => {
+            let begun = std::time::Instant::now();
             if p.pcb.board.outline.len() < 3 {
                 return Err(CommandError::Precondition(
                     "set a board outline before routing".into(),
                 ));
             }
             let mut settings = route_options(p, nets, options)?;
+            settings.begun = Some(begun);
             // Areas for the nets that carry the load come first, so that the router works around
             // them. Only when the whole board is routed: a filtered call touches its nets, or its
             // region, alone.
@@ -5442,6 +5455,10 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 ));
             }
             warnings.extend(connectivity_proof(p));
+            if let Some(report) = &mut route {
+                let whole = begun.elapsed().as_millis() as u64;
+                report.timing.closing_ms = whole.saturating_sub(report.timing.search_ms);
+            }
         }
         StitchZones {
             net,

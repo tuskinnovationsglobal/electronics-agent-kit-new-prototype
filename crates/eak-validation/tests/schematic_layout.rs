@@ -167,6 +167,8 @@ fn layout(e: &mut Engine, sheet: &Id) -> CommandResponse {
         actor: Actor::human(),
         command: C::LayoutSchematic {
             sheet_id: Some(sheet.clone()),
+            keep: vec![],
+            only: None,
         },
         approval: None,
     })
@@ -967,4 +969,142 @@ fn a_sheet_with_a_bus_is_refused() {
         CommandError::Precondition(m) => assert!(m.contains("buses"), "{m}"),
         other => panic!("{other:?}"),
     }
+}
+
+/// Run the layout with these symbols kept, or with only these arranged.
+fn around(e: &mut Engine, keep: &[&str], only: Option<&[&str]>) -> CommandResponse {
+    let ids = |v: &[&str]| v.iter().map(|r| format!("sym_{r}")).collect::<Vec<_>>();
+    e.execute(CommandRequest {
+        expected_revision: e.project().revision,
+        actor: Actor::human(),
+        command: C::LayoutSchematic {
+            sheet_id: None,
+            keep: ids(keep),
+            only: only.map(ids),
+        },
+        approval: None,
+    })
+}
+
+/// Lay `d` out around `keep`: those stay as they are, nothing else overlaps them, the circuit is
+/// the same and a second run finds nothing to do.
+fn laid_out_around(d: Draw, keep: &[&str]) -> (Project, Project) {
+    let mut e = Engine::in_memory(d.p);
+    let before = e.project().clone();
+    let r = around(&mut e, keep, None);
+    assert!(r.accepted, "{:?}", r.error);
+    let after = e.project().clone();
+    assert_eq!(nets(&before), nets(&after), "the netlist changed");
+    let kept: Vec<String> = keep.iter().map(|r| format!("sym_{r}")).collect();
+    for id in &kept {
+        let of = |p: &Project| p.schematic.symbols[id].clone();
+        assert_eq!(of(&before), of(&after));
+    }
+    let body = |s: &SymbolInstance| draw::symbol_body(&after.library[&s.component_id].symbol, s);
+    let all: Vec<&SymbolInstance> = after.schematic.symbols.values().collect();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            let fixed = kept.contains(&a.id) && kept.contains(&b.id);
+            let apart = fixed || !body(a).overlaps(&body(b));
+            assert!(apart, "{} overlaps {}", a.refdes, b.refdes);
+        }
+    }
+    let again = around(&mut e, keep, None);
+    assert!(
+        matches!(again.error, Some(CommandError::NothingTo(_))),
+        "a second layout must find nothing to do: {:?}",
+        again.error
+    );
+    (before, after)
+}
+
+#[test]
+fn a_kept_part_stays_and_the_rest_is_drawn_around_it() {
+    laid_out_around(ldo(40.0), &["U1"]);
+    // A net without a name between a kept part and one that moves gets labels on both sides.
+    let (_, after) = laid_out_around(mcu(41.0), &["U1", "D1"]);
+    let net = netlist::build(&after).pin_net[&("sym_D1".to_string(), "2".to_string())].clone();
+    let named = after.schematic.labels.values().filter(|l| l.name == net);
+    assert_eq!(named.count(), 2);
+}
+
+#[test]
+fn a_new_part_joins_a_finished_sheet_without_moving_it() {
+    let p = laid_out(mcu(41.0));
+    let old = p.clone();
+    let mut d = Draw {
+        sheet: p.first_sheet_id().unwrap().clone(),
+        p,
+        pitch: 41.0,
+    };
+    d.part("R9", "R_0603", "10k");
+    let new = d.p.schematic.symbols.get_mut("sym_R9").unwrap();
+    new.position = Point::mm(20.32, 12.7);
+    let mut e = Engine::in_memory(d.p);
+    for (pin, name, kind, scope) in [
+        ("1", "SDA", LabelKind::Net, NetScope::Local),
+        ("2", "GND", LabelKind::Power, NetScope::Global),
+    ] {
+        let r = e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::human(),
+            command: C::LabelPin {
+                symbol_id: "sym_R9".into(),
+                pin: pin.into(),
+                name: name.into(),
+                kind,
+                scope,
+                power_style: None,
+            },
+            approval: None,
+        });
+        assert!(r.accepted, "{:?}", r.error);
+    }
+    let before = nets(e.project());
+    let r = around(&mut e, &[], Some(&["R9"]));
+    assert!(r.accepted, "{:?}", r.error);
+    let after = e.project();
+    assert_eq!(before, nets(after));
+    for (id, s) in &old.schematic.symbols {
+        assert_eq!(s, &after.schematic.symbols[id]);
+    }
+    for (id, w) in &old.schematic.wires {
+        assert_eq!(Some(w), after.schematic.wires.get(id));
+    }
+    for (id, l) in &old.schematic.labels {
+        assert_eq!(Some(l), after.schematic.labels.get(id));
+    }
+    for (id, g) in &old.schematic.graphics {
+        assert_eq!(Some(g), after.schematic.graphics.get(id));
+    }
+    let report = readability::run(after, None).report;
+    assert_eq!(report.errors, 0, "{:#?}", report.findings);
+}
+
+#[test]
+fn wires_between_kept_parts_stay_and_branches_to_others_are_cut() {
+    let mut d = Draw::new(40.0);
+    d.part("R1", "R_0603", "1k");
+    d.part("R2", "R_0603", "1k");
+    d.part("R3", "R_0603", "1k");
+    d.wire(&["R1.2", "R2.1"]);
+    d.wire(&["R2.1", "R3.1"]);
+    let (before, after) = laid_out_around(d, &["R1", "R2"]);
+    let wire = |p: &Project, id: &str| p.schematic.wires.get(id).cloned();
+    assert_eq!(wire(&before, "wir_000"), wire(&after, "wir_000"));
+    assert_ne!(wire(&before, "wir_001"), wire(&after, "wir_001"));
+}
+
+#[test]
+fn a_list_of_kept_parts_that_makes_no_sense_is_refused() {
+    let mut e = Engine::in_memory(ldo(40.0).p);
+    let before = e.project().clone();
+    let r = around(&mut e, &["U1"], Some(&["J1"]));
+    assert!(matches!(r.error, Some(CommandError::Invalid(_))));
+    let r = around(&mut e, &["U7"], None);
+    assert!(matches!(r.error, Some(CommandError::NotFound(_))));
+    // Nothing to arrange is not "arrange everything".
+    let r = around(&mut e, &[], Some(&[]));
+    assert!(matches!(r.error, Some(CommandError::NothingTo(_))));
+    assert_eq!(e.project(), &before);
 }

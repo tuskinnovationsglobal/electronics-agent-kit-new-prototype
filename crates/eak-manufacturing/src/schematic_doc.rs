@@ -72,6 +72,7 @@ pub fn pages(p: &Project, tb: &TitleBlock) -> Vec<Page> {
 }
 
 fn page(p: &Project, sheet: Option<&Sheet>, tb: &TitleBlock, number: usize, count: usize) -> Page {
+    eak_core::budget::checkpoint();
     let size = sheet.map_or((297.0, 210.0), draw::page_size);
     let mut page = Page {
         sheet_id: sheet.map(|s| s.id.clone()).unwrap_or_default(),
@@ -546,6 +547,7 @@ pub fn pdf(pages: &[Page], title: &str) -> Vec<u8> {
         .into_bytes(),
     ];
     for (i, page) in pages.iter().enumerate() {
+        eak_core::budget::checkpoint();
         let (w, h) = (page.width * 72.0 / 25.4, page.height * 72.0 / 25.4);
         objects.push(
             format!(

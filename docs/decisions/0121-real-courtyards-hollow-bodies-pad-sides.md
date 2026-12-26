@@ -21,6 +21,7 @@
   - One geometry for every consumer: `eak_engineering::courtyards`. `meeting(a, b)` answers `Overlap`, `TooTall`
     or `Unknown`; `courtyard_overlaps(project)` adds the region and the nets it touches, for the routing gate.
     DRC-007, MECH-002 and the placer use it. A missing height or clear height leaves the rule UNKNOWN.
+    So does a height that is only assumed and would fit (added 2026-12-27): `Assumed`. The placer may still use it.
   - A solid courtyard that contains the courtyards of three or more parts is reported as a frame that its library
     probably draws filled; the next step offers to correct the library part.
   - DRC-048: two copper pads of one part with the same place, size and kind on one side are an error, whatever

@@ -521,7 +521,7 @@ export type Command =
   | { type: "DeleteSheet"; sheet_id: Id }
   | { type: "ReorderSheets"; sheet_ids: Id[] }
   | { type: "TidySheet"; sheet_id?: Id | null }
-  | { type: "LayoutSchematic"; sheet_id?: Id | null }
+  | { type: "LayoutSchematic"; sheet_id?: Id | null; keep?: Id[]; only?: Id[] | null }
   | { type: "DeleteSheetGraphic"; graphic_id: Id }
   | { type: "DeleteBus"; bus_id: Id }
   | { type: "DeleteBusEntry"; entry_id: Id }

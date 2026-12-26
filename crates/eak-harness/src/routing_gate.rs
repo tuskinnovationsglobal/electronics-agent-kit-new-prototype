@@ -1382,6 +1382,93 @@ mod tests {
         assert_eq!(r["error"]["details"]["try"]["tool"], "AutoPlace", "{r}");
     }
 
+    /// The call of a DRC-008 finding declares every open load of the net: with what the library
+    /// knows filled in, the rest left open, and once filled in it settles the finding (ADR-0127).
+    #[test]
+    fn the_call_of_a_current_finding_declares_every_open_load() {
+        let nets = ["+5V", "GND"];
+        let mut p = board(&[
+            ("J1", "SRC", 10.0, 20.0, nets),
+            ("U1", "KNOWN", 40.0, 10.0, nets),
+            ("U2", "OPEN", 40.0, 30.0, nets),
+        ]);
+        for (id, category) in [
+            ("SRC", "Connector"),
+            ("KNOWN", "Module"),
+            ("OPEN", "Module"),
+        ] {
+            let mut def = p.library["R_0603"].clone();
+            def.id = id.into();
+            def.category = category.into();
+            def.default_value = id.into();
+            def.ratings.clear();
+            if category == "Module" {
+                def.symbol.pins[0].electrical_type = eak_core::PinType::PowerIn;
+            }
+            if id == "KNOWN" {
+                def.ratings.push(eak_core::Rating {
+                    name: "supply_current_max".into(),
+                    value: 0.5,
+                    unit: "A".into(),
+                    source: "synthetic".into(),
+                    verified: false,
+                });
+            }
+            p.library.insert(id.into(), def);
+        }
+        let pad = |fp: &str| {
+            let fp = &p.pcb.footprints[fp];
+            p.pad_position(fp, &p.library[&fp.component_id].footprint.pads[0])
+        };
+        // 0.6 mm carries about 1.6 A: enough for each load, not for the whole net.
+        let ways = [("t1", "fp_1"), ("t2", "fp_2")].map(|(id, to)| Track {
+            id: id.into(),
+            layer: CopperLayer::Top,
+            width: 600_000,
+            a: pad("fp_0"),
+            b: pad(to),
+            net: "+5V".into(),
+            arc_deg: None,
+        });
+        for t in ways {
+            p.pcb.tracks.insert(t.id.clone(), t);
+        }
+        p.constraints.temp_rise_c = 10.0;
+        p.constraints.net_currents_a.insert("+5V".into(), 2.0);
+        let weak = |p: &Project| {
+            let mut f = eak_validation::drc::run(p).findings;
+            f.retain(|f| f.rule_id == "DRC-008");
+            f
+        };
+        let f = weak(&p);
+        assert_eq!(f.len(), 1, "{f:?}");
+        let call = flow::fix(&p, &f[0]).unwrap();
+        assert_eq!(call["tool"], "Batch", "{call}");
+        let mut batch = json!({"commands": call["arguments"]["commands"]});
+        let steps = batch["commands"].as_array_mut().unwrap();
+        let brief = |s: &Value| (s["symbol_id"].clone(), s["amps"].clone(), s["flow"].clone());
+        let want = [
+            ("sym_0", json!("<amps>"), "<sink or source>"),
+            ("sym_1", json!(0.5), "sink"),
+            ("sym_2", json!("<amps>"), "sink"),
+        ];
+        let want = want.map(|(id, amps, flow)| (json!(id), amps, json!(flow)));
+        assert_eq!(steps.iter().map(brief).collect::<Vec<_>>(), want);
+        assert!(steps.iter().all(|s| s["type"] == "SetPinCurrent"));
+        (steps[0]["amps"], steps[0]["flow"]) = (json!(2.0), json!("source"));
+        steps[2]["amps"] = json!(1.5);
+        let mut e = Engine::in_memory(p);
+        let r = call_ok(&mut e, "Batch", batch);
+        assert_eq!(e.project().constraints.pin_currents.len(), 3, "{r}");
+        assert!(weak(e.project()).is_empty(), "{:?}", weak(e.project()));
+    }
+
+    fn call_ok(e: &mut Engine, tool: &str, args: Value) -> Value {
+        let r = call(e, tool, args);
+        assert_eq!(r["ok"], true, "{r}");
+        r
+    }
+
     /// Regression: a connector with its centre past the board edge had its nets held, although DRC
     /// treats it as placed (ADR-0132).
     #[test]
