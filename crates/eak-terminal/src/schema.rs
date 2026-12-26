@@ -174,7 +174,7 @@ pub(crate) const METHODS: &[Method] = &[
     method("session.get", "one session with its status", &[ID]),
     method(
         "session.send_input",
-        "type text exactly; \\r is Enter",
+        "type text exactly; \\r is Enter; fails when a new shell does not come up",
         &[ID, need("text", "string", "the text")],
     ),
     method(

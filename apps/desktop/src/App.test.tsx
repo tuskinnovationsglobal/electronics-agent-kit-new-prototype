@@ -107,6 +107,13 @@ describe("desktop shell flow", () => {
     expect(screen.getByText("revision 7")).toBeTruthy();
   });
 
+  it("tells the terminals which project is open before the Terminal workspace was ever shown", async () => {
+    await openFromRecent();
+    const { dir, project } = fixture(7);
+    const told = calls.filter((c) => c.cmd === "terminal_set_context").at(-1);
+    expect(told?.args).toEqual({ dir: dir ?? null, project: project.name, project_id: project.id });
+  });
+
   it("creates a project with the typed path and name", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "New Project" }));
