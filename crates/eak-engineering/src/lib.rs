@@ -25,6 +25,7 @@
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
 //! * `power`   – unit-aware trace width, voltage drop, rail drop, return-path continuity.
 //! * `pathres` – DC path resistance of a net from its routed copper (tracks, via barrels).
+//! * `reference` – reference planes and return paths of controlled nets, return vias (DRC-039).
 //! * `rating`  – part-rating names and derating facts (ERC-022..024, harness component checks).
 //! * `scene3d` – board/component geometry for the 3D workspace and mechanical checks.
 //! * `schematic_draw` – the one derived drawing of a schematic sheet (symbols, pins, ports, wires,
@@ -49,6 +50,7 @@ pub mod placer;
 pub mod power;
 pub mod priority;
 pub mod rating;
+pub mod reference;
 pub mod route_rules;
 pub mod router;
 pub mod routing_intel;

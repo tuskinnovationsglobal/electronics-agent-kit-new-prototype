@@ -1036,6 +1036,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     f.extend(holes::silk_to_edge(geo, silk_min));
     // DRC-024..026: declared differential pairs.
     let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
+    // DRC-039: reference planes and return paths of controlled nets.
+    let plane_unknown = crate::reference::check(p, geo, &mut f);
     // DRC-027: via barrel current.
     let via_unknown = via_current(p, &mut f);
     // DRC-028: DC voltage drop along the routed copper.
@@ -1149,8 +1151,9 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "EAK default (common assembly practice; unverified)",
     ));
     rules.push(crate::silk_text::rule_info());
+    rules.push(crate::reference::rule_info(p));
     let not_implemented = vec![
-        "Single-ended controlled impedance (net-class target Z0) and signal integrity beyond the declared differential pairs".into(),
+        "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
         "Thermal analysis and copper current density in zones (only relief-spoke width vs declared net current is checked)".into(),
         "Creepage (surface path) analysis — only voltage-based clearance (air gap) is checked"
@@ -1174,6 +1177,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
         "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep only the zone / zone cell (ADR-0046)".into(),
         "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
+        "DRC-039 judges only nets declared as a pair or in a net class with a target impedance: a fast net declared as neither is not checked".into(),
         "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
@@ -1195,6 +1199,9 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             no_voltage.join(", ")
         );
         report = report.degrade("DRC-002", CheckState::Unknown, &why);
+    }
+    if let Some(why) = plane_unknown {
+        report = report.degrade("DRC-039", CheckState::Unknown, &why);
     }
     for (rule, why) in pair_unknown {
         report = report.degrade(rule, CheckState::Unknown, &why);

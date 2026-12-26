@@ -1792,6 +1792,34 @@ fn passes_through(a: Point, b: Point, pts: &[Point], allowed: &[Point]) -> Vec<P
         .collect()
 }
 
+/// Place the return vias controlled nets need at their layer changes (DRC-039); returns their ids.
+fn add_return_vias(p: &mut Project, warnings: &mut Vec<String>) -> Vec<Id> {
+    let (vias, notes) = eak_engineering::reference::return_vias(p);
+    if !vias.is_empty() {
+        warnings.push(format!(
+            "router: {} return via(s) placed beside layer changes of controlled nets",
+            vias.len()
+        ));
+    }
+    warnings.extend(notes.into_iter().map(|n| format!("router: {n}")));
+    let mut ids = vec![];
+    for v in vias {
+        let id = new_id("via");
+        let via = Via {
+            id: id.clone(),
+            position: v.position,
+            drill: v.drill,
+            diameter: v.diameter,
+            net: v.net,
+            from: v.from,
+            to: v.to,
+        };
+        p.pcb.vias.insert(id.clone(), via);
+        ids.push(id);
+    }
+    ids
+}
+
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
 /// vias, pads and zone fills of the one board geometry, the same input as DRC-004), and no shorts.
 /// Each open net and short is named; nothing is assumed from what the router reported.
@@ -4172,6 +4200,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             for note in res.notes.iter().take(10) {
                 warnings.push(format!("router: {note}"));
             }
+            created.extend(add_return_vias(p, &mut warnings));
             warnings.push(
                 "router: connectivity and clearance are not certified by the router; run run_check (eak-validation) and verify_routing"
                     .into(),
@@ -4199,8 +4228,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     None => "no zones to stitch: add zones with AddZone first".into(),
                 }));
             }
+            let returns = add_return_vias(p, &mut warnings);
             let plan = eak_engineering::stitch::plan(p, net.as_deref());
-            if plan.vias.is_empty() {
+            if plan.vias.is_empty() && returns.is_empty() {
                 return Err(CommandError::NothingTo(if plan.notes.is_empty() {
                     "stitch: every pad and pour island is already joined".into()
                 } else {
@@ -4223,6 +4253,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 );
                 created.push(id);
             }
+            created.extend(returns);
             let n_vias = plan.vias.len();
             for v in plan.vias {
                 let id = new_id("via");

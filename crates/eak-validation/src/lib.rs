@@ -16,6 +16,7 @@ mod pairs;
 pub mod pin_pad;
 mod power_tree;
 pub mod readability;
+mod reference;
 pub mod report;
 pub mod requirements;
 mod silk_text;
