@@ -559,3 +559,28 @@ fn every_part_stands_in_the_frame_of_its_function() {
 fn three_converters_from_one_input() {
     drawn_as_expected("three-bucks", three_bucks());
 }
+
+/// The power and interface blocks with their example values, all on one sheet.
+#[test]
+fn the_power_and_interface_blocks() {
+    let mut a = Agent::new("power-blocks");
+    let kinds = [
+        "input_protection",
+        "buck_converter",
+        "half_bridge",
+        "current_sense",
+        "low_side_switch",
+        "opto_input",
+        "rs485_port",
+    ];
+    let mut drawn = 0;
+    for block in eak_engineering::circuit_blocks::CircuitBlock::examples() {
+        let block = serde_json::to_value(&block).unwrap();
+        if kinds.iter().any(|k| block["kind"] == *k) {
+            a.block(block, &[]);
+            drawn += 1;
+        }
+    }
+    assert_eq!(drawn, kinds.len());
+    drawn_as_expected("power-blocks", a);
+}
