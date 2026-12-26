@@ -1,0 +1,35 @@
+# ADR-0087: Framed functions, capacitor rows and one layout behind both tidy commands
+- **Date:** 2026-12-26
+- **Context:** Schematics that scored 99 were still rejected by engineers. Seen in renders of an MCU
+  board and a buck converter drawn with default arguments: `TidySheet` after `LayoutSchematic` drew
+  wires across the whole sheet and false connections (score 99.8 to 59); decoupling capacitors hung in
+  a staircase; output capacitors stood at a connector instead of the converter; everything was dumped
+  into the upper left corner; no function had a title; dots at label ends read as junctions. A sheet
+  that did not fit was refused.
+- **Options considered:**
+  1. Ask agents for better coordinates. Rejected: the engine has to be neat by default.
+  2. Store functions as a new IR object. Rejected: a frame is a drawing, and `SheetGraphic` exists.
+  3. **Chosen:** extend the layout of ADR-0076.
+- **Decision:**
+  - `TidySheet` is `LayoutSchematic` on every sheet that layout accepts. The older packing is left for
+    sheets it refuses (buses), and is refused itself when it would add a readability error.
+  - Two or more capacitors on one supply and ground stand in a row at one pitch between a supply line
+    and a ground line (at most six per row). SCH-013 measures a row from its nearest capacitor.
+  - The output capacitors of a switching regulator belong to the pin its inductor is on. Inductors,
+    ferrites, fuses and parts between two supplies lie across, in the direction of the current.
+  - Each function (circuit block, or an IC or connector with its parts) gets a dashed frame and a title.
+    They are sheet drawings with ids `frm_<symbol>` and `frt_<symbol>`; the layout owns drawings with
+    these prefixes and leaves others alone. A capacitor inside the frame of an IC stays with it.
+  - Functions stand in columns in signal order: power entry, regulators, clock and buttons, main IC, other
+    ICs, outputs. Columns are filled evenly and spread over the sheet, clear of the title block.
+  - What does not fit moves to A4, then A3; then it continues on new sheets of that size right after the
+    first; when local net names forbid that, one A2 or A1 sheet. A warning says what was done.
+  - A net label draws a dot only when it touches no wire or pin.
+- **Consequences:**
+  - No schema change, no new command. `LayoutSchematic` may change the sheet size and add sheets, all in
+    one undo step.
+  - `crates/eak-harness/tests/golden` holds the drawings of four designs; CI job `schematic-renders`
+    compares them and uploads PNG files to look at.
+  - Not covered: moving a function by hand leaves its frame behind until the next layout; symbols keep the
+    pin order of the library, so an IC whose supply pins are at the side is drawn that way.
+- **Source requirement:** product owner feedback of 2026-12-26: generated schematics look messy.

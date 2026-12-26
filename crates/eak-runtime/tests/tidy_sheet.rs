@@ -1,5 +1,8 @@
 //! `TidySheet` must never change a connection. Each test draws a sheet, tidies it and compares
 //! the whole netlist (net names, pins, power ports and buses) with the one before.
+//!
+//! Every sheet here has a bus: without one `TidySheet` is `LayoutSchematic` (ADR-0087), whose tests
+//! are in `eak-validation` and `eak-harness`.
 
 use eak_core::*;
 use eak_engineering::netlist;
@@ -19,8 +22,15 @@ struct Draw {
 
 impl Draw {
     fn new() -> Draw {
-        let p = Project::new("tidy");
+        let mut p = Project::new("tidy");
         let sheet = p.first_sheet_id().unwrap().clone();
+        let bus = Bus {
+            id: "bus_0".into(),
+            sheet_id: sheet.clone(),
+            name: "Z[0..1]".into(),
+            points: vec![Point::mm(5.0, 5.0), Point::mm(8.0, 5.0)],
+        };
+        p.schematic.buses.insert(bus.id.clone(), bus);
         Draw { p, sheet }
     }
 

@@ -10,8 +10,11 @@
 //!    the wires that exist it takes one that runs through no power port of another net, if any.
 //! 4. The netlist of the result is compared with the original. Any difference refuses the
 //!    command. All work happens on a copy, so a refusal leaves the project untouched.
-//! 5. The result is compared with that of `LayoutSchematic` by readability score. When that one
-//!    is better, the answer says so and names it.
+//!
+//! All this is for sheets `LayoutSchematic` refuses, such as those with buses. On any other sheet
+//! `TidySheet` is that layout (ADR-0087): moving parts and wires as they are cannot draw a sheet
+//! better than laying it out from its netlist, and used to ruin sheets that were laid out. It
+//! never adds a readability error.
 
 use crate::command::{connection_points_of, symbol_bounds_nm, Applied, CommandError};
 use crate::schematic_layout::layout_sheet;
@@ -67,6 +70,17 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
     if !p.schematic.symbols.values().any(|s| s.sheet_id == *sheet) {
         return Err(CommandError::NothingTo("tidy: sheet has no symbols".into()));
     }
+    match layout_sheet(p, sheet) {
+        Ok(done) => Ok(done),
+        Err(CommandError::NothingTo(_)) => Err(CommandError::NothingTo(
+            "tidy: the sheet is laid out already".into(),
+        )),
+        Err(_) => pack_sheet(p, sheet),
+    }
+}
+
+/// Pack the symbols and keep the drawing's own wiring where it can stay.
+fn pack_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, CommandError> {
     let before = netlist::build(p);
     let geometry = islands(p, sheet);
     let mut next = p.clone();
@@ -75,32 +89,22 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
             s.position = at;
         }
     }
-    let mut applied = rewire(p, &mut next, sheet, &before, &geometry)?;
-    let better = better_layout(&next, sheet);
+    let applied = rewire(p, &mut next, sheet, &before, &geometry)?;
     if next.schematic == p.schematic {
-        let mut text = "tidy: every symbol and wire is where this command puts it".to_string();
-        if let Some(better) = better {
-            text = format!("{text}, but {better}");
-        }
-        return Err(CommandError::NothingTo(text));
+        return Err(CommandError::NothingTo(
+            "tidy: every symbol and wire is where this command puts it".into(),
+        ));
     }
     prove_unchanged(&before, &netlist::build(&next))?;
+    let errors = |p: &Project| readability::run(p, Some(sheet)).report.errors;
+    let (was, is) = (errors(p), errors(&next));
+    if is > was {
+        return Err(CommandError::Precondition(format!(
+            "tidy: the new drawing would have {is} readability error(s), the present one has {was}. Nothing was changed"
+        )));
+    }
     *p = next;
-    applied
-        .warnings
-        .extend(better.map(|b| format!("tidy: {b}")));
     Ok(applied)
-}
-
-/// What to say when `LayoutSchematic` would draw the tidied sheet better, by readability score.
-fn better_layout(tidied: &Project, sheet: &Id) -> Option<String> {
-    let score = |p: &Project| readability::run(p, Some(sheet)).score;
-    let mut other = tidied.clone();
-    layout_sheet(&mut other, sheet).ok()?;
-    let (ours, theirs) = (score(tidied)?, score(&other)?);
-    (theirs > ours).then(|| {
-        format!("this drawing scores {ours:.1} for readability and that of LayoutSchematic {theirs:.1}; run LayoutSchematic on this sheet instead")
-    })
 }
 
 /// Refuse a result whose connectivity, net names included, is not exactly the original one.

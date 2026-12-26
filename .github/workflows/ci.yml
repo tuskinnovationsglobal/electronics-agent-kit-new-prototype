@@ -119,6 +119,27 @@ jobs:
           path: ${{ runner.temp }}/render-qa
           if-no-files-found: warn
 
+  # Schematics as the layout engine draws them, compared with crates/eak-harness/tests/golden. The PNG
+  # and SVG files are uploaded, so a change of the drawing can be looked at (ADR-0087).
+  schematic-renders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Draw and compare
+        env:
+          EAK_SCHEMATIC_RENDERS: ${{ runner.temp }}/schematic-renders
+        run: cargo test -p eak-harness --test schematic_golden -p eak-validation --test schematic_layout -p eak-runtime --test tidy_sheet --locked --no-fail-fast -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schematic-renders
+          path: ${{ runner.temp }}/schematic-renders
+          if-no-files-found: warn
+
   # The one-line installers against fake packages: which release they pick, that an older install is replaced
   # and nothing else is deleted. About a minute; builds nothing. macOS on main only, as below.
   installers:

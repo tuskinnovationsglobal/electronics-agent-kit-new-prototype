@@ -784,6 +784,25 @@ fn link(v: &View, part: &Part, at: Point) -> Link {
     }
 }
 
+/// The pin at `at` and the ends of all wires that hang together with it.
+fn wired_to(v: &View, at: Point) -> Vec<Point> {
+    let mut points = vec![at];
+    let mut rest: Vec<&Wire> = v.wires.clone();
+    loop {
+        let on = |w: &&Wire| {
+            let near =
+                |p: Point, a: Point, b: Point| point_segment_distance(p, a, b) <= ON_SEGMENT_TOL_NM;
+            points.iter().any(|p| near(*p, w.a, w.b))
+        };
+        let (hit, others): (Vec<&Wire>, Vec<&Wire>) = rest.into_iter().partition(on);
+        if hit.is_empty() {
+            return points;
+        }
+        points.extend(hit.iter().flat_map(|w| [w.a, w.b]));
+        rest = others;
+    }
+}
+
 /// SCH-013.
 fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
     for cap in &v.parts {
@@ -819,12 +838,18 @@ fn decoupling(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
                     || mate(&q.symbol_id)
             })
             .collect();
+        // Capacitors in a row on one supply line are as near as the nearest of them.
+        let row = wired_to(v, pin.at);
         let nearest = served
             .iter()
             .filter_map(|q| {
                 let part = v.parts.iter().find(|x| x.s.id == q.symbol_id)?;
                 let at = part.pins.iter().find(|x| x.number == q.pin)?.at;
-                Some((at.dist(pin.at) / 1e6, *q))
+                let far = row
+                    .iter()
+                    .map(|p| at.dist(*p))
+                    .fold(f64::INFINITY, f64::min);
+                Some((far / 1e6, *q))
             })
             .min_by(|x, y| x.0.total_cmp(&y.0));
         let c = &cap.s.refdes;
@@ -1003,7 +1028,6 @@ fn false_connections(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             (Shape::Path { points, .. }, Role::PortShape) => {
                 points.iter().chain(points.first()).copied().collect()
             }
-            (Shape::Circle { at, .. }, Role::LabelAnchor) => vec![*at, *at],
             _ => continue,
         };
         traces.extend(points.windows(2).map(|q| Trace {
@@ -1013,6 +1037,18 @@ fn false_connections(v: &View, nl: &Netlist, f: &mut Vec<Finding>) {
             a: Point::mm(q[0].0, q[0].1),
             b: Point::mm(q[1].0, q[1].1),
         }));
+    }
+    // The point a net label names.
+    for l in v.labels.iter().filter(|l| l.kind == LabelKind::Net) {
+        if let Some(net) = net_of.get(&l.id).copied() {
+            traces.push(Trace {
+                owner: &l.id,
+                net,
+                wire: false,
+                a: l.position,
+                b: l.position,
+            });
+        }
     }
     let mut seen: BTreeSet<(&Id, &Id)> = BTreeSet::new();
     let mut boxes = extents(v.drawn, &|_| true);

@@ -1,0 +1,207 @@
+//! Where the framed functions of a laid-out sheet stand (ADR-0087): columns from left to right in
+//! signal order, filled evenly, spread over the sheet and clear of the title block.
+
+use eak_engineering::schematic_draw::Bounds;
+
+/// Free space between a frame and what it holds, mm.
+pub(crate) const PAD: f64 = 3.0;
+/// Height of the title line inside the top of a frame, mm.
+pub(crate) const HEAD: f64 = 5.0;
+/// Least and most space between two frames, mm.
+const GAP: f64 = 4.0;
+const GAP_MAX: f64 = 14.0;
+
+/// A function with its frame.
+#[derive(Clone, Copy)]
+pub(crate) struct Cell {
+    /// Lower ranks stand further left.
+    pub rank: u8,
+    pub w: f64,
+    pub h: f64,
+}
+
+struct Column {
+    cells: Vec<usize>,
+    x: f64,
+    w: f64,
+    /// Height of the cells with the least gap between them.
+    h: f64,
+}
+
+/// The frame of every cell, or `None` when they do not fit in `area` clear of the title `block`
+/// and what is `fixed` on the sheet. Frames in a column have one width.
+pub(crate) fn arrange(
+    cells: &[Cell],
+    area: Bounds,
+    block: Bounds,
+    fixed: &[Bounds],
+) -> Option<Vec<Bounds>> {
+    let mut order: Vec<usize> = (0..cells.len()).collect();
+    order.sort_by_key(|&i| (cells[i].rank, i));
+    let (width, height) = (area.x1 - area.x0, area.y1 - area.y0);
+    let mut best: Option<(f64, Vec<Bounds>)> = None;
+    for step in 4..=20 {
+        let limit = height * f64::from(step) / 20.0;
+        let Some(columns) = columns(cells, &order, area, block, limit) else {
+            continue;
+        };
+        let used = columns.last().map_or(0.0, |c| c.x + c.w - area.x0);
+        if used > width {
+            continue;
+        }
+        let tallest = columns.iter().map(|c| c.h).fold(0.0, f64::max);
+        let share = (used / width).max(tallest / height);
+        if best.as_ref().is_some_and(|(s, _)| *s <= share) {
+            continue;
+        }
+        let clear = |frames: &Vec<Bounds>| {
+            frames.iter().all(|b| {
+                let mut taken = fixed.iter().chain([&block]);
+                b.inflate(-0.01).inside(&area) && !taken.any(|o| o.overlaps(&b.inflate(1.0)))
+            })
+        };
+        let ways = [
+            spread(cells, &columns, area, block),
+            tight(cells, &columns, area),
+        ];
+        if let Some(frames) = ways.into_iter().find(clear) {
+            best = Some((share, frames));
+        }
+    }
+    best.map(|(_, frames)| frames)
+}
+
+/// Height a column at `x` can use: less above the title block.
+fn room(area: Bounds, block: Bounds, x: f64, w: f64) -> f64 {
+    let over = x < block.x1 + GAP && x + w > block.x0 - GAP;
+    let bottom = if over { block.y1 + GAP } else { area.y0 };
+    area.y1 - bottom.max(area.y0)
+}
+
+/// Fill columns up to `limit` in the given order, the next one right of the last.
+fn columns(
+    cells: &[Cell],
+    order: &[usize],
+    area: Bounds,
+    block: Bounds,
+    limit: f64,
+) -> Option<Vec<Column>> {
+    let mut out: Vec<Column> = vec![];
+    for &i in order {
+        let c = cells[i];
+        if let Some(last) = out.last_mut() {
+            let (w, h) = (last.w.max(c.w), last.h + GAP + c.h);
+            if h <= limit.min(room(area, block, last.x, w)) {
+                (last.w, last.h) = (w, h);
+                last.cells.push(i);
+                continue;
+            }
+        }
+        let x = out.last().map_or(area.x0, |l| l.x + l.w + GAP);
+        if c.h > room(area, block, x, c.w) {
+            return None;
+        }
+        out.push(Column {
+            cells: vec![i],
+            x,
+            w: c.w,
+            h: c.h,
+        });
+    }
+    Some(out)
+}
+
+/// The frames with the least gaps, from the upper left corner.
+fn tight(cells: &[Cell], columns: &[Column], area: Bounds) -> Vec<Bounds> {
+    let at: Vec<(f64, f64)> = columns.iter().map(|c| (c.x, GAP)).collect();
+    frames(cells, columns, &at, area.y1)
+}
+
+/// The frames with the free space shared out: the columns centred on the sheet, short columns
+/// opened up towards the tallest one.
+fn spread(cells: &[Cell], columns: &[Column], area: Bounds, block: Bounds) -> Vec<Bounds> {
+    let n = columns.len() as f64;
+    let solid: f64 = columns.iter().map(|c| c.w).sum();
+    let spare = (area.x1 - area.x0 - solid - GAP * (n - 1.0)).max(0.0);
+    let gap = GAP + (spare / (n + 1.0)).min(GAP_MAX - GAP);
+    let mut x = area.x0 + (area.x1 - area.x0 - solid - gap * (n - 1.0)) / 2.0;
+    let tallest = columns.iter().map(|c| c.h).fold(0.0, f64::max);
+    let mut down = (area.y1 - area.y0 - tallest) / 2.0;
+    let mut at = vec![];
+    for c in columns {
+        let room = room(area, block, x, c.w);
+        let gaps = c.cells.len() as f64 - 1.0;
+        let free = (tallest.min(room) - c.h).max(0.0);
+        let open = if gaps > 0.0 {
+            (free / gaps).min(GAP_MAX - GAP)
+        } else {
+            0.0
+        };
+        down = down.min(room - c.h - open * gaps);
+        at.push((x, GAP + open));
+        x += c.w + gap;
+    }
+    frames(cells, columns, &at, area.y1 - down.max(0.0))
+}
+
+/// The frames of columns that start at `at` (left edge, gap between cells) and hang from `top`.
+fn frames(cells: &[Cell], columns: &[Column], at: &[(f64, f64)], top: f64) -> Vec<Bounds> {
+    let mut out = vec![Bounds::new(0.0, 0.0, 0.0, 0.0); cells.len()];
+    for (c, (x, gap)) in columns.iter().zip(at) {
+        let mut y = top;
+        for &i in &c.cells {
+            out[i] = Bounds::new(*x, y - cells[i].h, x + c.w, y);
+            y -= cells[i].h + gap;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AREA: Bounds = Bounds::new(5.0, 5.0, 292.0, 205.0);
+    const BLOCK: Bounds = Bounds::new(197.0, 4.0, 293.0, 45.0);
+
+    fn cell(rank: u8, w: f64, h: f64) -> Cell {
+        Cell { rank, w, h }
+    }
+
+    fn apart(frames: &[Bounds]) {
+        for (i, a) in frames.iter().enumerate() {
+            assert!(a.inflate(-0.01).inside(&AREA), "{a:?} is off the sheet");
+            assert!(!a.overlaps(&BLOCK), "{a:?} is over the title block");
+            for b in &frames[i + 1..] {
+                assert!(!a.overlaps(b), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn functions_use_the_whole_sheet_in_signal_order() {
+        let cells = [
+            cell(4, 50.0, 40.0),
+            cell(0, 60.0, 50.0),
+            cell(1, 50.0, 45.0),
+            cell(3, 90.0, 110.0),
+            cell(4, 50.0, 40.0),
+            cell(5, 40.0, 30.0),
+        ];
+        let f = arrange(&cells, AREA, BLOCK, &[]).expect("they fit");
+        apart(&f);
+        assert!(f[1].x0 < f[3].x0 && f[3].x0 < f[5].x0);
+        let all = f.iter().copied().reduce(Bounds::union).expect("frames");
+        assert!(all.x1 - all.x0 > 0.6 * (AREA.x1 - AREA.x0), "{all:?}");
+        let (left, right) = (all.x0 - AREA.x0, AREA.x1 - all.x1);
+        assert!((left - right).abs() < 1.0, "not centred: {all:?}");
+    }
+
+    #[test]
+    fn what_does_not_fit_or_is_blocked_has_no_place() {
+        assert!(arrange(&[cell(0, 300.0, 20.0)], AREA, BLOCK, &[]).is_none());
+        let many = [cell(0, 90.0, 90.0); 12];
+        assert!(arrange(&many, AREA, BLOCK, &[]).is_none());
+        assert!(arrange(&[cell(0, 50.0, 50.0)], AREA, BLOCK, &[AREA]).is_none());
+    }
+}

@@ -640,7 +640,11 @@ pub fn draw_sheet(p: &Project, sheet: Option<&str>) -> Vec<Drawn> {
             .iter()
             .find(|q| q.at == l.position)
             .map_or_else(|| wire_direction(l.position, &segments), |q| q.direction());
-        label(l, body, &mut sink);
+        let on = |&(a, b): &(Point, Point)| {
+            point_segment_distance(l.position, a, b) <= ON_SEGMENT_TOL_NM
+        };
+        let loose = !ends.contains(&l.position) && !segments.iter().any(on);
+        label(l, body, loose, &mut sink);
     }
     for nc in sch.no_connects.values() {
         let Some(s) = sch.symbols.get(&nc.symbol_id) else {
@@ -693,7 +697,7 @@ pub fn draw_symbol(p: &Project, s: &SymbolInstance) -> Vec<Drawn> {
 /// What a label or port draws when it does not sit on a pin.
 pub fn draw_label(l: &NetLabel) -> Vec<Drawn> {
     let mut sink = Sink { out: vec![] };
-    label(l, (0.0, 0.0), &mut sink);
+    label(l, (0.0, 0.0), false, &mut sink);
     sink.out
 }
 
@@ -899,7 +903,7 @@ fn pin_texts(pin: &PlacedPin, name: Option<&String>, number: bool, id: Option<&I
 
 /// Reference above and the other fields below the body. When a pin, its text or its wire is in the
 /// way: all fields to the right, all to the left, above and below but right of the centre line,
-/// else outside the whole symbol. Where nothing clears the wires, the symbol alone decides.
+/// all above from the left edge, else outside the whole symbol. Where nothing clears the wires, the symbol alone decides.
 fn place_fields(
     body: Bounds,
     own: &[Bounds],
@@ -935,12 +939,29 @@ fn place_fields(
         }
         v
     };
+    let stacked = || {
+        let mut y = body.y1 + 1.0;
+        let mut v = vec![];
+        for (role, t) in below.iter().rev() {
+            v.push((
+                *role,
+                Shape::text((body.x0, y), TEXT, t, Anchor::Start, false),
+            ));
+            y += LINE_STEP;
+        }
+        if let Some(r) = &refdes {
+            let shape = Shape::text((body.x0, y), REFDES_TEXT, r, Anchor::Start, true);
+            v.push((Role::Refdes, shape));
+        }
+        v
+    };
     let all = own.iter().copied().fold(body, Bounds::union);
     let mut candidates = vec![
         around(body, cx, Anchor::Middle),
         beside(body.x1 + 1.0, Anchor::Start),
         beside(body.x0 - 1.0, Anchor::End),
         around(body, cx + 1.0, Anchor::Start),
+        stacked(),
         around(all, cx, Anchor::Middle),
     ];
     let clear_of = |v: &[(Role, Shape)], ink: &[Bounds], graze: f64| {
@@ -960,8 +981,9 @@ fn place_fields(
 
 /// A net label or port. `body` is the direction from the label to the body of the symbol whose
 /// pin it sits on, or along the wire it ends ((0, 0) for neither): a label without an orientation
-/// of its own reads away from there.
-fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
+/// of its own reads away from there. The point of a `loose` one, that touches no wire or pin, is
+/// marked; on a wire the mark would read as a junction.
+fn label(l: &NetLabel, body: Pos, loose: bool, sink: &mut Sink) {
     let id = Some(&l.id);
     let (x, y) = pos(l.position);
     if l.kind == LabelKind::Power {
@@ -1024,7 +1046,9 @@ fn label(l: &NetLabel, body: Pos, sink: &mut Sink) {
         sink.push(id, Role::LabelText, name((1.6, -0.55), false));
         return;
     }
-    sink.push(id, Role::LabelAnchor, Shape::dot((x, y), 0.3));
+    if loose {
+        sink.push(id, Role::LabelAnchor, Shape::dot((x, y), 0.3));
+    }
     // Below the point when the body is above it, else above.
     let below = l.orientation.is_none() && body.1 > 0.5;
     let from = (1.0, if below { -2.0 } else { 0.8 });

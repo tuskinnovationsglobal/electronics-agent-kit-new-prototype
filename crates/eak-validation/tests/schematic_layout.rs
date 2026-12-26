@@ -590,40 +590,83 @@ fn a_reset_switch_joins_the_mcu_without_false_connections() {
 }
 
 #[test]
-fn tidy_names_the_layout_command_when_that_draws_better() {
+fn tidy_never_spoils_a_sheet_that_is_laid_out() {
     let d = node(true);
+    let sheet = d.sheet.clone();
     let tidy = |e: &mut Engine| {
         e.execute(CommandRequest {
             expected_revision: e.project().revision,
             actor: Actor::human(),
             command: C::TidySheet {
-                sheet_id: Some(d.sheet.clone()),
+                sheet_id: Some(sheet.clone()),
             },
             approval: None,
         })
     };
     let mut e = Engine::in_memory(d.p.clone());
-    let first = tidy(&mut e);
-    assert!(first.accepted, "{:?}", first.error);
-    let told = |w: &String| w.contains("run LayoutSchematic");
-    assert!(first.warnings.iter().any(told), "{:?}", first.warnings);
-    match tidy(&mut e).error {
-        Some(CommandError::NothingTo(m)) => assert!(told(&m), "{m}"),
-        other => panic!("{other:?}"),
-    }
+    assert!(layout(&mut e, &sheet).accepted);
+    let neat = e.project().clone();
+    assert!(matches!(
+        tidy(&mut e).error,
+        Some(CommandError::NothingTo(_))
+    ));
+    assert_eq!(e.project(), &neat);
+    // And from the rough sheet it draws the same as the layout.
+    let mut e = Engine::in_memory(d.p);
+    assert!(tidy(&mut e).accepted);
+    assert_eq!(drawing(e.project()), drawing(&neat));
 }
 
 #[test]
-fn what_does_not_fit_or_is_not_supported_is_refused() {
-    let mut d = Draw::new(40.0);
-    for i in 0..200 {
-        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
-    }
-    match refused(d) {
-        CommandError::Precondition(m) => assert!(m.contains("larger sheet"), "{m}"),
-        other => panic!("{other:?}"),
-    }
+fn capacitors_of_one_supply_stand_in_a_row() {
+    let p = laid_out(mcu(41.0));
+    let at = |c: &str| p.schematic.symbols[&format!("sym_{c}")].position;
+    let row: Vec<Point> = ["C1", "C2", "C3"].map(at).to_vec();
+    assert!(row.iter().all(|q| q.y == row[0].y), "{row:?}");
+    assert_eq!(row[1].x - row[0].x, row[2].x - row[1].x, "{row:?}");
+}
 
+#[test]
+fn what_does_not_fit_moves_to_larger_and_more_sheets() {
+    let mut d = Draw::new(40.0);
+    for i in 0..60 {
+        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
+        d.net("BUS", &[&format!("U{i}.5")]);
+    }
+    for l in d.p.schematic.labels.values_mut() {
+        l.scope = NetScope::Global;
+    }
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let before = nets(e.project());
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    let p = e.project();
+    assert!(p.schematic.sheets.len() > 1, "{:?}", r.warnings);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("new sheet")),
+        "{:?}",
+        r.warnings
+    );
+    assert_eq!(nets(p), before);
+    let report = readability::run(p, None);
+    assert_eq!(report.report.errors, 0);
+    // A local name holds the parts together: one larger sheet.
+    let mut d = Draw::new(40.0);
+    for i in 0..60 {
+        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
+        d.net("BUS", &[&format!("U{i}.5")]);
+    }
+    let mut e = Engine::in_memory(d.p);
+    let r = layout(&mut e, &d.sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    let p = e.project();
+    assert_eq!(p.schematic.sheets.len(), 1);
+    assert!(p.schematic.sheets[&d.sheet].width > 420_000_000);
+}
+
+#[test]
+fn a_sheet_with_a_bus_is_refused() {
     let mut d = ldo(40.0);
     let bus = Bus {
         id: "bus_1".into(),
