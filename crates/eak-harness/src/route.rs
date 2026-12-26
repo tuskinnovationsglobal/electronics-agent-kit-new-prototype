@@ -129,6 +129,9 @@ fn create_project(ctx: &CallContext, args: &Value) -> Value {
     }
     match Engine::create(&dir, name.trim()) {
         Ok(engine) => {
+            if let Err(e) = crate::agent_files::ensure(&dir) {
+                eprintln!("eak: {e}");
+            }
             let mut v = json!({"ok": true, "tool": "create_project", "category": "project", "route": "direct",
                 "session": {"id": ctx.session_id, "agent": ctx.agent}});
             let p = engine.project();

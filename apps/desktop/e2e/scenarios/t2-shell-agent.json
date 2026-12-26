@@ -1,0 +1,19 @@
+{
+  "name": "T2 Terminal: start an agent",
+  "description": "Starting a coding agent from the Terminal workspace. The step puts a stand-in program named claude on PATH (e2e/fake-agents/claude: no model, no network). Start Claude Code here opens a shell in the project folder and types the plain command `claude` after the welcome text. The stand-in reads AGENTS.md, edits the project with the real `eak` CLI and prints for a while: the tab and the Agents list say running, never idle. When its screen stands still they say waiting. Its edit is recorded as claude-code. Real Claude Code and Codex are not run here. Covered also by src/terminal.test.tsx, crates/eak-terminal/tests and src-tauri/src/terminal.rs.",
+  "steps": [
+    { "id": "home", "do": "wait", "title": "Project Home visible", "selector": "main.home h1", "timeout": 60000, "shot": false },
+    { "id": "fixture", "do": "fixture-project", "title": "Create fixture project", "name": "T2 Agent", "folder": "t2-agent", "shot": false },
+    { "id": "open", "do": "click", "title": "Open fixture from Recent projects", "selector": "button.home-row", "text": "T2 Agent", "expect": "nav[aria-label=\"Application menu\"]", "shot": false },
+    { "id": "t2-open", "do": "click", "title": "T2: an installed agent has a Start button", "selector": "nav button[data-nav=\"terminal\"]", "expect": ".term-start button.primary", "expectText": "Start Claude Code here" },
+    { "id": "t2-start", "do": "click", "title": "T2: Start opens a shell and types claude; the program runs", "selector": ".term-start button.primary", "text": "Start Claude Code here", "expect": ".xterm-rows > div", "expectText": "Test agent (not Claude Code), recorded as claude-code" },
+    { "id": "t2-banner", "do": "wait", "title": "T2: the welcome text is above it", "selector": ".xterm-rows > div", "text": "EAK project T2 Agent, revision 0", "shot": false },
+    { "id": "t2-notes", "do": "wait", "title": "T2: it runs in the project folder and finds AGENTS.md", "selector": ".xterm-rows > div", "text": "AGENTS.md: # This folder is an EAK electronics project", "shot": false },
+    { "id": "t2-tab", "do": "wait", "title": "T2: the tab has the agent's name", "selector": "[role=\"tab\"] .sess-name", "text": "Claude Code", "shot": false },
+    { "id": "t2-running", "do": "wait", "title": "T2: while it works the Agents list says running", "selector": ".term-agent .sess-state", "text": "running" },
+    { "id": "t2-journal", "do": "wait", "title": "T2: its edit is live in the header, recorded as claude-code", "selector": "[data-testid=\"agent-task\"]", "text": "T2 Agent: rev 1 · Generating schematic · claude-code" },
+    { "id": "t2-waiting", "do": "wait", "title": "T2: when its screen stands still, the Agents list says waiting for input", "selector": ".term-agent .sess-state", "text": "waiting for input", "timeout": 45000 },
+    { "id": "t2-not-idle", "do": "absent", "title": "T2: the tab does not say idle", "selector": "[role=\"tab\"] .sess-state", "text": "idle", "shot": false },
+    { "id": "t2-close", "do": "click", "title": "T2: closing asks in words that fit every system", "selector": "button.sess-x", "expect": "[role=\"alertdialog\"][aria-label=\"Confirm close\"]", "expectText": "Close Claude Code? This stops claude. Unsaved work in it is lost." }
+  ]
+}

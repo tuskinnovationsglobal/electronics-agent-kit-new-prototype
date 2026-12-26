@@ -9,8 +9,32 @@ import "@xterm/xterm/css/xterm.css";
 import { term, type OutputEvent } from "./api";
 import { profileNow } from "../resourceProfile";
 
-interface Entry { t: Terminal; fit: FitAddon; search: SearchAddon; host: HTMLDivElement; seq: number; ready: boolean; pending: OutputEvent[] }
+interface Entry {
+  t: Terminal;
+  fit: FitAddon;
+  search: SearchAddon;
+  host: HTMLDivElement;
+  seq: number;
+  ready: boolean;
+  pending: OutputEvent[];
+  /** The size the PTY was last told. */
+  sent: string;
+  /** Called by the first fit: earlier output is replayed on a screen that has its real size. */
+  fitted: () => void;
+}
 const registry = new Map<number, Entry>();
+/** How long a replay waits for the first fit (a terminal in a hidden workspace is not laid out). */
+const FIT_WAIT_MS = 1000;
+let windowsBuild: number | null = null;
+
+/**
+ * On Windows the output comes from ConPTY, which keeps its own copy of the screen. xterm.js must know
+ * that, or it pulls lines back from its scrollback when the view grows and ends up some rows away
+ * from ConPTY: the cursor was drawn above the prompt.
+ */
+export function setWindowsBuild(build: number | null) {
+  windowsBuild = build;
+}
 let listening: Promise<unknown> | null = null;
 
 function ensureListener() {
@@ -31,14 +55,19 @@ function entry(id: number): Entry {
   ensureListener();
   // View scrollback follows the resource profile; the backend keeps its own 2 MiB ring per
   // session, so a redraw after reattach still has that much output.
-  const t = new Terminal({ scrollback: profileNow().scrollback_lines, cursorBlink: true, allowProposedApi: true, fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 14 });
+  const t = new Terminal({ scrollback: profileNow().scrollback_lines, cursorBlink: true, allowProposedApi: true, fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 14, ...(windowsBuild ? { windowsPty: { backend: "conpty" as const, buildNumber: windowsBuild } } : {}) });
   const fit = new FitAddon();
   const search = new SearchAddon();
   t.loadAddon(fit);
   t.loadAddon(search);
   const host = document.createElement("div");
   host.className = "xterm-host";
-  const en: Entry = { t, fit, search, host, seq: 0, ready: false, pending: [] };
+  let fitted = () => {};
+  const firstFit = new Promise<void>((done) => {
+    fitted = () => done();
+    setTimeout(fitted, FIT_WAIT_MS);
+  });
+  const en: Entry = { t, fit, search, host, seq: 0, ready: false, pending: [], sent: "", fitted };
   registry.set(id, en);
   t.onData((d) => void term.write(id, d).catch(() => {}));
   // Copy / paste on Ctrl+Shift+C / V (plain Ctrl+C stays an interrupt for the program).
@@ -55,7 +84,7 @@ function entry(id: number): Entry {
     }
     return true;
   });
-  void term.scrollback(id).then(
+  void firstFit.then(() => term.scrollback(id)).then(
     (sb) => {
       t.write(sb.data);
       en.seq = sb.seq;
@@ -106,7 +135,12 @@ export function XTermView({ id, focused, visible = true }: { id: number; focused
           }
           tries = 0;
           en.fit.fit();
-          void term.resize(id, en.t.cols, en.t.rows).catch(() => {});
+          en.fitted();
+          // Showing the workspace again fits it again; the same size must not make programs repaint.
+          const size = `${en.t.cols}x${en.t.rows}`;
+          if (size === en.sent) return;
+          en.sent = size;
+          void term.resize(id, en.t.cols, en.t.rows).catch(() => (en.sent = ""));
         } catch {
           /* not laid out yet */
         }

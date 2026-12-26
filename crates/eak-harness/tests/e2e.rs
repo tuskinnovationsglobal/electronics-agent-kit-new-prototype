@@ -57,6 +57,11 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     assert_eq!(code, 0, "{v}");
     let pid = v["project"]["id"].as_str().unwrap().to_string();
     assert_eq!(rev(&v), 0);
+    // A coding agent started in the folder is told that `eak` is its interface.
+    let notes = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
+    assert!(notes.contains("`eak guide`"), "{notes}");
+    let claude = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
+    assert!(claude.starts_with("@AGENTS.md"), "{claude}");
 
     // Discovery and context echo.
     let (_, tools) = eak(&dir, &["tools"]);

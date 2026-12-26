@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import css from "./styles.css?raw";
 import { IPC_COMMANDS } from "./api";
 import { TerminalWorkspace } from "./terminal/TerminalWorkspace";
-import type { CreateOptions, Overview, SessionInfo, Space, Tab } from "./terminal/api";
+import type { CreateOptions, Launcher, Overview, SessionInfo, Space, Tab } from "./terminal/api";
+import { shellChoices, shellLabel } from "./terminal/shells";
+
+const made = vi.hoisted(() => ({ options: [] as Record<string, unknown>[] }));
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     element?: HTMLElement;
     cols = 80;
     rows = 24;
+    constructor(o: Record<string, unknown>) { made.options.push(o); }
     loadAddon() {}
     onData() {}
     attachCustomKeyEventHandler() {}
@@ -36,7 +40,12 @@ let tabs: Tab[];
 let sessions: SessionInfo[];
 let focused: number | null;
 let nextId: number;
-let launchers: { name: string; command: string; path: string | null }[];
+let launchers: Launcher[];
+let shells: string[];
+let windowsBuild: number | null;
+
+const claude = (path: string | null): Launcher => ({ name: "claude", label: "Claude Code", command: "claude", path, agent_name: "claude-code", install: "curl -fsSL https://claude.ai/install.sh | bash" });
+const codex = (path: string | null): Launcher => ({ name: "codex", label: "Codex", command: "codex", path, agent_name: "codex", install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" });
 
 const session = (id: number, space: number, tab: number, state: SessionInfo["status"]["state"] = "idle", agent: string | null = null): SessionInfo => ({
   id,
@@ -57,6 +66,9 @@ beforeEach(() => {
   focused = null;
   nextId = 1;
   launchers = [];
+  shells = ["/bin/bash", "/bin/zsh"];
+  windowsBuild = null;
+  made.options.length = 0;
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
@@ -65,7 +77,7 @@ beforeEach(() => {
       case "terminal_overview":
         // A fresh copy per call, like the real IPC: the workspace memoises on array identity, and
         // this mock mutates its arrays in place when a terminal is created.
-        return structuredClone({ spaces, tabs, sessions, focused, layout_seq: 1 }) satisfies Overview;
+        return structuredClone({ spaces, tabs, sessions, focused, layout_seq: 1, windows_build: windowsBuild }) satisfies Overview;
       case "terminal_space_create": {
         const sp = { id: nextId++, name: String(args.name), root: String(args.root), project_id: null };
         spaces.push(sp);
@@ -81,6 +93,7 @@ beforeEach(() => {
           target.direction = o.direction ?? "row";
         } else tabs.push({ id: nextId++, space, name: null, direction: "row", panes: [id] });
         const s = session(id, space, target?.id ?? tabs[tabs.length - 1].id, "running");
+        if (o.name) s.name = o.name;
         sessions.push(s);
         focused = id;
         return s;
@@ -92,7 +105,7 @@ beforeEach(() => {
       case "terminal_scrollback":
         return { data: "", seq: 0 };
       case "terminal_shells":
-        return ["/bin/bash", "/bin/zsh"];
+        return shells;
       case "terminal_launchers":
         return launchers;
       default:
@@ -141,7 +154,10 @@ describe("terminal workspace", () => {
     render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
     await screen.findByRole("tab", { name: /bash 2/ });
     fireEvent.click(screen.getByRole("button", { name: "Close pane bash 2" }));
-    await screen.findByRole("alertdialog", { name: "Confirm close" });
+    const ask = await screen.findByRole("alertdialog", { name: "Confirm close" });
+    // One wording for every system: no Unix signal names.
+    expect(ask.textContent).toContain("This stops bash. Unsaved work in it is lost.");
+    expect(ask.textContent).not.toMatch(/SIG|hung up/);
     expect(calls.some((c) => c.cmd === "terminal_close")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Close and terminate" }));
     await waitFor(() => expect(calls.find((c) => c.cmd === "terminal_close")?.args).toEqual({ id: 2 }));
@@ -179,13 +195,13 @@ describe("terminal workspace", () => {
     await screen.findByRole("group", { name: "Empty pane" });
   });
 
-  // The default action opens a normal shell: no agent launcher bar, no agent command is ever sent.
-  it("the + control opens a normal shell tab and there is no agent launcher", async () => {
+  // The default action opens a normal shell: no agent command is sent unless Start is pressed.
+  it("the + control opens a normal shell tab without starting an agent", async () => {
+    launchers = [claude("/usr/bin/claude")];
     spaces = [{ id: 1, name: "Board", root: "/projects/board", project_id: null }];
     nextId = 2;
     render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
     await screen.findByText("Board");
-    expect(screen.queryByText(/New agent/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
     await waitFor(() => expect(calls.find((c) => c.cmd === "terminal_create")?.args.opts).toEqual({ space: 1 }));
     await screen.findByRole("tab", { name: /bash 2/ });
@@ -197,8 +213,80 @@ describe("terminal workspace", () => {
     render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
     await screen.findByText("Board");
     fireEvent.click(screen.getByRole("button", { name: "Choose shell" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "/bin/zsh" }));
+    const zsh = await screen.findByRole("menuitem", { name: "zsh" });
+    expect(zsh.title).toBe("/bin/zsh");
+    fireEvent.click(zsh);
     await waitFor(() => expect(calls.find((c) => c.cmd === "terminal_create")?.args.opts).toEqual({ space: 1, shell: "/bin/zsh" }));
+  });
+
+  // Regression: three Windows shells all read "C:\WINDOWS\..." in the menu.
+  it("shells are named, with the path as the tooltip", () => {
+    const git = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const found = ["C:\\WINDOWS\\system32\\cmd.exe", "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", git, "C:\\WINDOWS\\system32\\bash.exe"];
+    expect(shellChoices(found).map((s) => s.label)).toEqual(["Command Prompt", "PowerShell", "Git Bash", "Bash (WSL)"]);
+    expect(shellChoices(found)[2].path).toBe(git);
+    expect(shellLabel("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("PowerShell 7");
+    expect(shellChoices(["/bin/bash", "/opt/homebrew/bin/bash"]).map((s) => s.label)).toEqual(["bash (/bin)", "bash (/opt/homebrew/bin)"]);
+  });
+
+  it("Start opens a shell in the project folder and has the plain agent command typed in it", async () => {
+    launchers = [claude("/usr/bin/claude"), codex(null)];
+    render(<TerminalWorkspace visible project={project} newSpaceNonce={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start Claude Code here" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "terminal_space_create")?.args).toEqual({ name: "Board", root: "/projects/board" }));
+    const opts = { space: 1, name: "Claude Code", env: [["EAK_AGENT_NAME", "claude-code"]], run: "claude" };
+    await waitFor(() => expect(calls.find((c) => c.cmd === "terminal_create")?.args.opts).toEqual(opts));
+    await screen.findByRole("tab", { name: /Claude Code/ });
+    // The same from the toolbar once a terminal is open; a second tab gets its own name.
+    fireEvent.click(screen.getByRole("button", { name: /Start agent/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Start Claude Code here" }));
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "terminal_create")[1]?.args.opts).toEqual({ ...opts, name: "Claude Code 2" }));
+  });
+
+  it("an agent that is not installed shows its install command and nothing runs", async () => {
+    launchers = [claude(null), codex(null)];
+    spaces = [{ id: 1, name: "Board", root: "/projects/board", project_id: null }];
+    render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
+    await screen.findByText("curl -fsSL https://claude.ai/install.sh | bash");
+    await screen.findByText("curl -fsSL https://chatgpt.com/codex/install.sh | sh");
+    expect(screen.queryByRole("button", { name: /^Start (Claude|Codex)/ })).toBeNull();
+    expect(calls.some((c) => c.cmd === "terminal_create" || c.cmd === "terminal_run")).toBe(false);
+    // Installed meanwhile: found on request, without a restart of the app.
+    launchers = [claude("/usr/bin/claude"), codex(null)];
+    fireEvent.click(screen.getByRole("button", { name: "Look for Claude Code again" }));
+    await screen.findByRole("button", { name: "Start Claude Code here" });
+  });
+
+  it("with a terminal open, the toolbar shows the install command of a missing agent", async () => {
+    launchers = [claude(null)];
+    spaces = [{ id: 1, name: "Board", root: "/projects/board", project_id: null }];
+    tabs = [{ id: 3, space: 1, name: null, direction: "row", panes: [2] }];
+    sessions = [session(2, 1, 3, "idle")];
+    render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Start agent/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Claude Code is not installed/ }));
+    await screen.findByText("curl -fsSL https://claude.ai/install.sh | bash");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/install\.sh/)).toBeNull();
+  });
+
+  // Regression: on Windows the cursor was drawn two lines above the prompt after a resize, because
+  // xterm.js did not know its output came from ConPTY.
+  it("tells the terminal view which ConPTY it shows, on Windows only", async () => {
+    spaces = [{ id: 1, name: "Board", root: "/projects/board", project_id: null }];
+    tabs = [{ id: 3, space: 1, name: null, direction: "row", panes: [102] }];
+    sessions = [session(102, 1, 3, "idle")];
+    windowsBuild = 26300;
+    const first = render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
+    await waitFor(() => expect(made.options.length).toBe(1));
+    expect(made.options[0].windowsPty).toEqual({ backend: "conpty", buildNumber: 26300 });
+    first.unmount();
+    windowsBuild = null;
+    tabs = [{ id: 3, space: 1, name: null, direction: "row", panes: [103] }];
+    sessions = [session(103, 1, 3, "idle")];
+    render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
+    await waitFor(() => expect(made.options.length).toBe(2));
+    expect(made.options[1]).not.toHaveProperty("windowsPty");
   });
 
   it("Agents lists only detected agent sessions with their place and state, and a click navigates", async () => {
@@ -216,19 +304,19 @@ describe("terminal workspace", () => {
     const list = await screen.findByRole("region", { name: "Agents" });
     // The plain shell (session 2) is never shown as an agent.
     expect(within(list).getAllByRole("button")).toHaveLength(2);
-    const claude = within(list).getByRole("button", { name: /claude/ });
-    expect(claude.textContent).toContain("Power / Review / pane 1");
-    expect(claude.textContent).toContain("working");
-    expect(within(list).getByRole("button", { name: /codex/ }).textContent).toContain("blocked");
-    fireEvent.click(claude);
+    const entry = within(list).getByRole("button", { name: /claude/ });
+    expect(entry.textContent).toContain("Power / Review / pane 1");
+    expect(entry.textContent).toContain("running");
+    expect(within(list).getByRole("button", { name: /codex/ }).textContent).toContain("waiting for input");
+    fireEvent.click(entry);
     await waitFor(() => expect(calls.some((c) => c.cmd === "terminal_focus" && c.args.id === 7)).toBe(true));
   });
 
-  it("with no detected agent the list says EAK never starts one", async () => {
+  it("with no detected agent the list says how one starts, and what EAK never does", async () => {
     spaces = [{ id: 1, name: "Board", root: "/projects/board", project_id: null }];
     render(<TerminalWorkspace visible project={null} newSpaceNonce={0} />);
     const list = await screen.findByRole("region", { name: "Agents" });
-    expect(list.textContent).toContain("never starts, installs or configures an agent");
+    expect(list.textContent).toContain("starts an agent only when you press Start, and never installs or configures one");
   });
 
   it("tabs: rename, close and reorder go through the backend", async () => {

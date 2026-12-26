@@ -50,6 +50,22 @@ pub fn canonical(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The command line asks for one answer without a conversation (`claude -p "..."`,
+/// `codex exec ...`, `opencode run ...`): such a run never waits for a person.
+pub fn one_shot(agent: &str, argv: &[String]) -> bool {
+    let has = |words: &[&str]| argv.iter().skip(1).any(|a| words.contains(&a.as_str()));
+    match agent {
+        // `-p` is `--profile` here.
+        "codex" => has(&["exec", "e"]),
+        "opencode" => has(&["run"]),
+        "claude" | "gemini" | "qwen" | "copilot" | "cursor-agent" | "kimi" => {
+            has(&["-p", "--print", "--prompt"])
+        }
+        "amp" => has(&["-x", "--execute"]),
+        _ => false,
+    }
+}
+
 fn lookup_name(name: &str) -> String {
     let mut name = name.trim().to_lowercase();
     for suffix in [".exe", ".cmd", ".bat", ".ps1", ".js"] {
@@ -69,7 +85,19 @@ fn basename(path: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical;
+    use super::{canonical, one_shot};
+
+    #[test]
+    fn one_shot_runs_are_told_from_conversations() {
+        let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(one_shot("claude", &v("claude.exe -p question")));
+        assert!(one_shot("claude", &v("node cli.js --print question")));
+        assert!(!one_shot("claude", &v("claude --resume")));
+        assert!(one_shot("codex", &v("codex exec question")));
+        assert!(!one_shot("codex", &v("codex -p work")));
+        assert!(one_shot("opencode", &v("opencode run question")));
+        assert!(!one_shot("claude", &[]));
+    }
 
     #[test]
     fn aliases_paths_and_launcher_suffixes_map_to_one_label() {

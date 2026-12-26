@@ -24,7 +24,7 @@ Request `{"token": "...", "method": "session.run", "params": {"id": 1, "command"
 | `space.create` / `space.rename` / `space.close` | `root`, `name?` / `id`, `name` / `id` | space; close terminates its sessions |
 | `tab.move` | `id` (tab), `index` | - |
 | `tab.rename` | `id` (tab), `name` (empty restores the default) | - |
-| `session.create` | `space?`, `cwd?`, `shell?`, `command?` (argv), `name?`, `cols?`, `rows?` | session |
+| `session.create` | `space?`, `cwd?`, `shell?`, `command?` (argv), `name?`, `env?`, `run?` (a command typed once the shell shows its prompt), `cols?`, `rows?` | session |
 | `session.split` | `id`, `direction` (`row`/`column`), create params | session |
 | `session.get` | `id` | session with `status` |
 | `session.send_input` | `id`, `text` (exact bytes; `\r` is Enter) | - |
@@ -50,14 +50,15 @@ close | report | release` (`eak-term --help`). Exit code 2 when `wait` times out
 - Agents report their own state with `session.report_state` and hand back with `session.release`.
 - Extra agent CLIs: `terminal-agents.json` in the app config dir,
   `[{"name": "my-agent", "command": "my-agent --flag"}]`; installed ones are recognised in
-  status (the desktop UI no longer shows launcher buttons; run the CLI yourself in a terminal).
+  status and get a Start button in the Terminal workspace, which types `command` into a new shell.
 - Settings › AI tools (ADR-0054) can open Claude Code, Codex, OpenCode or Gemini CLI, or their
-  own sign-in, as a new tab here; such sessions also get `EAK_AGENT_NAME` and `EAK_TASK_ID`. The
-  Terminal workspace itself still has no launcher buttons.
+  own sign-in, as a new tab here; such sessions also get `EAK_AGENT_NAME` and `EAK_TASK_ID`. A shell
+  opened with a Start button gets `EAK_AGENT_NAME`.
 
 ## Session context contract
 Every session exports `EAK_SESSION_ID`, `EAK_PROJECT_DIR` (its space root) and, for project
-spaces, `EAK_PROJECT_ID`. `EAK_HARNESS_SOCKET` / `EAK_HARNESS_TOKEN_FILE` are not set yet.
+spaces, `EAK_PROJECT_ID`. A harness call that names no agent is recorded under the agent CLI in
+front of its terminal (ADR-0019, amendment).
 
 ## Session environment
 
@@ -67,6 +68,12 @@ session variables (`DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `SS
 the Windows system variables, and `EAK_*`. Variables that look like credentials (`*_TOKEN`, `*_KEY`,
 `*_SECRET`, `*PASSWORD*`, ...) are dropped even under an allowed prefix. Agent CLIs keep their native
 auth because their config files live under `HOME`.
+
+New shells print a short welcome text: the project and its revision, how to start an agent, and the
+names (never the values) of the credential variables that were withheld. On Windows the shell prints
+it itself (Command Prompt, PowerShell, Git Bash; other shells start without it).
+
+The user's own install folders (`~/.local/bin`, npm's global folder, ...) are added at the end of `PATH`.
 
 Opt-in passthrough: set `EAK_TERMINAL_PASSTHROUGH_ENV=NAME1,NAME2` in the environment that launches EAK
 to pass those named variables to every session. Variables given explicitly in a session spec or by the

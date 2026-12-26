@@ -26,9 +26,10 @@ Frontend (apps/desktop/src/terminal)
 ## Session lifecycle
 - **Shells:** the user's `$SHELL` on Linux/macOS, `%COMSPEC%` on Windows by default; any
   installed shell can be chosen (`/etc/shells`, or `pwsh`/`powershell`/`cmd`/`bash` on `PATH`
-  on Windows). The default action (the tab strip "+", Ctrl+Shift+T) opens a normal shell. EAK
-  has no agent launcher: the user types the CLI they installed themselves. EAK never bundles,
-  installs, configures or authenticates an agent.
+  and Git Bash on Windows). The default action (the tab strip "+", Ctrl+Shift+T) opens a normal
+  shell. A Start button (`StartAgent.tsx`) opens a shell in the project folder and types the plain
+  command of an installed agent CLI; for a missing one it shows the vendor's install command. EAK
+  never bundles, installs, configures or authenticates an agent.
 - **Switching workspaces / reloading the window:** sessions are owned by the backend and keep
   running; views reattach to them.
 - **Closing a session:** confirmation when its process is still running, then SIGHUP to the
@@ -45,11 +46,13 @@ Frontend (apps/desktop/src/terminal)
 |---|---|
 | idle | shell is the terminal's foreground process group (Unix) |
 | running | another foreground job, or the session's own program, is alive |
-| waiting_for_input | Linux: kernel reports the foreground process asleep in a terminal read; else a labelled heuristic (output stopped at a question) |
+| waiting_for_input | Linux: kernel reports the foreground process asleep in a terminal read; else a labelled heuristic (output stopped at a question, or the screen of an agent CLI stands still) |
 | blocked | an agent reported it through the API |
 | completed / failed | exit code 0 / non-zero, signal, or spawn error |
 | ended | listed from the previous run; no process |
-Windows has no foreground process group: idle there is a labelled heuristic (quiet output).
+Windows has no foreground process group: idle there is a labelled heuristic (quiet output),
+never used while an agent CLI is in front. A one-shot agent run (`claude -p`, `codex exec`) is running
+until it ends. macOS gives no program names, so agents are not recognised there.
 
 ## Context contract
 Sessions export `EAK_SESSION_ID`, `EAK_PROJECT_DIR`, `EAK_PROJECT_ID` (project spaces) and
@@ -90,8 +93,8 @@ Sessions export `EAK_SESSION_ID`, `EAK_PROJECT_DIR`, `EAK_PROJECT_ID` (project s
 ### Agent states and their limits
 | Shown | From |
 |---|---|
-| working | the session's process is running a foreground job |
-| blocked | the kernel/PTY says it waits for input, or the agent reported it via the API |
+| running | the session's process is running a foreground job |
+| waiting for input | the kernel/PTY says it waits for input, its screen stands still, or the agent reported it via the API |
 | idle | the shell is the terminal's foreground process (Unix) |
 | done | the process exited (0 or non-zero) |
 | unknown | restored from a previous run, or only a quiet-output heuristic (Windows idle) |

@@ -18,12 +18,14 @@ mod agents;
 pub mod api;
 mod proc_info;
 mod text;
+mod welcome;
 
 pub use text::strip_ansi;
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -37,6 +39,8 @@ const QUIET: Duration = Duration::from_millis(1500);
 const HISTORY: usize = 200;
 /// Quiet time before `wait --until idle` trusts an idle state.
 const SETTLE: Duration = Duration::from_millis(400);
+/// How long [`CreateOptions::run`] waits for a new shell's prompt before it types anyway.
+const PROMPT_WAIT: Duration = Duration::from_secs(10);
 
 pub type SessionId = u64;
 pub type TabId = u64;
@@ -192,6 +196,9 @@ pub struct Overview {
     pub focused: Option<SessionId>,
     /// Increases whenever tabs, panes, focus or names change.
     pub layout_seq: u64,
+    /// Windows build number (`None` elsewhere). A terminal view must know which ConPTY it shows:
+    /// ConPTY keeps its own screen, so the view may not move lines by itself on a resize.
+    pub windows_build: Option<u32>,
 }
 
 /// Output pushed to the UI as it arrives. `data` is always whole UTF-8 characters.
@@ -204,6 +211,9 @@ pub struct OutputEvent {
 }
 
 pub type OutputSink = Arc<dyn Fn(OutputEvent) + Send + Sync>;
+
+/// Lines printed at the top of a new shell opened in the given space folder.
+pub type Welcome = Arc<dyn Fn(&Path) -> Vec<String> + Send + Sync>;
 
 /// What `wait` waits for.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -273,6 +283,7 @@ pub struct Manager {
     manifest: Option<PathBuf>,
     /// Extra environment for every session (e.g. the control-API location).
     base_env: Mutex<Vec<(String, String)>>,
+    welcome: Mutex<Option<Welcome>>,
 }
 
 /// Options for [`Manager::create`].
@@ -294,6 +305,10 @@ pub struct CreateOptions {
     pub command: Option<Vec<String>>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// Type this command, then Enter, once the new shell shows its prompt (a visible command the
+    /// user asked for, such as `claude`).
+    #[serde(default)]
+    pub run: Option<String>,
     /// Put the new session in a pane next to this one instead of a new tab.
     #[serde(default)]
     pub split_of: Option<SessionId>,
@@ -366,7 +381,9 @@ pub fn available_shells() -> Vec<String> {
     #[cfg(windows)]
     let candidates: Vec<String> = ["pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe"]
         .iter()
-        .filter_map(|s| find_on_path(s).map(|p| p.display().to_string()))
+        .filter_map(|s| find_on_path(s))
+        .chain(git_bash())
+        .map(|p| p.display().to_string())
         .collect();
     #[cfg(not(windows))]
     let candidates: Vec<String> = std::fs::read_to_string("/etc/shells")
@@ -383,6 +400,21 @@ pub fn available_shells() -> Vec<String> {
         }
     }
     out
+}
+
+/// Git Bash, which the Git for Windows installer leaves off `PATH` (only `git.exe` is on it).
+#[cfg(windows)]
+fn git_bash() -> Option<PathBuf> {
+    let beside_git = find_on_path("git.exe")
+        .and_then(|g| g.parent().and_then(Path::parent).map(Path::to_path_buf));
+    let installed = [("PROGRAMFILES", "Git"), ("LOCALAPPDATA", "Programs\\Git")]
+        .into_iter()
+        .filter_map(|(var, dir)| std::env::var_os(var).map(|r| PathBuf::from(r).join(dir)));
+    beside_git
+        .into_iter()
+        .chain(installed)
+        .map(|root| root.join("bin").join("bash.exe"))
+        .find(|p| p.is_file())
 }
 
 /// Look a program up on `PATH` (with `PATHEXT` on Windows).
@@ -529,12 +561,18 @@ impl Session {
         let shell_at_prompt = self.is_shell() && fg_pid.is_some() && fg_pid == live.pid;
         let quiet = self.last_output.elapsed() >= QUIET;
         // Which agent is in front: its own report names it best, then its command line.
-        let agent = match (&self.report, shell_at_prompt) {
-            (Some(r), false) => Some(r.agent.clone().unwrap_or_else(|| r.source.clone())),
-            _ if shell_at_prompt => None,
-            _ => fg_pid
+        let detected = match (&self.report, shell_at_prompt) {
+            (None, false) => fg_pid
                 .or(live.pid)
                 .and_then(|p| proc_info::agent(p, agents)),
+            _ => None,
+        };
+        let one_shot = detected
+            .as_ref()
+            .is_some_and(|(name, argv)| agents::one_shot(name, argv));
+        let agent = match (&self.report, shell_at_prompt) {
+            (Some(r), false) => Some(r.agent.clone().unwrap_or_else(|| r.source.clone())),
+            _ => detected.map(|(name, _)| name),
         };
         let with_fg = |s: Status| Status {
             foreground: fg_name.clone(),
@@ -563,6 +601,14 @@ impl Session {
                 "shell at its prompt".into(),
             ));
         }
+        // A one-shot run (`claude -p "..."`) prints nothing until it is done and asks nothing.
+        if let (Some(a), true) = (&agent, one_shot) {
+            return with_fg(st(
+                State::Running,
+                Source::Process,
+                format!("{a} is working on one request and prints its answer at the end"),
+            ));
+        }
         if let Some(pid) = fg_pid {
             if quiet && proc_info::reading_terminal(pid) {
                 return with_fg(st(
@@ -579,6 +625,15 @@ impl Session {
                 "output stopped at what looks like a question".into(),
             ));
         }
+        // An agent's own screen moves while it works (a spinner, a timer) and stands still when it
+        // waits for a person. It is never idle: the shell has not got its prompt back.
+        if let (Some(a), true) = (&agent, quiet) {
+            return with_fg(st(
+                State::WaitingForInput,
+                Source::Heuristic,
+                format!("the screen of {a} stands still, so it probably waits for you"),
+            ));
+        }
         if fg_pid.is_none() && quiet && self.is_shell() {
             return with_fg(st(
                 State::Idle,
@@ -588,7 +643,7 @@ impl Session {
         }
         if quiet && cfg!(windows) {
             // ConPTY cannot tell whether a program is blocked reading the terminal; a quiet
-            // program (an agent waiting at its prompt) is labelled idle by heuristic.
+            // program is labelled idle by heuristic.
             let who = fg_name.as_deref().unwrap_or("the program");
             return with_fg(st(
                 State::Idle,
@@ -682,6 +737,7 @@ impl Manager {
             sink,
             manifest,
             base_env: Mutex::new(Vec::new()),
+            welcome: Mutex::new(None),
         });
         m.restore_manifest();
         m
@@ -802,6 +858,11 @@ impl Manager {
     /// Environment added to every session started from now on.
     pub fn set_base_env(&self, env: Vec<(String, String)>) {
         *self.base_env.lock().unwrap_or_else(|e| e.into_inner()) = env;
+    }
+
+    /// What new shells print first (project, how to start an agent, which variables are withheld).
+    pub fn set_welcome(&self, welcome: Welcome) {
+        *self.welcome.lock().unwrap_or_else(|e| e.into_inner()) = Some(welcome);
     }
 
     /// Extra agent executables to recognise (e.g. from a user's agents file), added to
@@ -1054,7 +1115,10 @@ impl Manager {
                 tab
             }
         };
-        let name = opts.name.unwrap_or_else(|| default_name(&spec.program, id));
+        let name = opts.name.unwrap_or_else(|| {
+            let names = g.sessions.values().filter(|s| s.space == space);
+            default_name(&spec.program, names.map(|s| s.name.as_str()))
+        });
         let mut s = new_session(name, space, tab, spec);
         s.size = PtySize {
             rows: opts.rows.unwrap_or(24).max(2),
@@ -1067,21 +1131,56 @@ impl Manager {
         g.focused = Some(id);
         self.bump(&mut g);
         let info = g.sessions[&id].info(id, &g.agents);
+        // Nothing the shell printed is counted yet: its output needs the lock held here.
+        let since = g.sessions[&id].seq;
         drop(g);
         self.changed.notify_all();
+        if let Some(command) = opts.run {
+            let me = Arc::clone(self);
+            std::thread::spawn(move || {
+                me.wait_for_prompt(id, since);
+                // An error means the session was closed or its shell ended: nothing to type into.
+                let _ = me.run(id, &command);
+            });
+        }
         Ok(info)
+    }
+
+    /// Wait until a new shell printed something and then sits still at its prompt, at most
+    /// [`PROMPT_WAIT`]. Input typed earlier is not lost, but the shell would echo it twice.
+    fn wait_for_prompt(&self, id: SessionId, since: u64) {
+        let end = Instant::now() + PROMPT_WAIT;
+        while Instant::now() < end {
+            {
+                let g = self.lock();
+                let Some(s) = g.sessions.get(&id).filter(|s| s.exit.is_none()) else {
+                    return;
+                };
+                let new = usize::try_from(s.seq - since).unwrap_or(usize::MAX);
+                let text = strip_ansi(&String::from_utf8_lossy(&s.tail(new)));
+                if !text.trim().is_empty()
+                    && s.last_output.elapsed() >= SETTLE
+                    && s.status(&g.agents).state == State::Idle
+                {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Spawn the session's process (first start or restart). Errors are recorded on the
     /// session as a `failed` status rather than returned, so a bad shell path is visible.
-    fn start(self: &Arc<Self>, g: &mut Inner, id: SessionId) {
+    /// Returns the welcome text it put at the top of the output itself.
+    fn start(self: &Arc<Self>, g: &mut Inner, id: SessionId) -> String {
+        let welcome = self.welcome_lines(g, id);
         let base_env = self
             .base_env
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let Some(s) = g.sessions.get_mut(&id) else {
-            return;
+            return String::new();
         };
         s.generation += 1;
         s.exit = None;
@@ -1092,7 +1191,15 @@ impl Manager {
         s.started_at = now_secs();
         s.last_output = Instant::now();
         let generation = s.generation;
-        match spawn(&s.spec, s.size, id, &base_env) {
+        // ConPTY keeps its own copy of the screen and repaints it, so on Windows the shell has to
+        // print the text. A Unix terminal has no such copy: the text goes straight to the output.
+        let (by_shell, text) = if cfg!(windows) {
+            (welcome, String::new())
+        } else {
+            let text: String = welcome.iter().map(|l| format!("{l}\r\n")).collect();
+            (Vec::new(), s.push_output(text.as_bytes()))
+        };
+        match spawn(&s.spec, s.size, id, &base_env, &by_shell) {
             Ok((live, reader, child)) => {
                 s.live = Some(live);
                 let me = Arc::clone(self);
@@ -1105,6 +1212,23 @@ impl Manager {
                 s.spawn_error = Some(e);
             }
         }
+        text
+    }
+
+    /// The welcome lines for a shell session, made safe to hand to any shell.
+    fn welcome_lines(&self, g: &Inner, id: SessionId) -> Vec<String> {
+        let welcome = self
+            .welcome
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let (Some(f), Some(s)) = (welcome, g.sessions.get(&id).filter(|s| s.is_shell())) else {
+            return Vec::new();
+        };
+        let Some(space) = g.spaces.iter().find(|sp| sp.id == s.space) else {
+            return Vec::new();
+        };
+        f(&space.root).iter().map(|l| welcome::plain(l)).collect()
     }
 
     fn pump(&self, id: SessionId, generation: u64, mut reader: Box<dyn Read + Send>) {
@@ -1178,6 +1302,7 @@ impl Manager {
                 .collect(),
             focused: g.focused,
             layout_seq: g.layout_seq,
+            windows_build: proc_info::windows_build(),
         }
     }
 
@@ -1252,12 +1377,17 @@ impl Manager {
     pub fn resize(&self, id: SessionId, cols: u16, rows: u16) -> Result<(), String> {
         let mut g = self.lock();
         let s = g.sessions.get_mut(&id).ok_or_else(|| no_session(id))?;
-        s.size = PtySize {
+        let size = PtySize {
             rows: rows.max(2),
             cols: cols.max(10),
             pixel_width: 0,
             pixel_height: 0,
         };
+        // A resize to the same size still makes ConPTY and full-screen programs repaint.
+        if size == s.size {
+            return Ok(());
+        }
+        s.size = size;
         if let Some(live) = &s.live {
             live.master.resize(s.size).map_err(|e| e.to_string())?;
         }
@@ -1304,9 +1434,10 @@ impl Manager {
         let mut g = self.lock();
         let s = g.sessions.get_mut(&id).ok_or_else(|| no_session(id))?;
         s.pending_utf8.clear();
-        let text = s.push_output(b"\r\n\x1b[2m--- restarted ---\x1b[0m\r\n");
-        let seq = s.seq;
-        self.start(&mut g, id);
+        let mut text = s.push_output(b"\r\n\x1b[2m--- restarted ---\x1b[0m\r\n");
+        text.push_str(&self.start(&mut g, id));
+        // The new process's output waits for the lock held here, so it is not counted yet.
+        let seq = g.sessions[&id].seq;
         g.layout_seq += 1;
         let info = g.sessions[&id].info(id, &g.agents);
         drop(g);
@@ -1503,7 +1634,8 @@ fn new_session(name: String, space: SpaceId, tab: TabId, spec: Spec) -> Session 
     }
 }
 
-fn default_name(p: &Program, id: SessionId) -> String {
+/// `cmd 1`, `cmd 2`, `powershell 1`: each kind counts by itself, from 1, among `taken`.
+fn default_name<'a>(p: &Program, taken: impl Iterator<Item = &'a str>) -> String {
     let prog = match p {
         Program::Shell { path } => path.clone().unwrap_or_else(default_shell),
         Program::Command { argv } => argv[0].clone(),
@@ -1512,7 +1644,11 @@ fn default_name(p: &Program, id: SessionId) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or(prog);
-    format!("{base} {id}")
+    let last = taken
+        .filter_map(|n| n.strip_prefix(&base)?.trim_start().parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{base} {}", last + 1)
 }
 
 fn no_space(id: SpaceId) -> String {
@@ -1615,6 +1751,64 @@ fn inherited_env(
     .collect()
 }
 
+/// Credential variables set for EAK that its terminals do not get: names only, sorted. EAK's own
+/// variables are not the user's and are left out.
+pub fn withheld_variables() -> Vec<String> {
+    withheld(
+        std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()),
+        &std::env::var(PASSTHROUGH_VAR).unwrap_or_default(),
+    )
+}
+
+fn withheld(names: impl Iterator<Item = String>, passthrough: &str) -> Vec<String> {
+    let mut out: Vec<String> = names
+        .filter(|n| looks_secret(n) && !n.to_ascii_uppercase().starts_with("EAK_"))
+        .filter(|n| {
+            !passthrough
+                .split(',')
+                .any(|p| p.trim().eq_ignore_ascii_case(n))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// User-level install folders that a GUI app's `PATH` often lacks but a login shell has.
+pub fn user_bin_dirs() -> Vec<PathBuf> {
+    let home = home_dir();
+    let mut out: Vec<PathBuf> = [
+        ".local/bin",
+        ".opencode/bin",
+        ".bun/bin",
+        ".npm-global/bin",
+        ".cargo/bin",
+        ".deno/bin",
+        "bin",
+    ]
+    .iter()
+    .map(|d| home.join(d))
+    .collect();
+    if cfg!(windows) {
+        out.extend(std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm")));
+    }
+    out
+}
+
+/// A session's `PATH`: EAK's own programs, what EAK was started with, then the user install
+/// folders that are missing from it (a CLI installed while EAK runs is found there).
+fn session_path(first: Option<&Path>, path: Option<OsString>, last: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = first.map(Path::to_path_buf).into_iter().collect();
+    if let Some(p) = path {
+        out.extend(std::env::split_paths(&p));
+    }
+    for d in last {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
 /// The `eak` CLI installed with the app: next to the running executable (Linux and Windows
 /// installs), else the per-user launcher directory the installer writes to (`~/.local/bin`,
 /// macOS). `None` in development builds, where nothing is injected.
@@ -1642,12 +1836,21 @@ fn spawn(
     size: PtySize,
     id: SessionId,
     base_env: &[(String, String)],
+    welcome: &[String],
 ) -> Result<Spawned, String> {
     let pair = native_pty_system()
         .openpty(size)
         .map_err(|e| e.to_string())?;
+    let mut shell_env = Vec::new();
     let mut cmd = match &spec.program {
-        Program::Shell { path } => CommandBuilder::new(path.clone().unwrap_or_else(default_shell)),
+        Program::Shell { path } => {
+            let shell = path.clone().unwrap_or_else(default_shell);
+            let (args, env) = welcome::printed_by(&shell, welcome);
+            shell_env = env;
+            let mut c = CommandBuilder::new(shell);
+            c.args(args);
+            c
+        }
         Program::Command { argv } => {
             let mut c = CommandBuilder::new(&argv[0]);
             c.args(&argv[1..]);
@@ -1663,15 +1866,17 @@ fn spawn(
         cmd.env(k, v);
     }
     // Agents in the terminal need the `eak` CLI / MCP harness installed with the app.
-    if let Some(cli) = find_cli() {
-        let dir = cli.parent().map(Path::to_path_buf).unwrap_or_default();
-        let mut paths = vec![dir];
-        if let Some(p) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&p));
-        }
-        if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("PATH", joined);
-        }
+    let cli = find_cli();
+    let user_dirs = user_bin_dirs().into_iter().filter(|d| d.is_dir()).collect();
+    let paths = session_path(
+        cli.as_deref().and_then(Path::parent),
+        std::env::var_os("PATH"),
+        user_dirs,
+    );
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
+    }
+    if let Some(cli) = cli {
         cmd.env("EAK_CLI", cli);
     }
     cmd.env("TERM", "xterm-256color");
@@ -1679,7 +1884,7 @@ fn spawn(
     cmd.env("EAK_TERMINAL", "1");
     cmd.env("EAK_TERMINAL_SESSION_ID", id.to_string());
     cmd.env("EAK_SESSION_ID", id.to_string());
-    for (k, v) in base_env.iter().chain(&spec.env) {
+    for (k, v) in shell_env.iter().chain(base_env).chain(&spec.env) {
         cmd.env(k, v);
     }
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
@@ -1746,6 +1951,58 @@ mod tests {
             assert!(!got.contains(&k.to_string()), "{k} must be dropped");
         }
         assert!(names("github_token, OPENAI_API_KEY").contains(&"GITHUB_TOKEN".to_string()));
+    }
+
+    #[test]
+    fn withheld_variables_are_the_users_credentials_by_name() {
+        let names = || {
+            [
+                "PATH",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+                "EAK_HARNESS_TOKEN_FILE",
+            ]
+            .into_iter()
+            .map(String::from)
+        };
+        assert_eq!(
+            withheld(names(), ""),
+            ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+        );
+        // A variable the user lets through is not withheld.
+        assert_eq!(withheld(names(), "openai_api_key"), ["ANTHROPIC_API_KEY"]);
+    }
+
+    #[test]
+    fn default_names_count_per_kind_from_one() {
+        let shell = |p: &str| Program::Shell {
+            path: Some(p.into()),
+        };
+        let taken = ["cmd 1", "powershell 1", "cmd 2", "Claude Code"];
+        let name = |p: &str, t: &[&'static str]| default_name(&shell(p), t.iter().copied());
+        assert_eq!(name("cmd", &[]), "cmd 1");
+        assert_eq!(name("cmd", &taken), "cmd 3");
+        assert_eq!(name("powershell", &taken), "powershell 2");
+        assert_eq!(name("/bin/zsh", &taken), "zsh 1");
+    }
+
+    #[test]
+    fn session_path_puts_eak_first_and_adds_missing_user_folders_last() {
+        let p = |s: &str| PathBuf::from(s);
+        let path = std::env::join_paths([p("/usr/bin"), p("/home/u/bin")]).unwrap();
+        assert_eq!(
+            session_path(
+                Some(Path::new("/opt/eak")),
+                Some(path),
+                vec![p("/home/u/bin"), p("/home/u/.local/bin")]
+            ),
+            [
+                p("/opt/eak"),
+                p("/usr/bin"),
+                p("/home/u/bin"),
+                p("/home/u/.local/bin")
+            ]
+        );
     }
 
     #[test]

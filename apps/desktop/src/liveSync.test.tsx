@@ -10,6 +10,7 @@ import { App } from "./App";
 import { ercResult, fixture } from "./fixture.test-data";
 import { domainReport } from "./domain.test-data";
 import { acceptsSnapshot, exactChange, isStale, needsRefetch, REVISION_EVENT, withSavedChecks, type RevisionChange } from "./revisionSync";
+import { registerWorkspace } from "./shell/registry";
 import { shellCmd } from "./shell.test-data";
 import type { CheckResult, EngineEvent } from "./types";
 
@@ -139,6 +140,21 @@ describe("workspace live synchronisation", () => {
     // PCB changed: the airwires are recomputed, the schematic-level classification is not.
     await waitFor(() => expect(count("connectivity")).toBe(airwires + 1));
     expect(count("domain_classification")).toBe(classifications);
+  });
+
+  // Regression: the terminal header said "rev 0" until the app closed, whatever the revision was.
+  it("tells the other workspaces the revision on screen, not the one the project was opened at", async () => {
+    const off = registerWorkspace({ id: "probe", label: "Probe", render: (c) => <p>probe at rev {c.revision}</p> });
+    try {
+      await openFromRecent();
+      fireEvent.click(screen.getByRole("button", { name: "Probe" }));
+      await screen.findByText("probe at rev 7");
+      revision = 8;
+      await announce(ev({ areas: ["pcb"] }));
+      await screen.findByText("probe at rev 8");
+    } finally {
+      off();
+    }
   });
 
   it("skips derived refetches when nothing they read changed", async () => {
