@@ -24,6 +24,9 @@ pub enum CircuitBlock {
     InputProtection(InputProtection),
     HalfBridge(HalfBridge),
     CurrentSense(CurrentSense),
+    LowSideSwitch(LowSideSwitch),
+    OptoInput(OptoInput),
+    Rs485Port(Rs485Port),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -303,6 +306,47 @@ pub struct CurrentSense {
     pub bidirectional: Option<bool>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LowSideSwitch {
+    pub load_v: f64,
+    pub current_a: f64,
+    pub drive_v: f64,
+    #[serde(default)]
+    pub inductive: Option<bool>,
+    #[serde(default)]
+    pub mosfet: Option<String>,
+    #[serde(default)]
+    pub gate_ohm: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptoInput {
+    pub input_v: f64,
+    pub supply_v: f64,
+    #[serde(default)]
+    pub current_a: Option<f64>,
+    #[serde(default)]
+    pub forward_v: Option<f64>,
+    #[serde(default)]
+    pub pullup_ohm: Option<f64>,
+    #[serde(default)]
+    pub optocoupler: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rs485Port {
+    pub supply_v: f64,
+    #[serde(default)]
+    pub transceiver: Option<String>,
+    #[serde(default)]
+    pub terminate: Option<bool>,
+    #[serde(default)]
+    pub bias: Option<bool>,
+}
+
 impl CircuitBlock {
     /// The serde tag, which is the id the catalogue lists.
     pub fn kind(&self) -> &'static str {
@@ -319,6 +363,9 @@ impl CircuitBlock {
             CircuitBlock::InputProtection(_) => "input_protection",
             CircuitBlock::HalfBridge(_) => "half_bridge",
             CircuitBlock::CurrentSense(_) => "current_sense",
+            CircuitBlock::LowSideSwitch(_) => "low_side_switch",
+            CircuitBlock::OptoInput(_) => "opto_input",
+            CircuitBlock::Rs485Port(_) => "rs485_port",
         }
     }
 
@@ -400,6 +447,21 @@ impl CircuitBlock {
                 current_a: 10.0,
                 supply_v: 3.3,
                 ..CurrentSense::default()
+            }),
+            CircuitBlock::LowSideSwitch(LowSideSwitch {
+                load_v: 24.0,
+                current_a: 1.0,
+                drive_v: 5.0,
+                ..LowSideSwitch::default()
+            }),
+            CircuitBlock::OptoInput(OptoInput {
+                input_v: 24.0,
+                supply_v: 3.3,
+                ..OptoInput::default()
+            }),
+            CircuitBlock::Rs485Port(Rs485Port {
+                supply_v: 3.3,
+                ..Rs485Port::default()
             }),
         ]
     }
@@ -772,6 +834,68 @@ pub const CATALOGUE: &[BlockInfo] = &[
             GND,
         ],
         parts: "current-sense amplifier (pins IN+, IN-, OUT, VS, GND, optional REF) and a shunt",
+    },
+    BlockInfo {
+        kind: "low_side_switch",
+        title: "Low-side load switch",
+        summary: "N-channel MOSFET that switches a relay, solenoid, motor, fan or LED strip to ground, with gate resistor, gate pull-down and flyback diode.",
+        params: &[
+            req("load_v", "V", "highest load supply voltage"),
+            req("current_a", "A", "highest load current"),
+            req("drive_v", "V", "high level of the signal at the gate, e.g. 3.3 from an MCU"),
+            opt("inductive", ParamType::Boolean, "", "flyback diode across the load; default true. false only for a purely resistive load on short wires"),
+            opt("mosfet", ParamType::Text, "", "library id of the N-channel MOSFET; default: the smallest one that carries voltage and current"),
+            num("gate_ohm", "Ω", "gate resistor; default 100"),
+        ],
+        ports: &[
+            port("in", "", NetKind::Signal, "gate signal, high switches the load on"),
+            port("load", "", NetKind::Signal, "low end of the load"),
+            port("vload", "", NetKind::Supply, "load supply, the diode's other end; a port only with inductive"),
+            GND,
+        ],
+        parts: "N-channel MOSFET, diode",
+    },
+    BlockInfo {
+        kind: "opto_input",
+        title: "Isolated digital input",
+        summary: "Optocoupler input for 12 V or 24 V signals: series resistor sized for current and power, reverse-voltage diode and output pull-up. Low while energised.",
+        params: &[
+            req("input_v", "V", "nominal input voltage when on"),
+            req("supply_v", "V", "logic supply of the output"),
+            num("current_a", "A", "LED current; default 5 mA"),
+            num("forward_v", "V", "LED forward voltage; default 1.2"),
+            num("pullup_ohm", "Ω", "output pull-up; default 10 kΩ"),
+            opt("optocoupler", ParamType::Text, "", "library id; default PC817_DIP-4"),
+        ],
+        ports: &[
+            port("in_pos", "", NetKind::Signal, "input, positive wire"),
+            port("in_neg", "", NetKind::Signal, "input return, not the board's ground"),
+            port("vcc", "", NetKind::Supply, "logic supply"),
+            GND,
+            port("out", "", NetKind::Signal, "logic output, low while the input is on"),
+        ],
+        parts: "optocoupler (pins A, K, C, E), 1N4148W_SOD-123",
+    },
+    BlockInfo {
+        kind: "rs485_port",
+        title: "RS-485 port",
+        summary: "Half-duplex transceiver with bypass, 120 Ω termination, defined receive state while the controller resets, and optional bus bias.",
+        params: &[
+            req("supply_v", "V", "transceiver supply; compare it with the part's datasheet"),
+            opt("transceiver", ParamType::Text, "", "library id of a half-duplex transceiver; default LTC2850_SOIC-8, a 3.3 V part"),
+            opt("terminate", ParamType::Boolean, "", "120 Ω across the bus; default true, false for a node that is not at an end"),
+            opt("bias", ParamType::Boolean, "", "resistors that hold an idle bus at 0.2 V; default false, one node of a bus only"),
+        ],
+        ports: &[
+            port("a", "", NetKind::Signal, "bus line A"),
+            port("b", "", NetKind::Signal, "bus line B"),
+            port("txd", "", NetKind::Signal, "data to send"),
+            port("rxd", "", NetKind::Signal, "received data"),
+            port("transmit", "", NetKind::Signal, "high: send, low: receive (DE and /RE joined)"),
+            port("vcc", "", NetKind::Supply, "transceiver supply"),
+            GND,
+        ],
+        parts: "RS-485 transceiver (pins RO, /RE, DE, DI, A, B, VCC, GND)",
     },
 ];
 

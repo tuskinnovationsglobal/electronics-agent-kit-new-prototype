@@ -696,6 +696,14 @@ fn net_of(e: &Engine, refdes: &str, pin: &str) -> String {
     hit.map(|h| h.0).unwrap_or_default()
 }
 
+/// The net of a pin written `REFDES.PIN`.
+fn net_at(e: &Engine, pin: &str) -> String {
+    let hit = topology(e)
+        .into_iter()
+        .find(|(_, pins)| pins.iter().any(|p| p == pin));
+    hit.unwrap_or_else(|| panic!("{pin} is on no net")).0
+}
+
 fn part_of(e: &Engine, refdes: &str) -> String {
     let mut all = e.project().schematic.symbols.values();
     all.find(|s| s.refdes == refdes)
@@ -798,5 +806,72 @@ fn current_sense_keeps_the_sense_lines_apart_from_the_current() {
     assert_eq!(net_of(&e, "U1", "IN+"), net_of(&e, "R1", "S1"));
     assert_eq!(net_of(&e, "U1", "IN-"), net_of(&e, "R1", "S2"));
     assert_ne!(net_of(&e, "R1", "I1"), net_of(&e, "R1", "S1"));
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn low_side_switch_is_off_when_undriven_and_clamps_the_coil() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(12));
+    for (part, pin, net) in [
+        ("Q1", "D", "Q1_LOAD"),
+        ("Q1", "S", "GND"),
+        ("Q1", "G", "Q1_GATE"),
+        ("D1", "K", "24V"),
+        ("D1", "A", "Q1_LOAD"),
+    ] {
+        assert_eq!(net_of(&e, part, pin), net, "{part}.{pin}");
+    }
+    assert_eq!(net_at(&e, "R2.1"), "Q1_GATE");
+    assert_eq!(net_at(&e, "R2.2"), "GND");
+    assert_no_erc_errors(&e);
+}
+
+#[test]
+fn opto_input_limits_the_led_current_and_keeps_the_sides_apart() {
+    let mut e = engine();
+    add(&mut e, CircuitBlock::examples().swap_remove(13));
+    // (24 V - 1.2 V) / 5 mA = 4.56 kΩ, 4.7 kΩ in E24: 111 mW in a 250 mW size.
+    assert_values(&e, &[("R1", "4.7k"), ("R2", "10k")]);
+    assert_eq!(part_of(&e, "R1"), "R_1206");
+    assert_eq!(net_of(&e, "D1", "K"), net_of(&e, "U1", "A"));
+    assert_eq!(net_of(&e, "D1", "A"), net_of(&e, "U1", "K"));
+    assert_ne!(net_of(&e, "U1", "K"), net_of(&e, "U1", "E"));
+    assert_no_erc_errors(&e);
+    // Too little LED current for the pull-up is refused.
+    let weak = CircuitBlock::OptoInput(OptoInput {
+        input_v: 24.0,
+        supply_v: 3.3,
+        current_a: Some(0.0005),
+        ..OptoInput::default()
+    });
+    let r = add_bound(&mut engine(), weak, &[]);
+    assert!(format!("{:?}", r.error).contains("may not pull"), "{r:?}");
+}
+
+#[test]
+fn rs485_port_listens_until_told_and_ends_the_line() {
+    let mut e = engine();
+    let block = CircuitBlock::Rs485Port(Rs485Port {
+        supply_v: 3.3,
+        bias: Some(true),
+        ..Rs485Port::default()
+    });
+    add(&mut e, block);
+    assert_eq!(net_of(&e, "U1", "DE"), net_of(&e, "U1", "nRE"));
+    // Pull-down of the direction, receiver pull-up, termination, then the two bias resistors.
+    assert_values(
+        &e,
+        &[
+            ("R1", "10k"),
+            ("R2", "10k"),
+            ("R3", "120"),
+            ("R4", "430"),
+            ("R5", "430"),
+        ],
+    );
+    assert_eq!(net_at(&e, "R1.2"), "GND");
+    assert_eq!(net_at(&e, "R4.2"), net_of(&e, "U1", "A"));
+    assert_eq!(net_at(&e, "R5.1"), net_of(&e, "U1", "B"));
     assert_no_erc_errors(&e);
 }

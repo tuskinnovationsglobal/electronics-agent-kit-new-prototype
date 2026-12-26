@@ -54,6 +54,16 @@ impl Series {
             .unwrap_or(v))
     }
 
+    /// The largest series value that is not above `v`.
+    pub fn at_most(self, v: f64) -> Result<f64, BlockError> {
+        let all = self.around(v)?;
+        Ok(all
+            .into_iter()
+            .rev()
+            .find(|x| *x <= v * (1.0 + 1e-9))
+            .unwrap_or(v))
+    }
+
     /// The smallest series value that is not below `v`.
     pub fn at_least(self, v: f64) -> Result<f64, BlockError> {
         let all = self.around(v)?;
@@ -115,6 +125,8 @@ mod tests {
         assert!(close(Series::E24.nearest(1850.0).unwrap(), 1800.0));
         assert!(close(Series::E24.at_least(130.0).unwrap(), 130.0));
         assert!(close(Series::E24.at_least(131.0).unwrap(), 150.0));
+        assert!(close(Series::E24.at_most(465.0).unwrap(), 430.0));
+        assert!(close(Series::E24.at_most(100.0).unwrap(), 100.0));
         assert!(close(Series::E24.at_least(9500.0).unwrap(), 10_000.0));
         assert!(close(Series::E96.nearest(31_000.0).unwrap(), 30_900.0));
         assert!(close(Series::E6.nearest(100e-9).unwrap(), 100e-9));
