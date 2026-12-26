@@ -1,6 +1,6 @@
 // PCB editor: board outline, zones, tracks, vias and footprints from the snapshot, with
 // tools that turn clicks into typed engine commands (outline, move, route, via, delete).
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api } from "./api";
 import { Canvas, type DragHandler } from "./Canvas";
 import { isTyping, type EditCtx } from "./EditContext";
@@ -10,10 +10,12 @@ import * as P from "./tools/pcb/selection";
 import * as O from "./tools/pcb/outline";
 import { OutlinePanel } from "./tools/pcb/OutlinePanel";
 import * as D from "./tools/pcb/drawTools";
-import { layerCountOptions, layerKey, layerName, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
+import { activeLayerOf, layerCountOptions, layerKey, layerName, planeFill, sameLayer, stackLayers, viaKind, viaLayers } from "./layers";
 import { stepLayer, useLayerView, type LayerView } from "./layerView";
 import { isLockKind, lockProblem, objectLocked, pickableOn } from "./layerLock";
 import { focusBounds, type Focus } from "./pcbFocus";
+import { netBounds, netInfo, netShort, padBounds } from "./pcbNet";
+import { publishPcbSelection, takePcbReveal, usePcbRevealSeq, type PcbSelection } from "./pcbProbe";
 import {
   draftLength,
   draftShoved,
@@ -41,30 +43,41 @@ import {
   widthPresetValue,
   type RouteDraft,
 } from "./routeTool";
-import type { BendMode, BoardGeometry, Command, ConflictMode, CopperLayer, DrawLayer, FillView, Id, PadGeom, Point, RouteStepReport, Snapshot } from "./types";
-import { isActiveEditor, useDocId, useRegisterTools } from "./shell/viewState";
+import type { BendMode, BoardGeometry, Command, ConflictMode, CopperLayer, DrawLayer, FillView, FootprintGeom, Id, PadGeom, Point, RouteStepReport, Snapshot } from "./types";
+import { canvasControls, isActiveEditor, useDocId, useRegisterTools } from "./shell/viewState";
 import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
 import { pcbRenderer } from "./render/flag";
-import { buildPcbScene, fillPath } from "./render/pcbScene";
+import { buildPcbScene, copperDrawOrder, drawnFill, fillPath, INACTIVE_ALPHA, ZONE_DIM_ALPHA } from "./render/pcbScene";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
+import { netMarks, netObjects, NET_VEIL_ALPHA } from "./render/netHighlight";
 import { ATTR_KIND, PickIndex } from "./render/pick";
 import { whenConfirmed } from "./confirm";
 import type { OverlayItem, OverlayScene, RenderObject } from "./render/types";
 
 /** Canvas picking tolerance in screen pixels. */
 const PICK_PX = 3;
+/** A press released within this many pixels that moved nothing was a click by an unsteady hand. */
+const JITTER_PX = 10;
+
+/** One object a click can select. `pad`: a pad of footprint `id`. */
+interface Hit {
+  kind: "footprint" | "track" | "via" | "zone";
+  id: Id;
+  pad?: string;
+}
+const hitKey = (h: Hit) => `${h.kind}:${h.id}:${h.pad ?? ""}`;
+const ofPart = (h: Hit) => h.kind === "footprint";
 
 interface Props {
   snapshot: Snapshot;
   selected: Id | null;
-  onSelect: (symbolId: Id) => void;
-  /** A net picked in the schematic or a list, highlighted here by its name. */
+  /** The symbol whose footprint (or pad) was picked; null when the PCB selection holds no part. */
+  onSelect: (symbolId: Id | null) => void;
+  /** A net picked in another view, by name: highlighted here in place of what was selected. */
   probeNet?: string | null;
-  /** The user cleared the selection here (empty board, Esc): what other views share goes too. */
-  onClear?: () => void;
   edit?: EditCtx;
   /** Symbols an AI proposal would touch (their footprints are drawn dashed). */
   aiPreview?: Id[];
@@ -102,13 +115,15 @@ const CAPTURE = mmToNm(0.8);
 const gate = (reason: string | null, title: string) => ({ disabled: reason !== null, title: reason ?? title });
 /** Tools under which pressing on a footprint and dragging moves it (instead of panning). */
 const MOVE_TOOLS: Tool[] = ["select", "move"];
-type Drag = { mode: "move" | "marquee"; from: Point; to: Point; additive: boolean };
+/** `ids`: the footprints a move drags. */
+type Drag = { mode: "move" | "marquee"; from: Point; to: Point; additive: boolean; ids: Id[] };
 const poly = (pts: Point[]) => pts.map((p) => toView(p).join(",")).join(" ");
 
 const hit = (e: { target: EventTarget }, attr: string): string | null =>
   e.target instanceof Element ? (e.target.closest(`[${attr}]`)?.getAttribute(attr) ?? null) : null;
 
-function Pad({ pad, active }: { pad: PadGeom; active?: boolean }) {
+/** `colour`: the layer colour of an SMD pad; absent for a through-hole pad (the multi-layer colour). */
+function Pad({ pad, active, colour }: { pad: PadGeom; active?: boolean; colour?: string }) {
   const [x, y] = toView(pad.position);
   const w = mm(pad.size_x);
   const h = mm(pad.size_y);
@@ -117,7 +132,7 @@ function Pad({ pad, active }: { pad: PadGeom; active?: boolean }) {
   const dr = mm(pad.drill ?? 0) / 2;
   const [[ax, ay], [bx, by]] = pad.slot ? [toView(pad.slot[0]), toView(pad.slot[1])] : [[x, y], [x, y]];
   return (
-    <g className={`pad ${pad.kind}${bare ? " npth" : ""}${active ? " net-active" : ""}`} data-pad={pad.number}>
+    <g className={`pad ${pad.kind}${bare ? " npth" : ""}${active ? " net-active" : ""}`} data-pad={pad.number} style={colour ? { color: colour } : undefined}>
       <title>{`pad ${pad.number}${pad.net ? ` · ${pad.net}` : ""}`}</title>
       <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={r} ry={r} />
       {pad.drill !== null && !pad.slot && <circle className="drill" cx={x} cy={y} r={dr} />}
@@ -155,7 +170,7 @@ function segOutline(x1: number, y1: number, x2: number, y2: number, w: number): 
     .join(" ");
 }
 
-export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet = null, onClear, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
+export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
   const ownView = useLayerView(null);
   const lv = layerView ?? ownView;
   // Layer locks (C1): nothing on a locked layer can be selected, and no command that would change
@@ -189,7 +204,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   // SVG view: copper off the active layer (or on a locked one) lets the pointer through.
   const offLayer = (l: CopperLayer) => layerKey(l) !== activeKey || lv.locked.has(layerKey(l));
   // The active layer must exist in the current stackup (it may have been removed).
-  const layer: CopperLayer = order.find((o) => layerKey(o) === lv.active) ?? order[0] ?? "top";
+  const layer: CopperLayer = activeLayerOf(order, lv.active);
   const setLayer = lv.setActive;
   const layerColour = lv.colourOf;
   const [zoneClearance, setZoneClearance] = useState("");
@@ -262,21 +277,25 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   const [copperSel, setCopperSel] = useState<{ kind: "via" | "zone"; id: Id } | null>(null);
   const selVia = copperSel?.kind === "via" && !objectLocked(snapshot, locks, "via", copperSel.id) ? pcb.vias[copperSel.id] : undefined;
   const selZone = copperSel?.kind === "zone" && !objectLocked(snapshot, locks, "zone", copperSel.id) ? pcb.zones[copperSel.id] : undefined;
-  // Net highlight: selecting a track lights every track, via and zone of its net.
-  const pickedNet = selTrack?.net ?? selVia?.net ?? selZone?.net ?? null;
-  const hiNet = selTrack?.net ?? probeNet;
+  // Select tool: one pad, or a whole net (from the Design manager, the inspector or a cross-probe).
+  const [padSel, setPadSel] = useState<{ footprint: Id; pad: string } | null>(null);
+  const [netSel, setNetSel] = useState<string | null>(null);
+  const padOwner = padSel && !objectLocked(snapshot, locks, "footprint", padSel.footprint) ? snapshot.geometry.footprints.find((f) => f.id === padSel.footprint) : undefined;
+  const selPad = padOwner?.pads.find((p) => p.number === padSel?.pad);
+  // Net highlight: a selected track, via or pad lights everything of its net, on every layer.
+  const hiNet = (selTrack?.net ?? selVia?.net ?? selPad?.net ?? netSel) || null;
   const netHit = (net: string) => (hiNet !== null && net === hiNet ? " net-hit" : "");
   const routeNet = draft?.net ?? null;
 
-  const pads = snapshot.geometry.footprints.flatMap((f) => f.pads.map((p) => ({ at: p.position, net: p.net })));
-  const trackEnds = Object.values(pcb.tracks).flatMap((t) => [
-    { at: t.a, net: t.net },
-    { at: t.b, net: t.net },
-  ]);
-  const targets = [...pads, ...trackEnds];
-  const nets = [...new Set([...pads.map((p) => p.net), ...Object.values(pcb.tracks).map((t) => t.net)])]
-    .filter((n): n is string => !!n)
-    .sort();
+  const { targets, nets } = useMemo(() => {
+    const pads = snapshot.geometry.footprints.flatMap((f) => f.pads.map((p) => ({ at: p.position, net: p.net })));
+    const trackEnds = Object.values(pcb.tracks).flatMap((t) => [
+      { at: t.a, net: t.net },
+      { at: t.b, net: t.net },
+    ]);
+    const targets = [...pads, ...trackEnds];
+    return { targets, nets: [...new Set(targets.map((t) => t.net))].filter((n): n is string => !!n).sort() };
+  }, [snapshot]);
   const [grid] = useGridConfig("pcb");
   // Snap step in nm; with snap off, points and moves land on whole nanometres.
   const GRID = snapStepNm(grid);
@@ -288,40 +307,16 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   // elsewhere (explorer, schematic cross-probe, findings).
   const [selRaw, setSel] = useState<Id[]>([]);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const pressed = useRef<Id | null>(null);
-  // A part or net picked in another view replaces what was picked here: an old pick never hides it.
-  const reported = useRef<Id | null>(selected);
-  const onSelect = (id: Id) => {
-    reported.current = id;
-    onSelectProp(id);
-  };
-  const dropPick = () => {
-    setSel([]);
-    setTrackSel(null);
-    setCopperSel(null);
-  };
-  useEffect(() => {
-    if (selected === reported.current) return;
-    reported.current = selected;
-    if (selected) dropPick();
-    else setSel([]);
-  }, [selected]);
-  const lastProbe = useRef(probeNet);
-  useEffect(() => {
-    const was = lastProbe.current;
-    lastProbe.current = probeNet;
-    if (probeNet ? probeNet !== pickedNet : was && pickedNet === was) dropPick();
-  }, [probeNet]);
-  const clearAll = () => {
-    dropPick();
-    reported.current = null;
-    onClear?.();
-  };
-  const footprint = snapshot.geometry.footprints.find((f) => f.symbol_id === selected);
+  // The unselected footprint a press landed on; it becomes the selection once the pointer drags it.
+  const pressed = useRef<{ ids: Id[]; id: Id } | null>(null);
+  // The shared symbol selection the user cleared here (Esc, a click on empty board): it no longer
+  // stands in for a PCB selection, even while the rest of the app still holds it.
+  const [dismissed, setDismissed] = useState<Id | null>(null);
+  const footprint = selected !== null && selected !== dismissed ? snapshot.geometry.footprints.find((f) => f.symbol_id === selected) : undefined;
   const pruned = P.prune(selRaw, snapshot);
   const fpLocked = (id: Id) => objectLocked(snapshot, locks, "footprint", id);
   // A picked track, via or zone replaces the cross-probed footprint (Delete must not take it too).
-  const sel = (pruned.length ? pruned : footprint && !trackSel && !copperSel ? [footprint.id] : []).filter((id) => !fpLocked(id));
+  const sel = (pruned.length ? pruned : footprint && !trackSel && !copperSel && !padSel && !netSel ? [footprint.id] : []).filter((id) => !fpLocked(id));
   const one = sel.length === 1 ? snapshot.geometry.footprints.find((f) => f.id === sel[0]) : undefined;
   const lockedCount = sel.filter((id) => pcb.footprints[id]?.locked).length;
   // Footprint edits (R, F, the selection bar) belong to the Select and Move tools only.
@@ -396,10 +391,76 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     if (cmd) void edit.execute(cmd);
   };
 
-  const reset = () => {
-    dispatch({ type: "cancel" });
+  // Who made the selection (published for followers), the last symbol this view reported itself,
+  // and the last click (a further click at the same place takes the next object under it).
+  const origin = useRef<PcbSelection["origin"]>("external");
+  const reported = useRef<Id | null>(selected);
+  const [clicks, setClicks] = useState(0);
+  const lastClick = useRef<{ x: number; y: number; keys: string; i: number } | null>(null);
+  const report = (symbol: Id | null) => {
+    reported.current = symbol;
+    if (symbol !== null) setDismissed(null);
+    onSelect(symbol);
+  };
+  /** Nothing but footprints stays selected. */
+  const clearCopper = () => {
+    lastClick.current = null;
     setTrackSel(null);
     setCopperSel(null);
+    setPadSel(null);
+    setNetSel(null);
+  };
+  const clearSelection = () => {
+    clearCopper();
+    setSel([]);
+    setDismissed(selected);
+    report(null);
+  };
+  /** Select exactly this object. A part or pad is also the shared symbol selection. */
+  const selectHit = (h: Hit) => {
+    clearCopper();
+    setSel(ofPart(h) && h.pad === undefined ? [h.id] : []);
+    if (ofPart(h)) {
+      if (h.pad !== undefined) setPadSel({ footprint: h.id, pad: h.pad });
+      report(snapshot.geometry.footprints.find((g) => g.id === h.id)?.symbol_id ?? null);
+      return;
+    }
+    if (h.kind === "track") {
+      setTrackSel(h.id);
+      const t = pcb.tracks[h.id];
+      if (t) setTrackWidthText((t.width / 1_000_000).toString());
+    } else if (h.kind === "via" || h.kind === "zone") setCopperSel({ kind: h.kind, id: h.id });
+    report(null);
+  };
+  // A symbol selected elsewhere replaces what is selected here; the echo of our own report does not.
+  useEffect(() => {
+    if (selected === reported.current) return;
+    reported.current = selected;
+    origin.current = "external";
+    clearCopper();
+    setSel([]);
+    setDismissed(null);
+  }, [selected]);
+  // So does a net; when the other view drops the net it shared, the highlight goes too.
+  const lastProbe = useRef<string | null>(null);
+  useEffect(() => {
+    const was = lastProbe.current;
+    lastProbe.current = probeNet;
+    if (probeNet === was || probeNet === hiNet) return;
+    if (probeNet === null) {
+      if (netSel === was) setNetSel(null);
+      return;
+    }
+    origin.current = "external";
+    clearCopper();
+    setSel([]);
+    setDismissed(selected);
+    setNetSel(probeNet);
+  }, [probeNet]);
+
+  const reset = () => {
+    dispatch({ type: "cancel" });
+    clearCopper();
     setProposal(null);
     setCorners([]);
     setPicked(null);
@@ -409,6 +470,17 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     reset();
     setTool(t);
   };
+  // A zone picked in the Layers panel's zone list (its layer is made active there) is selected here.
+  const zonePick = lv.zonePick;
+  const seenPick = useRef(zonePick);
+  useEffect(() => {
+    if (!zonePick || seenPick.current === zonePick) return;
+    seenPick.current = zonePick;
+    choose("select");
+    setSel([]);
+    origin.current = "external"; // the user is working in the Layers panel: it stays in view
+    setCopperSel({ kind: "zone", id: zonePick.id });
+  }, [zonePick]);
   useRegisterTools(docId, (t) => {
     const hit = TOOLS.find(([id]) => id === t);
     if (hit) choose(hit[0]);
@@ -418,6 +490,46 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     onStatus?.({ layer, gridMm: grid.spacingMm });
   }, [layer, onStatus, grid.spacingMm]);
 
+  // Cross-probe in: select, highlight and zoom to what another view asked for (`pcbProbe.ts`).
+  const revealSeq = usePcbRevealSeq();
+  useEffect(() => {
+    const r = takePcbReveal();
+    if (!r) return;
+    if (draft) return edit?.notify("Finish or cancel the current route first.");
+    const t = r.target;
+    const fp =
+      t.kind === "component"
+        ? snapshot.geometry.footprints.find((f) => f.id === t.ref || f.symbol_id === t.ref || f.refdes === t.ref)
+        : t.kind === "pad"
+          ? snapshot.geometry.footprints.find((f) => f.id === t.footprintId && f.pads.some((p) => p.number === t.pad))
+          : undefined;
+    const bounds = t.kind === "net" ? netBounds(snapshot, t.name) : !fp ? null : t.kind === "pad" ? padBounds(snapshot, fp.id, t.pad) : focusBounds(snapshot, [fp.id], null);
+    if (!bounds) return edit?.notify(`${t.kind === "net" ? `Net ${t.name}` : t.kind === "pad" ? `Pad ${t.pad}` : t.ref} is not on the PCB.`);
+    if (tool !== "select") choose("select");
+    origin.current = "probe";
+    if (fp) selectHit({ kind: "footprint", id: fp.id, pad: t.kind === "pad" ? t.pad : undefined });
+    else if (t.kind === "net") {
+      clearCopper();
+      setSel([]);
+      setNetSel(t.name);
+      report(null);
+    }
+    if (r.zoom !== false) canvasControls(docId)?.zoomTo(bounds);
+  }, [revealSeq]);
+  // Cross-probe out: publish what is selected, and again on every click.
+  const published: Omit<PcbSelection, "seq" | "origin"> = {
+    footprints: (padOwner && selPad ? [padOwner.id] : sel).flatMap((id) => {
+      const f = snapshot.geometry.footprints.find((g) => g.id === id);
+      return f ? [{ id, symbolId: f.symbol_id, refdes: f.refdes }] : [];
+    }),
+    pad: padOwner && selPad ? `${padOwner.refdes}.${selPad.number}` : null,
+    net: hiNet,
+    empty: !sel.length && !selTrack && !selVia && !selZone && !selPad && !netSel,
+  };
+  const publishedKey = JSON.stringify([published, selTrack?.id, copperSel, clicks]);
+  useEffect(() => publishPcbSelection({ ...published, origin: origin.current }), [publishedKey]);
+  useEffect(() => () => publishPcbSelection(null), []);
+
   /** Submit a selection edit as one engine command (a `Batch` when there are several). */
   const submit = (commands: Command[], label: string) => {
     if (!edit || !commands.length) return;
@@ -425,8 +537,8 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   };
   const fps = (n: number) => `${n} footprint${n === 1 ? "" : "s"}`;
   /** Warn when locked footprints were left out of a move-type edit. */
-  const lockedNote = () => {
-    const n = P.movable(snapshot, sel).locked;
+  const lockedNote = (ids = sel) => {
+    const n = P.movable(snapshot, ids).locked;
     if (n && edit) edit.notify(`${fps(n)} locked; unlock to move.`);
   };
   // Selection actions, shared by the selection bar and the keyboard shortcuts.
@@ -518,7 +630,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   const startRoute = (n: string, at: Point) => {
     if (locks.has(layerKey(layer))) return edit?.notify(`${layerName(layer)} is locked: unlock it in the Layers panel, or make another layer active.`);
     setNet(n);
-    setTrackSel(null);
+    clearCopper();
     dispatch({ type: "start", net: n, layer, at, mode, width: widthFromMm(widthText), conflict, via: parseVia(viaChoice) });
   };
   // F2: everything the PCB has selected (the picked track, via or zone and the footprints) is
@@ -541,8 +653,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     if (!cmd) return edit.notify(locked ? `${fps(locked)} locked; unlock to delete.` : "Nothing is selected on the PCB.");
     const go = () => {
       if (locked) edit.notify(`${fps(locked)} locked; left in place.`);
-      setTrackSel(null);
-      setCopperSel(null);
+      clearCopper();
       setSel([]);
       void edit.execute(cmd);
     };
@@ -571,7 +682,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
       .catch((err) => edit.notify(`DRC failed: ${String(err)}`));
   };
   const unrouted = airwires ?? [];
-  const queue = nextConnections(unrouted, snapshot.geometry.footprints, snapshot.project.constraints);
+  const queue = useMemo(() => nextConnections(airwires ?? [], snapshot.geometry.footprints, snapshot.project.constraints), [airwires, snapshot]);
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
@@ -600,7 +711,8 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
       reset();
       setDrag(null);
       setVdrag(null);
-      clearAll();
+      origin.current = "canvas";
+      clearSelection();
     }
     else if (e.key === "Enter" && tool === "route") finishRoute();
     else if (e.key === "Backspace" && tool === "route") dispatch({ type: "back" });
@@ -623,32 +735,64 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     return () => window.removeEventListener("keydown", h);
   }, []);
 
-  // Select tool: a click selects exactly the footprint under the pointer (Shift adds, Ctrl/Cmd
-  // toggles; empty board clears). Pressing on a footprint and dragging moves the selection
-  // (Select and Move tools); pressing an unselected footprint first makes it the selection, so
-  // only it moves. A drag on empty board draws a marquee (Select) or pans (other tools).
-  const selectClick = (e: React.PointerEvent, x: number, y: number) => {
-    const id = hitAt(e, "data-footprint-id", x, y);
-    const justPicked = pressed.current;
-    pressed.current = null;
+  /**
+   * Everything a click can select at the view point, best first (`PickIndex.stack`), without what is
+   * on a locked layer. The SVG fallback knows only the element under the pointer, on the active layer.
+   */
+  const stackAt = (e: { target: EventTarget }, x: number, y: number): Hit[] => {
+    const free = (h: Hit) => !objectLocked(snapshot, locks, h.kind, h.id);
+    if (picker)
+      return picker
+        .stack(x, y, { tol: PICK_PX / (scaleRef.current > 0 ? scaleRef.current : 10), activeLayer: activeKey })
+        .flatMap(({ ref, object }): Hit[] => (isLockKind(ref.kind) ? [{ kind: ref.kind, id: ref.id, pad: object.pad }] : []))
+        .filter(free);
+    const via = hit(e, "data-via-id");
+    const track = hit(e, "data-track-id");
+    const zone = hit(e, "data-zone-id");
+    const part = hit(e, "data-footprint-id");
+    const h: Hit | null = via
+      ? { kind: "via", id: via }
+      : track
+        ? { kind: "track", id: track }
+        : part
+          ? { kind: "footprint", id: part, pad: hit(e, "data-pad") ?? undefined }
+          : zone
+            ? { kind: "zone", id: zone }
+            : null;
+    return h && free(h) && pickableOn(snapshot, h.kind, h.id, activeKey) ? [h] : [];
+  };
+  // Select tool: a click selects exactly the object under the pointer (a track, via or pad lights
+  // its net); a further click at the same place takes the next object under it. Shift adds and
+  // Ctrl/Cmd toggles footprints; an empty click clears. It never waits for a running command, since
+  // it changes nothing in the design. Pressing on a footprint and dragging moves the selection (or
+  // that footprint, when it was not selected); a drag from anywhere else draws a marquee.
+  const selectClick = (e: { target: EventTarget; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, x: number, y: number) => {
+    origin.current = "canvas";
+    setClicks((n) => n + 1);
+    const stack = stackAt(e, x, y);
     const mode = P.pickMode(e);
-    // Copper under the pointer when no footprint is: a via (drawn above tracks), a track, a zone.
-    const viaId = id ? null : hitAt(e, "data-via-id", x, y);
-    const trackId = id || viaId ? null : hitAt(e, "data-track-id", x, y);
-    const zoneId = id || viaId || trackId ? null : hitAt(e, "data-zone-id", x, y);
-    setTrackSel(trackId);
-    setCopperSel(viaId ? { kind: "via", id: viaId } : zoneId ? { kind: "zone", id: zoneId } : null);
-    if (viaId || zoneId) return setSel([]);
-    if (trackId) {
-      const t = pcb.tracks[trackId];
-      if (t) setTrackWidthText((t.width / 1_000_000).toString());
-      return setSel([]);
+    if (mode !== "replace") {
+      const part = stack.find(ofPart);
+      if (!part) return;
+      const next = P.pick(sel, part.id, mode);
+      if (!next.length) return clearSelection();
+      clearCopper();
+      setSel(next);
+      return report(snapshot.geometry.footprints.find((g) => g.id === next[next.length - 1])?.symbol_id ?? null);
     }
-    if (!id) return mode === "replace" ? clearAll() : setSel(sel);
-    if (justPicked === id) return;
-    setSel(P.pick(sel, id, mode));
-    const f = snapshot.geometry.footprints.find((g) => g.id === id);
-    if (f) onSelect(f.symbol_id);
+    if (!stack.length) return clearSelection();
+    const keys = stack.map(hitKey).join("|");
+    const last = lastClick.current;
+    const near = PICK_PX / (scaleRef.current > 0 ? scaleRef.current : 10);
+    const i = last && last.keys === keys && Math.hypot(x - last.x, y - last.y) <= near ? (last.i + 1) % stack.length : 0;
+    selectHit(stack[i]);
+    lastClick.current = { x, y, keys, i };
+  };
+  /** The footprint a press would drag: the selected one under the pointer, else the one a click picks. */
+  const dragTarget = (e: { target: EventTarget }, x: number, y: number): Id | null => {
+    const stack = stackAt(e, x, y);
+    const h = stack.find((o) => ofPart(o) && sel.includes(o.id)) ?? stack[0];
+    return h && ofPart(h) ? h.id : null;
   };
   const dragHandler: DragHandler = {
     start: (x, y, e) => {
@@ -664,23 +808,29 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
         setVdrag({ i: Number(vi), to: snapPoint(at, GRID, [], CAPTURE).point });
         return true;
       }
-      const id = hitAt(e, "data-footprint-id", x, y);
+      const id = tool === "select" ? dragTarget(e, x, y) : hitAt(e, "data-footprint-id", x, y);
       pressed.current = null;
       if (!id && tool !== "select") return false;
-      if (id && !sel.includes(id)) {
-        pressed.current = id;
-        setSel(P.pick(sel, id, P.pickMode(e) === "replace" ? "replace" : "add"));
-        const f = snapshot.geometry.footprints.find((g) => g.id === id);
-        if (f) onSelect(f.symbol_id);
-      }
-      setDrag({ mode: id ? "move" : "marquee", from: at, to: at, additive: P.pickMode(e) !== "replace" });
+      const additive = P.pickMode(e) !== "replace";
+      const ids = !id ? [] : sel.includes(id) ? sel : P.pick(sel, id, additive ? "add" : "replace");
+      if (id && !sel.includes(id)) pressed.current = { ids, id };
+      setDrag({ mode: id ? "move" : "marquee", from: at, to: at, additive, ids });
       return true;
     },
     move: (x, y) => {
       if (vdrag) return setVdrag({ ...vdrag, to: snapPoint(fromView(x, y), GRID, [], CAPTURE).point });
+      // The press became a drag: the footprint it landed on is what is being moved.
+      const p = pressed.current;
+      if (p) {
+        pressed.current = null;
+        origin.current = "canvas";
+        clearCopper();
+        setSel(p.ids);
+        report(snapshot.geometry.footprints.find((g) => g.id === p.id)?.symbol_id ?? null);
+      }
       setDrag((d) => d && { ...d, to: fromView(x, y) });
     },
-    end: (x, y) => {
+    end: (x, y, e) => {
       if (vdrag) {
         const v = vdrag;
         setVdrag(null);
@@ -695,14 +845,23 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
       setDrag(null);
       if (!d) return;
       const to = fromView(x, y);
+      const [fx, fy] = toView(d.from);
+      const jitter = Math.hypot(x - fx, y - fy) * (scaleRef.current > 0 ? scaleRef.current : 10) < JITTER_PX;
       if (d.mode === "marquee") {
         const found = P.marquee(snapshot, P.rectOf(d.from, to)).filter((id) => !fpLocked(id));
-        setSel(d.additive ? [...sel, ...found.filter((f) => !sel.includes(f))] : found);
+        if (jitter && !found.length) return selectClick(e, fx, fy);
+        origin.current = "canvas";
+        if (!d.additive) {
+          clearSelection();
+          setSel(found);
+        } else setSel([...sel, ...found.filter((f) => !sel.includes(f))]);
         return;
       }
       setPicked(null);
-      lockedNote();
-      submit(P.moveCommands(snapshot, sel, snapDelta(d.from, to)), `Move ${fps(sel.length)}`);
+      const delta = snapDelta(d.from, to);
+      if (tool === "select" && jitter && delta.x === 0 && delta.y === 0) return selectClick(e, fx, fy);
+      lockedNote(d.ids);
+      submit(P.moveCommands(snapshot, d.ids, delta), `Move ${fps(d.ids.length)}`);
     },
     cancel: () => (setDrag(null), setVdrag(null)),
   };
@@ -710,15 +869,20 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   // The board shape as drawn: arc edges (schema v4) flattened; a vertex drag keeps the edge count.
   const boardShape = outlinePath(shownOutline, pcb.board.outline_arcs);
   const cutouts = Object.values(pcb.cutouts ?? {});
-  const movingIds = drag?.mode === "move" ? new Set(P.movable(snapshot, sel).ids) : null;
+  const movingIds = drag?.mode === "move" ? new Set(P.movable(snapshot, drag.ids).ids) : null;
   const dragDelta = drag?.mode === "move" ? snapDelta(drag.from, drag.to) : null;
+
+  // Only a shape or route being drawn follows the pointer. Everything else must not re-render the
+  // editor (every pad and track end of the board) on each pointer move.
+  const followsPointer = corners.length > 0 || (tool === "route" && draft !== null);
 
   /** Pick tolerance in nm: a few screen pixels at the last canvas scale (0.3 mm in SVG). */
   const tolNm = () => mmToNm(PICK_PX / (scaleRef.current > 0 ? scaleRef.current : 10));
   const shownDrawing = (l: string) => !lv.hidden.has(drawKey(l));
   const onPoint = (x: number, y: number, e: React.PointerEvent) => {
-    if (!edit || edit.busy) return;
     if (tool === "select") return selectClick(e, x, y);
+    if (!edit || edit.busy) return;
+    if (!followsPointer) setHover(null); // an old pointer position must not start the preview
     const snap = snapPoint(
       fromView(x, y),
       GRID,
@@ -753,7 +917,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
           if (fpId) {
             setPicked({ id: fpId, from: fromView(x, y) });
             const f = snapshot.geometry.footprints.find((g) => g.id === fpId);
-            if (f) onSelect(f.symbol_id);
+            if (f) report(f.symbol_id);
           }
           return;
         }
@@ -863,6 +1027,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     hiNet ?? "",
     trackSel ?? "",
     copperSel ? `${copperSel.kind}:${copperSel.id}` : "",
+    selPad && padSel ? `${padSel.footprint}:${padSel.pad}` : "",
     aiPreview.join(","),
     routeNet ?? "",
     movingIds ? [...movingIds].join(",") : "",
@@ -877,9 +1042,10 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
       if (o && pts) items.push({ pts, closed: !!o.selPoly || pts.length > 2, colour, px, ...extra });
     };
     const fpOfSymbol = new Map(snapshot.geometry.footprints.map((f) => [f.symbol_id, f.id]));
-    for (const z of Object.values(pcb.zones)) if (hiNet !== null && z.net === hiNet) add(`zone:${z.id}`, "--accent", 2);
-    for (const t of Object.values(pcb.tracks)) if (hiNet !== null && t.net === hiNet) add(`track:${t.id}`, "--accent", 3);
-    for (const v of Object.values(pcb.vias)) if (hiNet !== null && v.net === hiNet) add(`via:${v.id}`, "--accent", 2);
+    // The highlighted net: drawn again at full strength over a veil, on every layer that is shown.
+    const lit = hiNet !== null ? netObjects(scene, snapshot, hiNet) : [];
+    items.push(...netMarks(lit));
+    if (selPad && padSel) add(`pad:${padSel.footprint}:${padSel.pad}`, "--accent", 3);
     if (trackSel) add(`track:${trackSel}`, "--accent", 4);
     if (copperSel) add(`${copperSel.kind}:${copperSel.id}`, "--accent", 3);
     if (routeNet)
@@ -891,7 +1057,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
       for (const key of [`footprint:${fp}`, `track:${id}`, `via:${id}`, `zone:${id}`]) add(key, "--err", 2);
     }
     const moving = movingIds && dragDelta ? { owners: movingIds, delta: [mm(dragDelta.x), -mm(dragDelta.y)] as [number, number] } : null;
-    return { items, moving };
+    return { items, moving, lit, veil: lit.length ? NET_VEIL_ALPHA : 0 };
     // Keyed on the overlay state; `scene` changes with the snapshot.
   }, [scene, byKey, overlayKey]);
   // A5: the active tool's options, shown by the right dock's inspector (inline here when no
@@ -1022,7 +1188,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
     tool,
     toolLabel: TOOLS.find(([t]) => t === tool)?.[1] ?? tool,
     options,
-    selection: { ...NO_SELECTION, footprints: sel, tracks: selTrack ? [selTrack.id] : [], vias: selVia ? [selVia.id] : [], zones: selZone ? [selZone.id] : [] },
+    selection: { ...NO_SELECTION, footprints: sel, tracks: selTrack ? [selTrack.id] : [], vias: selVia ? [selVia.id] : [], zones: selZone ? [selZone.id] : [], pads: selPad && padSel ? [`${padSel.footprint}:${padSel.pad}`] : [], nets: netSel ? [netSel] : [] },
     // F2 (S2): Edit › Delete, the toolbar and the context menu run the PCB's own delete, never DeleteSymbol.
     ops: edit
       ? { delete: { state: edit.busy ? "Wait for the running command to finish" : deletion().cmd ? true : sel.length ? `${fps(sel.length)} locked; unlock to delete` : "Select a track, via, zone or footprint first", run: deleteSelection } }
@@ -1031,17 +1197,123 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
   const inspector = useHasInspector();
   // The options strip floats over the foot of the canvas while a tool is armed or something is
   // selected, so neither ever resizes the canvas.
-  const showOptions = tool !== "select" || !!selTrack || !!selVia || !!selZone || sel.length > 0;
+  const showOptions = tool !== "select" || !!selTrack || !!selVia || !!selZone || !!selPad || !!netSel || sel.length > 0;
+  const hiInfo = useMemo(() => (hiNet ? netInfo(snapshot, hiNet, airwires) : null), [hiNet, snapshot, airwires]);
   // A click on a footprint selects its symbol (cross-probe), as the SVG footprint's onClick does.
   const canvasPoint = (x: number, y: number, e: React.PointerEvent) => {
+    if (tool === "select") return selectClick(e, x, y);
     const id = hitAt(e, "data-footprint-id", x, y);
     const f = id ? snapshot.geometry.footprints.find((g) => g.id === id) : undefined;
-    if (f) onSelect(f.symbol_id);
+    if (f) report(f.symbol_id);
     if (edit) onPoint(x, y, e);
   };
 
+  // SVG fallback: the canvas scene's order, colours and dimming (`pcbScene.ts`). Copper is drawn layer
+  // by layer with the active one last, then through-hole pads and vias. A selected or highlighted
+  // object is never dimmed.
+  const dim = (k: string, lit: boolean) => (k === activeKey || lit ? undefined : INACTIVE_ALPHA);
+  const trackEls = (k: string) =>
+    Object.values(pcb.tracks)
+      .filter((t) => layerKey(t.layer) === k && shown(t.layer))
+      .map((t) => {
+        const [x1, y1] = toView(t.a);
+        const [x2, y2] = toView(t.b);
+        const lit = highlighted.has(t.id) || t.id === trackSel || netHit(t.net) !== "";
+        const cls = `${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}${offLayer(t.layer) ? " off-layer" : ""}` || undefined;
+        if (t.arc_deg) {
+          // Arc track (schema v4): drawn as its chords.
+          const pts = poly(trackPath(t));
+          return (
+            <g key={t.id} data-track-id={t.id} className={cls} opacity={dim(k, lit)}>
+              <polyline className={`track ${k}`} style={{ stroke: layerColour(t.layer), fill: "none" }} points={pts} strokeWidth={mm(t.width)}>
+                <title>{`${t.net} (${layerName(t.layer)}, arc ${t.arc_deg}°)`}</title>
+              </polyline>
+              <polyline className="hit" points={pts} style={{ fill: "none" }} />
+            </g>
+          );
+        }
+        return (
+          <g key={t.id} data-track-id={t.id} className={cls} opacity={dim(k, lit)}>
+            {lv.outline ? (
+              <polygon className={`track-outline ${k}`} style={{ stroke: layerColour(t.layer) }} points={segOutline(x1, y1, x2, y2, mm(t.width))}>
+                <title>{`${t.net} (${layerName(t.layer)})`}</title>
+              </polygon>
+            ) : (
+              <line className={`track ${k}`} style={{ stroke: layerColour(t.layer) }} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={mm(t.width)}>
+                <title>{`${t.net} (${layerName(t.layer)})`}</title>
+              </line>
+            )}
+            <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
+          </g>
+        );
+      });
+  const sideOf = (f: FootprintGeom): "top" | "bottom" => (f.side === "bottom" ? "bottom" : "top");
+  const dragShift = (f: FootprintGeom) => (dragDelta && movingIds?.has(f.id) ? `translate(${mm(dragDelta.x)} ${-mm(dragDelta.y)})` : undefined);
+  const footprintEls = (k: string) =>
+    snapshot.geometry.footprints
+      .filter((f) => sideOf(f) === k)
+      .map((f) => {
+        const [x, y] = toView(f.position);
+        const hw = mm(f.half_w);
+        const hh = mm(f.half_h);
+        const hot = highlighted.has(f.id) || highlighted.has(f.symbol_id);
+        return (
+          <g
+            key={f.id}
+            data-footprint-id={f.id}
+            data-symbol-id={f.symbol_id}
+            data-refdes={f.refdes}
+            className={`footprint ${f.side}${hot ? " finding-hit" : ""}${sel.includes(f.id) ? " selected" : ""}${pcb.footprints[f.id]?.locked ? " locked" : ""}${aiPreview.includes(f.symbol_id) ? " ai-preview" : ""}`}
+            opacity={dim(k, hot || sel.includes(f.id) || aiPreview.includes(f.symbol_id) || (hiNet !== null && f.pads.some((p) => p.net === hiNet)))}
+            transform={dragShift(f)}
+            onClick={(e) => (tool !== "select" || e.detail === 0) && report(f.symbol_id)}
+          >
+            <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
+            {sel.includes(f.id) && <rect className="sel-box" x={x - hw - 0.3} y={y - hh - 0.3} width={2 * hw + 0.6} height={2 * hh + 0.6} />}
+            {shown(sideOf(f)) &&
+              f.pads
+                .filter((p) => p.kind !== "tht")
+                .map((p) => <Pad key={p.number} pad={p} active={p.net !== null && (p.net === routeNet || p.net === hiNet)} colour={layerColour(sideOf(f))} />)}
+            <text className="refdes" x={x} y={y - hh - 0.5}>
+              {f.refdes}
+            </text>
+          </g>
+        );
+      });
+  /** Through-hole pads: on every copper layer, so over all of them; hidden with the last one. */
+  const multiPadEls = () =>
+    snapshot.geometry.footprints.flatMap((f) => {
+      const pads = f.pads.filter((p) => p.kind === "tht" && (p.plated === false || order.some(shown)));
+      return pads.length
+        ? [
+            <g key={f.id} className="multi-pads" data-footprint-id={f.id} data-refdes={f.refdes} transform={dragShift(f)} onClick={(e) => (tool !== "select" || e.detail === 0) && report(f.symbol_id)}>
+              {pads.map((p) => (
+                <Pad key={p.number} pad={p} active={p.net !== null && (p.net === routeNet || p.net === hiNet)} />
+              ))}
+            </g>,
+          ]
+        : [];
+    });
+  /** Vias that reach the active layer, or (dimmed, under it) the blind and buried ones that do not. */
+  const viaEls = (reaching: boolean) =>
+    Object.values(pcb.vias)
+      .filter((v) => {
+        const span = viaLayers(order, v.from ?? "top", v.to ?? "bottom");
+        return span.some(shown) && span.some((l) => layerKey(l) === activeKey) === reaching;
+      })
+      .map((v) => {
+        const [x, y] = toView(v.position);
+        const lit = highlighted.has(v.id) || netHit(v.net) !== "";
+        return (
+          <g key={v.id} className={`${highlighted.has(v.id) ? "via finding-hit" : "via"}${netHit(v.net)}`} data-via-id={v.id} opacity={reaching || lit ? undefined : INACTIVE_ALPHA}>
+            <title>{`${viaKind(v.from ?? "top", v.to ?? "bottom")} via ${v.net} (${layerName(v.from ?? "top")}→${layerName(v.to ?? "bottom")})`}</title>
+            <circle cx={x} cy={y} r={mm(v.diameter) / 2} />
+            <circle className="drill" cx={x} cy={y} r={mm(v.drill) / 2} />
+          </g>
+        );
+      });
   return (
-    <section className={`view pcb-view${lv.outline ? " outline-view" : ""}`} aria-label="PCB view" data-tool={tool} data-flip={lv.flip ? "true" : undefined} data-outline-view={lv.outline ? "true" : undefined} data-zone-fills={zoneFills ? zoneFills.length : undefined} data-regions={Object.keys(pcb.regions ?? {}).length} data-cutouts={cutouts.length} data-texts={Object.keys(pcb.texts ?? {}).length} data-dimensions={Object.keys(pcb.dimensions ?? {}).length}>
+    <section className={`view pcb-view${lv.outline ? " outline-view" : ""}${hiNet ? " net-lit" : ""}`} data-net={hiNet ?? undefined} aria-label="PCB view" data-tool={tool} data-flip={lv.flip ? "true" : undefined} data-outline-view={lv.outline ? "true" : undefined} data-zone-fills={zoneFills ? zoneFills.length : undefined} data-regions={Object.keys(pcb.regions ?? {}).length} data-cutouts={cutouts.length} data-texts={Object.keys(pcb.texts ?? {}).length} data-dimensions={Object.keys(pcb.dimensions ?? {}).length}>
       {edit && showOptions && (
         <div className="tool-options" role="group" aria-label="Tool options">
           {!inspector && <ToolOptionFields fields={options} layout="strip" />}
@@ -1163,6 +1435,11 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
               <button type="button" title={`Delete this ${selVia ? "via" : "zone"} (Delete)`} onClick={deleteSelection}>
                 {selVia ? "Delete via" : "Delete zone"}
               </button>
+            </span>
+          )}
+          {tool === "select" && (selPad || netSel) && (
+            <span className="selection-bar" role="group" aria-label={selPad ? "Pad selection" : "Net selection"}>
+              <span className="muted">{[selPad ? `pad ${published.pad}` : "", hiInfo ? netShort(hiInfo) : selPad ? "no net" : `Net ${netSel}`].filter(Boolean).join(" · ")}</span>
             </span>
           )}
           {footprintTool && sel.length > 0 && (
@@ -1298,8 +1575,9 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
         mirror={lv.flip}
         zoomTo={zoomTo && zoomTo.bounds ? { bounds: zoomTo.bounds, n: zoomTo.n } : null}
         tool={!!edit && tool !== "select"}
-        onPoint={scene ? canvasPoint : edit ? onPoint : undefined}
-        onHover={(x, y) => setHover(fromView(x, y))}
+        onPoint={scene ? canvasPoint : onPoint}
+        onHover={(x, y) => followsPointer && setHover(fromView(x, y))}
+        fitOnDoubleClick={(x, y, e) => stackAt(e, x, y).length === 0}
         onDrag={edit && (MOVE_TOOLS.includes(tool) || tool === "outline") ? dragHandler : undefined}
         underlay={(vb) => (
           <>
@@ -1331,57 +1609,36 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
           Object.values(pcb.zones)
           .filter((z) => shown(z.layer))
           .map((z) => {
-            // With the engine fill known, the outline is the hit target and the fill is drawn
-            // from the DRC raster; until then the zone area is drawn translucent.
-            const fill = zoneFills?.find((f) => f.zone_id === z.id);
+            // The same rule as the canvas scene: the outline, plus the engine fill (DRC raster) on
+            // the active layer only. What is drawn is what is picked: the edge and the fill.
+            const fill = drawnFill(z, { activeLayer: activeKey, outlineView: lv.outline, fills: zoneFills });
+            const off = offLayer(z.layer) ? " off-layer" : "";
             return [
               <polygon
                 key={z.id}
                 data-zone-id={z.id}
-                className={`zone ${layerKey(z.layer)}${zoneFills ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${offLayer(z.layer) ? " off-layer" : ""}`}
-                style={{ fill: layerColour(z.layer), stroke: layerColour(z.layer) }}
+                className={`zone ${layerKey(z.layer)}${fill ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${off}`}
+                style={{ stroke: layerColour(z.layer), strokeOpacity: layerKey(z.layer) === activeKey ? undefined : ZONE_DIM_ALPHA }}
                 points={poly(z.outline)}
               >
                 <title>{`zone ${z.net} (${layerName(z.layer)})`}</title>
               </polygon>,
-              fill && !lv.outline && (
-                <path key={`${z.id}-fill`} className="zone-fill" data-zone-fill={z.id} style={{ fill: layerColour(z.layer) }} d={fillPath(fill)} />
+              !off && <polygon key={`${z.id}-hit`} className="hit" data-zone-id={z.id} points={poly(z.outline)} />,
+              fill && (
+                <path key={`${z.id}-fill`} className={`zone-fill${off}`} data-zone-id={z.id} data-zone-fill={z.id} style={{ fill: layerColour(z.layer) }} d={fillPath(fill)} />
               ),
             ];
           })}
         {!scene &&
-          Object.values(pcb.tracks)
-          .filter((t) => shown(t.layer))
-          .map((t) => {
-          const [x1, y1] = toView(t.a);
-          const [x2, y2] = toView(t.b);
-          if (t.arc_deg) {
-            // Arc track (schema v4): drawn as its chords.
-            const pts = poly(trackPath(t));
-            return (
-              <g key={t.id} data-track-id={t.id} className={`${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}` || undefined}>
-                <polyline className={`track ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer), fill: "none" }} points={pts} strokeWidth={mm(t.width)}>
-                  <title>{`${t.net} (${layerName(t.layer)}, arc ${t.arc_deg}°)`}</title>
-                </polyline>
-                <polyline className="hit" points={pts} style={{ fill: "none" }} />
-              </g>
-            );
-          }
-          return (
-            <g key={t.id} data-track-id={t.id} className={`${highlighted.has(t.id) ? "finding-hit" : ""}${t.id === trackSel ? " selected-track" : ""}${netHit(t.net)}${offLayer(t.layer) ? " off-layer" : ""}` || undefined}>
-              {lv.outline ? (
-                <polygon className={`track-outline ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer) }} points={segOutline(x1, y1, x2, y2, mm(t.width))}>
-                  <title>{`${t.net} (${layerName(t.layer)})`}</title>
-                </polygon>
-              ) : (
-                <line className={`track ${layerKey(t.layer)}`} style={{ stroke: layerColour(t.layer) }} x1={x1} y1={y1} x2={x2} y2={y2} strokeWidth={mm(t.width)}>
-                  <title>{`${t.net} (${layerName(t.layer)})`}</title>
-                </line>
-              )}
-              <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
-            </g>
-          );
-        })}
+          copperDrawOrder(order, activeKey).map((k) => (
+            <Fragment key={k}>
+              {k === activeKey && viaEls(false)}
+              {trackEls(k)}
+              {footprintEls(k)}
+            </Fragment>
+          ))}
+        {!scene && multiPadEls()}
+        {!scene && viaEls(true)}
         {[...fixedSegs.map((g) => ({ ...g, cls: "fixed" })), ...liveSegs.map((g) => ({ ...g, cls: "proposal" })), ...shovedSegs.map((g) => ({ ...g, cls: "shoved" }))].map((g, i) => {
           const [x1, y1] = toView(g.a);
           const [x2, y2] = toView(g.b);
@@ -1413,7 +1670,7 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
             const [x1, y1] = toView(a);
             const [x2, y2] = toView(b);
             return (
-              <line key={i} className={n === routeNet ? "airwire active" : "airwire"} x1={x1} y1={y1} x2={x2} y2={y2}>
+              <line key={i} className={n === routeNet || n === hiNet ? "airwire active" : "airwire"} x1={x1} y1={y1} x2={x2} y2={y2}>
                 <title>{`unrouted: ${n}`}</title>
               </line>
             );
@@ -1422,45 +1679,6 @@ export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet =
           <circle className="finding-marker" cx={toView(focus.location)[0]} cy={toView(focus.location)[1]} r={1.6} />
         )}
         {corners.length > 0 && <polyline className="outline-draft" points={poly([...corners, ...(hoverSnap ? [hoverSnap] : [])])} />}
-        {!scene &&
-          snapshot.geometry.footprints.map((f) => {
-          const [x, y] = toView(f.position);
-          const hw = mm(f.half_w);
-          const hh = mm(f.half_h);
-          return (
-            <g
-              key={f.id}
-              data-footprint-id={f.id}
-              data-symbol-id={f.symbol_id}
-              data-refdes={f.refdes}
-              className={`footprint ${f.side}${highlighted.has(f.id) || highlighted.has(f.symbol_id) ? " finding-hit" : ""}${sel.includes(f.id) ? " selected" : ""}${pcb.footprints[f.id]?.locked ? " locked" : ""}${aiPreview.includes(f.symbol_id) ? " ai-preview" : ""}`}
-              transform={dragDelta && movingIds?.has(f.id) ? `translate(${mm(dragDelta.x)} ${-mm(dragDelta.y)})` : undefined}
-              onClick={() => onSelect(f.symbol_id)}
-            >
-              <rect className="courtyard" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
-              {sel.includes(f.id) && <rect className="sel-box" x={x - hw - 0.3} y={y - hh - 0.3} width={2 * hw + 0.6} height={2 * hh + 0.6} />}
-              {f.pads.map((p) => (
-                <Pad key={p.number} pad={p} active={!!routeNet && p.net === routeNet} />
-              ))}
-              <text className="refdes" x={x} y={y - hh - 0.5}>
-                {f.refdes}
-              </text>
-            </g>
-          );
-        })}
-        {!scene &&
-          Object.values(pcb.vias)
-          .filter((v) => viaLayers(order, v.from ?? "top", v.to ?? "bottom").some(shown))
-          .map((v) => {
-          const [x, y] = toView(v.position);
-          return (
-            <g key={v.id} className={`${highlighted.has(v.id) ? "via finding-hit" : "via"}${netHit(v.net)}`} data-via-id={v.id}>
-              <title>{`${viaKind(v.from ?? "top", v.to ?? "bottom")} via ${v.net} (${layerName(v.from ?? "top")}→${layerName(v.to ?? "bottom")})`}</title>
-              <circle cx={x} cy={y} r={mm(v.diameter) / 2} />
-              <circle className="drill" cx={x} cy={y} r={mm(v.drill) / 2} />
-            </g>
-          );
-        })}
         {draft && <circle className="anchor" cx={toView(draft.anchor)[0]} cy={toView(draft.anchor)[1]} r={0.5} />}
         {drag?.mode === "marquee" && (
           <rect

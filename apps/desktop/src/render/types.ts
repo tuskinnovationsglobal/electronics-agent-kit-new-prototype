@@ -33,7 +33,10 @@ export interface PickRef {
  */
 export type DrawOp =
   | { t: "seg"; a: Pt; b: Pt; width: number; colour: string; alpha?: number }
+  /** `alpha` is the opacity of the fill; of the stroke when there is no fill. */
   | { t: "poly"; pts: Pt[]; fill?: string; stroke?: string; lineWidth?: number; alpha?: number }
+  /** Filled rectangles that tile one area, filled as one path so no seam shows between them. */
+  | { t: "rects"; rects: Box[]; fill: string }
   | { t: "rect"; x: number; y: number; w: number; h: number; radius: number; fill?: string; stroke?: string; lineWidth?: number }
   | { t: "circle"; cx: number; cy: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
   /** World-size text (scales with zoom), e.g. a reference designator. Hidden under `minPx` pixels. */
@@ -61,6 +64,13 @@ export interface RenderObject {
   selPoly?: Pt[];
   /** Copper layers it can be picked on; through-hole objects list every layer they span. */
   pickLayers?: string[];
+  /**
+   * Footprints: the outer copper layer they sit on. They stay pickable on every layer, but with
+   * another layer active a track or via of that layer under the pointer is picked first.
+   */
+  sideLayer?: string;
+  /** Pads: the pad number (`ref` is the footprint, so tools that act on parts need not know pads). */
+  pad?: string;
   /** Footprint that owns it (pads, courtyard, refdes), for drag previews. */
   owner?: Id;
   ops: DrawOp[];
@@ -72,7 +82,7 @@ export interface RenderLayer {
   key: string;
   /** Draw order, back to front. */
   order: number;
-  /** Layer opacity (the far board side is drawn semi-transparent). */
+  /** Layer opacity (the copper layers that are not active are dimmed). */
   alpha: number;
   /** Annotation layers are drawn live at constant pixel size and never cached. */
   annotation?: boolean;
@@ -110,6 +120,10 @@ export interface OverlayItem {
 }
 
 export interface OverlayScene {
+  /** A canvas-coloured veil of this opacity over the scene, under `lit` and `items` (net highlight). */
+  veil?: number;
+  /** Scene objects drawn again over the veil at full opacity, back to front. */
+  lit?: RenderObject[];
   items: OverlayItem[];
   /** Footprints drawn translated by `delta` (view mm) while they are dragged. */
   moving?: { owners: Set<Id>; delta: Pt } | null;
@@ -123,7 +137,7 @@ export interface PickOptions {
   /**
    * Active-layer-exclusive picking: only objects pickable on this copper layer (`pickLayers`);
    * a miss is a miss and never falls through to other layers. Objects without `pickLayers`
-   * (footprints) stay pickable.
+   * (footprints) stay pickable, below the active layer's tracks when they sit on another layer.
    */
   activeLayer?: string;
 }

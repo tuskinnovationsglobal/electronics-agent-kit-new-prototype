@@ -478,9 +478,15 @@ export class Canvas2DRenderer implements SceneRenderer {
         ctx.moveTo(op.pts[0][0], op.pts[0][1]);
         for (let i = 1; i < op.pts.length; i++) ctx.lineTo(op.pts[i][0], op.pts[i][1]);
         ctx.closePath();
+        if (!op.fill) ctx.globalAlpha *= op.alpha ?? 1; // drawShapes resets it for the next op
         this.fillStroke(ctx, op.fill, op.stroke, op.lineWidth, minW, op.alpha ?? 1);
         return;
       }
+      case "rects":
+        ctx.beginPath();
+        for (const r of op.rects) ctx.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
+        this.fillStroke(ctx, op.fill, undefined, undefined, minW);
+        return;
       case "rect":
         ctx.beginPath();
         roundRect(ctx, op.x, op.y, op.w, op.h, op.radius);
@@ -548,7 +554,23 @@ export class Canvas2DRenderer implements SceneRenderer {
   }
 
   private drawOverlay(ctx: Ctx, view: ViewTransform) {
-    const { items, moving } = this.overlay;
+    const { items, moving, veil, lit } = this.overlay;
+    if (veil) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = veil;
+      ctx.fillStyle = this.colour("--bg-canvas");
+      ctx.beginPath();
+      ctx.rect(0, 0, Math.ceil(view.width * view.dpr), Math.ceil(view.height * view.dpr));
+      ctx.fill();
+      ctx.restore();
+    }
+    if (lit?.length) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      this.drawShapes(ctx, lit, view, null);
+      ctx.restore();
+    }
     if (moving && moving.owners.size) {
       ctx.save();
       ctx.globalAlpha = 0.85;

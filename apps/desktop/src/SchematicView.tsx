@@ -292,8 +292,8 @@ export function SchematicView({ snapshot, selected, onSelect: onSelectProp, prob
       // A pin with nothing on it has no net to show.
       return h && pickedNet.includes("/") && h.pins.length <= 1 && h.labelNames.length === 0 ? null : h;
     }
-    return probeNet && !elsewhere && S.isEmpty(pruned) && !pinned ? netNamed(netRows, probeNet) : null;
-  }, [groups, netRows, hi, pickedNet, probeNet, elsewhere, pruned, pinned]);
+    return probeNet && S.isEmpty(pruned) && !pinned ? netNamed(netRows, probeNet) : null;
+  }, [groups, netRows, hi, pickedNet, probeNet, pruned, pinned]);
   const shownNet = useRef<string | null>(null);
   shownNet.current = net?.name ?? null;
   const hiM = useMemo(() => (net && groups ? netMembers(groups, net) : null), [net, groups]);
@@ -1203,7 +1203,7 @@ export function SchematicView({ snapshot, selected, onSelect: onSelectProp, prob
         onDropTarget={dropTarget}
         onContextMenu={edit ? onContext : undefined}
         // A quick second click on an object steps through what is under it; it must not move the view.
-        fitOnDoubleClick={(at) => !pickIndex || pickStack(pickIndex, at.x, at.y, PICK_PX / at.pxPerMm).length === 0}
+        fitOnDoubleClick={(x, y, _, pxPerMm) => !pickIndex || pickStack(pickIndex, x, y, PICK_PX / pxPerMm).length === 0}
         underlay={(vb) => (
           <>
             <rect className="sheet" x={0} y={-mm(sheet.height)} width={mm(sheet.width)} height={mm(sheet.height)} />

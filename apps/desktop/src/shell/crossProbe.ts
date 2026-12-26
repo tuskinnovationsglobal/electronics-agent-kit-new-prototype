@@ -13,10 +13,10 @@ import type { Bounds } from "../viewport";
 import { pcbObjects } from "./designManagerData";
 import { selectionSize, type EditorContext } from "./inspectorModel";
 
-/** A part (by its schematic symbol) or a net (by its engine name). */
-export type ProbeTarget = { kind: "part"; symbolId: Id } | { kind: "net"; name: string };
+/** A part (by its schematic symbol; from a PCB pad also the pad's net) or a net (by its engine name). */
+export type ProbeTarget = { kind: "part"; symbolId: Id; net?: string } | { kind: "net"; name: string };
 
-export const probeKey = (t: ProbeTarget | null): string => (!t ? "" : t.kind === "part" ? `part:${t.symbolId}` : `net:${t.name}`);
+export const probeKey = (t: ProbeTarget | null): string => (!t ? "" : t.kind === "part" ? `part:${t.symbolId}:${t.net ?? ""}` : `net:${t.name}`);
 
 /** What the editor's selection means to the other editor: exactly one part or one net, else null. */
 export function probeOf(s: Snapshot, ctx: EditorContext | null): ProbeTarget | null {
@@ -28,6 +28,13 @@ export function probeOf(s: Snapshot, ctx: EditorContext | null): ProbeTarget | n
     const fp = pcb.footprints[sel.footprints[0]];
     if (fp) return schematic.symbols[fp.symbol_id] ? { kind: "part", symbolId: fp.symbol_id } : null;
   }
+  if (sel.pads.length === 1) {
+    const cut = sel.pads[0].indexOf(":");
+    const f = s.geometry.footprints.find((g) => g.id === sel.pads[0].slice(0, cut));
+    const net = f?.pads.find((p) => p.number === sel.pads[0].slice(cut + 1))?.net;
+    if (f && schematic.symbols[f.symbol_id]) return { kind: "part", symbolId: f.symbol_id, ...(net ? { net } : {}) };
+  }
+  if (sel.nets.length === 1) return { kind: "net", name: sel.nets[0] };
   if (ctx.net?.name) return { kind: "net", name: ctx.net.name };
   const copper = [...sel.tracks.map((id) => pcb.tracks[id]?.net), ...sel.vias.map((id) => pcb.vias[id]?.net), ...sel.zones.map((id) => pcb.zones[id]?.net)];
   const nets = new Set(copper.filter((n): n is string => !!n));

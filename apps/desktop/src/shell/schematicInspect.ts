@@ -1,8 +1,9 @@
 // What the inspector says about a schematic pick beyond its editable fields: a part's ratings and
-// pin table, one pin, and a net. Read from the project library, the engine's netlist and its
-// connectivity report; a value the project does not hold is left out, never made up.
+// pin table, one pin, and a net. Read from the project library, the engine's netlist and the
+// PCB's net model (pcbNet.ts); a value the project does not hold is left out, never made up.
 import type { NetHighlight, NetRow } from "../tools/schematic/nets";
-import type { ComponentDef, ConnectivityReport, Id, Snapshot } from "../types";
+import { lengthText, netInfo, routedText, type Airwires } from "../pcbNet";
+import type { Id, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { pinPlaces, type PinPlace } from "./crossProbe";
 import type { PropField, PropModel } from "./inspectorModel";
@@ -21,8 +22,6 @@ export interface PinRow {
 
 const byNumber = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const words = (s: string) => s.replace(/_/g, " ");
-/** The engine sends the whole definition; test fixtures may leave parts of it out. */
-export const partDef = (s: Snapshot, componentId: string): Partial<ComponentDef> | undefined => s.project.library?.[componentId] as Partial<ComponentDef> | undefined;
 
 /** Every pin of a part with its type and net. `rows` undefined = the engine netlist is still being read, null = not available. */
 export function pinRows(s: Snapshot, symbolId: Id, rows: readonly NetRow[] | null | undefined): PinRow[] {
@@ -53,13 +52,13 @@ export function pinRows(s: Snapshot, symbolId: Id, rows: readonly NetRow[] | nul
 /** Read-only rows about the library part: name, category, datasheet and its ratings with their source. */
 export function specFields(s: Snapshot, symbolId: Id): PropField[] {
   const inst = s.project.schematic.symbols[symbolId];
-  const def = inst && partDef(s, inst.component_id);
+  const def = inst && s.project.library?.[inst.component_id];
   if (!def) return [];
   const text = (id: string, label: string, value: string | null | undefined): PropField[] => (value ? [{ id, label, value }] : []);
   return [
     ...text("part-name", "Part", def.name),
     ...text("category", "Category", def.category),
-    ...(def.ratings ?? []).map((r, i): PropField => ({ id: `rating-${i}`, label: words(r.name), value: `${r.value} ${r.unit}${r.verified ? "" : " (unverified)"}` })),
+    ...(def.ratings ?? []).map((r, i): PropField => ({ id: `rating-${i}`, label: words(r.name), value: `${r.value} ${r.unit}${r.verified ? "" : " (not verified)"}` })),
     ...text("datasheet", "Datasheet", def.datasheet),
   ];
 }
@@ -88,7 +87,7 @@ export interface NetDetails {
 }
 
 /** A net: its sheets, pins, declared class / voltage / current, and what the PCB says about it. */
-export function netDetails(s: Snapshot, h: NetHighlight, conn: ConnectivityReport | null): NetDetails {
+export function netDetails(s: Snapshot, h: NetHighlight, airwires: Airwires | null): NetDetails {
   const sch = s.project.schematic;
   const pins = pinPlaces(s, h.pins).sort((a, b) => byNumber(a.refdes, b.refdes) || byNumber(a.pin, b.pin));
   const on = new Set(pins.map((p) => p.sheetId));
@@ -109,11 +108,9 @@ export function netDetails(s: Snapshot, h: NetHighlight, conn: ConnectivityRepor
     if (v !== undefined) fields.push({ id: "net-voltage", label: "Declared voltage", value: `${v} V` });
     const a = c?.net_currents_a?.[name];
     if (a !== undefined) fields.push({ id: "net-current", label: "Declared current", value: `${a} A` });
-    if (conn && conn.revision === s.project.revision) {
-      const pads = s.geometry.footprints.some((f) => f.pads.some((p) => p.net === name));
-      const open = conn.ratsnest.filter(([n]) => n === name).length;
-      fields.push({ id: "net-unrouted", label: "Unrouted", value: !pads ? "not on the PCB yet" : open ? `${open} connection${open === 1 ? "" : "s"}` : "none" });
-    }
+    const pcb = netInfo(s, name, airwires);
+    if (pcb) fields.push({ id: "net-length", label: "Routed length", value: `${lengthText(pcb.lengthNm)} (tracks only)` });
+    fields.push({ id: "net-status", label: "On the PCB", value: pcb ? routedText(pcb) : "not on the PCB yet" });
   }
   return { name: h.name ?? "unnamed", fields, pins };
 }

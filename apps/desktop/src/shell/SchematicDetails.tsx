@@ -1,8 +1,9 @@
 // The part of the Properties tab below the editable fields when something is picked in the
 // schematic: a part's specifications and pin table, and the details of the highlighted net. Pins and
 // nets are links: they go to that pin (on its sheet) or highlight that net.
+import type { Airwires } from "../pcbNet";
 import type { NetHighlight, NetRow } from "../tools/schematic/nets";
-import type { ConnectivityReport, Id, Snapshot } from "../types";
+import type { Id, Snapshot } from "../types";
 import type { PropField } from "./inspectorModel";
 import { netDetails, pinRows, specFields } from "./schematicInspect";
 
@@ -26,7 +27,7 @@ function Rows({ fields }: { fields: PropField[] }) {
 }
 
 /** `rows` undefined = the engine netlist is still being read; null = it is not available. */
-export function PartDetails({ snapshot, symbolId, rows, onPin, onNet }: { snapshot: Snapshot; symbolId: Id; rows: NetRow[] | null | undefined } & DetailLinks) {
+export function SymbolDetails({ snapshot, symbolId, rows, onPin, onNet }: { snapshot: Snapshot; symbolId: Id; rows: NetRow[] | null | undefined } & DetailLinks) {
   const specs = specFields(snapshot, symbolId);
   const pins = pinRows(snapshot, symbolId, rows);
   return (
@@ -76,8 +77,8 @@ export function PartDetails({ snapshot, symbolId, rows, onPin, onNet }: { snapsh
   );
 }
 
-export function NetPanel({ snapshot, net, conn, onPin }: { snapshot: Snapshot; net: NetHighlight; conn: ConnectivityReport | null } & DetailLinks) {
-  const d = netDetails(snapshot, net, conn);
+export function NetPanel({ snapshot, net, airwires, onPin }: { snapshot: Snapshot; net: NetHighlight; airwires: Airwires | null } & DetailLinks) {
+  const d = netDetails(snapshot, net, airwires);
   return (
     <section aria-label="Net">
       <h3 className="side-h">{`Net ${d.name}`}</h3>

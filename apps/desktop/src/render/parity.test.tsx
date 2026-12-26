@@ -10,7 +10,7 @@ import type { EditCtx } from "../EditContext";
 import { fixture } from "../fixture.test-data";
 import { PcbView, pcbBounds, TOOLS } from "../PcbView";
 import { pressTool } from "../shell.test-data";
-import type { Command, Snapshot } from "../types";
+import type { Command, FillView, Snapshot } from "../types";
 import { fit, type ViewBox } from "../viewport";
 import { RENDERER_KEY, setCanvas2dAvailableForTests } from "./flag";
 import { stubContext, type Call } from "./stubContext.test-util";
@@ -88,9 +88,12 @@ function clickOn(t: Element, at: [number, number], mods: Mods = {}) {
   fireEvent.pointerUp(t, { ...client(...at), button: 0, ...mods });
 }
 
-function setup(snap = board()) {
+/** The engine fill of the fixture's B.Cu zone. */
+const FILL: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [[mm(1), mm(1), mm(29), mm(19)]] };
+
+function setup(snap = board(), zoneFills: FillView[] | null = null) {
   vb = fit(pcbBounds(snap));
-  const r = render(<PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit()} />);
+  const r = render(<PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit()} zoneFills={zoneFills} />);
   const svg = r.container.querySelector("svg.canvas")!;
   return { ...r, svg, snap };
 }
@@ -177,7 +180,7 @@ describe("picking parity with the SVG path (PcbSelect scenarios on the canvas)",
 
   it("R rotates and F flips the selection", () => {
     const { svg } = setup();
-    clickOn(svg, [20, 10]);
+    clickOn(svg, [21.2, 10]); // D1's body, beside its pad
     fireEvent.keyDown(window, { key: "r" });
     fireEvent.keyDown(window, { key: "f" });
     expect(sent).toEqual([
@@ -196,8 +199,18 @@ describe("picking parity with the SVG path (PcbSelect scenarios on the canvas)",
 });
 
 describe("picking parity: delete tool and track selection", () => {
-  it("Delete picks the via over the zone, the track over the zone, and the zone alone", () => {
+  it("an unfilled zone is picked by its outline, not by its empty interior", () => {
     const { svg } = setup(fixture());
+    pressTool(TOOLS, "Delete");
+    fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
+    clickOn(svg, [5, 15]);
+    expect(sent).toEqual([]);
+    clickOn(svg, [1, 15]);
+    expect(sent).toEqual([{ type: "DeleteZone", zone_id: "zon_1" }]);
+  });
+
+  it("Delete picks the via over the zone, the track over the zone, and the zone alone", () => {
+    const { svg } = setup(fixture(), [FILL]);
     pressTool(TOOLS, "Delete");
     clickOn(svg, [15, 15]);
     clickOn(svg, [15, 10]);
@@ -212,7 +225,7 @@ describe("picking parity: delete tool and track selection", () => {
   });
 
   it("picking is active-layer-exclusive: with B.Cu active, the F.Cu track over the B.Cu zone is not picked", () => {
-    const { svg } = setup(fixture());
+    const { svg } = setup(fixture(), [FILL]);
     pressTool(TOOLS, "Delete");
     fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
     clickOn(svg, [15, 10]);

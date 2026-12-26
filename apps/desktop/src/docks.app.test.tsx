@@ -143,7 +143,7 @@ describe("design manager", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search design manager" }), { target: { value: "gn" } });
     expect(within(panel).queryByRole("button", { name: /^N1/ })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: /GND/ }));
-    await waitFor(() => expect(document.querySelector('[data-via-id="via_1"]')!.getAttribute("class")).toContain("finding-hit"));
+    await waitFor(() => expect(document.querySelector('[data-via-id="via_1"]')!.getAttribute("class")).toContain("net-hit"));
     await waitFor(() => expect(viewBox("PCB canvas").join(" ")).not.toBe(before));
     expect(document.querySelector("footer.status")!.textContent).toContain("Net GND");
   });

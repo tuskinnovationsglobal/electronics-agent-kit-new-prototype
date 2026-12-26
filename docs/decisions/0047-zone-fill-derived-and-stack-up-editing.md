@@ -26,6 +26,10 @@
     `zone_fills` next to the ratsnest, for the same revision. The Canvas2D and SVG renderers draw the
     zone outline plus these rectangles; before the fill of the current revision is known, the zone
     area is drawn translucent as before. Outline view draws the outline only.
+    *Amended 2026-12-26:* the fill is drawn solid, in the layer colour, for the zones of the active
+    copper layer only. A zone of another layer, and a zone whose fill is unknown or empty, is its
+    outline alone (never a translucent area), so planes do not tint the board. A zone is picked by
+    its outline or its drawn fill, or from the Layers panel's zone list.
   - The Layers panel edits copper weight, dielectric gap, εr, finished thickness and dielectric
     material as `SetStackup` commands; the engine validates every one and refuses an inconsistent
     build-up with its reason.

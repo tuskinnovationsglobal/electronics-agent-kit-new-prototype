@@ -6,6 +6,8 @@
 //   - `__qa.bench()`: the 2,000-footprint / 20,000-segment benchmark (pan and zoom frame rates);
 //   - `?view=pcb&board=…&renderer=canvas|svg`: the real PCB editor component on a reference board,
 //     for screenshots and real-input picking checks (`__qa.clientOf`, `__qa.selectionText`);
+//   - `?view=layers&stage=placement|routed`: the PCB editor with the Layers panel on the synthetic
+//     6-layer board (`layerView.tsx`), with `__qa.pixels` to sample a screenshot;
 //   - `?view=3d&mask=…&finish=…&fast=1&theme=light`: the real 3D view on a populated demo board.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,32 +16,39 @@ import "../../styles.css";
 import type { EditCtx } from "../../EditContext";
 import { layerColour, stackLayers } from "../../layers";
 import { PcbView } from "../../PcbView";
-import type { Command, Point, Snapshot } from "../../types";
+import type { Command, FillView, Point, Snapshot } from "../../types";
 import { fit, visibleViewBox, type Size } from "../../viewport";
 import { Canvas2DRenderer, documentColour, SETTLE_MS } from "../canvas2d";
 import { RENDERER_KEY } from "../flag";
-import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS } from "../fixtures";
+import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS, referenceFourLayerFills } from "../fixtures";
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
 import { Board3dPage } from "./board3d";
+import { LayerViewPage } from "./layerView";
 
 const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
 const CHANNEL_TOL = 48;
 
-function boardOf(name: string): Snapshot {
+/** Snapshots: every reference board with F.Cu active, and the four-layer one on two other layers. */
+const SNAPSHOTS = [...REFERENCE_BOARDS.map((b) => b.name), "ref-four-layer@in2", "ref-four-layer@bottom"];
+
+/** `name` is a board, optionally with its active layer: "ref-four-layer@bottom". */
+function boardOf(id: string): Snapshot {
+  const name = id.split("@")[0];
   if (name === "benchmark") return benchmarkBoard();
   const b = REFERENCE_BOARDS.find((x) => x.name === name);
   if (!b) throw new Error(`unknown board ${name}`);
   return b.build();
 }
 const airwiresOf = (name: string): [string, Point, Point][] | null =>
-  name === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
+  name.split("@")[0] === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
+const fillsOf = (name: string): FillView[] | null => (name.split("@")[0] === "ref-four-layer" ? referenceFourLayerFills() : null);
 
 function sceneOf(snap: Snapshot, name: string): Scene {
   const order = stackLayers(snap.project.pcb.board.stackup).map((s) => s.layer);
-  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: "top", airwires: airwiresOf(name) });
+  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: name.split("@")[1] ?? "top", airwires: airwiresOf(name), fills: fillsOf(name) });
 }
 
 function canvas(size: Size): { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -309,6 +318,7 @@ function mountPcb(name: string, renderer: string) {
     /* storage unavailable: the default renderer is used */
   }
   const snap = boardOf(name);
+  const fills = fillsOf(name);
   const edit: EditCtx = {
     execute: async (c) => {
       sent.push(...(Array.isArray(c) ? c : [c]));
@@ -321,9 +331,22 @@ function mountPcb(name: string, renderer: string) {
   host.style.cssText = "width:1600px;height:1000px;display:grid";
   createRoot(host).render(
     <StrictMode>
-      <PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit} airwires={airwiresOf(name)} />
+      <PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit} airwires={airwiresOf(name)} zoneFills={fills} />
     </StrictMode>,
   );
+}
+
+// ---- Layer view (screenshots and pixel checks) ----
+let execute: EditCtx["execute"] | null = null;
+function mountLayers(stage: string) {
+  createRoot(document.getElementById("root")!).render(<LayerViewPage stage={stage === "placement" ? "placement" : "routed"} onExecute={(run) => (execute = run)} />);
+}
+/** RGBA bytes of the 5 x 5 px patch around each point of a screenshot. */
+async function pixels(png: string, points: Record<string, [number, number]>): Promise<Record<string, number[]>> {
+  const img = await load(png);
+  const { ctx } = canvas({ width: img.naturalWidth, height: img.naturalHeight });
+  ctx.drawImage(img, 0, 0);
+  return Object.fromEntries(Object.entries(points).map(([k, [x, y]]) => [k, [...ctx.getImageData(Math.floor(x) - 2, Math.floor(y) - 2, 5, 5).data]]));
 }
 
 // ---- 3D view (screenshots, picking and time to the first picture) ----
@@ -358,18 +381,21 @@ function clientOf(x: number, y: number): [number, number] | null {
 const params = new URLSearchParams(location.search);
 const qa = {
   ready: false,
-  boards: REFERENCE_BOARDS.map((b) => b.name),
+  boards: SNAPSHOTS,
   snapshot: async (name: string) => drawBoard(name).toDataURL("image/png"),
   diff,
   bench,
   clientOf,
+  pixels,
+  execute: async (c: Command) => execute?.(c),
   shown3d: () => shown3d,
   sent: () => sent.map((c) => c.type),
-  selectionText: () => document.querySelector('[aria-label="Footprint selection"]')?.textContent ?? null,
+  selectionText: () => document.querySelector('[aria-label="Footprint selection"], [aria-label="Pad selection"]')?.textContent ?? null,
   renderer: () => (document.querySelector('canvas[data-renderer="canvas2d"]') ? "canvas" : document.querySelector("[data-footprint-id]") ? "svg" : "none"),
 };
 (window as unknown as { __qa: typeof qa }).__qa = qa;
 if (params.get("view") === "3d") mount3d(params);
+if (params.get("view") === "layers") mountLayers(params.get("stage") ?? "routed");
 if (params.get("view") === "pcb") mountPcb(params.get("board") ?? "ref-four-layer", params.get("renderer") ?? "canvas");
 void frame()
   .then(frame)

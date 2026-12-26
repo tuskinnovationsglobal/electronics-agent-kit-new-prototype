@@ -47,10 +47,10 @@ interface Props {
    * the Canvas2D renderer, takes the row's height. The schematic keeps the bare SVG.
    */
   boxed?: boolean;
+  /** Whether a double-click at this view point fits the drawing (default: always, outside tools). */
+  fitOnDoubleClick?: (x: number, y: number, e: ReactMouseEvent<SVGSVGElement>, pxPerMm: number) => boolean;
   /** Right-click on the canvas (the editor opens its context menu; slice B3). */
   onContextMenu?: (e: ReactMouseEvent<SVGSVGElement>, at: CanvasPoint | null) => void;
-  /** Asked on a double-click: false keeps the view instead of fitting it (the click was on an object). */
-  fitOnDoubleClick?: (at: CanvasPoint) => boolean;
 }
 
 /** A view-space point with the scale on screen (pixels per view millimetre). */
@@ -283,8 +283,8 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
         if (e.button === 1) e.preventDefault();
       }}
       onDoubleClick={(e) => {
-        const at = pointAt(e);
-        if (!tool && (!fitOnDoubleClick || !at || fitOnDoubleClick(at))) setVb(fit(bounds));
+        const p = fitOnDoubleClick ? toView(e) : null;
+        if (!tool && !(p && fitOnDoubleClick && !fitOnDoubleClick(p[0], p[1], e, pxPerMm()))) setVb(fit(bounds));
       }}
       onContextMenu={onContextMenu && ((e) => onContextMenu(e, pointAt(e)))}
       onDragEnter={(e) => {
