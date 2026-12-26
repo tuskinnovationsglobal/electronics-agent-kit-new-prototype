@@ -269,7 +269,8 @@ and text over wires passes ERC. After you finish or change a sheet:
    sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score`
    (at most 89 with a warning, 50 with an error), `neat` and `next`, the call to make next.
 3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and
-   wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. Do not call a schematic done while `neat` is
+   wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. It moves every
+   symbol; with `keep: ["U1"]` those named stay as placed, with `only: ["R9"]` all others do (ADR-0134). Do not call a schematic done while `neat` is
    false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an
    almost empty sheet) yourself: they do not affect `neat`.
 

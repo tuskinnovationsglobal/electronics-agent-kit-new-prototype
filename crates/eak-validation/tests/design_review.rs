@@ -778,3 +778,112 @@ fn a_resistor_value_with_a_tolerance_is_a_value() {
     set_value(&mut p, "R1", "tbd 1%");
     assert_eq!(found(&p, "ERC-013").len(), 1);
 }
+
+// ---- ERC-036 (ADR-0127)
+
+/// J1 feeds VIN, a 10 A fuse leads to +5V and two loads take it, each with a supply current of at
+/// most 2 A.
+fn fused_rail() -> Project {
+    let mut b = Board::new();
+    let rated = |name: &str, value: f64| Rating {
+        name: name.into(),
+        value,
+        unit: "A".into(),
+        source: "synthetic".into(),
+        verified: false,
+    };
+    let mut fuse = builtin::get("R_0603").unwrap();
+    (fuse.id, fuse.name) = ("FUSE".into(), "Fuse".into());
+    fuse.category = "Fuse".into();
+    fuse.default_value = "FUSE".into();
+    fuse.ratings = vec![rated("current", 10.0)];
+    let mut load = builtin::get("R_0603").unwrap();
+    (load.id, load.name) = ("LOAD".into(), "Load".into());
+    load.category = "Module".into();
+    load.default_value = "LOAD".into();
+    load.ratings = vec![rated("supply_current_max", 2.0)];
+    for (pin, name) in load.symbol.pins.iter_mut().zip(["VDD", "GND"]) {
+        (pin.name, pin.electrical_type) = (name.into(), PinType::PowerIn);
+    }
+    for def in [fuse, load] {
+        let definition = Box::new(def);
+        b.run(C::UpsertComponentDefinition { definition });
+    }
+    b.part("TERM_1x02_P5.08", "J1", "", "1=GND 2=VIN");
+    b.part("FUSE", "F1", "", "1=VIN 2=+5V");
+    b.part("LOAD", "U1", "", "1=+5V 2=GND");
+    b.part("LOAD", "U2", "", "1=+5V 2=GND");
+    b.done()
+}
+
+fn draws(p: &mut Project, refdes: &str, amps: f64) {
+    let mut all = p.schematic.symbols.values();
+    let id = all.find(|s| s.refdes == refdes).unwrap().id.clone();
+    let flow = eak_core::PinFlow::Sink;
+    let pin = ("1".to_string(), eak_core::PinCurrent { amps, flow });
+    p.constraints.pin_currents.insert(id, [pin].into());
+}
+
+fn doubt(p: &Project) -> (CheckState, Vec<Finding>) {
+    (erc::run(p).state_of("ERC-036"), found(p, "ERC-036"))
+}
+
+#[test]
+fn a_current_below_its_requirement_is_an_error() {
+    let mut p = fused_rail();
+    let item = serde_json::json!({"id": "rail_1", "kind": "rail", "name": "5V", "fields": {
+        "current_continuous": {"status": "CONFIRMED", "updated_at_ms": 0, "updated_revision": 0,
+            "value": {"kind": "number", "value": 3.0, "unit": "A"}}}});
+    let item = serde_json::from_value(item).unwrap();
+    p.requirement_set.items.insert("rail_1".into(), item);
+    p.constraints.net_currents_a.insert("+5V".into(), 2.5);
+    let (state, f) = doubt(&p);
+    assert_eq!((state, f.len()), (CheckState::Fail, 1), "{f:?}");
+    assert_eq!(f[0].severity, Severity::Error);
+    let says = "requirement rail 5V states 3 A";
+    assert!(f[0].message.contains(says), "{}", f[0].message);
+    let offer = eak_validation::suggested_current(&p, &f[0]);
+    assert_eq!(offer, Some(("+5V".to_string(), Some(3.0))));
+    p.constraints.net_currents_a.insert("+5V".into(), 3.0);
+    assert_eq!(doubt(&p), (CheckState::Pass, vec![]));
+}
+
+#[test]
+fn a_current_far_below_the_fuse_is_held_for_a_person() {
+    let mut p = fused_rail();
+    p.constraints.net_currents_a.insert("VIN".into(), 1.9);
+    let (state, f) = doubt(&p);
+    assert_eq!((state, f.len()), (CheckState::Unknown, 1), "{f:?}");
+    assert_eq!(f[0].severity, Severity::Warning);
+    let says = "fuse F1 rated 10 A";
+    assert!(f[0].message.contains(says), "{}", f[0].message);
+    // A fuse is larger than its load: from a fifth of its rating on there is nothing to ask.
+    p.constraints.net_currents_a.insert("VIN".into(), 2.0);
+    assert_eq!(doubt(&p), (CheckState::Pass, vec![]));
+}
+
+#[test]
+fn loads_that_draw_more_than_their_net_are_an_error() {
+    let mut p = fused_rail();
+    p.constraints.net_currents_a.insert("+5V".into(), 2.5);
+    draws(&mut p, "U1", 1.5);
+    draws(&mut p, "U2", 1.0);
+    assert_eq!(doubt(&p), (CheckState::Pass, vec![]));
+    draws(&mut p, "U2", 1.5);
+    let (state, f) = doubt(&p);
+    assert_eq!((state, f.len()), (CheckState::Fail, 1), "{f:?}");
+    let says = "the loads of +5V are declared to draw 3.000 A together, but the net only 2.5 A";
+    assert_eq!(f[0].message, says);
+}
+
+#[test]
+fn supply_pins_far_below_the_rating_of_their_part_are_held_for_a_person() {
+    let mut p = fused_rail();
+    draws(&mut p, "U1", 0.09);
+    let (state, f) = doubt(&p);
+    assert_eq!((state, f.len()), (CheckState::Unknown, 1), "{f:?}");
+    let says = "supply pins of U1 are declared to draw 0.09 A together";
+    assert!(f[0].message.contains(says), "{}", f[0].message);
+    draws(&mut p, "U1", 0.1);
+    assert_eq!(doubt(&p), (CheckState::Pass, vec![]));
+}

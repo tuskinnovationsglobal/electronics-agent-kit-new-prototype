@@ -159,6 +159,7 @@ struct Ball<'a> {
 
 /// The plan for one ball grid, with a better placement of the parts under it if one is found.
 pub fn plan(p: &Project, ask: &FanoutRequest) -> Result<FanoutPlan, String> {
+    eak_core::budget::checkpoint();
     let board = crate::isolation::effective_project(p);
     let p = board.as_ref();
     let mut out = plan_once(p, ask)?;

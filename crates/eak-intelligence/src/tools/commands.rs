@@ -267,8 +267,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         LayoutSchematic { .. } => (
             D::Schematic,
-            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Positions chosen before are not kept. Refused on a sheet with buses.",
-            obj(&[("sheet_id", nullable(sheet()))], &[]),
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Every symbol gets a new position; to leave some as placed, name them in `keep`, or name in `only` the ones to arrange. Refused on a sheet with buses.",
+            obj(
+                &[
+                    ("sheet_id", nullable(sheet())),
+                    ("keep", array(json!({"type": "string"}), "symbols that stay as placed")),
+                    ("only", array(json!({"type": "string"}), "or: the only ones to arrange")),
+                ],
+                &[],
+            ),
         ),
         PlaceSymbol { .. } => (
             D::Schematic,
@@ -1354,7 +1361,11 @@ pub fn command_samples() -> Vec<Command> {
             position: Some(p),
             passive_size: Some("0402".into()),
         },
-        LayoutSchematic { sheet_id: None },
+        LayoutSchematic {
+            sheet_id: None,
+            keep: vec!["s1".into()],
+            only: None,
+        },
         PlaceSymbol {
             sheet_id: None,
             component_id: "c".into(),

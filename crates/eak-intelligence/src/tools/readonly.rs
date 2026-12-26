@@ -847,6 +847,7 @@ fn analyze_routing(p: &Project, preview: bool, seconds: u64) -> Value {
         max_seconds: Some(seconds),
         ..Default::default()
     };
+    eak_core::budget::phase("routing dry run");
     let start = std::time::Instant::now();
     let res = router::route(p, &options);
     // The router ends by itself when the call is stopped; what it has then is no answer to keep.
