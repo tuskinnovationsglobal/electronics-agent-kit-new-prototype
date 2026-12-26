@@ -143,7 +143,7 @@ const MASK_LOOKS: Record<string, [laminate: string, copper: string]> = {
 export function maskLook(name: string): MaskLook {
   const [laminate, copper] = MASK_LOOKS[name] ?? MASK_LOOKS.Green;
   const matte = name.startsWith("Matte");
-  return { laminate, copper, roughness: matte ? 0.8 : 0.55, clearcoat: matte ? 0 : 0.35 };
+  return { laminate, copper, roughness: matte ? 0.8 : 0.5, clearcoat: matte ? 0 : 0.6 };
 }
 /** Legend ink: white, or black where white would not show. */
 export const silkColour = (mask: string) => (mask === "White" ? "#1b1c1e" : "#f2f2ec");
@@ -151,11 +151,28 @@ export const silkColour = (mask: string) => (mask === "White" ? "#1b1c1e" : "#f2
 export const FINISHES: Record<string, number> = {
   HASL: 0xc8c8c8,
   "Lead-free HASL": 0xc8c8c8,
-  ENIG: 0xd8b45a,
+  ENIG: 0xe6c36a,
   OSP: 0xc98a52,
   "Immersion silver": 0xdedede,
   "Immersion tin": 0xcfcfcf,
 };
+
+/** How a surface finish shines and how it rounds a pad: flat satin plating, or a bright dome of levelled solder. */
+export interface FinishLook {
+  roughness: number;
+  /** Width (mm) and slope of the pad's rounded edge. */
+  edge: { bevel: number; lean: number };
+}
+const FLAT = { bevel: 0.035, lean: 0.9 };
+const FINISH_LOOKS: Record<string, FinishLook> = {
+  HASL: { roughness: 0.2, edge: { bevel: 0.35, lean: 0.35 } },
+  "Lead-free HASL": { roughness: 0.26, edge: { bevel: 0.35, lean: 0.35 } },
+  ENIG: { roughness: 0.3, edge: FLAT },
+  OSP: { roughness: 0.36, edge: FLAT },
+  "Immersion silver": { roughness: 0.24, edge: FLAT },
+  "Immersion tin": { roughness: 0.4, edge: FLAT },
+};
+export const finishLook = (key: string): FinishLook => FINISH_LOOKS[key] ?? FINISH_LOOKS.ENIG;
 
 export interface Appearance {
   /** The IR's own names (shown in the pickers). */
@@ -170,15 +187,18 @@ export interface Appearance {
   unknown: string[];
 }
 const keyOf = (rec: Record<string, number>, v: string) => Object.keys(rec).find((k) => k.toLowerCase() === v.trim().toLowerCase());
-/** Board and pad colours from the IR's manufacturing settings; defaults (Green, HASL) when absent. */
+/**
+ * Board and pad colours from the IR's manufacturing settings; Green and ENIG when absent. A project from
+ * the engine always has them (a new one says HASL), so the default only shows without an engine value.
+ */
 export function appearance(s: Snapshot): Appearance {
   const m = s.project.manufacturing;
   const maskName = m?.solder_mask_color ?? "Green";
-  const finishName = m?.surface_finish ?? "HASL";
+  const finishName = m?.surface_finish ?? "ENIG";
   const mk = keyOf(MASK_COLOURS, maskName);
   const fk = keyOf(FINISHES, finishName);
   const unknown = [...(mk ? [] : [`mask colour "${maskName}"`]), ...(fk ? [] : [`finish "${finishName}"`])];
-  return { maskName, finishName, maskKey: mk ?? "Green", finishKey: fk ?? "HASL", mask: MASK_COLOURS[mk ?? "Green"], pad: FINISHES[fk ?? "HASL"], unknown };
+  return { maskName, finishName, maskKey: mk ?? "Green", finishKey: fk ?? "ENIG", mask: MASK_COLOURS[mk ?? "Green"], pad: FINISHES[fk ?? "ENIG"], unknown };
 }
 
 /**

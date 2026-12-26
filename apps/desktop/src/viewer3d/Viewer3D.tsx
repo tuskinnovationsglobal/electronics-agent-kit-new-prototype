@@ -195,7 +195,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       setWebgl(false);
       return;
     }
-    const tint = (opacity: number) => new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const tint = (opacity: number) => new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -8 });
     const state: Three = { stage, board: new THREE.Group(), parts: new PartsModel(), partsRoot: new THREE.Group(), models: new THREE.Group(), overlay: new THREE.Group(), tint: tint(0.45), hoverTint: tint(0.2) };
     stage.scene.add(state.board, state.partsRoot, state.models, state.overlay);
 
@@ -279,6 +279,16 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       t.ortho.zoom = 1;
       t.resize();
     }
+    t.controls.update();
+    t.render();
+  };
+
+  /** An exact camera pose, for the render QA page's close-ups. */
+  const look3d = (position: V3, target: V3) => {
+    const t = three.current?.stage;
+    if (!t) return;
+    t.controls.target.set(...target);
+    t.camera.position.set(...position);
     t.controls.update();
     t.render();
   };
@@ -533,6 +543,7 @@ export function Viewer3D({ projectId, revision, active, selected = null, onSelec
       bare,
       modelCount,
       preset: (p) => preset(p),
+      look: look3d,
       flip,
       reset,
       zoomBy,

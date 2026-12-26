@@ -6,7 +6,8 @@
 //   - `__qa.bench()`: the 2,000-footprint / 20,000-segment benchmark (pan and zoom frame rates);
 //   - `?view=pcb&board=…&renderer=canvas|svg`: the real PCB editor component on a reference board,
 //     for screenshots and real-input picking checks (`__qa.clientOf`, `__qa.selectionText`);
-//   - `?view=3d&mask=…&finish=…&fast=1&theme=light`: the real 3D view on a populated demo board.
+//   - `?view=3d&mask=…&finish=…&fast=1&theme=light&tiles=4x5`: the real 3D view on a populated demo board
+//     (`__qa.settled3d` waits for its final frame, `__qa.look3d` aims the camera at a board point).
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../../design/tokens.css";
@@ -22,6 +23,8 @@ import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS } fr
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
+import { view3dControls } from "../../viewer3d/controls";
+import type { FrameStats } from "../../viewer3d/stage";
 import { Board3dPage } from "./board3d";
 
 const SNAP: Size = { width: 800, height: 600 };
@@ -333,7 +336,7 @@ function mount3d(p: URLSearchParams) {
   const host = document.getElementById("root")!;
   host.style.cssText = "width:1600px;height:1000px;display:grid";
   const t0 = performance.now();
-  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} />);
+  createRoot(host).render(<Board3dPage mask={p.get("mask")} finish={p.get("finish")} fast={p.get("fast") === "1"} tiles={(p.get("tiles")?.split("x").map(Number) as [number, number] | undefined) ?? null} />);
   shown3d = (async () => {
     while (!document.querySelector('[data-geometry="engine"]')) await frame();
     // Two frames on: the first one with the board has been drawn.
@@ -341,6 +344,35 @@ function mount3d(p: URLSearchParams) {
     await frame();
     return performance.now() - t0;
   })();
+}
+
+const canvas3d = () => document.querySelector<HTMLCanvasElement & { stats3d?: FrameStats }>(".v3d-canvas canvas");
+/**
+ * Resolves once the 3D canvas has shown its final image (`data-frame="settled"`, set by the stage after it
+ * drew it) without another frame being asked for in 400 ms, and the browser has put that image on screen.
+ */
+async function settled3d(timeoutMs = 90_000): Promise<number> {
+  const t0 = performance.now();
+  let since = 0;
+  for (;;) {
+    const now = performance.now();
+    if (now - t0 > timeoutMs) throw new Error(`the 3D view did not settle in ${timeoutMs} ms (canvas: ${canvas3d()?.dataset.frame ?? "none"})`);
+    const still = canvas3d()?.dataset.frame === "settled" && document.querySelector('[data-geometry="engine"]') !== null;
+    if (!still) since = 0;
+    else if (since === 0) since = now;
+    else if (now - since > 400) break;
+    await sleep(50);
+  }
+  await frame();
+  await frame();
+  return performance.now() - t0;
+}
+/** Aims the 3D camera at the board point (x, y) on the surface of one side, from `from` mm away (x right, y up the board, z up). */
+function look3d(x: number, y: number, from: [number, number, number]) {
+  const c = view3dControls();
+  if (!c?.look) throw new Error("no 3D view is drawing");
+  const h = Math.sign(from[2]) * 0.8;
+  c.look([x + from[0], h + from[2], -(y + from[1])], [x, h, -y]);
 }
 
 /** Client pixel of a board point (mm, Y up) on the PCB canvas, for real-input clicks. */
@@ -364,6 +396,9 @@ const qa = {
   bench,
   clientOf,
   shown3d: () => shown3d,
+  settled3d,
+  look3d,
+  stats3d: () => canvas3d()?.stats3d ?? null,
   sent: () => sent.map((c) => c.type),
   selectionText: () => document.querySelector('[aria-label="Footprint selection"]')?.textContent ?? null,
   renderer: () => (document.querySelector('canvas[data-renderer="canvas2d"]') ? "canvas" : document.querySelector("[data-footprint-id]") ? "svg" : "none"),
