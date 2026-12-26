@@ -44,7 +44,7 @@ use eak_core::{
 use eak_engineering::calc::parse_value;
 use eak_engineering::netlist::{self, Netlist};
 use eak_engineering::schematic_draw::{self as draw, Bounds, Drawn, PlacedPin, Pos, Role, Shape};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Schematic grid (the editor's default), nm.
@@ -184,7 +184,7 @@ const RULES: [(&str, &str, &str); 21] = [
 ];
 
 /// Counts and ratios of one sheet.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SheetMetrics {
     pub sheet_id: Id,
     pub sheet: String,
@@ -225,7 +225,7 @@ pub struct SheetMetrics {
 }
 
 /// The readability report of a project or of one sheet.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Readability {
     #[serde(flatten)]
     pub report: Report,
@@ -241,11 +241,17 @@ pub struct Readability {
 
 /// Check every sheet, or only `only` (a sheet id).
 pub fn run(p: &Project, only: Option<&str>) -> Readability {
+    let sheet = only.map_or("every sheet".to_string(), |id| format!("sheet {id}"));
+    crate::memo::result("readability", &sheet, p, || evaluate(p, only))
+}
+
+fn evaluate(p: &Project, only: Option<&str>) -> Readability {
     let nl = netlist::build(p);
     let mut findings = vec![];
     let mut sheets = vec![];
     for (i, s) in p.sheets_in_order().into_iter().enumerate() {
         if only.is_none_or(|id| id == s.id) {
+            eak_core::budget::checkpoint();
             let (f, m) = check_sheet(p, &nl, s, i + 1);
             findings.extend(f);
             sheets.push(m);

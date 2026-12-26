@@ -7,6 +7,7 @@
 //! for an external checker, and `schematics` does the same for schematic nets. How to run it and what each metric means:
 //! `docs/qa/ROUTING_BENCHMARK.md`.
 
+pub mod big_board;
 pub mod boards;
 pub mod export;
 pub mod parts;
