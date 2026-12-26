@@ -796,7 +796,7 @@ pub(crate) fn propose(
         }
         // The session's standing policy bounds what it may propose, as it bounds what it may do.
         let class = c.class();
-        let allowed = crate::approval::class(engine, ctx, c);
+        let allowed = crate::approval::proposable(engine, ctx, c);
         if class > allowed {
             return Err(fail(&CommandError::ApprovalRequired(format!(
                 "{} is {class:?}; this session may propose up to {allowed:?}",

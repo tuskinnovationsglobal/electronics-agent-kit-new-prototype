@@ -34,6 +34,8 @@ COMMANDS:
                                 interactive terminal only)
   allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
                                 (a person, in an interactive terminal only)
+  approvals [list]              deletions agents ask a person for; approve them in the EAK app
+  approvals deny <ID> [NOTE]    refuse one (interactive terminal)
   converter-output <REF> <NET>  declare the output net of a converter that ERC-031 does not
                                 recognise, none to forget it (a person, in an interactive
                                 terminal only)
@@ -298,6 +300,11 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 }
                 _ => usage("converter-output <REFDES> <NET|none>"),
             };
+        }
+        "approvals" => {
+            let note = rest.get(3..).unwrap_or(&[]).join(" ");
+            let (verb, id) = (a(1), a(2));
+            return crate::approval_request::cli(&ctx, verb.as_deref(), id.as_deref(), &note);
         }
         "recover" => return crate::approval::recover_cli(&ctx),
         "tools" => match a(1) {
