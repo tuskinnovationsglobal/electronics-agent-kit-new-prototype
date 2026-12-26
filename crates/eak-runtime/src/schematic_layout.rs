@@ -93,14 +93,18 @@ const STEP: u32 = 2;
 const BEND: u32 = 5;
 const CROSS: u32 = 20;
 /// Ways to draw a block that are tried side by side; the neatest result stays.
-const STYLES: [Style; 6] = [
+const STYLES: [Style; 8] = [
     Style::new(RAGGED, 8, CROSS, false),
     Style::new(RAGGED, 8, CROSS, true),
     Style::new(2, 8, 3 * CROSS, false),
     Style::new(RAGGED, 20, 2 * CROSS, false),
     Style::new(2 * RAGGED, 3, CROSS, true),
     Style::new(2, 14, CROSS / 2, true),
+    Style::new(RAGGED, 8, CROSS, false).avoiding([true, true, false, false]),
+    Style::new(RAGGED, 8, CROSS, false).avoiding([false, false, true, true]),
 ];
+/// Cost of a turn a style avoids.
+const TURNED: Nm = 12;
 /// Longest way round a part to join two of its own pins, instead of naming both (cost).
 const ROUND_LIMIT: u32 = 60;
 /// Free space around a larger part that joins the function of another one, mm.
@@ -2575,7 +2579,9 @@ impl<'a> Ctx<'a> {
                     // Or hanging on a line with another part at the same height.
                     let level = o.tips.iter().zip(nets).any(|((tip, out), n)| {
                         let mut tips = c.tips.iter().filter(|t| n.is_some() && t.net == *n);
-                        out.0 == 0 && tips.any(|t| t.out == *out && t.at.y == tip.y + at.y)
+                        // Parts in series belong below each other, not side by side.
+                        let line = n.is_some_and(|n| self.nets[n].common);
+                        line && out.0 == 0 && tips.any(|t| t.out == *out && t.at.y == tip.y + at.y)
                     });
                     let ragged = !lines.is_empty() && !level && !lines.iter().any(in_line);
                     // Current runs from left to right.
@@ -2583,6 +2589,14 @@ impl<'a> Ctx<'a> {
                     let back = flows * cx < edge || flows != 0.0 && turned;
                     let extra =
                         if ragged { c.style.ragged } else { 0 } + if back { BACKWARDS } else { 0 };
+                    let turn = match pose.0 {
+                        Rotation::R0 => 0,
+                        Rotation::R90 => 1,
+                        Rotation::R180 => 2,
+                        Rotation::R270 => 3,
+                    };
+                    let avoided = nets.len() == 2 && c.style.avoid[turn];
+                    let extra = extra + if avoided { TURNED } else { 0 };
                     out.push(Spot {
                         cost: cost + c.style.walled * walled as Nm + extra,
                         far: ((cx.abs() + cy.abs()) * 10.0) as Nm,
@@ -2805,6 +2819,9 @@ struct Style {
     cross: u32,
     /// Of parts that are equally well connected the last one goes first.
     last: bool,
+    /// Turns of a two-pin part to take only where they are clearly better, so that a part is also
+    /// tried the other way round.
+    avoid: [bool; 4],
 }
 
 impl Style {
@@ -2814,7 +2831,12 @@ impl Style {
             walled,
             cross,
             last,
+            avoid: [false; 4],
         }
+    }
+
+    const fn avoiding(self, avoid: [bool; 4]) -> Style {
+        Style { avoid, ..self }
     }
 }
 
@@ -2862,7 +2884,7 @@ impl Canvas {
         let size = ((b.x1 - b.x0 + b.y1 - b.y0) / G_MM) as Nm;
         let count = |n: usize, each: Nm| n as Nm * each;
         let names = count(self.labels.len(), 12);
-        count(crossings, 24) + count(self.wires.len(), 2) + names + long + size
+        count(crossings, 24) + count(self.wires.len(), 3) + names + long + size
     }
 
     fn extent(&self) -> Bounds {

@@ -520,7 +520,7 @@ struct Canvas {
     bodies: Vec<(Id, Rect)>,
     buses: Vec<Bus>,
     bus_points: Vec<Point>,
-    /// Power ports with their names. Those of an island that is not drawn yet are where they are
+    /// Texts of symbols, and power ports with their names. Those of an island that is not drawn yet are where they are
     /// expected.
     ports: Vec<(Bounds, String)>,
 }
@@ -829,6 +829,13 @@ fn canvas_of(next: &Project, sheet: &Id, geometry: &Netlist, all: &[Island]) -> 
             });
             boxes.extend(port.map(|b| (b, island.key.clone())));
         }
+    }
+    // References and values, which no wire may strike through.
+    for x in s.symbols.values().filter(|x| x.sheet_id == *sheet) {
+        let texts = draw::draw_symbol(next, x).into_iter();
+        let texts = texts.filter(|d| matches!(d.shape, draw::Shape::Text { .. }));
+        let room = |d: draw::Drawn| d.shape.bounds().inflate(draw::TEXT_CLEAR);
+        boxes.extend(texts.map(|d| (room(d), String::new())));
     }
     let mut bus_points = vec![];
     for e in s.bus_entries.values().filter(|e| e.sheet_id == *sheet) {

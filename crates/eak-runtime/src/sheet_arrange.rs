@@ -129,7 +129,11 @@ pub(crate) fn arrange(
         let ways = GAP_MAX.map(|gap| spread(cells, &columns, area, block, gap));
         let mut ways: Vec<Vec<Bounds>> = ways.into_iter().filter(clear).collect();
         if ways.is_empty() {
-            ways.extend(Some(tight(cells, &columns, area)).filter(clear));
+            // A full sheet has narrow gaps, but stays centred while the title block allows it.
+            let narrow = |gap| spread(cells, &columns, area, block, gap);
+            let left = tight(cells, &columns, area);
+            let mut last = [narrow(2.0 * GAP), narrow(GAP), left].into_iter();
+            ways.extend(last.find(clear));
         }
         let wide = ways.iter().position(|f| share_of(f) >= COVERED.0);
         let pick = wide.unwrap_or(ways.len().saturating_sub(1));
@@ -292,6 +296,15 @@ mod tests {
         apart(&f);
         assert_eq!((f[1].y0, f[1].y1), (f[2].y0, f[2].y1));
         assert!((f[1].x0 - f[0].x0).abs() < 0.01 && (f[2].x1 - f[0].x1).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_full_sheet_is_centred() {
+        let cells = [0, 10, 20].map(|rank| cell(rank, 84.0, 180.0));
+        let block = Bounds::new(290.0, 4.0, 293.0, 5.0);
+        let f = arrange(&cells, AREA, block, &[]).expect("they fit");
+        let (left, right) = (f[0].x0 - AREA.x0, AREA.x1 - f[2].x1);
+        assert!(left > 5.0 && (left - right).abs() < 0.1, "{left} {right}");
     }
 
     #[test]

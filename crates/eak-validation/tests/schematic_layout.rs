@@ -350,12 +350,22 @@ fn an_ic_without_a_capacitor_gets_one_from_a_bank() {
     d.net("SDA", &["U1.5", "U2.1", "J1.3"]);
     d.net("SCL", &["U1.7", "U2.2", "J1.4"]);
     let p = laid_out(d);
-    let at = |id: &str| body(&p, &p.schematic.symbols[id]).center();
-    let far = |a: &str, b: &str| (at(a).0 - at(b).0).hypot(at(a).1 - at(b).1);
-    let caps = ["sym_C1", "sym_C2", "sym_C3"];
-    let first = |c: &&&str| far(c, "sym_U1") < far(c, "sym_U2");
-    let at_u1 = caps.iter().filter(first).count();
-    assert!(at_u1 == 1 || at_u1 == 2, "{at_u1} of 3 are at U1");
+    // Each IC has at least one of them inside its frame.
+    let inside = |ic: &str| {
+        let frame = &p.schematic.graphics[&format!("frm_sym_{ic}")].graphic;
+        let Graphic::Rectangle { min, max, .. } = frame else {
+            panic!("{frame:?}")
+        };
+        let at = |c: &&&str| p.schematic.symbols[&format!("sym_{c}")].position;
+        let within = |c: &&&str| {
+            let q = at(c);
+            (min.x..=max.x).contains(&q.x) && (min.y..=max.y).contains(&q.y)
+        };
+        ["C1", "C2", "C3"].iter().filter(within).count()
+    };
+    let (first, second) = (inside("U1"), inside("U2"));
+    assert!(first > 0 && second > 0, "{first} at U1, {second} at U2");
+    assert_eq!(first + second, 3);
 }
 
 /// Four ICs on one supply, joined by ports, and two capacitors.

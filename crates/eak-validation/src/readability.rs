@@ -1514,21 +1514,25 @@ fn titles(v: &View, f: &mut Vec<Finding>) {
 /// SCH-019: one finding per wire.
 fn rows(v: &View, f: &mut Vec<Finding>) {
     for island in &v.islands {
-        // (x, height of the part, part) of the upright two-pin parts that hang on the wire.
-        let mut row: Vec<(f64, f64, usize, bool)> = vec![];
+        // (x, height of the body and of the pin, part) of the upright two-pin parts on the wire.
+        let mut row: Vec<(f64, [f64; 2], usize, bool)> = vec![];
         for &(i, k) in &island.pins {
             let part = &v.parts[i];
             let [a, b] = &part.pins[..] else { continue };
-            if a.at.x == b.at.x && !is_connector(v, part) {
+            // A crystal stands between its capacitors, not in a row with them.
+            let other_kind = is_connector(v, part) || is_kind(v, part, "crystal");
+            if a.at.x == b.at.x && !other_kind {
                 let other = if k == 0 { b } else { a };
                 let above = part.pins[k].at.y > other.at.y;
                 let (x, y) = part.body.center();
-                row.push((x, y, i, above));
+                row.push((x, [y, draw::pos(part.pins[k].at).1], i, above));
             }
         }
         row.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let out = |w: &&[(f64, f64, usize, bool)]| {
-            let (dx, dy) = (w[1].0 - w[0].0, (w[1].1 - w[0].1).abs());
+        let out = |w: &&[(f64, [f64; 2], usize, bool)]| {
+            // Parts of different length are level when their pins are.
+            let off = |i: usize| (w[1].1[i] - w[0].1[i]).abs();
+            let (dx, dy) = (w[1].0 - w[0].0, off(0).min(off(1)));
             w[0].3 == w[1].3 && dx > 1.0 && dx <= ROW_MM && dy > TOUCH && dy <= RAGGED_MM
         };
         let mut off: BTreeSet<usize> = BTreeSet::new();
