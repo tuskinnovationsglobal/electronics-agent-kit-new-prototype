@@ -9,6 +9,7 @@
 //! * `layout` – drawing positions and the free area on the sheet.
 
 mod blocks;
+mod io;
 mod layout;
 mod params;
 mod power;

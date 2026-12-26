@@ -14,7 +14,7 @@ fn current_share(refdes: &str) -> f64 {
 
 /// The part with the smallest `name` rating of at least `need` among those that suit; project
 /// parts first.
-fn smallest(
+pub(super) fn smallest(
     b: &Builder,
     name: &str,
     unit: &str,
@@ -31,20 +31,20 @@ fn smallest(
     best(b.p.library.values().cloned().collect()).or_else(|| best(builtin::components()))
 }
 
-fn missing(what: String) -> BlockError {
+pub(super) fn missing(what: String) -> BlockError {
     BlockError::PartNotInLibrary(format!(
         "{what}; add one with make_part or import_kicad_part, or name a part in the parameters"
     ))
 }
 
 /// The number of the pin called one of `names`.
-fn pin_of(def: &ComponentDef, names: &[&str]) -> Result<String, BlockError> {
+pub(super) fn pin_of(def: &ComponentDef, names: &[&str]) -> Result<String, BlockError> {
     let pin = def.symbol.pins.iter().find(|x| named_any(&x.name, names));
     pin.map(|x| x.number.clone())
         .ok_or_else(|| unsupported(&def.id, format!("it has no pin {}", names.join(" or "))))
 }
 
-fn check_limit(
+pub(super) fn check_limit(
     b: &mut Builder,
     def: &ComponentDef,
     name: &str,
@@ -324,7 +324,7 @@ fn channel(def: &ComponentDef) -> Option<char> {
 }
 
 /// A MOSFET of `kind` for `volts` with a quarter to spare and `amps` at 75 % of its rating.
-fn fet(
+pub(super) fn fet(
     b: &mut Builder,
     given: &Option<String>,
     kind: char,

@@ -23,6 +23,9 @@ parameters in one step (ADR-0077). Use one instead of drawing these circuits by 
 | `input_protection` | fuse, TVS, reverse-polarity P-channel MOSFET with gate clamp | `vin_v`, `current_a` |
 | `half_bridge` | gate driver with bootstrap, two N-channel MOSFETs, gate network, bus capacitors | `bus_v`, `current_a` |
 | `current_sense` | four-terminal shunt and current-sense amplifier | `current_a`, `supply_v` |
+| `low_side_switch` | N-channel MOSFET for a relay, solenoid, fan or LED strip, gate network, flyback diode | `load_v`, `current_a`, `drive_v` |
+| `opto_input` | optocoupler, series resistor, reverse diode, pull-up | `input_v`, `supply_v` |
+| `rs485_port` | half-duplex transceiver, termination, idle state, optional bias | `supply_v` |
 
 An MCP client sees `list_circuit_blocks` and `add_circuit_block` in its tool list. The parameters
 of a kind come from `describe_circuit_block`, run through `call_tool` when it is not listed.

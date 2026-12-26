@@ -20,6 +20,9 @@ pub(super) fn build(b: &mut Builder, block: &CircuitBlock) -> Result<(), BlockEr
         CircuitBlock::InputProtection(q) => power::input_protection(b, q),
         CircuitBlock::HalfBridge(q) => power::half_bridge(b, q),
         CircuitBlock::CurrentSense(q) => power::current_sense(b, q),
+        CircuitBlock::LowSideSwitch(q) => io::low_side_switch(b, q),
+        CircuitBlock::OptoInput(q) => io::opto_input(b, q),
+        CircuitBlock::Rs485Port(q) => io::rs485_port(b, q),
     }
 }
 
