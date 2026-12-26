@@ -2167,16 +2167,6 @@ pub fn fanout_request(
     })
 }
 
-/// The first names of a list that may be long.
-fn some_of(names: &[String]) -> String {
-    const SHOWN: usize = 12;
-    let first = names.iter().take(SHOWN).cloned().collect::<Vec<_>>();
-    match names.len().saturating_sub(SHOWN) {
-        0 => first.join(", "),
-        more => format!("{} and {more} more", first.join(", ")),
-    }
-}
-
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
 /// vias, pads and zone fills of the one board geometry, the same input as DRC-004), and no shorts.
 /// Each open net and short is named; nothing is assumed from what the router reported.

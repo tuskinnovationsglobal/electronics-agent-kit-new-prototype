@@ -666,9 +666,8 @@ fn suggest(
             continue;
         }
         let then = plan_once(&q, ask)?;
-        let better = |(b, _, _): &(FanoutPlan, Vec<PartMove>, bool)| {
-            then.blocked.len() < b.blocked.len()
-        };
+        let better =
+            |(b, _, _): &(FanoutPlan, Vec<PartMove>, bool)| then.blocked.len() < b.blocked.len();
         if best.as_ref().is_none_or(better) {
             best = Some((then, moves, along_x));
         }
