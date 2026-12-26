@@ -57,6 +57,13 @@ describe("part editor model", () => {
     const filled = { ...sparse, symbol: { ...sparse.symbol, pins: sparse.symbol.pins.map((p) => ({ ...p, length: 0, orientation: "right" as const, name_visible: true, number_visible: true })) } };
     expect(sameSlice("symbol", sparse, filled)).toBe(true);
     expect(sameSlice("footprint", d, normDef(d))).toBe(true);
+    // What the editor does not draw (ADR-0121) survives it.
+    const loop = { points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] };
+    const shaped = { courtyard: [{ outline: loop }], body_cavity: { clear_height: 5_800_000 }, keepouts: [{ outline: loop.points, forbid: ["vias" as const] }] };
+    const pads = d.footprint.pads.map((p) => ({ ...p, kind: "smd" as const, side: "back" as const }));
+    const kept = normDef({ ...d, footprint: { ...d.footprint, ...shaped, pads } }).footprint;
+    expect(kept).toMatchObject(shaped);
+    expect(kept.pads.every((p) => p.side === "back")).toBe(true);
     expect(sameSlice("symbol", d, renamePin(d, "1", "9"))).toBe(false);
   });
 

@@ -123,6 +123,8 @@ Work in this order; planes first keeps ground tracks short.
 - DRC-004 unrouted: use the list above.
 - Width for current: pour the net over its power pads (`AddZone`), or widen the track. Never delete the declared current: the check turns UNKNOWN and holds the release.
 - Drill or annular ring: use a larger via from the net class.
+- DRC-007 with a shield can: parts may stand inside when its footprint has a ring `courtyard` and `body_cavity.clear_height`. Correct the library part (`import_kicad_part` with `wall_mm` and `clear_height_mm`), not the placement. UNKNOWN means a height is missing.
+- DRC-048 pads on each other: give the far pad of an edge connector `"side": "back"`.
 - Edge, hole or keep-out: move the copper; change the outline only if the person agrees.
 - Zone islands: stitch them or reshape the zone.
 

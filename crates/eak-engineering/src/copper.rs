@@ -242,11 +242,7 @@ pub fn items(p: &Project) -> Vec<CopperItem> {
             let net = fp.pad_nets.get(&pad.number).cloned().unwrap_or_default();
             let layers: Vec<CopperLayer> = match pad.kind {
                 PadKind::Tht => p.pcb.board.stackup.layer_ids(),
-                PadKind::Smd => vec![if fp.side == Side::Top {
-                    CopperLayer::Top
-                } else {
-                    CopperLayer::Bottom
-                }],
+                PadKind::Smd => vec![pad.side_on(fp.side).copper()],
             };
             for layer in layers {
                 out.push(CopperItem {

@@ -72,3 +72,26 @@ fn what_is_missing_is_named_and_nothing_changes() {
     }
     assert_eq!(e.project().revision, revision);
 }
+
+/// A shield can is drawn as a ring, so parts can stand inside it (ADR-0121).
+#[test]
+fn a_shield_can_is_a_ring_with_a_clear_height() {
+    let mut e = Engine::in_memory(Project::new("t"));
+    let can = |revision: u64, name: &str, id: &str| {
+        json!({
+            "expected_revision": revision, "component_id": id, "category": "Mechanical",
+            "package": {"name": name},
+            "pins": [{"number": "1", "name": "SHIELD", "type": "passive", "pads": ["1", "2", "3", "4"]}],
+        })
+    };
+    let revision = e.project().revision;
+    let v = call(&mut e, "make_part", can(revision, "SHIELD-20x15 W1 H6 C5.8", "CAN_A"));
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let f = &e.project().library["CAN_A"].footprint;
+    assert_eq!(f.courtyard[0].holes.len(), 1);
+    assert_eq!(f.body_cavity.as_ref().unwrap().clear_height, Some(5_800_000));
+    let v = call(&mut e, "make_part", can(revision + 1, "SHIELD-20x15 W1 H6", "CAN_B"));
+    assert!(v.to_string().contains("stays UNKNOWN"), "{v}");
+    let v = call(&mut e, "make_part", can(revision + 2, "SHIELD-20x15 H6", "CAN_C"));
+    assert!(v.to_string().contains("wall land"), "{v}");
+}

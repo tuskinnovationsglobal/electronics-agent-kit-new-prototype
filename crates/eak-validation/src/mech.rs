@@ -1,11 +1,13 @@
 //! Mechanical / 3D checks: component height limits, body collisions, missing models.
 
+use crate::courtyard_overlap::{too_tall_fix, unknown_text};
 use crate::report::{finding, rule, Bound, Finding, Report, Severity::*};
 use crate::state::CheckState;
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::{FootprintInstance, MountingHoleSpec, Point, Project, Rect, Side};
 use eak_engineering::board::holes;
 use eak_engineering::copper::{self, Core, Shape};
+use eak_engineering::courtyards::{meetings, Clash, Standing};
 use eak_engineering::scene3d::body_rect;
 use std::collections::BTreeSet;
 
@@ -70,25 +72,46 @@ pub fn run(p: &Project) -> Report {
             ),
         }
     }
-    for i in 0..bodies.len() {
-        for j in i + 1..bodies.len() {
-            let ((a, ra), (b, rb)) = (&bodies[i], &bodies[j]);
-            if a.side == b.side && ra.intersects(rb) {
-                f.push(
-                    finding(
-                        "MECH-002",
-                        Error,
-                        format!("3D bodies of {} and {} collide", a.refdes, b.refdes),
-                        vec![a.id.clone(), b.id.clone()],
-                        Some(ra.center()),
-                    )
-                    .fix(format!(
-                        "Move or rotate {} or {} until their bodies no longer overlap, or place one of them on the other side of the board.",
-                        a.refdes, b.refdes
-                    )),
-                );
-            }
+    let solids: Vec<Standing> = bodies
+        .iter()
+        .filter_map(|(fp, _)| {
+            let def = p.library.get(&fp.component_id)?;
+            Some(Standing::body(fp, &def.footprint))
+        })
+        .collect();
+    let mut unknown_fits = vec![];
+    for m in meetings(&solids) {
+        if !m.is_error() {
+            unknown_fits.push(m.describe(p, "3D bodies"));
+            continue;
         }
+        let name = |id| p.pcb.footprints[id].refdes.as_str();
+        let (a, b) = (name(&m.a), name(&m.b));
+        let (text, fix) = match m.clash {
+            Clash::TooTall { .. } => (m.describe(p, "3D bodies"), too_tall_fix(p, &m)),
+            _ => (
+                format!("3D bodies of {a} and {b} collide"),
+                format!("Move or rotate {a} or {b} until their bodies no longer overlap, or place one of them on the other side of the board."),
+            ),
+        };
+        let mut one = finding(
+            "MECH-002",
+            Error,
+            text,
+            vec![m.a.clone(), m.b.clone()],
+            Some(m.region.center()),
+        );
+        if let Clash::TooTall {
+            height,
+            clear_height,
+            ..
+        } = m.clash
+        {
+            one = one
+                .measured(to_mm(height), "mm")
+                .required(Bound::Max, to_mm(clear_height), "mm");
+        }
+        f.push(one.fix(fix));
     }
     if let Some(e) = enclosure {
         mounting_holes(p, &e.mounting_holes, &bodies, &mut f);
@@ -108,7 +131,7 @@ pub fn run(p: &Project) -> Report {
         rule(
             "MECH-002",
             "3D body collision",
-            "parametric bodies (85 % of courtyard)",
+            "parametric bodies (85 % of courtyard; the wall and the clear height of a hollow part)",
             "EAK",
         ),
         rule("MECH-003", "Missing 3D model data", "", "EAK"),
@@ -129,6 +152,20 @@ pub fn run(p: &Project) -> Report {
     limitations.push("MECH-004 keep-outs check tracks, pads, vias and part bodies; zone fills are not checked against them".into());
     if p.constraints.max_component_height.is_none() {
         limitations.push("NOT EVALUATED: MECH-001 height limit (no limit declared); mechanical fit is unknown and blocks release above DRAFT".into());
+    }
+    let assumed: Vec<&str> = bodies
+        .iter()
+        .filter(|(fp, _)| {
+            let def = p.library.get(&fp.component_id);
+            def.is_some_and(|d| d.footprint.body_height_assumed)
+        })
+        .map(|(fp, _)| fp.refdes.as_str())
+        .collect();
+    if !assumed.is_empty() {
+        limitations.push(format!(
+            "Body heights read from a library name or description, not from a drawing: {}",
+            assumed.join(", ")
+        ));
     }
     let missing_bodies = fps.len() - bodies.len();
     let mut report = Report::new(
@@ -157,6 +194,9 @@ pub fn run(p: &Project) -> Report {
     }
     if let Some(why) = &no_fit {
         report = report.degrade("MECH-005", CheckState::Unknown, why);
+    }
+    if let Some(why) = unknown_text(&unknown_fits) {
+        report = report.degrade("MECH-002", CheckState::Unknown, &why);
     }
     if missing_bodies > 0 {
         let why = format!("{missing_bodies} part(s) have no 3D body data");

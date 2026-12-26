@@ -8,7 +8,8 @@
 //! guessed, and each result lists what it assumed. Nothing here has been compared with a
 //! manufacturer's drawing.
 
-use crate::geom::{mm, Point};
+use crate::courtyard::{BodyCavity, CourtyardLoop, CourtyardRegion};
+use crate::geom::{mm, Point, Rect};
 use crate::library::{FootprintDef, PadDef, PadKind, PadShape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -39,6 +40,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("screw or pluggable terminal", "TERMINAL-1x02 P5.08"),
     ("cable-lug or bolt terminal", "LUG-M3, LUG-M4, LUG-M5"),
     ("mounting hole, fiducial, test pad", "HOLE-M3, FIDUCIAL-1, TESTPAD-1.5, POGO-1x04 P2.54"),
+    ("shield can", "SHIELD-20x15 W1 H6 C5.8 (outer size; W wall land, H height, C clear height inside or OPEN without a lid)"),
 ];
 
 /// What the caller knows about a package. Fields override what the name says.
@@ -334,6 +336,7 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
         ("TERMINAL", _) => terminal(&ask),
         ("LUG", _) => lug(second),
         ("HOLE", _) => mounting_hole(second),
+        ("SHIELD", _) => shield(&ask),
         ("FIDUCIAL", _) => fiducial(ask.number(1).unwrap_or(1.0)),
         ("TESTPAD", _) => test_pad(ask.number(1).unwrap_or(1.5)),
         ("POGO", _) => pogo(&ask),
@@ -357,7 +360,7 @@ pub fn generate(spec: &PackageSpec) -> Result<Package, String> {
     }?;
     if let Some(h) = ask.positive("height_mm", spec.height_mm)? {
         p.footprint.body_height = Some(mm(h));
-    } else {
+    } else if first != "SHIELD" {
         p.basis.push(format!(
             "body height {:.2} mm assumed; give height_mm from the datasheet",
             p.footprint.body_height.map_or(0.0, crate::geom::to_mm)
@@ -561,6 +564,60 @@ fn crystal(code: &str) -> Result<Package, String> {
         finish(format!("Crystal_SMD_{code}-4Pin"), pads, body, height),
         &["pads count counter-clockwise from the lower left; on most parts 1 and 3 are the crystal and 2 and 4 the case: check the chosen part"],
     ))
+}
+
+/// A shield can: a land around the outside, parts inside. The room under the lid is only as high
+/// as the caller says; without `C` or `OPEN` it stays unknown and nothing inside passes DRC-007.
+fn shield(ask: &Ask) -> Result<Package, String> {
+    let (x, y) = ask.body(None)?;
+    let word = |letter: char| {
+        let mut words = ask.name.words.iter().skip(1);
+        words.find_map(|w| w.strip_prefix(letter)?.parse::<f64>().ok())
+    };
+    let wall = ask.positive("W", word('W'))?;
+    let wall = wall.ok_or_else(|| ask.missing("the width of the wall land", "W1 in the name"))?;
+    let height = ask.positive("H", ask.spec.height_mm.or(word('H')))?;
+    let height = height.ok_or_else(|| ask.missing("the height", "height_mm, or H6 in the name"))?;
+    let clear = ask.positive("C", word('C'))?;
+    let open_top = ask.name.words.iter().any(|w| w == "OPEN");
+    let inner = (x / 2.0 - wall - EXCESS, y / 2.0 - wall - EXCESS);
+    if inner.0 <= 0.0 || inner.1 <= 0.0 {
+        return Err(format!("{}: the walls leave no room inside", ask.spec.name));
+    }
+    // The side lands end a little before the corners, which the long ones cover.
+    let (side, gap) = (y - 2.0 * wall, 0.3);
+    let pads = vec![
+        pad(1, 0.0, (y - wall) / 2.0, x, wall),
+        pad(2, -(x - wall) / 2.0, 0.0, wall, side - 2.0 * gap),
+        pad(3, 0.0, -(y - wall) / 2.0, x, wall),
+        pad(4, (x - wall) / 2.0, 0.0, wall, side - 2.0 * gap),
+    ];
+    let mut f = finish(format!("Shield_{x}x{y}mm"), pads, (x, y), height);
+    let room = Point::mm(round(inner.0), round(inner.1));
+    f.courtyard = vec![CourtyardRegion {
+        outline: CourtyardLoop::rect(f.courtyard_box()),
+        holes: vec![CourtyardLoop::rect(Rect::centered(
+            Point::new(0, 0),
+            2 * room.x,
+            2 * room.y,
+        ))],
+    }];
+    f.body_cavity = Some(BodyCavity {
+        clear_height: clear.map(mm),
+        open_top,
+        ..Default::default()
+    });
+    let mut out = plain(
+        f,
+        &["continuous land around the frame, pads 1 to 4; map one pin to all four"],
+    );
+    if clear.is_none() && !open_top {
+        out.basis.push(
+            "clear height inside not given: whether a part fits under the lid stays UNKNOWN; add C5.8 (or OPEN) to the name"
+                .into(),
+        );
+    }
+    Ok(out)
 }
 
 /// Two current lands with a separate sense land on each end.

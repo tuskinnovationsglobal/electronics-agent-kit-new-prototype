@@ -6,7 +6,7 @@
 //! `StepExportReport::unknown_height_fallbacks` (never silently inventing verified geometry).
 
 use eak_core::geom::to_mm;
-use eak_core::{Project, Side};
+use eak_core::{Headroom, Project, Side};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -263,18 +263,37 @@ pub fn export_step(project: &Project) -> Result<StepExportOutput, StepExportErro
         let cx = to_mm(fp.position.x);
         let cy = to_mm(fp.position.y);
         let (hx, hy) = (sx / 2.0, sy / 2.0);
-        let box_pts = [
-            (cx - hx, cy - hy),
-            (cx + hx, cy - hy),
-            (cx + hx, cy + hy),
-            (cx - hx, cy + hy),
-        ];
-        let (z0, z1) = match fp.side {
-            Side::Top => (0.0, sz),
-            Side::Bottom => (-thickness_mm - sz, -thickness_mm),
-        };
+        // Boxes of the body: x and y ranges, and heights above the board.
+        let mut boxes = vec![((cx - hx, cx + hx), (cy - hy, cy + hy), (0.0, sz))];
+        let court = def.footprint.courtyard_area();
+        let room = def.footprint.cavity();
+        let place = |a: &eak_core::Area| a.placed(fp.position, fp.rotation, fp.side).bbox();
+        if let Some((o, i, head)) =
+            room.and_then(|c| Some((place(&court)?, place(&c.area)?, c.headroom)))
+        {
+            // A shield can: four walls, and the lid above the room when there is one.
+            let (ox, oy) = ((to_mm(o.min.x), to_mm(o.max.x)), (to_mm(o.min.y), to_mm(o.max.y)));
+            let (ix, iy) = ((to_mm(i.min.x), to_mm(i.max.x)), (to_mm(i.min.y), to_mm(i.max.y)));
+            boxes = vec![
+                ((ox.0, ix.0), oy, (0.0, sz)),
+                ((ix.1, ox.1), oy, (0.0, sz)),
+                (ix, (oy.0, iy.0), (0.0, sz)),
+                (ix, (iy.1, oy.1), (0.0, sz)),
+            ];
+            if let Headroom::Below(clear) = head {
+                boxes.push((ix, iy, (to_mm(clear), sz)));
+            }
+            boxes.retain(|(x, y, z)| x.1 - x.0 > 1e-3 && y.1 - y.0 > 1e-3 && z.1 - z.0 > 1e-3);
+        }
         let safe_name = fp.refdes.replace('\'', "_");
-        solids.push(w.extrude_prism(&safe_name, &box_pts, z0, z1));
+        for (x, y, z) in boxes {
+            let corners = [(x.0, y.0), (x.1, y.0), (x.1, y.1), (x.0, y.1)];
+            let (z0, z1) = match fp.side {
+                Side::Top => z,
+                Side::Bottom => (-thickness_mm - z.1, -thickness_mm - z.0),
+            };
+            solids.push(w.extrude_prism(&safe_name, &corners, z0, z1));
+        }
         component_count += 1;
     }
 

@@ -1103,6 +1103,46 @@ mod tests {
         assert!(from_json(&to_json(&p)).is_err());
     }
 
+    /// v14 → v15 (ADR-0121): a v14 project keeps its rectangular courtyards, solid bodies and pads
+    /// on the side of the part, and nothing new is written for it; the new fields round-trip.
+    #[test]
+    fn v15_real_footprint_shapes_migrate_and_round_trip() {
+        use crate::{BodyCavity, CourtyardLoop, CourtyardRegion, PadSide, Rect};
+        let mut old = Project::new("v14-board");
+        let part = crate::builtin::get("R_0603").unwrap();
+        old.library.insert(part.id.clone(), part);
+        let json = to_json(&old);
+        for new in ["\"courtyard\"", "body_cavity", "keepouts", "assumed", "\"side\""] {
+            assert!(!json.contains(new), "{new}");
+        }
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(14);
+        let mut p = from_json(&v.to_string()).expect("v14 project loads");
+        assert_eq!(p, old);
+        let f = &mut p.library.get_mut("R_0603").unwrap().footprint;
+        assert!(f.courtyard_area().as_rect().is_some() && f.cavity().is_none());
+        assert_eq!(f.pads[0].side, PadSide::Front);
+        let outer = f.courtyard_box();
+        f.courtyard = vec![CourtyardRegion {
+            outline: CourtyardLoop::rect(outer),
+            holes: vec![CourtyardLoop::circle(crate::Point::new(0, 0), 100_000)],
+        }];
+        f.body_height = Some(1_000_000);
+        f.body_cavity = Some(BodyCavity {
+            clear_height: Some(800_000),
+            ..Default::default()
+        });
+        f.pads[1].side = PadSide::Back;
+        assert_eq!(from_json(&to_json(&p)).expect("v15 project loads"), p);
+        let f = &mut p.library.get_mut("R_0603").unwrap().footprint;
+        f.courtyard[0].outline = CourtyardLoop::rect(Rect::centered(
+            crate::Point::new(0, 0),
+            outer.width() * 2,
+            outer.height(),
+        ));
+        assert!(from_json(&to_json(&p)).is_err(), "larger than its envelope");
+    }
+
     #[test]
     fn v1_through_v15_round_trip_and_idempotency() {
         // v1 fixture upgrades cleanly through v2..v15 and is idempotent on re-migration.

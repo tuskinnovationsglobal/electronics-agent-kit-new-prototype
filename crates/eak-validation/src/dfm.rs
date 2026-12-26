@@ -220,6 +220,9 @@ fn fine_pitch(p: &Project, f: &mut Vec<Finding>) {
             for (i, a) in pads.iter().enumerate() {
                 for b in &pads[i + 1..] {
                     let (dx, dy) = (a.position.x - b.position.x, a.position.y - b.position.y);
+                    if a.side != b.side {
+                        continue;
+                    }
                     // Neighbours in one row or column.
                     if (dx != 0 && dy != 0) || to_mm(dx.abs() + dy.abs()) > FINE_PITCH_MM + 1e-6 {
                         continue;

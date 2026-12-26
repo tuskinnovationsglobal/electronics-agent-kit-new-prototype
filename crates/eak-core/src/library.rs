@@ -237,6 +237,11 @@ pub struct PadDef {
 pub const MAX_PAD_EXPANSION: Nm = 1_000_000;
 
 impl PadDef {
+    /// The board side of an SMD pad of a part that stands on `part`.
+    pub fn side_on(&self, part: Side) -> Side {
+        self.side.on(part)
+    }
+
     /// Mask expansion of this pad given the board-wide default.
     pub fn mask_expansion_or(&self, board: Nm) -> Nm {
         self.mask_expansion.unwrap_or(board)

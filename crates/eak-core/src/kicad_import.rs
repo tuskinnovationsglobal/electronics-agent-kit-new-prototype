@@ -1860,6 +1860,132 @@ mod tests {
         assert!(r.report.items[0].notes[0].contains("not centred"));
     }
 
+    fn footprint_of(body: &str) -> (FootprintImport, ImportReport) {
+        let src = format!(
+            r#"(footprint "T" {body} (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask")))"#
+        );
+        let r = import_footprint(&src, Limits::default()).unwrap();
+        (r.footprint.expect("imported"), r.report)
+    }
+
+    /// Regression: the courtyard of a shield frame came in as its filled bounding box, so every
+    /// part inside it was reported as an overlap.
+    #[test]
+    fn a_ring_courtyard_comes_in_as_a_ring() {
+        let square = |r: f64| {
+            let c = [(-r, -r), (r, -r), (r, r), (-r, r)];
+            let line = |i: usize| {
+                let ((x0, y0), (x1, y1)) = (c[i], c[(i + 1) % 4]);
+                format!(r#"(fp_line (start {x0} {y0}) (end {x1} {y1}) (layer "F.CrtYd"))"#)
+            };
+            // Out of order, as libraries write them.
+            [2, 0, 3, 1].map(line).concat()
+        };
+        let (f, report) = footprint_of(&(square(10.0) + &square(8.5)));
+        assert_eq!(f.def.courtyard.len(), 1);
+        assert_eq!(f.def.courtyard[0].holes.len(), 1);
+        assert_eq!(f.def.courtyard_half_w, 10_000_000);
+        let area = f.def.courtyard_area();
+        assert!(!area.contains(Point::mm(0.0, 0.0)) && area.contains(Point::mm(9.0, 0.0)));
+        assert!(f.def.cavity().is_some());
+        assert_eq!(f.def.shape_problems(), Vec::<String>::new());
+        assert!(report.losses().is_empty(), "{:?}", report.losses());
+        // One plain square needs no shape of its own.
+        assert!(footprint_of(&square(10.0)).0.def.courtyard.is_empty());
+    }
+
+    #[test]
+    fn circles_and_arcs_of_a_courtyard_are_kept() {
+        let (f, _) = footprint_of(
+            r#"(fp_circle (center 2 0) (end 5 0) (layer "F.CrtYd")) (fp_circle (center 2 0) (end 4 0) (layer "F.CrtYd"))"#,
+        );
+        let ring = &f.def.courtyard[0];
+        let radius = |l: &CourtyardLoop| l.as_circle().map(|c| c.1);
+        assert_eq!(radius(&ring.outline), Some(3_000_000));
+        assert_eq!(radius(&ring.holes[0]), Some(2_000_000));
+        // A slot shape: two lines and two half circles, in both ways KiCad writes an arc.
+        let slot = |arcs: &str| {
+            format!(
+                r#"(fp_line (start -2 -1) (end 2 -1) (layer "F.CrtYd")) (fp_line (start 2 1) (end -2 1) (layer "F.CrtYd")) {arcs}"#
+            )
+        };
+        for arcs in [
+            r#"(fp_arc (start 2 -1) (mid 3 0) (end 2 1) (layer "F.CrtYd")) (fp_arc (start -2 1) (mid -3 0) (end -2 -1) (layer "F.CrtYd"))"#,
+            r#"(fp_arc (start 2 0) (end 2 -1) (angle 180) (layer "F.CrtYd")) (fp_arc (start -2 0) (end -2 1) (angle 180) (layer "F.CrtYd"))"#,
+        ] {
+            let (f, report) = footprint_of(&slot(arcs));
+            assert!(report.losses().is_empty(), "{:?}", report.losses());
+            let half = (f.def.courtyard_half_w, f.def.courtyard_half_h);
+            assert!((half.0 - 3_000_000).abs() < 20_000, "{half:?}");
+            assert!((half.1 - 1_000_000).abs() < 20_000, "{half:?}");
+            let area = f.def.courtyard_area();
+            assert!(area.contains(Point::mm(2.8, 0.0)), "{arcs}");
+            assert!(!area.contains(Point::mm(2.9, 0.9)), "{arcs}");
+            assert_eq!(f.def.shape_problems(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn lines_that_do_not_close_fall_back_to_their_box_and_say_so() {
+        let (f, report) = footprint_of(
+            r#"(fp_line (start -3 -2) (end 3 -2) (layer "F.CrtYd")) (fp_line (start 3 -2) (end 3 2) (layer "F.CrtYd"))"#,
+        );
+        assert!(f.def.courtyard.is_empty());
+        assert_eq!(f.def.courtyard_half_w, 3_000_000);
+        let notes = &report.items[0].notes;
+        assert!(notes.iter().any(|n| n.contains("closed loops")), "{notes:?}");
+    }
+
+    /// Regression: the pads on the far side of an edge connector came in on the near one.
+    #[test]
+    fn pads_keep_their_side() {
+        let src = r#"(footprint "EDGE"
+          (pad "1" smd rect (at 0 0) (size 1 3) (layers "F.Cu" "F.Mask"))
+          (pad "2" smd rect (at -3 0) (size 1 3) (layers "F.Cu" "F.Mask"))
+          (pad "3" smd rect (at -3 0) (size 1 3) (layers "B.Cu" "B.Mask")))"#;
+        let def = import_footprint(src, Limits::default()).unwrap();
+        let def = def.footprint.expect("imported").def;
+        let sides: Vec<PadSide> = def.pads.iter().map(|p| p.side).collect();
+        assert_eq!(sides, [PadSide::Front, PadSide::Front, PadSide::Back]);
+        assert!(def.stacked_pads().is_empty());
+    }
+
+    #[test]
+    fn keep_out_areas_come_in_and_copper_areas_are_reported() {
+        let (f, report) = footprint_of(
+            r#"(zone (net 0) (layers "F.Cu") (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+                 (polygon (pts (xy 1 1) (xy 3 1) (xy 3 2) (xy 1 2))))
+               (zone (net 1) (layers "F.Cu") (polygon (pts (xy 1 1) (xy 3 1) (xy 3 2))))"#,
+        );
+        let [k] = &f.def.keepouts[..] else {
+            panic!("{:?}", f.def.keepouts);
+        };
+        assert_eq!(k.layers, [KeepoutLayer::Front]);
+        assert_eq!(k.forbid.len(), 3);
+        assert_eq!(k.outline[0], Point::mm(1.0, -1.0));
+        let losses = report.losses();
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
+
+    #[test]
+    fn a_stated_height_is_read_and_flagged_as_assumed() {
+        for (body, want) in [
+            (r#"(property "Height" "5.4mm")"#, Some(5.4)),
+            (r#"(property "MAXIMUM_PACKAGE_HEIGHT" "1.2")"#, Some(1.2)),
+            (r#"(model "${X}/Relay_10x20mm_H11.5mm.step")"#, Some(11.5)),
+            (r#"(model "${X}/CP_Elec_6.3x5.8.wrl")"#, Some(5.8)),
+            (r#"(descr "Coil, 4x4mm, height 2.1 mm, magnetic")"#, Some(2.1)),
+            (r#"(descr "Socket, stacking height 4 mm")"#, None),
+            (r#"(descr "Coil 4x4mm") (model "${X}/L_4x4.step")"#, None),
+        ] {
+            let (f, report) = footprint_of(body);
+            assert_eq!(f.def.body_height, want.map(crate::geom::mm), "{body}");
+            assert_eq!(f.def.body_height_assumed, want.is_some());
+            let notes = report.items[0].notes.join("; ");
+            assert_eq!(notes.contains("assumed"), want.is_some(), "{notes}");
+        }
+    }
+
     #[test]
     fn a_derived_symbol_has_its_parents_pins_and_its_own_value() {
         let src = r#"(kicad_symbol_lib (version 20231120) (generator "x")

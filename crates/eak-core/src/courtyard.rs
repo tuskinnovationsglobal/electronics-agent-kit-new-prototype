@@ -478,6 +478,16 @@ fn on_side(p: Point, side: Side) -> Point {
 }
 
 impl FootprintKeepout {
+    /// Whether it holds on the outer layer of `side`, for a part that stands on `part`.
+    pub fn on_side(&self, part: Side, side: Side) -> bool {
+        let layer = if part == side {
+            KeepoutLayer::Front
+        } else {
+            KeepoutLayer::Back
+        };
+        self.layers.is_empty() || self.layers.contains(&layer)
+    }
+
     /// The outline of the keep-out of a part at `at`.
     pub fn placed(&self, at: Point, rot: Rotation, side: Side) -> Vec<Point> {
         let place = |p: &Point| at.plus(rot.apply(on_side(*p, side)));
@@ -614,7 +624,9 @@ impl FootprintDef {
         }
         if let Some(b) = Area::from_regions(&self.courtyard).bbox() {
             let need = Point::new(b.max.x.max(-b.min.x), b.max.y.max(-b.min.y));
-            if need.x > self.courtyard_half_w || need.y > self.courtyard_half_h {
+            // Flattened arcs are rounded to whole nanometres.
+            let beyond = |need: Nm, half: Nm| need > half + SAME_PLACE;
+            if beyond(need.x, self.courtyard_half_w) || beyond(need.y, self.courtyard_half_h) {
                 out.push(format!(
                     "the courtyard shape reaches {} x {} nm from the origin; courtyard_half_w and courtyard_half_h must be at least that",
                     need.x, need.y
