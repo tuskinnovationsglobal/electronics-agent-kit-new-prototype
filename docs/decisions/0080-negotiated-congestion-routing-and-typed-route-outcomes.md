@@ -58,8 +58,10 @@
   - **A pair is completed and length matched before other nets are routed**, and they route around
     it. It is given up only where it costs a connection.
   - **`RouteReport.pairs`** lists every declared pair with its coupled fraction, skew, layers and
-    impedance estimate. `unmet` names the declared limits it misses (`skew`, `impedance`), measured
-    as DRC-024 and DRC-026 do. The field is additive.
+    impedance estimate, also a pair the run had nothing to route for. `unmet` names the limits it
+    misses (`skew`, `impedance`, `coupling`), measured as DRC-024, DRC-026 and DRC-037 do, and
+    `not_evaluated` those that could not be judged. `fully_routed` is what the copper of the
+    finished board connects. The fields are additive.
 - **Addition of 2026-12-25, after the engineer test of release candidate 8:**
   - **No via on an SMD pad**, of its own net either. If connections stay open that way, the
     board is routed again with such vias allowed, first for the nets left open, then for all nets,

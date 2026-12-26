@@ -592,6 +592,7 @@ fn analyze_routing(p: &Project, preview: bool) -> Value {
         "outcomes": res.outcomes,
         "effort_exhausted": res.effort_exhausted,
         "pairs": res.pairs,
+        "pair_outcomes": res.pair_outcomes,
         "notes": res.notes,
         "grid_pitch_nm": res.grid_pitch,
         "applied": false,
@@ -654,6 +655,26 @@ mod tests {
         assert!(a["preview"]["skipped"].is_string());
         let v = run("verify_routing", &json!({}), &p).unwrap().unwrap();
         assert!(v["not_implemented"].as_array().unwrap().len() >= 4);
+    }
+
+    #[test]
+    fn the_routing_preview_lists_declared_pairs() {
+        let mut p = Project::new("t");
+        let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
+        p.pcb.board.outline = corners.map(|(x, y)| eak_core::Point::mm(x, y)).to_vec();
+        p.constraints.diff_pairs.push(eak_core::DiffPairRule {
+            positive: "D_P".into(),
+            negative: "D_N".into(),
+            width: None,
+            gap: Some(150_000),
+            target_zdiff_ohm: None,
+            zdiff_tolerance_pct: None,
+            max_skew: Some(100_000),
+        });
+        let a = run("analyze_routing", &json!({}), &p).unwrap().unwrap();
+        let pair = &a["preview"]["pair_outcomes"][0];
+        assert_eq!(pair["fully_routed"], json!(false));
+        assert_eq!(pair["not_evaluated"], json!(["skew", "coupling"]));
     }
 
     #[test]

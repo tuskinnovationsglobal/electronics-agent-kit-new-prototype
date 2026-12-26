@@ -109,7 +109,7 @@ tunes against them.
 ## Independent referee
 
 The `kicad-cross-check` job runs KiCad's own DRC on every exported board and adds a table to the
-job summary. It never fails the pull request, because KiCad checks more than EAK routes by.
+job summary. Violations never fail it, because KiCad checks more than EAK routes by.
 Each board has its rules beside it: `board.kicad_pro` holds the board minimums and net classes,
 `board.kicad_dru` the clearances those cannot say (differential pair gaps, net pairs, voltages, the
 clearance matrix). Known differences:
@@ -118,6 +118,11 @@ clearance matrix). Known differences:
 |---|---|
 | `starved_thermal` | KiCad wants two spokes per pad; EAK does not set that number in the files |
 | More unconnected items than EAK counts | Zones are written unfilled |
+| `via_dangling` (a warning, not in the table) on vias to a plane | Zones are written unfilled |
+
+KiCad ignores a `.kicad_dru` it cannot parse without saying so. A control in the same job therefore
+runs `usb_mem_pairs_4l` once more with its pair gaps raised to 5 mm and **fails the job** unless every
+pair is then reported under its own rule, and none on the board as exported.
 
 Treat anything else, `shorting_items` first of all, as a lead: look at the measured distance in the
 `benchmark-kicad-drc` artifact before blaming the router or the exporter.

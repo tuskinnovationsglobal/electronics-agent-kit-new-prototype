@@ -192,7 +192,7 @@ pub struct RouteReport {
     pub effort_exhausted: bool,
     pub grid_pitch: Nm,
     pub routing_layers: Vec<CopperLayer>,
-    /// The declared pairs.
+    /// Every declared pair, also one this run had nothing to route for.
     #[serde(default)]
     pub pairs: Vec<PairOutcome>,
 }
@@ -211,20 +211,28 @@ pub struct PairOutcome {
     pub layers: Vec<CopperLayer>,
     /// The estimate farthest from the declared target.
     pub worst_zdiff_ohm: Option<f64>,
-    /// Declared limits the routed pair misses; DRC reports each as an error.
+    /// Limits the pair misses, as DRC-024, DRC-026 (errors) and DRC-037 (a warning) judge them.
     pub unmet: Vec<PairUnmet>,
+    /// Limits that could not be judged, wholly or for some tracks: UNKNOWN, never met.
+    #[serde(default)]
+    pub not_evaluated: Vec<PairUnmet>,
     /// Why (part of) it was routed as two single nets.
     pub not_coupled: Option<PairFail>,
 }
 
-/// A declared limit a routed pair misses.
+/// Least share of a declared pair's length that runs coupled, in percent (DRC-037).
+pub const MIN_COUPLED_PCT: f64 = 60.0;
+
+/// A limit of a declared pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PairUnmet {
-    /// The members differ in length by more than `max_skew`: no room for a serpentine was found.
+    /// The members differ in length by more than `max_skew`.
     Skew,
     /// A coupled track is outside the impedance tolerance.
     Impedance,
+    /// Less than [`MIN_COUPLED_PCT`] of the length runs coupled.
+    Coupling,
 }
 
 /// Why a declared pair with a known gap was not routed coupled.
@@ -628,6 +636,7 @@ const POUR_REPAIRS: usize = 2;
 pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
     let (mut run, mut open) = settle(p, opts, OnPads::Never);
     if run.nets.is_empty() {
+        run.result.pair_outcomes = pair_outcomes(p, &run.result);
         return run.result;
     }
     let geo = BoardGeometry::build(p);
@@ -679,18 +688,29 @@ pub fn route(p: &Project, opts: &RouterOptions) -> RouteResult {
         .map(|(net, f)| (net, f.from, f.to, f.detail))
         .collect();
     res.pair_outcomes = pair_outcomes(&with_routes(p, &res), &res);
-    for o in &res.pair_outcomes {
-        res.notes.push(pair_note(o));
-    }
+    // First, and the ones that miss a limit before the others: `AutoRoute` passes on ten notes.
+    let touched = |net: &String| run.nets.contains_key(net);
+    let mut told: Vec<&PairOutcome> = res.pair_outcomes.iter().collect();
+    told.retain(|o| touched(&o.positive) || touched(&o.negative));
+    told.sort_by_key(|o| o.unmet.is_empty());
+    let mut notes: Vec<String> = told.into_iter().map(pair_note).collect();
+    notes.append(&mut res.notes);
+    res.notes = notes;
     res
 }
 
-/// Measure the declared pairs the run touched on `after`, the way DRC-024, 026 and 037 do.
+/// Measure the declared pairs on `after`, the way DRC-024, 026 and 037 do.
 fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
-    let rules = after.constraints.diff_pairs.iter();
+    let rules = &after.constraints.diff_pairs;
+    if rules.is_empty() {
+        return vec![];
+    }
+    let open = per_net(&crate::copper::analyse(after).ratsnest);
     rules
-        .filter_map(|d| {
-            let r = res.pairs.iter().find(|r| r.positive == d.positive)?;
+        .iter()
+        .map(|d| {
+            let mut reports = res.pairs.iter();
+            let r = reports.find(|r| r.positive == d.positive && r.negative == d.negative);
             let of = |net: &str| -> Vec<&Track> {
                 let all = after.pcb.tracks.values();
                 all.filter(|t| t.net == net).collect()
@@ -706,22 +726,32 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
                 }
                 out
             };
-            let gap = r.gap_mm.map(|g| (g * 1e6).round() as Nm).or(d.gap);
+            let derived = || diffpair::resolve(after, d).ok().map(|rule| rule.gap);
+            let gap = d.gap.or_else(derived);
             let share = gap.map_or(0.0, |g| coupled_share(&pieces(&pos), &pieces(&neg), g).0);
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
             let mut worst: Option<f64> = None;
-            for (_, _, est) in crate::impedance::coupled_tracks(stack, d.gap, &pos, &neg) {
+            let tracks = crate::impedance::coupled_tracks(stack, d.gap, &pos, &neg);
+            let mut judged = !tracks.is_empty() && d.zdiff_tolerance_pct.is_some();
+            for (_, _, est) in tracks {
                 let (Ok(ohm), Some(target)) = (est, d.target_zdiff_ohm) else {
+                    judged = false;
                     continue;
                 };
                 if worst.is_none_or(|w| (ohm - target).abs() > (w - target).abs()) {
                     worst = Some(ohm);
                 }
             }
-            let mut unmet = vec![];
-            if r.fully_routed && d.max_skew.is_some_and(|m| skew > m as f64) {
-                unmet.push(PairUnmet::Skew);
+            let both = !pos.is_empty() && !neg.is_empty();
+            let (mut unmet, mut not_evaluated) = (vec![], vec![]);
+            match d.max_skew {
+                Some(_) if !both => not_evaluated.push(PairUnmet::Skew),
+                Some(m) if skew > m as f64 => unmet.push(PairUnmet::Skew),
+                _ => {}
+            }
+            if d.target_zdiff_ohm.is_some() && !judged {
+                not_evaluated.push(PairUnmet::Impedance);
             }
             if let (Some(w), Some(t), Some(tol)) =
                 (worst, d.target_zdiff_ohm, d.zdiff_tolerance_pct)
@@ -730,18 +760,26 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
                     unmet.push(PairUnmet::Impedance);
                 }
             }
-            Some(PairOutcome {
+            if !both || gap.is_none() {
+                not_evaluated.push(PairUnmet::Coupling);
+            } else if share * 100.0 < MIN_COUPLED_PCT {
+                unmet.push(PairUnmet::Coupling);
+            }
+            PairOutcome {
                 positive: d.positive.clone(),
                 negative: d.negative.clone(),
-                fully_routed: r.fully_routed,
+                fully_routed: both
+                    && !open.contains_key(&d.positive)
+                    && !open.contains_key(&d.negative),
                 coupled_fraction: (share * 1e3).round() / 1e3,
                 skew_mm: (skew / 1e3).round() / 1e3,
                 max_skew_mm: d.max_skew.map(|m| m as f64 / 1e6),
                 layers: layers.into_iter().collect(),
                 worst_zdiff_ohm: worst.map(|w| (w * 10.0).round() / 10.0),
                 unmet,
-                not_coupled: r.not_coupled,
-            })
+                not_evaluated,
+                not_coupled: r.and_then(|r| r.not_coupled),
+            }
         })
         .collect()
 }
@@ -758,7 +796,18 @@ fn pair_note(o: &PairOutcome) -> String {
         s.push_str(match u {
             PairUnmet::Skew => "; FAILED TO MEET its skew limit [DRC-024]",
             PairUnmet::Impedance => "; FAILED TO MEET its impedance tolerance [DRC-026]",
+            PairUnmet::Coupling => "; FAILED TO RUN COUPLED over 60 % of its length [DRC-037]",
         });
+    }
+    for u in &o.not_evaluated {
+        s.push_str(match u {
+            PairUnmet::Skew => "; skew UNKNOWN",
+            PairUnmet::Impedance => "; impedance UNKNOWN",
+            PairUnmet::Coupling => "; coupling UNKNOWN",
+        });
+    }
+    if !o.fully_routed {
+        s.push_str("; NOT fully routed");
     }
     s
 }
