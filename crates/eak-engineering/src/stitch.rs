@@ -227,22 +227,26 @@ fn tapped(
         .filter(|i| i.net == pad.net && i.layer == pad.layer)
         .filter(|i| distance(&i.shape, &pad.shape) <= PAD_REACH_NM)
         .collect();
-    let (mut joined, mut tracks) = (vec![&pad.shape], vec![]);
-    tracks.extend(near.iter().filter(|i| i.kind == ItemKind::Track));
+    let mut joined: Vec<&Shape> = vec![&pad.shape];
+    let tracks = near.iter().copied();
+    let mut tracks: Vec<&CopperItem> = tracks.filter(|i| i.kind == ItemKind::Track).collect();
     loop {
-        let touches = |t: &&&CopperItem| joined.iter().any(|s| distance(s, &t.shape) <= 0.0);
-        let (new, rest): (Vec<_>, Vec<_>) = tracks.into_iter().partition(touches);
+        let touches = |t: &&CopperItem| joined.iter().any(|s| distance(s, &t.shape) <= 0.0);
+        let (new, rest): (Vec<&CopperItem>, Vec<&CopperItem>) =
+            tracks.into_iter().partition(touches);
         if new.is_empty() {
             break;
         }
-        joined.extend(new.iter().map(|t| &t.shape));
+        for t in new {
+            joined.push(&t.shape);
+        }
         tracks = rest;
     }
-    let taps = near
+    let mut taps = near
         .iter()
         .filter(|i| i.kind == ItemKind::Via || (i.kind == ItemKind::Pad && through(i)));
     let pours: Vec<&ZoneFill> = fills.iter().filter(|f| f.layer == pad.layer).collect();
-    taps.into_iter().any(|tap| {
+    taps.any(|tap| {
         joined.iter().any(|s| distance(s, &tap.shape) <= 0.0)
             || pours.iter().any(|f| {
                 let own = f.islands_touching(&pad.shape);
