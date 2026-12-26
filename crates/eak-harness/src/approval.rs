@@ -308,7 +308,8 @@ mod tests {
 
     #[test]
     fn a_persons_permission_ends_and_is_for_one_project() {
-        let root = std::env::temp_dir().join(format!("eak-grant-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("eak-grant-{}", uuid::Uuid::new_v4().simple()));
         let file = root.join(FLOW_DIR).join(GRANTS);
         let now = store::now_ms() as u64;
         let add = |by: &str, project: &str, expires: u64| {

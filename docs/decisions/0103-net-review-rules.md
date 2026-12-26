@@ -27,8 +27,6 @@ rail". In the other direction, two VDD1.8 pins of one PHY were "two driving outp
   test point, directly or through one two-pin part or an interface or protection chip.
 - ERC-034 and ERC-035 are warnings, so a half-drawn sheet is not full of errors, and hold the
   `pcb_sync` gate like errors.
-- `parse_value` reads the number in `100k 1%`, `100nF/50V` and `0.5mR`. The rating behind a value is not
-  used: ratings come from the part.
 
 ## Consequences
 

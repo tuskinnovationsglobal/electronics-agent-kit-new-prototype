@@ -137,14 +137,16 @@ pub(crate) fn several_names(p: &Project, net: &Net, at: Option<Point>) -> Findin
             "Keep one name for this net: rename or remove the extra labels ({names}), or separate the wires if they were not meant to be joined."
         ));
     }
+    // Without the wire each name keeps pins of its own. A label's own stub also separates the
+    // names, but leaves one of them without a pin.
     let bridge: Option<&Id> = net.wire_ids.iter().take(TRIED).find(|w| {
         let mut cut = p.clone();
         cut.schematic.wires.remove(*w);
         let nets = netlist::build(&cut).nets;
-        let together = nets
+        let mut parts = nets
             .values()
-            .any(|n| net.label_names.iter().all(|x| n.label_names.contains(x)));
-        !together
+            .filter(|n| net.label_names.iter().any(|x| n.label_names.contains(x)));
+        parts.all(|n| n.label_names.len() < net.label_names.len() && !n.pins.is_empty())
     });
     if let Some(w) = bridge.and_then(|id| p.schematic.wires.get(id)) {
         let mm = |q: Point| format!("({:.2}, {:.2})", to_mm(q.x), to_mm(q.y));
