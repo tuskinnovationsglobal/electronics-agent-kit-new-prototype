@@ -1951,7 +1951,6 @@ fn add_return_vias(
     ids
 }
 
-
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
 /// vias, pads and zone fills of the one board geometry, the same input as DRC-004), and no shorts.
 /// Each open net and short is named; nothing is assumed from what the router reported.
