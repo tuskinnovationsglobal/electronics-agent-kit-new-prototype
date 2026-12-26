@@ -415,9 +415,9 @@ fn outlines(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
             None => area.placed(fp.position, fp.rotation, fp.side),
         };
         for c in area.rings() {
-            for i in 0..c.len() {
+            for (i, a) in c.iter().enumerate() {
                 let line = Stroke {
-                    a: c[i],
+                    a: *a,
                     b: c[(i + 1) % c.len()],
                     width: LINE_WIDTH,
                 };
