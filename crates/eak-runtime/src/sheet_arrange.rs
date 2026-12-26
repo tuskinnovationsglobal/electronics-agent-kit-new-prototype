@@ -10,10 +10,14 @@ pub(crate) const HEAD: f64 = 5.0;
 /// Least and most space between two frames, mm.
 const GAP: f64 = 4.0;
 /// Tried in turn until the drawing covers `COVERED` of the sheet.
-const GAP_MAX: [f64; 3] = [14.0, 24.0, 36.0];
+const GAP_MAX: [f64; 2] = [14.0, 24.0];
 /// Least share of the sheet a drawing should cover, and the most it may: SCH-017 asks for the
 /// same. On the largest sheets there is nothing larger to go to.
 const COVERED: (f64, f64) = (0.52, 0.84);
+/// Below this share of its width or height a sheet has room to spare; above it, a step from one
+/// kind of function to the next inside a column is worth this much of the sheet.
+const ROOMY: f64 = 0.7;
+const MIXED: f64 = 0.04;
 const LARGE: f64 = 800.0;
 
 /// A function with its frame.
@@ -86,9 +90,11 @@ pub(crate) fn arrange(
     order.sort_by_key(|&i| (cells[i].rank, i));
     let (width, height) = (area.x1 - area.x0, area.y1 - area.y0);
     let mut best: Option<(f64, Vec<Bounds>)> = None;
-    for step in 4..=20 {
+    let kind = |i: usize| cells[i].rank / 10;
+    let ways = (4..=20).flat_map(|step| [false, true].map(|apart| (step, apart)));
+    for (step, apart) in ways {
         let limit = height * f64::from(step) / 20.0;
-        let Some(columns) = columns(cells, &order, area, block, limit) else {
+        let Some(columns) = columns(cells, &order, area, block, limit, apart) else {
             continue;
         };
         let used = columns.last().map_or(0.0, |c| c.x + c.w - area.x0);
@@ -96,7 +102,16 @@ pub(crate) fn arrange(
             continue;
         }
         let tallest = columns.iter().map(|c| c.h).fold(0.0, f64::max);
-        let share = (used / width).max(tallest / height);
+        let mixed: usize = columns
+            .iter()
+            .map(|c| {
+                c.cells
+                    .windows(2)
+                    .filter(|w| kind(w[0]) != kind(w[1]))
+                    .count()
+            })
+            .sum();
+        let share = (used / width).max(tallest / height).max(ROOMY) + MIXED * mixed as f64;
         if best.as_ref().is_some_and(|(s, _)| *s <= share) {
             continue;
         }
@@ -132,17 +147,23 @@ fn room(area: Bounds, block: Bounds, x: f64, w: f64) -> f64 {
     area.y1 - bottom.max(area.y0)
 }
 
-/// Fill columns up to `limit` in the given order, the next one right of the last.
+/// Fill columns up to `limit` in the given order, the next one right of the last. `apart` gives
+/// every kind of function a column of its own.
 fn columns(
     cells: &[Cell],
     order: &[usize],
     area: Bounds,
     block: Bounds,
     limit: f64,
+    apart: bool,
 ) -> Option<Vec<Column>> {
     let mut out: Vec<Column> = vec![];
     for &i in order {
-        if let Some(last) = out.last_mut() {
+        let follows = |c: &&mut Column| {
+            let kind = |i: usize| cells[i].rank / 10;
+            !apart || c.cells.last().is_some_and(|&j| kind(j) == kind(i))
+        };
+        if let Some(last) = out.last_mut().filter(follows) {
             let ids = last.cells.iter().copied().chain([i]).collect();
             let more = Column::of(cells, ids, last.x);
             if more.h <= limit.min(room(area, block, more.x, more.w)) {
@@ -262,14 +283,28 @@ mod tests {
     #[test]
     fn narrow_functions_share_a_row_under_a_wide_one() {
         let cells = [
-            cell(1, 120.0, 80.0),
-            cell(2, 50.0, 30.0),
-            cell(2, 50.0, 40.0),
+            cell(21, 120.0, 100.0),
+            cell(22, 50.0, 30.0),
+            cell(22, 50.0, 60.0),
+            cell(50, 120.0, 80.0),
         ];
         let f = arrange(&cells, AREA, BLOCK, &[]).expect("they fit");
         apart(&f);
         assert_eq!((f[1].y0, f[1].y1), (f[2].y0, f[2].y1));
         assert!((f[1].x0 - f[0].x0).abs() < 0.01 && (f[2].x1 - f[0].x1).abs() < 0.01);
+    }
+
+    #[test]
+    fn input_converter_and_output_stand_side_by_side() {
+        let cells = [
+            cell(0, 40.0, 50.0),
+            cell(10, 90.0, 80.0),
+            cell(50, 30.0, 30.0),
+            cell(50, 30.0, 30.0),
+        ];
+        let f = arrange(&cells, AREA, BLOCK, &[]).expect("they fit");
+        apart(&f);
+        assert!(f[0].x1 < f[1].x0 && f[1].x1 < f[2].x0 && f[1].x1 < f[3].x0);
     }
 
     #[test]
@@ -285,9 +320,9 @@ mod tests {
             None
         );
         let small = [
-            cell(0, 60.0, 60.0),
-            cell(1, 60.0, 60.0),
-            cell(2, 60.0, 60.0),
+            cell(00, 70.0, 65.0),
+            cell(10, 70.0, 65.0),
+            cell(20, 70.0, 65.0),
         ];
         let six: Vec<Cell> = small.iter().chain(&small).copied().collect();
         assert!(covers(&six).is_some_and(|s| (0.5..=0.85).contains(&s)));

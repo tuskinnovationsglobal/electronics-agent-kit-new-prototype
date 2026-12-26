@@ -10,6 +10,7 @@
 //! * `tidy`    – connectivity-preserving `TidySheet`.
 //! * `schematic_layout` – `LayoutSchematic`: place and wire a sheet from its netlist (ADR-0076).
 //! * `sheet_arrange` – where the framed functions of a laid-out sheet stand (ADR-0110).
+//! * `schematic_wires` – orthogonal routes for `ConnectPins`, and wires that follow a moved symbol.
 //! * `index`   – SQLite metadata index (recent projects, event log); rebuildable cache.
 
 mod circuit_block;
@@ -20,6 +21,7 @@ pub mod fixtures;
 pub mod index;
 pub mod process;
 mod schematic_layout;
+mod schematic_wires;
 mod sheet_arrange;
 pub mod status;
 pub mod store;

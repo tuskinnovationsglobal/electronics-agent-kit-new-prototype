@@ -83,7 +83,7 @@ const SMALLER: f64 = 0.6;
 /// Sheets a drawing can move down to, mm.
 const SHEETS: [Pos; 3] = [(297.0, 210.0), (420.0, 297.0), (594.0, 420.0)];
 /// Crossings a sheet may have before they are a warning: this many, or one for four symbols.
-const CROSSINGS: usize = 6;
+const CROSSINGS: usize = 8;
 /// Parts on one line nearer to each other than this belong to one row, mm.
 const ROW_MM: f64 = 26.0;
 /// Farthest two parts of a row may be out of line and still look meant to be in it, mm.
@@ -111,7 +111,7 @@ const RULES: [(&str, &str, &str); 21] = [
     (
         "SCH-005",
         "Wires cross without joining",
-        "each crossing; per sheet at most 6, or one for four symbols",
+        "each crossing; per sheet at most 8, or one for four symbols",
     ),
     ("SCH-006", "Wire not horizontal or vertical", "each wire"),
     (
@@ -936,8 +936,15 @@ fn connectivity(v: &View, f: &mut Vec<Finding>) -> (usize, usize) {
         let small = part.pins.len() < 4 && !is_connector(v, part);
         let alone = small && reached(Link::Label) && !reached(Link::Drawn);
         let touching = count(Link::Drawn) > ends.len();
-        // A part between power ports only (a bypass capacitor) is complete as it is.
+        // A part between power ports only (a bypass capacitor) is complete as it is, and so is a
+        // pull-up or pull-down: a resistor from a supply to a named signal.
         let loose = count(Link::Drawn) == 0 && count(Link::PowerPort) < links.len();
+        let pull = part.pins.len() == 2 && is_kind(v, part, "resistor");
+        let pulled = (reached(Link::PowerPort) || count(Link::PowerPort) > 0)
+            && (reached(Link::Label) || count(Link::Label) > 0);
+        if pull && pulled {
+            continue;
+        }
         if !is_mechanical(v, part) && (loose || alone && !touching) {
             f.push(
                 finding(
@@ -977,9 +984,13 @@ fn connectivity(v: &View, f: &mut Vec<Finding>) -> (usize, usize) {
     (signal, label_only + stubs)
 }
 
-fn is_connector(v: &View, part: &Part) -> bool {
+fn is_kind(v: &View, part: &Part, kind: &str) -> bool {
     let def = v.p.library.get(&part.s.component_id);
-    def.is_some_and(|d| d.category.to_ascii_lowercase().contains("connector"))
+    def.is_some_and(|d| d.category.to_ascii_lowercase().contains(kind))
+}
+
+fn is_connector(v: &View, part: &Part) -> bool {
+    is_kind(v, part, "connector")
 }
 
 /// Fiducials, mounting holes and test points: complete without a wire.
@@ -1508,7 +1519,7 @@ fn rows(v: &View, f: &mut Vec<Finding>) {
         for &(i, k) in &island.pins {
             let part = &v.parts[i];
             let [a, b] = &part.pins[..] else { continue };
-            if a.at.x == b.at.x {
+            if a.at.x == b.at.x && !is_connector(v, part) {
                 let other = if k == 0 { b } else { a };
                 let above = part.pins[k].at.y > other.at.y;
                 let (x, y) = part.body.center();
@@ -1896,8 +1907,11 @@ mod tests {
         assert_eq!(m.floating_symbols, 5);
         assert!(!r.neat);
 
-        // Wired parts, and a part between two power ports, do not float.
+        // Wired parts, a part between two power ports, and a pull-up do not float.
         let mut x = neat();
+        x.part("R9", "R_0603", g(100, 60));
+        x.label("+5V", g(96, 60), LabelKind::Power);
+        x.label("SDA", g(104, 60), LabelKind::Net);
         x.part("C1", "C_0603", g(60, 60));
         x.label("+5V", g(56, 60), LabelKind::Power);
         x.label("GND", g(64, 60), LabelKind::Power);

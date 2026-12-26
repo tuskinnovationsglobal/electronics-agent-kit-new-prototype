@@ -10,6 +10,7 @@
 pub mod boards;
 pub mod export;
 pub mod parts;
+pub mod power_boards;
 pub mod report;
 pub mod schematics;
 pub mod score;

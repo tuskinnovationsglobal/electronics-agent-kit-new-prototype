@@ -47,10 +47,12 @@ const BESIDE: f64 = 20.0;
 const ROW: usize = 6;
 /// How far from its supply pin, in grid steps, a row of capacitors is tried.
 const ROW_WINDOW: Nm = 64;
+/// Least distance of a row in line with its pin, in grid steps.
+const ROW_NEAR: Nm = 4;
 /// Cost, in grid steps, of a part in no line with another one of its block.
-const RAGGED: Nm = 5;
+const RAGGED: Nm = 9;
 /// Extra cost of a part of a current path to the left of the part it starts from.
-const BACKWARDS: Nm = 12;
+const BACKWARDS: Nm = 40;
 /// Readability findings named in the answer to a layout.
 const TOLD: usize = 4;
 /// Most pins of a supply that is wired as part of a current path.
@@ -89,7 +91,9 @@ const SPREAD: Nm = 4;
 /// Router costs: grid step, bend, crossing of another net.
 const STEP: u32 = 2;
 const BEND: u32 = 5;
-const CROSS: u32 = 12;
+const CROSS: u32 = 20;
+/// Longest way round a part to join two of its own pins, instead of naming both (cost).
+const ROUND_LIMIT: u32 = 60;
 /// Longest wire inside a block, and longest wire between two pins of one supply (cost).
 const WIRE_LIMIT: u32 = 220;
 const SUPPLY_LIMIT: u32 = 24;
@@ -124,26 +128,25 @@ fn runs_through(b: &Bounds, s: &Seg) -> bool {
 /// Re-draw `sheet`. The project changes only when the whole layout succeeds.
 pub(crate) fn layout_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, CommandError> {
     // Larger parts that follow each other are drawn wired as one function; each on its own when
-    // that finds no place or reads worse.
-    let mut best: Option<(bool, f64, Project, Applied)> = None;
+    // that finds no place or has an error.
+    let mut best: Option<(usize, Project, Applied)> = None;
     let mut failed = None;
     for chained in [true, false] {
         let mut next = p.clone();
         match draw_again(&mut next, sheet, true, chained) {
             Ok(done) => {
-                let r = readability::run(&next, Some(sheet));
-                let score = r.score.unwrap_or(0.0);
-                if best.as_ref().is_none_or(|b| score > b.1) {
-                    best = Some((r.neat, score, next, done));
+                let errors = readability::run(&next, Some(sheet)).report.errors;
+                if best.as_ref().is_none_or(|b| errors < b.0) {
+                    best = Some((errors, next, done));
                 }
-                if r.neat {
+                if errors == 0 {
                     break;
                 }
             }
             Err(e) => failed = failed.or(Some(e)),
         }
     }
-    let (_, _, next, mut done) = match (best, failed) {
+    let (_, next, mut done) = match (best, failed) {
         (Some(b), _) => b,
         (None, Some(e)) => return Err(e),
         (None, None) => return Err(CommandError::NothingTo("lay out: nothing to draw".into())),
@@ -781,6 +784,8 @@ struct Net {
     pins: usize,
     /// It also has pins on another sheet.
     leaves: bool,
+    /// A supply that another sheet makes.
+    comes_in: bool,
     /// The different labels the net has on this sheet, the one that is repeated first.
     labels: Vec<NetLabel>,
 }
@@ -848,6 +853,34 @@ struct Ctx<'a> {
     open: BTreeSet<(&'a Id, &'a str)>,
 }
 
+/// A crystal circuit drawn as a group of its own joins the group of the IC it clocks, so that it
+/// can be wired to its pins.
+fn adopt_crystals(parts: &mut [Part], nets: &[Net]) {
+    let signals = |q: &Part| -> BTreeSet<usize> {
+        let all = q.nets.iter().flatten().copied();
+        all.filter(|&n| !nets[n].common && !nets[n].ground)
+            .collect()
+    };
+    for i in 0..parts.len() {
+        let Some(own) = parts[i].group.clone().filter(|_| parts[i].crystal) else {
+            continue;
+        };
+        let mine = signals(&parts[i]);
+        let large = |q: &Part| q.nets.len() > 4 && !q.connector;
+        let member = |q: &Part| q.group.as_ref() == Some(&own);
+        if parts.iter().any(|q| member(q) && large(q)) {
+            continue;
+        }
+        let clocked = |q: &&Part| large(q) && signals(q).intersection(&mine).count() > 1;
+        let Some(to) = parts.iter().find(clocked).map(|q| q.group.clone()) else {
+            continue;
+        };
+        for q in parts.iter_mut().filter(|q| q.group.as_ref() == Some(&own)) {
+            q.group = to.clone();
+        }
+    }
+}
+
 /// Whether a net name reads as a positive supply.
 pub(crate) fn named_like_a_supply(base: &str) -> bool {
     let n = base.trim().to_ascii_uppercase();
@@ -911,6 +944,17 @@ impl<'a> Ctx<'a> {
                 common: (ground || named) && !labels.is_empty(),
                 pins: pins.len(),
                 leaves: n.pins.len() > pins.len(),
+                comes_in: n.pins.iter().any(|q| {
+                    let part = p.schematic.symbols.get(&q.symbol_id);
+                    let kind = part.and_then(|s| p.library.get(&s.component_id));
+                    let kind = kind.map(|d| d.category.to_ascii_lowercase());
+                    let choke = kind.is_some_and(|k| {
+                        ["inductor", "ferrite", "fuse"]
+                            .iter()
+                            .any(|w| k.contains(w))
+                    });
+                    !here(&q.symbol_id) && (choke || q.electrical_type == PinType::PowerOut)
+                }),
                 labels,
             });
         }
@@ -953,6 +997,7 @@ impl<'a> Ctx<'a> {
             });
         }
         parts.sort_by(|a, b| (&a.key, &a.s.id).cmp(&(&b.key, &b.s.id)));
+        adopt_crystals(&mut parts, &nets);
         let open = p.schematic.no_connects.values();
         let frame = |g: &SheetGraphic| match &g.graphic {
             Graphic::Rectangle { min, max, .. } if g.id.starts_with(FRAME) => Some(Rect {
@@ -1214,6 +1259,11 @@ impl<'a> Ctx<'a> {
             }
             None if !q.connector && q.nets.len() > 4 && !value.is_empty() => {
                 format!("{value} {}", q.s.refdes)
+            }
+            None if q.connector && self.on_path(block.anchor) => {
+                let entry = block.rank == 0;
+                let what = if entry { "Power input" } else { "Output" };
+                format!("{what} {}", q.s.refdes)
             }
             None => format!("{kind} {}", q.s.refdes),
         };
@@ -1713,10 +1763,13 @@ impl<'a> Ctx<'a> {
             let q = &self.parts[b.anchor];
             let entry = b.parts().any(|i| {
                 let nets = self.parts[i].nets.iter().flatten();
-                let mut nets = nets.filter(|n| self.nets[**n].supply && !driven.contains(n));
+                let fresh = |n: &usize| self.nets[*n].supply && !self.nets[*n].comes_in;
+                let mut nets = nets.filter(|n| fresh(n) && !driven.contains(n));
                 self.parts[i].connector && nets.next().is_some()
             });
-            let feeds = |n: &usize| self.nets[*n].supply && !driven.contains(n);
+            let feeds =
+                |n: &usize| self.nets[*n].supply && !self.nets[*n].comes_in && !driven.contains(n);
+            let plug = b.parts().any(|i| self.parts[i].connector);
             let source = q.has(PinType::PowerOut) || switcher.contains(&b.anchor);
             let rank = if q.antenna {
                 // Radio signals run from the IC on the left to the antenna on the right.
@@ -1739,6 +1792,8 @@ impl<'a> Ctx<'a> {
                 3
             } else if main.is_some() && (q.crystal || q.category.contains("switch")) {
                 2
+            } else if plug && self.on_path(b.anchor) {
+                5
             } else if q.is_anchor() || q.group.is_some() && !q.category.contains("led") {
                 4
             } else {
@@ -1794,7 +1849,7 @@ impl<'a> Ctx<'a> {
         for d in draw::draw_symbol(self.p, &s) {
             if matches!(d.shape, Shape::Text { .. }) {
                 let pin = matches!(d.role, Role::PinName | Role::PinNumber);
-                let room = if pin { 0.0 } else { draw::TEXT_CLEAR + 0.05 };
+                let room = if pin { 0.0 } else { draw::TEXT_CLEAR + 0.15 };
                 o.boxes.push(d.shape.bounds().inflate(room));
             }
         }
@@ -1807,7 +1862,7 @@ impl<'a> Ctx<'a> {
         let turns = [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270];
         let all = turns.map(|r| (r, false));
         let nets = &self.parts[part].nets;
-        if nets.len() != 2 {
+        if nets.len() != 2 || self.parts[part].connector {
             // Texts of a larger part stay beside it as long as it is upright.
             return vec![(Rotation::R0, false), (Rotation::R0, true)];
         }
@@ -1933,7 +1988,7 @@ impl<'a> Ctx<'a> {
                 });
         for n in self.in_drawing_order(&outline, &anchor.nets) {
             if !self.nets[n].common && own[&n] == inner[&n] {
-                self.finish(&mut c, n, leaves(n), false)?;
+                self.finish(&mut c, n, leaves(n), false, true)?;
             }
         }
         let mut supplies: Vec<(Nm, usize)> = vec![];
@@ -2033,14 +2088,15 @@ impl<'a> Ctx<'a> {
             // Name a net as soon as its last part is there, while there is room for the label.
             for n in self.signals(i) {
                 if !rest.iter().any(|&j| self.parts[j].nets.contains(&Some(n))) {
-                    self.finish(&mut c, n, leaves(n), false)?;
+                    self.finish(&mut c, n, leaves(n), false, false)?;
                 }
             }
         }
 
         let nets: Vec<usize> = inner.keys().copied().collect();
         for &n in &nets {
-            self.finish(&mut c, n, leaves(n), true)?;
+            let alone = own.get(&n) == Some(&inner[&n]);
+            self.finish(&mut c, n, leaves(n), true, alone)?;
         }
         // A net's other labels appear once on the sheet.
         for n in nets {
@@ -2095,7 +2151,7 @@ impl<'a> Ctx<'a> {
         for some in caps.chunks(caps.len().div_ceil(parts)) {
             let (first, k) = some[0];
             let near = switching.and_then(|_| self.output_of(c, first, switching));
-            let near = near.unwrap_or(outline.tips[k].0);
+            let near = near.unwrap_or(outline.tips[k]);
             let row: Vec<usize> = some.iter().map(|(i, _)| *i).collect();
             if !self.stand_in_row(c, &row, near)? {
                 for &(i, k) in some {
@@ -2107,7 +2163,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Where the inductor between `switching` and the supply of a capacitor delivers that supply.
-    fn output_of(&self, c: &Canvas, cap: usize, switching: Option<usize>) -> Option<Point> {
+    fn output_of(&self, c: &Canvas, cap: usize, switching: Option<usize>) -> Option<(Point, Dir)> {
         let rail = self.decoupled(cap).filter(|r| switching != Some(*r))?;
         let choke = |put: &&Put| {
             let nets = &self.parts[put.part].nets;
@@ -2119,7 +2175,8 @@ impl<'a> Ctx<'a> {
             .iter()
             .position(|n| *n == Some(rail))?;
         let tips = self.outline(put.part, put.pose).tips;
-        Some(tips.get(pin)?.0.plus(put.at))
+        let (at, out) = tips.get(pin)?;
+        Some((at.plus(put.at), *out))
     }
 
     /// Draw capacitors of one supply upright at one height and one pitch, between a supply line
@@ -2129,7 +2186,7 @@ impl<'a> Ctx<'a> {
         &self,
         c: &mut Canvas,
         caps: &[usize],
-        near: Point,
+        (near, out): (Point, Dir),
     ) -> Result<bool, CommandError> {
         struct Leg {
             part: usize,
@@ -2193,7 +2250,9 @@ impl<'a> Ctx<'a> {
                 row.wires.push(across(base, *ground));
             }
         }
-        let first = Point::new(0, 0);
+        // The ports stand at the end away from the pin.
+        let length = (legs.len() as Nm - 1) * pitch;
+        let first = Point::new(if out == DIRS[0] { length * G } else { 0 }, 0);
         for (net, from, way) in [(rail, first, UP), (*ground, step(first, DOWN, depth), DOWN)] {
             let label = self.label_of(net)?;
             let stub = if label.kind == LabelKind::Power { 1 } else { 2 };
@@ -2215,6 +2274,41 @@ impl<'a> Ctx<'a> {
         let hull = row.extent().inflate(c.gap);
         let origin = Point::new(near.x - near.x.rem_euclid(G), near.y - near.y.rem_euclid(G));
         let goal = pos(near);
+        // Best in line with the pin, so that the supply runs straight past the capacitors into it.
+        let mut straight: Vec<(Nm, Point)> = vec![];
+        for d in ROW_NEAR..=ROW_WINDOW {
+            let at = match out {
+                (1, 0) => near.plus(Point::new(d * G, 0)),
+                (-1, 0) => near.minus(Point::new((d + length) * G, 0)),
+                _ => break,
+            };
+            if !on_grid(at) {
+                break;
+            }
+            let b = moved(hull, pos(at));
+            let crossed = c.corridors.iter().filter(|s| s.net != rail);
+            let crossed = crossed.filter(|s| runs_through(&b, s)).count();
+            if c.is_empty(&b) {
+                straight.push((d + 8 * crossed as Nm, at));
+            }
+        }
+        straight.sort_unstable();
+        for (_, at) in straight {
+            let mut t = c.clone();
+            t.add(row.clone(), at);
+            let end = if out == DIRS[0] {
+                at
+            } else {
+                step(at, DIRS[0], length)
+            };
+            let line = Seg::new(near, end, rail);
+            let free = |w: &Seg| w.net == rail || !segments_intersect(w.a, w.b, near, end);
+            if c.wires.iter().all(free) && !c.over_ink(&line) && t.link(near, out, rail, PATH_LIMIT)
+            {
+                *c = t;
+                return Ok(true);
+            }
+        }
         let mut places: Vec<(Nm, Nm, Point)> = vec![];
         for x in -ROW_WINDOW..=ROW_WINDOW {
             for y in -ROW_WINDOW..=ROW_WINDOW {
@@ -2259,16 +2353,23 @@ impl<'a> Ctx<'a> {
     }
 
     /// Wire what is still apart and name every piece that needs a name. `last` also uses places
-    /// that cross wires, and in the end the pin itself.
+    /// that cross wires, and in the end the pin itself. The pins of a net that is `alone` on one
+    /// part are each named rather than joined round the part.
     fn finish(
         &self,
         c: &mut Canvas,
         net: usize,
         leaves: bool,
         last: bool,
+        alone: bool,
     ) -> Result<(), CommandError> {
         let n = &self.nets[net];
-        let limit = if n.common { SUPPLY_LIMIT } else { WIRE_LIMIT };
+        let named = !n.labels.is_empty() || leaves;
+        let limit = match (n.common, named && alone) {
+            (true, _) => SUPPLY_LIMIT,
+            (_, true) => ROUND_LIMIT,
+            _ => WIRE_LIMIT,
+        };
         for (at, out) in c.tips_of(net) {
             c.link(at, out, net, limit);
         }

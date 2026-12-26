@@ -1030,6 +1030,15 @@ fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut 
         pin_texts(pin, &names.join("/"), &numbers, cross, &ink, id, sink);
     }
     let mut own: Vec<Bounds> = sink.out[start..].iter().map(|d| d.shape.bounds()).collect();
+    // Room for a port on every pin that leaves up or down.
+    own.extend(pins.iter().filter_map(|q| {
+        let (_, dy) = q.direction();
+        let (x, y) = pos(q.at);
+        let far = |mm: f64| (x, y + dy.signum() * mm);
+        let exit = Bounds::of(&[far(PORT_FROM), far(PORT_TO)]);
+        let wide = Bounds::new(exit.x0 - PORT_HALF, exit.y0, exit.x1 + PORT_HALF, exit.y1);
+        (pins.len() > 2 && dy.abs() > 0.5).then_some(wide)
+    }));
     let attached: Vec<Bounds> = wires
         .iter()
         .filter(|(a, b)| {
@@ -1161,6 +1170,11 @@ fn pin_texts(
     }
 }
 
+/// What a port on a pin takes: from and to how far beyond its tip, and to each side, mm.
+const PORT_FROM: f64 = 0.5;
+const PORT_TO: f64 = 3.0;
+const PORT_HALF: f64 = 1.6;
+
 /// Reference above and the other fields below the body. When a pin, its text or its wire is in the
 /// way: all fields to the right, all to the left, above and below but right of the centre line,
 /// all above from the left edge, else outside the whole symbol. Where nothing clears the wires, the symbol alone decides.
@@ -1221,6 +1235,7 @@ fn place_fields(
         beside(body.x1 + 1.0, Anchor::Start),
         beside(body.x0 - 1.0, Anchor::End),
         around(body, cx + 1.0, Anchor::Start),
+        around(body, cx + PORT_HALF + 1.0, Anchor::Start),
         stacked(),
         around(all, cx, Anchor::Middle),
     ];
