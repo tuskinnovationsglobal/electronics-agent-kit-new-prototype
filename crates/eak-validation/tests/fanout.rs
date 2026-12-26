@@ -156,7 +156,7 @@ fn bga(pitch: f64, ball: f64, via: (f64, f64), clearance: f64, caps: usize) -> P
             layer: CopperLayer::Inner(layer),
             net: net.into(),
             outline: corners.map(|(x, y)| Point::mm(x, y)).to_vec(),
-            clearance: None,
+            clearance: 200_000,
         };
         p.pcb.zones.insert(id.into(), zone);
     }
