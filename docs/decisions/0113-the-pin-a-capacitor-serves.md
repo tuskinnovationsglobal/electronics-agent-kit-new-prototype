@@ -19,6 +19,10 @@
     only part with supply pins in its group. Otherwise it gives no answer and the caller uses its own rule.
   - `AddCircuitBlock` records its capacitors. `LayoutSchematic` follows the resolver, records the pin of each
     capacitor it draws at an IC, and names in a warning those it had to assume.
+  - `analyze_placement` and `AutoPlace` follow the resolver too: a recorded pin always, a pin known from the
+    drawing unless a power stage wants capacitors on that net. For the other capacitors the engine's own rule
+    chooses the IC. `analyze_placement` then measures to the supply pad the capacitor stands nearest to;
+    `AutoPlace`, which has no positions yet, deals the pads out in turn.
   - `list_symbols` and the assistant's project summary show `serves` with its basis.
 - **Consequences:**
   - A capacitor wired to one IC stays there, also when another IC on the supply has none. ERC-010 reports that.

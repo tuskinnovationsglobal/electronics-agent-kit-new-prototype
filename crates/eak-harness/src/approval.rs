@@ -596,6 +596,17 @@ pub(crate) fn allow_cli(ctx: &CallContext, minutes: Option<&str>) -> i32 {
     }
 }
 
+/// The command the arguments of `eak converter-output` stand for.
+fn converter_output(p: &Project, refdes: &str, net: &str) -> Result<Command, String> {
+    let mut symbols = p.schematic.symbols.values();
+    let symbol = symbols.find(|s| s.refdes == refdes);
+    let symbol = symbol.ok_or_else(|| format!("there is no part {refdes}"))?;
+    Ok(Command::SetConverterOutput {
+        symbol_id: symbol.id.clone(),
+        net: Some(net.to_string()).filter(|n| n != "none"),
+    })
+}
+
 /// `eak converter-output <REFDES> <NET|none>`: a person names the output net of a converter that
 /// ERC-031 does not recognise (ADR-0130). The rule then checks that net.
 pub(crate) fn converter_output_cli(ctx: &CallContext, refdes: &str, net: &str) -> i32 {
@@ -610,13 +621,14 @@ pub(crate) fn converter_output_cli(ctx: &CallContext, refdes: &str, net: &str) -
             return 1;
         }
     };
-    let mut symbols = engine.project().schematic.symbols.values();
-    let Some(symbol_id) = symbols.find(|s| s.refdes == refdes).map(|s| s.id.clone()) else {
-        eprintln!("eak converter-output: there is no part {refdes}");
-        return 1;
+    let command = match converter_output(engine.project(), refdes, net) {
+        Ok(command) => command,
+        Err(e) => {
+            eprintln!("eak converter-output: {e}");
+            return 1;
+        }
     };
-    let net = Some(net.to_string()).filter(|n| n != "none");
-    match &net {
+    match Some(net).filter(|n| *n != "none") {
         Some(n) => println!(
             "This records YOUR statement that {n} is the output of {refdes}. ERC-031 then checks the capacitors of that net."
         ),
@@ -632,7 +644,7 @@ pub(crate) fn converter_output_cli(ctx: &CallContext, refdes: &str, net: &str) -
     let done = engine.execute(CommandRequest {
         expected_revision: engine.project().revision,
         actor,
-        command: Command::SetConverterOutput { symbol_id, net },
+        command,
         approval: None,
     });
     match done.error {
@@ -742,6 +754,49 @@ mod tests {
             json!({"component_id": "R_0603", "position": at}),
         );
         r["result"]["created"][0].as_str().expect("placed").into()
+    }
+
+    /// What the arguments of `eak converter-output` record; who may is `person::confirmed`.
+    #[test]
+    fn the_arguments_of_converter_output_name_a_part_and_its_net() {
+        let mut e = Engine::in_memory(Project::new("converter"));
+        let run = |e: &mut Engine, command: Command| {
+            e.execute(CommandRequest {
+                expected_revision: e.project().revision,
+                actor: Actor::human(),
+                command,
+                approval: None,
+            })
+        };
+        for (part, x, pins) in [
+            ("LMR33630_HSOIC-8", 50_800_000, vec![("2", "VIN"), ("8", "SW"), ("1", "GND")]),
+            ("L_SRP1038A", 127_000_000, vec![("1", "SW"), ("2", "VOUT")]),
+        ] {
+            let place = json!({"type": "PlaceSymbol", "component_id": part,
+                               "position": {"x": x, "y": 101_600_000}});
+            let r = run(&mut e, serde_json::from_value(place).unwrap());
+            assert!(r.accepted, "{:?}", r.error);
+            for (pin, net) in pins {
+                let label = json!({"type": "LabelPin", "symbol_id": r.created[0], "pin": pin, "name": net});
+                let r = run(&mut e, serde_json::from_value(label).unwrap());
+                assert!(r.accepted, "{:?}", r.error);
+            }
+        }
+        let recorded = |e: &Engine| {
+            let mut all = e.project().schematic.symbols.values();
+            all.find(|s| s.refdes == "U1").unwrap().converter_output.clone()
+        };
+        for (net, after) in [("VOUT", Some("VOUT")), ("none", None)] {
+            let command = converter_output(e.project(), "U1", net).unwrap();
+            let r = run(&mut e, command);
+            assert!(r.accepted, "{net}: {:?}", r.error);
+            assert_eq!(recorded(&e).as_deref(), after);
+        }
+        // The input is no output, and the engine says so.
+        let command = converter_output(e.project(), "U1", "VIN").unwrap();
+        assert!(run(&mut e, command).error.is_some());
+        let why = converter_output(e.project(), "U9", "VOUT").unwrap_err();
+        assert!(why.contains("no part U9"), "{why}");
     }
 
     #[test]

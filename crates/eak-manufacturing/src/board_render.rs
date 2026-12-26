@@ -12,7 +12,7 @@
 use crate::picture::{Element, Group, Ink, Label, Mark, Picture, Rgb};
 use crate::schematic_doc::num;
 use eak_core::geom::to_mm;
-use eak_core::{CopperLayer, Point, Project, Rect, Side, Stackup};
+use eak_core::{CopperLayer, Point, Project, Rect, Side, Stackup, Zone};
 use eak_engineering::board::{BoardGeometry, Hole};
 use eak_engineering::copper::{Connectivity, CopperItem, Core, ItemKind, Shape};
 use eak_engineering::schematic_draw::{text_width, Anchor, Bounds, Pos};
@@ -200,6 +200,26 @@ pub struct BoardPicture {
     pub view: View,
     pub picture: Picture,
     pub stats: Stats,
+}
+
+/// The zones that are declared and have no copper, each with the reason.
+pub fn unfilled<'a>(p: &'a Project, geo: &BoardGeometry) -> Vec<(&'a Zone, &'static str)> {
+    let why = |z: &Zone| {
+        let view = geo.fill_views.iter().find(|v| v.zone_id == z.id);
+        if !p.pcb.board.stackup.contains(z.layer) {
+            return Some("the stack-up does not have its layer");
+        }
+        match view {
+            None => Some("its outline is no usable polygon"),
+            Some(v) if !v.rects.is_empty() => None,
+            Some(v) if v.removed_islands > 0 => {
+                Some("it touches no pad, track or via of its net on this layer, so its fill was removed")
+            }
+            Some(_) => Some("nothing is left of it after clearances, keep-outs and the board edge"),
+        }
+    };
+    let zones = p.pcb.zones.values();
+    zones.filter_map(|z| Some((z, why(z)?))).collect()
 }
 
 /// The box around everything there is to draw; `None` for a board with no outline and no object.
@@ -546,6 +566,15 @@ impl Painter<'_> {
                 ink: Ink::fill(mix(colour(&z.net, base), SUBSTRATE, 0.55)),
             };
             all.push(Element::new("zone", mark).of(&z.zone_id, &z.net));
+        }
+        // A zone without copper would be missing without a word: its outline stands for it.
+        let u = f.u;
+        for (z, _) in unfilled(self.p, self.geo) {
+            if z.layer == layer && z.outline.len() >= 2 {
+                let ink = Ink::dashed(colour(&z.net, base), 0.3 * u, [1.2 * u, 0.8 * u]);
+                let mark = f.area_mark(&z.outline, ink);
+                all.push(Element::new("zone-unfilled", mark).of(&z.id, &z.net));
+            }
         }
         for t in self.p.pcb.tracks.values().filter(|t| t.layer == layer) {
             let mark = Mark::Path {

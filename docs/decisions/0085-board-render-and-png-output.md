@@ -15,6 +15,8 @@
     `silk::mask_openings`, which matches the soldermask Gerber. It derives no copper of its own.
   - Text in PNG files is drawn from the outlines of the JetBrains Mono file the repository already
     bundles, read with `ttf-parser` (MIT OR Apache-2.0). System fonts are never used.
+  - A zone that is declared and has no copper is drawn as a dashed outline and listed in `unfilled_zones`
+    with the reason, so it does not disappear from the picture.
   - The bottom view and single bottom-side layers are mirrored and say so in the title; every other
     view is seen from above. Rulers show board coordinates in both.
   - Harness tool `render_board` (category `read`; writes only `output/board-rev-N/`), and format

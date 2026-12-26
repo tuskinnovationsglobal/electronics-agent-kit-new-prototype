@@ -159,6 +159,7 @@ fn check_args() -> Value {
         "net": str_schema("show only this net"),
         "owner": str_schema("show only this author's objects: agent name or journal label"),
         "zone": str_schema("show only this schematic sheet, by name"),
+        "floor_zone": str_schema("show only this floorplan zone"),
         "introduced_since": {"type": "integer", "minimum": 0, "description": "show only what an edit from this revision on brought"},
         "not_evaluated": str_schema("a rule id: all that it could not judge"),
         "full": {"type": "boolean", "description": "every finding and list; can be large"},
@@ -276,7 +277,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "run_check",
         Validation,
-        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
+        "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone (the schematic sheet), floor_zone (the floorplan zone), owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. For drc, tier fast answers in seconds and rules, nets, objects, region and since_revision narrow the run: such a run says what it covered, is not evidence and satisfies no gate. No errors does not prove the design correct.",
         props(check_args(), &["check"]),
     ));
     v.push(spec(

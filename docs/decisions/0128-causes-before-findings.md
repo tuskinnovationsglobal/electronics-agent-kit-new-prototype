@@ -15,8 +15,9 @@
     more overlaps share; the edit that brought three or more copper conflicts; copper that three
     or more conflicts share; rule and net; the rule. A rule that could not be judged is a cause
     without findings, one for each reason.
-  - **Origin.** `net` and `zone` (the name of the schematic sheet; the board has no other zones)
-    follow from the project. `owner`, `introduced_at_revision` and `introduced_by` come from the
+  - **Origin.** `net` and `zone` (the name of the schematic sheet)
+    follow from the project, and so does `floor_zone`, the floorplan zone (ADR-0132) at the place of a finding
+    of DRC, DFM or MECH, or of the part, via or track it names. The two never stand for each other. `owner`, `introduced_at_revision` and `introduced_by` come from the
     journal and the newest saved report of the same check at an earlier revision. A finding that
     report had keeps its origin; a new one belongs to the last edit of its objects since then, or to
     the only edit since then. Otherwise only `introduced_after_revision` is given. Without an
@@ -25,7 +26,7 @@
     never disagree about whose a part is; of several objects, the one edited last counts.
   - **Small by default.** `run_check`, and `run_erc` and `run_drc` in the app, print the causes, the
     first findings of each, and cut lists of more than 20 names to six and a count. `cause`, `rules`,
-    `net`, `owner`, `zone`, `introduced_since`, `not_evaluated` and `full` give the rest. The saved
+    `net`, `owner`, `zone`, `floor_zone`, `introduced_since`, `not_evaluated` and `full` give the rest. The saved
     evidence holds every finding and the whole lists (`full_lists`). A partial DRC (ADR-0123) is
     printed the same way, with its coverage; `rules` narrows a DRC and filters the other checks.
   - **Summarising never changes a verdict.** Severities, counts, rule states and gates are computed
