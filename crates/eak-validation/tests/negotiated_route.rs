@@ -766,3 +766,24 @@ fn a_pair_that_misses_its_skew_limit_says_so() {
     assert_eq!(pair.unmet, [router::PairUnmet::Skew]);
     assert_eq!(count(&commit(&p, &res), "DRC-024"), 1);
 }
+
+/// At 0.8 mm pitch a via fits between four balls: none touches a ball.
+#[test]
+fn balls_with_room_between_them_fan_out_beside_the_ball() {
+    let balls: Vec<Balls> = vec![
+        ("A", (2, 2), (3, 3)),
+        ("B", (3, 2), (2, 3)),
+        ("C", (2, 3), (3, 2)),
+        ("D", (3, 3), (2, 2)),
+    ];
+    let mut p = ball_grids(&balls);
+    for def in p.library.values_mut() {
+        for pad in &mut def.footprint.pads {
+            pad.shape = eak_core::library::PadShape::Circle;
+        }
+    }
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert!(!res.vias.is_empty());
+    assert_eq!(count(&commit(&p, &res), "DRC-036"), 0);
+}

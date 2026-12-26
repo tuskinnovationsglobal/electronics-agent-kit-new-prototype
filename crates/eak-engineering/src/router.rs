@@ -687,7 +687,7 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     }
     let geo = BoardGeometry::build(p);
     let pads = smd_pads(p, &geo.copper);
-    if !open.is_empty() && pads.iter().any(|x| x.usage == PadUse::Ordinary) {
+    if !open.is_empty() && guarded(p, &pads).contains(&true) {
         let nets: BTreeSet<String> = open.iter().map(|(net, _)| net.clone()).collect();
         for on_pads in [OnPads::Nets(&nets), OnPads::Any] {
             let (next, left) = settle(p, opts, on_pads);
@@ -912,11 +912,37 @@ fn settle(
     (run, open)
 }
 
+/// Which of `pads` vias keep off as long as no connection stays open for it: ordinary pads, and the
+/// balls of a grid that has room for a via between four of them (dog-bone fan-out). A finer grid has
+/// no other way out than a via in the ball, and thermal pads need their vias.
+fn guarded(p: &Project, pads: &[SmdPad]) -> Vec<bool> {
+    let center = |x: &SmdPad| x.shape().bbox().center();
+    let dog_bone = |x: &SmdPad| -> bool {
+        let same = |o: &&SmdPad| {
+            o.usage == PadUse::Ball && o.footprint() == x.footprint() && o.item.sub != x.item.sub
+        };
+        let others = pads.iter().filter(same).map(|o| center(o).dist(center(x)));
+        let pitch = others.fold(f64::INFINITY, f64::min);
+        let spec = intel::net_spec(p, &x.item.net);
+        let ball = x.shape().bbox().width() as f64 / 2.0;
+        let need = ball + spec.via_diameter as f64 / 2.0 + spec.clearance as f64;
+        pitch.is_finite() && pitch * std::f64::consts::FRAC_1_SQRT_2 >= need
+    };
+    pads.iter()
+        .map(|x| match x.usage {
+            PadUse::Ordinary => true,
+            PadUse::Ball => dog_bone(x),
+            PadUse::Thermal => false,
+        })
+        .collect()
+}
+
 /// Say in the notes which nets got a via on an SMD pad.
 fn note_vias_on_pads(p: &Project, pads: &[SmdPad], result: &mut RouteResult) {
+    let guard = guarded(p, pads);
     let stack = &p.pcb.board.stackup;
     let on_pad = |v: &&RoutedVia| {
-        let mut own = pads.iter().filter(|x| x.usage == PadUse::Ordinary);
+        let mut own = pads.iter().zip(&guard).filter(|x| *x.1).map(|x| x.0);
         own.any(|x| x.under(stack, (v.position, v.diameter), (v.from, v.to)))
     };
     let nets: BTreeSet<String> = result
@@ -1225,12 +1251,13 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             via_keepouts.push(k);
         }
     }
-    // Vias keep off SMD pads (DRC-036). Balls and thermal pads are left out: a ball grid may have
-    // no other way out, and a thermal pad needs its vias.
-    let no_via_pads: Vec<(usize, Shape)> = smd_pads(p, &geo.copper)
+    // Vias keep off SMD pads (DRC-036).
+    let pads = smd_pads(p, &geo.copper);
+    let no_via_pads: Vec<(usize, Shape)> = pads
         .iter()
-        .filter(|pad| pad.usage == PadUse::Ordinary)
-        .filter_map(|pad| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
+        .zip(guarded(p, &pads))
+        .filter(|(_, keep)| *keep)
+        .filter_map(|(pad, _)| Some((stack.index_of(pad.item.layer)?, pad.shape().clone())))
         .collect();
     if !matches!(on_pads, OnPads::Any) {
         for (_, s) in &no_via_pads {
