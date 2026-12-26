@@ -8,7 +8,7 @@ use eak_core::geom::{
 };
 use eak_core::{
     Constraints, CopperLayer, Id, Nm, ObjectClass, PadKind, PadShape, Point, Project, Rect,
-    Rotation, Side, Zone,
+    Rotation, Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -242,11 +242,7 @@ pub fn items(p: &Project) -> Vec<CopperItem> {
             let net = fp.pad_nets.get(&pad.number).cloned().unwrap_or_default();
             let layers: Vec<CopperLayer> = match pad.kind {
                 PadKind::Tht => p.pcb.board.stackup.layer_ids(),
-                PadKind::Smd => vec![if fp.side == Side::Top {
-                    CopperLayer::Top
-                } else {
-                    CopperLayer::Bottom
-                }],
+                PadKind::Smd => vec![pad.side_on(fp.side).copper()],
             };
             for layer in layers {
                 out.push(CopperItem {
@@ -1194,7 +1190,7 @@ pub fn analyse_with(items: &[CopperItem], fills: &[ZoneFill]) -> Connectivity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eak_core::{ClearanceCell, FootprintInstance, NetPairRule, Track};
+    use eak_core::{ClearanceCell, FootprintInstance, NetPairRule, Side, Track};
 
     /// A 20 × 20 mm board with a bottom GND zone and one single-pad THT footprint per entry
     /// of `pads` (1.7 mm square pad, 1.0 mm drill) on net GND.

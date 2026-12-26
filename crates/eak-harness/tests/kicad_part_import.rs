@@ -205,3 +205,47 @@ fn a_search_without_a_match_says_so_and_where_to_look() {
     let v = call(&mut engine, "search_parts", &json!({"query": "R_0603"}));
     assert!(v["result"]["kicad_library"].is_null(), "{v}");
 }
+
+/// A frame whose courtyard the library drew filled becomes a ring when the caller states the wall
+/// and the clear height; the height read from the model name gives way to the stated one.
+#[test]
+fn a_filled_frame_is_imported_as_a_ring_on_request() {
+    let files = Files::new("frame");
+    let frame = r#"(footprint "EAK_FRAME" (version 20240108) (generator "eak-test") (layer "F.Cu")
+      (attr smd)
+      (fp_rect (start -10.25 -8.25) (end 10.25 8.25) (layer "F.CrtYd"))
+      (pad "1" smd rect (at -9.5 0) (size 1 13) (layers "F.Cu" "F.Paste" "F.Mask"))
+      (pad "2" smd rect (at 9.5 0) (size 1 13) (layers "F.Cu" "F.Paste" "F.Mask"))
+      (pad "3" smd rect (at 0 7.5) (size 20 1) (layers "F.Cu" "F.Paste" "F.Mask"))
+      (model "${LIB}/Frame_H6mm.step")
+    )"#;
+    std::fs::write(files.0.join("part.kicad_mod"), frame).unwrap();
+    let mut engine = Engine::in_memory(Project::new("t"));
+    let args = files.args(&engine, json!({}));
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let f = &engine.project().library["EAK_REG"].footprint;
+    assert!(f.courtyard.is_empty() && f.body_height_assumed);
+    assert_eq!(f.body_height, Some(6_000_000));
+
+    let again = json!({"replace": true, "clear_height_mm": 5.8});
+    let args = files.args(&engine, again);
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert!(v.to_string().contains("wall_mm"), "{v}");
+    let again = json!({"replace": true, "clear_height_mm": 5.8, "wall_mm": 0.5});
+    let args = files.args(&engine, again);
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert!(v.to_string().contains("reaches further in"), "{v}");
+    let again =
+        json!({"replace": true, "clear_height_mm": 5.8, "wall_mm": 1.0, "body_height_mm": 6.2});
+    let args = files.args(&engine, again);
+    let v = call(&mut engine, "import_kicad_part", &args);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let f = &engine.project().library["EAK_REG"].footprint;
+    assert_eq!(f.courtyard[0].holes.len(), 1);
+    assert_eq!(
+        (f.body_height, f.body_height_assumed),
+        (Some(6_200_000), false)
+    );
+    assert!(!f.courtyard_area().contains(eak_core::Point::mm(0.0, 0.0)));
+}

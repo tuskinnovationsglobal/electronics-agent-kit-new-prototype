@@ -9,7 +9,7 @@ use crate::board;
 use crate::netlist;
 use eak_core::geom::{to_mm, Nm, Point, Rotation};
 use eak_core::sexpr::{parse, Limits, Node, ParseError};
-use eak_core::{CopperLayer, LayerKind, Project, Side};
+use eak_core::{CopperLayer, LayerKind, PadSide, Project, Side};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -216,12 +216,14 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
         writeln!(out, "    (image {}", quote_id(comp_id)).unwrap();
         if let Some(def) = project.library.get(comp_id) {
             for pad in def.footprint.pads.iter().filter(|x| x.has_copper()) {
+                let far = pad.side == PadSide::Back;
                 let ps_name = format!(
-                    "pad_{}x{}",
+                    "pad_{}x{}{}",
                     mm_str(pad.size_x).replace('.', "_"),
-                    mm_str(pad.size_y).replace('.', "_")
+                    mm_str(pad.size_y).replace('.', "_"),
+                    if far { "_back" } else { "" }
                 );
-                padstack_names.insert((ps_name.clone(), pad.size_x, pad.size_y));
+                padstack_names.insert((ps_name.clone(), pad.size_x, pad.size_y, far));
                 writeln!(
                     out,
                     "      (pin {} {} {} {})",
@@ -242,12 +244,13 @@ pub fn export_dsn(project: &Project) -> Result<String, SpecctraError> {
         mm_str(def_class.via_diameter)
     )
     .unwrap();
-    for (ps_name, w, h) in padstack_names {
+    for (ps_name, w, h, far) in padstack_names {
         let dia = w.max(h);
         writeln!(
             out,
-            "    (padstack {} (shape (circle F.Cu {})))",
+            "    (padstack {} (shape (circle {} {})))",
             quote_id(&ps_name),
+            if far { "B.Cu" } else { "F.Cu" },
             mm_str(dia)
         )
         .unwrap();
