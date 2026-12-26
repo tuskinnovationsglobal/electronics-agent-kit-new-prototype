@@ -21,6 +21,8 @@
     report had keeps its origin; a new one belongs to the last edit of its objects since then, or to
     the only edit since then. Otherwise only `introduced_after_revision` is given. Without an
     earlier report the last edit is given and marked `introduced_estimated`. No check runs twice.
+    `owner` is the author of the object as ADR-0131 defines it, so a report and an approval request
+    never disagree about whose a part is; of several objects, the one edited last counts.
   - **Small by default.** `run_check`, and `run_erc` and `run_drc` in the app, print the causes, the
     first findings of each, and cut lists of more than 20 names to six and a count. `cause`, `rules`,
     `net`, `owner`, `zone`, `introduced_since`, `not_evaluated` and `full` give the rest. The saved

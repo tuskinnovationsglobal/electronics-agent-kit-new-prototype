@@ -556,7 +556,7 @@ export interface Finding {
   other_net?: string;
   /** Schematic sheet of the part or drawing. */
   zone?: string;
-  /** Actor who last edited an object of the finding (from the journal). */
+  /** Whose the object is: its author in the journal (ADR-0131). */
   owner?: string;
   introduced_at_revision?: number;
   introduced_by?: string;

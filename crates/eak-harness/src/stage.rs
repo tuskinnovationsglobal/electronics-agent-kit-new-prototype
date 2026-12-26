@@ -170,6 +170,41 @@ fn long_call(engine: &Engine) -> Value {
     })
 }
 
+/// Declared controlled impedances and the signal layers whose stack-up gives none: known before a
+/// track is laid. Null when no impedance is declared.
+fn impedance_layers(p: &eak_core::Project) -> Value {
+    use eak_engineering::impedance::unmodelled;
+    let c = &p.constraints;
+    let pairs = c.diff_pairs.iter().filter_map(|d| {
+        let ohm = d.target_zdiff_ohm?;
+        Some((format!("{}/{}", d.positive, d.negative), ohm, true))
+    });
+    let classes = c.net_classes.iter().filter(|n| !n.nets.is_empty());
+    let classes = classes.filter_map(|n| Some((n.name.clone(), n.target_z0_ohm?, false)));
+    let targets: Vec<(String, f64, bool)> = pairs.chain(classes).collect();
+    if targets.is_empty() {
+        return Value::Null;
+    }
+    let layers = |pair: bool| -> Vec<Value> {
+        if !targets.iter().any(|t| t.2 == pair) {
+            return vec![];
+        }
+        let found = unmodelled(&p.pcb.board.stackup, pair);
+        found
+            .iter()
+            .map(|(l, missing)| json!({"layer": l.name(), "needs": missing}))
+            .collect()
+    };
+    json!({
+        "targets": targets.iter().map(|(name, ohm, pair)| json!({
+            "name": name, "ohm": ohm, "kind": if *pair { "differential" } else { "single_ended" },
+        })).collect::<Vec<_>>(),
+        "layers_without_a_differential_model": layers(true),
+        "layers_without_a_single_ended_model": layers(false),
+        "next": "calc_impedance gives width and gap for a target on each layer; keep a net off a layer listed here, or its impedance check stays UNKNOWN",
+    })
+}
+
 /// `design_stage`: the furthest stage the project's own state supports, what holds each gate, and
 /// the one call to make next. `full` prints everything that holds a gate.
 pub(crate) fn status(engine: &Engine, full: bool) -> Value {
@@ -213,6 +248,7 @@ pub(crate) fn status(engine: &Engine, full: bool) -> Value {
         "stage": stage,
         "last_long_call": long_call(engine),
         "next": next.json(p),
+        "controlled_impedance": impedance_layers(p),
         "gates": {
             "pcb_sync": sync,
             "routing": {"gate": "routing", "clear": holds.is_empty(), "blocked_by": holds},
@@ -368,6 +404,30 @@ mod tests {
         assert_eq!(status(&e, false)["stage"], "schematic_verified");
         let r = call(&mut e, &ctx, "SyncSchematicToPcb", json!({}));
         assert_eq!(r["ok"], true, "{r}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_layer_without_an_impedance_model_is_named_before_routing() {
+        let (root, mut e, ctx, _) = blocked("impedance");
+        assert_eq!(status(&e)["controlled_impedance"], Value::Null);
+        let args = json!({"count": 4, "reset": true});
+        let r = call(&mut e, &ctx, "SetLayerCount", args);
+        assert_eq!(r["ok"], true, "{r}");
+        let pair = json!({"positive": "N_R1_1", "negative": "N_R1_2", "target_zdiff_ohm": 100.0});
+        let r = call(&mut e, &ctx, "SetDiffPair", json!({"rule": pair}));
+        assert_eq!(r["ok"], true, "{r}");
+        let v = status(&e)["controlled_impedance"].clone();
+        assert_eq!(v["targets"][0]["ohm"], 100.0, "{v}");
+        let bare = &v["layers_without_a_differential_model"];
+        assert_eq!(bare, &json!([]), "{v}");
+        // Two signal layers and no plane: nothing to refer an impedance to.
+        let args = json!({"count": 2, "reset": true});
+        let r = call(&mut e, &ctx, "SetLayerCount", args);
+        assert_eq!(r["ok"], true, "{r}");
+        let v = status(&e)["controlled_impedance"].clone();
+        let bare = &v["layers_without_a_differential_model"];
+        assert_eq!(bare[0]["layer"], "F.Cu", "{v}");
         let _ = std::fs::remove_dir_all(root);
     }
 

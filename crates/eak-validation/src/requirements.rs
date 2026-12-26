@@ -416,13 +416,15 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
             .filter(|t| !p.constraints.diff_pairs.iter().any(|d| d.has(&t.net)))
             .filter(|t| !fan_out.holds(t))
         {
-            let known = impedance::geometry(&p.pcb.board.stackup, t.layer)
-                .is_ok_and(|g| impedance::z0(g, t.width).ohm().is_some());
-            if !known {
-                unmodelled.push(t.id.clone());
-            }
-            if let Ok(geom) = impedance::geometry(&p.pcb.board.stackup, t.layer) {
-                if let impedance::Estimate::Known { ohm, .. } = impedance::z0(geom, t.width) {
+            let estimate = match impedance::geometry(&p.pcb.board.stackup, t.layer) {
+                Ok(geom) => impedance::z0(geom, t.width),
+                Err(missing) => impedance::Estimate::Unknown { missing },
+            };
+            match estimate {
+                impedance::Estimate::Unknown { missing } => {
+                    unmodelled.push(format!("{} (needs {missing})", t.id));
+                }
+                impedance::Estimate::Known { ohm, .. } => {
                     checked = true;
                     let rel_err = (ohm - target_z0).abs() / target_z0.max(1.0);
                     if rel_err > 0.10 {
@@ -460,13 +462,15 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
         }
         if !checked || !unmodelled.is_empty() {
             let reason = if unmodelled.is_empty() {
+                let stack = impedance::unmodelled_text(&p.pcb.board.stackup, false);
                 format!(
-                    "net class {} declares target_z0_ohm={target_z0} Ω but has no routed tracks with calculable stackup geometry",
-                    nc.name
+                    "net class {} declares target_z0_ohm={target_z0} Ω but has no routed tracks with calculable stackup geometry{}",
+                    nc.name,
+                    stack.map_or(String::new(), |why| format!("; {why}"))
                 )
             } else {
                 format!(
-                    "net class {} declares target_z0_ohm={target_z0} Ω; no impedance estimate for its track(s) {} (no adjacent reference plane, or a width outside the model)",
+                    "net class {} declares target_z0_ohm={target_z0} Ω; no impedance estimate for its track(s) {}",
                     nc.name,
                     unmodelled.join(", ")
                 )

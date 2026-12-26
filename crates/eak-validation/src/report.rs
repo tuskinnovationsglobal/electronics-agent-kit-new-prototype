@@ -91,7 +91,7 @@ pub struct Trace {
     /// Name of the schematic sheet the part or drawing belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
-    /// The actor who last created or edited an object of the finding.
+    /// Whose the object is: its author (ADR-0131).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

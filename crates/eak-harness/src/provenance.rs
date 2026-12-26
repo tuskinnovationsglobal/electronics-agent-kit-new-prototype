@@ -1,5 +1,5 @@
-//! Where findings come from (ADR-0128): who last edited the objects of a finding, at which
-//! revision it appeared, and which edit shorted two nets. Everything is read from the project's
+//! Where findings come from (ADR-0128): whose the objects of a finding are, at which revision it
+//! appeared, and which edit shorted two nets. Everything is read from the project's
 //! own journal and its saved reports; a project without a folder has neither, and then the fields
 //! stay empty.
 //!
@@ -35,6 +35,8 @@ struct SlimChange {
     #[serde(default)]
     key: Option<String>,
     #[serde(default)]
+    before: Option<IgnoredAny>,
+    #[serde(default)]
     after: Option<IgnoredAny>,
 }
 
@@ -59,6 +61,10 @@ struct Op {
     revision: u64,
     actor: String,
     objects: BTreeSet<String>,
+    /// Objects it made, and objects a person changed by hand: whose they are afterwards.
+    made: Vec<String>,
+    by_hand: Vec<String>,
+    restore: bool,
     /// Adds or reshapes a copper pour.
     pours: bool,
     stitches: bool,
@@ -78,6 +84,9 @@ struct Index {
     targets: BTreeMap<String, String>,
     by_op: BTreeMap<String, u64>,
     ops: BTreeMap<u64, Op>,
+    /// The author of each object, by the rules of `ownership` (ADR-0131): who made it, or the
+    /// person who changed it since. Undo and redo change nothing here.
+    authors: BTreeMap<String, String>,
 }
 
 const HEAD: usize = 200;
@@ -117,7 +126,23 @@ impl Index {
         match e.state {
             EntryState::Pending => {
                 let stitches = |name: &str| name == "StitchZones";
+                let own = |c: &&SlimChange| {
+                    let last = c.path.last().map(String::as_str);
+                    // These are keyed by the symbol they belong to, which has its own author.
+                    !matches!(last, Some("serves" | "no_connects")) && c.after.is_some()
+                };
+                let ids = |made: bool| -> Vec<String> {
+                    let own = e.changes.iter().filter(own);
+                    let like = own.filter(|c| c.before.is_none() == made);
+                    like.filter_map(|c| c.key.clone()).collect()
+                };
+                let by_hand = e.kind == EntryKind::Do
+                    && !e.actor.starts_with("agent:")
+                    && e.command != "SyncSchematicToPcb";
                 let op = Op {
+                    made: ids(true),
+                    by_hand: if by_hand { ids(false) } else { vec![] },
+                    restore: e.kind == EntryKind::Restore,
                     revision: e.revision_after,
                     actor: e.actor,
                     stitches: stitches(&e.command) || e.commands.iter().any(|c| stitches(c)),
@@ -144,6 +169,17 @@ impl Index {
                     t.undone = e.kind == EntryKind::Undo;
                     op.objects = t.objects.clone();
                 }
+                if !op.replay {
+                    for id in &op.made {
+                        // A restored checkpoint brings an object back to the author it had.
+                        if !(op.restore && self.authors.contains_key(id)) {
+                            self.authors.insert(id.clone(), op.actor.clone());
+                        }
+                    }
+                    for id in &op.by_hand {
+                        self.authors.insert(id.clone(), op.actor.clone());
+                    }
+                }
                 self.by_op.insert(e.op_id, op.revision);
                 self.ops.insert(op.revision, op);
             }
@@ -158,6 +194,17 @@ impl Index {
     fn standing(&self, upto: u64) -> impl Iterator<Item = &Op> {
         let ops = self.ops.range(..=upto).rev().map(|(_, op)| op);
         ops.filter(|op| !op.undone && !op.replay)
+    }
+
+    /// Whose the object is. A footprint belongs to the author of its symbol, whoever ran the
+    /// synchronisation, unless a person placed it by hand.
+    fn author(&self, p: &Project, id: &str) -> Option<&String> {
+        let own = self.authors.get(id);
+        if own.is_some_and(|a| !a.starts_with("agent:")) {
+            return own;
+        }
+        let part = p.pcb.footprints.get(id);
+        part.and_then(|f| self.authors.get(&f.symbol_id)).or(own)
     }
 
     /// Copper was poured and not stitched since.
@@ -255,8 +302,14 @@ pub fn annotate(dir: Option<&Path>, p: &Project, reports: &mut [Report]) {
             None => vec![],
         };
         for f in &mut r.findings {
-            let owner = last_edit(f, p.revision).map(|op| op.actor.clone());
-            f.trace.owner = owner;
+            // Of several objects the one edited last is the one to look at.
+            let latest = f
+                .objects
+                .iter()
+                .filter_map(|id| Some((touched.get(id.as_str())?.first()?.revision, id)))
+                .max_by_key(|(revision, _)| *revision);
+            let owner = latest.and_then(|(_, id)| ix.author(p, id));
+            f.trace.owner = owner.cloned();
             match (known.get(f.id.as_str()), since) {
                 (Some(old), _)
                     if old.introduced_at_revision.is_some()
@@ -619,7 +672,7 @@ mod tests {
             assert_eq!(f["introduced_by"], "agent:beta@s-beta");
             assert!(f["introduced_estimated"].is_null(), "{f}");
         }
-        // Another agent moves the first part: it owns it now, but did not bring the findings.
+        // Moving a part does not take it from its author (ADR-0131), and brought no finding.
         let to = json!({"x": 101_600_000, "y": 50_800_000});
         b.ok(
             "beta",
@@ -627,7 +680,7 @@ mod tests {
             json!({"symbol_id": first, "position": to}),
         );
         let r = b.erc(json!({}));
-        assert_eq!(on(&r, &first)[0]["owner"], "agent:beta@s-beta");
+        assert_eq!(on(&r, &first)[0]["owner"], "agent:alpha@s-alpha");
         assert_eq!(on(&r, &first)[0]["introduced_by"], "agent:alpha@s-alpha");
 
         // Filters choose what is shown; the totals stay those of the report.
@@ -635,8 +688,10 @@ mod tests {
         assert_eq!(new["matching"]["findings"], 2, "{new}");
         assert_eq!(new["errors"], r["errors"]);
         assert_eq!(new["findings_total"], r["findings_total"]);
-        let none = b.erc(json!({"owner": "alpha", "rules": ["ERC-001"]}));
-        assert_eq!(none["matching"]["findings"], 0, "{none}");
+        let mine = b.erc(json!({"owner": "alpha", "rules": ["ERC-001"]}));
+        assert_eq!(mine["matching"]["findings"], 2, "{mine}");
+        let nobody = b.erc(json!({"owner": "gamma"}));
+        assert_eq!(nobody["matching"]["findings"], 0, "{nobody}");
         let bad = b.try_as(
             "alpha",
             "run_check",
@@ -644,10 +699,40 @@ mod tests {
         );
         assert_eq!(bad["error"]["code"], "invalid_arguments", "{bad}");
 
-        // The move is taken back: the part is its first editor's again.
-        b.ok("alpha", "Undo", json!({}));
-        let r = b.erc(json!({}));
-        assert_eq!(on(&r, &first)[0]["owner"], "agent:alpha@s-alpha");
+    }
+
+    #[test]
+    fn a_footprint_is_its_symbols_authors_until_a_person_arranges_it() {
+        let mut p = Project::new("whose");
+        let def = eak_core::builtin::get("R_0603").unwrap();
+        let part = eak_core::FootprintInstance {
+            id: "f1".into(),
+            symbol_id: "s1".into(),
+            component_id: def.id,
+            refdes: "R1".into(),
+            position: eak_core::Point::mm(0.0, 0.0),
+            rotation: eak_core::Rotation::R0,
+            side: eak_core::Side::Top,
+            pad_nets: Default::default(),
+            locked: false,
+        };
+        p.pcb.footprints.insert("f1".into(), part);
+        let mut ix = Index::default();
+        let steps = [
+            ("agent:a", "symbols", "s1", false, "agent:a"),
+            ("agent:b", "footprints", "f1", false, "agent:a"),
+            ("agent:b", "footprints", "f1", true, "agent:a"),
+            ("human:user", "footprints", "f1", true, "human:user"),
+        ];
+        for (i, (actor, path, id, existed, owner)) in steps.into_iter().enumerate() {
+            let before = existed.then(|| json!({"id": id}));
+            let change = json!({"path": [path], "key": id, "before": before, "after": {"id": id}});
+            let more = json!({"actor": actor, "changes": [change]});
+            for e in entry(&format!("op{i}"), i as u64 + 1, "do", "Edit", more) {
+                ix.add(e);
+            }
+            assert_eq!(ix.author(&p, "f1").unwrap(), owner, "step {i}");
+        }
     }
 
     /// Regression: the finding told an agent to delete a wire that belonged to the net, which left
@@ -771,7 +856,11 @@ mod tests {
         let (id, _) = b.resistor("alpha", 25_400_000, None);
         for i in 1..60 {
             let to = json!({"x": 101_600_000, "y": 50_800_000 + (i % 2) * 25_400_000});
-            b.ok("alpha", "MoveSymbol", json!({"symbol_id": id, "position": to}));
+            b.ok(
+                "alpha",
+                "MoveSymbol",
+                json!({"symbol_id": id, "position": to}),
+            );
         }
         let dir = b.e.dir().unwrap().to_path_buf();
         let mut reports = vec![eak_validation::erc::run(b.e.project())];
