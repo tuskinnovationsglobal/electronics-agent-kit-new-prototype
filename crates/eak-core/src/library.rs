@@ -343,6 +343,19 @@ pub struct Rating {
     pub verified: bool,
 }
 
+/// What stands behind a rating (ADR-0103). A check that rests on an [`RatingBasis::Asserted`]
+/// rating has nothing to go on: its result is UNKNOWN, never a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RatingBasis {
+    /// A person compared the value with the datasheet.
+    Verified,
+    /// The part is a real, orderable one and the rating names a source.
+    Sourced,
+    /// A number somebody wrote down.
+    Asserted,
+}
+
 /// File format of an attached 3D model. Only STEP is rendered today; WRL and GLB are
 /// recorded so a reference survives, and the viewer falls back to the box body for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -612,6 +625,46 @@ impl ComponentDef {
                     .push(SupplierOffer::bare("distributor", &part));
             }
         }
+    }
+
+    /// A person has compared the definition with the datasheet and signed it off.
+    pub fn is_reviewed(&self) -> bool {
+        self.provenance.contains("engineer-verified")
+    }
+
+    /// How far `rating` of this part can be relied on.
+    pub fn rating_basis(&self, rating: &Rating) -> RatingBasis {
+        let stated = |s: &str| !s.trim().is_empty();
+        let source = rating.source.trim();
+        if rating.verified {
+            RatingBasis::Verified
+        } else if self.mpn.as_deref().is_some_and(stated)
+            && stated(source)
+            && !source.to_ascii_lowercase().starts_with("unverified")
+        {
+            RatingBasis::Sourced
+        } else {
+            RatingBasis::Asserted
+        }
+    }
+
+    /// The ceramic of a capacitor, when its id, name or value states one (`X7R`, `C0G`).
+    pub fn dielectric(&self) -> Option<&'static str> {
+        let text = format!("{} {} {}", self.id, self.name, self.default_value).to_uppercase();
+        let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        ["C0G", "NP0", "X7R", "X7S", "X7T", "X6S", "X5R", "Y5V"]
+            .into_iter()
+            .find(|d| words.contains(d))
+    }
+
+    /// The ratings in one line for a parts list: `voltage 50 V, X7R`.
+    pub fn rating_text(&self) -> String {
+        let shown = self.ratings.iter().take(4);
+        let mut words: Vec<String> = shown
+            .map(|r| format!("{} {} {}", r.name.replace('_', " "), r.value, r.unit))
+            .collect();
+        words.extend(self.dielectric().map(String::from));
+        words.join(", ")
     }
 
     pub fn pin(&self, number: &str) -> Option<&SymbolPin> {
@@ -939,5 +992,34 @@ mod symbol_v3_tests {
             .validate()
             .iter()
             .any(|m| m.contains("symbol graphic") && m.contains("radius")));
+    }
+}
+
+#[cfg(test)]
+mod rating_basis_tests {
+    use super::*;
+
+    #[test]
+    fn a_rating_needs_a_real_part_and_a_source() {
+        let mut d = crate::builtin::get("C_0603").unwrap();
+        let mut r = d.ratings[0].clone();
+        assert_eq!(d.rating_basis(&r), RatingBasis::Asserted);
+        r.source = "https://example.com/datasheet.pdf".into();
+        assert_eq!(d.rating_basis(&r), RatingBasis::Asserted, "no part number");
+        d.mpn = Some("ABC123".into());
+        assert_eq!(d.rating_basis(&r), RatingBasis::Sourced);
+        r.source = "unverified, from memory".into();
+        assert_eq!(d.rating_basis(&r), RatingBasis::Asserted);
+        r.verified = true;
+        assert_eq!(d.rating_basis(&r), RatingBasis::Verified);
+    }
+
+    #[test]
+    fn the_parts_list_states_voltage_and_dielectric() {
+        let mut d = crate::builtin::get("C_0603").unwrap();
+        assert_eq!(d.rating_text(), "voltage 16 V");
+        d.id = "C_0603_50V_X7R".into();
+        d.ratings[0].value = 50.0;
+        assert_eq!(d.rating_text(), "voltage 50 V, X7R");
     }
 }

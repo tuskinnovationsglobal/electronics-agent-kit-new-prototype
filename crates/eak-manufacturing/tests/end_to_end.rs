@@ -278,18 +278,18 @@ fn bom_groups_by_value_footprint_and_mpn_and_cpl_lists_every_part() {
     let mut lines = bom.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity"
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity"
     );
     let mut keys = std::collections::BTreeSet::new();
     let mut total = 0;
     for l in lines {
-        // Quoted fields: Comment, Designator, Footprint, Distributor, Manufacturer, MPN; then qty.
+        // Quoted fields: Comment, Designator, Footprint, Distributor, Manufacturer, MPN, Rating; then qty.
         let f: Vec<&str> = l.split("\",\"").collect();
-        assert_eq!(f.len(), 6, "{l}");
+        assert_eq!(f.len(), 7, "{l}");
         let qty: usize = l.rsplit(',').next().unwrap().parse().unwrap();
         assert_eq!(f[1].split(',').count(), qty, "{l}");
         assert!(
-            keys.insert((f[0], f[2], f[5].rsplit_once("\",").unwrap().0)),
+            keys.insert((f[0], f[2], f[5], f[6].rsplit_once("\",").unwrap().0)),
             "duplicate group {l}"
         );
         total += qty;

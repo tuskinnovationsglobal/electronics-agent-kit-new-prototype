@@ -250,6 +250,7 @@ pub(super) fn describe(args: &Value, p: &Project) -> Result<Value, String> {
             "pin_map_blocking": map.blocking(),
             "pin_map_messages": map.messages(),
             "pin_pad_check": pads,
+            "land_pattern_check": eak_core::land_check::check(&d),
         },
         "geometry_gaps": geometry_gaps(&d),
         "units": "lengths in integer nm, Y up, seen from the component side",

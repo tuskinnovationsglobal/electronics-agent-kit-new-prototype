@@ -5,6 +5,7 @@ use crate::schematic_wires;
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
 };
+use eak_core::land_check::{self, Level};
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
 use eak_engineering::{netlist, placer, route_rules, router, schematic_draw};
@@ -1656,6 +1657,34 @@ fn next_group_name(p: &Project) -> String {
     }
 }
 
+/// Refuses a new land pattern that cannot work; what is suspect or could not be checked becomes a
+/// warning of the command (ADR-0103).
+/// `values_only`: the geometry was in the project before; look at ratings and value alone.
+fn check_land_pattern(
+    def: &ComponentDef,
+    values_only: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(), CommandError> {
+    let mut report = land_check::check(def);
+    let kept = |code: &str| !values_only || matches!(code, "CERAMIC" | "RATINGS");
+    report.checks.retain(|c| kept(c.code));
+    let errors = report.messages(Level::Error);
+    if !errors.is_empty() {
+        return Err(CommandError::Invalid(format!(
+            "{}: the definition is wrong. {}",
+            def.id,
+            errors.join("; ")
+        )));
+    }
+    for m in report.messages(Level::Warning) {
+        warnings.push(format!("{}: check the definition. {m}", def.id));
+    }
+    for m in report.messages(Level::NotChecked) {
+        warnings.push(format!("{}: not checked. {m}", def.id));
+    }
+    Ok(())
+}
+
 fn ensure_component(
     p: &mut Project,
     id: &str,
@@ -2050,6 +2079,17 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if !problems.is_empty() {
                 return Err(CommandError::Invalid(problems.join("; ")));
             }
+            // An edit that leaves the land pattern alone (a rating, a name) is not held up by it.
+            let same_land = p.library.get(&definition.id).is_some_and(|old| {
+                old.footprint == definition.footprint && old.pin_map == definition.pin_map
+            });
+            check_land_pattern(&definition, same_land, &mut warnings)?;
+            if !definition.is_reviewed() {
+                warnings.push(format!(
+                    "{}: UNVERIFIED part. Nobody has compared its pinout, land pattern and ratings with the manufacturer's datasheet; list it as open until a person has",
+                    definition.id
+                ));
+            }
             if let Some(old) = p.library.get(&definition.id) {
                 // Existing instances must keep valid pins.
                 for s in p
@@ -2122,6 +2162,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if !problems.is_empty() {
                 return Err(CommandError::Invalid(problems.join("; ")));
             }
+            check_land_pattern(&next, false, &mut warnings)?;
             next.provenance = format!(
                 "{}; footprint reassigned to {}",
                 def.provenance, footprint.name

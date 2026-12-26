@@ -39,6 +39,10 @@ pub struct UsbCSink {
     pub esd_part: Option<String>,
     #[serde(default)]
     pub shield: Option<ShieldTie>,
+    #[serde(default)]
+    pub pd_controller: Option<bool>,
+    #[serde(default)]
+    pub vbus_max_v: Option<f64>,
 }
 
 /// How the connector shield meets circuit ground.
@@ -406,10 +410,14 @@ pub const CATALOGUE: &[BlockInfo] = &[
             opt("esd", ParamType::Boolean, "", "ESD array on D+ and D-; default: same as usb2_data"),
             opt("esd_part", ParamType::Text, "", "library id of a 2-line ESD array; default: the first library part with IO1, IO2, GND and VBUS pins"),
             opt("shield", ParamType::Choice(&["direct", "rc"]), "", "shield to ground: direct (default) or rc = 1 MΩ in parallel with 4.7 nF"),
+            opt("pd_controller", ParamType::Boolean, "", "true: a USB PD controller with its own Rd terminates CC1 and CC2, so no 5.1 kΩ resistors are drawn, the nets USB_CC1 and USB_CC2 are ports, and up to 5 A is allowed; default false"),
+            num("vbus_max_v", "V", "with pd_controller: the highest voltage it may negotiate; default 20 V"),
         ],
         ports: &[
             port("vbus", "VBUS", NetKind::Supply, "5 V from the cable"),
             GND,
+            port("cc1", "USB_CC1", NetKind::Signal, "CC1, a port only with pd_controller"),
+            port("cc2", "USB_CC2", NetKind::Signal, "CC2, a port only with pd_controller"),
             port("dp", "USB_DP", NetKind::Signal, "USB 2.0 D+"),
             port("dm", "USB_DM", NetKind::Signal, "USB 2.0 D-"),
         ],
