@@ -448,6 +448,9 @@ pub struct Drops {
     pub open: Vec<String>,
 }
 
+/// Pads of a load and their nodes.
+type Pads = Vec<(String, usize)>;
+
 /// The current of `net` its loads are declared to draw together (A).
 pub fn declared_a(p: &Project, path: &PowerPath, net: &str) -> f64 {
     let ends = ends(p, path, net).into_iter();
@@ -492,7 +495,7 @@ pub fn drops(
         pad_node,
         res,
     } = resistors(p, items, &[], temp_k, c.via_plating_um).map_err(|e| e.1)?;
-    let pads = |e: &End| -> Vec<(String, usize)> {
+    let pads = |e: &End| -> Pads {
         let node = |pad: &String| pad_node.get(&(e.part.clone(), pad.clone())).copied();
         let found = e.pads.iter().filter_map(|x| Some((x.clone(), node(x)?)));
         found.collect()
@@ -505,7 +508,7 @@ pub fn drops(
     source.iter().for_each(|x| dsu.union(first, x.1));
     let fixed = demand.fixed.iter().map(|x| (x, true));
     let loads = fixed.chain(demand.unknown.iter().map(|x| (x, false)));
-    let loads: Vec<(&(End, f64), bool, Vec<(String, usize)>)> =
+    let loads: Vec<(&(End, f64), bool, Pads)> =
         loads.map(|(x, known)| (x, known, pads(&x.0))).collect();
     for ((e, _), _, nodes) in &loads {
         if e.joined {

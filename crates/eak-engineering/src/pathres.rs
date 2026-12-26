@@ -24,7 +24,7 @@ pub const SOURCE_PATH: &str = "R = ρ(T)·L/(w·t) per track piece and ρ(T)·h/
 pub const LIMITATIONS: &[&str] = &[
     "Voltage drop (DRC-028): pads are equipotential (pad copper and THT barrels carry no resistance); track length runs along the centre line to the point nearest each contact, so ends inside pads are counted; DC only",
     "Voltage drop (DRC-028): where two different tracks overlap (a jog shorter than the track width) they join at their closest centre-line points, so up to about one width of copper per such jog is not counted",
-    "Voltage drop (DRC-028): a net passes when even its whole current to its farthest pad stays within the allowed drop. Otherwise each load is judged by what the loads draw: declared pin currents, the undeclared rest in the best and the worst split, the pins of one part sharing it evenly. Plated copper is a few percent more resistive than the annealed-copper model",
+    "Voltage drop (DRC-028): a net passes when even its whole current to its farthest pad stays within the allowed drop. Otherwise each load is judged by what the loads draw: declared pin currents, the undeclared rest in the best and the worst split, the pins of one part in equal shares. Plated copper is a few percent more resistive than the annealed-copper model",
 ];
 
 /// Resistance from one pad (set) to another along the net's copper.
