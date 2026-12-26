@@ -294,13 +294,16 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     let mut schema = t.input_schema.clone();
     for (key, text) in [
         ("project_dir", "session default"),
-        ("project_id", "optional check"),
         ("expected_revision", "current revision"),
         ("max_seconds", "stop then, with what is finished"),
     ] {
         if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
             p["description"] = json!(text);
         }
+    }
+    // Its name says it; 40 tools carry it.
+    if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
+        p.remove("description");
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
 }
