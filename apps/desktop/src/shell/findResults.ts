@@ -15,6 +15,8 @@ export interface CanvasPick {
   kind: Kind;
   id: Id;
   sheet: Id;
+  /** Of a symbol: select this pin of it instead of the whole part. */
+  pin?: string;
 }
 
 export interface FindSearch {

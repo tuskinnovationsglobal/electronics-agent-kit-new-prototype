@@ -3,7 +3,7 @@
 // Slice B3 adds the editing set: clipboard across sheets, arrange, array, find/replace, find
 // similar, net highlight, the selection filter and a canvas context menu generated from the
 // action registry. Every multi-object edit is one Batch: one revision, one undo step.
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { api } from "./api";
 import type { ContextItem } from "./actions/registry";
 import type { CanvasTarget } from "./actions/types";
@@ -14,14 +14,17 @@ import { clipboard, setClipboard } from "./tools/schematic/clipboard";
 import { useSelectFilter } from "./tools/schematic/filter";
 import { FindBar } from "./tools/schematic/FindBar";
 import { takeFindPick, useFindPickSeq } from "./shell/findResults";
-import { netAt, netMembers, sheetGroups, type NetHighlight } from "./tools/schematic/nets";
-import { Canvas, type DragHandler, type DropHandler } from "./Canvas";
+import { netAt, netMembers, netNamed, sheetGroups, type NetHighlight } from "./tools/schematic/nets";
+import { asObject, buildPickIndex, itemKey, pickStack, PICK_PX, type PickItem } from "./tools/schematic/pick";
+import { LabelItem, SymbolItem, WireItem } from "./tools/schematic/SheetItems";
+import { useNetRows } from "./tools/schematic/useNetRows";
+import { Canvas, type CanvasPoint, type DragHandler, type DropHandler } from "./Canvas";
 import { getDraggedComponent, setDraggedComponent, EAK_COMPONENT_MIME } from "./dragState";
 import { isTyping, type EditCtx } from "./EditContext";
 import { mmToNm, snapPoint } from "./editing";
 import { GridLayer, snapStepNm, useGridConfig } from "./grid";
-import type { Command, FlipAxis, Id, LabelOrientation, Point, Rotation, SheetText, Snapshot, SymbolGeom, SymbolInstance } from "./types";
-import { powerPortShape, powerStyleOf, symbolDrawing, type DrawableSymbol } from "./render/symbolDraw";
+import type { Command, FlipAxis, Id, Point, Rotation, SheetText, Snapshot, SymbolInstance } from "./types";
+import { symbolDrawing, type DrawableSymbol } from "./render/symbolDraw";
 import { SymbolSvg } from "./tools/schematic/SymbolSvg";
 import { boundsOf, fromView, mm, toView } from "./viewport";
 import { isActiveEditor, useDocId, useRegisterTools } from "./shell/viewState";
@@ -30,6 +33,7 @@ import { NO_SELECTION, ROTATION_CHOICES, useHasInspector, usePublishEditorContex
 import { sheetNoConnects, toggleNoConnect } from "./tools/schematic/noConnect";
 import * as S from "./tools/schematic/selection";
 import { junctionPoints } from "./tools/schematic/junctions";
+import { onSegment } from "./tools/schematic/placeTools";
 import {
   ENTRY_DIR_LABELS,
   GRAPHIC_TOOLS,
@@ -46,7 +50,7 @@ import {
   type WireMode,
 } from "./tools/schematic/placeTools";
 import { GraphicShape, SheetGraphics } from "./tools/schematic/SheetGraphics";
-import { labelRuns, SheetFrameSvg, TextSvg } from "./tools/schematic/SheetTexts";
+import { SheetFrameSvg } from "./tools/schematic/SheetTexts";
 import { powerPortProblem, usePowerPorts } from "./settings/powerPorts";
 import { reportCanvas } from "./shell/viewState";
 import "./tools/schematic/schematic.css";
@@ -54,8 +58,14 @@ import { sheetsInOrder } from "./shell/sheets";
 
 interface Props {
   snapshot: Snapshot;
+  /** The part selected in the workspace (here, on the PCB, in a list); null = none. */
   selected: Id | null;
-  onSelect: (symbolId: Id) => void;
+  /** A pick here changed the selected part; null = a net, a pin, several objects or nothing. */
+  onSelect: (symbolId: Id | null) => void;
+  /** A net shown from elsewhere (the PCB, the Nets list), by its engine name. */
+  probeNet?: string | null;
+  /** The user cleared everything here (empty sheet, Esc): the net shown from elsewhere goes too. */
+  onClearNet?: () => void;
   edit?: EditCtx;
   /** Symbols an AI proposal would touch; drawn dashed until the proposal is accepted or rejected. */
   aiPreview?: Id[];
@@ -144,8 +154,11 @@ const drawnAt = (e: { target: EventTarget }): Command | null => {
   return g ? { type: "DeleteSheetGraphic", graphic_id: g } : null;
 };
 
-/** Turn (degrees, SVG) of an off-page outline drawn to the right, for each way a name can run. */
-const LABEL_TURN: Record<LabelOrientation, number> = { right: 0, left: 180, up: -90, down: 90 };
+const NO_IDS: Id[] = [];
+const NO_COMMANDS: Command[] = [];
+const NO_TEXTS: SheetText[] = [];
+/** Two clicks this close (screen pixels) are on the same spot: the second takes the next thing under it. */
+const SAME_SPOT_PX = 4;
 
 type Drag = { mode: "move" | "marquee" | "field"; from: Point; to: Point; additive: boolean; text?: SheetText };
 
@@ -153,9 +166,9 @@ type Drag = { mode: "move" | "marquee" | "field"; from: Point; to: Point; additi
 const single = (s: S.Selection): [S.Kind, Id] | null =>
   S.count(s) !== 1 ? null : s.symbols.length ? ["symbol", s.symbols[0]] : s.wires.length ? ["wire", s.wires[0]] : s.labels.length ? ["label", s.labels[0]] : s.drawn ? ["drawn", s.drawn[0]] : null;
 
-export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = [], armPart, sheetId: docSheet, contextMenu }: Props) {
+export function SchematicView({ snapshot, selected, onSelect: onSelectProp, probeNet = null, onClearNet, edit, aiPreview = NO_IDS, armPart, sheetId: docSheet, contextMenu }: Props) {
   const { schematic } = snapshot.project;
-  const sheets = sheetsInOrder(schematic);
+  const sheets = useMemo(() => sheetsInOrder(schematic), [schematic]);
   const [tool, setTool] = useState<Tool>("select");
   const [partId, setPartId] = useState("");
   const [placeRotation, setPlaceRotation] = useState<Rotation>("R0");
@@ -171,7 +184,23 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const [start, setStart] = useState<Point | null>(null);
   const [pin, setPin] = useState<{ symbol: Id; pin: string } | null>(null);
   const [picked, setPicked] = useState<Id | null>(null);
+  // The pointer, for Paste; as state (a redraw per move) only while a tool draws something at it.
+  const pointer = useRef<Point | null>(null);
   const [hover, setHover] = useState<Point | null>(null);
+  const tracksPointer = tool !== "select" && tool !== "move";
+  useEffect(() => {
+    if (tracksPointer) setHover(pointer.current);
+  }, [tracksPointer]);
+  // The one pin picked with the Select tool (`sel` is then empty), and the wire, label or pin whose
+  // net is highlighted because it was picked.
+  const [pinSel, setPinSel] = useState<{ symbol: Id; pin: string } | null>(null);
+  const [seed, setSeed] = useState<string | null>(null);
+  // Last part reported to the workspace: a different `selected` was picked somewhere else.
+  const reported = useRef<Id | null>(selected);
+  const onSelect = (id: Id | null) => {
+    reported.current = id;
+    onSelectProp(id);
+  };
   const [selRaw, setSel] = useState<S.Selection>(S.EMPTY);
   const [drag, setDrag] = useState<Drag | null>(null);
   // B4 place tools: leg mode and bend of wires and buses, the Shift axis lock, the bus being drawn,
@@ -202,10 +231,26 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   };
 
   // Object selected by the current press, so the click that ends it does not toggle it back.
-  const pressed = useRef<Id | null>(null);
+  const pressed = useRef<string | null>(null);
+  // The part of a pressed pin: a click selects the pin, a drag moves the part.
+  const pressedPin = useRef<Id | null>(null);
+  // Where the last click was and what it took, so a click on the same spot takes the next thing.
+  const lastClick = useRef<{ x: number; y: number; key: string } | null>(null);
   // The last press began on an object (Place tool: a click there never places).
   const downOnObject = useRef(false);
   const sheet = sheets.find((s) => s.id === docSheet) ?? sheets[0];
+  // A part or net picked elsewhere replaces what was picked here: an old selection never hides it.
+  useEffect(() => {
+    if (selected === reported.current) return;
+    reported.current = selected;
+    clearPick();
+  }, [selected]);
+  const lastProbe = useRef(probeNet);
+  useEffect(() => {
+    const was = lastProbe.current;
+    lastProbe.current = probeNet;
+    if (probeNet ? probeNet !== shownNet.current : was && pickedNet && shownNet.current === was) clearPick();
+  }, [probeNet]);
   // Find Results (slice E4) and every other cross-probe (F7): an object picked elsewhere on this
   // sheet becomes the selection.
   useEffect(() => {
@@ -213,14 +258,67 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     const h = takeFindPick(sheet.id);
     if (!h) return;
     setTool("select");
-    setSel({ symbols: h.kind === "symbol" ? [h.id] : [], wires: h.kind === "wire" ? [h.id] : [], labels: h.kind === "label" ? [h.id] : [] });
+    clearPick();
+    onSelect(h.kind === "symbol" && !h.pin ? h.id : null);
+    if (h.pin) {
+      setPinSel({ symbol: h.id, pin: h.pin });
+      setSeed(`${h.id}/${h.pin}`);
+    } else setSel({ symbols: h.kind === "symbol" ? [h.id] : [], wires: h.kind === "wire" ? [h.id] : [], labels: h.kind === "label" ? [h.id] : [] });
   }, [findPick, sheet?.id]);
-  // The canvas selection, or the symbol selected elsewhere (explorer, findings).
-  const pruned = S.prune(selRaw, snapshot);
-  const sel = S.isEmpty(pruned) && selected && schematic.symbols[selected] ? { ...S.EMPTY, symbols: [selected] } : pruned;
-  const symbols = snapshot.geometry.symbols.filter((s) => s.sheet_id === sheet?.id);
-  const pins = symbols.flatMap((s) => s.pins.map((p) => ({ symbol: s.id, number: p.number, at: p.position })));
-  const sym = selected ? schematic.symbols[selected] : undefined;
+  // The canvas selection, or the symbol selected elsewhere (explorer, findings) when it is on this sheet.
+  const pruned = useMemo(() => S.prune(selRaw, snapshot), [selRaw, snapshot]);
+  const pinned = pinSel && schematic.symbols[pinSel.symbol] ? pinSel : null;
+  const elsewhere = !pinned && selected && S.isEmpty(pruned) && schematic.symbols[selected]?.sheet_id === sheet?.id ? selected : null;
+  const sel = useMemo(() => (elsewhere ? { ...S.EMPTY, symbols: [elsewhere] } : pruned), [elsewhere, pruned]);
+  const symbols = useMemo(() => snapshot.geometry.symbols.filter((s) => s.sheet_id === sheet?.id), [snapshot, sheet?.id]);
+  const pins = useMemo(() => symbols.flatMap((s) => s.pins.map((p) => ({ symbol: s.id, number: p.number, at: p.position }))), [symbols]);
+  const wires = useMemo(() => Object.values(schematic.wires).filter((w) => w.sheet_id === sheet?.id), [schematic, sheet?.id]);
+  const labels = useMemo(() => Object.values(schematic.labels).filter((l) => l.sheet_id === sheet?.id), [schematic, sheet?.id]);
+  const junctions = useMemo(() => junctionPoints(wires, pins.map((p) => p.at)), [wires, pins]);
+  const pickIndex = useMemo(() => (sheet ? buildPickIndex(snapshot, sheet.id) : null), [snapshot, sheet?.id]);
+
+  // The highlighted net: "Highlight net", else the picked wire's, label's or pin's, else the one
+  // shown from elsewhere. Drawn at once from what is connected on this sheet; the engine's netlist
+  // then names it and adds the parts of it that only labels join.
+  const pickedNet = seed ?? (S.count(sel) === 1 ? (sel.wires[0] ?? sel.labels[0] ?? null) : null);
+  const wantsNet = !!(hi || pickedNet || probeNet);
+  const netRows = useNetRows(snapshot, wantsNet) ?? null;
+  const groups = useMemo(() => (wantsNet && sheet ? sheetGroups(snapshot, sheet.id) : null), [wantsNet, snapshot, sheet?.id]);
+  const net = useMemo((): NetHighlight | null => {
+    if (!groups) return null;
+    if (hi) return hi;
+    if (pickedNet) {
+      const h = netAt(groups, netRows, pickedNet);
+      // A pin with nothing on it has no net to show.
+      return h && pickedNet.includes("/") && h.pins.length <= 1 && h.labelNames.length === 0 ? null : h;
+    }
+    return probeNet && !elsewhere && S.isEmpty(pruned) && !pinned ? netNamed(netRows, probeNet) : null;
+  }, [groups, netRows, hi, pickedNet, probeNet, elsewhere, pruned, pinned]);
+  const shownNet = useRef<string | null>(null);
+  shownNet.current = net?.name ?? null;
+  const hiM = useMemo(() => (net && groups ? netMembers(groups, net) : null), [net, groups]);
+  /** Nothing picked, nothing highlighted from here. */
+  const clearPick = () => {
+    setSel(S.EMPTY);
+    setPinSel(null);
+    setSeed(null);
+    setHi(null);
+    lastClick.current = null;
+  };
+  /** Empty click, Esc, Clear net highlight: nothing stays picked or highlighted, in either editor. */
+  const clearAll = () => {
+    clearPick();
+    onSelect(null);
+    onClearNet?.();
+  };
+  /** Replace the selection by one made in bulk (box, Select all, Find): no single pin or net seed. */
+  const selectMany = (next: S.Selection) => {
+    clearPick();
+    setSel(next);
+    onClearNet?.();
+    onSelect(next.symbols.length === 1 && S.count(next) === 1 ? next.symbols[0] : null);
+  };
+  const sym = S.count(sel) === 1 ? schematic.symbols[sel.symbols[0]] : undefined;
   const part = edit?.library.find((c) => c.id === partId) ?? edit?.library[0];
 
   const reset = () => {
@@ -327,19 +425,19 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     /** Pastes the window's clipboard (copied on any sheet) at the pointer: new objects, nets by label name only. */
     paste: () => {
       const c = clipboard();
-      if (c) submit(S.pasteCommands(c, sheet.id, S.pasteOffset(c, hover, step)), "Paste");
+      if (c) submit(S.pasteCommands(c, sheet.id, S.pasteOffset(c, pointer.current, step)), "Paste");
     },
     /** Copy-and-paste in one step, four grid steps up and right of the original. */
     duplicate: () => {
       const c = S.copy(snapshot, sel);
       if (c) submit(S.pasteCommands(c, sheet.id, S.pasteOffset(c, null, step)), `Duplicate ${objects(S.count(sel))}`);
     },
-    selectAll: () => setSel(S.filtered(S.marquee(snapshot, sheet.id, S.rectOf({ x: -1e15, y: -1e15 }, { x: 1e15, y: 1e15 })), filter)),
+    selectAll: () => selectMany(S.filtered(S.marquee(snapshot, sheet.id, S.rectOf({ x: -1e15, y: -1e15 }, { x: 1e15, y: 1e15 })), filter)),
     similar: () => {
       const o = single(sel);
       if (!o) return;
       const found = S.filtered(S.similar(snapshot, sheet.id, o[0], o[1]), filter);
-      setSel(found);
+      selectMany(found);
       edit?.notify(`Find similar: ${objects(S.count(found))} selected on this sheet.`);
     },
     align: (how: S.Align) => {
@@ -365,7 +463,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       submit([{ type: buses ? "TidySheet" : "LayoutSchematic", sheet_id: sheet.id }], "Auto-arrange sheet");
     },
     /** Highlights the net of a wire or label: the engine netlist names it, the sheet's drawing shows it. */
-    highlight: (id: Id) => {
+    highlight: (id: string) => {
       const groups = sheetGroups(snapshot, sheet.id);
       const show = (rows: { name: string; pins: string[]; label_names: string[] }[] | null, note: string) => {
         const h = netAt(groups, rows, id);
@@ -386,7 +484,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const idle = (): true | string => (edit?.busy ? "Wait for the running command to finish" : true);
   const needSel = (): true | string => (S.isEmpty(sel) ? "Select something first" : idle());
   const needParts = (n: 1 | 2 | 3): true | string => (sel.symbols.length >= n ? idle() : n === 1 ? "Select a part first" : `Select ${n === 2 ? "two" : "three"} or more parts first`);
-  const netSeed = sel.symbols.length === 0 && S.count(sel) === 1 ? (sel.wires[0] ?? sel.labels[0]) : null;
+  const netSeed = pinned ? `${pinned.symbol}/${pinned.pin}` : sel.symbols.length === 0 && S.count(sel) === 1 ? (sel.wires[0] ?? sel.labels[0]) : null;
   // ADR-0045: Group / Ungroup are engine commands, one revision and one undo step each.
   const groupCmd = S.groupCommand(snapshot, sel);
   const ungroupCmds = S.ungroupCommands(snapshot, sel);
@@ -405,7 +503,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           "find-similar": { state: single(sel) ? true : "Select exactly one object first", run: actions.similar },
           find: { state: true, run: () => setFinding(true) },
           "highlight-net": { state: netSeed ? true : "Select one wire or net label first", run: () => netSeed && actions.highlight(netSeed) },
-          "clear-highlight": { state: hi ? true : "No net is highlighted", run: () => setHi(null) },
+          "clear-highlight": { state: net ? true : "No net is highlighted", run: clearAll },
           "align-left": { state: needParts(2), run: () => actions.align("left") },
           "align-right": { state: needParts(2), run: () => actions.align("right") },
           "align-top": { state: needParts(2), run: () => actions.align("top") },
@@ -480,8 +578,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       reset();
       setDrag(null);
       setExternalDrag(null);
-      setSel(S.EMPTY);
-      setHi(null);
+      clearAll();
       setMenu(null);
       setArraying(false);
       setTool("select");
@@ -568,25 +665,37 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     options,
     selection: { ...NO_SELECTION, symbols: sel.symbols, wires: sel.wires, labels: sel.labels },
     sheetId: sheet?.id ?? null,
+    pin: pinned ? { symbolId: pinned.symbol, pin: pinned.pin } : null,
+    net,
     ops,
   });
   const inspector = useHasInspector();
+  // Texts as the engine lays them out for this sheet and its exported page (ADR-0084).
+  const texts = snapshot.geometry.texts ?? NO_TEXTS;
+  const labelText = useMemo(() => new Map(texts.filter((t) => t.field === null).map((t) => [t.object, t] as const)), [texts]);
+  const fieldTexts = useMemo(() => {
+    const m = new Map<Id, SheetText[]>();
+    for (const t of texts) if (t.field !== null) m.set(t.object, [...(m.get(t.object) ?? []), t]);
+    return m;
+  }, [texts]);
+  const pinAt = useMemo(() => new Map(symbols.flatMap((s) => s.pins.map((p) => [`${s.id}/${p.number}`, p.position] as const))), [symbols]);
+  /** Junction dots on the highlighted net: those on one of its wires. */
+  const hiJunctions = useMemo(() => {
+    const on = hiM ? wires.filter((w) => hiM.wires.has(w.id)) : [];
+    return new Set(junctions.filter((p) => on.some((w) => onSegment(p, w.a, w.b))));
+  }, [hiM, wires, junctions]);
   if (!sheet) return <p className="empty">This project has no schematic sheet.</p>;
 
-  // Texts as the engine lays them out for this sheet and its exported page (ADR-0084).
-  const texts = snapshot.geometry.texts ?? [];
-  const labelText = new Map(texts.filter((t) => t.field === null).map((t) => [t.object, t] as const));
   const frame = snapshot.geometry.frames?.find((f) => f.sheet_id === sheet.id);
-  const pinAt = new Map(
-    snapshot.geometry.symbols.flatMap((s) => s.pins.map((p) => [`${s.id}/${p.number}`, p.position] as const)),
-  );
   const bounds = boundsOf([
     [0, 0],
     [mm(sheet.width), -mm(sheet.height)],
   ])!;
 
-  // Select tool: a click selects exactly the object under the pointer (Shift adds, Ctrl/Cmd
-  // toggles). Pressing on an object and dragging moves the selection (one Batch, wires
+  // Select tool: a click selects exactly the thing under the pointer (Shift adds, Ctrl/Cmd toggles):
+  // a pin, wire, label or power port (its whole net lights up), else the part around it. Another
+  // click on the same spot takes the next thing there (tools/schematic/pick.ts); a click on the empty
+  // sheet clears. Pressing on an object and dragging moves the selection (one Batch, wires
   // rubber-banded) under the Select, Place and Move tools; pressing an unselected object first
   // makes it the selection, so only that object moves. A drag on empty sheet draws a marquee
   // (Select tool; Shift/Ctrl add) or pans (other tools). Middle-button drag always pans.
@@ -596,43 +705,107 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
     const o = objectAt(e);
     return o && S.allows(filter, o[0]) ? o : null;
   };
+  /** Everything pickable under the pointer, best first; the drawn element decides only when geometry finds nothing. */
+  const stackAt = (at: CanvasPoint | null, e: { target: EventTarget }): PickItem[] => {
+    const all = at && pickIndex ? pickStack(pickIndex, at.x, at.y, PICK_PX / at.pxPerMm).filter((i) => S.allows(filter, asObject(i)[0])) : [];
+    if (all.length) return all;
+    const o = pickAt(e);
+    return o ? [{ kind: o[0], id: o[1] }] : [];
+  };
+  /** Shift and Ctrl clicks collect whole objects: a pin stands for its part. */
+  const wholeObjects = (stack: PickItem[]): PickItem[] => {
+    const seen = new Set<Id>();
+    return stack.flatMap((i): PickItem[] => {
+      const [kind, id] = asObject(i);
+      return seen.has(id) ? [] : (seen.add(id), [{ kind, id }]);
+    });
+  };
+  const isPicked = (i: PickItem) => (i.kind === "pin" ? pinned?.symbol === i.symbol && pinned.pin === i.pin : S.has(sel, i.kind, i.id));
+  const sameSpot = (e: { clientX: number; clientY: number }) => !!lastClick.current && Math.hypot(e.clientX - lastClick.current.x, e.clientY - lastClick.current.y) <= SAME_SPOT_PX;
+  const take = (i: PickItem, mode: S.PickMode) => {
+    setHi(null);
+    if (i.kind === "pin") {
+      setSel(S.EMPTY);
+      setPinSel({ symbol: i.symbol, pin: i.pin });
+      setSeed(itemKey(i));
+      return onSelect(null);
+    }
+    setPinSel(null);
+    setSeed(mode === "replace" && (i.kind === "wire" || i.kind === "label") ? i.id : null);
+    const next = S.pickGrouped(snapshot, sel, i.kind, i.id, mode);
+    setSel(next);
+    if (i.kind === "symbol" && S.has(next, "symbol", i.id)) onSelect(i.id);
+    else if (mode !== "add") onSelect(null);
+  };
   /** The movable text of a placed part (designator, value, …) under the pointer. */
   const fieldAt = (e: { target: EventTarget }): SheetText | null => {
     const field = hit(e, "data-field");
     const id = hit(e, "data-symbol-id");
     return texts.find((t) => t.field !== null && t.field === field && t.object === id) ?? null;
   };
-  const selectClick = (e: React.PointerEvent) => {
-    const o = pickAt(e);
+  const selectClick = (at: CanvasPoint, e: React.PointerEvent) => {
     const justPicked = pressed.current;
     pressed.current = null;
+    pressedPin.current = null;
     const mode = S.pickMode(e);
-    if (!o) return setSel(mode === "replace" ? S.EMPTY : sel);
-    if (justPicked === o[1]) return;
-    setSel(S.pickGrouped(snapshot, sel, o[0], o[1], mode));
-    if (o[0] === "symbol") onSelect(o[1]);
+    const stack = mode === "replace" ? stackAt(at, e) : wholeObjects(stackAt(at, e));
+    if (!stack.length) {
+      if (mode === "replace") clearAll();
+      return;
+    }
+    const last = mode === "replace" && sameSpot(e) ? stack.findIndex((i) => itemKey(i) === lastClick.current?.key && isPicked(i)) : -1;
+    const i = justPicked !== null ? stack.find((x) => itemKey(x) === justPicked) : stack[(last + 1) % stack.length];
+    if (!i) return;
+    lastClick.current = mode === "replace" ? { x: e.clientX, y: e.clientY, key: itemKey(i) } : null;
+    if (justPicked === null) take(i, mode);
   };
   const dragHandler: DragHandler = {
-    start: (x, y, e) => {
-      if (!edit || edit.busy) return false;
+    start: (x, y, e, pxPerMm) => {
+      if (!edit) return false;
       const at = fromView(x, y);
+      pressed.current = null;
+      pressedPin.current = null;
+      if (tool === "select") {
+        const mode = S.pickMode(e);
+        const found = stackAt({ x, y, pxPerMm }, e);
+        const stack = mode === "replace" ? found : wholeObjects(found);
+        // The thing a click here took last stays the one a drag moves.
+        const o = (sameSpot(e) && stack.find((i) => itemKey(i) === lastClick.current?.key && isPicked(i))) || stack[0];
+        downOnObject.current = !!o;
+        const additive = mode !== "replace";
+        if (!o) setDrag({ mode: "marquee", from: at, to: at, additive });
+        else {
+          if (o.kind === "pin") pressedPin.current = o.symbol;
+          else if (!isPicked(o)) {
+            pressed.current = itemKey(o);
+            take(o, additive ? "add" : "replace");
+          }
+          // While a command runs a click still selects; only the move has to wait for it.
+          const text = o.kind === "symbol" ? fieldAt(e) : null;
+          if (!edit.busy) setDrag(text ? { mode: "field", from: at, to: at, additive: false, text } : { mode: "move", from: at, to: at, additive });
+        }
+        return true;
+      }
+      if (edit.busy) return false;
       const under = pickAt(e);
       // Buses and drawings are picked by the Select tool only: other tools work over them.
-      const o = under && under[0] === "drawn" && tool !== "select" ? null : under;
-      pressed.current = null;
+      const o = under && under[0] === "drawn" ? null : under;
       downOnObject.current = !!o;
-      if (!o && tool !== "select") return false;
-      if (o && !S.has(sel, o[0], o[1])) {
+      if (!o) return false;
+      if (!S.has(sel, o[0], o[1])) {
         pressed.current = o[1];
-        setSel(S.pickGrouped(snapshot, sel, o[0], o[1], S.pickMode(e) === "replace" ? "replace" : "add"));
-        if (o[0] === "symbol") onSelect(o[1]);
+        take({ kind: o[0], id: o[1] }, S.pickMode(e) === "replace" ? "replace" : "add");
       }
-      const text = o && tool === "select" ? fieldAt(e) : null;
-      if (text) setDrag({ mode: "field", from: at, to: at, additive: false, text });
-      else setDrag({ mode: o ? "move" : "marquee", from: at, to: at, additive: S.pickMode(e) !== "replace" });
+      setDrag({ mode: "move", from: at, to: at, additive: S.pickMode(e) !== "replace" });
       return true;
     },
-    move: (x, y) => setDrag((d) => d && { ...d, to: fromView(x, y) }),
+    move: (x, y) => {
+      // Dragging a pin moves its part.
+      const owner = pressedPin.current;
+      pressedPin.current = null;
+      if (owner && !S.has(sel, "symbol", owner)) take({ kind: "symbol", id: owner }, "replace");
+      setDrag((d) => d && { ...d, to: fromView(x, y) });
+    },
     end: (x, y) => {
       const d = drag;
       setDrag(null);
@@ -640,7 +813,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       const to = fromView(x, y);
       if (d.mode === "marquee") {
         const found = S.withGroups(snapshot, S.filtered(S.marquee(snapshot, sheet.id, S.rectOf(d.from, to)), filter));
-        setSel(d.additive ? S.union(sel, found) : found);
+        selectMany(d.additive ? S.union(sel, found) : found);
         return;
       }
       if (d.mode === "field") {
@@ -652,14 +825,17 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
       }
       submit(S.moveCommands(snapshot, sheet.id, sel, snapDelta(d.from, to)), `Move ${objects(S.count(sel))}`);
     },
-    cancel: () => setDrag(null),
+    cancel: () => {
+      pressedPin.current = null;
+      setDrag(null);
+    },
   };
   // Live preview of a move: the commands the drop would submit, drawn over the sheet.
-  const movePreview = drag?.mode === "move" ? S.moveCommands(snapshot, sheet.id, sel, snapDelta(drag.from, drag.to)) : [];
+  const movePreview = drag?.mode === "move" ? S.moveCommands(snapshot, sheet.id, sel, snapDelta(drag.from, drag.to)) : NO_COMMANDS;
   const dragDelta = drag?.mode === "move" ? snapDelta(drag.from, drag.to) : null;
   const moving = new Set(movePreview.flatMap((c) => (c.type === "MoveWire" || c.type === "DeleteWire" ? [c.wire_id] : [])));
   const shiftOf = (d: Point): string => `translate(${mm(d.x)} ${-mm(d.y)})`;
-  const fieldShift = (t: SheetText): string | undefined => (drag?.mode === "field" && drag.text?.object === t.object && drag.text.field === t.field ? shiftOf(snapDelta(drag.from, drag.to)) : undefined);
+  const fieldDrag = drag?.mode === "field" && drag.text ? { id: drag.text.object, field: drag.text.field, by: shiftOf(snapDelta(drag.from, drag.to)) } : null;
   /** Preview shift of a bus, bus entry or sheet drawing that moves with the drag. */
   const drawnShift = (id: Id): string | undefined => {
     for (const c of movePreview) {
@@ -679,18 +855,16 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
 
   // B3: right-click opens the canvas context menu the action registry generates for what was hit.
   // An unselected object becomes the selection first (a selected one keeps the whole selection).
-  const onContext = (e: ReactMouseEvent<SVGSVGElement>) => {
+  const onContext = (e: ReactMouseEvent<SVGSVGElement>, at: CanvasPoint | null) => {
     e.preventDefault();
     if (!edit || !contextMenu) return;
-    const o = pickAt(e);
-    if (o && !S.has(sel, o[0], o[1])) {
-      setSel(S.pickGrouped(snapshot, sel, o[0], o[1], "replace"));
-      if (o[0] === "symbol") onSelect(o[1]);
-    }
+    const stack = wholeObjects(stackAt(at, e));
+    const item = stack.find(isPicked) ?? stack[0];
+    const o = item ? asObject(item) : null;
+    if (item && !isPicked(item)) take(item, "replace");
     const label = !o ? `Sheet ${sheet.name}` : o[0] === "symbol" ? `Part ${schematic.symbols[o[1]]?.refdes ?? ""}`.trim() : o[0] === "label" ? `Net label ${schematic.labels[o[1]]?.name ?? ""}`.trim() : o[0] === "wire" ? "Wire" : schematic.buses?.[o[1]] ? `Bus ${schematic.buses[o[1]].name}` : schematic.bus_entries?.[o[1]] ? "Bus entry" : "Drawing";
     setMenu({ x: e.clientX, y: e.clientY, target: o ? o[0] : "sheet", label });
   };
-  const hiM = hi ? netMembers(sheetGroups(snapshot, sheet.id), hi) : null;
 
   const dropTarget: DropHandler = {
     onDragEnter: (x, y, e) => {
@@ -782,9 +956,10 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
   const legEnd = (from: Point, p: Point): Point => (shiftDown ? constrainAxis(from, p) : p);
   /** The grid point under view (x, y); buses and bus entries do not capture pins. */
   const gridAt = (x: number, y: number): Point => snapPoint(fromView(x, y), GRID, [], 0).point;
-  const onPoint = (x: number, y: number, e: React.PointerEvent) => {
-    if (!edit || edit.busy) return;
-    if (tool === "select") return selectClick(e);
+  const onPoint = (x: number, y: number, e: React.PointerEvent, pxPerMm: number) => {
+    if (!edit) return;
+    if (tool === "select") return selectClick({ x, y, pxPerMm }, e);
+    if (edit.busy) return;
     const snap = snapPoint(
       fromView(x, y),
       GRID,
@@ -960,7 +1135,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           busy={edit.busy}
           onSelect={(hits) => {
             setTool("select");
-            setSel(S.filtered({ symbols: hits.filter((h) => h.kind === "symbol").map((h) => h.id), wires: [], labels: hits.filter((h) => h.kind === "label").map((h) => h.id) }, filter));
+            selectMany(S.filtered({ symbols: hits.filter((h) => h.kind === "symbol").map((h) => h.id), wires: [], labels: hits.filter((h) => h.kind === "label").map((h) => h.id) }, filter));
           }}
           onReplace={submit}
           onClose={() => setFinding(false)}
@@ -993,6 +1168,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             </span>
           )}
           <span className="muted hint">
+            {tool === "select" && pinned && "pin selected · Esc clear"}
             {tool === "select" && !S.isEmpty(sel) && `${objects(S.count(sel))} selected · drag to move · R rotate · X/Y flip · Del delete · Esc clear`}
             {tool === "place" && `Click sheet to place · R rotate (${placeRotation}) · Esc cancel`}
             {externalDrag && `Drop component to place · R rotate (${placeRotation})`}
@@ -1019,10 +1195,15 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
         bounds={bounds}
         tool={!!edit && tool !== "select"}
         onPoint={edit ? onPoint : undefined}
-        onHover={(x, y) => setHover(fromView(x, y))}
+        onHover={(x, y) => {
+          pointer.current = fromView(x, y);
+          if (tracksPointer) setHover(pointer.current);
+        }}
         onDrag={edit && MOVE_TOOLS.includes(tool) ? dragHandler : undefined}
         onDropTarget={dropTarget}
         onContextMenu={edit ? onContext : undefined}
+        // A quick second click on an object steps through what is under it; it must not move the view.
+        fitOnDoubleClick={(at) => !pickIndex || pickStack(pickIndex, at.x, at.y, PICK_PX / at.pxPerMm).length === 0}
         underlay={(vb) => (
           <>
             <rect className="sheet" x={0} y={-mm(sheet.height)} width={mm(sheet.width)} height={mm(sheet.height)} />
@@ -1031,6 +1212,14 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           </>
         )}
       >
+        {/* Without an edit context (a read-only view) there are no pointer tools: the click itself selects. */}
+        <g
+          className={hiM && hiM.wires.size + hiM.labels.size + hiM.pinKeys.size > 0 ? "sheet-objects net-active" : "sheet-objects"}
+          onClick={(e) => {
+            const id = edit ? null : hit(e, "data-symbol-id");
+            if (id) onSelect(id);
+          }}
+        >
         <SheetGraphics snapshot={snapshot} sheetId={sheet.id} selected={sel.drawn} shift={drawnShift} />
         {guide && (
           <g className="guides" data-guide="crosshair" pointerEvents="none">
@@ -1038,24 +1227,12 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
             <line x1={toView(guide)[0]} y1={-mm(sheet.height)} x2={toView(guide)[0]} y2={0} />
           </g>
         )}
-        {Object.values(schematic.wires)
-          .filter((w) => w.sheet_id === sheet.id)
-          .map((w) => {
-            const [x1, y1] = toView(w.a);
-            const [x2, y2] = toView(w.b);
-            return (
-              <g key={w.id} data-wire-id={w.id} className={[S.has(sel, "wire", w.id) ? "selected" : "", hiM?.wires.has(w.id) ? "net-hi" : "", moving.has(w.id) ? "moving" : ""].filter(Boolean).join(" ") || undefined}>
-                <line className="wire" x1={x1} y1={y1} x2={x2} y2={y2} />
-                <line className="hit" x1={x1} y1={y1} x2={x2} y2={y2} />
-              </g>
-            );
-          })}
-        {junctionPoints(
-          Object.values(schematic.wires).filter((w) => w.sheet_id === sheet?.id),
-          pins.map((p) => p.at),
-        ).map((p) => {
+        {wires.map((w) => (
+          <WireItem key={w.id} w={w} selected={S.has(sel, "wire", w.id)} hi={!!hiM?.wires.has(w.id)} moving={moving.has(w.id)} />
+        ))}
+        {junctions.map((p) => {
           const [cx, cy] = toView(p);
-          return <circle key={`j${p.x},${p.y}`} className="junction" cx={cx} cy={cy} r={0.45} />;
+          return <circle key={`j${p.x},${p.y}`} className={hiJunctions.has(p) ? "junction net-hi" : "junction"} cx={cx} cy={cy} r={0.45} />;
         })}
         {preview.map(([a, b], i) => {
           const [x1, y1] = toView(a);
@@ -1084,93 +1261,27 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
           return [<line key={`mv-${i}`} className="wire preview" x1={x1} y1={y1} x2={x2} y2={y2} />];
         })}
         {symbols.map((s) => {
-          const [x, y] = toView(s.position);
-          const hw = mm(s.half_w);
-          const hh = mm(s.half_h);
           const inst = schematic.symbols[s.id];
-          const drawing = symbolDrawing(
-            inst ? libSymbol(snapshot, inst.component_id) : undefined,
-            { position: s.position, rotation: inst?.rotation ?? "R0", mirror: inst?.mirror },
-            s,
-          );
+          const picked = S.has(sel, "symbol", s.id);
           return (
-            <g
+            <SymbolItem
               key={s.id}
-              data-symbol-id={s.id}
-              data-refdes={s.refdes}
-              transform={dragDelta && S.has(sel, "symbol", s.id) ? `translate(${mm(dragDelta.x)} ${-mm(dragDelta.y)})` : undefined}
-              className={`symbol${S.has(sel, "symbol", s.id) ? " selected" : ""}${aiPreview.includes(s.id) ? " ai-preview" : ""}`}
-              onClick={() => onSelect(s.id)}
-            >
-              <title>{`${s.refdes} ${s.value}`}</title>
-              {/* Whole-body hit area: open drawings (a capacitor's plates) are thin to click. */}
-              <rect className="sym-hit" x={x - hw} y={y - hh} width={2 * hw} height={2 * hh} />
-              <SymbolSvg drawing={drawing} activePin={pin?.symbol === s.id ? pin.pin : null} hiPins={hiM ? new Set(drawing.pins.map((p) => p.number).filter((n) => hiM.pinKeys.has(`${s.id}/${n}`))) : undefined} />
-              {S.has(sel, "symbol", s.id) && <SelectionBox s={s} />}
-              {snapshot.geometry.texts ? (
-                texts.filter((t) => t.object === s.id && t.field !== null).map((t) => <TextSvg key={t.field} t={t} className={t.field ?? undefined} shift={fieldShift(t)} />)
-              ) : (
-                <>
-                  <text className="refdes" x={x} y={y - hh - 1}>
-                    {s.refdes}
-                  </text>
-                  <text className="value" x={x} y={y + hh + 2.5}>
-                    {s.value}
-                  </text>
-                </>
-              )}
-            </g>
+              s={s}
+              inst={inst}
+              def={inst ? libSymbol(snapshot, inst.component_id) : undefined}
+              selected={picked}
+              aiPreview={aiPreview.includes(s.id)}
+              hiPins={hiM ? s.pins.filter((p) => hiM.pinKeys.has(`${s.id}/${p.number}`)).map((p) => p.number).join("\n") : ""}
+              activePin={pin?.symbol === s.id ? pin.pin : pinned?.symbol === s.id ? pinned.pin : null}
+              texts={snapshot.geometry.texts ? (fieldTexts.get(s.id) ?? NO_TEXTS) : undefined}
+              shift={dragDelta && picked ? shiftOf(dragDelta) : undefined}
+              fieldShift={fieldDrag?.id === s.id ? fieldDrag : undefined}
+            />
           );
         })}
-        {Object.values(schematic.labels)
-          .filter((l) => l.sheet_id === sheet.id)
-          .map((l) => {
-            const [x, y] = toView(l.position);
-            const style = l.kind === "power" ? powerStyleOf(l.name, l.power_style) : null;
-            const port = style ? powerPortShape(style, x, y) : null;
-            const text = labelText.get(l.id);
-            const runs = labelRuns(l, text);
-            const along = LABEL_TURN[runs];
-            const upright = runs === "up" || runs === "down";
-            const turn = upright ? `rotate(-90 ${x} ${y})` : undefined;
-            const anchor = { textAnchor: runs === "left" || runs === "down" ? ("end" as const) : ("start" as const) };
-            const side = runs === "left" || runs === "down" ? -1 : 1;
-            const name = (dx: number, dy: number) =>
-              text ? (
-                <TextSvg t={text} />
-              ) : (
-                <text x={x + side * dx} y={y + dy} transform={turn} style={anchor}>
-                  {l.name}
-                </text>
-              );
-            return (
-              <g
-                key={l.id}
-                data-label-id={l.id}
-                data-power-style={style ?? undefined}
-                data-scope={l.kind === "net" ? (l.scope ?? "global") : undefined}
-                className={`label ${l.kind}${l.kind === "net" && l.scope === "local" ? " local" : ""}${S.has(sel, "label", l.id) ? " selected" : ""}${hiM?.labels.has(l.id) ? " net-hi" : ""}`}
-                transform={labelShift(l.id)}
-              >
-                <circle cx={x} cy={y} r={0.5} />
-                {port ? (
-                  <>
-                    <path className="power-port" d={port.d} />
-                    <text x={port.text.x} y={port.text.y} style={{ textAnchor: "middle" }}>
-                      {l.name}
-                    </text>
-                  </>
-                ) : l.scope === "off_page" ? (
-                  <>
-                    <path className="port-shape" d={offPageShape(x, y, l.name)} transform={along ? `rotate(${along} ${x} ${y})` : undefined} />
-                    {name(1.6, 0.55)}
-                  </>
-                ) : (
-                  name(1, -0.8)
-                )}
-              </g>
-            );
-          })}
+        {labels.map((l) => (
+          <LabelItem key={l.id} l={l} text={labelText.get(l.id)} selected={S.has(sel, "label", l.id)} hi={!!hiM?.labels.has(l.id)} shift={labelShift(l.id)} />
+        ))}
         {sheetNoConnects(snapshot, sheet.id).map((n) => {
           const at = pinAt.get(`${n.symbol_id}/${n.pin}`);
           if (!at) return null;
@@ -1199,6 +1310,7 @@ export function SchematicView({ snapshot, selected, onSelect, edit, aiPreview = 
         )}
         {drag?.mode === "marquee" && <Marquee from={drag.from} to={drag.to} />}
         {start && <circle className="anchor" cx={toView(start)[0]} cy={toView(start)[1]} r={0.6} />}
+        </g>
       </Canvas>
       {menu && contextMenu && <CanvasContextMenu key={`${menu.x},${menu.y},${menu.target}`} x={menu.x} y={menu.y} label={menu.label} items={contextMenu(menu.target)} onClose={() => setMenu(null)} />}
     </section>
@@ -1235,18 +1347,6 @@ function SymbolFields({ sym, edit }: { sym: SymbolInstance; edit: EditCtx }) {
       </label>
     </>
   );
-}
-
-/** Dashed boundary around a selected symbol's body and pins. */
-function SelectionBox({ s }: { s: SymbolGeom }) {
-  const pts: [number, number][] = [
-    [mm(s.position.x - s.half_w), -mm(s.position.y - s.half_h)],
-    [mm(s.position.x + s.half_w), -mm(s.position.y + s.half_h)],
-    ...s.pins.map((p) => toView(p.position)),
-  ];
-  const b = boundsOf(pts)!;
-  const pad = 0.8;
-  return <rect className="sel-box" x={b.minX - pad} y={b.minY - pad} width={b.maxX - b.minX + 2 * pad} height={b.maxY - b.minY + 2 * pad} />;
 }
 
 /**
@@ -1317,10 +1417,4 @@ function Marquee({ from, to }: { from: Point; to: Point }) {
   const [x1, y1] = toView(from);
   const [x2, y2] = toView(to);
   return <rect className="marquee" x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} />;
-}
-
-/** Off-page connector outline at view point (x, y): a pentagon arrow around the net name. */
-function offPageShape(x: number, y: number, name: string): string {
-  const w = Math.max(2, name.length + 0.8);
-  return `M${x} ${y}L${x + 1} ${y - 1.2}H${x + 1 + w}L${x + 2 + w} ${y}L${x + 1 + w} ${y + 1.2}H${x + 1}Z`;
 }

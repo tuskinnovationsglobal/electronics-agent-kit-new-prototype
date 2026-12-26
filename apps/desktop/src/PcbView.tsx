@@ -61,6 +61,10 @@ interface Props {
   snapshot: Snapshot;
   selected: Id | null;
   onSelect: (symbolId: Id) => void;
+  /** A net picked in the schematic or a list, highlighted here by its name. */
+  probeNet?: string | null;
+  /** The user cleared the selection here (empty board, Esc): what other views share goes too. */
+  onClear?: () => void;
   edit?: EditCtx;
   /** Symbols an AI proposal would touch (their footprints are drawn dashed). */
   aiPreview?: Id[];
@@ -151,7 +155,7 @@ function segOutline(x1: number, y1: number, x2: number, y2: number, w: number): 
     .join(" ");
 }
 
-export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
+export function PcbView({ snapshot, selected, onSelect: onSelectProp, probeNet = null, onClear, edit: editProp, aiPreview = [], onStatus, layerView, focus, airwires, zoneFills = null }: Props) {
   const ownView = useLayerView(null);
   const lv = layerView ?? ownView;
   // Layer locks (C1): nothing on a locked layer can be selected, and no command that would change
@@ -259,7 +263,8 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   const selVia = copperSel?.kind === "via" && !objectLocked(snapshot, locks, "via", copperSel.id) ? pcb.vias[copperSel.id] : undefined;
   const selZone = copperSel?.kind === "zone" && !objectLocked(snapshot, locks, "zone", copperSel.id) ? pcb.zones[copperSel.id] : undefined;
   // Net highlight: selecting a track lights every track, via and zone of its net.
-  const hiNet = selTrack?.net ?? null;
+  const pickedNet = selTrack?.net ?? selVia?.net ?? selZone?.net ?? null;
+  const hiNet = selTrack?.net ?? probeNet;
   const netHit = (net: string) => (hiNet !== null && net === hiNet ? " net-hit" : "");
   const routeNet = draft?.net ?? null;
 
@@ -284,6 +289,34 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
   const [selRaw, setSel] = useState<Id[]>([]);
   const [drag, setDrag] = useState<Drag | null>(null);
   const pressed = useRef<Id | null>(null);
+  // A part or net picked in another view replaces what was picked here: an old pick never hides it.
+  const reported = useRef<Id | null>(selected);
+  const onSelect = (id: Id) => {
+    reported.current = id;
+    onSelectProp(id);
+  };
+  const dropPick = () => {
+    setSel([]);
+    setTrackSel(null);
+    setCopperSel(null);
+  };
+  useEffect(() => {
+    if (selected === reported.current) return;
+    reported.current = selected;
+    if (selected) dropPick();
+    else setSel([]);
+  }, [selected]);
+  const lastProbe = useRef(probeNet);
+  useEffect(() => {
+    const was = lastProbe.current;
+    lastProbe.current = probeNet;
+    if (probeNet ? probeNet !== pickedNet : was && pickedNet === was) dropPick();
+  }, [probeNet]);
+  const clearAll = () => {
+    dropPick();
+    reported.current = null;
+    onClear?.();
+  };
   const footprint = snapshot.geometry.footprints.find((f) => f.symbol_id === selected);
   const pruned = P.prune(selRaw, snapshot);
   const fpLocked = (id: Id) => objectLocked(snapshot, locks, "footprint", id);
@@ -567,7 +600,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
       reset();
       setDrag(null);
       setVdrag(null);
-      setSel([]);
+      clearAll();
     }
     else if (e.key === "Enter" && tool === "route") finishRoute();
     else if (e.key === "Backspace" && tool === "route") dispatch({ type: "back" });
@@ -611,7 +644,7 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
       if (t) setTrackWidthText((t.width / 1_000_000).toString());
       return setSel([]);
     }
-    if (!id) return setSel(mode === "replace" ? [] : sel);
+    if (!id) return mode === "replace" ? clearAll() : setSel(sel);
     if (justPicked === id) return;
     setSel(P.pick(sel, id, mode));
     const f = snapshot.geometry.footprints.find((g) => g.id === id);

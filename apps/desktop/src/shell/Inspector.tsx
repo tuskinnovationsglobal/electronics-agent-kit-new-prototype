@@ -6,12 +6,16 @@
 // hold yet are shown as unavailable with the reason, never as controls.
 import { useState, type ReactNode } from "react";
 import type { EditCtx } from "../EditContext";
-import type { Id, Snapshot } from "../types";
+import { useNetRows } from "../tools/schematic/useNetRows";
+import type { ConnectivityReport, Id, Snapshot } from "../types";
+import { NetPanel, PartDetails, type DetailLinks } from "./SchematicDetails";
+import { pinModel } from "./schematicInspect";
 import {
   NO_SELECTION,
   documentModel,
   editorContext,
   selectionModel,
+  selectionSize,
   useEditorContext,
   useInspectorHost,
   type Commit,
@@ -163,15 +167,24 @@ interface Props {
   /** Selection made outside an editor (explorer, findings) when the editor published none. */
   selected: Id | null;
   edit: EditCtx | null;
+  /** The engine's connectivity report, for a net's unrouted count. */
+  conn?: ConnectivityReport | null;
+  /** The jump to the other editor ("Show on PCB" / "Show in schematic"), with why it cannot run. */
+  probe?: { label: string; state: true | string; run: () => void };
 }
 
 /** The inspector: tool options while a tool is active, else the selection, else the document. */
-export function Inspector({ snapshot, docId, pcb, selected, edit }: Props) {
+export function Inspector({ snapshot, docId, pcb, selected, edit, conn = null, probe, onPin, onNet }: Props & DetailLinks) {
   useInspectorHost();
   const ctx = useEditorContext(docId);
   const tool = ctx && ctx.tool !== "select" ? ctx : null;
   const sel = ctx ? ctx.selection : selected && snapshot.project.schematic.symbols[selected] ? { ...NO_SELECTION, symbols: [selected] } : NO_SELECTION;
-  const selModel = selectionModel(snapshot, sel);
+  const pin = ctx?.pin ?? null;
+  // The PCB's own net details belong to the PCB inspector.
+  const net = pcb ? null : (ctx?.net ?? null);
+  const part = !pcb && !pin && selectionSize(sel) === 1 ? (sel.symbols[0] ?? null) : null;
+  const rows = useNetRows(snapshot, !!pin || !!part);
+  const selModel = (pin ? pinModel(snapshot, pin.symbolId, pin.pin, rows) : selectionModel(snapshot, sel)) ?? (net ? { title: "", fields: [] } : null);
   const model = selModel ?? documentModel(snapshot, pcb, ctx?.sheetId);
   const mode = tool ? "tool" : selModel ? "selection" : "document";
   // A tool without options leaves room for the selection or document below it.
@@ -186,8 +199,17 @@ export function Inspector({ snapshot, docId, pcb, selected, edit }: Props) {
       )}
       {showModel && (
         <>
-          <h3 className="side-h">{model.title}</h3>
-          <Fields fields={model.fields} edit={edit} />
+          {model.title && <h3 className="side-h">{model.title}</h3>}
+          {probe && selModel && (
+            <div className="probe-row">
+              <button type="button" disabled={probe.state !== true} title={probe.state === true ? undefined : probe.state} onClick={probe.run}>
+                {probe.label}
+              </button>
+            </div>
+          )}
+          {model.fields.length > 0 && <Fields fields={model.fields} edit={edit} />}
+          {part && <PartDetails snapshot={snapshot} symbolId={part} rows={rows} onPin={onPin} onNet={onNet} />}
+          {net && selectionSize(sel) <= 1 && !part && <NetPanel snapshot={snapshot} net={net} conn={conn} onPin={onPin} />}
         </>
       )}
     </section>

@@ -82,22 +82,32 @@ export interface NetHighlight {
   name: string | null;
   pins: string[];
   labelNames: string[];
-  /** The wire or label the highlight started from, so an unnamed group can still be found. */
-  seed: Id;
+  /** The wire, label or pin ("symbolId/pin") the highlight started from, so an unnamed group can still be found. */
+  seed: string;
+  /** From an engine netlist row: `pins` is then the whole net and decides over label names. */
+  engine?: boolean;
 }
 
-const groupOf = (groups: Group[], id: Id) => groups.find((g) => g.wires.includes(id) || g.labels.includes(id));
+const groupOf = (groups: Group[], id: string) => groups.find((g) => g.wires.includes(id) || g.labels.includes(id) || g.pinKeys.includes(id));
 
 /**
- * The net of a wire or label: the engine netlist row that shares a pin or a label name with its
- * group, else (no row, or no netlist) the group's own first label name, else an unnamed net.
+ * The net of a wire, label or pin ("symbolId/pin"): the engine netlist row that shares a pin with
+ * its group, else one that shares a label name (two sheets may each have a local net of the same
+ * name, so a pin decides first), else (no row, or no netlist) the group's own first label name,
+ * else an unnamed net.
  */
-export function netAt(groups: Group[], rows: readonly NetRow[] | null, id: Id): NetHighlight | null {
+export function netAt(groups: Group[], rows: readonly NetRow[] | null, id: string): NetHighlight | null {
   const g = groupOf(groups, id);
   if (!g) return null;
-  const row = rows?.find((r) => r.pins.some((p) => g.pins.includes(p)) || r.label_names.some((n) => g.labelNames.includes(n)));
-  if (row) return { name: row.name, pins: row.pins, labelNames: row.label_names, seed: id };
+  const row = rows?.find((r) => r.pins.some((p) => g.pins.includes(p))) ?? rows?.find((r) => r.label_names.some((n) => g.labelNames.includes(n)));
+  if (row) return { name: row.name, pins: row.pins, labelNames: row.label_names, seed: id, engine: true };
   return { name: g.labelNames[0] ?? null, pins: g.pins, labelNames: g.labelNames, seed: id };
+}
+
+/** The net called `name` (picked in the Nets list or on the PCB): its engine row, else the labels of that name. */
+export function netNamed(rows: readonly NetRow[] | null, name: string): NetHighlight {
+  const row = rows?.find((r) => r.name === name);
+  return row ? { name, pins: row.pins, labelNames: row.label_names, seed: "", engine: true } : { name, pins: [], labelNames: [name], seed: "" };
 }
 
 /** Drawn members of a highlighted net on a sheet. */
@@ -109,8 +119,11 @@ export interface NetMembers {
 
 export function netMembers(groups: Group[], h: NetHighlight): NetMembers {
   const m: NetMembers = { wires: new Set(), labels: new Set(), pinKeys: new Set() };
+  const pins = new Set(h.pins);
   for (const g of groups) {
-    const on = g.wires.includes(h.seed) || g.labels.includes(h.seed) || g.pins.some((p) => h.pins.includes(p)) || g.labelNames.some((n) => h.labelNames.includes(n));
+    const byLabel = () => g.labelNames.some((n) => h.labelNames.includes(n));
+    const on =
+      g.wires.includes(h.seed) || g.labels.includes(h.seed) || g.pinKeys.includes(h.seed) || g.pins.some((p) => pins.has(p)) || (h.engine && g.pins.length > 0 ? false : byLabel());
     if (!on) continue;
     g.wires.forEach((w) => m.wires.add(w));
     g.labels.forEach((l) => m.labels.add(l));
