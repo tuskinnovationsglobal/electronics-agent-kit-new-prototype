@@ -151,7 +151,7 @@ fn margin(d: &ComponentDef, value: f64, unit: &str) -> Option<f64> {
         return ((v - value).abs() <= 0.01 * value).then_some(1.0);
     }
     let found = limits(unit).iter().find_map(|n| of(n))?;
-    (value > 0.0 && found >= value * 0.999).then(|| found / value)
+    (value > 0.0 && found >= value * 0.999).then_some(found / value)
 }
 
 /// Whether one word of a query describes the part: its text, a synonym, or a rating.
