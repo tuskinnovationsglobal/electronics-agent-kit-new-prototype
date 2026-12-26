@@ -296,11 +296,6 @@ export interface Project {
       mpn?: string | null;
       /** Box-body style and optional real 3D model (engine snapshots carry it; fixtures may not). */
       model3d?: Model3d;
-      datasheet?: string | null;
-      ratings?: Rating[];
-      footprint?: { name: string };
-      /** Symbol pin number to pad numbers. */
-      pin_map?: Record<string, string[]>;
       /** Full v3 symbol in engine snapshots; test fixtures may give only pin numbers and names. */
       symbol: {
         pins: (Pick<SymbolPin, "number" | "name"> & Partial<SymbolPin>)[];
