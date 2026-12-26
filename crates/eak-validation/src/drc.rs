@@ -8,7 +8,7 @@ use crate::insulation::Voltages;
 use crate::report::{finding, rule, Bound, Finding, Report, RuleInfo, Severity::*};
 use crate::state::CheckState;
 use eak_core::geom::{point_in_polygon, segment_segment_distance, to_mm};
-use eak_core::{Id, Nm, ObjectClass, Project, Rect, RegionObject, Side};
+use eak_core::{Id, Nm, ObjectClass, Point, Project, Rect, RegionObject, Side};
 use eak_engineering::board::{not_placed, BoardGeometry};
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::ipc;

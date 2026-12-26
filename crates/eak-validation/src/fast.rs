@@ -13,7 +13,7 @@ use crate::report::{finding, Finding, Severity::*};
 use eak_core::geom::{point_in_polygon, point_segment_distance, polygon_self_intersects, to_mm};
 use eak_core::{Id, Nm, ObjectClass, PadKind, Point, Project, Rect};
 use eak_engineering::board::{not_placed, BoardGeometry};
-use eak_engineering::copper::{self, distance, Connectivity, Core, ItemKind, ZoneFill};
+use eak_engineering::copper::{self, distance, Connectivity, Core, ZoneFill};
 use eak_engineering::insulation::Place;
 use eak_engineering::spatial::CopperIndex;
 use std::borrow::Cow;
