@@ -1532,6 +1532,10 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         matched.extend(match_note(&env, d, &mut placed));
     }
 
+    for g in &p.constraints.length_groups {
+        matched.extend(match_group(&env, g, &open_nets, &mut placed));
+    }
+
     let mut notes: BTreeSet<String> = matched.into_iter().map(|(_, n)| n).collect();
     for pl in &placed {
         for (l, a, b, width) in pl.tracks() {
@@ -1669,6 +1673,62 @@ fn ways(env: &Env, placed: &[Placed], nets: &[&str]) -> Vec<Way> {
         from.push(origin);
     }
     netlen::lengths(&paths).into_iter().zip(from).collect()
+}
+
+/// Lengthen the short nets of a length group; one note for each net that stays too short, and one
+/// for what was added.
+fn match_group(
+    env: &Env,
+    g: &eak_core::LengthGroupRule,
+    open: &BTreeSet<&str>,
+    placed: &mut [Placed],
+) -> Vec<(String, String)> {
+    let nets: Vec<&str> = g.nets.iter().map(String::as_str).collect();
+    let note = |text: String| (g.name.clone(), format!("length group {}: {text}", g.name));
+    if !placed.iter().any(|pl| nets.contains(&pl.net.as_str())) {
+        return vec![];
+    }
+    let all = ways(env, placed, &nets);
+    let missing: Vec<&str> = (0..nets.len())
+        .filter(|&k| all[k].0.is_none() || open.contains(nets[k]))
+        .map(|k| nets[k])
+        .collect();
+    if !missing.is_empty() {
+        let text = format!("not matched, as {} is not complete", missing.join(", "));
+        return vec![note(text)];
+    }
+    let length = |way: &Way| way.0.as_ref().map_or(0.0, |x| x.nm);
+    let longest = all.iter().map(length).fold(0.0, f64::max);
+    let tolerance = g.tolerance as f64;
+    let pairs = &env.p.constraints.diff_pairs;
+    let (mut out, mut tuned) = (vec![], vec![]);
+    for (net, way) in nets.iter().zip(&all) {
+        let short = longest - length(way);
+        if short <= tolerance {
+            continue;
+        }
+        // One member alone would leave its pair.
+        if pairs.iter().any(|d| d.has(net)) {
+            out.push(note(format!(
+                "{net} is {:.3} mm short and in a differential pair, which is not lengthened",
+                short / 1e6
+            )));
+            continue;
+        }
+        let width = env.specs.get(*net).map_or(0, |s| s.track_width);
+        let (extra, spare) = (short - tolerance / 2.0, tolerance / 2.0);
+        match diffpair::lengthen(env, placed, (net, way), width, extra, spare) {
+            Some(added) => tuned.push(format!("{net} +{:.3} mm", added / 1e6)),
+            None => out.push(note(format!(
+                "{net} is {:.3} mm short and no serpentine fits [DRC-040]",
+                short / 1e6
+            ))),
+        }
+    }
+    if !tuned.is_empty() {
+        out.push(note(format!("serpentines added: {}", tuned.join(", "))));
+    }
+    out
 }
 
 /// Match the lengths of a declared pair; the note says what was added.

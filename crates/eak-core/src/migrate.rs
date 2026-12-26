@@ -49,6 +49,9 @@
 //!   new and absent means a round, plated hole, exactly the v11 meaning. Only the version number
 //!   changes; a v12 file is refused by v11 builds, which would silently drill a slot round and
 //!   plate a bare hole.
+//! * v12 → v13 (ADR-0099): `constraints.length_groups` is new and absent means none, exactly the
+//!   v12 meaning. Only the version number changes; a v13 file is refused by v12 builds, which would
+//!   silently drop the declared groups.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -81,10 +84,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // v6 → v7 up to v9 → v10, v10 → v11 and v11 → v12 only add optional data: the version number is all that
-    // changes.
-    if found <= 11 {
-        raw["schema_version"] = Value::from(12);
+    // Every step from v6 to v13 only adds optional data: the version number is all that changes.
+    if found <= 12 {
+        raw["schema_version"] = Value::from(13);
     }
     Ok(raw)
 }
@@ -1024,9 +1026,30 @@ mod tests {
         assert_eq!(a, to_json(&back));
     }
 
+    /// v12 → v13 (ADR-0099): a v12 project has no length groups; declared ones round-trip, and
+    /// broken ones are refused.
     #[test]
-    fn v1_through_v12_round_trip_and_idempotency() {
-        // v1 fixture upgrades cleanly through v2..v12 and is idempotent on re-migration.
+    fn v13_length_groups_migrate_and_round_trip() {
+        let old = Project::new("v12-board");
+        let json = to_json(&old);
+        assert!(!json.contains("length_groups"));
+        let mut v: Value = serde_json::from_str(&json).unwrap();
+        v["schema_version"] = Value::from(12);
+        let mut p = from_json(&v.to_string()).expect("v12 project loads");
+        assert_eq!(p, old);
+        p.constraints.length_groups.push(crate::LengthGroupRule {
+            name: "DATA".into(),
+            nets: vec!["D0".into(), "D1".into()],
+            tolerance: 500_000,
+        });
+        assert_eq!(from_json(&to_json(&p)).expect("v13 project loads"), p);
+        p.constraints.length_groups[0].nets.pop();
+        assert!(from_json(&to_json(&p)).is_err());
+    }
+
+    #[test]
+    fn v1_through_v13_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v13 and is idempotent on re-migration.
         let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
         let migrated = migrate(v1_val).expect("v1 migrates to v12");
         assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));

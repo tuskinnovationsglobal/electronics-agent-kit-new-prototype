@@ -69,6 +69,8 @@ pub fn classify_command(command_type: &str) -> Option<Change> {
         | "SetNetPairClearance"
         | "SetDiffPair"
         | "DeleteDiffPair"
+        | "SetLengthGroup"
+        | "DeleteLengthGroup"
         | "SetViaSpans" => Some(Change::Rules),
         "SetEngineeringInputs" => Some(Change::Constraints),
         "SetBoardOutline" | "SetStackup" | "SetLayerCount" | "SetOutlineArc" | "AddBoardCutout"

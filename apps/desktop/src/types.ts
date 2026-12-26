@@ -427,6 +427,8 @@ export type Command =
   | { type: "UpsertNetClass"; class: NetClass; /** ADR-0082: remove the stored target impedance (an omitted target is kept). */ clear_target_z0?: boolean }
   | { type: "SetDiffPair"; rule: DiffPairRule }
   | { type: "DeleteDiffPair"; net: string }
+  | { type: "SetLengthGroup"; rule: LengthGroupRule }
+  | { type: "DeleteLengthGroup"; name: string }
   | { type: "SetViaSpans"; spans: ViaSpanRule[] }
   | { type: "SetNetCurrent"; net: string; amps: number | null }
   | { type: "SetNetVoltage"; net: string; volts: number | null }
@@ -1520,6 +1522,14 @@ export interface Constraints {
   via_spans?: ViaSpanRule[];
   /** Declared differential pairs (schema v8, ADR-0055). */
   diff_pairs?: DiffPairRule[];
+  /** Nets whose track lengths have to match (schema v13, ADR-0099). */
+  length_groups?: LengthGroupRule[];
+}
+
+export interface LengthGroupRule {
+  name: string;
+  nets: string[];
+  tolerance: Nm;
 }
 
 /** A declared differential pair; an absent figure is undeclared, and checks that need it say UNKNOWN. */

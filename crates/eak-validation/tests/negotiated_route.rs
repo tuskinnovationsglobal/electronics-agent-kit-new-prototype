@@ -843,3 +843,46 @@ fn a_hole_that_cuts_the_edge_of_a_tab_is_reported() {
     assert_eq!(found.next().unwrap().objects[0], "cut");
     assert!(found.next().is_none());
 }
+
+/// Four nets of one bus, each 2 mm longer than the last: matched after AutoRoute, and an error
+/// where there is no room for it.
+#[test]
+fn a_length_group_is_matched_or_reported() {
+    let nets = ["D0", "D1", "D2", "D3"];
+    let bus = |walls: bool| {
+        let mut p = empty("bus", 40.0, 30.0, layers(2, &[]));
+        let row = |x: f64, step: f64| {
+            [0, 1, 2, 3].map(|k| (x + step * k as f64, 5.0 + 5.0 * k as f64, nets[k]))
+        };
+        pads(&mut p, "U1", Side::Top, (0.6, 0.6), &row(5.0, 0.0));
+        pads(&mut p, "U2", Side::Top, (0.6, 0.6), &row(25.0, 2.0));
+        p.constraints.length_groups.push(eak_core::LengthGroupRule {
+            name: "DATA".into(),
+            nets: nets.map(String::from).to_vec(),
+            tolerance: 500_000,
+        });
+        if walls {
+            let both = [CopperLayer::Top, CopperLayer::Bottom];
+            wall(&mut p, "below", (3.0, 27.0), (4.0, 4.6), &both);
+            wall(&mut p, "above", (3.0, 27.0), (5.4, 6.0), &both);
+        }
+        p
+    };
+    let p = bus(false);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-040"), 0, "{:?}", res.notes);
+    let state = |p: &Project| drc::run(p).state_of("DRC-040");
+    assert_eq!(state(&done), eak_validation::CheckState::Pass);
+    assert!(res.notes.iter().any(|n| n.contains("serpentines added")));
+    // Nothing routed: nobody can say.
+    assert_eq!(state(&p), eak_validation::CheckState::Unknown);
+
+    let p = bus(true);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    assert_eq!(count(&commit(&p, &res), "DRC-040"), 1);
+    let told = |n: &String| n.contains("D0 is") && n.contains("DRC-040");
+    assert!(res.notes.iter().any(told), "{:?}", res.notes);
+}

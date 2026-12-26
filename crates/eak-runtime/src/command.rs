@@ -723,6 +723,15 @@ pub enum Command {
     DeleteDiffPair {
         net: String,
     },
+    /// Declare nets whose track lengths have to match (schema v13, ADR-0099); replaces the group of
+    /// the same name.
+    SetLengthGroup {
+        rule: LengthGroupRule,
+    },
+    /// Remove the length group `name`.
+    DeleteLengthGroup {
+        name: String,
+    },
     /// Replace the via spans the router may use besides through vias (schema v8, ADR-0055).
     SetViaSpans {
         #[serde(default)]
@@ -1026,6 +1035,8 @@ impl Command {
             | SetNetPairClearance { .. }
             | SetDiffPair { .. }
             | DeleteDiffPair { .. }
+            | SetLengthGroup { .. }
+            | DeleteLengthGroup { .. }
             | SetViaSpans { .. }
             | SetEngineeringInputs { .. }
             | SetManufacturing { .. } => EngineeringImpacting,
@@ -1619,6 +1630,13 @@ fn rename_nets(p: &mut Project, map: &BTreeMap<String, String>) {
         re(&mut d.negative);
     }
     c.diff_pairs.retain(|d| d.positive != d.negative);
+    // So is a length group with fewer than two nets left.
+    for g in &mut c.length_groups {
+        g.nets.iter_mut().for_each(re);
+        let mut seen = BTreeSet::new();
+        g.nets.retain(|n| seen.insert(n.clone()));
+    }
+    c.length_groups.retain(|g| g.nets.len() >= 2);
 }
 
 fn symbol<'a>(p: &'a Project, id: &str) -> Result<&'a SymbolInstance, CommandError> {
@@ -4501,6 +4519,22 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             if pairs.len() == before {
                 return Err(CommandError::NothingTo(format!(
                     "{net} is not in a differential pair"
+                )));
+            }
+        }
+        SetLengthGroup { rule } => {
+            let groups = &mut p.constraints.length_groups;
+            groups.retain(|g| g.name != rule.name);
+            groups.push(rule.clone());
+            groups.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        DeleteLengthGroup { name } => {
+            let groups = &mut p.constraints.length_groups;
+            let before = groups.len();
+            groups.retain(|g| &g.name != name);
+            if groups.len() == before {
+                return Err(CommandError::NothingTo(format!(
+                    "there is no length group {name}"
                 )));
             }
         }

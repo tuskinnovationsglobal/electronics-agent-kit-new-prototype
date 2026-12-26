@@ -996,6 +996,16 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             "Remove the differential pair that contains a net.",
             obj(&[("net", string("either net of the pair"))], &["net"]),
         ),
+        SetLengthGroup { .. } => (
+            D::Constraints,
+            "Declare nets whose tracks have to be equally long, such as a memory byte lane with its strobe or clock (replaces the group of the same name). AutoRoute lengthens the short ones, and DRC-040 checks them. Take the tolerance from the interface's or the part's layout guide.",
+            obj(&[("rule", length_group_rule())], &["rule"]),
+        ),
+        DeleteLengthGroup { .. } => (
+            D::Constraints,
+            "Remove a length group.",
+            obj(&[("name", string("name of the group"))], &["name"]),
+        ),
         SetViaSpans { .. } => (
             D::Constraints,
             "Replace the blind/buried via spans the board allows besides through vias (empty = through vias only). AutoRoute and AddVia use no other span, and DRC-033 reports existing vias of any other span.",
@@ -1538,6 +1548,16 @@ pub fn command_samples() -> Vec<Command> {
         DeleteDiffPair {
             net: "USB_DN".into(),
         },
+        SetLengthGroup {
+            rule: LengthGroupRule {
+                name: "BYTE0".into(),
+                nets: vec!["DQ0".into(), "DQ1".into(), "DQS0_P".into()],
+                tolerance: 500_000,
+            },
+        },
+        DeleteLengthGroup {
+            name: "BYTE0".into(),
+        },
         SetViaSpans {
             spans: vec![ViaSpanRule {
                 from: CopperLayer::Top,
@@ -1675,8 +1695,8 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 105);
+        // ADR-0084, and SetLengthGroup and DeleteLengthGroup of ADR-0099); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 107);
         for t in &tools {
             assert!(t
                 .spec

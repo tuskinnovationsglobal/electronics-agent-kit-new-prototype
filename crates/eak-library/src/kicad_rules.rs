@@ -87,6 +87,7 @@ pub fn export_kicad_pro(project: &Project, stem: &str) -> Export {
     lose(&mut losses, unmatched, "net class members with a wildcard");
     let skews = c.diff_pairs.iter().filter(|d| d.max_skew.is_some());
     lose(&mut losses, skews.count(), "differential pair skew limits");
+    lose(&mut losses, c.length_groups.len(), "length groups");
     lose(&mut losses, c.via_spans.len(), "via span rules");
     lose(&mut losses, c.rules.len(), "check settings");
     let file = json!({

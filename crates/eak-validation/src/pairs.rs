@@ -8,7 +8,7 @@ use eak_core::geom::to_mm;
 use eak_core::{DiffPairRule, Nm, Project, Track};
 use eak_engineering::copper::CopperItem;
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
-use eak_engineering::netlen::pair_skew;
+use eak_engineering::netlen::{lengths, pair_skew, NetPaths};
 use eak_engineering::pair_rules;
 use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::MIN_COUPLED_PCT;
@@ -49,6 +49,59 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
 
 fn tracks<'a>(p: &'a Project, net: &str) -> Vec<&'a Track> {
     p.pcb.tracks.values().filter(|t| t.net == net).collect()
+}
+
+pub(crate) fn group_rule() -> RuleInfo {
+    rule(
+        "DRC-040",
+        "Length group",
+        "track lengths of the nets of a declared length group, between the two parts they share that are farthest apart (branches and vias not counted), differ by at most the declared tolerance",
+        "Project length-group declarations (ADR-0099)",
+    )
+}
+
+/// DRC-040 findings, and why a group could not be judged.
+pub(crate) fn check_groups(
+    p: &Project,
+    copper: &[CopperItem],
+    f: &mut Vec<Finding>,
+) -> Option<String> {
+    let mut unknown = vec![];
+    for g in &p.constraints.length_groups {
+        let paths: Vec<NetPaths> = g.nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
+        let lengths = lengths(&paths);
+        let bare = |net: &String| !p.pcb.tracks.values().any(|t| &t.net == net);
+        let mut known: Vec<(f64, &String)> = vec![];
+        for (net, length) in g.nets.iter().zip(&lengths) {
+            match length {
+                Some(x) if !bare(net) => known.push((x.nm, net)),
+                _ => unknown.push(format!("{}: {net} is not routed end to end", g.name)),
+            }
+        }
+        known.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (Some(&(low, short)), Some(&(high, long))) = (known.first(), known.last()) else {
+            continue;
+        };
+        if high - low <= g.tolerance as f64 + 1.0 {
+            continue;
+        }
+        let (spread, max) = (to_mm((high - low) as Nm), to_mm(g.tolerance));
+        let ids = p.pcb.tracks.values().filter(|t| &t.net == short);
+        let msg = format!(
+            "length group {}: {short} is {spread:.3} mm shorter than {long}",
+            g.name
+        );
+        f.push(
+            finding("DRC-040", Error, msg, ids.map(|t| t.id.clone()).collect(), None)
+                .key(&g.name)
+                .measured(spread, "mm")
+                .required(Bound::Max, max, "mm")
+                .fix(format!(
+                    "Lengthen {short} (AutoRoute adds serpentines where there is room) or shorten {long} until the group is within {max:.3} mm."
+                )),
+        );
+    }
+    (!unknown.is_empty()).then(|| unknown.join("; "))
 }
 
 /// DRC-024..026 findings for every declared pair, and per rule why a pair was not evaluated.

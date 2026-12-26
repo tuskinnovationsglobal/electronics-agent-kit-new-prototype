@@ -426,6 +426,20 @@ pub fn diff_pair_rule() -> Value {
     )
 }
 
+pub fn length_group_rule() -> Value {
+    obj(
+        &[
+            ("name", string("name of the group")),
+            ("nets", array(string("net name"), "at least two nets")),
+            (
+                "tolerance",
+                nm("largest allowed difference between the longest and the shortest net"),
+            ),
+        ],
+        &["name", "nets", "tolerance"],
+    )
+}
+
 pub fn via_span() -> Value {
     obj(
         &[

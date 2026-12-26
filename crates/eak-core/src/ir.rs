@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 pub type Id = String;
 
@@ -1388,6 +1388,9 @@ pub struct Constraints {
     /// Declared differential pairs (schema v8, ADR-0055).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diff_pairs: Vec<DiffPairRule>,
+    /// Nets whose tracks have to be equally long, such as a memory bus (schema v13, ADR-0099).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub length_groups: Vec<LengthGroupRule>,
     /// Via layer spans allowed besides through vias (schema v8, ADR-0055); empty = through vias
     /// only. The autorouter, `AddVia` and DRC-033 all keep to them (ADR-0070).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1437,7 +1440,7 @@ pub enum RuleSeverity {
 /// a rule that does not exist.
 pub const RULE_FAMILIES: [(&str, u32); 5] = [
     ("ERC", 32),
-    ("DRC", 39),
+    ("DRC", 40),
     ("DFM", 10),
     ("MECH", 5),
     ("SRC", 12),
@@ -1561,6 +1564,16 @@ impl DiffPairRule {
     }
 }
 
+/// Nets whose track lengths have to match (schema v13, ADR-0099): AutoRoute lengthens the short ones,
+/// DRC-040 checks them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LengthGroupRule {
+    pub name: String,
+    pub nets: Vec<String>,
+    /// Largest allowed difference between the longest and the shortest net.
+    pub tolerance: Nm,
+}
+
 /// A via layer span the router may use (schema v8, ADR-0055).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViaSpanRule {
@@ -1644,6 +1657,7 @@ impl Default for Constraints {
             clearance_matrix: vec![],
             net_pair_rules: vec![],
             diff_pairs: vec![],
+            length_groups: vec![],
             via_spans: vec![],
             ambient_temp_c: None,
             via_plating_um: None,

@@ -215,3 +215,28 @@ fn via_spans_and_engineering_inputs_are_validated_and_survive_save() {
         assert!(!json.contains(k), "an undeclared {k} must not be written");
     }
 }
+
+/// Length groups (schema v13, ADR-0099): declare, replace by name, refuse, delete.
+#[test]
+fn length_groups_are_declared_replaced_and_deleted() {
+    let mut e = Engine::new(Project::new("groups"));
+    let group = |nets: &[&str], tolerance: i64| C::SetLengthGroup {
+        rule: LengthGroupRule {
+            name: "DATA".into(),
+            nets: nets.iter().map(|n| n.to_string()).collect(),
+            tolerance,
+        },
+    };
+    ok(&mut e, group(&["D0", "D1"], 500_000));
+    ok(&mut e, group(&["D0", "D1", "D2"], 250_000));
+    assert_eq!(e.project().constraints.length_groups.len(), 1);
+    assert_eq!(e.project().constraints.length_groups[0].nets.len(), 3);
+    refused(&mut e, group(&["D0"], 250_000));
+    refused(&mut e, group(&["D0", "D0"], 250_000));
+    refused(&mut e, group(&["D0", "D1"], 0));
+    let delete = || C::DeleteLengthGroup {
+        name: "DATA".into(),
+    };
+    ok(&mut e, delete());
+    refused(&mut e, delete());
+}

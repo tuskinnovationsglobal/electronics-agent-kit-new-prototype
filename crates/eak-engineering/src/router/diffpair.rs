@@ -509,7 +509,7 @@ pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed
 /// Add `extra` nm to the tracks of `net` in `placed` on its `way` with rectangular bumps, each
 /// checked exactly and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
 /// `spare` is missing in the end. Returns the length added.
-fn lengthen(
+pub(super) fn lengthen(
     env: &Env,
     placed: &mut [Placed],
     (net, way): (&str, &Way),
