@@ -145,7 +145,7 @@ pub enum Command {
     ReorderSheets {
         sheet_ids: Vec<Id>,
     },
-    /// `LayoutSchematic` (ADR-0110). On a sheet with buses, which that does not take, arrange the
+    /// `LayoutSchematic` (ADR-0112). On a sheet with buses, which that does not take, arrange the
     /// symbols on a 2.54 mm grid; wires and labels follow or are drawn again. Refused, with
     /// nothing changed, when the symbols do not fit or the netlist would differ.
     TidySheet {
@@ -172,7 +172,7 @@ pub enum Command {
     },
     /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
     /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
-    /// It takes a larger sheet or adds sheets when the parts need them (ADR-0110). Refused, with
+    /// It takes a larger sheet or adds sheets when the parts need them (ADR-0112). Refused, with
     /// nothing changed, when the sheet has buses or the netlist would differ.
     LayoutSchematic {
         #[serde(default)]
@@ -315,7 +315,7 @@ pub enum Command {
         #[serde(default)]
         placement: Option<FieldPlacement>,
     },
-    /// Record the pin a decoupling capacitor serves, or null to forget it (ADR-0089). The pin must
+    /// Record the pin a decoupling capacitor serves, or null to forget it (ADR-0113). The pin must
     /// be on the supply net of the capacitor. Connectivity does not change; `LayoutSchematic`
     /// draws the capacitor there.
     SetServedPin {

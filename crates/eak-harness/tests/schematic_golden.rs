@@ -1,5 +1,5 @@
 //! Whole schematics as a weak agent leaves them: circuit blocks and parts dropped anywhere, a
-//! label on every pin, then `LayoutSchematic` with its defaults (ADR-0110). The drawing that comes
+//! label on every pin, then `LayoutSchematic` with its defaults (ADR-0112). The drawing that comes
 //! out is compared with the one in `tests/golden`, so every change of the engine that a reader of
 //! the schematic would see is in the diff of a pull request.
 //!

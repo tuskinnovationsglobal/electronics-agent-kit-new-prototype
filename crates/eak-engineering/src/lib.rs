@@ -8,7 +8,7 @@
 //! * `board`   – the one derived board geometry (outline, copper, fills, holes, silk) that DRC,
 //!   connectivity, the 3D scene and the desktop views all read (ADR-0052).
 //! * `copper`  – PCB copper shapes, zone fill with thermal reliefs, physical connectivity.
-//! * `decoupling` – which IC pin each decoupling capacitor serves, for layout and placement (ADR-0089).
+//! * `decoupling` – which IC pin each decoupling capacitor serves, for layout and placement (ADR-0113).
 //! * `domain`  – domain classification (archetypes and overlays) from the structured requirement
 //!   record, with the evidence for and against each class (ADR-0060).
 //! * `stitch`  – zone stitching: escape vias for orphan SMD pads, stitching vias for pour islands (DESK).

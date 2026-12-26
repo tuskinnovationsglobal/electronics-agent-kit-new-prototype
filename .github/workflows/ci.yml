@@ -120,7 +120,7 @@ jobs:
           if-no-files-found: warn
 
   # Schematics as the layout engine draws them, compared with crates/eak-harness/tests/golden. The PNG
-  # and SVG files are uploaded, so a change of the drawing can be looked at (ADR-0110).
+  # and SVG files are uploaded, so a change of the drawing can be looked at (ADR-0112).
   schematic-renders:
     runs-on: ubuntu-latest
     steps:

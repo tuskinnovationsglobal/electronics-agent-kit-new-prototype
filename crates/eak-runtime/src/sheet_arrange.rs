@@ -1,4 +1,4 @@
-//! Where the framed functions of a laid-out sheet stand (ADR-0110): columns from left to right in
+//! Where the framed functions of a laid-out sheet stand (ADR-0112): columns from left to right in
 //! signal order, filled evenly, spread over the sheet and clear of the title block.
 
 use eak_engineering::schematic_draw::Bounds;

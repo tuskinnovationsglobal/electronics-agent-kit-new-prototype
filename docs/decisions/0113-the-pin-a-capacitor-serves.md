@@ -1,4 +1,4 @@
-# ADR-0089: The pin a decoupling capacitor serves is recorded
+# ADR-0113: The pin a decoupling capacitor serves is recorded
 - **Date:** 2026-12-26
 - **Context:** In a stress test with several ICs on one supply, `LayoutSchematic` drew the charger's
   capacitor at the fuel gauge and the regulator's at the charger, and `analyze_placement` then made a third

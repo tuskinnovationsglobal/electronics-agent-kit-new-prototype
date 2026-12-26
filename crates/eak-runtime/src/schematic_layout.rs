@@ -9,7 +9,7 @@
 //!    router draws the wires; nets that leave the block get a label on a short stub, supplies and
 //!    grounds a power port.
 //!    Two or more capacitors of one supply stand in a row between a supply and a ground line.
-//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0110): power entry and
+//! 3. **Arrange** the finished blocks in framed, titled functions (ADR-0112): power entry and
 //!    regulators left, the main IC in the middle, outputs right. Blocks meet only through labels,
 //!    so this cannot touch a connection. What does not fit gets a larger sheet, then more sheets.
 //! 4. **Prove** that the netlist is the one before. Any difference refuses the command. All work

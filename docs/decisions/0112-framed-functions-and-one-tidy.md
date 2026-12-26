@@ -1,4 +1,4 @@
-# ADR-0110: Framed functions, capacitor rows and one layout behind both tidy commands
+# ADR-0112: Framed functions, capacitor rows and one layout behind both tidy commands
 - **Date:** 2026-12-26
 - **Context:** Schematics that scored 99 were still rejected by engineers. Seen in renders of an MCU
   board and a buck converter drawn with default arguments: `TidySheet` after `LayoutSchematic` drew

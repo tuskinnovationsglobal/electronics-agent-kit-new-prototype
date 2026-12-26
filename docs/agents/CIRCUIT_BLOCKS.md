@@ -45,7 +45,7 @@ eak call add_circuit_block '{
 * `position` (top-left corner) and `sheet_id` are optional: EAK takes the first free area of the
   first sheet. When there is none the sheet grows (A4, A3, A2, A1) and a warning says so. Without a
   `position`, on a sheet where nobody placed parts by hand, the whole sheet is laid out again
-  (ADR-0110), so the block comes out as a finished drawing.
+  (ADR-0112), so the block comes out as a finished drawing.
 * `passive_size` (default 0603) is a minimum: a part grows where its power or voltage rating
   needs it.
 * After placing other parts yourself run `LayoutSchematic` (ADR-0076) once at the end. It re-places
