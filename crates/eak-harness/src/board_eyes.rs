@@ -44,7 +44,8 @@ fn region_schema() -> Value {
     let int = json!({"type": "integer"});
     let corner = props(json!({"x": int, "y": int}), &["x", "y"]);
     let mut region = props(json!({"min": corner, "max": corner}), &["min", "max"]);
-    region["description"] = json!("crop to this area: lower left (min), upper right (max), nm, y up");
+    region["description"] =
+        json!("crop to this area: lower left (min), upper right (max), nm, y up");
     region
 }
 
