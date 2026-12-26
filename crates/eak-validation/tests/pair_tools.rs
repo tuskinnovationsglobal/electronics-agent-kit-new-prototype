@@ -126,7 +126,8 @@ fn a_pair_is_routed_coupled_on_its_own() {
 fn the_pair_changes_layer_where_it_is_told_to() {
     let mut p = pair_board();
     let at = [Point::mm(15.0, 15.0), Point::mm(45.0, 15.0)];
-    let c = json!({"type": "RouteDiffPair", "pair": "D_P", "layer": {"inner": 1}, "via_points": at});
+    let c =
+        json!({"type": "RouteDiffPair", "pair": "D_P", "layer": {"inner": 1}, "via_points": at});
     run(&mut p, c).unwrap();
     assert!(!open(&p, "D_P") && !open(&p, "D_N"));
     assert!(p.pcb.vias.len() >= 4);

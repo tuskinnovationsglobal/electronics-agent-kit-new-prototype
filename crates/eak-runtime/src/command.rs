@@ -1995,6 +1995,7 @@ fn add_return_vias(
     ids
 }
 
+<<<<<<< HEAD
 /// Put a route result on the board: the figures the run worked out for its pairs, and its tracks
 /// and vias in place of the tracks it replaces. Returns the new ids.
 fn lay_routes(p: &mut Project, res: &router::RouteResult, warnings: &mut Vec<String>) -> Vec<Id> {
@@ -2176,6 +2177,8 @@ fn some_of(names: &[String]) -> String {
         more => format!("{} and {more} more", first.join(", ")),
     }
 }
+=======
+>>>>>>> fable/r6-autoroute-first
 
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
 /// vias, pads and zone fills of the one board geometry, the same input as DRC-004), and no shorts.

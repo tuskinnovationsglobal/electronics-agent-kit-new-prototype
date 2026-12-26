@@ -1,8 +1,9 @@
 name: golden-corpus
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # Windows fast track (owner instruction, 2026-12-27): manual only for now. The `windows`
+  # workflow is the check pull requests and main wait for. Restore the push and pull_request
+  # triggers when Linux and macOS are back in scope.
+  workflow_dispatch:
 permissions:
   contents: read
 env:
