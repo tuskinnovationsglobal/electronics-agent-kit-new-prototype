@@ -227,6 +227,11 @@ pub(crate) fn drawn_by_layout(graphic: &str) -> bool {
     graphic.starts_with(FRAME) || graphic.starts_with(TITLE)
 }
 
+/// Whether a sheet drawing is the frame around a function.
+pub(crate) fn is_frame(graphic: &str) -> bool {
+    graphic.starts_with(FRAME)
+}
+
 /// What one sheet of the result holds: units of blocks and their frames.
 struct Plan {
     size: (Nm, Nm),

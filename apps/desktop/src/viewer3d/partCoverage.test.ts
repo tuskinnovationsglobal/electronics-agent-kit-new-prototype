@@ -142,6 +142,15 @@ describe("alignment", () => {
     }
   });
 
+  it("the leads of a disc capacitor reach into the disc", () => {
+    const m = models.get(drawn.find((d) => classify(d.pkg) === "disc")!)!;
+    const disc = m.solids.get("disc")!.boundingBox!;
+    const [at, r] = [disc.getCenter(new THREE.Vector3()), (disc.max.z - disc.min.z) / 2];
+    const sides = new Set<number>();
+    vertices(m, ["tin"], (x, y, z) => Math.hypot(x - at.x, z - at.z) < r * 0.9 && y > disc.min.y && y < disc.max.y && sides.add(Math.sign(x - at.x)));
+    expect([...sides].sort()).toEqual([-1, 1]);
+  });
+
   it("a shield can is hollow, and open when the library says it has no lid", () => {
     const { pkg } = drawn.find((d) => d.name === "Shield_20x15mm")!;
     const middle = (p: PackageInput) => {

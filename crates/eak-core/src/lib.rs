@@ -11,6 +11,7 @@
 //! * `sexpr`    – bounded S-expression reader for library interchange files (import groundwork).
 //! * `ir`       – project, schematic, PCB, constraints, manufacturing config.
 //! * `pcb_objects` – PCB arcs, keep-out and constraint regions, cut-outs, text, dimensions (schema v4, ADR-0042).
+//! * `placed`   – which parts stand on the board and which still wait beside it (ADR-0132).
 //! * `requirements` – the structured requirement record, its catalogue and the completeness and
 //!   blocking evaluator (schema v9, ADR-0057); conflicting values and the domain classification
 //!   entries (schema v11, ADR-0060).
@@ -38,6 +39,7 @@ pub mod migrate;
 pub mod package;
 pub mod pcb_objects;
 pub mod pinmap;
+pub mod placed;
 pub mod rating_names;
 pub mod requirements;
 pub mod sexpr;

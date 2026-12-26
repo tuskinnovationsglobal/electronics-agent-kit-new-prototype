@@ -217,12 +217,16 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
 const PLACEMENT_COMMANDS: &[&str] = &[
     "AutoPlace",
     "MoveFootprint",
+    "MoveFootprints",
     "SetFootprintLocked",
     "DeleteFootprint",
 ];
 
 const ROUTING_COMMANDS: &[&str] = &[
     "AutoRoute",
+    "ApplyFanout",
+    "RouteDiffPair",
+    "TuneLength",
     "AddTrack",
     "DeleteTrack",
     "AddVia",

@@ -17,20 +17,62 @@ pub enum Stopped {
     Cancelled,
 }
 
-#[derive(Debug)]
+/// Asked now and then with the current phase; `true` cancels the work.
+type Watch = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+struct Watched {
+    ask: Watch,
+    /// `None` until the first time, which is at the first checkpoint.
+    last: Mutex<Option<Instant>>,
+}
+
+/// How often the watcher is asked at most: a checkpoint may come every microsecond.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+
 pub struct Budget {
     deadline: Option<Instant>,
     cancelled: AtomicBool,
     phase: Mutex<String>,
+    watch: Option<Watched>,
 }
 
 impl Budget {
     pub fn new(limit: Option<Duration>) -> Arc<Budget> {
+        Budget::with(limit, None)
+    }
+
+    /// A budget somebody else can cancel: `watch` hears the current phase and says when to stop.
+    pub fn watched(
+        limit: Option<Duration>,
+        watch: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Arc<Budget> {
+        let watch = Watched {
+            ask: Box::new(watch),
+            last: Mutex::new(None),
+        };
+        Budget::with(limit, Some(watch))
+    }
+
+    fn with(limit: Option<Duration>, watch: Option<Watched>) -> Arc<Budget> {
         Arc::new(Budget {
             deadline: limit.and_then(|l| Instant::now().checked_add(l)),
             cancelled: AtomicBool::new(false),
             phase: Mutex::default(),
+            watch,
         })
+    }
+
+    fn ask_watcher(&self) {
+        let Some(w) = &self.watch else {
+            return;
+        };
+        let mut last = w.last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|t| t.elapsed() >= WATCH_EVERY) {
+            *last = Some(Instant::now());
+            if (w.ask)(&self.phase()) {
+                self.cancel();
+            }
+        }
     }
 
     pub fn cancel(&self) {
@@ -38,6 +80,7 @@ impl Budget {
     }
 
     fn state(&self) -> Option<Stopped> {
+        self.ask_watcher();
         if self.cancelled.load(Ordering::Relaxed) {
             return Some(Stopped::Cancelled);
         }
@@ -143,6 +186,22 @@ mod tests {
             (first, second)
         });
         assert_eq!(r, Ok((Ok(1), Err(Stopped::Cancelled))));
+        assert_eq!(b.phase(), "second");
+    }
+
+    #[test]
+    fn a_watcher_hears_the_phase_and_can_stop_the_work() {
+        let b = Budget::watched(None, |phase| phase == "second");
+        let r = run(&b, || {
+            for name in ["first", "second"] {
+                phase(name);
+                let until = Instant::now() + 2 * WATCH_EVERY;
+                while Instant::now() < until {
+                    checkpoint();
+                }
+            }
+        });
+        assert_eq!(r, Err(Stopped::Cancelled));
         assert_eq!(b.phase(), "second");
     }
 

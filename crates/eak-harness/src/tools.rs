@@ -19,7 +19,7 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
-use eak_core::budget::{self, Budget, Stopped};
+use eak_core::budget::{self, Stopped};
 use eak_core::Project;
 use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};
@@ -207,7 +207,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, until every part is placed an area_budget (do the parts fit the board), and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -222,7 +222,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("list_footprints", Read, "PCB footprints with position, rotation, side, lock state and every pad (absolute position, size, shape, drill, net).", empty()),
-        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones and design-rule constraints (lengths in integer nm).", empty()),
+        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones, floorplan zones and design-rule constraints (lengths in integer nm).", empty()),
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
@@ -267,6 +267,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         crate::eyes::tool_specs()
             .into_iter()
             .chain([crate::kicad_export::tool_spec()])
+            .chain(crate::jobs::tool_specs())
             .map(|(name, category, description, schema)| spec(name, category, description, schema)),
     );
     let num = |d: &str| json!({"type": "number", "description": d});
@@ -714,6 +715,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                        "description": "stop after this time and return what was finished, marked partial"}),
             );
         }
+        if let (true, Some(props)) = (
+            can_be_job(&s.name),
+            s.input_schema["properties"].as_object_mut(),
+        ) {
+            props.insert(
+                "wait_s".into(),
+                json!({"type": "integer", "minimum": 0, "maximum": crate::jobs::MAX_WAIT,
+                       "description": "answer after this time with a job_id if it still runs; omit to wait for the result"}),
+            );
+        }
     }
     v
 }
@@ -741,8 +752,20 @@ fn time_limit(tool: &str, args: &Value) -> Option<u64> {
     Some(asked.unwrap_or(*default).clamp(1, MAX_SECONDS))
 }
 
+/// Tools that can run as a job: the long ones, and AutoRoute.
+pub(crate) fn can_be_job(tool: &str) -> bool {
+    can_stop(tool) || tool == "AutoRoute"
+}
+
+/// Tools a cancelled job stops.
+pub(crate) fn can_stop(tool: &str) -> bool {
+    LIMITED.iter().any(|(name, _)| *name == tool)
+}
+
 /// Tools outside the reading categories that change no design either.
-const READS: [&str; 18] = [
+const READS: [&str; 20] = [
+    crate::jobs::STATUS,
+    crate::jobs::CANCEL,
     "design_spec_schema",
     "design_procedure",
     "design_spec_get",
@@ -770,6 +793,11 @@ pub fn reads_only(spec: &ToolSpec) -> bool {
     use Category::{Discovery, Read, Simulation, Validation};
     matches!(spec.category, Read | Validation | Simulation | Discovery)
         || READS.contains(&spec.name.as_str())
+}
+
+/// [`reads_only`], or a call that only asks what a routing run would do.
+pub fn lock_free(spec: &ToolSpec, args: &Value) -> bool {
+    reads_only(spec) || is_dry_run(&spec.name, args)
 }
 
 /// How a call got its turn.
@@ -892,9 +920,10 @@ pub fn handle_queued(
     let spec = find_spec(tool);
     let call_rev = engine.project().revision;
     let limit = time_limit(tool, args);
-    let budget = Budget::new(limit.map(Duration::from_secs));
-    let shelf = spec.as_ref().is_some_and(reads_only);
-    let shelf = engine.dir().filter(|_| shelf).map(Path::to_path_buf);
+    let time = limit.map(Duration::from_secs);
+    let saved = engine.dir().map(|_| engine.project().id.clone());
+    let budget = crate::jobs::budget(time, saved.as_deref(), ctx.job.as_deref());
+    let shelf = saved.filter(|_| spec.as_ref().is_some_and(reads_only));
     let mut call = || match &spec {
         None => Err(crate::intake::unknown_tool(tool)),
         Some(s) => match &ctx.project.id {
@@ -1048,6 +1077,7 @@ fn log_call(
         "cached": out["cached"],
         "partial": out.pointer("/result/partial"),
         "error_message": message,
+        "unused_cache": out.pointer("/result/unused_cache"),
         // Tells equal calls from different ones without writing down what was sent.
         "args_sha256": crate::design::fingerprint(args),
     });
@@ -1091,6 +1121,10 @@ fn dispatch(
         Category::Rework => crate::rework::dispatch(engine, ctx, &spec.name, args),
         Category::Knowledge => crate::knowledge::dispatch(engine, &spec.name, args),
         Category::Task if spec.name == "save_checkpoint" => save_checkpoint(engine, ctx, args),
+        Category::Task if [crate::jobs::STATUS, crate::jobs::CANCEL].contains(&&*spec.name) => {
+            let saved = engine.dir().map(|_| engine.project().id.as_str());
+            crate::jobs::dispatch(saved, &spec.name, args)
+        }
         Category::Task => crate::agent_task::dispatch(engine, ctx, &spec.name, args),
         Category::Proposal => crate::proposal::dispatch(engine, ctx, &spec.name, args),
         Category::Weft => crate::weft::dispatch(engine, ctx, &spec.name, args),
@@ -1119,6 +1153,13 @@ fn propose_mode(
     args: &Value,
 ) -> Option<Result<Value, Fail>> {
     match spec.category {
+        // Nothing to propose: answered for what the session sees.
+        Category::Design if is_dry_run(&spec.name, args) => {
+            let (mut view, _) = crate::proposal::session_view(engine, ctx)?;
+            let mut args = args.clone();
+            args["expected_revision"] = json!(view.project().revision);
+            Some(design(&mut view, ctx, spec, &args))
+        }
         Category::Design => Some(propose_design(engine, ctx, spec, args)),
         Category::Rework if spec.name == "rework_apply" => Some(Err(Fail(
             ErrorCode::Precondition,
@@ -1317,6 +1358,11 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
     })
 }
 
+/// Whether a call only asks what `AutoRoute` would do: it needs no lock and no open gate.
+pub(crate) fn is_dry_run(tool: &str, args: &Value) -> bool {
+    tool == "AutoRoute" && args.get("dry_run") == Some(&json!(true))
+}
+
 fn design(
     engine: &mut Engine,
     ctx: &CallContext,
@@ -1325,7 +1371,8 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
-    let watch = crate::flow::Watch::new(engine.project());
+    let dry_run = is_dry_run(&spec.name, args);
+    let watch = (!dry_run).then(|| crate::flow::Watch::new(engine.project()));
     let mut plan = None;
     let mut extra = Value::Null;
     let mut permission = Value::Null;
@@ -1371,6 +1418,9 @@ fn design(
     }
     let mut v =
         serde_json::to_value(&resp).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+    let Some(watch) = watch else {
+        return Ok(v);
+    };
     v["rerun_checks"] = json!(spec.rerun_checks);
     if let Some(Ok(plan)) = plan {
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
@@ -1704,6 +1754,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "id": p.id,
             "name": p.name,
             "dir": engine.dir(),
+            "unused_cache": engine.dir().and_then(crate::cache::old_folder),
             "revision": p.revision,
             "can_undo": engine.can_undo(),
             "can_redo": engine.can_redo(),
@@ -1784,6 +1835,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "tracks": p.pcb.tracks.values().collect::<Vec<_>>(),
             "vias": p.pcb.vias.values().collect::<Vec<_>>(),
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
+            "floor_zones": p.pcb.floor_zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
             "axes": AXES,
@@ -2016,7 +2068,7 @@ mod tests {
     #[test]
     fn a_stopped_check_is_never_a_pass() {
         let mut e = Engine::in_memory(Project::new("stopped"));
-        let over = Budget::new(Some(Duration::ZERO));
+        let over = budget::Budget::new(Some(Duration::ZERO));
         let r = budget::run(&over, || run_checks(&mut e, "all"));
         let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
         assert_eq!(v["partial"], true, "{v}");
