@@ -627,6 +627,28 @@ mod tests {
         let _ = fs::remove_dir_all(d);
     }
 
+    /// A hold that does not end is reported after a bounded time, and the old file stays whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_write_gives_up_on_a_file_that_stays_held() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = folder("kept");
+        let path = d.join("a.json");
+        fs::write(&path, "old").unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(&path);
+        let held = held.unwrap();
+        let start = std::time::Instant::now();
+        let e = atomic_write(&path, b"new").unwrap_err();
+        let took = start.elapsed();
+        assert!(transient(&e), "{e}");
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        drop(held);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "no temp file stays");
+        let _ = fs::remove_dir_all(d);
+    }
+
     #[test]
     fn writers_of_one_file_do_not_disturb_each_other() {
         let d = folder("race");

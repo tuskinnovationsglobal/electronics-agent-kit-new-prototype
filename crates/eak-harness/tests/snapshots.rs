@@ -105,11 +105,20 @@ fn a_check_judges_the_revision_it_started_on() {
     let reader = writer.reader();
     let mut started = reader.latest().unwrap();
     require(&mut writer, "two");
-    let v = handle(&mut started, &ctx, "app", "run_check", &json!({"check": "erc"}));
+    let v = handle(
+        &mut started,
+        &ctx,
+        "app",
+        "run_check",
+        &json!({"check": "erc"}),
+    );
     assert_eq!(v["result"]["revision"], 1, "{v}");
     assert_eq!(v["project"]["revision"], 1, "{v}");
     let path = v["result"]["reports"][0]["evidence_path"].as_str().unwrap();
-    assert!(path.contains("r000001"), "stored for its own revision: {path}");
+    assert!(
+        path.contains("r000001"),
+        "stored for its own revision: {path}"
+    );
     // A snapshot never commits, and its check is seen by whoever follows the project.
     let edit = json!({"expected_revision": 1, "text": "x"});
     let v = handle(&mut started, &ctx, "app", "AddRequirement", &edit);
@@ -139,7 +148,10 @@ fn an_unchanged_design_is_checked_once_across_processes() {
     assert_eq!(second["result"], first["result"]);
     // Another command that needs the same checks finds them too; other arguments do not.
     let gates = |fab: &str| eak(&dir, &["call", "run_gates", fab]).1;
-    assert_eq!(gates(r#"{"fab_profile":"fabricator_standard"}"#)["ok"], true);
+    assert_eq!(
+        gates(r#"{"fab_profile":"fabricator_standard"}"#)["ok"],
+        true
+    );
     let edit = r#"{"type":"AddRequirement","text":"two"}"#;
     assert_eq!(eak(&dir, &["exec", "1", edit]).0, 0);
     let third = check();
@@ -160,7 +172,10 @@ fn an_export_does_not_believe_stored_results() {
     let dir = root.join("p.eak");
     drop(Engine::create(&dir, "Export").unwrap());
     let (_, honest) = eak(&dir, &["check", "all"]);
-    assert_ne!(honest["result"]["errors"], 0, "an empty board fails: {honest}");
+    assert_ne!(
+        honest["result"]["errors"], 0,
+        "an empty board fails: {honest}"
+    );
     let cache = dir.join(eak_harness::cache::DIR);
     for f in std::fs::read_dir(&cache).unwrap().flatten() {
         let path = f.path();
@@ -205,7 +220,10 @@ fn a_limit_outside_its_range_is_refused() {
     let root = folder("limit");
     let dir = root.join("p.eak");
     drop(Engine::create(&dir, "Limit").unwrap());
-    let (_, v) = eak(&dir, &["call", "run_check", r#"{"check":"erc","max_seconds":0}"#]);
+    let (_, v) = eak(
+        &dir,
+        &["call", "run_check", r#"{"check":"erc","max_seconds":0}"#],
+    );
     assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
     let _ = std::fs::remove_dir_all(root);
 }

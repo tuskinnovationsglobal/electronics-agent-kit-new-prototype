@@ -10,7 +10,7 @@ import { statusLayerName } from "./layers";
 import { COLOUR_PRESETS, sanitizePrefs, stepLayer, useLayerView } from "./layerView";
 import { PcbView, pcbBounds, TOOLS } from "./PcbView";
 import { pressTool } from "./shell.test-data";
-import { buildPcbScene } from "./render/pcbScene";
+import { buildPcbScene, INACTIVE_ALPHA } from "./render/pcbScene";
 import { LayerManager } from "./shell/LayerManager";
 import type { Command, CopperLayer, Snapshot } from "./types";
 import { fit, type ViewBox } from "./viewport";
@@ -201,6 +201,55 @@ describe("layer panel groups and colour presets", () => {
     expect(colour("B.Cu")).toBe("#00b4ff");
     fireEvent.change(screen.getByLabelText("Colour preset"), { target: { value: "default" } });
     expect(colour("F.Cu")).toBe(before);
+  });
+});
+
+describe("the active layer on the board (SVG renderer; the canvas scene is in render.test.ts)", () => {
+  const track = (c: HTMLElement) => c.querySelector('[data-track-id="trk_1"]')!;
+  const four = (): Snapshot => {
+    const s = fixture();
+    s.project.pcb.tracks.trk_b = { ...s.project.pcb.tracks.trk_1, id: "trk_b", layer: "bottom" };
+    return s;
+  };
+  const order = (c: HTMLElement) => [...c.querySelectorAll("[data-track-id]")].map((t) => t.getAttribute("data-track-id"));
+
+  it("the panel's layer name, its radio and the tab strip all bring a layer to the front and dim the rest", () => {
+    const { container } = render(<Board snap={four()} />);
+    const tab = () => container.querySelector('.layer-tab[aria-selected="true"]')!.getAttribute("data-layer");
+    expect(order(container)).toEqual(["trk_b", "trk_1"]);
+    expect(track(container).getAttribute("opacity")).toBeNull();
+    fireEvent.click(container.querySelector('.layer-row[data-layer="bottom"] .layer-name')!);
+    expect(tab()).toBe("bottom");
+    expect((screen.getByLabelText("Active layer B.Cu") as HTMLInputElement).checked).toBe(true);
+    expect(order(container)).toEqual(["trk_1", "trk_b"]);
+    expect(track(container).getAttribute("opacity")).toBe(String(INACTIVE_ALPHA));
+    fireEvent.click(screen.getByLabelText("Active layer F.Cu"));
+    expect([tab(), order(container)[1]]).toEqual(["top", "trk_1"]);
+    fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
+    expect((screen.getByLabelText("Active layer B.Cu") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("a layer colour from the panel reaches the tab swatch, the tracks and the SMD pads", () => {
+    const { container } = render(<Board />);
+    fireEvent.change(screen.getByLabelText("Colour F.Cu"), { target: { value: "#00ff00" } });
+    const rgb = "rgb(0, 255, 0)";
+    expect((container.querySelector('.layer-tab[data-layer="top"] .swatch') as HTMLElement).style.background).toBe(rgb);
+    expect((track(container).querySelector("line.track") as SVGElement).style.stroke).toMatch(/#00ff00|rgb\(0, 255, 0\)/);
+    expect((container.querySelector('[data-footprint-id="fp_r1"] .pad.smd') as SVGElement).style.color).toBe(rgb);
+    // A through-hole pad is on every layer: no layer colour.
+    expect((container.querySelector('[data-footprint-id="fp_d1"] .pad.tht') as SVGElement).style.color).toBe("");
+  });
+
+  it("the eye hides and shows the active layer's tracks and pads; the tab shows it as hidden", () => {
+    const { container } = render(<Board />);
+    fireEvent.click(screen.getByLabelText("Show F.Cu"));
+    expect(track(container)).toBeNull();
+    expect(container.querySelector(".pad.smd")).toBeNull();
+    expect(container.querySelector(".pad.tht")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "F.Cu" }).getAttribute("data-hidden")).toBe("true");
+    fireEvent.click(screen.getByLabelText("Show F.Cu"));
+    expect(track(container)).toBeTruthy();
+    expect(container.querySelector(".pad.smd")).toBeTruthy();
   });
 });
 

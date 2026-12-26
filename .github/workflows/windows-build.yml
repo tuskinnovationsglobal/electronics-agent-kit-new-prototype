@@ -1,0 +1,131 @@
+name: windows-build
+# Windows fast track: builds the Windows installer and the eak CLI from ONE commit that the
+# `windows` workflow already proved green, and uploads them as a workflow artifact. It publishes
+# no GitHub Release and creates no tag, so the one-line installers for Linux and macOS keep
+# finding the last full release. A full, published release still goes through release.yml, which
+# needs a green `ci` run on every platform.
+#   gh workflow run windows-build.yml -f version=0.2.0-rc.12-windows.1 [-f sha=<full commit sha>]
+# The build is UNSIGNED (no signing secrets exist): Windows SmartScreen applies.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version compiled into eak, eak-mcp and the app, e.g. 0.2.0-rc.12-windows.1'
+        required: true
+      sha:
+        description: 'Full commit sha to build (empty = the tip of the selected ref). Its windows run must be green.'
+        required: false
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windows-build
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  package:
+    name: package (windows-x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - id: pick
+        name: The commit passed the windows workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          sha="${INPUT_SHA:-$GITHUB_SHA}"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be a full 40-character commit id, got '$sha'" >&2; exit 1; }
+          [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "version must look like 1.2.3 or 1.2.3-rc.1-windows.1, got '$INPUT_VERSION'" >&2; exit 1; }
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows.yml/runs?head_sha=$sha&status=success&per_page=1" --jq '.workflow_runs[0].html_url // empty')"
+          [ -n "$run" ] || { echo "no successful windows run exists for $sha: refusing to build a commit the Windows checks have not proved" >&2; exit 1; }
+          {
+            echo "sha=$sha"
+            echo "run=$run"
+            echo "build_date=$(date -u +%F)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $sha as $INPUT_VERSION (green windows run: $run). Windows only; not a published release." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pick.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-x86_64
+      - name: eak CLI and MCP server, staged as sidecars of the desktop bundle
+        env:
+          EAK_RELEASE_VERSION: ${{ inputs.version }}
+          EAK_COMMIT: ${{ steps.pick.outputs.sha }}
+          EAK_BUILD_DATE: ${{ steps.pick.outputs.build_date }}
+        run: |
+          cargo build --release --locked -p eak-harness --bins
+          bash scripts/stage-sidecars.sh release
+      - name: Desktop bundle (unsigned)
+        working-directory: apps/desktop
+        env:
+          EAK_RELEASE_VERSION: ${{ inputs.version }}
+          EAK_COMMIT: ${{ steps.pick.outputs.sha }}
+          EAK_BUILD_DATE: ${{ steps.pick.outputs.build_date }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run tauri -- build --ci --bundles nsis --config src-tauri/tauri.bundle.conf.json -- --locked
+      - name: Collect assets, CLI archive and checksums
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/dist-assets"
+          bash scripts/collect-release-assets.sh windows x86_64 "$out"
+          bin=target/release
+          pwsh -NoProfile -Command "Compress-Archive -Path '$bin/eak.exe','$bin/eak-mcp.exe' -DestinationPath '$out/eak-cli-windows-x86_64.zip'"
+          cd "$out"
+          {
+            echo "commit: ${{ steps.pick.outputs.sha }}"
+            echo "version: ${{ inputs.version }}"
+            echo "windows_run: ${{ steps.pick.outputs.run }}"
+            echo "build_run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "rustc: $(rustc -V)"
+            echo "node: $(node -v)"
+            echo "signing: unsigned (no signing secrets exist)"
+            echo "scope: Windows only; Linux and macOS were not built or tested for this commit"
+          } > BUILD-INFO.txt
+          sha256sum -- $(ls | grep -v '^BUILD-INFO') > SHA256SUMS.windows-x86_64
+          cat SHA256SUMS.windows-x86_64
+      - name: The installer contains eak-desktop, eak and eak-mcp of this build
+        run: |
+          shopt -s nullglob
+          bash scripts/check-bundle-contents.sh dist-assets/*-setup.exe
+      - name: Installer smoke test with the verified local assets
+        shell: pwsh
+        env:
+          EAK_ASSET_DIR: ${{ github.workspace }}\dist-assets
+          EAK_NO_LAUNCH: '1'
+          EAK_RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item "$env:EAK_ASSET_DIR\SHA256SUMS.windows-x86_64" "$env:EAK_ASSET_DIR\SHA256SUMS"
+          & ./scripts/install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          foreach ($b in 'eak', 'eak-mcp') {
+            $v = & "$env:LOCALAPPDATA\EAK\$b.exe" --version
+            if ("$v" -notlike "$b $env:EAK_RELEASE_VERSION *") { throw "installed $b reports '$v'" }
+          }
+          $env:EAK_UNINSTALL = '1'
+          & ./scripts/install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
+          Remove-Item "$env:EAK_ASSET_DIR\SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eak-windows-x86_64
+          path: dist-assets/*
+          if-no-files-found: error

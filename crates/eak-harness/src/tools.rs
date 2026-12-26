@@ -1810,10 +1810,8 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 json!({"sha256": fab.sha256(), "problems": fab.problems(), "verified": fab.verified, "profile": fab}),
             )
         }
-        "power_analysis" => {
-            memo::result(name, "", p, || crate::engineering::power_analysis(p))
-                .map_err(|e| fail(ErrorCode::Internal, e))
-        }
+        "power_analysis" => memo::result(name, "", p, || crate::engineering::power_analysis(p))
+            .map_err(|e| fail(ErrorCode::Internal, e)),
         "export_dsn" => {
             let dsn = eak_engineering::specctra::export_dsn(p)
                 .map_err(|e| fail(ErrorCode::Precondition, e.to_string()))?;
