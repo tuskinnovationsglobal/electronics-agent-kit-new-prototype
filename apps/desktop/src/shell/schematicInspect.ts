@@ -58,6 +58,7 @@ export function specFields(s: Snapshot, symbolId: Id): PropField[] {
   return [
     ...text("part-name", "Part", def.name),
     ...text("category", "Category", def.category),
+    ...text("tolerance", "Value tolerance", inst.tolerance_pct === undefined ? null : `${inst.tolerance_pct} %`),
     ...(def.ratings ?? []).map((r, i): PropField => ({ id: `rating-${i}`, label: words(r.name), value: `${r.value} ${r.unit}${r.verified ? "" : " (not verified)"}` })),
     ...text("datasheet", "Datasheet", def.datasheet),
   ];
