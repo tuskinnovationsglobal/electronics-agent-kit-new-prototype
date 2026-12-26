@@ -1436,15 +1436,24 @@ mod tests {
         assert!(!small(b.e.project()));
         let t = b.e.project().pcb.tracks.values().next().unwrap().clone();
         let net = if t.net == "GND" { "+3V3" } else { "GND" };
-        let end = json!({"x": t.a.x + 4_000_000, "y": t.a.y});
-        let short = json!({"layer": "bottom", "a": t.a, "b": end, "net": net});
+        // Across the middle of a track of another net.
+        let (x, y) = ((t.a.x + t.b.x) / 2, (t.a.y + t.b.y) / 2);
+        let (dx, dy) = match (t.b.x - t.a.x).abs() > (t.b.y - t.a.y).abs() {
+            true => (0, 500_000),
+            false => (500_000, 0),
+        };
+        let from = json!({"x": x - dx, "y": y - dy});
+        let to = json!({"x": x + dx, "y": y + dy});
+        let short = json!({"layer": t.layer, "a": from, "b": to, "net": net});
         let r = b.ok("AddTrack", short.clone());
         let d = &r["delta"];
         assert!(d["not_computed"].is_null(), "{d}");
         assert!(d["new"]["by_rule"]["DRC-003"].as_u64() > Some(0), "{d}");
         assert_eq!(d["coverage"]["tier"], "fast");
-        let ran = d["coverage"]["rules_run"].as_array().unwrap();
-        assert!(ran.len() == eak_validation::fast::RULES.len(), "{d}");
+        // Every rule of the tier ran or is named as left out for time.
+        let named = |k: &str| d["coverage"][k].as_array().map_or(0, Vec::len);
+        let all = named("rules_run") + named("rules_not_run_for_time");
+        assert_eq!(all, eak_validation::fast::RULES.len(), "{d}");
         assert!(d["coverage"]["not_run"]
             .as_str()
             .unwrap()

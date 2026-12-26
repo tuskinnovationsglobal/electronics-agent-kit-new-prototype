@@ -103,7 +103,11 @@ fn what_an_edit_changed_is_what_two_whole_runs_differ_by() {
         let new = after.check(&Focus::all(), &RULES).findings;
         let start = Instant::now();
         let c = changes(&before, &after, &RULES, None);
-        note(&format!("step {step}: {:?}, {:?} objects", start.elapsed(), c.objects));
+        note(&format!(
+            "step {step}: {:?}, {:?} objects",
+            start.elapsed(),
+            c.objects
+        ));
         let (was, is) = (ids(&old), ids(&new));
         assert_eq!(ids(&c.new), &is - &was, "new after step {step}");
         assert_eq!(ids(&c.fixed), &was - &is, "fixed after step {step}");
