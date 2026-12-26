@@ -30,7 +30,10 @@
     group with one part on the sheet does not count.
   - A capacitor without a group stays with the IC whose supply pin it was wired to, else the one
     within 20 mm. Only this depends on the old drawing. A crystal keeps its load capacitors.
-  - The drawing of a port keeps 0.3 mm from the wires, pins and ports of other nets. A block without
+  - Every IC on a rail gets a capacitor before any gets a second one. An IC left without one takes a
+    capacitor that was only wired, not drawn within 20 mm, from an IC that has more than supply pins.
+  - The drawing of a port keeps 0.3 mm from the wires, pins and ports of other nets, and no wire of
+    another net runs through the box around a port or label and its name. A block without
     room for a label is built again with wider spacing; when a port still has no clear place the
     command refuses. Rule SCH-016 of the readability report checks the result.
   - `TidySheet` compares its result with this layout by readability score and names this command

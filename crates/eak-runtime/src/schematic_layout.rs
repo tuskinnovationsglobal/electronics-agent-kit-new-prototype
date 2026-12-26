@@ -33,12 +33,14 @@ const G_MM: f64 = 1.27;
 /// Free space between a new symbol and anything else, mm. The next one is used when a block has
 /// no room for all its labels with the first.
 const GAPS: [f64; 4] = [0.4, 1.3, 2.6, 5.2];
-/// Free space between the drawing of a port and the wires, pins and parts of other nets, mm.
+/// Free space between the symbol of a port and the wires, pins and parts of other nets, mm.
 const CLEAR: f64 = 0.3;
 /// Free space between the blocks of one unit, mm.
 const UNIT_GAP: f64 = 5.0;
 /// A capacitor drawn this close to a supply pin belongs to that IC, mm.
 const BESIDE: f64 = 20.0;
+/// How sure the place of a capacitor is that is wired to an IC but not drawn beside it.
+const WIRED: u8 = 2;
 /// Grid steps kept free in front of a pin that is not wired yet: while the stubs of the anchor are
 /// drawn, and while parts are placed around it.
 const HOLD_LONG: Nm = 8;
@@ -658,42 +660,17 @@ impl<'a> Ctx<'a> {
             home[i] = Some(blocks.len());
             blocks.push(self.block(i));
         }
-        // Each supply pin gets one capacitor, regulators' outputs in designator order with the
-        // rest; what is left goes where there are the fewest capacitors per pin of the part.
+        // A capacitor goes to the pin of its IC that has the fewest.
+        let to = self.allot(&home, &blocks);
         let mut load: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         for (i, slot) in home.iter_mut().enumerate() {
-            let Some(rail) = self.decoupled(i).filter(|_| slot.is_none()) else {
+            let (Some(rail), Some(b)) = (self.decoupled(i), to[i]) else {
                 continue;
             };
-            let pins = |power_only: bool| -> Vec<(usize, usize)> {
-                let mut v = vec![];
-                for (b, block) in blocks.iter().enumerate() {
-                    if !self.may_join(i, block) {
-                        continue;
-                    }
-                    let a = &self.parts[block.anchor];
-                    for (k, net) in a.nets.iter().enumerate() {
-                        let power = matches!(a.types[k], PinType::PowerIn | PinType::PowerOut);
-                        if *net == Some(rail) && (power || !power_only) {
-                            v.push((b, k));
-                        }
-                    }
-                }
-                v
-            };
-            let mut served = pins(true);
-            if served.is_empty() {
-                served = pins(false);
-            }
-            if let Some(b) = self.drawn_at(i, rail, &served, &blocks) {
-                served.retain(|(x, _)| *x == b);
-            }
-            let share = |&(b, k): &(usize, usize)| {
-                let have = load.get(&(b, k)).copied().unwrap_or(0);
-                let size = self.parts[blocks[b].anchor].nets.len();
-                (have > 0, (have + 1) * 1000 / size.max(1), b, k)
-            };
-            if let Some((b, k)) = served.into_iter().min_by_key(share) {
+            let served = self.served(i, rail, &blocks).into_iter();
+            let pins = served.filter(|s| s.0 == b);
+            let have = |s: &(usize, usize)| (load.get(s).copied().unwrap_or(0), s.1);
+            if let Some((_, k)) = pins.min_by_key(have) {
                 *load.entry((b, k)).or_default() += 1;
                 *slot = Some(b);
                 blocks[b].decaps.push((i, k));
@@ -734,15 +711,115 @@ impl<'a> Ctx<'a> {
         group.is_none() || *group == block.group
     }
 
+    /// The pins a capacitor on `rail` can serve, as (block, pin of its anchor): supply pins, or
+    /// any pin on the rail when there is none.
+    fn served(&self, cap: usize, rail: usize, blocks: &[Block]) -> Vec<(usize, usize)> {
+        let pins = |power_only: bool| {
+            let mut v = vec![];
+            for (b, block) in blocks.iter().enumerate() {
+                if !self.may_join(cap, block) {
+                    continue;
+                }
+                let a = &self.parts[block.anchor];
+                for (k, net) in a.nets.iter().enumerate() {
+                    let power = matches!(a.types[k], PinType::PowerIn | PinType::PowerOut);
+                    if *net == Some(rail) && (power || !power_only) {
+                        v.push((b, k));
+                    }
+                }
+            }
+            v
+        };
+        let supply = pins(true);
+        if supply.is_empty() {
+            pins(false)
+        } else {
+            supply
+        }
+    }
+
+    /// The block of each decoupling capacitor. One of a group stays in it, one drawn beside an IC
+    /// stays there, one that was only wired to an IC does too. Any other goes first to an IC that
+    /// has none on the rail, then to a supply pin without one, then where there are the fewest per
+    /// pin of the part. At last an IC still without one gets a wired one from an IC that has more
+    /// than it has supply pins.
+    fn allot(&self, home: &[Option<usize>], blocks: &[Block]) -> Vec<Option<usize>> {
+        let mut to = vec![None; self.parts.len()];
+        // (how sure its place is, capacitor, rail, the block it was drawn at)
+        let mut caps: Vec<(u8, usize, usize, Option<usize>)> = vec![];
+        for (i, slot) in home.iter().enumerate() {
+            let Some(rail) = self.decoupled(i).filter(|_| slot.is_none()) else {
+                continue;
+            };
+            let drawn = self.drawn_at(i, rail, &self.served(i, rail, blocks), blocks);
+            let sure = match drawn {
+                _ if self.parts[i].group.is_some() => 0,
+                Some((_, true)) => 1,
+                Some((_, false)) => WIRED,
+                None => 3,
+            };
+            caps.push((sure, i, rail, drawn.map(|(b, _)| b)));
+        }
+        caps.sort_unstable();
+        let mut have: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for &(_, i, rail, drawn) in &caps {
+            let mut pins: BTreeMap<usize, usize> = BTreeMap::new();
+            for (b, _) in self.served(i, rail, blocks) {
+                *pins.entry(b).or_default() += 1;
+            }
+            let share = |&(b, pins): &(usize, usize)| {
+                let have = have.get(&(b, rail)).copied().unwrap_or(0);
+                let size = self.parts[blocks[b].anchor].nets.len();
+                let each = (have / pins + 1) * 1000 / size.max(1);
+                (have > 0, have >= pins, each, b)
+            };
+            let best = pins.into_iter().min_by_key(share).map(|(b, _)| b);
+            if let Some(b) = drawn.or(best) {
+                to[i] = Some(b);
+                *have.entry((b, rail)).or_default() += 1;
+            }
+        }
+        let rails: BTreeSet<usize> = caps.iter().map(|c| c.2).collect();
+        for rail in rails {
+            for (b, block) in blocks.iter().enumerate() {
+                let bare = !have.contains_key(&(b, rail)) && !self.parts[block.anchor].connector;
+                if !bare || self.supply_pins(block, rail) == 0 {
+                    continue;
+                }
+                let spare = |c: &&(u8, usize, usize, Option<usize>)| {
+                    let from = to[c.1].filter(|_| c.0 == WIRED && c.2 == rail);
+                    from.is_some_and(|d| have[&(d, rail)] > self.supply_pins(&blocks[d], rail))
+                };
+                let Some(i) = caps.iter().rev().find(spare).map(|c| c.1) else {
+                    continue;
+                };
+                if let Some(n) = to[i].and_then(|d| have.get_mut(&(d, rail))) {
+                    *n -= 1;
+                }
+                to[i] = Some(b);
+                have.insert((b, rail), 1);
+            }
+        }
+        to
+    }
+
+    /// How many supply pins the anchor of a block has on a rail.
+    fn supply_pins(&self, block: &Block, rail: usize) -> usize {
+        let a = &self.parts[block.anchor];
+        let pins = a.nets.iter().zip(&a.types);
+        pins.filter(|(n, t)| **n == Some(rail) && matches!(t, PinType::PowerIn | PinType::PowerOut))
+            .count()
+    }
+
     /// The block whose supply pin a capacitor without a group was wired to, else was drawn close
-    /// to.
+    /// to, and whether it was close.
     fn drawn_at(
         &self,
         cap: usize,
         rail: usize,
         served: &[(usize, usize)],
         blocks: &[Block],
-    ) -> Option<usize> {
+    ) -> Option<(usize, bool)> {
         let q = &self.parts[cap];
         if q.group.is_some() {
             return None;
@@ -757,7 +834,7 @@ impl<'a> Ctx<'a> {
         wired
             .min_by(first)
             .or_else(|| near.filter(|(d, _)| *d <= BESIDE).min_by(first))
-            .map(|(_, b)| b)
+            .map(|(d, b)| (b, d <= BESIDE))
     }
 
     /// The blocks that stay together, the one with the biggest anchor first.
@@ -1366,7 +1443,7 @@ struct Spot {
     at: Point,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Seg {
     a: Point,
     b: Point,
@@ -1453,7 +1530,7 @@ struct Stub {
     legs: Vec<Seg>,
     label: NetLabel,
     ink: Vec<Bounds>,
-    glyph: Option<Bounds>,
+    keep: Vec<Bounds>,
 }
 
 #[derive(Clone, Default)]
@@ -1464,8 +1541,8 @@ struct Canvas {
     tips: Vec<Tip>,
     wires: Vec<Seg>,
     labels: Vec<(NetLabel, usize)>,
-    /// Drawings of the ports, texts not included. No other net may touch them.
-    glyphs: Vec<(Bounds, usize)>,
+    /// Areas of the ports and labels that no other net may touch.
+    keeps: Vec<(Bounds, usize)>,
     holds: Vec<Hold>,
     /// Straight out of the anchor's pins: not blocked, but better left free by parts.
     corridors: Vec<Seg>,
@@ -1609,11 +1686,11 @@ impl Canvas {
 
     // ---- wires
 
-    /// Whether a wire would run over a symbol or a text, or touch the port of another net.
+    /// Whether a wire would run over a symbol or a text, or touch a port or label of another net.
     fn over_ink(&self, s: &Seg) -> bool {
         let line = Bounds::of(&[pos(s.a), pos(s.b)]).inflate(0.15);
-        let mut ports = self.glyphs.iter().filter(|(_, n)| *n != s.net);
-        if ports.any(|(b, _)| runs_through(&b.inflate(CLEAR), s)) {
+        let mut keeps = self.keeps.iter().filter(|(_, n)| *n != s.net);
+        if keeps.any(|(b, _)| runs_through(b, s)) {
             return true;
         }
         self.boxes
@@ -1668,8 +1745,8 @@ impl Canvas {
         let grid = Grid::around(start, goals.keys());
         let mut walls: Vec<Bounds> = self.boxes.iter().map(|b| b.inflate(-0.05)).collect();
         walls.extend(self.leads.iter().map(|b| b.inflate(0.15)));
-        let glyphs = self.glyphs.iter().filter(|(_, n)| *n != net);
-        walls.extend(glyphs.map(|(b, _)| b.inflate(CLEAR)));
+        let keeps = self.keeps.iter().filter(|(_, n)| *n != net);
+        walls.extend(keeps.map(|(b, _)| *b));
         let mut points: Vec<Point> = self.tips.iter().map(|t| t.at).collect();
         for w in self.wires.iter().filter(|w| foreign(w)) {
             points.extend([w.a, w.b]);
@@ -1721,7 +1798,7 @@ impl Canvas {
         nodes.retain(|q| !self.wires.iter().any(|w| w.net != net && w.touches(*q)));
         let tips = c.tips.iter().map(|(t, _)| *t);
         let places: Vec<Point> = tips.chain(nodes).collect();
-        let clear = |q: &&Point| glyph(&at(**q)).is_none_or(|b| self.glyph_clear(&b, net, **q));
+        let clear = |q: &&Point| self.keep_clear(&keep_out(&at(**q)), net, **q);
         let open = |q: &&Point| {
             let ink = draw::draw_label(&at(**q));
             let mut ink = ink.iter().map(|d| d.shape.bounds());
@@ -1732,38 +1809,43 @@ impl Canvas {
             .find(open)
             .or_else(|| places.iter().find(clear));
         let good = good.copied();
-        if good.is_none() {
+        let port = label.kind == LabelKind::Power || label.scope == NetScope::OffPage;
+        if good.is_none() && port {
             self.blocked = Some(net);
         }
         if let Some(position) = good.or(places.first().copied()) {
             let l = at(position);
             let ink = draw::draw_label(&l);
             self.boxes.extend(ink.iter().map(|d| d.shape.bounds()));
-            self.glyphs.extend(glyph(&l).map(|b| (b, net)));
+            self.keeps
+                .extend(keep_out(&l).into_iter().map(|b| (b, net)));
             self.labels.push((l, net));
             self.crowded.push(net);
         }
     }
 
-    /// Whether the drawing `b` of a port at `at` touches no pin or wire of another net.
-    fn glyph_clear(&self, b: &Bounds, net: usize, at: Point) -> bool {
-        let wide = b.inflate(CLEAR);
+    /// Whether no pin, wire, port or label of another net is in the areas of a label at `at`.
+    fn keep_clear(&self, areas: &[Bounds], net: usize, at: Point) -> bool {
+        areas.iter().all(|b| self.area_clear(b, net, at))
+    }
+
+    fn area_clear(&self, b: &Bounds, net: usize, at: Point) -> bool {
         let dot = |q: Point| Bounds::of(&[pos(q)]).inflate(0.01);
-        let over = |q: Point| dot(q).overlaps(&wide);
+        let over = |q: Point| dot(q).overlaps(b);
         let mut wires = self.wires.iter().filter(|w| w.net != net);
         let mut tips = self.tips.iter().filter(|t| t.net != Some(net));
         let mut held = self.holds.iter().filter(|h| h.seg.net != net);
-        let mut glyphs = self.glyphs.iter().filter(|(_, n)| *n != net);
+        let mut keeps = self.keeps.iter().filter(|(_, n)| *n != net);
         // Not the pin the port itself sits on.
         let mut leads = self
             .leads
             .iter()
             .filter(|l| !l.inflate(0.25).overlaps(&dot(at)));
-        !(wires.any(|w| runs_through(&wide, w))
+        !(wires.any(|w| runs_through(b, w))
             || tips.any(|t| over(t.at))
             || held.any(|h| over(h.exit()))
-            || glyphs.any(|(g, _)| g.overlaps(&wide))
-            || leads.any(|l| l.overlaps(&wide)))
+            || keeps.any(|(k, _)| k.overlaps(b))
+            || leads.any(|l| l.overlaps(b)))
     }
 
     /// Draw the shortest free stub with `label` at its end. False when there is none.
@@ -1773,7 +1855,7 @@ impl Canvas {
         };
         self.wires.extend(s.legs);
         self.boxes.extend(s.ink);
-        self.glyphs.extend(s.glyph.map(|b| (b, net)));
+        self.keeps.extend(s.keep.into_iter().map(|b| (b, net)));
         self.labels.push((s.label, net));
         self.holds
             .retain(|h| !c.tips.iter().any(|(t, _)| *t == h.seg.a));
@@ -1855,12 +1937,12 @@ impl Canvas {
                     ..label.clone()
                 };
                 let ink = self.label_clear(&label, net, &legs, crossing)?;
-                let (legs, glyph) = (legs.clone(), glyph(&label));
+                let (legs, keep) = (legs.clone(), keep_out(&label));
                 Some(Stub {
                     legs,
                     label,
                     ink,
-                    glyph,
+                    keep,
                 })
             })
         })
@@ -1908,7 +1990,7 @@ impl Canvas {
         if others.any(|w| w.touches(l.position)) {
             return None;
         }
-        if glyph(l).is_some_and(|b| !self.glyph_clear(&b, net, l.position)) {
+        if !self.keep_clear(&keep_out(l), net, l.position) {
             return None;
         }
         let drawn = draw::draw_label(l);
@@ -1936,13 +2018,21 @@ impl Canvas {
     }
 }
 
-/// Extent of what a port draws besides its name; `None` for a plain net label.
-fn glyph(l: &NetLabel) -> Option<Bounds> {
+/// The areas of a label that no other net may touch: the symbol of a port with some room, and the
+/// box around all it draws, so that no wire passes between the symbol and its name.
+fn keep_out(l: &NetLabel) -> Vec<Bounds> {
     let drawn = draw::draw_label(l);
-    let ink = drawn
+    let symbol = drawn
         .iter()
         .filter(|d| matches!(d.role, Role::PowerPort | Role::PortShape));
-    ink.map(|d| d.shape.bounds()).reduce(Bounds::union)
+    let symbol = symbol.map(|d| d.shape.bounds()).reduce(Bounds::union);
+    let all = drawn.iter().map(|d| d.shape.bounds());
+    let all = all.reduce(Bounds::union);
+    symbol
+        .map(|b| b.inflate(CLEAR))
+        .into_iter()
+        .chain(all)
+        .collect()
 }
 
 // ---- the router
@@ -2214,7 +2304,8 @@ mod tests {
             power_style: Some(PowerStyle::Rail),
             orientation: None,
         };
-        let bar = glyph(&label).expect("a port");
+        let keep = keep_out(&label);
+        assert_eq!(keep.len(), 2);
         let mut c = Canvas {
             tips: vec![pin(g(0, 1), (1, 0), 0), pin(g(20, 1), (-1, 0), 0)],
             ..Canvas::default()
@@ -2224,17 +2315,28 @@ mod tests {
             wires: vec![Seg::new(g(0, 1), g(20, 1), 0)],
             ..c.clone()
         };
-        assert!(!wired.glyph_clear(&bar, 1, g(10, 0)));
+        assert!(!wired.keep_clear(&keep, 1, g(10, 0)));
         assert!(
-            wired.glyph_clear(&bar, 0, g(10, 0)),
+            wired.keep_clear(&keep, 0, g(10, 0)),
             "its own net may touch it"
         );
         assert!(wired.label_clear(&label, 1, &[], true).is_none());
         // The port first: the wire goes around it.
-        c.glyphs.push((bar, 1));
+        c.keeps.extend(keep.iter().map(|b| (*b, 1)));
         assert!(c.link(g(0, 1), (1, 0), 0, WIRE_LIMIT));
         assert!(c.wires.len() > 1);
-        assert!(c.wires.iter().all(|w| !runs_through(&bar, w)));
+        for w in &c.wires {
+            assert!(!keep.iter().any(|b| runs_through(b, w)), "{w:?}");
+        }
+        // Between the symbol of a ground port and its name there is one free grid line.
+        let ground = NetLabel {
+            name: "GND".into(),
+            power_style: Some(PowerStyle::Ground),
+            ..label
+        };
+        let between = Seg::new(g(0, -2), g(20, -2), 0);
+        let mut areas = keep_out(&ground).into_iter();
+        assert!(areas.any(|b| runs_through(&b, &between)));
     }
 
     #[test]

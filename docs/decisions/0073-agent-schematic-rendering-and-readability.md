@@ -26,8 +26,9 @@
     `schematic_readability` (category `validation`; evidence `sch-rNNNNNN.json`).
 - **Added on 2026-12-26:** SCH-016, an error: a pin line, port drawing or label point is closer than
   0.2 mm to a wire, pin or port of another net, so the drawing shows a connection the netlist does not
-  have. The sheet metrics count it as `false_connections`. Like every error of this report it holds the
-  PCB gate for agents (ADR-0083).
+  have; or a wire of another net crosses the box around a port or label and its name. The sheet metrics
+  count it as `false_connections`. Like every error of this report it holds the PCB gate for agents
+  (ADR-0083).
   SCH-013 also accepts, inside a schematic group, a larger part of the group as the one a capacitor
   serves (the bulk capacitor of a connector).
 - **Consequences:**
