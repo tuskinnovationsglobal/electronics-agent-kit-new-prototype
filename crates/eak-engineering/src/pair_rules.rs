@@ -187,7 +187,9 @@ pub fn complete(p: &Project, d: &DiffPairRule) -> Completed {
                 if modelled {
                     out.unreachable = Some(why.clone());
                 }
-                missing = Some(format!("not derivable from the {target} ohm target: missing {why}"));
+                missing = Some(format!(
+                    "not derivable from the {target} ohm target: missing {why}"
+                ));
             }
         }
     }
