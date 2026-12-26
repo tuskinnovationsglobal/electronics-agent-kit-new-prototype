@@ -395,6 +395,7 @@ mod tests {
             distributor: distributor.map(String::from),
             manufacturer: Some("UNI-ROYAL".into()),
             mpn: None,
+            rating: String::new(),
             smd: true,
             placed: 2,
             stock: None,

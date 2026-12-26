@@ -92,6 +92,15 @@ const SPREAD: Nm = 4;
 const STEP: u32 = 2;
 const BEND: u32 = 5;
 const CROSS: u32 = 20;
+/// Ways to draw a block that are tried side by side; the neatest result stays.
+const STYLES: [Style; 6] = [
+    Style::new(RAGGED, 8, CROSS, false),
+    Style::new(RAGGED, 8, CROSS, true),
+    Style::new(2, 8, 3 * CROSS, false),
+    Style::new(RAGGED, 20, 2 * CROSS, false),
+    Style::new(2 * RAGGED, 3, CROSS, true),
+    Style::new(2, 14, CROSS / 2, true),
+];
 /// Longest way round a part to join two of its own pins, instead of naming both (cost).
 const ROUND_LIMIT: u32 = 60;
 /// Free space around a larger part that joins the function of another one, mm.
@@ -675,7 +684,7 @@ fn free_area(next: &Project, sheet: &Sheet) -> (Bounds, Vec<Bounds>) {
             fixed.push(d.shape.bounds());
         }
     }
-    (area.inflate(-1.5), fixed)
+    (area.inflate(-5.0), fixed)
 }
 
 /// The blocks of a unit side by side, the first one left and the others in a column beside it: the
@@ -1920,20 +1929,30 @@ impl<'a> Ctx<'a> {
         let mut best: Option<(Canvas, BTreeSet<usize>)> = None;
         let mut failed = None;
         for gap in GAPS {
-            let mut names = named.clone();
-            let c = match self.build_with(b, &mut names, gap) {
-                Ok(c) => c,
-                Err(e) => {
-                    failed = failed.or(Some(e));
-                    continue;
-                }
+            let draw = |style: Style| -> Result<(Canvas, BTreeSet<usize>), CommandError> {
+                let mut names = named.clone();
+                let c = self.build_with(b, &mut names, gap, style)?;
+                Ok((c, names))
             };
-            let done = c.crowded.is_empty();
-            let bad = |c: &Canvas| (c.blocked.is_some(), c.crowded.len());
-            if best.as_ref().is_none_or(|(o, _)| bad(&c) < bad(o)) {
-                best = Some((c, names));
+            let draw = &draw;
+            let drawn: Vec<_> = std::thread::scope(|s| {
+                let all = STYLES.map(|style| s.spawn(move || draw(style)));
+                all.into_iter()
+                    .map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .collect()
+            });
+            let bad = |c: &Canvas| (c.blocked.is_some(), c.crowded.len(), c.mess());
+            for one in drawn {
+                match one {
+                    Ok((c, names)) => {
+                        if best.as_ref().is_none_or(|(o, _)| bad(&c) < bad(o)) {
+                            best = Some((c, names));
+                        }
+                    }
+                    Err(e) => failed = failed.or(Some(e)),
+                }
             }
-            if done {
+            if best.as_ref().is_some_and(|(c, _)| c.crowded.is_empty()) {
                 break;
             }
         }
@@ -1952,9 +1971,11 @@ impl<'a> Ctx<'a> {
         b: &Block,
         named: &mut BTreeSet<usize>,
         gap: f64,
+        style: Style,
     ) -> Result<Canvas, CommandError> {
         let mut c = Canvas {
             gap,
+            style,
             ..Canvas::default()
         };
         let mut inner: BTreeMap<usize, usize> = BTreeMap::new();
@@ -2063,7 +2084,10 @@ impl<'a> Ctx<'a> {
             });
             let choke = choke.map(|j| rest.remove(j));
             if let Some(i) = choke {
+                // The capacitors have the port of the output.
+                c.mute = rail;
                 self.settle(&mut c, i, None, source)?;
+                c.mute = None;
             }
             self.stand_in_rows(&mut c, &caps, &outline, anchor.nets[k])?;
             if let (Some(n), Some(put)) = (rail, c.placed.iter().find(|q| Some(q.part) == choke)) {
@@ -2084,7 +2108,12 @@ impl<'a> Ctx<'a> {
                     .filter(|n| !c.goals(**n, None).is_empty())
                     .count()
             };
-            let next = (0..rest.len()).max_by_key(|&j| (ready(rest[j]), Reverse(j)));
+            let next = (0..rest.len()).max_by_key(|&j| {
+                (
+                    ready(rest[j]),
+                    Reverse(if style.last { rest.len() - j } else { j }),
+                )
+            });
             let i = rest.remove(next.unwrap_or_default());
             self.settle(&mut c, i, None, source)?;
             // Name a net as soon as its last part is there, while there is room for the label.
@@ -2242,20 +2271,24 @@ impl<'a> Ctx<'a> {
             let at = Point::new(j as Nm * pitch * G, 0);
             let nets = &self.parts[l.part].nets;
             row.put(l.part, &l.outline, at.minus(l.top), l.pose, nets);
-            let (foot, base) = (at.minus(l.top).plus(l.bottom), step(at, DOWN, depth));
-            if foot != base {
-                row.wires.push(Seg::new(foot, base, *ground));
-            }
+            // The lines run one step beyond the pins, where the wires of other parts meet them.
+            let (foot, base) = (at.minus(l.top).plus(l.bottom), step(at, DOWN, depth + 1));
+            let head = step(at, UP, 1);
+            row.wires.push(Seg::new(foot, base, *ground));
+            row.wires.push(Seg::new(at, head, rail));
             if j + 1 < legs.len() {
                 let across = |p: Point, net: usize| Seg::new(p, step(p, DIRS[0], pitch), net);
-                row.wires.push(across(at, rail));
+                row.wires.push(across(head, rail));
                 row.wires.push(across(base, *ground));
             }
         }
         // The ports stand at the end away from the pin.
         let length = (legs.len() as Nm - 1) * pitch;
         let first = Point::new(if out == DIRS[0] { length * G } else { 0 }, 0);
-        for (net, from, way) in [(rail, first, UP), (*ground, step(first, DOWN, depth), DOWN)] {
+        for (net, from, way) in [
+            (rail, step(first, UP, 1), UP),
+            (*ground, step(first, DOWN, depth + 1), DOWN),
+        ] {
             let label = self.label_of(net)?;
             let stub = if label.kind == LabelKind::Power { 1 } else { 2 };
             let position = step(from, way, stub);
@@ -2280,8 +2313,8 @@ impl<'a> Ctx<'a> {
         let mut straight: Vec<(Nm, Point)> = vec![];
         for d in ROW_NEAR..=ROW_WINDOW {
             let at = match out {
-                (1, 0) => near.plus(Point::new(d * G, 0)),
-                (-1, 0) => near.minus(Point::new((d + length) * G, 0)),
+                (1, 0) => near.plus(Point::new(d * G, -G)),
+                (-1, 0) => near.minus(Point::new((d + length) * G, G)),
                 _ => break,
             };
             if !on_grid(at) {
@@ -2296,18 +2329,20 @@ impl<'a> Ctx<'a> {
         }
         straight.sort_unstable();
         for (_, at) in straight {
-            let mut t = c.clone();
-            t.add(row.clone(), at);
-            let end = if out == DIRS[0] {
-                at
-            } else {
-                step(at, DIRS[0], length)
-            };
-            let line = Seg::new(near, end, rail);
-            let free = |w: &Seg| w.net == rail || !segments_intersect(w.a, w.b, near, end);
-            if c.wires.iter().all(free) && !c.over_ink(&line) && t.link(near, out, rail, PATH_LIMIT)
-            {
-                *c = t;
+            let end = step(at, DIRS[0], if out == DIRS[0] { 0 } else { length });
+            let line = Seg::new(near, step(end, UP, 1), rail);
+            let other = |n: Option<usize>| n != Some(rail);
+            let struck = c.wires.iter().any(|w| other(Some(w.net)) && line.joins(w))
+                || c.tips.iter().any(|t| other(t.net) && line.touches(t.at))
+                || c.labels
+                    .iter()
+                    .any(|(l, n)| other(Some(*n)) && line.touches(l.position))
+                || (c.holds.iter()).any(|h| other(Some(h.seg.net)) && line.touches(h.exit()))
+                || c.over_ink(&line);
+            if !struck {
+                c.add(row, at);
+                c.wires.push(line);
+                c.holds.retain(|h| h.seg.a != near);
                 return Ok(true);
             }
         }
@@ -2501,6 +2536,10 @@ impl<'a> Ctx<'a> {
         let across = |r: Rotation| matches!(r, Rotation::R0 | Rotation::R180);
         let small = |q: &&Put| self.parts[q.part].nets.len() == 2;
         let lines: Vec<&Put> = c.placed.iter().filter(small).collect();
+        // How far the pins of the anchor reach to the side the current runs to, mm.
+        let beyond = |s: &Seg| flows * pos(s.b.minus(s.a)).0 > 0.0;
+        let edge = c.corridors.iter().filter(|s| beyond(s));
+        let edge = edge.map(|s| flows * pos(s.a).0).fold(0.0, f64::max);
         for (k, (pose, o)) in poses.iter().enumerate() {
             let reach: Vec<Point> = o.tips.iter().map(|(at, d)| step(*at, *d, 1)).collect();
             let hull = o.hull();
@@ -2533,12 +2572,19 @@ impl<'a> Ctx<'a> {
                         let same = across(q.pose.0) == across(pose.0);
                         same && (q.at.x == at.x || q.at.y == at.y)
                     };
-                    let ragged = !lines.is_empty() && !lines.iter().any(in_line);
+                    // Or hanging on a line with another part at the same height.
+                    let level = o.tips.iter().zip(nets).any(|((tip, out), n)| {
+                        let mut tips = c.tips.iter().filter(|t| n.is_some() && t.net == *n);
+                        out.0 == 0 && tips.any(|t| t.out == *out && t.at.y == tip.y + at.y)
+                    });
+                    let ragged = !lines.is_empty() && !level && !lines.iter().any(in_line);
                     // Current runs from left to right.
-                    let back = flows * cx < 0.0;
-                    let extra = if ragged { RAGGED } else { 0 } + if back { BACKWARDS } else { 0 };
+                    let turned = o.tips.len() == 2 && o.tips[lead].1 .0 as f64 * cx > 0.0;
+                    let back = flows * cx < edge || flows != 0.0 && turned;
+                    let extra =
+                        if ragged { c.style.ragged } else { 0 } + if back { BACKWARDS } else { 0 };
                     out.push(Spot {
-                        cost: cost + 8 * walled as Nm + extra,
+                        cost: cost + c.style.walled * walled as Nm + extra,
                         far: ((cx.abs() + cy.abs()) * 10.0) as Nm,
                         pose: k,
                         at,
@@ -2571,7 +2617,9 @@ impl<'a> Ctx<'a> {
                     continue;
                 };
                 let tip = tip.plus(at);
-                if common {
+                if common && t.mute == Some(n) {
+                    t.hold(tip, *out, HOLD, n);
+                } else if common {
                     let near = !self.follows(part, n);
                     let limit = if near { SUPPLY_LIMIT } else { PATH_LIMIT };
                     if t.link(tip, *out, n, limit) {
@@ -2746,6 +2794,36 @@ struct Stub {
     keep: Vec<Bounds>,
 }
 
+/// What counts how much while a block is drawn.
+#[derive(Clone, Copy)]
+struct Style {
+    /// Cost of a part out of line with the others.
+    ragged: Nm,
+    /// Cost of a part in front of a foreign pin of the anchor.
+    walled: Nm,
+    /// Cost of a wire crossing another one.
+    cross: u32,
+    /// Of parts that are equally well connected the last one goes first.
+    last: bool,
+}
+
+impl Style {
+    const fn new(ragged: Nm, walled: Nm, cross: u32, last: bool) -> Style {
+        Style {
+            ragged,
+            walled,
+            cross,
+            last,
+        }
+    }
+}
+
+impl Default for Style {
+    fn default() -> Style {
+        STYLES[0]
+    }
+}
+
 #[derive(Clone, Default)]
 struct Canvas {
     placed: Vec<Put>,
@@ -2765,9 +2843,28 @@ struct Canvas {
     blocked: Option<usize>,
     /// Free space between a new symbol and anything else, mm.
     gap: f64,
+    style: Style,
+    /// A supply whose port is still to come: its pins are left open.
+    mute: Option<usize>,
 }
 
 impl Canvas {
+    /// How untidy the drawing looks: crossings, corners, names instead of wires, length and size.
+    fn mess(&self) -> Nm {
+        let mut crossings = 0;
+        for (i, a) in self.wires.iter().enumerate() {
+            let over = |b: &&Seg| b.net != a.net && segments_intersect(a.a, a.b, b.a, b.b);
+            crossings += self.wires[i + 1..].iter().filter(over).count();
+        }
+        let long = |s: &Seg| ((s.a.x - s.b.x).abs() + (s.a.y - s.b.y).abs()) / G;
+        let long: Nm = self.wires.iter().map(long).sum();
+        let b = self.extent();
+        let size = ((b.x1 - b.x0 + b.y1 - b.y0) / G_MM) as Nm;
+        let count = |n: usize, each: Nm| n as Nm * each;
+        let names = count(self.labels.len(), 12);
+        count(crossings, 24) + count(self.wires.len(), 2) + names + long + size
+    }
+
     fn extent(&self) -> Bounds {
         let wires = self.wires.iter().map(|w| Bounds::of(&[pos(w.a), pos(w.b)]));
         let tips = self.tips.iter().map(|t| Bounds::of(&[pos(t.at)]));
@@ -3003,6 +3100,7 @@ impl Canvas {
         points.extend(held.map(Hold::exit));
         walls.extend(points.iter().map(|q| Bounds::of(&[pos(*q)]).inflate(0.3)));
         let mut map = Map::new(&grid);
+        map.cross = self.style.cross;
         for b in &walls {
             map.wall(&grid, b);
         }
@@ -3352,6 +3450,8 @@ struct Map {
     right: Vec<bool>,
     up: Vec<bool>,
     passes: Vec<u8>,
+    /// Cost of crossing a wire.
+    cross: u32,
 }
 
 impl Map {
@@ -3361,6 +3461,7 @@ impl Map {
             right: vec![false; n],
             up: vec![false; n],
             passes: vec![0; n],
+            cross: CROSS,
         }
     }
 
@@ -3452,7 +3553,7 @@ impl Map {
                     c += BEND;
                 }
                 if self.passes[next] != 0 {
-                    c += CROSS;
+                    c += self.cross;
                 }
                 let s = 4 * next + to;
                 if c < best[s] {

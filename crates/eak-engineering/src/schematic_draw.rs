@@ -1034,7 +1034,8 @@ fn symbol(p: &Project, s: &SymbolInstance, wires: &[(Point, Point)], sink: &mut 
     own.extend(pins.iter().filter_map(|q| {
         let (_, dy) = q.direction();
         let (x, y) = pos(q.at);
-        let far = |mm: f64| (x, y + dy.signum() * mm);
+        // `direction` points at the body.
+        let far = |mm: f64| (x, y - dy.signum() * mm);
         let exit = Bounds::of(&[far(PORT_FROM), far(PORT_TO)]);
         let wide = Bounds::new(exit.x0 - PORT_HALF, exit.y0, exit.x1 + PORT_HALF, exit.y1);
         (pins.len() > 2 && dy.abs() > 0.5).then_some(wide)

@@ -22,7 +22,7 @@ use eak_core::geom::{point_segment_distance, to_mm};
 use eak_core::*;
 use eak_engineering::netlist::{self, Netlist};
 use eak_engineering::schematic_draw::{self as draw, pos, Bounds};
-use eak_validation::readability;
+use eak_validation::{readability, report::Severity};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,7 +75,12 @@ pub(crate) fn tidy_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, Command
         Err(CommandError::NothingTo(_)) => Err(CommandError::NothingTo(
             "tidy: the sheet is laid out already".into(),
         )),
-        Err(_) => pack_sheet(p, sheet),
+        Err(first) => pack_sheet(p, sheet).map_err(|e| match e {
+            CommandError::Precondition(why) => {
+                CommandError::Precondition(format!("{why}. The layout says: {first}"))
+            }
+            e => e,
+        }),
     }
 }
 
@@ -96,11 +101,15 @@ fn pack_sheet(p: &mut Project, sheet: &Id) -> Result<Applied, CommandError> {
         ));
     }
     prove_unchanged(&before, &netlist::build(&next))?;
-    let errors = |p: &Project| readability::run(p, Some(sheet)).report.errors;
-    let (was, is) = (errors(p), errors(&next));
+    let was = readability::run(p, Some(sheet)).report.errors;
+    let found = readability::run(&next, Some(sheet)).report;
+    let is = found.errors;
     if is > was {
+        let mut worst = found.findings.iter();
+        let worst = worst.find(|f| f.severity == Severity::Error);
+        let worst = worst.map(|f| f.message.as_str()).unwrap_or_default();
         return Err(CommandError::Precondition(format!(
-            "tidy: the new drawing would have {is} readability error(s), the present one has {was}. Nothing was changed"
+            "tidy: the new drawing would have {is} readability error(s), the present one has {was}: {worst}. Nothing was changed"
         )));
     }
     *p = next;
