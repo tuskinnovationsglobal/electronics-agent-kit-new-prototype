@@ -293,12 +293,7 @@ pub(crate) fn order(causes: &mut [Cause]) {
 }
 
 /// The cause a finding has by itself, whatever else the report holds.
-fn own_kind(
-    p: &Project,
-    f: &Finding,
-    off: &BTreeSet<Id>,
-    stitching_pending: bool,
-) -> Option<Kind> {
+fn own_kind(p: &Project, f: &Finding, off: &BTreeSet<Id>, stitching_pending: bool) -> Option<Kind> {
     if let Some(key) = &f.trace.cause_key {
         return Some(Kind::Key(f.rule_id.clone(), key.clone()));
     }
