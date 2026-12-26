@@ -38,6 +38,7 @@ pub(super) fn low_side_switch(b: &mut Builder, q: &LowSideSwitch) -> Result<(), 
     let load = b.port("load", None)?;
     let input = b.port("in", None)?;
     let gate = b.internal("GATE")?;
+    b.carry(load, amps);
     for (net, pin) in [(load, "D"), (gnd, "S"), (gate, "G")] {
         b.join(net, t, &pin_of(&switch, &[pin])?);
     }
@@ -47,6 +48,7 @@ pub(super) fn low_side_switch(b: &mut Builder, q: &LowSideSwitch) -> Result<(), 
     b.chain(gate, vec![r], &[], gnd);
     if let Some(d) = diode {
         let supply = b.port("vload", Some(volts))?;
+        b.carry(supply, amps);
         let d = b.add(d, "flyback diode", None);
         let d = b.link(d, Some("K"))?;
         b.chain(supply, vec![d], &[], load);

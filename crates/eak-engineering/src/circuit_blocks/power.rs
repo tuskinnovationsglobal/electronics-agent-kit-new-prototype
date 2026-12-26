@@ -230,6 +230,11 @@ pub(super) fn buck_converter(b: &mut Builder, q: &BuckConverter) -> Result<(), B
     let coil = b.link(coil, None)?;
     b.chain(sw, vec![coil], &[], output);
 
+    for net in [sw, output] {
+        b.carry(net, iout);
+    }
+    b.note("The input current is not declared: it is highest at the lowest input voltage, which the block does not know. Set it with SetNetCurrent.");
+
     // Output: ripple, and half the load arriving before the loop answers.
     let step = 3.0 * 0.5 * iout / (fsw * 0.05 * vout);
     let wave = ripple / (8.0 * fsw * 0.01 * vout);
@@ -450,6 +455,15 @@ pub(super) fn input_protection(b: &mut Builder, q: &InputProtection) -> Result<(
         b.note("The input side of the P-channel MOSFET is its drain: the body diode points to the load.");
         b.warn(format!("{}: on-resistance and gate voltage limit are not in the library; check loss and gate drive in the datasheet", def.id));
     }
+    let mut path = vec![input, middle];
+    if fused || reverse {
+        path.push(b.port("vout", Some(vin))?);
+    }
+    path.sort_unstable();
+    path.dedup();
+    for net in path {
+        b.carry(net, amps);
+    }
     b.cite("P-channel reverse-polarity switch with gate clamp; fuse at 75 % load; TVS standoff at or above the highest input");
     Ok(())
 }
@@ -524,6 +538,11 @@ pub(super) fn half_bridge(b: &mut Builder, q: &HalfBridge) -> Result<(), BlockEr
         b.chain(nets[out], vec![r], &[], gate);
         let r = b.resistor("gate pull-down", 10e3, drive * drive / 10e3)?;
         b.chain(gate, vec![r], &[], src);
+    }
+    b.carry(supply, amps);
+    b.carry(phase, amps);
+    if source != gnd {
+        b.carry(source, amps);
     }
     let d = b.add(diode, "bootstrap diode", None);
     let d = b.link(d, Some("A"))?;
@@ -647,6 +666,8 @@ pub(super) fn current_sense(b: &mut Builder, q: &CurrentSense) -> Result<(), Blo
     let vs = b.port("vs", Some(supply))?;
     let gnd = b.port("gnd", None)?;
     let (from, to) = (b.port("in", None)?, b.port("out", None)?);
+    b.carry(from, amps);
+    b.carry(to, amps);
     let sense = match part.symbol.pins.len() {
         4 => {
             let sense = [b.internal("SP")?, b.internal("SN")?];

@@ -69,4 +69,6 @@ propose mode it comes with the proposal step.
   `no_connect`. Boot straps are not guessed: take them from the MCU's documentation.
 * A block's power port names its rail but does not feed it (ADR-0105). The block warns when nothing in
   the design feeds the rail yet, and ERC-003 reports it until a connector or regulator does.
+* The power blocks declare the current of the nets they make (`SetNetCurrent`), so that ERC-033 and the
+  copper checks have a figure. On a net the design already had they warn instead: declare its total.
 * A block is not a verified design. Run ERC, and check the values against the datasheets.

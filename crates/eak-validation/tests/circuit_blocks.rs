@@ -795,6 +795,11 @@ fn half_bridge_boots_from_the_phase_and_drives_both_gates() {
     ] {
         assert_eq!(net_of(&e, part, pin), net, "{part}.{pin}");
     }
+    // The current asked for is declared, so that the copper can be sized (ERC-033).
+    let amps = &e.project().constraints.net_currents_a;
+    assert_eq!(amps.get("24V"), Some(&15.0));
+    assert_eq!(amps.get("U1_PHASE"), Some(&15.0));
+    assert_eq!(amps.get("12V"), None);
     assert_no_erc_errors(&e);
 }
 

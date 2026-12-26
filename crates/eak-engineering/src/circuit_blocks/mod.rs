@@ -110,6 +110,8 @@ pub struct PlanNet {
     pub port: Option<String>,
     /// Voltage to declare on the net.
     pub voltage_v: Option<f64>,
+    /// Current to declare on the net, for the nets that carry the block's load.
+    pub current_a: Option<f64>,
     /// The net was in the design before the block.
     pub existing: bool,
     pub pins: Vec<PlanPin>,
@@ -499,12 +501,29 @@ impl<'a> Builder<'a> {
             kind,
             port: None,
             voltage_v: if declared.is_none() { volts } else { None },
+            current_a: None,
             existing: labelled,
             pins: vec![],
             labels: vec![],
             wires: vec![],
         });
         Ok(self.nets.len() - 1)
+    }
+
+    /// `net` carries `amps` of this block's load. A net the design already had may carry more
+    /// than that, so its figure is left to the designer.
+    fn carry(&mut self, net: usize, amps: f64) {
+        let name = self.nets[net].name.clone();
+        let declared = self.p.constraints.net_currents_a.get(&name).copied();
+        match declared {
+            None if !self.nets[net].existing => self.nets[net].current_a = Some(amps),
+            None => self.warn(format!(
+                "net {name} carries {amps} A of this block and has no declared current; declare its total with SetNetCurrent"
+            )),
+            Some(have) => self.warn(format!(
+                "net {name} is declared at {have} A and this block adds up to {amps} A; raise it with SetNetCurrent unless that is included"
+            )),
+        }
     }
 
     /// `<first part>_<suffix>`, or with a number appended when the design already uses it.
@@ -578,6 +597,7 @@ impl<'a> Builder<'a> {
                         kind: NetKind::Signal,
                         port: None,
                         voltage_v: None,
+                        current_a: None,
                         existing: false,
                         pins: vec![],
                         labels: vec![],
