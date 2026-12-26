@@ -504,14 +504,16 @@ fn joining_edit(dir: &Path, p: &Project, f: &Finding) -> Option<Joined> {
             e.actor,
             names.join(" and ")
         );
-        let last = e.revision_after == p.revision;
-        let undo = json!({"tool": "Undo", "arguments": {}});
+        // `Undo` takes back the latest change of whoever calls it (ADR-0125), so it is no call to
+        // run for every reader of the report: the fix names who can.
+        let last = e.revision_after == p.revision && e.kind != EntryKind::Undo;
+        let by = &e.actor;
         let (fix, run) = match run {
             Some(run) => (
                 format!("{what} {} {} parts them again and leaves every pin on the net it had. Deleting another wire can part the names too, but leaves pins on the wrong net.", run["tool"].as_str().unwrap_or(""), run["arguments"]),
                 Some(run),
             ),
-            None if last => (format!("{what} Take it back with Undo."), Some(undo)),
+            None if last => (format!("{what} {by} can take it back with Undo."), None),
             None => {
                 let ids: Vec<String> = drawn.iter().filter_map(|c| c.key.clone()).take(8).collect();
                 (
@@ -777,6 +779,34 @@ mod tests {
             let r = b.erc(json!({"rules": ["ERC-005"]}));
             assert_eq!(r["findings"], json!([]), "{r}");
         }
+    }
+
+    /// Regression: the report offered `Undo` as the call to run. An agent takes back its own latest
+    /// change with it, so a reader who had not made the short would have lost other work.
+    #[test]
+    fn a_short_only_its_author_can_undo_names_the_author_and_offers_no_call() {
+        let mut b = Bench::new();
+        let mut pins = vec![];
+        for (i, net) in ["GND", "5V", "GND", "5V"].into_iter().enumerate() {
+            let y = 50_800_000 + i as i64 * 25_400_000;
+            pins.push(b.resistor("alpha", y, Some(net)).1);
+        }
+        // Two wires, each a short: deleting one of them does not part the names.
+        let steps = json!([
+            {"type": "AddWire", "a": pins[0], "b": pins[1]},
+            {"type": "AddWire", "a": pins[2], "b": pins[3]},
+        ]);
+        b.ok("beta", "Batch", json!({ "commands": steps }));
+        let r = b.erc(json!({"rules": ["ERC-005"]}));
+        let f = &r["findings"][0];
+        assert_eq!(f["introduced_by"], "agent:beta@s-beta", "{r}");
+        assert!(f["run"].is_null(), "{f}");
+        let fix = f["suggested_fix"].as_str().unwrap();
+        let who = "agent:beta@s-beta can take it back with Undo";
+        assert!(fix.contains(who), "{fix}");
+        b.ok("beta", "Undo", json!({}));
+        let r = b.erc(json!({"rules": ["ERC-005"]}));
+        assert_eq!(r["findings"], json!([]), "{r}");
     }
 
     fn entry(op: &str, revision: u64, kind: &str, command: &str, more: Value) -> [SlimEntry; 2] {

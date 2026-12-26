@@ -43,6 +43,11 @@ whose process was killed kept nothing, because the project is written once, when
 `router::with_hooks` hands a run its stop flag, its seed and a place to save. A job runner sets the stop flag
 to end a run early with what it has.
 
+`StitchZones` takes `region` and `dry_run` with the same shapes and meaning. It looks only at pads whose centre
+is inside and at pour islands that reach inside; new vias and tracks lie wholly inside, tracks on the layers of
+the region. What stays open outside is not reported. A dry run says how many vias and tracks it would place and
+where the first vias are.
+
 ## Alternatives
 
 1. Commit after every pass. Rejected: one command would make many revisions and undo steps, and a pass can
