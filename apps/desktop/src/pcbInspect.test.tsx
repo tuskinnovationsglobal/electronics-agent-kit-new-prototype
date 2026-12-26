@@ -58,7 +58,7 @@ function board(): Snapshot {
       ratings: [{ name: "current_max", value: 1.5, unit: "A", source: "datasheet", verified: true }, { name: "voltage_max", value: 50, unit: "V", source: "library", verified: false }],
       symbol: { pins: [{ number: "1", name: "TCK" }, { number: "2", name: "~" }, { number: "3", name: "GND" }] },
     },
-  };
+  } as Snapshot["project"]["library"];
   const cls = { name: "Default", track_width: nm(0.25), clearance: nm(0.2), via_drill: nm(0.3), via_diameter: nm(0.6), nets: [] as string[] };
   s.project.constraints = {
     min_track_width: nm(0.1), min_clearance: nm(0.1), min_drill: nm(0.2), min_annular_ring: nm(0.1), board_edge_clearance: nm(0.2), temp_rise_c: 10,

@@ -10,7 +10,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { mmToNm } from "../editing";
 import { LAYER_COUNTS, layerKey, layerName, stackLayers } from "../layers";
 import { trackEdit, widthFromMm } from "../routeTool";
-import type { Command, CopperLayer, Id, Point, Rotation, Side, Snapshot } from "../types";
+import type { Command, CopperLayer, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { trackLengthNm, viaLayerNames } from "../pcbNet";
 import { moveSymbolsTo } from "../tools/schematic/selection";
@@ -191,7 +191,15 @@ const withAxis = (p: Point, k: "x" | "y", n: number): Point => (k === "x" ? { x:
 const present = <T>(x: T | undefined): x is T => x !== undefined;
 
 /** The project library definition of a placed part (absent in fixtures without a library). */
-const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId];
+/** A definition of the project library, with the fields of it that only the inspector reads. */
+type LibraryPart = NonNullable<Snapshot["project"]["library"]>[string] & {
+  datasheet?: string | null;
+  ratings?: Rating[];
+  footprint?: { name: string };
+  /** Symbol pin number to pad numbers. */
+  pin_map?: Record<string, string[]>;
+};
+const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId] as LibraryPart | undefined;
 /** "Maker MPN" from the part's library definition, or "not set". */
 const mpnText = (s: Snapshot, componentId: string) => {
   const d = defOf(s, componentId);
