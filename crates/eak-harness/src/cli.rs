@@ -28,7 +28,7 @@ OPTIONS (default from the EAK terminal session environment):
   -V, --version         print version, commit and build date (also: eak version)
 
 COMMANDS:
-  tools                         list tools (category, schema)
+  tools [NAME]                  every tool on one line, or the full schema of one
   guide                         print the agent guide
   playbook                      print the engineering playbook and its decision tree
   stage                         the design stage, what holds each gate, what to do next
@@ -262,7 +262,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 _ => usage("gate waive <FINGERPRINT> <REASON>"),
             };
         }
-        "tools" => ("list_tools".into(), json!({})),
+        "tools" => match a(1) {
+            Some(name) => (crate::listing::DESCRIBE.into(), json!({"tool": name})),
+            None => ("list_tools".into(), json!({})),
+        },
         "proposals" => ("proposal_list".into(), json!({})),
         "info" => ("project_info".into(), json!({})),
         "requirements" => ("get_requirements".into(), json!({})),

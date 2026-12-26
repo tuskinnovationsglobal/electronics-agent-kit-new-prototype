@@ -183,7 +183,12 @@ fn intent_schema() -> Value {
 pub fn tool_specs() -> Vec<ToolSpec> {
     use Category::{Design, Discovery, Manufacturing, Read, Simulation, Validation};
     let mut v = vec![
-        plain("list_tools", Discovery, "List every EAK harness tool with its category and JSON input schema (large; find_tools searches it).", empty()),
+        plain(
+            "list_tools",
+            Discovery,
+            "Every EAK tool by category, one line each. describe_tool gives one schema, find_tools searches.",
+            props(json!({"full": {"type": "boolean", "description": "true: every description and input schema (about 450 kB)"}}), &[]),
+        ),
         plain(
             "guide",
             Discovery,
@@ -1113,7 +1118,8 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
         crate::listing::FIND | crate::listing::DESCRIBE | crate::listing::CALL => {
             return crate::listing::dispatch(tool, args)
         }
-        _ => list_tools_json(),
+        _ if args.get("full") == Some(&json!(true)) => list_tools_json(),
+        _ => crate::listing::compact(),
     })
 }
 
@@ -1678,7 +1684,7 @@ fn history(engine: &Engine, since: u64) -> Value {
     })
 }
 
-/// The `list_tools` payload.
+/// The `list_tools` payload with `full`: every description and schema.
 pub fn list_tools_json() -> Value {
     let tools = tool_specs();
     let mut by_cat: Map<String, Value> = Map::new();

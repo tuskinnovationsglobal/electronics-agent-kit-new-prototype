@@ -13,7 +13,7 @@ your agent name and session, and lets EAK's deterministic validators (not you) j
 | MCP (stdio) | `eak mcp` or `eak-mcp` — e.g. `claude mcp add eak -- eak mcp` |
 | Any tool by name | `eak call <TOOL> '<ARGS_JSON>' --json` |
 
-List every tool with `eak tools --json`. MCP `tools/list` shows a core set (ADR-0083): find the rest
+`eak tools` names every tool on one line, `eak tools <NAME>` gives one schema. MCP `tools/list` shows a core set (ADR-0083): find the rest
 with `find_tools`, read a schema with `describe_tool`, and run any tool with `call_tool`. Start the
 server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full reference:
 `docs/ENGINEERING_API.md`.
@@ -21,19 +21,26 @@ server with `--all-tools` or `EAK_MCP_TOOLS=full` to list everything. Full refer
 How to engineer with these tools, and what to do about each kind of finding, is in the playbook:
 `eak playbook`, or `guide {"topic":"playbook"}`.
 
-## Stages and gates (ADR-0083)
+## Stages and gates (ADR-0083, ADR-0102)
 
-`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate and
-which tool to run next. Two gates are enforced for agents:
+`eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate, and in
+`next` the one call to make now: `tool`, `arguments` and `why`. Send it as it is. When `fill_in` is
+present, first replace the values in `<>`: they are figures only the designer knows, and EAK does not
+make them up. Three gates are enforced for agents:
 
 | Gate | Holds | Clear when |
 |---|---|---|
 | `pcb_sync` | `SyncSchematicToPcb` in any form | ERC has run on this schematic, and ERC and readability have no error |
-| `release` | `export_manufacturing {"draft":false}` | ERC and DRC have no error |
+| `routing` | `AutoRoute`, also in a batch | every part is on the board without overlap, the supplies and loaded nets have a voltage and a current, fast pairs have an impedance |
+| `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
-A refusal is `precondition` with `details.gate`, the failing `checks` with the tool to `run`, and the
-findings. Disabling a rule does not open a gate. Only a person can waive `pcb_sync`, in an
-interactive terminal: `eak gate waive <FINGERPRINT> <REASON>`. A new error needs a new decision.
+A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a
+rule does not open a gate. Only a person can waive, in an interactive terminal:
+`eak gate waive <FINGERPRINT> <REASON>`. That covers `pcb_sync` findings, and release checks that could
+not run; a failing release check cannot be waived.
+
+Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
+there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call.
 
 ## Project context
 
@@ -255,15 +262,16 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    port (the PWR_FLAG equivalent) on the connector pin of every external rail and of GND:
    `{"type":"LabelPin","symbol_id":"<J1>","pin":"1","name":"VBUS","kind":"power"}`. Otherwise
    ERC-003 reports "nothing drives it"; its fix text names the exact command.
-2. `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace`, `render_board` (look at the placement and fix it),
-   then `AutoRoute` (signals and power) and `render_board` again.
+2. `SetBoardOutline`, `SyncSchematicToPcb`, `AutoPlace`, `render_board` (look at the placement and fix it).
+   Keep copper out from under antennas (`AddRegion`) and pour the plane layers (`AddZone`) before you
+   route. Then `AutoRoute` and `render_board` again.
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted.
-3. Pour GND on **every** copper layer (`AddZone` per layer over the board), then
+3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then
    `StitchZones {"net":"GND"}`: escape via + short track for each GND SMD pad the pour of its
    own layer does not reach, and a stitching via for each pour island without one. Islands that
    touch no GND copper are dropped from the fill as dead copper.
-4. `run_check all`, then `run_gates`; fix what they report and repeat. Nothing here certifies
+4. `run_check all`; fix what it reports, supply what `not_checked` asks for, and repeat. Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's
    capabilities (1-2 layers); `"eak_multilayer"` holds a 3-6 layer board to EAK's own defaults,
    which are no fabricator's figures. Without the argument the profile the project declares (`SetManufacturing`,

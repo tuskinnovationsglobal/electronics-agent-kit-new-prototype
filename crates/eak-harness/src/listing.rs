@@ -19,35 +19,41 @@ const FOUND: usize = 15;
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
     ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision."),
-    ("design_stage", "The stage the design is in, what holds each gate, and the tool to run next."),
+    ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
-    ("list_library_components", "Search or list the parts in the library. Never invent a part."),
     ("get_component", "One part: pins, footprint, pin map, ratings, provenance."),
+    ("import_kicad_part", "Add a part the library lacks from KiCad files the person supplies."),
     ("AddSheet", "Add a sheet. One function per sheet."),
+    ("SetSheetSize", "Set a sheet's paper size."),
     ("list_circuit_blocks", "Ready circuits add_circuit_block can draw, with their required parameters."),
     ("add_circuit_block", "Draw a ready circuit with computed values. Parameters: call_tool describe_circuit_block."),
     ("PlaceSymbol", "Place a part on a sheet, on the 2.54 mm grid."),
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("TidySheet", "Re-arrange one sheet and redraw its wires; the netlist does not change."),
     ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-016 with location and fix. Errors hold the PCB gate."),
-    ("run_check", "Run erc, drc, mech, dfm or all, with findings and suggested fixes. No errors does not prove the design correct."),
+    ("run_check", "Run erc, drc, mech, dfm or all: findings with fixes, and in not_checked what could not be judged."),
     ("SetBoardOutline", "Set the board outline polygon."),
+    ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
+    ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),
+    ("SetNetCurrent", "Declare a net's highest current. Track width and via count follow from it."),
+    ("SetDiffPair", "Declare a differential pair and its impedance before routing."),
+    ("UpsertNetClass", "Width, clearance, via and impedance for a group of nets."),
     ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),
     ("AutoPlace", "Place the footprints inside the outline: a starting point to correct."),
     ("MoveFootprint", "Move, rotate or flip one footprint."),
     ("render_board", "Draw the board to PNG and SVG files. Look at the picture after placement and after routing."),
+    ("AddRegion", "Keep copper or parts out of an area: antennas, isolation gaps, mounting."),
+    ("AddZone", "Pour copper for a net on one layer. Planes before routing, outer ground after."),
+    ("StitchZones", "Tie pours and pads together with vias."),
     ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
-    ("AutoRoute", "Route the remaining nets, or only the nets named."),
-    ("run_gates", "Fail-closed board gates; only PASS passes, and unknown is not a pass."),
-    ("export_manufacturing", "Compile the output package. draft false is refused until ERC and DRC are clean."),
+    ("AutoRoute", "Route the remaining nets, or only the nets named. Held until placement and net data are there."),
+    ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
     ("Undo", "Undo the latest change."),
     ("save_checkpoint", "Save a named snapshot before a risky step."),
-    ("proposal_submit", "Propose mode: hand your proposal to the person who applies it."),
     ("guide", "The harness guide, or with topic playbook the engineering playbook and decision tree."),
     (FIND, "Search every EAK tool by keyword. Most tools are not in this list."),
     (DESCRIBE, "The full description and input schema of one tool."),
@@ -146,6 +152,31 @@ fn score(t: &ToolSpec, query: &[String]) -> usize {
 
 fn first_sentence(s: &str) -> &str {
     s.split_once(". ").map_or(s, |(first, _)| first)
+}
+
+/// Every tool on one line: name, purpose, required arguments.
+pub(crate) fn compact() -> Value {
+    let mut by_category: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let specs = crate::tools::tool_specs();
+    for t in &specs {
+        let about: String = first_sentence(&t.description).chars().take(110).collect();
+        let required: Vec<&str> = t.input_schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|k| *k != "expected_revision")
+            .collect();
+        let needs = match required.is_empty() {
+            true => String::new(),
+            false => format!(" [needs {}]", required.join(", ")),
+        };
+        let category = json!(t.category).as_str().unwrap_or("").to_string();
+        let line = format!("{}: {about}{needs}", t.name);
+        by_category.entry(category).or_default().push(line);
+    }
+    json!({"count": specs.len(), "by_category": by_category,
+           "next": "describe_tool {\"tool\":\"<name>\"} (eak tools <name>) gives the input schema; every design tool also needs expected_revision"})
 }
 
 fn find(query: &str) -> Value {
@@ -298,6 +329,21 @@ mod tests {
         let (_, bytes) = size(false);
         assert!(bytes < 40_000, "{bytes} bytes");
         assert_eq!(size(true).0, crate::tools::tool_specs().len());
+    }
+
+    /// Regression: `eak tools` printed about 450 kB and a small-context agent lost its task.
+    #[test]
+    fn the_tool_overview_fits_in_a_small_context() {
+        let v = compact();
+        assert!(v.to_string().len() < 40_000, "{} bytes", v.to_string().len());
+        let lines: usize = v["by_category"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|a| a.as_array().unwrap().len())
+            .sum();
+        assert_eq!(lines, crate::tools::tool_specs().len());
+        assert!(v.to_string().contains("SetNetCurrent: "));
     }
 
     #[test]

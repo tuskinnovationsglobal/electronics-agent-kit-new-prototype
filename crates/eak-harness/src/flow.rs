@@ -479,6 +479,17 @@ fn outer_pour(p: &Project) -> Option<Step> {
     Some(Step::new("pour", "Batch", args, why))
 }
 
+/// A multilayer board in which no layer is a plane: every signal lacks its return path.
+fn stackup_step(p: &Project) -> Option<Step> {
+    let layers = &p.pcb.board.stackup.layers;
+    if layers.len() < 4 || layers.iter().any(|l| l.kind == LayerKind::Plane) {
+        return None;
+    }
+    let args = json!({"count": layers.len(), "reset": true});
+    let why = format!("all {} copper layers are signal layers: no signal has a return path beside it. This takes EAK's stack-up for {} layers, with planes; use SetStackup for one of your own", layers.len(), layers.len());
+    Some(Step::new("engineering_data", "SetLayerCount", args, why))
+}
+
 /// The fabrication profile the project declares, when EAK has data for it.
 pub(crate) fn declared_profile(p: &Project) -> Option<dfm::FabProfile> {
     known_profile(&p.manufacturing.fabricator_profile)
@@ -514,8 +525,9 @@ fn profile_step(p: &Project) -> Option<Step> {
     Some(Step::new("engineering_data", "SetManufacturing", args, why))
 }
 
-/// Data a release needs beyond what the router needs.
-fn release_data(p: &Project) -> Option<Step> {
+/// The data that would let the checks behind the release run: one call for each group of UNKNOWNs.
+pub(crate) fn release_data(p: &Project) -> Vec<Step> {
+    let mut out = vec![];
     let c = &p.constraints;
     let all: Vec<String> = nets(p).into_iter().collect();
     let volts: Vec<String> = all
@@ -533,7 +545,7 @@ fn release_data(p: &Project) -> Option<Step> {
     if !commands.is_empty() {
         let args = json!({"commands": commands, "label": "Declare nets"});
         let why = format!("clearance, rating and current checks are UNKNOWN for want of a voltage on {} net(s) and a current on {} net(s). Give the highest value each net sees; if you do not know one, ask, and export a draft meanwhile", volts.len(), amps.len());
-        return Some(Step::new("release_data", "Batch", args, why).fill(&["volts", "amps"]));
+        out.push(Step::new("release_data", "Batch", args, why).fill(&["volts", "amps"]));
     }
     let undropped: Vec<String> = gates::power_nets(p)
         .into_iter()
@@ -549,15 +561,15 @@ fn release_data(p: &Project) -> Option<Step> {
                           "insulation": c.insulation, "enclosure": c.enclosure});
         let why = format!("DRC-028 cannot judge the voltage drop: no allowed drop for {}. The call replaces every engineering input, so it repeats the present ones", listed(&undropped));
         let step = Step::new("release_data", "SetEngineeringInputs", args, why);
-        return Some(step.fill(&["net_max_drop_v"]));
+        out.push(step.fill(&["net_max_drop_v"]));
     }
     if c.max_component_height.is_none() {
         let args = json!({"max_component_height": "<nm>"});
         let why = "no height limit is declared, so mechanical fit is UNKNOWN; take it from the enclosure";
         let step = Step::new("release_data", "SetDesignRules", args, why);
-        return Some(step.fill(&["max_component_height"]));
+        out.push(step.fill(&["max_component_height"]));
     }
-    None
+    out
 }
 
 /// The first error of `r` with the call that fixes it, or the check that shows it.
@@ -615,10 +627,8 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     if p.pcb.board.outline.len() < 3 {
         return outline_step(p);
     }
-    if let Some(s) = missing_data(p, None).into_iter().next() {
-        return s;
-    }
-    if let Some(s) = profile_step(p) {
+    let data = missing_data(p, None).into_iter().next();
+    if let Some(s) = stackup_step(p).or(data).or_else(|| profile_step(p)) {
         return s;
     }
     let absent = facts.board_findings("DRC-011").len();
@@ -651,7 +661,7 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
         return s;
     }
     if !clear {
-        if let Some(s) = release_data(p) {
+        if let Some(s) = release_data(p).into_iter().next() {
             return s;
         }
     }
@@ -702,6 +712,7 @@ pub(crate) fn routing_holds(p: &Project, only: Option<&[String]>) -> Vec<Step> {
         out.push(Step::new("sync", "SyncSchematicToPcb", json!({}), why));
     }
     out.extend(placement(p, &facts, ""));
+    out.extend(stackup_step(p));
     out.extend(missing_data(p, only));
     out
 }
@@ -780,6 +791,7 @@ impl Release {
             "failing": self.failing,
             "blocked_by": self.reasons.iter().take(20).collect::<Vec<_>>(),
             "blocked_by_total": self.reasons.len(),
+            "supply": release_data(p).iter().map(|s| s.json(p)).collect::<Vec<_>>(),
             "findings": first.map(|f| finding_json(p, f)).collect::<Vec<_>>(),
             "findings_total": self.errors.len(),
             "fingerprint": self.fingerprint,
@@ -1053,6 +1065,41 @@ mod tests {
         assert_eq!(raw["error"]["code"], "invalid_arguments", "{raw}");
         b.ok("Batch", filled(&offered));
         b.ok("AutoRoute", json!({}));
+    }
+
+    /// Regression: a 16-layer stack of signal layers was accepted and no check said a word.
+    #[test]
+    fn a_multilayer_board_needs_a_plane() {
+        let mut p = Project::new("planes");
+        p.pcb.board.stackup = eak_core::Stackup::template(4, 1_600_000, "FR-4", 4.5);
+        assert!(stackup_step(&p).is_none());
+        for l in &mut p.pcb.board.stackup.layers {
+            l.kind = LayerKind::Signal;
+        }
+        let s = stackup_step(&p).unwrap();
+        assert_eq!(s.call(&p)["arguments"]["count"], 4);
+    }
+
+    /// What a tester's board did not ask: a terminal, a relay and a power transistor carry a load
+    /// whatever their nets are called; a pull-up does not.
+    #[test]
+    fn nets_on_load_parts_need_an_answer() {
+        let mut b = Bench::new();
+        for (part, x, net) in [
+            ("CONN_1x02_P2.54", 101_600_000_i64, "SIG"),
+            ("R_0603", 127_000_000, "SIG"),
+        ] {
+            let at = json!({"x": x, "y": 101_600_000});
+            let r = b.ok("PlaceSymbol", json!({"component_id": part, "position": at}));
+            let id = r["created"][0].clone();
+            b.ok("LabelPin", json!({"symbol_id": id, "pin": "1", "name": net}));
+        }
+        let mut p = b.e.project().clone();
+        assert!(loaded_nets(&p).is_empty(), "a pin header carries a signal");
+        p.library.get_mut("CONN_1x02_P2.54").unwrap().name = "Screw terminal 2 way".into();
+        assert_eq!(loaded_nets(&p), ["SIG"]);
+        assert_eq!(missing_data(&p, None)[0].tool, "Batch");
+        assert!(missing_data(&p, Some(&["OTHER".to_string()])).is_empty());
     }
 
     #[test]
