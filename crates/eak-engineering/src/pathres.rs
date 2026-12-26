@@ -15,16 +15,16 @@
 use crate::copper::{self, CopperItem, Core, ItemKind, ZoneFill};
 use crate::power::{copper_resistance_ohm, copper_thickness_from_oz, COPPER_UM_PER_OZ};
 use crate::verify::Verdict;
-use eak_core::{CopperLayer, Id, PinType, Point, Project};
+use eak_core::{CopperLayer, FootprintInstance, Id, PinType, Point, Project};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub const SOURCE_PATH: &str = "R = ρ(T)·L/(w·t) per track piece and ρ(T)·h/(π·(d+tp)·tp) per via barrel (ρ20 = 1.7241e-8 Ω·m, α20 = 0.00393/K, IEC 60028 annealed copper; T = ambient + allowed rise), effective resistance of the copper network source pad → sink pad; drop V = I·R (Ohm's law) with the whole net current on each sink path";
+pub const SOURCE_PATH: &str = "R = ρ(T)·L/(w·t) per track piece and ρ(T)·h/(π·(d+tp)·tp) per via barrel (ρ20 = 1.7241e-8 Ω·m, α20 = 0.00393/K, IEC 60028 annealed copper; T = ambient + allowed rise), effective resistance of the copper network source pad → sink pad; drop V = I·R (Ohm's law) with the whole net current on each sink path, and where that is above the allowed drop, V at each load = Σ Z·I over the currents of the loads (SetPinCurrent)";
 
 pub const LIMITATIONS: &[&str] = &[
     "Voltage drop (DRC-028): pads are equipotential (pad copper and THT barrels carry no resistance); track length runs along the centre line to the point nearest each contact, so ends inside pads are counted; DC only",
     "Voltage drop (DRC-028): where two different tracks overlap (a jog shorter than the track width) they join at their closest centre-line points, so up to about one width of copper per such jog is not counted",
-    "Voltage drop (DRC-028): the whole net current is taken through each sink path, an upper bound when the load is shared between sinks; plated copper is a few percent more resistive than the annealed-copper model",
+    "Voltage drop (DRC-028): a net passes when even its whole current to its farthest pad stays within the allowed drop. Otherwise each load is judged by what the loads draw: declared pin currents, the undeclared rest in the best and the worst split, the pins of one part in equal shares. Plated copper is a few percent more resistive than the annealed-copper model",
 ];
 
 /// Resistance from one pad (set) to another along the net's copper.
@@ -83,6 +83,23 @@ impl Dsu {
             self.0[ra] = rb;
         }
     }
+}
+
+/// `U1.3`, for messages.
+pub(crate) fn pad_label(p: &Project, part: &str, pad: &str) -> String {
+    let fp = p.pcb.footprints.get(part);
+    format!("{}.{pad}", fp.map_or(part, |f| f.refdes.as_str()))
+}
+
+/// Where `pad` of the footprint `part` is on the board.
+pub(crate) fn pad_at(p: &Project, part: &str, pad: &str) -> Point {
+    let at = |fp: &FootprintInstance| {
+        let def = p.library.get(&fp.component_id)?;
+        let pad = def.footprint.pads.iter().find(|x| x.number == pad)?;
+        Some(p.pad_position(fp, pad))
+    };
+    let fp = p.pcb.footprints.get(part);
+    fp.and_then(at).unwrap_or_default()
 }
 
 type F2 = (f64, f64);
@@ -168,7 +185,7 @@ fn power_out_pads(p: &Project) -> Vec<(Id, String, String)> {
 }
 
 /// Pads of `net` on the power-output pins of each part, by footprint id.
-fn source_pads(p: &Project, net: &str) -> BTreeMap<Id, Vec<String>> {
+pub(crate) fn source_pads(p: &Project, net: &str) -> BTreeMap<Id, Vec<String>> {
     let mut out: BTreeMap<Id, Vec<String>> = BTreeMap::new();
     for (fp, pad, _) in power_out_pads(p).into_iter().filter(|x| x.2 == net) {
         out.entry(fp).or_default().push(pad);
@@ -574,14 +591,7 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
     if pad_node.len() < 2 {
         return Err(unknown("net has fewer than two pads: no path to evaluate"));
     }
-    let label = |(fp, pad): &(Id, String)| {
-        let refdes = p
-            .pcb
-            .footprints
-            .get(fp)
-            .map_or(fp.as_str(), |f| f.refdes.as_str());
-        format!("{refdes}.{pad}")
-    };
+    let label = |(fp, pad): &(Id, String)| pad_label(p, fp, pad);
     let sources = source_pads(p, net);
     let mut source: Option<Vec<(Id, String)>> = None;
     if let (1, Some((fp, pads))) = (sources.len(), sources.iter().next()) {
@@ -649,24 +659,12 @@ pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
             "network solver did not converge".to_string(),
         )
     };
-    let path = |from: String, k: &(Id, String), r: f64| {
-        let at = p
-            .pcb
-            .footprints
-            .get(&k.0)
-            .and_then(|f| {
-                let def = p.library.get(&f.component_id)?;
-                let pad = def.footprint.pads.iter().find(|x| x.number == k.1)?;
-                Some(p.pad_position(f, pad))
-            })
-            .unwrap_or_default();
-        PadPath {
-            from,
-            to: label(k),
-            to_footprint: k.0.clone(),
-            at,
-            resistance_ohm: r,
-        }
+    let path = |from: String, k: &(Id, String), r: f64| PadPath {
+        from,
+        to: label(k),
+        to_footprint: k.0.clone(),
+        at: pad_at(p, &k.0, &k.1),
+        resistance_ohm: r,
     };
     let mut paths = vec![];
     if let Some(keys) = &source {
@@ -710,7 +708,7 @@ mod tests {
     use super::*;
     use crate::power::{ALPHA_CU_20C_PER_K, RHO_CU_20C_OHM_M};
     use eak_core::geom::mm;
-    use eak_core::{FootprintInstance, Rotation, Side, Stackup, Track, Via};
+    use eak_core::{Rotation, Side, Stackup, Track, Via};
 
     /// ρ at 25 °C ambient + 10 °C rise = 35 °C (hand formula, IEC 60028 constants).
     fn rho35() -> f64 {

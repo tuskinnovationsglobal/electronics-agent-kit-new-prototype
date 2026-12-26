@@ -23,6 +23,8 @@ pub struct Standing<'a> {
     pub area: Area,
     pub cavity: Option<Cavity>,
     pub height: Option<Nm>,
+    /// The height was read from a name or a description, not from a drawing.
+    pub height_assumed: bool,
 }
 
 impl<'a> Standing<'a> {
@@ -66,6 +68,7 @@ impl<'a> Standing<'a> {
                 headroom: c.headroom,
             }),
             height: def.body_height,
+            height_assumed: def.body_height_assumed,
         }
     }
 }
@@ -88,6 +91,14 @@ pub enum Clash {
         inner: Id,
         missing: Vec<&'static str>,
     },
+    /// `inner` stands inside `outer` and fits if its height is what a name or a description says.
+    /// Nobody confirmed that, so no check may take it for a fit.
+    Assumed {
+        outer: Id,
+        inner: Id,
+        height: Nm,
+        clear_height: Nm,
+    },
 }
 
 /// Two parts in each other's way.
@@ -103,7 +114,7 @@ pub struct Meeting {
 impl Meeting {
     /// Shown to be wrong, not only unknown.
     pub fn is_error(&self) -> bool {
-        !matches!(self.clash, Clash::Unknown { .. })
+        !matches!(self.clash, Clash::Unknown { .. } | Clash::Assumed { .. })
     }
 
     /// What is wrong, naming the parts by reference; `what` is "courtyards" or "3D bodies".
@@ -135,6 +146,18 @@ impl Meeting {
                 name(inner),
                 name(outer),
                 missing.join(" and no ")
+            ),
+            Clash::Assumed {
+                outer,
+                inner,
+                height,
+                clear_height,
+            } => format!(
+                "{} stands inside {}, which leaves {:.2} mm, and whether it fits is unknown: its height of {:.2} mm was read from a name or description; state the height of its datasheet",
+                name(inner),
+                name(outer),
+                to_mm(*clear_height),
+                to_mm(*height)
             ),
         }
     }
@@ -169,7 +192,13 @@ pub fn meeting(a: &Standing, b: &Standing) -> Option<Meeting> {
         };
         let (o, i) = (outer.id.to_string(), inner.id.to_string());
         let clash = match (inner.height, clear) {
-            (Some(h), Some(c)) if h < c => continue,
+            (Some(h), Some(c)) if h < c && !inner.height_assumed => continue,
+            (Some(height), Some(clear_height)) if height < clear_height => Clash::Assumed {
+                outer: o,
+                inner: i,
+                height,
+                clear_height,
+            },
             (Some(height), Some(clear_height)) => Clash::TooTall {
                 outer: o,
                 inner: i,
