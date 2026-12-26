@@ -239,9 +239,16 @@ pub(crate) fn status(engine: &Engine) -> Value {
     sync["waiver"] = json!(waived);
     let mut release = rel.json(p);
     release["waiver"] = json!(accepted);
+    // A budget is for planning: once every part stands on the board, the placement answers it.
+    let planning = !p.schematic.symbols.is_empty()
+        && (p.pcb.footprints.is_empty() || !p.unplaced().is_empty());
+    let budget = planning.then(|| eak_engineering::area_budget::budget(p));
+    let warnings = budget.as_ref().map_or(vec![], |b| b.warnings.clone());
     json!({
         "revision": p.revision,
         "stage": stage,
+        "warnings": warnings,
+        "area_budget": budget,
         "last_long_call": long_call(engine),
         "next": next.json(p),
         "controlled_impedance": impedance_layers(p),
@@ -449,6 +456,30 @@ mod tests {
         assert_eq!(r["error"]["code"], "precondition", "{r}");
         assert!(r["error"]["details"]["proposal_id"].is_string(), "{r}");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Regression: a board too small for its parts was found out after the synchronisation.
+    #[test]
+    fn the_stage_says_before_the_synchronisation_that_the_parts_do_not_fit() {
+        let stage = |w: f64, h: f64| {
+            let p = eak_runtime::fixtures::parts_on_sheets(60, 3, w, h);
+            status(&Engine::in_memory(p))
+        };
+        let s = stage(20.0, 15.0);
+        let b = &s["area_budget"];
+        assert_eq!(b["fit"], "too_small", "{b}");
+        assert_eq!(b["sheets"].as_array().unwrap().len(), 3);
+        assert!(b["sheets"][0]["total_mm2"].as_f64().unwrap() > 0.0, "{b}");
+        let warning = s["warnings"][0].as_str().unwrap();
+        assert!(
+            warning.contains("enlarge the board to at least"),
+            "{warning}"
+        );
+        let size = &b["smallest_board_top_only_mm"];
+        let (w, h) = (size[0].as_f64().unwrap(), size[1].as_f64().unwrap());
+        let s = stage(w, h);
+        assert_eq!(s["area_budget"]["fit"], "fits", "{s}");
+        assert_eq!(s["warnings"], json!([]));
     }
 
     #[test]

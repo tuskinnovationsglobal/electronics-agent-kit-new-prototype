@@ -12,6 +12,7 @@ use crate::tools::{find_spec, Category, ErrorCode, Fail};
 use eak_core::geom::{point_in_polygon, to_mm};
 use eak_core::pcb_objects::RegionObject;
 use eak_core::{CopperLayer, CourtyardLoop, LayerKind, Point, Project};
+use eak_engineering::area_budget::Fit;
 use eak_engineering::courtyards::{self, Clash};
 use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
 use eak_engineering::{netlist, power, power_path, routing_intel, sinks};
@@ -745,7 +746,11 @@ pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) 
     let absent = facts.board_findings("DRC-011").len();
     let differ = facts.board_findings("DRC-010").len();
     if p.pcb.footprints.is_empty() || (last != "SyncSchematicToPcb" && absent + differ > 0) {
-        let why = format!("the schematic is verified and the board does not follow it yet ({absent} part(s) missing, {differ} with other nets)");
+        let mut why = format!("the schematic is verified and the board does not follow it yet ({absent} part(s) missing, {differ} with other nets)");
+        let budget = eak_engineering::area_budget::budget(p);
+        if budget.fit == Fit::TooSmall {
+            why = format!("{why}. Settle the board size first: {}", budget.warnings[0]);
+        }
         return Step::new("sync", "SyncSchematicToPcb", json!({}), why);
     }
     if let Some(s) = placement(p, facts, &last).or_else(|| planes(p)) {

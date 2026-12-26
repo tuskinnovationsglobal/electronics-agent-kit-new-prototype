@@ -207,7 +207,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, until every part is placed an area_budget (do the parts fit the board), and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type as used here, declared_use, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -222,7 +222,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("list_footprints", Read, "PCB footprints with position, rotation, side, lock state and every pad (absolute position, size, shape, drill, net).", empty()),
-        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones and design-rule constraints (lengths in integer nm).", empty()),
+        spec("get_board", Read, "Board geometry: outline, stackup, tracks, vias, zones, floorplan zones and design-rule constraints (lengths in integer nm).", empty()),
         spec("get_connectivity", Read, "Physical copper connectivity of the PCB: per-net copper groups (1 = connected), shorts, and the ratsnest of unrouted pad pairs.", empty()),
         spec("get_history", Read, "Committed revisions from the operation journal (actor, command, revision before/after), harness tool calls, and stored validation evidence.", props(json!({"since_revision": {"type": "integer", "minimum": 0, "description": "only entries after this revision"}}), &[])),
     ];
@@ -1835,6 +1835,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "tracks": p.pcb.tracks.values().collect::<Vec<_>>(),
             "vias": p.pcb.vias.values().collect::<Vec<_>>(),
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
+            "floor_zones": p.pcb.floor_zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
             "axes": AXES,

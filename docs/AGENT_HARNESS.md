@@ -26,7 +26,10 @@ How to engineer with these tools, and what to do about each kind of finding, is 
 `eak stage --json` (tool `design_stage`) shows where the design stands, what holds each gate, and in
 `next` the one call to make now: `tool`, `arguments` and `why`. Send it as it is. When `fill_in` is
 present, first replace the values in `<>`: they are figures only the designer knows, and EAK does not
-make them up. Three gates are enforced for agents:
+make them up. Until every part has a place, `area_budget` compares the courtyard area of each sheet with
+the board (full at 70 %); settle a size in `warnings` **before** you synchronise and place (ADR-0132).
+`UpsertFloorZone` plans a part of the board for the parts of some sheets; the budget and
+`analyze_placement` then follow the floorplan. Three gates are enforced for agents:
 
 | Gate | Holds | Clear when |
 |---|---|---|
@@ -245,8 +248,8 @@ copy with your proposal applied. The rule table is at the top of
 DRC tells you what breaks a rule, not whether the placement makes sense. Render the board and open
 the pictures **after placement** and again **after routing**:
 
-1. `eak render-board [VIEW] --json` (tool `render_board {view?, formats?, highlight_nets?,
-   show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
+1. `eak render-board [VIEW] --json` (tool `render_board {view?, region?, nets?,
+   include_unplaced?, formats?, highlight_nets?, show_ratsnest?, show_drc?, png_size?}`) writes SVG and PNG files to `output/board-rev-N/` and
    returns their paths, the board's bounding box and, per view, the `tracks`, `vias`, `zones` and
    `holes` drawn and the number of `unrouted` connections on the whole board. A later render of the
    same view and revision replaces the file.
@@ -255,6 +258,8 @@ the pictures **after placement** and again **after routing**:
    `layer:drills`. The bottom view and single bottom layers are mirrored: they show the board from
    below. The rulers give board coordinates in millimetres in every view, so you can read a
    position off the picture and use it in a command.
+   The picture shows the board; parts that still wait beside it are listed in `unplaced`, by sheet.
+   To look closer give a `region` (`[x0, y0, x1, y1]`, nm, y up) or `nets` to crop to.
 3. After placement look for parts off the board or on top of each other, connectors away from
    their edge, decoupling capacitors far from their pins, and long or crossing dashed yellow lines
    (unrouted connections). Move parts and render again before you route.

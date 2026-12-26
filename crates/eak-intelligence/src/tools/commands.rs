@@ -692,6 +692,18 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["footprint_id", "position"],
             ),
         ),
+        MoveFootprints { .. } => (
+            D::Pcb,
+            "Move several footprints as one, keeping their arrangement: turned about the middle of the box around them, then shifted. All or none: a locked one refuses. Tracks are not dragged. Turns are in quarters.",
+            obj(
+                &[
+                    ("footprint_ids", array(id("footprint id"), "the footprints to move together")),
+                    ("by", point("shift in x and y (y up)")),
+                    ("rotate", nullable(rotation())),
+                ],
+                &["footprint_ids", "by"],
+            ),
+        ),
         SetFootprintLocked { .. } => (
             D::Pcb,
             "Lock or unlock a footprint.",
@@ -827,6 +839,46 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
             D::Pcb,
             "Delete a keep-out or constraint region.",
             obj(&[("region_id", id("region id"))], &["region_id"]),
+        ),
+        UpsertFloorZone { .. } => (
+            D::Pcb,
+            "Plan the floor: name a part of the board for the parts of some sheets, with an owner. Replaces the zone of the same name. design_stage and analyze_placement compare each zone with the area its sheets need and name parts that stand outside. It restricts neither copper nor parts (AddRegion does).",
+            obj(
+                &[
+                    ("name", string("zone name, unique on the board")),
+                    ("outline", points("zone outline (simple polygon)")),
+                    ("owner", nullable(string("person or agent responsible"))),
+                    ("sheets", array(string("sheet id or name"), "sheets whose parts belong here; a sheet may be in several zones")),
+                ],
+                &["name", "outline"],
+            ),
+        ),
+        DeleteFloorZone { .. } => (
+            D::Pcb,
+            "Remove a floorplan zone. Parts and copper stay.",
+            obj(&[("zone", string("zone name or id"))], &["zone"]),
+        ),
+        SetCourtyardFillLimit { .. } => (
+            D::Constraints,
+            "Set how full of courtyards the board or a floorplan zone may be before the area budget calls it full, in percent of one side; null = EAK's default of 70.",
+            obj(
+                &[("percent", nullable(json!({"type": "number", "description": "above 0, at most 100"})))],
+                &["percent"],
+            ),
+        ),
+        EditPcbText { .. } => (
+            D::Pcb,
+            "Change the wording, size, stroke width or layer of a board text; omitted fields keep their value.",
+            obj(
+                &[
+                    ("text_id", id("PCB text id")),
+                    ("text", nullable(string("one line of text"))),
+                    ("size", nullable(nm("character height"))),
+                    ("stroke_width", nullable(nm("stroke width; 0 = 0.16 mm"))),
+                    ("layer", nullable(draw_layer())),
+                ],
+                &["text_id"],
+            ),
         ),
         AddPcbText { .. } => (
             D::Pcb,
@@ -1526,6 +1578,11 @@ pub fn command_samples() -> Vec<Command> {
             rotation: Some(Rotation::R270),
             side: Some(Side::Bottom),
         },
+        MoveFootprints {
+            footprint_ids: vec!["f".into(), "g".into()],
+            by: p,
+            rotate: Some(Rotation::R90),
+        },
         SetFootprintLocked {
             footprint_id: "f".into(),
             locked: true,
@@ -1595,6 +1652,25 @@ pub fn command_samples() -> Vec<Command> {
         },
         DeleteRegion {
             region_id: "r".into(),
+        },
+        UpsertFloorZone {
+            name: "Power".into(),
+            outline: vec![p, Point::new(1, 0), Point::new(1, 1)],
+            owner: Some("person A".into()),
+            sheets: vec!["Supply".into()],
+        },
+        DeleteFloorZone {
+            zone: "Power".into(),
+        },
+        SetCourtyardFillLimit {
+            percent: Some(65.0),
+        },
+        EditPcbText {
+            text_id: "x".into(),
+            text: Some("REV B".into()),
+            size: Some(1_500_000),
+            stroke_width: Some(200_000),
+            layer: Some(DrawLayer::BottomSilk),
         },
         AddPcbText {
             layer: DrawLayer::TopSilk,
@@ -1936,7 +2012,8 @@ mod tests {
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
         // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
         // ApplyFanout, RouteDiffPair and TuneLength of ADR-0126.
-        assert_eq!(tools.len(), 116);
+        // UpsertFloorZone, DeleteFloorZone, SetCourtyardFillLimit, MoveFootprints and EditPcbText of ADR-0132.
+        assert_eq!(tools.len(), 121);
         for t in &tools {
             assert!(t
                 .spec
