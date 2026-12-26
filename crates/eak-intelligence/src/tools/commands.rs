@@ -1011,6 +1011,35 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["net_a", "net_b"],
             ),
         ),
+        SetIsolationDomain { .. } => (
+            D::Constraints,
+            "Declare a circuit that insulation separates from the rest (mains, an isolated output, the PoE side), or replace the one of that name; an empty net list removes it. Name one net of each part of the circuit: EAK follows ordinary parts from there and stops at relays, optocouplers, isolators, transformers and connectors. Routers, zone fills and DRC-029 then keep the barrier distance on every layer. Then call SetIsolationBarrier for each pair.",
+            obj(&[("domain", isolation_domain())], &["domain"]),
+        ),
+        SetIsolationBarrier { .. } => (
+            D::Constraints,
+            "Set (or clear with null) the insulation between two isolation domains: functional (the circuit only has to work), basic, or reinforced (a person can touch the other side). The safety standard of the product decides this, not EAK.",
+            obj(
+                &[
+                    ("a", string("isolation domain name")),
+                    ("b", string("another isolation domain name")),
+                    (
+                        "insulation",
+                        nullable(enumeration(
+                            &["functional", "basic", "reinforced"],
+                            "what the insulation has to do",
+                        )),
+                    ),
+                    (
+                        "test_v_rms",
+                        nullable(number(
+                            "test voltage it must withstand, V rms (1500 for an Ethernet port)",
+                        )),
+                    ),
+                ],
+                &["a", "b"],
+            ),
+        ),
         SetDiffPair { .. } => (
             D::Constraints,
             "Declare a differential pair (replaces any pair sharing either net). A target impedance is enough (USB 90 ohm, most others 100 ohm): AutoRoute works out width and gap from the stack-up and stores them, with a 10 % tolerance and a 0.25 mm skew limit when omitted. Without a target, checks of omitted figures are UNKNOWN.",
@@ -1556,6 +1585,21 @@ pub fn command_samples() -> Vec<Command> {
             net_b: "VIN".into(),
             clearance: None,
         },
+        SetIsolationDomain {
+            domain: IsolationDomain {
+                name: "MAINS".into(),
+                nets: vec!["L".into(), "N".into()],
+                working_v_rms: 250.0,
+                ovc: 2,
+                ground: Some("N".into()),
+            },
+        },
+        SetIsolationBarrier {
+            a: "LOGIC".into(),
+            b: "MAINS".into(),
+            insulation: Some(InsulationKind::Reinforced),
+            test_v_rms: Some(3000.0),
+        },
         SetDiffPair {
             rule: DiffPairRule {
                 positive: "USB_DP".into(),
@@ -1725,8 +1769,9 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084, and SetServedPin of ADR-0113); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 106);
+        // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, and SetServedPin of
+        // ADR-0113); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 108);
         for t in &tools {
             assert!(t
                 .spec

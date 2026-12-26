@@ -729,6 +729,21 @@ pub enum Command {
         #[serde(default)]
         clearance: Option<Nm>,
     },
+    /// Declare a circuit that insulation separates from the others, or replace the one of that name
+    /// (ADR-0110). An empty net list removes it and its barriers.
+    SetIsolationDomain {
+        domain: IsolationDomain,
+    },
+    /// Set (`Some`) or clear (`None`) the insulation between two isolation domains, in either order
+    /// (ADR-0110). `test_v_rms` is the test voltage it must withstand.
+    SetIsolationBarrier {
+        a: String,
+        b: String,
+        #[serde(default)]
+        insulation: Option<InsulationKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test_v_rms: Option<f64>,
+    },
     /// Declare a differential pair (schema v8, ADR-0055); replaces any pair sharing either net.
     SetDiffPair {
         rule: DiffPairRule,
@@ -1039,6 +1054,8 @@ impl Command {
             | SetRuleConfig { .. }
             | SetClearanceCell { .. }
             | SetNetPairClearance { .. }
+            | SetIsolationDomain { .. }
+            | SetIsolationBarrier { .. }
             | SetDiffPair { .. }
             | DeleteDiffPair { .. }
             | SetViaSpans { .. }
@@ -1628,6 +1645,14 @@ fn rename_nets(p: &mut Project, map: &BTreeMap<String, String>) {
             clearance,
         })
         .collect();
+    // A net keeps its isolation domain. Two domains that end up with one net keep it both, and the
+    // integrity check refuses the edit: joining them removes the isolation.
+    for d in &mut c.isolation_domains {
+        d.nets.iter_mut().for_each(re);
+        d.nets.sort();
+        d.nets.dedup();
+        d.ground.iter_mut().for_each(re);
+    }
     // A differential pair the rename merges into one net is no longer a pair.
     for d in &mut c.diff_pairs {
         re(&mut d.positive);
@@ -4701,6 +4726,59 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     clearance: *v,
                 });
                 r.sort_by(|m, n| (&m.net_a, &m.net_b).cmp(&(&n.net_a, &n.net_b)));
+            }
+        }
+        // Isolation (ADR-0110): the integrity pass after apply checks the values.
+        SetIsolationDomain { domain } => {
+            let c = &mut p.constraints;
+            let mut d = domain.clone();
+            d.name = d.name.trim().into();
+            d.nets.sort();
+            d.nets.dedup();
+            let known = c.isolation_domains.iter().any(|x| x.name == d.name);
+            c.isolation_domains.retain(|x| x.name != d.name);
+            if !d.nets.is_empty() {
+                c.isolation_domains.push(d);
+                c.isolation_domains.sort_by(|x, y| x.name.cmp(&y.name));
+            } else if known {
+                let name = &d.name;
+                c.isolation_barriers
+                    .retain(|b| b.a != *name && b.b != *name);
+            } else {
+                let why = "an isolation domain needs at least one net".into();
+                return Err(CommandError::Invalid(why));
+            }
+        }
+        SetIsolationBarrier {
+            a,
+            b,
+            insulation,
+            test_v_rms,
+        } => {
+            let c = &mut p.constraints;
+            for name in [a, b] {
+                if !c.isolation_domains.iter().any(|d| d.name == *name) {
+                    return Err(CommandError::NotFound(format!(
+                        "isolation domain {name} (declare it with SetIsolationDomain)"
+                    )));
+                }
+            }
+            let (x, y) = if a <= b { (a, b) } else { (b, a) };
+            if x == y {
+                return Err(CommandError::Invalid(
+                    "a barrier needs two different isolation domains".into(),
+                ));
+            }
+            c.isolation_barriers.retain(|n| !(&n.a == x && &n.b == y));
+            if let Some(insulation) = insulation {
+                c.isolation_barriers.push(IsolationBarrier {
+                    a: x.clone(),
+                    b: y.clone(),
+                    insulation: *insulation,
+                    test_v_rms: *test_v_rms,
+                });
+                let list = &mut c.isolation_barriers;
+                list.sort_by(|m, n| (&m.a, &m.b).cmp(&(&n.a, &n.b)));
             }
         }
         // Schema-v8 data (ADR-0055): the values are checked by the integrity pass after apply.

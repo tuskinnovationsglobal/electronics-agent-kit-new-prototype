@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Current on-disk schema version. Bump together with a migration in `migrate.rs`.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 pub type Id = String;
 
@@ -1431,6 +1431,13 @@ pub struct Constraints {
     /// Narrowest allowed neck of a plane zone's fill (schema v10, ADR-0059; DRC-031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane_min_neck_width: Option<Nm>,
+    /// Circuits kept apart by insulation, by name (ADR-0110). Nets named here are assigned; the
+    /// checks follow ordinary parts from them to the rest of each circuit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isolation_domains: Vec<IsolationDomain>,
+    /// The insulation each pair of domains needs (ADR-0110), one entry per pair, `a < b`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isolation_barriers: Vec<IsolationBarrier>,
 }
 
 /// Report severity a rule override may set (EasyEDA's ladder maps onto it: Fatal and Error
@@ -1608,6 +1615,55 @@ pub struct Insulation {
 /// Material groups `Insulation::material_group` may name.
 pub const MATERIAL_GROUPS: [&str; 4] = ["I", "II", "IIIa", "IIIb"];
 
+/// What an insulation has to do (IEC 60664-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InsulationKind {
+    /// The circuit only has to work.
+    Functional,
+    /// Protects against electric shock as long as nothing fails.
+    Basic,
+    /// Protects like two independent layers: needed towards what a person can touch.
+    Reinforced,
+}
+
+impl InsulationKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            InsulationKind::Functional => "functional",
+            InsulationKind::Basic => "basic",
+            InsulationKind::Reinforced => "reinforced",
+        }
+    }
+}
+
+/// A circuit that insulation separates from the others (ADR-0110).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IsolationDomain {
+    pub name: String,
+    /// Nets assigned by hand, sorted. One net of each part of the circuit is enough.
+    pub nets: Vec<String>,
+    /// Highest working voltage between this circuit and the others (V rms, or DC).
+    pub working_v_rms: f64,
+    /// Overvoltage category of the circuit's supply, 1 to 4.
+    pub ovc: u8,
+    /// The net the circuit's voltages are measured from, one of `nets`. It counts as a ground at
+    /// 0 V whatever its name, and it is not the ground of any other circuit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground: Option<String>,
+}
+
+/// The insulation between two isolation domains (ADR-0110).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IsolationBarrier {
+    pub a: String,
+    pub b: String,
+    pub insulation: InsulationKind,
+    /// Test voltage the barrier must withstand (V rms), such as 1500 V for an Ethernet port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_v_rms: Option<f64>,
+}
+
 /// A mounting hole the enclosure requires.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MountingHoleSpec {
@@ -1666,6 +1722,8 @@ impl Default for Constraints {
             enclosure: None,
             return_via_max_distance: None,
             plane_min_neck_width: None,
+            isolation_domains: vec![],
+            isolation_barriers: vec![],
         }
     }
 }
@@ -1686,6 +1744,28 @@ impl Constraints {
             .iter()
             .find(|r| (r.net_a == x && r.net_b == y) || (r.net_a == y && r.net_b == x))
             .map(|r| r.clearance)
+    }
+
+    /// The isolation domain `net` is assigned to, if any.
+    pub fn isolation_domain(&self, net: &str) -> Option<&IsolationDomain> {
+        let has = |d: &&IsolationDomain| d.nets.binary_search_by(|n| n.as_str().cmp(net)).is_ok();
+        self.isolation_domains.iter().find(has)
+    }
+
+    /// The insulation declared between two isolation domains (order does not matter).
+    pub fn isolation_barrier(&self, x: &str, y: &str) -> Option<&IsolationBarrier> {
+        self.isolation_barriers
+            .iter()
+            .find(|b| (b.a == x && b.b == y) || (b.a == y && b.b == x))
+    }
+
+    /// Whether `net` is the declared ground of an isolation domain.
+    pub fn is_domain_ground(&self, net: &str) -> bool {
+        let mut grounds = self
+            .isolation_domains
+            .iter()
+            .filter_map(|d| d.ground.as_ref());
+        grounds.any(|g| g == net)
     }
 
     /// Whether a via between `a` and `b` (either order) may be used on `stackup` (ADR-0070): a

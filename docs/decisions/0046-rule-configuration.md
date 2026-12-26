@@ -91,6 +91,8 @@
   report's `not_implemented`, and a configured one makes DRC-002 `UNKNOWN` with the cell named:
   unknown cells are reported, never assumed met. Net-pair rules raise DRC-002 and the
   interactive router's `clearance::required`; matrix cells are DRC-only (a stated limitation).
+  *Amended 2026-12-26:* zone fills keep the cells of zones to pads, tracks and vias, and DRC-002 measures
+  them (ADR-0110); 11 cells are left without a rule.
   *Amended 2026-12-25:* the route tool (walkaround and push) and zone stitching now keep the matrix
   too, through `clearance::between` and `eak_engineering::route_rules`, together with holes, slots,
   hole spacing, cut-outs, arc board edges, keep-outs and region track widths. A refused step names
