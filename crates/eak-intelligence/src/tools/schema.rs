@@ -33,9 +33,16 @@ pub fn num_or_value(desc: &str) -> Value {
 pub fn integer(desc: &str) -> Value {
     json!({"type": "integer", "description": desc})
 }
+/// Marks a length in a description; `arguments` reads it.
+pub const NANOMETRES: &str = "integer nanometres";
+/// Descriptions by which `arguments` knows the shapes a plain schema does not express.
+pub const COPPER_LAYER: &str = "copper layer: \"top\", \"bottom\", or {\"inner\": n} for the n-th inner layer from the top (1-based)";
+pub const CIRCUIT_BLOCK: &str =
+    "kind plus its parameters in SI base units, from describe_circuit_block";
+
 /// A length in integer nanometres (EAK-IR's canonical unit).
 pub fn nm(desc: &str) -> Value {
-    json!({"type": "integer", "description": format!("{desc} (integer nanometres; 1 mm = 1000000)")})
+    json!({"type": "integer", "description": format!("{desc} ({NANOMETRES}; 1 mm = 1000000)")})
 }
 pub fn enumeration(values: &[&str], desc: &str) -> Value {
     json!({"type": "string", "enum": values, "description": desc})
@@ -201,7 +208,7 @@ pub fn drawing_format() -> Value {
 
 pub fn copper_layer() -> Value {
     json!({
-        "description": "copper layer: \"top\", \"bottom\", or {\"inner\": n} for the n-th inner layer from the top (1-based)",
+        "description": COPPER_LAYER,
         "anyOf": [
             {"type": "string", "enum": ["top", "bottom"]},
             obj(&[("inner", integer("inner layer number, 1 = just below the top layer"))], &["inner"]),
@@ -653,7 +660,7 @@ pub fn circuit_block() -> Value {
         "properties": {"kind": enumeration(&kinds, "block kind")},
         "required": ["kind"],
         "additionalProperties": true,
-        "description": "kind plus its parameters in SI base units, from describe_circuit_block",
+        "description": CIRCUIT_BLOCK,
     })
 }
 

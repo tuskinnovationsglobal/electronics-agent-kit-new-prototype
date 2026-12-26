@@ -37,6 +37,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build -p eak-bench --release --locked
+      - name: High-current boards with default arguments (pictures and findings, not scored)
+        run: target/release/eak-bench power bench-power
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: power-boards
+          path: bench-power
+          if-no-files-found: warn
       - name: Run the boards (one process and one time budget per case)
         run: >
           target/release/eak-bench run --set all --jobs 2 --export

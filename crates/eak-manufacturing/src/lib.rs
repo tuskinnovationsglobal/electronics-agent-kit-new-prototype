@@ -107,13 +107,14 @@ fn sha(data: &[u8]) -> String {
 /// Distributor and manufacturer come from the first component definition of each group.
 pub fn bom_csv(p: &Project) -> String {
     type Row = (Vec<String>, String, String);
-    let mut groups: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String, String), Row> = BTreeMap::new();
     for s in p.schematic.symbols.values() {
         let def = p.library.get(&s.component_id);
         let footprint = def.map(|d| d.footprint.name.clone()).unwrap_or_default();
         let mpn = def.and_then(|d| d.mpn.clone()).unwrap_or_default();
+        let rating = def.map(|d| d.rating_text()).unwrap_or_default();
         let row = groups
-            .entry((s.value.clone(), footprint, mpn))
+            .entry((s.value.clone(), footprint, mpn, rating))
             .or_insert_with(|| {
                 (
                     vec![],
@@ -124,18 +125,20 @@ pub fn bom_csv(p: &Project) -> String {
         row.0.push(s.refdes.clone());
     }
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut out =
-        String::from("Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Quantity\n");
-    for ((value, footprint, mpn), (mut refs, distributor, manufacturer)) in groups {
+    let mut out = String::from(
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity\n",
+    );
+    for ((value, footprint, mpn, rating), (mut refs, distributor, manufacturer)) in groups {
         refs.sort_by_key(|a| natural(a));
         out.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{}\n",
             q(&value),
             q(&refs.join(",")),
             q(&footprint),
             q(&distributor),
             q(&manufacturer),
             q(&mpn),
+            q(&rating),
             refs.len()
         ));
     }

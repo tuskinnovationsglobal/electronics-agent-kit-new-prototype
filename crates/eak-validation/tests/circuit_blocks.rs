@@ -199,6 +199,71 @@ fn usb_c_power_only_with_rc_shield() {
 }
 
 #[test]
+fn usb_c_with_a_pd_controller_has_no_rd_of_its_own() {
+    let mut e = engine();
+    usb_parts(&mut e);
+    let q = UsbCSink {
+        usb2_data: Some(false),
+        pd_controller: Some(true),
+        current_a: Some(5.0),
+        ..usb()
+    };
+    let r = add(&mut e, CircuitBlock::UsbCSink(q.clone()));
+    assert!(r.warnings.iter().any(|w| w.contains("current_max")));
+    assert_topology(
+        &e,
+        &[
+            ("VBUS", "J1.1 C1.1"),
+            ("GND", "J1.2 J1.10 C1.2"),
+            ("USB_CC1", "J1.3"),
+            ("USB_CC2", "J1.4"),
+        ],
+    );
+    assert_eq!(e.project().constraints.net_voltages_v["VBUS"], 20.0);
+    let without = UsbCSink {
+        pd_controller: None,
+        ..q
+    };
+    let r = add_bound(&mut e, CircuitBlock::UsbCSink(without), &[]);
+    assert!(format!("{:?}", r.error).contains("pd_controller: true"));
+}
+
+#[test]
+fn a_regulator_is_judged_by_its_rating_and_not_by_its_name() {
+    let mut e = engine();
+    let mut d = builtin::get("AP2112K-3.3_SOT-23-5").unwrap();
+    d.id = "TPS70933".into();
+    d.name = "TPS70933 30 V 150 mA 3.3 V LDO".into();
+    d.default_value = "TPS70933".into();
+    let q = |regulator: &str, vout_v: f64| {
+        CircuitBlock::LdoRegulator(LdoRegulator {
+            regulator: regulator.into(),
+            vin_v: 5.0,
+            vout_v,
+            iout_a: 0.1,
+            ..Default::default()
+        })
+    };
+    let mut unrated = d.clone();
+    unrated.id = "UNRATED".into();
+    unrated.ratings.retain(|r| r.name != "output_voltage");
+    for definition in [d, unrated] {
+        let definition = Box::new(definition);
+        let r = run(&mut e, C::UpsertComponentDefinition { definition });
+        assert!(r.accepted, "{:?}", r.error);
+    }
+    let r = add_bound(&mut e, q("TPS70933", 1.8), &[]);
+    assert!(format!("{:?}", r.error).contains("its output is 3.3 V"));
+    add(&mut e, q("TPS70933", 3.3));
+    let r = add_bound(&mut e, q("UNRATED", 3.3), &[]);
+    let said = r
+        .warnings
+        .iter()
+        .any(|w| w.contains("no output_voltage rating"));
+    assert!(said, "{:?} {:?}", r.error, r.warnings);
+}
+
+#[test]
 fn a_missing_part_is_named_and_nothing_changes() {
     let mut e = engine();
     let q = UsbCSink {

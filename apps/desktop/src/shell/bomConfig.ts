@@ -13,6 +13,7 @@ export const BOM_FIELDS: readonly { field: BomField; label: string }[] = [
   { field: "component_id", label: "Component" },
   { field: "manufacturer", label: "Manufacturer" },
   { field: "mpn", label: "MPN" },
+  { field: "rating", label: "Rating" },
   { field: "distributor_part", label: "Distributor Part #" },
   { field: "smd", label: "SMD" },
   { field: "placed", label: "Placed" },
@@ -38,7 +39,7 @@ export function defaultBomConfig(): BomConfig {
   const col = (field: BomField, sort: SortDir = "none"): BomColumn => ({ field, sort });
   return {
     version: 1,
-    columns: [col("comment"), col("designator", "asc"), col("footprint"), col("distributor_part"), col("manufacturer"), col("mpn"), col("quantity")],
+    columns: [col("comment"), col("designator", "asc"), col("footprint"), col("distributor_part"), col("manufacturer"), col("mpn"), col("rating"), col("quantity")],
     grouping: "part",
     exclude: [],
   };
