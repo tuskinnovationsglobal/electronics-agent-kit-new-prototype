@@ -157,7 +157,7 @@ fn model_entry(kind: ProviderKind, m: &Value) -> Option<ModelInfo> {
         .pointer("/architecture/output_modalities")
         .and_then(Value::as_array)
     {
-        info.chat = Some(mods.iter().any(|x| x == "text"));
+        info.chat = Some(!mods.is_empty() && mods.iter().all(|x| x == "text"));
     } else if let Some(b) = m
         .pointer("/capabilities/completion_chat")
         .and_then(Value::as_bool)

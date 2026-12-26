@@ -120,6 +120,17 @@ export interface ChatSendResult {
   message: ConversationMessage;
   proposal: AiProposal | null;
   run: TaskRunRecord;
+  auth_failure?: AuthFailure | null;
+}
+
+/** A CLI's key or sign-in was refused. Must match `cli_chat::AuthFailure`. */
+export interface AuthFailure {
+  tool: string;
+  label: string;
+  /** Names of the set variables that the CLI uses instead of its sign-in. */
+  key_variables: string[];
+  /** They were already left out of this turn. */
+  own_sign_in: boolean;
 }
 
 export type ChatEventKind =

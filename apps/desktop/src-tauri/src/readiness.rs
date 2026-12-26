@@ -50,6 +50,8 @@ pub struct Backend {
     /// `None` = the agent's own default.
     pub model: Option<String>,
     pub models: Vec<ModelInfo>,
+    /// Names of the set variables a CLI uses instead of its own sign-in; empty when it has none.
+    pub key_variables: Vec<String>,
 }
 
 /// A model server that answered on its default port.
@@ -194,6 +196,7 @@ fn cli_backend(t: &ToolStatus, models: &[&str]) -> Backend {
         kind: BackendKind::Cli,
         label: t.label.clone(),
         status: match t.signed_in {
+            Some(true) if !t.key_variables.is_empty() => key_status(t),
             Some(true) => "signed in".into(),
             Some(false) => "signed out".into(),
             None => "sign-in unknown".into(),
@@ -205,6 +208,16 @@ fn cli_backend(t: &ToolStatus, models: &[&str]) -> Backend {
             .iter()
             .map(|m| ModelInfo::bare(m, catalog::ModelSource::Catalog))
             .collect(),
+        key_variables: t.key_variables.clone(),
+    }
+}
+
+/// A CLI that can answer while a key variable is set: the sign-in is not what it will use.
+fn key_status(t: &ToolStatus) -> String {
+    if t.own_sign_in == Some(true) {
+        "signed in · an API key variable is also set and will be used instead".into()
+    } else {
+        "uses an API key variable · its own sign-in is not confirmed".into()
     }
 }
 
@@ -256,6 +269,7 @@ fn provider_backend(p: &ProviderView, snapshot: &Snapshot) -> Backend {
         failed,
         model,
         models: p.profile.models.clone(),
+        key_variables: vec![],
     }
 }
 

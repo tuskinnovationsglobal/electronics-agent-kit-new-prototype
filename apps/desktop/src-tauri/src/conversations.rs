@@ -171,6 +171,8 @@ pub struct ChatSendResult {
     pub message: ConversationMessage,
     pub proposal: Option<AiProposal>,
     pub run: TaskRunRecord,
+    /// Set when a CLI's key or sign-in was refused.
+    pub auth_failure: Option<crate::cli_chat::AuthFailure>,
 }
 
 pub fn send_message_with_provider(
@@ -631,6 +633,7 @@ pub fn send_message_with_provider(
         message: assistant_msg,
         proposal,
         run: run_rec,
+        auth_failure: None,
     })
 }
 
@@ -763,6 +766,7 @@ pub mod cmd {
         mode: Option<AgentMode>,
         connect_tools: Option<bool>,
         without_tools: Option<bool>,
+        own_sign_in: Option<bool>,
     ) -> R<ChatSendResult> {
         let conv = chat.store.get(&conversation_id)?;
         // A model belongs to its provider: the stored one applies only when neither is named.
@@ -778,6 +782,7 @@ pub mod cmd {
                 model: eff_model.as_deref(),
                 connect: connect_tools.unwrap_or(false),
                 no_tools: without_tools.unwrap_or(false),
+                own_sign_in: own_sign_in.unwrap_or(false),
             };
             return send_message_with_cli(&session, &agents, &chat, &msg, |payload| {
                 let _ = app.emit(CHAT_EVENT, &payload);

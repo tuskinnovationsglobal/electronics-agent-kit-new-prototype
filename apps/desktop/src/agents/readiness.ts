@@ -18,6 +18,8 @@ export interface Backend {
   /** null = the agent's own default. */
   model: string | null;
   models: ModelInfo[];
+  /** Names of the set variables a CLI uses instead of its own sign-in. */
+  key_variables?: string[];
 }
 
 export interface CliRef {
@@ -86,14 +88,13 @@ export function rememberPick(pick: AgentPick): void {
   }
 }
 
-/** Words in the names of models that do not hold a conversation: embeddings, speech, music, images, video, safety filters. */
+/** Words in the names of models that do not hold a conversation: embeddings, speech, music, images, video, safety filters, finding personal data, completing code. */
 const NOT_CHAT =
-  /(^|[^a-z])(embed\w*|embedqa|embedcode|nv-?embed\w*|bge|e5|gte|rerank\w*|retriever|whisper|parakeet|canary|asr|stt|tts|fastpitch|speech|voice|audio|music|lyria|riva|transcri\w*|diffusion|sdxl|flux|dall-e|imagen|image|images|veo|sora|video|cosmos|clip|nvclip|ocr\w*|ocdrnet|segformer|moderation|guard|shieldgemma|\w*guard|reward|davinci|babbage)(?![a-z])/i;
+  /(^|[^a-z])(embed\w*|embedqa|embedcode|nv-?embed\w*|bge|e5|gte|rerank\w*|retriever|whisper|parakeet|canary|asr|stt|tts|fastpitch|speech|voice|audio|music|lyria|riva|transcri\w*|diffusion|sdxl|flux|dall-e|imagen|image|images|veo|sora|video|cosmos|clip|nvclip|ocr\w*|ocdrnet|segformer|moderation|guard|shieldgemma|\w*guard|safety|jailbreak\w*|reward|pii|ner|gliner\w*|starcoder\w*|santacoder|genie|nano[- ]?banana|davinci|babbage)(?![a-z])/i;
 
-/** Can it be an agent's model? What the provider says decides; a name decides only when it is plain. */
+/** Can it be an agent's model? Not when the provider says no, and not when its name says it does something else. */
 export function isChatModel(m: ModelInfo): boolean {
-  if (m.chat === true || m.chat === false) return m.chat;
-  return m.tools === true || !NOT_CHAT.test(m.id);
+  return m.chat !== false && !NOT_CHAT.test(m.id) && !NOT_CHAT.test(m.name ?? "");
 }
 
 /** The model that is sent: the picked one, else the agent's configured one ("" = its default). */
@@ -116,12 +117,13 @@ export const leftOut = (b: Backend): number => b.models.filter((m) => !isChatMod
 
 /** The choices of one agent: its default first, then its chat models (`all`: every model). `current` is never missing. */
 export function optionsOf(b: Backend, current: string, all = false): PickOption[] {
-  const state = b.ready && b.kind !== "cli" && !b.failed ? "" : ` · ${b.status}`;
+  const status = statusOf(b);
+  const state = b.ready && b.kind !== "cli" && !b.failed ? "" : ` · ${status}`;
   const first = b.kind === "cli" ? "" : (b.model ?? "");
   const ids = [first, ...b.models.filter((m) => all || isChatModel(m)).map((m) => m.id), current].filter((id, i, ids) => ids.indexOf(id) === i && (id !== "" || i === 0));
   return ids.map((id) => ({
     value: optionValue(b.id, id),
-    text: id === "" ? `${b.label}${state || ` · ${b.status}`}` : `${b.label} · ${b.models.find((m) => m.id === id)?.name ?? id}${b.kind === "cli" ? "" : state}`,
+    text: id === "" ? `${b.label}${state || ` · ${status}`}` : `${b.label} · ${b.models.find((m) => m.id === id)?.name ?? id}${b.kind === "cli" ? "" : state}`,
   }));
 }
 
@@ -151,6 +153,32 @@ export const CONNECT_CHANGES: Record<string, { file: string; scope: string }> = 
 /** CLIs that have a documented way to run one message without any tools. */
 export const canSendWithoutTools = (tool: string): boolean => tool === "claude";
 
+const signInKey = (tool: string) => `eak.agents.own-sign-in.${tool}`;
+
+/** Did the person choose the CLI's own sign-in over a key variable that is set? Kept per CLI. */
+export function usesOwnSignIn(tool: string): boolean {
+  try {
+    return localStorage.getItem(signInKey(tool)) === "yes";
+  } catch {
+    return false;
+  }
+}
+
+export function setOwnSignIn(tool: string, on: boolean): void {
+  try {
+    if (on) localStorage.setItem(signInKey(tool), "yes");
+    else localStorage.removeItem(signInKey(tool));
+  } catch {
+    // Not remembered: EAK offers the choice again.
+  }
+}
+
+/** The state shown beside an agent, after the person's choice between its sign-in and a key variable. */
+export function statusOf(b: Backend): string {
+  const tool = cliTool(b.id);
+  return tool && b.ready && b.key_variables?.length && usesOwnSignIn(tool) ? "own sign-in, without the API key variable" : b.status;
+}
+
 const consentKey = (tool: string) => `eak.agents.connect.${tool}`;
 const agreed = new Set<string>();
 
@@ -177,6 +205,7 @@ export function giveConsent(tool: string): void {
 export function forgetConsent(): void {
   try {
     localStorage.removeItem(LAST_KEY);
+    for (const t of ["claude", "codex"]) localStorage.removeItem(signInKey(t));
   } catch {
     // Nothing was stored.
   }

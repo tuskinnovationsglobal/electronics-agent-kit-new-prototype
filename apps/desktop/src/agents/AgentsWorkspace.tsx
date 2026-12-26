@@ -42,10 +42,10 @@ import {
 } from "./agentsModel";
 import { IDLE, reduceStream, WAITING, type StreamingState } from "./chatStream";
 import { ConversationList } from "./ConversationList";
-import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type StepStates } from "./ConversationPanel";
+import { AGENT_MODES, ConversationPanel, TASK_TONE_MAP, type ChatError, type StepStates } from "./ConversationPanel";
 import type { AgentMode, ChatAttachment, ChatEventPayload, Conversation, ConversationSummary, OrchestratedTask } from "./chatTypes";
 import { MemoryPanel } from "./MemoryPanel";
-import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, type AgentPick, type CliRef } from "./readiness";
+import { backendOf, canSendWithoutTools, choosePick, cliTool, hasConsent, lastPick, modelOf, rememberPick, setOwnSignIn, usesOwnSignIn, type AgentPick, type CliRef } from "./readiness";
 import { useReadiness } from "./useReadiness";
 import type { WeftMessageView, WeftView } from "./weft";
 import "./agents.css";
@@ -108,7 +108,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
   const [connect, setConnect] = useState<ConnectStart | null>(null);
   const [selectedLeadAgent, setSelectedLeadAgent] = useState("lead");
   const [selectedMode, setSelectedMode] = useState<AgentMode>("manual");
-  const [chatError, setChatError] = useState<{ text: string; retry: boolean } | null>(null);
+  const [chatError, setChatError] = useState<ChatError | null>(null);
   const [proposalsById, setProposalsById] = useState<Record<number, AiProposal>>({});
   const [stepStates, setStepStates] = useState<StepStates>({});
   const [busyStepId, setBusyStepId] = useState<number | null>(null);
@@ -262,7 +262,8 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         void loadConversations();
       } else if (k.type === "run_failed") {
         setActiveConv(k.conversation);
-        setChatError({ text: k.error, retry: true });
+        // The answer to the send may already have said more than this.
+        setChatError((prev) => (prev?.auth ? prev : { text: k.error, retry: true }));
         pushActivity("error", k.error);
         void loadConversations();
       }
@@ -559,7 +560,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         setSel({ kind: "conversation", id: convId });
       }
       setStreaming(WAITING);
-      const res = await api.chatSendMessage(convId, promptText, pick?.backend ?? null, model || null, tool ? "manual" : selectedMode, tool !== null && !withoutTools && hasConsent(tool), withoutTools);
+      const res = await api.chatSendMessage(convId, promptText, pick?.backend ?? null, model || null, tool ? "manual" : selectedMode, tool !== null && !withoutTools && hasConsent(tool), withoutTools, tool !== null && usesOwnSignIn(tool));
       if (pick) rememberPick({ backend: pick.backend, model });
       setActiveConv(res.conversation);
       if (res.proposal) {
@@ -567,6 +568,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
         setProposalsById((prev) => ({ ...prev, [prop.id]: prop }));
       }
       setStreaming((s) => ({ ...s, active: false }));
+      if (res.auth_failure) setChatError({ text: res.run.error ?? "Sign-in refused", retry: true, auth: res.auth_failure });
       // A CLI that failed may have been signed out meanwhile.
       if (tool && res.run.status === "failed") void recheck(tool);
       await loadConversations();
@@ -615,6 +617,12 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
     }
     const lastUser = [...msgs].reverse().find((m) => m.role === "user");
     if (lastUser) await handleSendChat(lastUser.text, undefined, withoutTools);
+  };
+
+  /** Again without the key variables, now and from here on, for this CLI in EAK only. */
+  const retryWithSignIn = async (tool: string) => {
+    setOwnSignIn(tool, true);
+    await handleRetryChat();
   };
 
   const handlePick = async (next: AgentPick) => {
@@ -767,6 +775,7 @@ export function AgentsWorkspace({ active, projectId, projectName, projectDir, op
           onSend={handleSendChat}
           onStop={handleStopChat}
           onRetry={handleRetryChat}
+          onRetryWithSignIn={retryWithSignIn}
           onAcceptStep={handleAcceptStep}
           onRejectStep={handleRejectStep}
           onRollbackStep={handleRollbackStep}

@@ -425,6 +425,16 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .layer-manager > * { min-width: 0; }
 .layer-manager select, .layer-manager input:not([type="checkbox"]):not([type="radio"]) { max-width: 100%; }
 .table-scroll { overflow-x: auto; }
+/* The panel is about 240 px wide: six columns share it, so no column is cut. */
+.layer-manager .stackup { table-layout: fixed; min-width: 220px; }
+.layer-manager .stackup th, .layer-manager .stackup td { padding: var(--s-half) 1px; overflow-wrap: anywhere; vertical-align: bottom; }
+.layer-manager .stackup th { font-size: var(--fs-xs); }
+.layer-manager .stackup th:nth-child(1) { width: 17%; }
+.layer-manager .stackup th:nth-child(2) { width: 21%; }
+.layer-manager .stackup th:nth-child(3) { width: 12%; }
+.layer-manager .stackup th:nth-child(4) { width: 17%; }
+.layer-manager .stackup th:nth-child(5) { width: 13%; }
+.layer-manager .stackup td select, .layer-manager .stackup td input[type="number"] { width: 100%; min-width: 0; padding: 0 2px; font-size: var(--fs-xs); }
 .route-blocked { stroke: var(--c-route-blocked); stroke-width: 0.15; stroke-dasharray: 0.3 0.3; pointer-events: none; }
 .track.preview.fixed { opacity: 0.8; stroke-dasharray: none; }
 

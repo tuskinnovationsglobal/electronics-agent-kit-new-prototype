@@ -115,7 +115,21 @@ pub fn run(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> Result<Output, String> {
+    run_without(program, args, cwd, timeout, &[])
+}
+
+/// [`run`], with the variables named in `without` left out of the program's environment.
+pub fn run_without(
+    program: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    timeout: Duration,
+    without: &[&str],
+) -> Result<Output, String> {
     let mut cmd = Command::new(program);
+    for name in without {
+        cmd.env_remove(name);
+    }
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

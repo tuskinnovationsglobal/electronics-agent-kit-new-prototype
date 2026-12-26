@@ -26,6 +26,7 @@ fn installed(tool: &str, signed_in: Option<bool>) -> ToolStatus {
     let mut st = probe(t, &Locator::only(vec![]), None);
     st.binary = Some(format!("/opt/{tool}"));
     st.signed_in = signed_in;
+    st.own_sign_in = signed_in;
     st.capabilities.can_send_message = t.chat_parser().is_some() && signed_in == Some(true);
     st
 }
@@ -96,6 +97,22 @@ fn a_signed_out_or_unknown_cli_is_offered_for_sign_in_not_preselected() {
     assert_eq!(out, ["claude", "codex"]);
     assert_eq!(r.backends[1].status, "sign-in unknown");
     assert!(!r.backends[0].ready && !r.backends[1].ready);
+}
+
+#[test]
+fn a_key_variable_is_named_as_what_the_cli_will_use() {
+    let mut claude = installed("claude", Some(true));
+    claude.key_variables = vec!["ANTHROPIC_API_KEY".into()];
+    let r = check(vec![claude.clone()], vec![], &models());
+    let b = &r.backends[0];
+    assert_eq!(
+        b.status,
+        "signed in · an API key variable is also set and will be used instead"
+    );
+    assert_eq!(b.key_variables, ["ANTHROPIC_API_KEY"]);
+    claude.own_sign_in = Some(false);
+    let r = check(vec![claude], vec![], &models());
+    assert!(!r.backends[0].status.starts_with("signed in"));
 }
 
 #[test]

@@ -21,6 +21,8 @@ export interface ToolStatus {
   reason: Unavailable | null;
   signed_in: boolean | null;
   auth_detail: string | null;
+  key_variables?: string[];
+  own_sign_in?: boolean | null;
   connected: boolean | null;
   connection_detail: string | null;
   connection_scope: string | null;

@@ -25,6 +25,12 @@ case "$1 $2" in
   "mcp add") echo "$*" > "$D/reg"; exit 0 ;;
 esac
 cat > "$D/stdin"
+if [ -n "$ANTHROPIC_API_KEY" ]; then
+  echo '{"type":"system","subtype":"init","session_id":"s-9","mcp_servers":[{"name":"eak","status":"connected"}]}'
+  echo '{"type":"assistant","error":"authentication_failed","message":{"content":[{"type":"text","text":"Refused"}]}}'
+  echo '{"type":"result","subtype":"success","is_error":true,"result":"Refused"}'
+  exit 1
+fi
 echo "$*" > "$D/args"
 if [ -f "$D/lost" ]; then case "$*" in *--resume*) echo "No conversation found" >&2; exit 1 ;; esac; fi
 echo '{"type":"system","subtype":"init","session_id":"s-1","mcp_servers":[{"name":"eak","status":"connected"}]}'
@@ -74,6 +80,7 @@ fn a_message_connects_eak_answers_and_resumes() {
             model: None,
             connect,
             no_tools: false,
+            own_sign_in: false,
         };
         send_message_with_cli(&s, agents, &chat, &msg, |e| events.push(e.event))
     };
@@ -108,6 +115,7 @@ fn a_message_connects_eak_answers_and_resumes() {
         model: None,
         connect: false,
         no_tools: true,
+        own_sign_in: false,
     };
     let r = send_message_with_cli(&s, &agents, &chat, &msg, |_| {}).unwrap();
     assert_eq!(r.run.status, TaskRunStatus::Completed);
@@ -152,6 +160,34 @@ fn a_message_connects_eak_answers_and_resumes() {
     agents.server = Some(PathBuf::from("/opt/eak-new/eak-mcp"));
     send(&agents, "Once more", true).unwrap();
     assert!(read("reg").contains("/opt/eak-new/eak-mcp"));
+
+    // A key variable overrides the sign-in: named by the probe, and the refusal is typed. Only
+    // this test runs in this process, so setting a variable disturbs nothing.
+    std::env::set_var("ANTHROPIC_API_KEY", "not-a-key");
+    let claude = eak_agents::find_tool(&agents.tools, "claude").unwrap();
+    let st = eak_agents::probe(claude, &agents.locator, None);
+    assert_eq!(st.key_variables, ["ANTHROPIC_API_KEY"]);
+    assert_eq!((st.signed_in, st.own_sign_in), (Some(true), Some(true)));
+    let r = send(&agents, "With the key", false).unwrap();
+    assert_eq!(r.run.status, TaskRunStatus::Failed);
+    let refused = r.auth_failure.unwrap();
+    assert_eq!(refused.key_variables, ["ANTHROPIC_API_KEY"]);
+    assert!(!refused.own_sign_in);
+    // The same message with the CLI's own sign-in: the variable is left out for the CLI only.
+    let msg = CliMessage {
+        conversation_id: &id,
+        prompt: "With the key",
+        tool: "claude",
+        model: None,
+        connect: false,
+        no_tools: false,
+        own_sign_in: true,
+    };
+    let r = send_message_with_cli(&s, &agents, &chat, &msg, |_| {}).unwrap();
+    assert_eq!(r.run.status, TaskRunStatus::Completed);
+    assert!(r.auth_failure.is_none());
+    assert!(std::env::var_os("ANTHROPIC_API_KEY").is_some());
+    std::env::remove_var("ANTHROPIC_API_KEY");
 
     // Nothing here changed the project.
     assert_eq!(current_project(&s).unwrap().project.revision, 0);

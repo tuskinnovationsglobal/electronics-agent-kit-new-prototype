@@ -42,6 +42,19 @@ pub struct CliMessage<'a> {
     pub connect: bool,
     /// Send without EAK's tools: nothing is registered, and the CLI sees only the conversation.
     pub no_tools: bool,
+    /// Start the CLI without its key variables, so it uses its own sign-in.
+    pub own_sign_in: bool,
+}
+
+/// The CLI's key or sign-in was refused: what the panel needs to offer a way on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AuthFailure {
+    pub tool: String,
+    pub label: String,
+    /// Names of the set variables that the CLI uses instead of its sign-in.
+    pub key_variables: Vec<String>,
+    /// They were already left out of this turn.
+    pub own_sign_in: bool,
 }
 
 /// The CLI a backend id (`cli:claude`) names, if it names one.
@@ -55,11 +68,16 @@ fn prepare(
     tool: &dyn AgentTool,
     bin: &Path,
     dir: &Path,
-    connect: bool,
-    no_tools: bool,
+    msg: &CliMessage,
 ) -> Result<(), String> {
+    let (connect, no_tools) = (msg.connect, msg.no_tools);
     let label = tool.label();
-    if tool.auth(bin).signed_in == Some(false) {
+    let without = if msg.own_sign_in {
+        tool.key_variables()
+    } else {
+        &[]
+    };
+    if tool.auth(bin, without).signed_in == Some(false) {
         return Err(format!(
             "{label} is signed out. Sign in, then send your message again."
         ));
@@ -202,7 +220,7 @@ pub fn send_message_with_cli(
     if bound.is_some_and(|b| b != project_id) {
         return Err("This conversation belongs to another project. Start a new one here.".into());
     }
-    prepare(agents, tool, &bin, &dir, msg.connect, msg.no_tools)?;
+    prepare(agents, tool, &bin, &dir, msg)?;
 
     let backend = Some(format!("{CLI_PREFIX}{}", tool.id()));
     let model = msg.model.map(String::from);
@@ -298,6 +316,7 @@ pub fn send_message_with_cli(
             resume: resume.map(|r| r.session_id.as_str()),
             message: &text,
             no_tools: msg.no_tools,
+            own_sign_in: msg.own_sign_in,
         };
         run_turn(tool, &turn, &|| cancel.is_cancelled(), &mut |ev| {
             for kind in to_events(ev, &mut calls) {
@@ -393,6 +412,12 @@ pub fn send_message_with_cli(
         message: answer,
         proposal: None,
         run,
+        auth_failure: out.auth_failed.then(|| AuthFailure {
+            tool: tool.id().into(),
+            label: label.into(),
+            key_variables: eak_agents::set_key_variables(tool),
+            own_sign_in: msg.own_sign_in,
+        }),
     })
 }
 

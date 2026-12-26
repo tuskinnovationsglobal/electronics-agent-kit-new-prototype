@@ -38,8 +38,12 @@ impl AgentTool for Codex {
         "https://developers.openai.com/codex/cli"
     }
 
-    fn auth(&self, bin: &Path) -> Auth {
-        match probe::run(bin, &["login", "status"], None, PROBE_TIMEOUT) {
+    fn key_variables(&self) -> &'static [&'static str] {
+        &["OPENAI_API_KEY", "CODEX_API_KEY"]
+    }
+
+    fn auth(&self, bin: &Path, without: &[&str]) -> Auth {
+        match probe::run_without(bin, &["login", "status"], None, PROBE_TIMEOUT, without) {
             Ok(o) => parse_auth(&o),
             Err(e) => Auth {
                 signed_in: None,
