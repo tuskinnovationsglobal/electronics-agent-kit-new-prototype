@@ -193,6 +193,8 @@ const SCHEMATIC_COMMANDS: &[&str] = &[
     "SetFieldVisibility",
     "SetFieldPlacement",
     "SetServedPin",
+    "SetPinUse",
+    "SetConverterOutput",
     "SetNetLabelOrientation",
     "AddBus",
     "MoveBus",
