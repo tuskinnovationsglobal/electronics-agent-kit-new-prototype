@@ -1,0 +1,1292 @@
+//! The routing gate (ADR-0122): what holds `AutoRoute`, for which nets and where.
+//!
+//! Data the router cannot do without (an outline, a board that follows the schematic, planes,
+//! voltages and currents) holds every net asked for. A placement finding (a part off the board, a
+//! courtyard overlap) holds the nets with a pad on the parts it names, and the area it is about:
+//! the rest of the board is routed around it. The gate as a whole stays closed until the finding
+//! is gone, and DRC and the release gate report it as before.
+//!
+//! The gate reads the placement and the netlist only. It never runs a DRC, which fills every zone.
+
+use crate::context::CallContext;
+use crate::design::{append_jsonl, fingerprint, read_jsonl, FLOW_DIR};
+use crate::flow::{self, Step};
+use crate::stage::WAIVERS;
+use crate::tools::{ErrorCode, Fail};
+use eak_core::geom::point_in_polygon;
+use eak_core::{CopperLayer, FootprintInstance, Id, Project, Rect, Side};
+use eak_engineering::{courtyards::Standing, netlist};
+use eak_manufacturing::GateWaiver;
+use eak_runtime::command::{HeldArea, RouteHold};
+use eak_runtime::{store, Command};
+use eak_validation::placement::{self, Enclosed};
+use eak_validation::report::{finding_id, project_hash};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub(crate) const ROUTING: &str = "routing";
+/// Findings quoted per group; the counts are always complete.
+const FIRST: usize = 5;
+/// Net names quoted in an answer.
+const NETS: usize = 40;
+/// Rule part of the id of a part that is off the board. The check belongs to the gate, not to DRC.
+const OFF_BOARD: &str = "OFF-BOARD";
+/// What this finding holds is grown by this much, so that an area is never empty.
+const GROW: i64 = 10_000;
+/// Decisions kept: an agent asks again and again about the same few revisions.
+const KEPT: usize = 4;
+
+/// Something that holds every net asked for.
+struct Wide {
+    kind: &'static str,
+    count: usize,
+    step: Step,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    OffBoard,
+    Overlap,
+    /// A part on the courtyard of another one whose library shape may be what is wrong.
+    Enclosing,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::OffBoard, Kind::Overlap, Kind::Enclosing];
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::OffBoard => "part_off_board",
+            Kind::Overlap => "courtyard_overlap",
+            Kind::Enclosing => "parts_inside_a_courtyard",
+        }
+    }
+}
+
+/// A placement finding: it holds the nets and the area it touches.
+struct Defect {
+    kind: Kind,
+    id: String,
+    message: String,
+    parts: Vec<Id>,
+    refs: Vec<String>,
+    nets: BTreeSet<String>,
+    area: Option<HeldArea>,
+    /// The part to move, when moving is the answer.
+    mover: Id,
+    /// For [`Kind::Enclosing`]: the part whose courtyard holds the other one.
+    enclosed: Option<Enclosed>,
+    advice: String,
+}
+
+/// Everything that holds the router on one state of the project.
+struct State {
+    before: Vec<Wide>,
+    defects: Vec<Defect>,
+    after: Vec<Wide>,
+    /// Pairs whose fit is not known for want of a height: not held, and not a pass either.
+    unknown: Vec<String>,
+}
+
+/// Copper layers a part keeps busy: its own side, or all of them when it has holes.
+fn layers(p: &Project, parts: &[&FootprintInstance]) -> Vec<CopperLayer> {
+    let surface = |f: &&FootprintInstance| {
+        let def = p.library.get(&f.component_id);
+        def.is_some_and(|d| d.footprint.is_surface_mount())
+    };
+    match parts.first() {
+        Some(f) if parts.iter().all(surface) => vec![match f.side {
+            Side::Top => CopperLayer::Top,
+            Side::Bottom => CopperLayer::Bottom,
+        }],
+        _ => vec![],
+    }
+}
+
+fn area(p: &Project, finding: &str, r: &Rect, parts: &[&FootprintInstance]) -> HeldArea {
+    let r = r.inflate(GROW);
+    let corner = |x, y| eak_core::Point::new(x, y);
+    HeldArea {
+        finding: finding.into(),
+        layers: layers(p, parts),
+        outline: vec![
+            r.min,
+            corner(r.max.x, r.min.y),
+            r.max,
+            corner(r.min.x, r.max.y),
+        ],
+    }
+}
+
+fn nets_of(parts: &[&FootprintInstance]) -> BTreeSet<String> {
+    let nets = parts.iter().flat_map(|f| f.pad_nets.values());
+    nets.filter(|n| !n.is_empty()).cloned().collect()
+}
+
+/// Parts whose centre is not on the board. A locked one stands where a person put it.
+fn off_board(p: &Project) -> Vec<Defect> {
+    let outline = p.pcb.board.outline_path();
+    let Some(board) = Rect::from_points(&outline).filter(|_| outline.len() >= 3) else {
+        return vec![];
+    };
+    let mut off: Vec<&FootprintInstance> = p
+        .pcb
+        .footprints
+        .values()
+        .filter(|f| !f.locked && !point_in_polygon(f.position, &outline))
+        .collect();
+    off.sort_by(|a, b| (&a.refdes, &a.id).cmp(&(&b.refdes, &b.id)));
+    off.into_iter()
+        .map(|f| {
+            let parts = vec![f.id.clone()];
+            let id = finding_id(OFF_BOARD, &parts, "");
+            let def = p.library.get(&f.component_id);
+            let court = def.and_then(|d| Standing::court(f, &d.footprint).area.bbox());
+            let court = court.filter(|r| r.intersects(&board));
+            Defect {
+                kind: Kind::OffBoard,
+                message: format!("{} is not on the board", f.refdes),
+                area: court.map(|r| area(p, &id, &r, &[f])),
+                id,
+                parts,
+                refs: vec![f.refdes.clone()],
+                nets: nets_of(&[f]),
+                mover: f.id.clone(),
+                enclosed: None,
+                advice: String::new(),
+            }
+        })
+        .collect()
+}
+
+fn overlaps(found: Vec<placement::Overlap>, p: &Project) -> Vec<Defect> {
+    found
+        .into_iter()
+        .map(|o| {
+            let parts: Vec<&FootprintInstance> = o
+                .parts
+                .iter()
+                .filter_map(|id| p.pcb.footprints.get(id))
+                .collect();
+            Defect {
+                kind: match o.enclosed {
+                    Some(_) => Kind::Enclosing,
+                    None => Kind::Overlap,
+                },
+                area: Some(area(p, &o.finding.id, &o.area, &parts)),
+                refs: parts.iter().map(|f| f.refdes.clone()).collect(),
+                nets: nets_of(&parts),
+                parts: o.parts.to_vec(),
+                mover: o.mover,
+                advice: match &o.enclosed {
+                    Some(e) => e.advice.clone(),
+                    None => o.finding.suggested_fix.unwrap_or_default(),
+                },
+                enclosed: o.enclosed,
+                message: o.finding.message,
+                id: o.finding.id,
+            }
+        })
+        .collect()
+}
+
+impl State {
+    fn compute(p: &Project, only: Option<&[String]>) -> State {
+        let (mut before, mut after) = (vec![], vec![]);
+        let one = |kind, step| Wide {
+            kind,
+            count: 1,
+            step,
+        };
+        let outlined = p.pcb.board.outline.len() >= 3;
+        if !outlined {
+            before.push(one("no_board_outline", flow::outline_step(p)));
+        }
+        if p.pcb.footprints.is_empty() {
+            let why = "there is no part on the board";
+            let step = Step::new("sync", "SyncSchematicToPcb", json!({}), why);
+            before.push(one("no_parts", step));
+        }
+        let stale = placement::stale_pad_nets(p, &netlist::build(p));
+        if let Some(f) = stale.first() {
+            let why = format!("{} ({}); {} part(s) in all", f.message, f.id, stale.len());
+            before.push(Wide {
+                kind: "board_differs_from_schematic",
+                count: stale.len(),
+                step: Step::new("sync", "SyncSchematicToPcb", json!({}), why),
+            });
+        }
+        let mut defects = off_board(p);
+        let (found, unknown) = placement::overlaps(p);
+        defects.extend(overlaps(found, p));
+        if outlined {
+            let step = flow::stackup_step(p);
+            after.extend(step.map(|s| one("no_plane_layer", s)));
+        }
+        for step in flow::missing_data(p, only) {
+            let batch = step.arguments["commands"].as_array().map(Vec::len);
+            after.push(Wide {
+                kind: match batch {
+                    Some(_) => "net_data_missing",
+                    None => "fast_pair_not_declared",
+                },
+                count: batch.unwrap_or(1),
+                step,
+            });
+        }
+        State {
+            before,
+            defects,
+            after,
+            unknown,
+        }
+    }
+
+    /// The state of `p`, kept for the last few projects and net lists it was asked about.
+    fn of(p: &Project, only: Option<&[String]>) -> Arc<State> {
+        static LAST: Mutex<Vec<(String, Arc<State>)>> = Mutex::new(Vec::new());
+        let key = format!("{} {}", project_hash(p), json!(only));
+        if let Ok(last) = LAST.lock() {
+            if let Some((_, state)) = last.iter().find(|(k, _)| *k == key) {
+                return state.clone();
+            }
+        }
+        let state = Arc::new(State::compute(p, only));
+        if let Ok(mut last) = LAST.lock() {
+            last.truncate(KEPT - 1);
+            last.insert(0, (key, state.clone()));
+        }
+        state
+    }
+}
+
+/// The routing waivers a person recorded for this project, oldest first.
+fn recorded(dir: Option<&Path>, p: &Project) -> Vec<Value> {
+    let Some(dir) = dir else { return vec![] };
+    let mut all = read_jsonl(&dir.join(FLOW_DIR).join(WAIVERS));
+    all.retain(|w| {
+        let by = w["approved_by"].as_str().unwrap_or("");
+        w["gate"] == json!(ROUTING) && w["project_id"] == json!(p.id) && by.starts_with("human:")
+    });
+    all
+}
+
+/// Identifies the parts of a finding as they stand: footprint, place, turn and side. A waiver
+/// holds for exactly this.
+fn geometry(p: &Project, d: &Defect) -> String {
+    let parts: Vec<Value> = d
+        .parts
+        .iter()
+        .filter_map(|id| p.pcb.footprints.get(id))
+        .map(|f| {
+            let def = p.library.get(&f.component_id).map(|d| &d.footprint);
+            json!([f.id, f.position, f.rotation, f.side, def])
+        })
+        .collect();
+    let board = (d.kind == Kind::OffBoard).then(|| p.pcb.board.outline_path());
+    fingerprint(&json!([d.id, board, parts]))[..16].to_string()
+}
+
+/// The gate on one state of the project, with what a person waived.
+pub(crate) struct Gate<'a> {
+    p: &'a Project,
+    state: Arc<State>,
+    /// The waiver of each waived finding.
+    waived: BTreeMap<String, Value>,
+}
+
+impl<'a> Gate<'a> {
+    pub(crate) fn of(p: &'a Project, dir: Option<&Path>, only: Option<&[String]>) -> Gate<'a> {
+        let state = State::of(p, only);
+        let mut waived = BTreeMap::new();
+        for w in recorded(dir, p) {
+            let id = w["finding"].as_str().unwrap_or("");
+            let Some(d) = state.defects.iter().find(|d| d.id == id) else {
+                continue;
+            };
+            if w["geometry"] == json!(geometry(p, d)) {
+                waived.insert(d.id.clone(), w);
+            }
+        }
+        Gate { p, state, waived }
+    }
+
+    fn open(&self) -> Vec<&Defect> {
+        let open = |d: &&Defect| !self.waived.contains_key(&d.id);
+        self.state.defects.iter().filter(open).collect()
+    }
+
+    fn of_kind(&self, kind: Kind) -> Vec<&Defect> {
+        let mut open = self.open();
+        open.retain(|d| d.kind == kind);
+        open
+    }
+
+    fn name(&self, id: &str) -> String {
+        let part = self.p.pcb.footprints.get(id);
+        part.map_or(id.to_string(), |f| f.refdes.clone())
+    }
+
+    /// The call that goes on from the open findings of one kind. `last`: the command before.
+    fn defect_step(&self, kind: Kind, last: &str) -> Option<Step> {
+        let open = self.of_kind(kind);
+        let first = open.first()?;
+        let id = &first.mover;
+        let total = open.len();
+        Some(match kind {
+            Kind::OffBoard => {
+                let names: Vec<String> = open.iter().flat_map(|d| d.refs.clone()).collect();
+                let why = format!(
+                    "{total} part(s) are not on the board: {}",
+                    flow::listed(&names)
+                );
+                if total == self.p.pcb.footprints.len() {
+                    Step::new("placement", "AutoPlace", json!({}), why)
+                } else if last != "AutoPlace" {
+                    let args = json!({"only_unplaced": true});
+                    Step::new("placement", "AutoPlace", args, why)
+                } else {
+                    let why = format!("{why}. AutoPlace found no room for them: move {} yourself, enlarge the board with SetBoardOutline, or allow passives below with AutoPlace {{\"bottom_passives\":true}}", names[0]);
+                    flow::move_step("placement", id, why)
+                }
+            }
+            Kind::Overlap => {
+                let why = format!(
+                    "{} ({}); {total} overlap(s) in all. {}",
+                    first.message, first.id, first.advice
+                );
+                flow::move_step("placement", id, why)
+            }
+            Kind::Enclosing => {
+                let mut per: BTreeMap<&Id, usize> = BTreeMap::new();
+                for e in open.iter().filter_map(|d| d.enclosed.as_ref()) {
+                    *per.entry(&e.outer).or_default() += 1;
+                }
+                let (outer, _) = per.iter().max_by_key(|(_, n)| **n)?;
+                let of = |d: &&&Defect| d.enclosed.as_ref().is_some_and(|e| e.outer == **outer);
+                let shown = open.iter().find(of)?;
+                let names: Vec<String> = per
+                    .iter()
+                    .map(|(id, n)| format!("{} with {n}", self.name(id)))
+                    .collect();
+                let why = format!(
+                    "{} ({}); {total} part(s) stand inside the courtyard of another one ({}). {}",
+                    shown.message,
+                    shown.id,
+                    flow::listed(&names),
+                    shown.advice
+                );
+                flow::shape_step(self.p, "placement", shown.enclosed.as_ref()?, why)?
+            }
+        })
+    }
+
+    /// The first placement finding nobody waived, as the call that goes on from there.
+    pub(crate) fn placement_step(&self, last: &str) -> Option<Step> {
+        Kind::ALL.iter().find_map(|k| self.defect_step(*k, last))
+    }
+
+    fn wide(&self) -> Vec<&Wide> {
+        let all = self.state.before.iter().chain(&self.state.after);
+        all.collect()
+    }
+
+    /// One step for each kind of thing that holds the router, first thing first.
+    pub(crate) fn steps(&self) -> Vec<Step> {
+        let wide = |all: &[Wide]| all.iter().map(|w| w.step.clone()).collect::<Vec<_>>();
+        let mut out = wide(&self.state.before);
+        out.extend(Kind::ALL.iter().filter_map(|k| self.defect_step(*k, "")));
+        out.extend(wide(&self.state.after));
+        out
+    }
+
+    /// Everything that holds the router, grouped by kind, with counts and the first instances.
+    fn blockers(&self) -> Vec<Value> {
+        let mut out: Vec<Value> = vec![];
+        for w in self.wide() {
+            let same = out.iter_mut().find(|g| g["kind"] == json!(w.kind));
+            if let Some(g) = same {
+                g["count"] = json!(g["count"].as_u64().unwrap_or(0) + w.count as u64);
+                if let Some(first) = g["first"].as_array_mut().filter(|a| a.len() < FIRST) {
+                    first.push(json!({"message": w.step.why}));
+                }
+                continue;
+            }
+            out.push(json!({
+                "kind": w.kind, "holds": "every net asked for", "count": w.count,
+                "first": [{"message": w.step.why}], "fix": w.step.json(self.p),
+            }));
+        }
+        for kind in Kind::ALL {
+            let all: Vec<&Defect> = self
+                .state
+                .defects
+                .iter()
+                .filter(|d| d.kind == kind)
+                .collect();
+            if all.is_empty() {
+                continue;
+            }
+            // Open ones first: a waived finding must not hide one that still holds.
+            let (waived, open): (Vec<&Defect>, Vec<&Defect>) = all
+                .iter()
+                .copied()
+                .partition(|d| self.waived.contains_key(&d.id));
+            let nets: BTreeSet<&String> = open.iter().flat_map(|d| &d.nets).collect();
+            let first: Vec<Value> = open
+                .iter()
+                .chain(&waived)
+                .take(FIRST)
+                .map(|d| {
+                    json!({"id": d.id, "message": d.message, "parts": d.refs,
+                           "waived_by": self.waived.get(&d.id).map(|w| w["approved_by"].clone())})
+                })
+                .collect();
+            out.push(json!({
+                "kind": kind.name(), "holds": "the nets on these parts, and the area",
+                "count": all.len(), "waived_by_person": waived.len(), "nets_held": nets.len(),
+                "first": first, "fix": self.defect_step(kind, "").map(|s| s.json(self.p)),
+            }));
+        }
+        out
+    }
+
+    /// Nets and areas the open findings hold.
+    fn hold(&self) -> RouteHold {
+        let mut nets: BTreeSet<String> = BTreeSet::new();
+        let mut areas = vec![];
+        for d in self.open() {
+            nets.extend(d.nets.iter().cloned());
+            areas.extend(d.area.clone());
+        }
+        // A pair is routed as a pair or not at all.
+        for pair in &self.p.constraints.diff_pairs {
+            if nets.contains(&pair.positive) || nets.contains(&pair.negative) {
+                nets.insert(pair.positive.clone());
+                nets.insert(pair.negative.clone());
+            }
+        }
+        RouteHold {
+            nets: nets.into_iter().collect(),
+            areas,
+        }
+    }
+
+    /// How a person can accept an open finding.
+    fn how_to_waive(&self) -> Option<String> {
+        let open = self.open();
+        let first = open.first()?;
+        let outer = first.enclosed.as_ref().map(|e| &e.outer);
+        let part = self.name(outer.unwrap_or(&first.mover));
+        Some(format!(
+            "a person can waive this with: eak gate waive {} \"<reason>\", or part:{part} for every placement finding of that part, typed in an interactive terminal. You cannot. A waiver lets the router go on; DRC and the release gate still report the finding, and it ends when one of the parts moves or changes",
+            first.id
+        ))
+    }
+
+    fn waivers_json(&self) -> Vec<Value> {
+        self.waived
+            .values()
+            .map(|w| {
+                json!({"finding": w["finding"], "message": w["message"], "reason": w["reason"],
+                       "waived_by_person": w["approved_by"], "ts_ms": w["ts_ms"],
+                       "revision": w["revision"]})
+            })
+            .collect()
+    }
+
+    /// The gate for the board as a whole, as `design_stage` shows it.
+    pub(crate) fn json(&self) -> Value {
+        let state = if !self.wide().is_empty() {
+            "held"
+        } else if !self.open().is_empty() {
+            "held_in_part"
+        } else if !self.waived.is_empty() {
+            "waived_by_person"
+        } else {
+            "clear"
+        };
+        let steps: Vec<Value> = self.steps().iter().map(|s| s.json(self.p)).collect();
+        let mut v = json!({
+            "gate": ROUTING, "clear": state == "clear", "state": state, "blocked_by": steps,
+            "blockers": self.blockers(), "waived_by_person": self.waivers_json(),
+            "waiver": self.how_to_waive(),
+        });
+        if !self.state.unknown.is_empty() {
+            let some: Vec<&String> = self.state.unknown.iter().take(FIRST).collect();
+            v["not_judged"] = json!({"count": self.state.unknown.len(), "first": some});
+        }
+        if state == "held_in_part" {
+            let hold = self.hold();
+            v["nets_held"] = json!(hold.nets.iter().take(NETS).collect::<Vec<_>>());
+            v["nets_held_total"] = json!(hold.nets.len());
+            v["note"] = json!("AutoRoute routes the other nets and keeps out of the areas of these findings; name nets that are not held, or none");
+        }
+        v
+    }
+
+    fn refusal(&self, asked: &[String]) -> Fail {
+        let steps = self.steps();
+        let why: Vec<&str> = steps.iter().map(|s| s.why.as_str()).collect();
+        let first = steps.first();
+        let next = match first {
+            Some(s) if s.tool == "describe_part" => "read the part with the call in `try` and correct its library courtyard as blocked_by says, or route nets that are not held",
+            Some(s) if s.fill_in.is_empty() => "send the call in `try`, then route again",
+            _ => "replace the values in <> in the call in `try`, send it, then route again",
+        };
+        let lead = match (self.wide().is_empty(), asked.is_empty()) {
+            (false, _) => String::new(),
+            (true, true) => "every net has a pad on a part with an open placement finding: ".into(),
+            (true, false) => format!(
+                "{} {} a pad on a part with an open placement finding: ",
+                flow::listed(asked),
+                if asked.len() == 1 { "has" } else { "have" }
+            ),
+        };
+        let waiver = self.how_to_waive();
+        let tail = waiver.as_ref().map_or("", |_| {
+            "; a person can waive a placement finding (see details.waiver), you cannot"
+        });
+        Fail(
+            ErrorCode::Precondition,
+            format!("routing refused: {lead}{}{tail}", why.join("; ")),
+            json!({"gate": ROUTING, "stage": "pcb", "blocked_by": why,
+                   "blockers": self.blockers(), "next": next, "waiver": waiver,
+                   "waived_by_person": self.waivers_json(),
+                   "try": first.map(|s| s.call(self.p)),
+                   "fill_in": first.map(|s| s.fill_in.clone())}),
+        )
+    }
+}
+
+/// Let an automatic routing run through as far as the gate allows (also inside a batch): refuse
+/// it when nothing it asks for may be routed, otherwise narrow the command to the rest of the
+/// board. Returns what is held back, or null.
+pub(crate) fn admit(p: &Project, dir: Option<&Path>, command: &mut Command) -> Result<Value, Fail> {
+    // `whole`: all of it or nothing.
+    let (nets, slot, dry, whole) = match command {
+        Command::Batch { commands, .. } => {
+            let mut held = Value::Null;
+            for c in commands {
+                let h = admit(p, dir, c)?;
+                if !h.is_null() {
+                    held = h;
+                }
+            }
+            return Ok(held);
+        }
+        Command::AutoRoute { nets, options } => {
+            let whole = options.allow_partial == Some(false);
+            let nets = nets.clone().filter(|n| !n.is_empty());
+            (nets, &mut options.hold, options.dry_run, whole)
+        }
+        Command::RouteDiffPair { pair, hold, .. } => (Some(vec![pair.clone()]), hold, false, true),
+        _ => return Ok(Value::Null),
+    };
+    *slot = None;
+    let only = nets.as_deref();
+    // A pair is routed whole, whichever member the call names: the data of both is needed.
+    let both = only.map(|nets| {
+        let pairs = p.constraints.diff_pairs.iter();
+        let named = pairs.filter(|d| nets.iter().any(|n| d.has(n)));
+        let members = named.flat_map(|d| [d.positive.clone(), d.negative.clone()]);
+        let mut all: Vec<String> = nets.iter().cloned().chain(members).collect();
+        all.sort();
+        all.dedup();
+        all
+    });
+    let gate = Gate::of(p, dir, both.as_deref());
+    // A dry run writes nothing, so it is answered in any case and says what a real one would meet.
+    let stop = |asked: &[String]| match dry {
+        true => Ok(json!({
+            "a_run_now": "refused", "because": gate.blockers(), "waiver": gate.how_to_waive(),
+            "note": "this dry run covers everything asked for; the routing gate would refuse the run itself until these are fixed",
+        })),
+        false => Err(gate.refusal(asked)),
+    };
+    if !gate.wide().is_empty() {
+        return stop(only.unwrap_or_default());
+    }
+    if gate.open().is_empty() {
+        return Ok(match gate.waived.is_empty() {
+            true => Value::Null,
+            false => json!({"nets": [], "waived_by_person": gate.waivers_json()}),
+        });
+    }
+    let hold = gate.hold();
+    let asked: BTreeSet<&String> = match only {
+        Some(only) => only.iter().collect(),
+        None => p
+            .pcb
+            .footprints
+            .values()
+            .flat_map(|f| f.pad_nets.values())
+            .collect(),
+    };
+    let (held, left): (Vec<&String>, Vec<&String>) =
+        asked.into_iter().partition(|n| hold.nets.contains(n));
+    if left.is_empty() {
+        return stop(only.unwrap_or_default());
+    }
+    // All or nothing was asked for, and a part of it is held.
+    if whole && !held.is_empty() {
+        let held: Vec<String> = held.into_iter().cloned().collect();
+        return stop(&held);
+    }
+    let answer = json!({
+        "nets": held.iter().take(NETS).collect::<Vec<_>>(),
+        "nets_total": held.len(),
+        "areas_kept_clear": hold.areas.len(),
+        "because": gate.blockers(),
+        "waived_by_person": gate.waivers_json(),
+        "waiver": gate.how_to_waive(),
+        "note": "these nets were not routed and no track or via was laid in the areas of these findings. The routing gate stays closed for them until the findings are fixed",
+    });
+    *slot = Some(hold);
+    Ok(answer)
+}
+
+/// Every routing waiver a person recorded for this project, for gate reports and the release
+/// manifest. A waiver whose finding is gone or whose parts changed is listed as not active.
+pub(crate) fn waivers(dir: Option<&Path>, p: &Project) -> Vec<GateWaiver> {
+    let all = recorded(dir, p);
+    if all.is_empty() {
+        return vec![];
+    }
+    let gate = Gate::of(p, dir, None);
+    let text = |w: &Value, key: &str| w[key].as_str().unwrap_or("").to_string();
+    all.iter()
+        .map(|w| {
+            let id = text(w, "finding");
+            let now = gate.waived.get(&id);
+            GateWaiver {
+                gate: ROUTING.into(),
+                active: now.is_some_and(|n| n["geometry"] == w["geometry"]),
+                finding: id,
+                message: text(w, "message"),
+                reason: text(w, "reason"),
+                waived_by_person: text(w, "approved_by"),
+                ts_ms: w["ts_ms"].as_u64().unwrap_or(0),
+                revision: w["revision"].as_u64().unwrap_or(0),
+            }
+        })
+        .collect()
+}
+
+/// Whether the argument of `eak gate waive` names placement findings rather than a fingerprint.
+pub(crate) fn names_findings(what: &str) -> bool {
+    ["DRC-", OFF_BOARD, "part:"]
+        .iter()
+        .any(|k| what.starts_with(k))
+}
+
+/// The open findings `what` names: ids separated by commas, or `part:R1`.
+fn chosen<'a>(gate: &'a Gate, what: &str) -> Result<Vec<&'a Defect>, String> {
+    if let Some(part) = what.strip_prefix("part:") {
+        let mut found = gate.open();
+        found.retain(|d| d.refs.iter().any(|r| r == part));
+        return match found.is_empty() {
+            true => Err(format!("no open placement finding names {part}")),
+            false => Ok(found),
+        };
+    }
+    let open = gate.open();
+    what.split(',')
+        .map(|id| {
+            let found = open.iter().find(|d| d.id == id.trim());
+            found.copied().ok_or_else(|| {
+                format!("{id} does not hold the routing gate now, or is waived already; run `eak stage` and look again")
+            })
+        })
+        .collect()
+}
+
+/// Record a person's decision about the findings `what` names. One line for each finding, bound to
+/// the geometry they have now.
+fn waive(dir: &Path, p: &Project, what: &str, reason: &str, who: &str) -> Result<usize, String> {
+    let gate = Gate::of(p, Some(dir), None);
+    let found = chosen(&gate, what)?;
+    for d in &found {
+        let line = json!({
+            "ts_ms": store::now_ms() as u64,
+            "gate": ROUTING,
+            "finding": d.id,
+            "geometry": geometry(p, d),
+            "message": d.message,
+            "project_id": p.id,
+            "revision": p.revision,
+            "reason": reason,
+            "approved_by": who,
+            "via": "eak gate waive (interactive terminal)",
+        });
+        append_jsonl(&dir.join(FLOW_DIR).join(WAIVERS), &line).map_err(|Fail(_, m, _)| m)?;
+    }
+    Ok(found.len())
+}
+
+/// `eak gate waive <FINDING[,FINDING...]|part:REF> <REASON>`, after the terminal check of
+/// [`crate::stage::waive_cli`]. It reads the last saved revision, so it also works while the app has
+/// the project open. Returns the process exit code.
+pub(crate) fn waive_cli(ctx: &CallContext, dir: &Path, what: &str, reason: &str) -> i32 {
+    let fail = |m: String| {
+        eprintln!("eak gate waive: {m}");
+        1
+    };
+    let p = match store::read_project(dir) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if ctx.project.id.as_ref().is_some_and(|id| *id != p.id) {
+        return fail("the folder holds another project".into());
+    }
+    let gate = Gate::of(&p, Some(dir), None);
+    let found = match chosen(&gate, what) {
+        Ok(found) => found,
+        Err(e) => return fail(e),
+    };
+    println!("Placement findings at revision {}:", p.revision);
+    for d in &found {
+        println!("  {}: {}", d.id, d.message);
+    }
+    println!("This records YOUR decision that the router may go on in spite of them. DRC and the release gate still report them. The waiver ends when one of the parts moves or changes.");
+    let who = match crate::approval::confirmed("gate waive", &format!("waive {what}")) {
+        Ok(who) => who,
+        Err(code) => return code,
+    };
+    match waive(dir, &p, what, reason, &who) {
+        Ok(n) => {
+            println!("waived {n} finding(s)");
+            0
+        }
+        Err(e) => fail(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proposal::ApplyMode;
+    use crate::tools::handle;
+    use eak_core::{BodyCavity, CourtyardLoop, CourtyardRegion, Point, Track, Zone};
+    use eak_runtime::{Actor, CommandRequest, Engine};
+    use std::io::Write;
+    use std::time::Instant;
+
+    const MM: i64 = 1_000_000;
+
+    /// A two-pin part of the test board: designator, library part, place in mm, its two nets.
+    type Part<'a> = (&'a str, &'a str, f64, f64, [&'a str; 2]);
+
+    /// One resistor with both pins labelled, on the schematic and on a 60 x 40 mm board.
+    fn seed() -> Project {
+        let mut e = Engine::in_memory(Project::new("gate"));
+        let mut run = |c: Value| {
+            let command: Command = serde_json::from_value(c).unwrap();
+            let r = e.execute(CommandRequest {
+                expected_revision: e.project().revision,
+                actor: Actor::human(),
+                command,
+                approval: None,
+            });
+            assert!(r.accepted, "{r:?}");
+            r.created
+        };
+        let at = json!({"x": 101_600_000, "y": 101_600_000});
+        let made = run(json!({"type": "PlaceSymbol", "component_id": "R_0603", "position": at}));
+        for (pin, net) in [("1", "PIN1"), ("2", "PIN2")] {
+            run(json!({"type": "LabelPin", "symbol_id": made[0], "pin": pin, "name": net}));
+        }
+        let (x, y) = (60 * MM, 40 * MM);
+        run(json!({"type": "SetBoardOutline", "points": [
+            {"x": 0, "y": 0}, {"x": x, "y": 0}, {"x": x, "y": y}, {"x": 0, "y": y}]}));
+        run(json!({"type": "SyncSchematicToPcb"}));
+        e.project().clone()
+    }
+
+    /// The seed board with these parts instead: every part is a copy of the seed resistor, with
+    /// its wires and labels, so the board follows the schematic. `FRAME` is the same part with a
+    /// 20 x 20 mm courtyard and its pads at the left and right wall.
+    fn board(parts: &[Part]) -> Project {
+        let mut p = seed();
+        let sch = p.schematic.clone();
+        let symbol = sch.symbols.values().next().unwrap().clone();
+        let footprint = p.pcb.footprints.values().next().unwrap().clone();
+        let mut frame = p.library["R_0603"].clone();
+        frame.id = "FRAME".into();
+        frame.footprint.courtyard_half_w = 10 * MM;
+        frame.footprint.courtyard_half_h = 10 * MM;
+        for pad in &mut frame.footprint.pads {
+            pad.position.x = 9 * MM * pad.position.x.signum();
+        }
+        p.library.insert("FRAME".into(), frame);
+        p.schematic.symbols.clear();
+        p.schematic.labels.clear();
+        p.schematic.wires.clear();
+        p.pcb.footprints.clear();
+        for (i, (refdes, component, x, y, nets)) in parts.iter().enumerate() {
+            let by = Point::new((i as i64 % 40) * 25_400_000, (i as i64 / 40) * 25_400_000);
+            let mut s = symbol.clone();
+            s.id = format!("sym_{i}");
+            s.refdes = refdes.to_string();
+            s.component_id = component.to_string();
+            s.position = s.position.plus(by);
+            let symbol_id = s.id.clone();
+            p.schematic.symbols.insert(s.id.clone(), s);
+            let net = |name: &str| match name {
+                "PIN1" => nets[0].to_string(),
+                _ => nets[1].to_string(),
+            };
+            for (k, l) in sch.labels.values().enumerate() {
+                let mut l = l.clone();
+                l.id = format!("lbl_{i}_{k}");
+                l.position = l.position.plus(by);
+                l.name = net(&l.name);
+                p.schematic.labels.insert(l.id.clone(), l);
+            }
+            for (k, w) in sch.wires.values().enumerate() {
+                let mut w = w.clone();
+                w.id = format!("wire_{i}_{k}");
+                w.a = w.a.plus(by);
+                w.b = w.b.plus(by);
+                p.schematic.wires.insert(w.id.clone(), w);
+            }
+            let mut f = footprint.clone();
+            f.id = format!("fp_{i}");
+            f.symbol_id = symbol_id;
+            f.refdes = refdes.to_string();
+            f.component_id = component.to_string();
+            f.position = Point::mm(*x, *y);
+            for v in f.pad_nets.values_mut() {
+                *v = net(v);
+            }
+            p.pcb.footprints.insert(f.id.clone(), f);
+        }
+        p
+    }
+
+    /// R1 and R2 overlap in one corner; R3 and R4 stand elsewhere and share the net FAR.
+    fn overlap_in_a_corner() -> Project {
+        board(&[
+            ("R1", "R_0603", 8.0, 8.0, ["NEAR", "SA"]),
+            ("R2", "R_0603", 8.5, 8.0, ["NEAR", "SB"]),
+            ("R3", "R_0603", 35.0, 25.0, ["FAR", "SC"]),
+            ("R4", "R_0603", 50.0, 25.0, ["SD", "FAR"]),
+        ])
+    }
+
+    /// Four resistors inside a frame, and two outside.
+    fn framed() -> Project {
+        board(&[
+            ("SH1", "FRAME", 15.0, 20.0, ["SHIELD", "SX"]),
+            ("R1", "R_0603", 11.0, 16.0, ["IN1", "S1"]),
+            ("R2", "R_0603", 19.0, 16.0, ["IN1", "S2"]),
+            ("R3", "R_0603", 11.0, 24.0, ["IN2", "S3"]),
+            ("R4", "R_0603", 19.0, 24.0, ["IN2", "S4"]),
+            ("R5", "R_0603", 40.0, 20.0, ["FAR", "S5"]),
+            ("R6", "R_0603", 52.0, 20.0, ["S6", "FAR"]),
+        ])
+    }
+
+    fn call(e: &mut Engine, tool: &str, mut args: Value) -> Value {
+        let mut ctx = CallContext::from_env();
+        ctx.project = Default::default();
+        ctx.apply_mode = ApplyMode::Apply;
+        args["expected_revision"] = json!(e.project().revision);
+        handle(e, &ctx, "direct", tool, &args)
+    }
+
+    fn routed(e: &Engine, net: &str) -> bool {
+        e.project().pcb.tracks.values().any(|t| t.net == net)
+    }
+
+    /// Regression: one courtyard overlap refused every net of the board, whatever was asked for.
+    #[test]
+    fn an_overlap_in_one_corner_leaves_the_other_nets_routable() {
+        let p = overlap_in_a_corner();
+        let mut e = Engine::in_memory(p.clone());
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"]}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(routed(&e, "FAR"));
+        // The answer names the defect, and holds none of the nets asked for.
+        let held = &r["result"]["held"];
+        assert_eq!(held["nets_total"], 0, "{held}");
+        assert_eq!(held["because"][0]["kind"], "courtyard_overlap", "{held}");
+        assert_eq!(held["because"][0]["first"][0]["parts"], json!(["R1", "R2"]));
+
+        // Without a list the held nets stay open and are named.
+        let mut e = Engine::in_memory(p);
+        let r = call(&mut e, "AutoRoute", json!({}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(routed(&e, "FAR") && !routed(&e, "NEAR"));
+        let nets = r["result"]["held"]["nets"].as_array().unwrap();
+        assert!(nets.contains(&json!("NEAR")), "{nets:?}");
+        // The board as a whole is not clear, and DRC reports the overlap as before.
+        let gate = Gate::of(e.project(), None, None).json();
+        assert_eq!(gate["clear"], false, "{gate}");
+        assert_eq!(gate["state"], "held_in_part", "{gate}");
+        let drc = eak_validation::drc::run(e.project());
+        let found = drc.findings.iter().filter(|f| f.rule_id == "DRC-007");
+        assert_eq!(found.count(), 1);
+    }
+
+    #[test]
+    fn a_net_on_an_offending_part_is_held() {
+        let mut e = Engine::in_memory(overlap_in_a_corner());
+        let before = e.project().revision;
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["NEAR"]}));
+        assert_eq!(r["error"]["code"], "precondition", "{r}");
+        let d = &r["error"]["details"];
+        assert_eq!(d["gate"], "routing");
+        assert_eq!(d["try"]["tool"], "MoveFootprint", "{d}");
+        assert!(d["waiver"].as_str().unwrap().contains("You cannot"), "{d}");
+        assert_eq!(e.project().revision, before);
+        // All or nothing: one held net refuses the run, and is named.
+        let whole = json!({"nets": ["NEAR", "FAR"], "allow_partial": false});
+        let r = call(&mut e, "AutoRoute", whole);
+        let m = r["error"]["message"].as_str().unwrap();
+        assert!(m.contains("NEAR has a pad"), "{m}");
+        assert_eq!(e.project().revision, before);
+        // In a batch too, and a hold the caller sends along does not count.
+        let batch = json!({"commands": [
+            {"type": "AutoRoute", "nets": ["FAR"]}, {"type": "AutoRoute", "nets": ["NEAR"]}]});
+        let r = call(&mut e, "Batch", batch);
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+        let r = call(
+            &mut e,
+            "AutoRoute",
+            json!({"nets": ["FAR"], "hold": {"nets": [], "areas": []}}),
+        );
+        assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
+    }
+
+    /// Both members of a pair are held when one of them is.
+    #[test]
+    fn a_pair_is_held_as_a_whole() {
+        let mut p = overlap_in_a_corner();
+        let rule = json!({"positive": "SA", "negative": "SC"});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.diff_pairs.push(rule);
+        let hold = Gate::of(&p, None, None).hold();
+        assert!(hold.nets.contains(&"SC".to_string()), "{:?}", hold.nets);
+        assert!(!hold.nets.contains(&"FAR".to_string()));
+        // The command that routes a pair waits too, whichever member it names. A pair elsewhere
+        // goes on, with the area of the finding kept clear.
+        let rule = json!({"positive": "FAR", "negative": "SD"});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.diff_pairs.push(rule);
+        let mut e = Engine::in_memory(p.clone());
+        let r = call(&mut e, "RouteDiffPair", json!({"pair": "SC"}));
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+        let far = json!({"type": "RouteDiffPair", "pair": "FAR"});
+        let mut far: Command = serde_json::from_value(far).unwrap();
+        assert!(admit(&p, None, &mut far).is_ok());
+        let Command::RouteDiffPair { hold, .. } = far else {
+            unreachable!()
+        };
+        assert_eq!(hold.unwrap().areas.len(), 1);
+        // A supply on one member without its data holds the call that names the other one.
+        let mut p = board(&[
+            ("R1", "R_0603", 8.0, 8.0, ["+5V", "SA"]),
+            ("R2", "R_0603", 30.0, 8.0, ["+5V", "SA"]),
+        ]);
+        let rule = json!({"positive": "SA", "negative": "+5V"});
+        let rule = serde_json::from_value(rule).unwrap();
+        p.constraints.diff_pairs.push(rule);
+        let kinds = |nets: &[&str]| {
+            let c = json!({"type": "AutoRoute", "nets": nets});
+            let mut c: Command = serde_json::from_value(c).unwrap();
+            let Err(Fail(_, message, _)) = admit(&p, None, &mut c) else {
+                return String::new();
+            };
+            message
+        };
+        assert!(kinds(&["SA"]).contains("+5V"), "{}", kinds(&["SA"]));
+    }
+
+    /// A net that has nothing to do with the overlap is routed around it, not through it.
+    #[test]
+    fn no_track_enters_the_area_of_a_finding() {
+        let mut parts = vec![
+            ("R1", "R_0603", 20.0, 20.0, ["SA", "SB"]),
+            ("R2", "R_0603", 20.0, 21.2, ["SC", "SD"]),
+            ("R3", "R_0603", 5.0, 20.6, ["SE", "FAR"]),
+            ("R4", "R_0603", 40.0, 20.6, ["FAR", "SF"]),
+        ];
+        let mut e = Engine::in_memory(board(&parts));
+        let gate = Gate::of(e.project(), None, None);
+        let area = gate.hold().areas;
+        assert_eq!(area.len(), 1);
+        let area = Rect::from_points(&area[0].outline).unwrap();
+        let r = call(
+            &mut e,
+            "AutoRoute",
+            json!({"nets": ["FAR"], "layers": ["top"]}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(routed(&e, "FAR"));
+        for t in e.project().pcb.tracks.values() {
+            for i in 0..=1000 {
+                let at = |a: i64, b: i64| a + (b - a) * i / 1000;
+                let q = Point::new(at(t.a.x, t.b.x), at(t.a.y, t.b.y));
+                assert!(!area.contains(q), "{t:?} enters {area:?}");
+            }
+        }
+        // Parts that no longer overlap hold nothing.
+        parts[1].3 = 25.0;
+        let p = board(&parts);
+        assert!(Gate::of(&p, None, None).open().is_empty());
+    }
+
+    /// Regression: the part off the board hid the overlaps behind it.
+    #[test]
+    fn a_refusal_lists_every_blocker() {
+        let mut parts = vec![
+            ("J1", "R_0603", 200.0, 8.0, ["+5V", "SJ"]),
+            ("R1", "R_0603", 8.0, 8.0, ["NEAR", "+5V"]),
+            ("R2", "R_0603", 8.5, 8.0, ["NEAR", "SB"]),
+            ("R3", "R_0603", 8.0, 8.5, ["SR", "SQ"]),
+        ];
+        let mut e = Engine::in_memory(board(&parts));
+        let r = call(&mut e, "AutoRoute", json!({}));
+        let d = &r["error"]["details"];
+        let of = |kind: &str| {
+            let all = d["blockers"].as_array().unwrap();
+            let found = all.iter().find(|b| b["kind"] == json!(kind));
+            found.unwrap_or_else(|| panic!("{kind} in {r}")).clone()
+        };
+        assert_eq!(of("part_off_board")["count"], 1);
+        assert_eq!(of("part_off_board")["first"][0]["parts"], json!(["J1"]));
+        assert_eq!(of("courtyard_overlap")["count"], 3);
+        assert_eq!(of("net_data_missing")["holds"], "every net asked for");
+        assert_eq!(d["blocked_by"].as_array().unwrap().len(), 3, "{d}");
+        // The part off the board alone: only its nets wait.
+        parts[2].2 = 20.0;
+        parts[3].2 = 30.0;
+        for part in &mut parts {
+            part.4 = part.4.map(|n| if n == "+5V" { "SIG" } else { n });
+        }
+        let mut e = Engine::in_memory(board(&parts));
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["NEAR"]}));
+        assert_eq!(r["ok"], true, "{r}");
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["SIG"]}));
+        assert_eq!(r["error"]["details"]["try"]["tool"], "AutoPlace", "{r}");
+    }
+
+    /// Regression: the hint was to move a part out of the shield it belongs in.
+    #[test]
+    fn a_part_inside_a_frame_is_never_told_to_move_out() {
+        let p = framed();
+        let mut e = Engine::in_memory(p.clone());
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["IN1"]}));
+        assert_eq!(r["error"]["code"], "precondition", "{r}");
+        assert!(!r.to_string().contains("MoveFootprint"), "{r}");
+        let d = &r["error"]["details"];
+        assert_eq!(d["blockers"][0]["kind"], "parts_inside_a_courtyard");
+        assert_eq!(d["blockers"][0]["count"], 4);
+        assert_eq!(d["try"]["tool"], "UpsertComponentDefinition");
+        assert_eq!(d["try"]["arguments"]["definition"]["id"], "FRAME");
+        let why = d["blocked_by"][0].as_str().unwrap();
+        assert!(why.contains("shield frame whose courtyard is drawn filled"));
+        // A dry run is answered, and says that the run itself would be refused.
+        let dry = json!({"nets": ["IN1"], "dry_run": true});
+        let r = call(&mut e, "AutoRoute", dry);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["result"]["held"]["a_run_now"], "refused", "{r}");
+        assert!(!routed(&e, "IN1"));
+        // Nets outside the frame are routed.
+        let r = call(&mut e, "AutoRoute", json!({"nets": ["FAR"]}));
+        assert_eq!(r["ok"], true, "{r}");
+        // The finding itself carries the same advice.
+        let drc = eak_validation::drc::run(&p);
+        let f = drc.findings.iter().find(|f| f.rule_id == "DRC-007");
+        let call = flow::fix(&p, f.unwrap()).unwrap();
+        assert_eq!(call["tool"], "UpsertComponentDefinition", "{call}");
+        // Two parts inside: too few to tell, so the library part is read before anything moves.
+        let mut two = p.clone();
+        two.pcb
+            .footprints
+            .retain(|id, _| id != "fp_3" && id != "fp_4");
+        let step = Gate::of(&two, None, None).placement_step("").unwrap();
+        assert_eq!(step.tool, "describe_part");
+        assert!(step.why.contains("If SH1 is a frame"), "{}", step.why);
+        // With its real shape and enough room the parts inside hold nothing, and one that is too
+        // tall is the only one to move.
+        let mut ring = p;
+        let def = ring.library.get_mut("FRAME").unwrap();
+        let half = |h: i64| CourtyardLoop::rect(Rect::centered(Point::new(0, 0), h, h));
+        def.footprint.courtyard = vec![CourtyardRegion {
+            outline: half(20 * MM),
+            holes: vec![half(16 * MM)],
+        }];
+        def.footprint.body_cavity = Some(BodyCavity {
+            clear_height: Some(3 * MM),
+            ..Default::default()
+        });
+        let low = ring.library.get_mut("R_0603").unwrap();
+        low.footprint.body_height = Some(MM);
+        assert!(Gate::of(&ring, None, None).open().is_empty());
+        ring.library
+            .get_mut("R_0603")
+            .unwrap()
+            .footprint
+            .body_height = Some(4 * MM);
+        let gate = Gate::of(&ring, None, None);
+        assert_eq!(gate.of_kind(Kind::Overlap).len(), 4);
+        let step = gate.placement_step("").unwrap();
+        assert_eq!(step.arguments["footprint_id"], "fp_1", "{}", step.why);
+        // An unknown height holds nothing here, and is said.
+        ring.library
+            .get_mut("R_0603")
+            .unwrap()
+            .footprint
+            .body_height = None;
+        let gate = Gate::of(&ring, None, None);
+        assert!(gate.open().is_empty());
+        assert_eq!(gate.json()["not_judged"]["count"], 4);
+    }
+
+    #[test]
+    fn a_waiver_is_a_persons_and_ends_when_the_geometry_changes() {
+        let dir = std::env::temp_dir().join(format!("eak-gate-{}", uuid::Uuid::new_v4().simple()));
+        let mut p = framed();
+        let route = |nets: &[&str]| -> Command {
+            serde_json::from_value(json!({"type": "AutoRoute", "nets": nets})).unwrap()
+        };
+        let blocked = |p: &Project| admit(p, Some(&dir), &mut route(&["IN1"])).is_err();
+        assert!(blocked(&p));
+        // An agent's line in the file is not a waiver.
+        assert_eq!(waive(&dir, &p, "part:SH1", "mine", "agent:x"), Ok(4));
+        assert!(blocked(&p));
+        // One finding: the others still hold their nets.
+        let id = Gate::of(&p, Some(&dir), None).open()[0].id.clone();
+        assert_eq!(waive(&dir, &p, &id, "real ring", "human:reviewer"), Ok(1));
+        assert!(blocked(&p), "R2 is still open");
+        assert!(waive(&dir, &p, &id, "again", "human:reviewer").is_err());
+        assert_eq!(
+            waive(&dir, &p, "part:SH1", "real ring", "human:reviewer"),
+            Ok(3)
+        );
+        let held = admit(&p, Some(&dir), &mut route(&["IN1"])).unwrap_or(Value::Null);
+        let by = &held["waived_by_person"][0];
+        assert_eq!(by["waived_by_person"], "human:reviewer", "{held}");
+        assert_eq!(by["reason"], "real ring");
+        // The gate says who, and is not called clear; DRC still reports all four.
+        let gate = Gate::of(&p, Some(&dir), None).json();
+        assert_eq!(gate["state"], "waived_by_person", "{gate}");
+        assert_eq!(gate["clear"], false);
+        let overlaps = |p: &Project| {
+            let r = eak_validation::drc::run(p);
+            r.findings.iter().filter(|f| f.rule_id == "DRC-007").count()
+        };
+        assert_eq!(overlaps(&p), 4);
+        let active = |p: &Project| {
+            let all = waivers(Some(&dir), p);
+            assert_eq!(all.len(), 4, "every decision stays on record");
+            all.iter().filter(|w| w.active).count()
+        };
+        assert_eq!(active(&p), 4);
+        // Another project does not inherit it.
+        let mut other = p.clone();
+        other.id = "another".into();
+        assert!(blocked(&other));
+        // One part moves inside the frame: its waiver is void, the others stand.
+        p.pcb.footprints.get_mut("fp_1").unwrap().position.x += 100_000;
+        assert_eq!(overlaps(&p), 4);
+        assert!(blocked(&p));
+        assert_eq!(active(&p), 3);
+        // The frame changes: all are void.
+        p.library
+            .get_mut("FRAME")
+            .unwrap()
+            .footprint
+            .courtyard_half_w -= 100_000;
+        assert_eq!(active(&p), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_tool_records_a_waiver() {
+        let tools = crate::tools::tool_specs();
+        assert!(!tools
+            .iter()
+            .any(|t| t.name.to_lowercase().contains("waive")));
+        assert!(names_findings("DRC-007-0123456789ab") && names_findings("part:SH1"));
+        assert!(!names_findings("0123456789abcdef"));
+    }
+
+    /// Regression: saying no took over a minute, because the gate ran every check first.
+    /// 650 parts, six layers, 100 zones; with and without 3000 tracks.
+    #[test]
+    fn a_refusal_on_a_large_board_is_immediate() {
+        let names: Vec<(String, [String; 2])> = (0..650)
+            .map(|i| {
+                (
+                    format!("R{i}"),
+                    [format!("SIG{}", i / 2), format!("END{i}")],
+                )
+            })
+            .collect();
+        let parts: Vec<Part> = names
+            .iter()
+            .enumerate()
+            .map(|(i, (refdes, nets))| {
+                let (x, y) = (3.0 + (i % 26) as f64 * 3.6, 3.0 + (i / 26) as f64 * 2.8);
+                // The second part stands on the first.
+                let x = if i == 1 { 3.4 } else { x };
+                (refdes.as_str(), "R_0603", x, y, [&*nets[0], &*nets[1]])
+            })
+            .collect();
+        let mut p = board(&parts);
+        let corner = |x, y| Point::new(x * MM, y * MM);
+        p.pcb.board.outline = vec![corner(0, 0), corner(100, 0), corner(100, 75), corner(0, 75)];
+        p.pcb.board.stackup = eak_core::Stackup::template(6, 1_600_000, "FR-4", 4.5);
+        for i in 0..100 {
+            let (x, y) = ((i % 10) * 10, (i / 10) * 7);
+            let zone = Zone {
+                id: format!("zone_{i}"),
+                layer: CopperLayer::Inner(1 + (i % 4) as u8),
+                net: format!("SIG{i}"),
+                outline: vec![
+                    corner(x, y),
+                    corner(x + 9, y),
+                    corner(x + 9, y + 6),
+                    corner(x, y + 6),
+                ],
+                clearance: 200_000,
+            };
+            p.pcb.zones.insert(zone.id.clone(), zone);
+        }
+        let bare = p.clone();
+        for i in 0..3000_i64 {
+            let a = Point::new(MM + (i % 60) * 1_600_000, MM + (i / 60) * 1_400_000);
+            let track = Track {
+                id: format!("track_{i}"),
+                layer: CopperLayer::Bottom,
+                width: 150_000,
+                a,
+                b: a.plus(Point::new(MM, 0)),
+                net: format!("SIG{}", i % 325),
+                arc_deg: None,
+            };
+            p.pcb.tracks.insert(track.id.clone(), track);
+        }
+        for (what, p) in [("no tracks", bare), ("3000 tracks", p)] {
+            let mut e = Engine::in_memory(p);
+            for turn in ["first", "again"] {
+                let start = Instant::now();
+                let r = call(&mut e, "AutoRoute", json!({"nets": ["SIG0"]}));
+                let took = start.elapsed();
+                assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+                // Past the test harness's capture, so that the CI log has the figure.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "TIMING routing gate refusal, 650 parts, {what}, {turn}: {} ms",
+                    took.as_millis()
+                );
+                assert!(took.as_millis() < 1000, "{what}, {turn}: {took:?}");
+            }
+        }
+    }
+}

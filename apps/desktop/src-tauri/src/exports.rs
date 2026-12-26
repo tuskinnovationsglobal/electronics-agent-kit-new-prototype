@@ -148,7 +148,9 @@ pub fn fabrication(s: &Session) -> Result<Prepared<ExportResult>, String> {
     let reports = crate::release_reports_of(&p);
     refuse_failing_board(s, &key, &reports)?;
     let refs: Vec<&Report> = reports.iter().collect();
-    let (manifest, files) = staged(|out| eak_manufacturing::compile(&p, &refs, out))?;
+    let waivers = eak_harness::stage::routing_waivers(Some(&dir), &p);
+    let (manifest, files) =
+        staged(|out| eak_manufacturing::compile_with_waivers(&p, &refs, &waivers, out))?;
     let copy = output_dir(&dir, &p);
     Ok(Prepared {
         package: Package::folder(

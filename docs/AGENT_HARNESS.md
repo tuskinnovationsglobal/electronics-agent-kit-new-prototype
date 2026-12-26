@@ -38,9 +38,18 @@ the board (full at 70 %); settle a size in `warnings` **before** you synchronise
 | `release` | `export_manufacturing {"draft":false}` | nothing would mark the package DRAFT: ERC, DRC, MECH, DFM and the engineering gates ran and passed. UNKNOWN holds it |
 
 A refusal is `precondition` with `details.gate`, what holds it, and the call to make next. Disabling a
-rule does not open a gate. Only a person can waive, in an interactive terminal:
-`eak gate waive <FINGERPRINT> <REASON>`. That covers `pcb_sync` findings, and release checks that could
-not run; a failing release check cannot be waived.
+rule does not open a gate. Only a person can waive, in an interactive terminal; you cannot:
+
+- `eak gate waive <FINGERPRINT> <REASON>` for `pcb_sync` findings, and for release checks that could not
+  run. A failing release check cannot be waived.
+- `eak gate waive <FINDING_ID> <REASON>`, or `part:<REF>` for all of one part, for a placement finding
+  that holds `routing` (a courtyard overlap, a part off the board). The router then goes on; DRC and the
+  release still report the finding. The waiver ends when one of the parts moves or changes.
+
+A placement finding holds only the nets with a pad on the parts it names, and its own area (ADR-0122).
+`AutoRoute` routes the other nets and lists under `held` what it left out and why; ask for `nets`
+elsewhere on the board meanwhile. `details.blockers` lists every blocker by kind. If many parts lie inside
+one courtyard, that library courtyard is wrong (a frame or shield): correct it, do not move the parts.
 
 Every accepted design call returns `delta`: the findings the edit brought (`new`, with a `fix` call where
 there is one), the ones it `fixed`, and the state of each check `now`. Read it before the next call. On a

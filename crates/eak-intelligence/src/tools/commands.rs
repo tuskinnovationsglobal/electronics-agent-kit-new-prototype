@@ -1738,6 +1738,7 @@ pub fn command_samples() -> Vec<Command> {
                 keep_existing: Some(false),
                 allow_partial: Some(false),
                 dry_run: true,
+                ..Default::default()
             },
         },
         StitchZones {
@@ -1757,6 +1758,7 @@ pub fn command_samples() -> Vec<Command> {
             layer: Some(CopperLayer::Inner(2)),
             via_points: Some(vec![Point::mm(1.0, 1.0), Point::mm(9.0, 1.0)]),
             match_to: Some("CLK".into()),
+            hold: None,
         },
         TuneLength {
             net: Some("CLK".into()),
