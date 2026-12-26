@@ -52,8 +52,8 @@
     heuristic: an open connection is not proof that no route exists.
 - **Source requirement:** product-owner instruction of 2026-12-25 (routing completion).
 - **Addition of 2026-12-26, declared pairs after the test of release candidate 9:**
-  - **Short hops of a pair net are not coupled**: a connection under 3 mm of a net that also goes
-    farther, such as the one between the two D+ pads of a USB-C receptacle. The coupled part may
+  - **Short hops of a pair net are not coupled**: a connection between two pads of one part,
+    or under 2 mm, of a net that also goes farther. The two D+ pads of a USB-C receptacle are one. The coupled part may
     end on any pad such hops join, and the cheapest choice of end pads is kept.
   - **A pair is completed and length matched before other nets are routed**, and they route around
     it. It is given up only where it costs a connection.

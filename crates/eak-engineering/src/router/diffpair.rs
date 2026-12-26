@@ -573,7 +573,10 @@ pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed
     } else {
         &rule.positive
     };
-    lengthen(env, placed, short, rule.gap.unwrap_or(0), skew.abs(), max).then(|| skew.abs())
+    // To the middle of the tolerance: every bump takes the members apart.
+    let extra = skew.abs() - max / 2.0;
+    let gap = rule.gap.unwrap_or(0);
+    lengthen(env, placed, short, gap, extra, max / 2.0).then_some(extra)
 }
 
 /// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly

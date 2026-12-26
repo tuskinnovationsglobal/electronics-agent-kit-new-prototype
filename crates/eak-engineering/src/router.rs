@@ -1211,12 +1211,15 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         let ok = coupled.get(&conns[ci].net);
         ok.is_some_and(|r| r.is_ok())
     };
+    let hops: Vec<bool> = (0..conns.len())
+        .map(|ci| is_hop(&geo, &conns, ci))
+        .collect();
     let mates: Vec<Option<usize>> = partners
         .iter()
         .enumerate()
         .map(|(ci, mate)| {
             let mate = mate.filter(|&cj| coupled_ok(ci) || coupled_ok(cj));
-            mate.filter(|&cj| !is_hop(&conns, ci) && !is_hop(&conns, cj))
+            mate.filter(|&cj| !hops[ci] && !hops[cj])
         })
         .collect();
 
@@ -1267,12 +1270,12 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
             continue;
         };
         let costs = Costs { congestion: &cong };
-        let hops = |net: &String| conns.iter().filter(|c| &c.net == net).count() > 1;
-        let hops = hops(&conns[ip].net) || hops(&conns[inn].net);
-        match best_trunk(&env, rule, &conns, [ip, inn], &placed, &costs) {
+        let several = |net: &String| conns.iter().filter(|c| &c.net == net).count() > 1;
+        let several = several(&conns[ip].net) || several(&conns[inn].net);
+        match best_trunk(&env, rule, (&conns, &hops), [ip, inn], &placed, &costs) {
             Ok(pr) => {
                 pair_notes.insert(ip, pr.note);
-                if pr.escaped || hops {
+                if pr.escaped || several {
                     escaped.insert(ip, inn);
                 }
                 placed.extend(pr.placed);
@@ -1308,8 +1311,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
         .collect();
     let mut finished: BTreeSet<String> = BTreeSet::new();
     if !rest.is_empty() {
-        let out = negotiate::start(&env, &rest, &placed).finish();
-        if out.open.is_empty() {
+        if let Some(out) = finish_pairs(&env, &rest, &placed) {
             placed.extend(out.placed);
             result.passes = out.passes;
             result.ripups = out.ripups;
@@ -1538,20 +1540,72 @@ fn match_note(env: &Env, d: &eak_core::DiffPairRule, placed: &mut [Placed]) -> O
     ))
 }
 
-/// A connection shorter than this between pads of a net that also goes farther is a hop.
-const HOP_NM: f64 = 3_000_000.0;
+/// Complete the nets `rest` of coupled pairs around `placed`: all at once, or one member after the
+/// other, whichever gives the fewest vias on a single net. `None` if connections stay open.
+fn finish_pairs(env: &Env, rest: &[String], placed: &[Placed]) -> Option<negotiate::Outcome> {
+    let (first, second): (Vec<String>, Vec<String>) = rest
+        .iter()
+        .cloned()
+        .partition(|n| env.coupled.contains_key(n));
+    let orders = [
+        vec![rest.to_vec()],
+        vec![first.clone(), second.clone()],
+        vec![second, first],
+    ];
+    let mut best: Option<((usize, usize), negotiate::Outcome)> = None;
+    for order in orders {
+        let mut all = placed.to_vec();
+        let mut last: Option<negotiate::Outcome> = None;
+        for nets in order.iter().filter(|nets| !nets.is_empty()) {
+            let mut out = negotiate::start(env, nets, &all).finish();
+            all.extend(out.placed.iter().cloned());
+            if let Some(before) = last {
+                out.placed.extend(before.placed);
+                out.open.extend(before.open);
+                out.ripups += before.ripups;
+            }
+            last = Some(out);
+        }
+        let Some(out) = last.filter(|out| out.open.is_empty()) else {
+            continue;
+        };
+        let vias = |net: &String| -> usize {
+            let own = all.iter().filter(|pl| &pl.net == net);
+            own.map(|pl| pl.vias.len() + pl.blind.len()).sum()
+        };
+        let most = rest.iter().map(vias).max().unwrap_or(0);
+        let price: (usize, usize) = (most, rest.iter().map(vias).sum());
+        if best.as_ref().is_none_or(|(p, _)| price < *p) {
+            best = Some((price, out));
+        }
+    }
+    best.map(|(_, out)| out)
+}
+
+/// A connection shorter than this, of a net that also goes farther, is a hop.
+const HOP_NM: f64 = 2_000_000.0;
 /// End pads tried at each end of a coupled connection.
 const MAX_ENDS: usize = 3;
 
-fn is_hop(conns: &[Conn], ci: usize) -> bool {
-    let len = |c: &Conn| c.a.dist(c.b);
+/// Whether connection `ci` is a hop: between two pads of one part, or very short, while another
+/// connection of its net is neither.
+fn is_hop(geo: &BoardGeometry, conns: &[Conn], ci: usize) -> bool {
+    let part = |net: &str, p: Point| {
+        let mut pads = geo.copper.iter().filter(|it| it.kind == ItemKind::Pad);
+        pads.find(|it| it.net == net && it.shape.contains(p))
+            .map(|it| &it.object_id)
+    };
+    let short = |c: &Conn| {
+        let (a, b) = (part(&c.net, c.a), part(&c.net, c.b));
+        c.a.dist(c.b) < HOP_NM || (a.is_some() && a == b)
+    };
     let mut same = conns.iter().filter(|c| c.net == conns[ci].net);
-    len(&conns[ci]) < HOP_NM && same.any(|c| len(c) >= HOP_NM)
+    short(&conns[ci]) && same.any(|c| !short(c))
 }
 
 /// Pads of the net of connection `ci` that hops join to its end `at`, that one first: a track may
 /// end on any of them.
-fn joined_pads(env: &Env, conns: &[Conn], ci: usize, at: Point) -> Vec<Point> {
+fn joined_pads(env: &Env, (conns, hops): (&[Conn], &[bool]), ci: usize, at: Point) -> Vec<Point> {
     let net = &conns[ci].net;
     let pads = env.geo.copper.iter();
     let pads: Vec<&CopperItem> = pads
@@ -1565,7 +1619,7 @@ fn joined_pads(env: &Env, conns: &[Conn], ci: usize, at: Point) -> Vec<Point> {
     let mut k = 0;
     while k < found.len() {
         for (i, c) in conns.iter().enumerate() {
-            if &c.net != net || !is_hop(conns, i) {
+            if &c.net != net || !hops[i] {
                 continue;
             }
             let (Some(a), Some(b)) = (pad_at(c.a), pad_at(c.b)) else {
@@ -1589,7 +1643,7 @@ fn joined_pads(env: &Env, conns: &[Conn], ci: usize, at: Point) -> Vec<Point> {
 fn best_trunk(
     env: &Env,
     rule: &diffpair::Coupled,
-    conns: &[Conn],
+    (conns, hops): (&[Conn], &[bool]),
     [ip, inn]: [usize; 2],
     placed: &[Placed],
     costs: &Costs,
@@ -1597,8 +1651,8 @@ fn best_trunk(
     let (cp, cn) = (&conns[ip], &conns[inn]);
     let (na, nb) = diffpair::partner_ends(cp, cn);
     let ends = |p: Point, n: Point| -> Vec<(Point, Point)> {
-        let ns = joined_pads(env, conns, inn, n);
-        let ps = joined_pads(env, conns, ip, p);
+        let ns = joined_pads(env, (conns, hops), inn, n);
+        let ps = joined_pads(env, (conns, hops), ip, p);
         let mut all: Vec<(Point, Point)> = ps
             .iter()
             .flat_map(|&x| ns.iter().map(move |&y| (x, y)))
@@ -2749,7 +2803,7 @@ mod tests {
             conn("USB_DN", 100, 10_100),
         ];
         let out = group_pairs(conns, &pairs);
-        let names: Vec<&str> = out.iter().map(|c| c.net.as_str()).collect();
+        let names: Vec<&str> = out.0.iter().map(|c| c.net.as_str()).collect();
         assert_eq!(names, ["USB_DP", "USB_DN", "SIG"]);
     }
 
