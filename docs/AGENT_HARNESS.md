@@ -268,8 +268,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted.
 3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then
-   `StitchZones {"net":"GND"}`: escape via + short track for each GND SMD pad the pour of its
-   own layer does not reach, and a stitching via for each pour island without one. Islands that
+   `StitchZones {"net":"GND"}`: via + short track for each GND SMD pad with no via of
+   its net within 1.5 mm, and a stitching via for each pour island without one. Islands that
    touch no GND copper are dropped from the fill as dead copper.
 4. `run_check all`; fix what it reports, supply what `not_checked` asks for, and repeat. Nothing here certifies
    the board. `run_gates {"fab_profile":"fabricator_standard"}` checks that fabricator's

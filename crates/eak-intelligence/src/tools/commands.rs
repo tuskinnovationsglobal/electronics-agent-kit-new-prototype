@@ -888,7 +888,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         StitchZones { .. } => (
             D::Pcb,
-            "Stitch copper pours (DESK method): escape via + pad-to-via track for each SMD pad of the zone net that its own layer's fill does not reach, and a stitching via for each fill island with no via. Needs a zone of the net on two or more layers. Fill islands touching no copper of the net are dropped as dead copper.",
+            "Stitch copper pours (DESK method): via + pad-to-via track for each SMD pad of the zone net that has no via within 1.5 mm, and a stitching via for each fill island with no via. Needs a zone of the net on another layer than the pads. Fill islands touching no copper of the net are dropped as dead copper.",
             obj(&[("net", nullable(string("zone net, e.g. GND; omit for every zoned net")))], &[]),
         ),
         ClearRouting { .. } => (
