@@ -95,7 +95,7 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
         raw = v5_to_v6(raw);
     }
     // Every step from v6 to v16 only adds optional data: the version number is all that changes.
-    if found <= 14 {
+    if found <= 15 {
         raw["schema_version"] = Value::from(16);
     }
     Ok(raw)
