@@ -40,7 +40,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Start from a proven circuit: `list_circuit_blocks`, `describe_circuit_block` (through `call_tool`) and `add_circuit_block` (the `AddCircuitBlock` command), otherwise the datasheet's reference circuit.
 - Place on a 2.54 mm grid with the IC in the middle, inputs left and outputs right. Leave room for text.
 - Join pins of one block with `ConnectPins`; it routes around parts and other nets. Wires follow a moved, turned or flipped symbol: send no wire edits with it. Use `LabelPin` for rails, grounds and nets that leave the block.
-- Put a power port (`LabelPin` with kind power) where each external supply and its ground enter.
+- Bring each external supply and its ground in through a connector; a power port (`LabelPin` with kind power) only names the rail.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
 - Run `LayoutSchematic` (`TidySheet` on a sheet with buses), then render, look, and run readability and ERC.
