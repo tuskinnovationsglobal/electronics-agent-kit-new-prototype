@@ -25,6 +25,9 @@ describe("cross-probe mapping", () => {
   it("maps a symbol and its footprint to one part, a net to one name", () => {
     expect(probeOf(s, ctx("schematic", { symbols: ["sym_r1"] }))).toEqual({ kind: "part", symbolId: "sym_r1" });
     expect(probeOf(s, ctx("pcb", { footprints: ["fp_r1"] }))).toEqual({ kind: "part", symbolId: "sym_r1" });
+    // A pad stands for its part and lights its net.
+    expect(probeOf(s, ctx("pcb", { pads: ["fp_r1:1"] }))).toEqual({ kind: "part", symbolId: "sym_r1", net: "N1" });
+    expect(probeOf(s, ctx("pcb", { nets: ["GND"] }))).toEqual({ kind: "net", name: "GND" });
     expect(probeOf(s, ctx("pcb", { tracks: ["trk_1"] }))).toEqual({ kind: "net", name: "N1" });
     expect(probeOf(s, ctx("schematic", { wires: ["wir_1"] }, { name: "N1", pins: [], labelNames: [], seed: "wir_1" }))).toEqual({ kind: "net", name: "N1" });
     expect(probeOf(s, ctx("schematic", { symbols: ["sym_r1", "sym_d1"] }))).toBeNull();
@@ -80,7 +83,7 @@ describe("inspector data", () => {
       { number: "2", name: "", type: "passive", net: "N1", note: "" },
     ]);
     expect(pinRows(s, "sym_r1", null)[1].note).toMatch(/unavailable/);
-    expect(specFields(s, "sym_r1").map((f) => [f.label, f.value])).toEqual([["Part", "Resistor 0603"], ["Category", "resistor"], ["power rating", "0.1 W (unverified)"]]);
+    expect(specFields(s, "sym_r1").map((f) => [f.label, f.value])).toEqual([["Part", "Resistor 0603"], ["Category", "resistor"], ["power rating", "0.1 W (not verified)"]]);
     expect(specFields(s, "sym_d1")).toEqual([]);
     expect(pinModel(s, "sym_r1", "2", ROWS)?.fields.map((f) => f.value)).toEqual(["2", "unnamed", "passive", "N1", "R1 330"]);
     expect(pinModel(s, "sym_r1", "9", ROWS)).toBeNull();
@@ -89,10 +92,10 @@ describe("inspector data", () => {
     s.project.constraints = { net_voltages_v: { N1: 3.3 } } as unknown as Snapshot["project"]["constraints"];
     const h = { name: "N1", pins: ["R1.2", "D1.2"], labelNames: [], seed: "wir_1" };
     const o = { x: 0, y: 0 };
-    const d = netDetails(s, h, { revision: 7, ratsnest: [["N1", o, o]] } as unknown as Parameters<typeof netDetails>[2]);
-    expect(Object.fromEntries(d.fields.map((f) => [f.id, f.value]))).toEqual({ "net-name": "N1", "net-sheets": "Sheet 1", "net-voltage": "3.3 V", "net-unrouted": "1 connection" });
+    const d = netDetails(s, h, [["N1", o, o]]);
+    expect(Object.fromEntries(d.fields.map((f) => [f.id, f.value]))).toEqual({ "net-name": "N1", "net-sheets": "Sheet 1", "net-voltage": "3.3 V", "net-length": "8.00 mm (tracks only)", "net-status": "unrouted: 1 open connection" });
     expect(d.pins.map((p) => `${p.refdes}.${p.pin}`)).toEqual(["D1.2", "R1.2"]);
-    expect(netDetails(s, h, null).fields.some((f) => f.id === "net-unrouted")).toBe(false);
+    expect(netDetails(s, h, null).fields.at(-1)?.value).toMatch(/^not known yet/);
   });
 });
 
