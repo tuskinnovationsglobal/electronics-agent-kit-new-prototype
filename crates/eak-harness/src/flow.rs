@@ -1225,11 +1225,11 @@ mod tests {
         let r = b.call("RouteDiffPair", json!({"pair": "GND"}));
         assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
         // Asking what a run would do, or why nets are open, needs no open gate and writes nothing.
-        let r = b.ok("AutoRoute", json!({"dry_run": true}));
-        assert_eq!(r["route"]["dry_run"], true, "{r}");
-        assert!(r["route"]["routed_connections"].as_u64().unwrap() > 0);
-        let r = b.ok("analyze_unrouted", json!({}));
-        assert!(r["open_connections"].as_u64().unwrap() > 0, "{r}");
+        let dry = b.ok("AutoRoute", json!({"dry_run": true}));
+        assert_eq!(dry["route"]["dry_run"], true, "{dry}");
+        assert!(dry["route"]["routed_connections"].as_u64().unwrap() > 0);
+        let why = b.ok("analyze_unrouted", json!({}));
+        assert!(why["open_connections"].as_u64().unwrap() > 0, "{why}");
         assert_eq!(b.e.project().revision, before);
         // The call it offers is refused as long as the designer has not filled it in.
         let offered = r["error"]["details"]["try"]["arguments"].clone();

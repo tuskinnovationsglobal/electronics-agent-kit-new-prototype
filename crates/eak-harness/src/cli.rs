@@ -33,6 +33,8 @@ COMMANDS:
   gate waive <FP> <REASON>      go ahead in spite of the PCB gate (a person, in an
                                 interactive terminal only)
   allow-destructive [MINUTES]   let agents delete what they did not draw, for 30 minutes
+  approvals [list]              deletions agents ask a person for; approve them in the EAK app
+  approvals deny <ID> [NOTE]    refuse one (interactive terminal)
                                 (a person, in an interactive terminal only)
   recover                       release the lock of an EAK process that is gone and say
                                 what became of its last edit
@@ -288,6 +290,11 @@ pub fn main_with(args: Vec<String>) -> i32 {
             };
         }
         "allow-destructive" => return crate::approval::allow_cli(&ctx, a(1).as_deref()),
+        "approvals" => {
+            let note = rest.get(3..).unwrap_or(&[]).join(" ");
+            let (verb, id) = (a(1), a(2));
+            return crate::approval_request::cli(&ctx, verb.as_deref(), id.as_deref(), &note);
+        }
         "recover" => return crate::approval::recover_cli(&ctx),
         "tools" => match a(1) {
             Some(name) => (crate::listing::DESCRIBE.into(), json!({"tool": name})),
