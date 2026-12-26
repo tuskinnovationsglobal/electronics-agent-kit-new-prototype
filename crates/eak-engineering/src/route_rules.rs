@@ -203,7 +203,8 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
     let mut out = Vec::new();
     // Pieces of one path or one row of vias come together and have the same things in the way.
     let mut lane: Option<((&str, CopperLayer, Nm), Obstacles)> = None;
-    let mut drill: Option<((&str, CopperLayer, CopperLayer, Nm, Nm), Obstacles)> = None;
+    type Drilled<'a> = (&'a str, CopperLayer, CopperLayer, Nm, Nm);
+    let mut drill: Option<(Drilled, Obstacles)> = None;
     for id in ids {
         let (label, found) = if let Some(t) = p.pcb.tracks.get(id) {
             let mut found: Vec<ClearanceFeedback> = Vec::new();

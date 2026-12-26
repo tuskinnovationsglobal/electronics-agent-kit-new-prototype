@@ -584,11 +584,20 @@ export class Canvas2DRenderer implements SceneRenderer {
     ctx.lineCap = "round";
     for (const it of items) {
       if (it.pts.length < 2) continue;
+      if (it.fill && it.area) {
+        ctx.beginPath();
+        for (const ring of it.area) {
+          ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.closePath();
+        }
+        ctx.fillStyle = this.colour(it.fill);
+        ctx.fill("evenodd");
+      }
       ctx.beginPath();
       ctx.moveTo(it.pts[0][0], it.pts[0][1]);
       for (let i = 1; i < it.pts.length; i++) ctx.lineTo(it.pts[i][0], it.pts[i][1]);
       if (it.closed) ctx.closePath();
-      if (it.fill && it.closed) {
+      if (it.fill && it.closed && !it.area) {
         ctx.fillStyle = this.colour(it.fill);
         ctx.fill();
       }

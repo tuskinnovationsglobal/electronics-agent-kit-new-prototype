@@ -7,6 +7,8 @@ const FINISH = {
   ...PALETTE,
   dimple: { color: 0x3a3c3f, rough: 0.85 },
   steel: PALETTE.stainless,
+  /** The lid of a shield can: its own mesh, so the viewer can take it off. */
+  lid: PALETTE.stainless,
   alumina: { color: 0xe6e3da, rough: 0.6 },
   resistive: { color: 0x141517, rough: 0.3, coat: 0.4 },
   mlcc: { color: 0xb18a5c, rough: 0.48, coat: 0.15 },

@@ -104,6 +104,22 @@ describe("3D document properties", () => {
     expect(bare.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("ADR-0121: a board with a closed shield can offers to take the lids off; others do not", async () => {
+    render(<Viewer3D projectId="prj_1" revision={7} active />);
+    const layers = () => within(screen.getByRole("region", { name: "3D layers" }));
+    await screen.findByRole("table", { name: "Stack-up layers" });
+    expect(layers().queryByRole("checkbox", { name: "Shield can lids" })).toBeNull();
+    cleanup();
+    const { footprint } = (snap.project.library as unknown as Record<string, { footprint: object }>).R_0603;
+    Object.assign(footprint, { body_cavity: { outlines: [{ points: [{ x: -500_000, y: -500_000 }, { x: 500_000, y: -500_000 }, { x: 0, y: 500_000 }] }], clear_height: 300_000 } });
+    render(<Viewer3D projectId="prj_1" revision={7} active />);
+    const lids = (await screen.findByRole("checkbox", { name: "Shield can lids" })) as HTMLInputElement;
+    expect(lids.checked).toBe(true);
+    fireEvent.click(lids);
+    expect(lids.checked).toBe(false);
+    expect((layers().getByRole("checkbox", { name: "Components" }) as HTMLInputElement).checked).toBe(true);
+  });
+
   it("E1: says when the engine board geometry is drawn", async () => {
     mockIPC((cmd) => {
       if (cmd === "current_project") return snap;

@@ -1822,6 +1822,7 @@ pub fn command_samples() -> Vec<Command> {
                 diameter: 450_000,
             }),
             priority_nets: vec!["CLK".into()],
+            hold: None,
         },
         RouteDiffPair {
             pair: "D_P".into(),
@@ -1835,6 +1836,7 @@ pub fn command_samples() -> Vec<Command> {
             group: None,
             target: Some(20_000_000),
             tolerance: Some(100_000),
+            hold: None,
         },
         ClearRouting { net: None },
         SetDesignRules {
