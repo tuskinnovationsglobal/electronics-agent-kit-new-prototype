@@ -2,6 +2,7 @@
 //! the app has the project open, otherwise a direct engine opened under the project's exclusive
 //! lock for the duration of the call. Two engines never write the same project.
 
+use crate::approval_request;
 use crate::context::CallContext;
 use crate::endpoint::{self, ClientError};
 use crate::tools::{self, envelope_error, Category, ErrorCode};
@@ -19,15 +20,18 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Invoke one tool with an explicit context. Always returns the JSON envelope. A WEFT call with
 /// `wait_s` waits here, between calls: neither the project lock nor the app's engine is held.
 pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
+    if tool == approval_request::STATUS_TOOL {
+        wait_for_a_person(base, args);
+    }
     let longest = crate::weft::wants_to_wait(tool, args);
     let (Some(longest), Some(dir)) = (longest, base.with_args(args).project.dir) else {
-        return invoke_once(base, tool, args);
+        return invoke_now(base, tool, args);
     };
     let start = Instant::now();
     loop {
         // Measured before the call: what is written during it ends the next wait at once.
         let seen = crate::weft::journal_bytes(&dir);
-        let mut out = invoke_once(base, tool, args);
+        let mut out = invoke_now(base, tool, args);
         if out["ok"] != json!(true) {
             return out;
         }
@@ -42,7 +46,30 @@ pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
     }
 }
 
-fn invoke_once(base: &CallContext, tool: &str, args: &Value) -> Value {
+/// `approval_status` with `wait_s`: wait here, in the caller's own process, so that neither the
+/// project's lock nor the app's engine is held meanwhile.
+fn wait_for_a_person(base: &CallContext, args: &Value) {
+    let ctx = base.with_args(args);
+    let (Some(dir), Some(id), Some(wait)) = (
+        ctx.project.dir.as_ref(),
+        args["id"].as_str(),
+        args["wait_s"].as_u64().filter(|s| *s > 0),
+    ) else {
+        return;
+    };
+    // The reason has to reach the person before the wait, not after it.
+    if args["reason"].is_string() {
+        let mut first = args.clone();
+        first["wait_s"] = json!(0);
+        invoke_now(base, approval_request::STATUS_TOOL, &first);
+    }
+    let end = Instant::now() + Duration::from_secs(wait.min(approval_request::MAX_WAIT_S));
+    while Instant::now() < end && approval_request::undecided(dir, id) {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
     if tool == crate::listing::CALL {
         // The inner call is routed, gated, waited for and logged under its own name.
         return match unwrap_call(args) {

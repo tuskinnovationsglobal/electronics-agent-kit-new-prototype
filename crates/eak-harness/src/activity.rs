@@ -5,6 +5,8 @@
 //! * `proposal` – proposal events (`proposals/journal.jsonl`: created, renamed, submitted, applied,
 //!   discarded);
 //! * `weft` – WEFT registrations, tasks, status changes and messages;
+//! * `approval` – deletions agents asked a person for, the decisions, and what agents deleted of
+//!   each other's (`design-flow/`, ADR-0131);
 //! * `check` – validation reports saved as evidence (`evidence/<check>-rNNNNNN.json`) with their
 //!   error and warning counts.
 //!
@@ -21,7 +23,7 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
     pub ts_ms: u64,
-    /// `revision`, `proposal`, `weft` or `check`.
+    /// `revision`, `proposal`, `weft`, `approval` or `check`.
     pub source: &'static str,
     /// Journal actor label (`agent:<name>@<session>`, `human:…`), or `system`.
     pub actor: String,
@@ -211,6 +213,57 @@ fn weft_items(dir: &Path) -> Vec<Item> {
         .collect()
 }
 
+fn approvals(dir: &Path) -> Vec<Item> {
+    let mut out = vec![];
+    let mut asked: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for e in crate::approval_request::events(dir) {
+        let s = |k: &str| e[k].as_str().unwrap_or("").to_string();
+        let (id, kind) = (s("id"), s("event"));
+        if kind == "requested" {
+            let r = |k: &str| e["request"][k].as_str().unwrap_or("").to_string();
+            asked.insert(id.clone(), (r("requested_by"), r("title")));
+        }
+        let Some((agent, title)) = asked.get(&id) else {
+            continue;
+        };
+        let by = s("by");
+        let (kind, actor) = match kind.as_str() {
+            "requested" => ("approval_requested", agent),
+            "approved" | "denied" if by.starts_with("human:") => (kind.as_str(), &by),
+            "used" => ("approval_used", agent),
+            _ => continue,
+        };
+        let note = match s("note") {
+            n if n.is_empty() => n,
+            n => format!(" ({n})"),
+        };
+        let ts = e["ts_ms"].as_u64().unwrap_or(0);
+        let mut it = item(ts, "approval", actor, kind, format!("{title}{note}"));
+        it.revision_after = e["revision"].as_u64();
+        out.push(it);
+    }
+    let notices = dir
+        .join(crate::design::FLOW_DIR)
+        .join(crate::approval::NOTICES);
+    for n in crate::design::read_jsonl(&notices) {
+        if n["event"] != "deleted" {
+            continue;
+        }
+        let s = |k: &str| n[k].as_str().unwrap_or("");
+        let text = format!(
+            "deleted {} object(s) of {}, {} without a replacement",
+            n["count"],
+            s("owner"),
+            n["unreplaced"]
+        );
+        let ts = n["ts_ms"].as_u64().unwrap_or(0);
+        let mut it = item(ts, "approval", s("by"), "deleted_of_others", text);
+        it.revision_after = n["revision"].as_u64();
+        out.push(it);
+    }
+    out
+}
+
 fn checks(dir: &Path) -> Vec<Item> {
     let Ok(read) = std::fs::read_dir(dir.join("evidence")) else {
         return vec![];
@@ -259,11 +312,12 @@ fn checks(dir: &Path) -> Vec<Item> {
 }
 
 /// Everything the project recorded, oldest first (ties keep source order: revision, proposal,
-/// WEFT, check).
+/// WEFT, approval, check).
 pub fn timeline(dir: &Path) -> Vec<Item> {
     let mut all = revisions(dir);
     all.extend(proposals(dir));
     all.extend(weft_items(dir));
+    all.extend(approvals(dir));
     all.extend(checks(dir));
     all.sort_by_key(|i| i.ts_ms);
     all

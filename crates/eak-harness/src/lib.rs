@@ -32,6 +32,8 @@
 //!   messages and review verdicts in one journal; proposal conflict detection.
 //! * `agents`   – `eak agent` and the `agent_*` tools: launch, message and watch coding agents in
 //!   the desktop app's terminal (ADR-0129).
+//! * `ownership`, `approval`, `approval_request` – whose an object is, what an agent may delete, and
+//!   the requests a person decides in the app (ADR-0131).
 //! * `agent_files` – the `AGENTS.md` / `CLAUDE.md` notes in a project folder.
 //! * `cli`      – the `eak` command line.
 
@@ -40,6 +42,7 @@ pub mod agent_files;
 pub mod agent_task;
 pub mod agents;
 pub(crate) mod approval;
+pub mod approval_request;
 pub mod board_eyes;
 pub mod circuit_block;
 pub mod cli;
@@ -59,6 +62,7 @@ pub mod listing;
 pub mod make_part;
 pub mod mcp;
 pub mod memory;
+pub(crate) mod ownership;
 pub mod parts;
 pub mod proposal;
 pub mod rework;

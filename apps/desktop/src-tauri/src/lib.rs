@@ -15,6 +15,7 @@
 
 pub mod agents;
 pub mod ai;
+pub mod approvals;
 pub mod catalogue;
 pub mod cli_chat;
 pub mod conversations;
@@ -1622,7 +1623,7 @@ pub fn recent_projects(s: &Session, limit: usize) -> Result<Vec<RecentProject>, 
 
 /// Names of every IPC command registered with Tauri; `tests/ipc.rs` checks that the
 /// frontend (`src/api.ts`) invokes exactly these.
-pub const IPC_COMMANDS: [&str; 130] = [
+pub const IPC_COMMANDS: [&str; 132] = [
     "ai_propose",
     "ai_accept",
     "ai_reject",
@@ -1717,6 +1718,8 @@ pub const IPC_COMMANDS: [&str; 130] = [
     "weft_conflicts",
     "weft_engineer_queue",
     "weft_engineer_verdict",
+    "approval_requests",
+    "approval_decide",
     "project_files",
     "project_file_read",
     "project_file_create",
@@ -2121,6 +2124,7 @@ pub fn run() {
                             // so it has its own event (ADR-0036).
                             let dir = req.context.project.dir.clone();
                             let before = dir.as_deref().map(eak_harness::agent_task::stamp);
+                            let asked = dir.as_deref().map(eak_harness::approval_request::stamp);
                             let out =
                                 harness_call(&handle.state::<Session>(), &req, &move |change| {
                                     if let Err(e) = emitter.emit(sync::REVISION_EVENT, change) {
@@ -2133,6 +2137,11 @@ pub fn run() {
                             ) {
                                 let ok = out["ok"] == serde_json::json!(true);
                                 t.manager.note_call(id, &req.tool, ok);
+                            }
+                            if dir.as_deref().map(eak_harness::approval_request::stamp) != asked {
+                                if let Err(e) = handle.emit(sync::APPROVALS_EVENT, ()) {
+                                    eprintln!("eak-desktop: approval event not emitted: {e}");
+                                }
                             }
                             if let (Some(d), Some(b)) = (dir.as_deref(), before) {
                                 if eak_harness::agent_task::stamp(d) != b {
@@ -2315,6 +2324,8 @@ pub fn run() {
             proposal::weft_cmd::weft_conflicts,
             proposal::weft_cmd::weft_engineer_queue,
             proposal::weft_cmd::weft_engineer_verdict,
+            approvals::cmd::approval_requests,
+            approvals::cmd::approval_decide,
             workspace::cmd::project_files,
             workspace::cmd::project_file_read,
             workspace::cmd::project_file_create,
