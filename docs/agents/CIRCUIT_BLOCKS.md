@@ -67,6 +67,6 @@ propose mode it comes with the proposal step.
   `describe_part` says why.
 * `mcu_minimum` leaves unused pins open, and ERC-001 reports them, unless `unused_pins` is
   `no_connect`. Boot straps are not guessed: take them from the MCU's documentation.
-* A block's power port declares its rail as supplied, so ERC-003 stays quiet there. The block
-  warns when nothing in the design drives the rail yet.
+* A block's power port names its rail but does not feed it (ADR-0105). The block warns when nothing in
+  the design feeds the rail yet, and ERC-003 reports it until a connector or regulator does.
 * A block is not a verified design. Run ERC, and check the values against the datasheets.

@@ -596,7 +596,7 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self, req: &BlockRequest) -> Result<BlockPlan, BlockError> {
-        // A power port declares a rail as supplied. Say so where nothing in sight supplies it.
+        // A power port only names a rail (ADR-0105). Say where nothing in sight supplies it.
         for i in 0..self.nets.len() {
             let net = &self.nets[i];
             let driven = self.netlist.nets.get(&net.name).is_some_and(has_source)
@@ -614,7 +614,7 @@ impl<'a> Builder<'a> {
             };
             if net.kind == NetKind::Supply && !driven && !fed {
                 let text = format!(
-                    "net {} has no source in the design yet; the block's power port declares it supplied, so ERC-003 will not report a missing regulator",
+                    "net {} has no source in the design yet: connect the regulator or connector that feeds it; ERC-003 reports the rail until then",
                     net.name
                 );
                 self.warn(text);
