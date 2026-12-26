@@ -2126,6 +2126,24 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        // Capacitors of a supply that the anchor has no pin on, such as the bus of a half bridge,
+        // wait for the part they serve.
+        let mut bus: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        rest.retain(|&i| {
+            let rail = self
+                .decoupled(i)
+                .filter(|r| self.nets[*r].common && !anchor.nets.contains(&Some(*r)))
+                .filter(|_| self.parts[i].category.contains("capacitor"));
+            let on = |r: usize| {
+                let mut parts = b.parts().map(|j| &self.parts[j].nets);
+                parts.any(|nets| nets.len() > 2 && nets.contains(&Some(r)))
+            };
+            match rail.filter(|r| on(*r)) {
+                Some(r) => bus.entry(r).or_default().push(i),
+                None => return true,
+            }
+            false
+        });
         while !rest.is_empty() {
             // The part with the most pins to connect goes next.
             let ready = |i: usize| {
@@ -2146,6 +2164,24 @@ impl<'a> Ctx<'a> {
             for n in self.signals(i) {
                 if !rest.iter().any(|&j| self.parts[j].nets.contains(&Some(n))) {
                     self.finish(&mut c, n, leaves(n), false, false)?;
+                }
+            }
+        }
+
+        for (rail, caps) in bus {
+            let pin = c.placed.iter().find_map(|put| {
+                let nets = &self.parts[put.part].nets;
+                let k = nets.iter().position(|n| *n == Some(rail))?;
+                let (at, out) = *self.outline(put.part, put.pose).tips.get(k)?;
+                (nets.len() > 2).then(|| (at.plus(put.at), out))
+            });
+            let row = match pin {
+                Some(pin) if caps.len() > 1 => self.stand_in_row(&mut c, &caps, pin)?,
+                _ => false,
+            };
+            if !row {
+                for i in caps {
+                    self.settle(&mut c, i, pin, source)?;
                 }
             }
         }
