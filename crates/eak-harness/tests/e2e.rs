@@ -618,7 +618,10 @@ fn the_lock_of_a_killed_process_is_taken_over() {
     // Reading works at once; the first call that needs the lock takes it over.
     let (code, v) = eak(&dir, &["info"]);
     assert_eq!(code, 0, "{v}");
-    assert!(dir.join(".lock").exists(), "a read tool leaves the lock alone");
+    assert!(
+        dir.join(".lock").exists(),
+        "a read tool leaves the lock alone"
+    );
     let (_, v) = eak(&dir, &["check", "erc"]);
     assert_eq!(v["ok"], true, "{v}");
     let said = v["recovered"]["message"].as_str().unwrap();
