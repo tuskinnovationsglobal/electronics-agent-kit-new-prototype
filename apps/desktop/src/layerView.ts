@@ -90,6 +90,10 @@ export interface LayerView {
   setAirwires: (on: boolean) => void;
   setFlip: (on: boolean) => void;
   setOutline: (on: boolean) => void;
+  /** The zone last picked in the Layers panel; a new object per pick. Not stored. */
+  zonePick: { id: Id } | null;
+  /** Select a zone in the PCB editor; its layer becomes the active one, so its fill shows. */
+  pickZone: (id: Id, layer: CopperLayer) => void;
   /** Colour to draw a layer with: the user's override or the default. */
   colourOf: (l: CopperLayer) => string;
 }
@@ -143,6 +147,14 @@ export function useLayerView(projectId: Id | null): LayerView {
   );
   const setAirwires = useCallback((on: boolean) => setP((x) => ({ ...x, airwires: on })), []);
   const setFlip = useCallback((on: boolean) => setP((x) => ({ ...x, flip: on })), []);
+  const [zonePick, setZonePick] = useState<{ id: Id } | null>(null);
+  const pickZone = useCallback(
+    (id: Id, layer: CopperLayer) => {
+      setActive(layer);
+      setZonePick({ id });
+    },
+    [setActive],
+  );
   const setOutline = useCallback((on: boolean) => setP((x) => ({ ...x, outline: on })), []);
   return {
     active: p.active,
@@ -159,6 +171,8 @@ export function useLayerView(projectId: Id | null): LayerView {
     setAirwires,
     setFlip,
     setOutline,
+    zonePick,
+    pickZone,
     colourOf: (l) => p.colours[layerKey(l)] ?? layerColour(l),
   };
 }

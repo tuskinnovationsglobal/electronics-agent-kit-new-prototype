@@ -33,7 +33,10 @@ export interface PickRef {
  */
 export type DrawOp =
   | { t: "seg"; a: Pt; b: Pt; width: number; colour: string; alpha?: number }
+  /** `alpha` is the opacity of the fill; of the stroke when there is no fill. */
   | { t: "poly"; pts: Pt[]; fill?: string; stroke?: string; lineWidth?: number; alpha?: number }
+  /** Filled rectangles that tile one area, filled as one path so no seam shows between them. */
+  | { t: "rects"; rects: Box[]; fill: string }
   | { t: "rect"; x: number; y: number; w: number; h: number; radius: number; fill?: string; stroke?: string; lineWidth?: number }
   | { t: "circle"; cx: number; cy: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
   /** World-size text (scales with zoom), e.g. a reference designator. Hidden under `minPx` pixels. */

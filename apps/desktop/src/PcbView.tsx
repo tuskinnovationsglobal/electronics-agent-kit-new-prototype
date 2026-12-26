@@ -47,7 +47,7 @@ import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
 import { pcbRenderer } from "./render/flag";
-import { buildPcbScene, copperDrawOrder, fillPath, INACTIVE_ALPHA } from "./render/pcbScene";
+import { buildPcbScene, copperDrawOrder, drawnFill, fillPath, INACTIVE_ALPHA, ZONE_DIM_ALPHA } from "./render/pcbScene";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
 import { ATTR_KIND, PickIndex } from "./render/pick";
@@ -377,6 +377,16 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
     reset();
     setTool(t);
   };
+  // A zone picked in the Layers panel's zone list (its layer is made active there) is selected here.
+  const zonePick = lv.zonePick;
+  const seenPick = useRef(zonePick);
+  useEffect(() => {
+    if (!zonePick || seenPick.current === zonePick) return;
+    seenPick.current = zonePick;
+    choose("select");
+    setSel([]);
+    setCopperSel({ kind: "zone", id: zonePick.id });
+  }, [zonePick]);
   useRegisterTools(docId, (t) => {
     const hit = TOOLS.find(([id]) => id === t);
     if (hit) choose(hit[0]);
@@ -1403,21 +1413,23 @@ export function PcbView({ snapshot, selected, onSelect, edit: editProp, aiPrevie
           Object.values(pcb.zones)
           .filter((z) => shown(z.layer))
           .map((z) => {
-            // With the engine fill known, the outline is the hit target and the fill is drawn
-            // from the DRC raster; until then the zone area is drawn translucent.
-            const fill = zoneFills?.find((f) => f.zone_id === z.id);
+            // The same rule as the canvas scene: the outline, plus the engine fill (DRC raster) on
+            // the active layer only. What is drawn is what is picked: the edge and the fill.
+            const fill = drawnFill(z, { activeLayer: activeKey, outlineView: lv.outline, fills: zoneFills });
+            const off = offLayer(z.layer) ? " off-layer" : "";
             return [
               <polygon
                 key={z.id}
                 data-zone-id={z.id}
-                className={`zone ${layerKey(z.layer)}${zoneFills ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${offLayer(z.layer) ? " off-layer" : ""}`}
-                style={{ fill: layerColour(z.layer), stroke: layerColour(z.layer) }}
+                className={`zone ${layerKey(z.layer)}${fill ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${off}`}
+                style={{ stroke: layerColour(z.layer), strokeOpacity: layerKey(z.layer) === activeKey ? undefined : ZONE_DIM_ALPHA }}
                 points={poly(z.outline)}
               >
                 <title>{`zone ${z.net} (${layerName(z.layer)})`}</title>
               </polygon>,
-              fill && !lv.outline && (
-                <path key={`${z.id}-fill`} className="zone-fill" data-zone-fill={z.id} style={{ fill: layerColour(z.layer) }} d={fillPath(fill)} />
+              !off && <polygon key={`${z.id}-hit`} className="hit" data-zone-id={z.id} points={poly(z.outline)} />,
+              fill && (
+                <path key={`${z.id}-fill`} className={`zone-fill${off}`} data-zone-id={z.id} data-zone-fill={z.id} style={{ fill: layerColour(z.layer) }} d={fillPath(fill)} />
               ),
             ];
           })}

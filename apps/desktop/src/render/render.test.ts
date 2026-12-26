@@ -4,11 +4,11 @@
 // page in CI (`e2e/render-qa.mjs`), not here.
 import { describe, expect, it } from "vitest";
 import { layerKey } from "../layers";
-import type { CopperLayer } from "../types";
+import type { CopperLayer, FillView, Snapshot } from "../types";
 import { Canvas2DRenderer, diffBoxes, MAX_DIRTY_RECTS, SETTLE_MS, STALE_ZOOM_RANGE } from "./canvas2d";
 import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, referenceBasic, referenceFourLayer } from "./fixtures";
 import { GridIndex } from "./geometry";
-import { buildPcbScene, copperDrawOrder, INACTIVE_ALPHA, MULTI_LAYER_COLOUR, pcbLayers, type PcbSceneOptions } from "./pcbScene";
+import { buildPcbScene, copperDrawOrder, INACTIVE_ALPHA, MULTI_LAYER_COLOUR, pcbLayers, ZONE_DIM_ALPHA, type PcbSceneOptions } from "./pcbScene";
 import { PickIndex } from "./pick";
 import { stubContext, stubSurfaces, type Call } from "./stubContext.test-util";
 import type { DrawOp, PickOptions, RenderObject, Scene, ViewTransform } from "./types";
@@ -120,6 +120,102 @@ describe("render-object table", () => {
     const s = buildPcbScene(benchmarkBoard(), opts(FOUR));
     expect(count(s, "footprint:")).toBe(BENCH_FOOTPRINTS);
     expect(count(s, "track:")).toBe(BENCH_SEGMENTS);
+  });
+});
+
+/** A 6-layer board: a pour on F.Cu and three inner planes over the whole board, all filled. */
+const SIX: CopperLayer[] = ["top", { inner: 1 }, { inner: 2 }, { inner: 3 }, { inner: 4 }, "bottom"];
+const SIX_COLOURS: Record<string, string> = { top: "#c0392b", in1: "#c9a227", in2: "#3fa66b", in3: "#8a5cc6", in4: "#d9743c", bottom: "#2f6fb5" };
+function sixLayer(): { snap: Snapshot; fills: FillView[] } {
+  const snap = referenceBasic();
+  const z = snap.project.pcb.zones.zon_1;
+  snap.project.pcb.zones = {};
+  const fills: FillView[] = [];
+  for (const [id, layer] of [["z_top", "top"], ["z_in1", { inner: 1 }], ["z_in3", { inner: 3 }], ["z_in4", { inner: 4 }]] as [string, CopperLayer][]) {
+    snap.project.pcb.zones[id] = { ...z, id, layer };
+    // Two halves with a gap from x = 14 to 16 mm.
+    fills.push({ zone_id: id, layer, net: "GND", islands: 2, removed_islands: 0, filled_area_mm2: 468, pitch: 100_000, rects: [[1e6, 1e6, 14e6, 19e6], [16e6, 1e6, 29e6, 19e6]] });
+  }
+  return { snap, fills };
+}
+const sixOpts = (o: Partial<PcbSceneOptions>) => opts(SIX, { colourOf: (l) => SIX_COLOURS[typeof l === "string" ? l : `in${l.inner}`], ...o });
+
+describe("zone fills: solid on the active layer only, nothing else tints the board", () => {
+  const { snap, fills } = sixLayer();
+  const zones = (o: Partial<PcbSceneOptions>, s = snap) => buildPcbScene(s, sixOpts({ fills, ...o })).objects.filter((ob) => ob.key.startsWith("zone:"));
+  const filled = (o: Partial<PcbSceneOptions>, s = snap) =>
+    zones(o, s).flatMap((ob) => ob.ops.flatMap((op) => ("fill" in op && op.fill ? [`${ob.key} ${op.fill}`] : [])));
+
+  it("with F.Cu active only the F.Cu pour is filled; the three planes are dim outlines", () => {
+    expect(filled({ activeLayer: "top" })).toEqual(["zone:z_top #c0392b"]);
+    const planes = zones({ activeLayer: "top" }).filter((z) => z.key !== "zone:z_top");
+    expect(planes).toHaveLength(3);
+    for (const p of planes) expect(p.ops).toEqual([expect.objectContaining({ t: "poly", alpha: ZONE_DIM_ALPHA })]);
+  });
+
+  it("an active inner layer shows its own plane in its own colour", () => {
+    expect(filled({ activeLayer: "in1" })).toEqual(["zone:z_in1 #c9a227"]);
+    expect(filled({ activeLayer: "in3" })).toEqual(["zone:z_in3 #8a5cc6"]);
+    expect(filled({ activeLayer: "in2" })).toEqual([]); // a signal layer without a pour
+  });
+
+  it("an unfilled zone and outline view give outlines only", () => {
+    expect(filled({ activeLayer: "in1", fills: null })).toEqual([]);
+    expect(filled({ activeLayer: "in1", fills: [] })).toEqual([]);
+    expect(filled({ activeLayer: "in1", outlineView: true })).toEqual([]);
+    for (const o of [{ fills: null }, { outlineView: true }]) expect(zones({ activeLayer: "in1", ...o })).toHaveLength(4);
+  });
+
+  it("a hidden layer and a deleted zone draw nothing at all", () => {
+    expect(zones({ activeLayer: "in1", hidden: new Set(["in1"]) }).map((z) => z.key)).toEqual(["zone:z_top", "zone:z_in3", "zone:z_in4"]);
+    const without = sixLayer().snap;
+    delete without.project.pcb.zones.z_in1;
+    // Even with the old revision's fills still at hand.
+    expect(zones({ activeLayer: "in1" }, without).map((z) => z.key)).not.toContain("zone:z_in1");
+    expect(filled({ activeLayer: "in1" }, without)).toEqual([]);
+  });
+
+  it("the canvas cache redraws the whole zone when its fill comes, goes, or the zone is deleted", () => {
+    const at = (o: Partial<PcbSceneOptions>, s = snap) => zones({ activeLayer: "in1", ...o }, s).filter((z) => z.layerKey === "in1:zone");
+    const without = sixLayer().snap;
+    delete without.project.pcb.zones.z_in1;
+    for (const [a, b] of [[at({}), at({ fills: null })], [at({ fills: null }), at({})], [at({}), at({}, without)], [at({}), at({ activeLayer: "top" })], [at({}), at({ hidden: new Set(["in1"]) })]]) {
+      const [box, ...rest] = diffBoxes(a, b)!;
+      expect(rest).toEqual([]);
+      expect(box.minX).toBeLessThan(1);
+      expect(box.maxX).toBeGreaterThan(29);
+    }
+    expect(diffBoxes(at({}), at({}))).toEqual([]);
+  });
+
+  it("picks a zone by its outline or its visible fill, never by an empty interior", () => {
+    const pickAt = (x: number, y: number, o: Partial<PcbSceneOptions>) =>
+      new PickIndex(buildPcbScene(snap, sixOpts({ fills, ...o }))).pick(x, -y, { tol: 0.1, activeLayer: o.activeLayer })?.ref ?? null;
+    const plane = { kind: "zone", id: "z_in1" };
+    expect(pickAt(5, 5, { activeLayer: "in1" })).toEqual(plane);
+    expect(pickAt(15, 5, { activeLayer: "in1" })).toBeNull(); // the gap in the fill
+    expect(pickAt(5, 5, { activeLayer: "in1", fills: null })).toBeNull();
+    expect(pickAt(5, 5, { activeLayer: "in1", outlineView: true })).toBeNull();
+    expect(pickAt(1, 5, { activeLayer: "in1", fills: null })).toEqual(plane);
+    expect(pickAt(1, 5, { activeLayer: "in1", outlineView: true })).toEqual(plane);
+  });
+
+  it("the backend fills the rectangles as one path and dims a stroke-only outline", () => {
+    const target = stubContext(600, 400);
+    const alphas: number[] = [];
+    const ctx = target.ctx;
+    const stroke = ctx.stroke.bind(ctx);
+    ctx.stroke = (() => {
+      alphas.push(ctx.globalAlpha);
+      stroke();
+    }) as typeof ctx.stroke;
+    const r = new Canvas2DRenderer(ctx, { createSurface: null, resolveColour: () => "#000" });
+    const [top, in1] = zones({ activeLayer: "top" });
+    r.setScene({ layers: [{ key: "L", order: 0, alpha: 1 }], objects: [top, in1].map((o) => ({ ...o, layerKey: "L" })), bounds: null });
+    r.render({ x0: 0, y0: -20, scale: 20, width: 600, height: 400, dpr: 1 });
+    expect(target.calls.filter((c) => c.fn === "fill")).toHaveLength(1);
+    expect(target.calls.filter((c) => c.fn === "rect")).toHaveLength(2);
+    expect(alphas).toEqual([1, ZONE_DIM_ALPHA]);
   });
 });
 
@@ -238,14 +334,16 @@ describe("picking", () => {
     expect(at(10, 10)).toEqual({ kind: "footprint", id: "fp_0" });
     expect(at(15, 10)).toEqual({ kind: "track", id: "trk_1" });
     expect(at(15, 15)).toEqual({ kind: "via", id: "via_1" });
-    expect(at(5, 5)).toEqual({ kind: "zone", id: "zon_1" });
+    expect(at(1, 5)).toEqual({ kind: "zone", id: "zon_1" });
+    expect(at(5, 5)).toBeNull(); // inside the outline of a zone that is not filled
     expect(at(40, 40)).toBeNull();
     expect(at(10.9, 10, { kinds: ["track"] })).toEqual({ kind: "track", id: "trk_1" });
   });
 
   it("active-layer-exclusive picking: a miss is a miss, through-hole objects pick on every layer", () => {
-    expect(at(5, 5, { activeLayer: "top" })).toBeNull();
-    expect(at(15, 10, { activeLayer: "bottom" })).toEqual({ kind: "zone", id: "zon_1" });
+    expect(at(1, 5, { activeLayer: "top" })).toBeNull();
+    expect(at(1, 5, { activeLayer: "bottom" })).toEqual({ kind: "zone", id: "zon_1" });
+    expect(at(15, 10, { activeLayer: "bottom" })).toBeNull();
     const four = new PickIndex(buildPcbScene(referenceFourLayer(), opts(FOUR)));
     const p4 = (x: number, y: number, activeLayer: string) => four.pick(x, -y, { tol: 0.05, activeLayer })?.ref ?? null;
     expect(p4(17.46, 26.19, "in2")).toEqual({ kind: "footprint", id: "fp_3" });

@@ -52,7 +52,7 @@ Status: code-reviewed only. Nothing in this document has been checked visually i
 | Terminal | `--term-bg` | darker than the canvas in both themes |
 | Schematic | `--c-sheet`, `--c-sheet-line`, `--c-wire`, `--c-label`, `--c-power`, `--c-text`, `--c-sym-*`, `--c-grid-minor`, `--c-grid-major` | |
 | Materials | `--mat-copper`, `--mat-enig`, `--mat-mask`, `--mat-silk` | physical colours (vision CMF) |
-| PCB | `--c-board`, `--c-edge` (board edge and cut-outs), `--c-copper-top`, `--c-copper-bottom`, `--c-pad` (footprint editor), `--c-courtyard`, `--c-via` (vias and through-hole pads: copper on every layer), `--c-airwire`, `--c-preview`, `--c-route-blocked`, `--c-violation` | inner-layer copper defaults live in `src/layers.ts` (the colour inputs and the 3D viewer need concrete hex values; users can override them per project view) |
+| PCB | `--c-board` (the plain canvas colour: the board interior has no tint of its own), `--c-edge` (board edge and cut-outs), `--c-copper-top`, `--c-copper-bottom`, `--c-pad` (footprint editor), `--c-courtyard`, `--c-via` (vias and through-hole pads: copper on every layer), `--c-airwire`, `--c-preview`, `--c-route-blocked`, `--c-violation` | inner-layer copper defaults live in `src/layers.ts` (the colour inputs and the 3D viewer need concrete hex values; users can override them per project view) |
 | Plots | `--c-plot-1` … `--c-plot-6` | simulation traces, in order |
 
 Light theme (`:root[data-theme="light"]`, toggled by `design/theme.ts`) overrides the same names;

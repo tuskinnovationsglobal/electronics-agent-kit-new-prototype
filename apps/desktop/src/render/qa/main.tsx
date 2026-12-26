@@ -14,11 +14,11 @@ import "../../styles.css";
 import type { EditCtx } from "../../EditContext";
 import { layerColour, stackLayers } from "../../layers";
 import { PcbView } from "../../PcbView";
-import type { Command, Point, Snapshot } from "../../types";
+import type { Command, FillView, Point, Snapshot } from "../../types";
 import { fit, visibleViewBox, type Size } from "../../viewport";
 import { Canvas2DRenderer, documentColour, SETTLE_MS } from "../canvas2d";
 import { RENDERER_KEY } from "../flag";
-import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS } from "../fixtures";
+import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS, referenceFourLayerFills } from "../fixtures";
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
@@ -41,10 +41,11 @@ function boardOf(id: string): Snapshot {
 }
 const airwiresOf = (name: string): [string, Point, Point][] | null =>
   name.split("@")[0] === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
+const fillsOf = (name: string): FillView[] | null => (name.split("@")[0] === "ref-four-layer" ? referenceFourLayerFills() : null);
 
 function sceneOf(snap: Snapshot, name: string): Scene {
   const order = stackLayers(snap.project.pcb.board.stackup).map((s) => s.layer);
-  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: name.split("@")[1] ?? "top", airwires: airwiresOf(name) });
+  return buildPcbScene(snap, { order, hidden: new Set(), colourOf: layerColour, activeLayer: name.split("@")[1] ?? "top", airwires: airwiresOf(name), fills: fillsOf(name) });
 }
 
 function canvas(size: Size): { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -314,6 +315,7 @@ function mountPcb(name: string, renderer: string) {
     /* storage unavailable: the default renderer is used */
   }
   const snap = boardOf(name);
+  const fills = fillsOf(name);
   const edit: EditCtx = {
     execute: async (c) => {
       sent.push(...(Array.isArray(c) ? c : [c]));
@@ -326,7 +328,7 @@ function mountPcb(name: string, renderer: string) {
   host.style.cssText = "width:1600px;height:1000px;display:grid";
   createRoot(host).render(
     <StrictMode>
-      <PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit} airwires={airwiresOf(name)} />
+      <PcbView snapshot={snap} selected={null} onSelect={() => {}} edit={edit} airwires={airwiresOf(name)} zoneFills={fills} />
     </StrictMode>,
   );
 }

@@ -16,9 +16,9 @@
 // Net names and pad numbers are drawn live over the composited copper (`canvas2d.ts`), so only the
 // active layer's are built: a buried layer's text must not sit on top of the active copper.
 import { layerKey, viaLayers } from "../layers";
-import type { CopperLayer, FillView, Point, SilkStroke, Snapshot } from "../types";
+import type { CopperLayer, FillView, Point, SilkStroke, Snapshot, Zone } from "../types";
 import { mm, toView } from "../viewport";
-import { boxOfPts, grow, inBox, inPoly, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
+import { boxOfPts, grow, inBox, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
 import type { Box, DrawOp, Pt, RenderLayer, RenderObject, Scene } from "./types";
 import { dimensionDrawing, outlinePath, trackPath } from "./pcbObjects";
 
@@ -38,9 +38,9 @@ export interface PcbSceneOptions {
   /** Outline view (slice C1): tracks, pads, vias and zones drawn as outlines, not filled. */
   outlineView?: boolean;
   /**
-   * Engine zone fills for this revision (slice E5): each zone is drawn as its outline plus the
-   * copper the engine fill leaves (the DRC raster). Absent or null: the zone area is drawn
-   * translucent, as before the fill is known.
+   * Engine zone fills for this revision (slice E5): the copper the engine fill leaves (the DRC
+   * raster), drawn for the zones of the active layer only (`drawnFill`). Absent or null (not
+   * computed yet): every zone is its outline alone.
    */
   fills?: FillView[] | null;
   /**
@@ -119,9 +119,31 @@ export function pcbLayers(order: CopperLayer[], activeLayer: string): RenderLaye
   return layers;
 }
 
+/** Zone outline width in view mm. */
+export const ZONE_LINE_MM = 0.08;
+/** Opacity of a zone outline on a layer that is not active. */
+export const ZONE_DIM_ALPHA = 0.6;
+
+/**
+ * The fill a zone is drawn with, or null when only its outline is drawn. Both renderers use it: a
+ * pour is solid only on the active copper layer, only once the engine has filled it, and never in
+ * outline view. An unfilled zone, and any zone of another layer (an inner plane under the layer
+ * being routed), leaves the board clear.
+ */
+export function drawnFill(z: Zone, o: { activeLayer: string; outlineView?: boolean; fills?: FillView[] | null }): FillView | null {
+  if (o.outlineView || layerKey(z.layer) !== o.activeLayer) return null;
+  const f = o.fills?.find((x) => x.zone_id === z.id);
+  return f && f.rects.length > 0 ? f : null;
+}
+
 /** A fill rectangle `[x0, y0, x1, y1]` (board nm) as its four view corners. */
 export function rectPts([x0, y0, x1, y1]: [number, number, number, number]): Pt[] {
   return [toView({ x: x0, y: y0 }), toView({ x: x1, y: y0 }), toView({ x: x1, y: y1 }), toView({ x: x0, y: y1 })];
+}
+
+/** A fill rectangle as a view box. */
+function rectBox(r: [number, number, number, number]): Box {
+  return boxOfPts(rectPts(r));
 }
 
 /** A fill as one SVG path (one subpath per rectangle), in view mm. */
@@ -138,7 +160,7 @@ export function fillPath(f: FillView): string {
 function fillSig(f: FillView): string {
   let h = 0;
   for (const r of f.rects) for (const v of r) h = (h * 31 + v / f.pitch) | 0;
-  return `${f.rects.length}:${h}`;
+  return `${f.pitch}:${f.rects.length}:${h}`;
 }
 
 /** Text that reads left to right: track angle folded into (-90°, 90°]. */
@@ -156,41 +178,31 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   const shown = (l: CopperLayer) => !o.hidden.has(layerKey(l));
   const allCopper = o.order.map(layerKey);
 
-  // Zones (pours sit under the copper of their layer).
-  const fillOf = o.fills ? new Map(o.fills.map((f) => [f.zone_id, f])) : null;
+  // Zones (pours sit under the copper of their layer). A zone is its outline; its engine fill is
+  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board.
   for (const z of Object.values(pcb.zones)) {
     if (!shown(z.layer)) continue;
     const pts = z.outline.map(toView);
     const c = o.colourOf(z.layer);
     const lk = layerKey(z.layer);
-    if (fillOf) {
-      // The outline, then the engine's fill. Outline view draws the outline alone.
-      const fill = fillOf.get(z.id);
-      const ops: DrawOp[] = [{ t: "poly", pts, stroke: c, lineWidth: 0.08, alpha: 0.9 }];
-      if (fill && !o.outlineView) for (const r of fill.rects) ops.push({ t: "poly", pts: rectPts(r), fill: c, alpha: 0.6 });
-      objects.push({
-        key: `zone:${z.id}`,
-        ref: { kind: "zone", id: z.id },
-        layerKey: `${lk}:zone`,
-        bbox: boxOfPts(pts),
-        hit: (x, y, tol) => inPoly(pts, x, y) || polyEdgeDist(pts, x, y) <= tol,
-        pathPts: pts,
-        pickLayers: [lk],
-        ops,
-        sig: `${pts.join(";")}|${c}|fill:${fill ? fillSig(fill) : "none"}`,
-      });
-      continue;
-    }
+    const active = lk === o.activeLayer;
+    const fill = drawnFill(z, o);
+    const rects = (fill?.rects ?? []).map(rectBox);
+    const ops: DrawOp[] = [];
+    if (rects.length) ops.push({ t: "rects", rects, fill: c });
+    ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: active ? 1 : ZONE_DIM_ALPHA });
     objects.push({
       key: `zone:${z.id}`,
       ref: { kind: "zone", id: z.id },
       layerKey: `${lk}:zone`,
-      bbox: boxOfPts(pts),
-      hit: (x, y, tol) => inPoly(pts, x, y) || polyEdgeDist(pts, x, y) <= tol,
+      // Everything drawn is inside the box (the raster may pass the outline by under one cell), so
+      // the dirty rectangle of a removed zone clears all of it.
+      bbox: boxOfPts(pts, Math.max(ZONE_LINE_MM / 2, fill ? mm(fill.pitch) : 0)),
+      hit: (x, y, tol) => polyEdgeDist(pts, x, y) <= tol || rects.some((r) => inBox(r, x, y)),
       pathPts: pts,
       pickLayers: [lk],
-      ops: [{ t: "poly", pts, fill: c, stroke: c, lineWidth: 0.05, alpha: 0.25 }],
-      sig: `${pts.join(";")}|${c}`,
+      ops,
+      sig: `${pts.join(";")}|${c}|${active ? "active" : "dim"}|fill:${fill ? fillSig(fill) : "none"}`,
     });
   }
 
