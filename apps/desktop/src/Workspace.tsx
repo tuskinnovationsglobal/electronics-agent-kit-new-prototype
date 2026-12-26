@@ -74,7 +74,10 @@ import { AssetsPanel } from "./shell/AssetsPanel";
 import { editorFor, pcbObjects, schematicPick, schematicPlace, schematicTarget, type ManagerTab, type NetRow, type Target } from "./shell/designManagerData";
 import { RightDock, rightTabs, shownRightTab, type RightTab } from "./shell/RightDock";
 import { Inspector } from "./shell/Inspector";
-import { editorContext, useEditorContext } from "./shell/inspectorModel";
+import { editorContext, selectionSize, useEditorContext } from "./shell/inspectorModel";
+import { onPcb, pcbPlace, probeKey, probeName, probeOf, type ProbeTarget } from "./shell/crossProbe";
+import { Frozen } from "./shell/Frozen";
+import { netRows } from "./tools/schematic/useNetRows";
 import { SelectionFilter } from "./shell/SelectionFilter";
 import type { Bounds } from "./viewport";
 import { MenuBar } from "./shell/MenuBar";
@@ -158,6 +161,26 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // The last "evidence recorded" event: a check saves its report without moving the revision.
   const [evidenceSeq, setEvidenceSeq] = useState(0);
   const [selected, setSelected] = useState<Id | null>(null);
+  // The net picked in one editor or in a list, highlighted in both (by its engine name). With a part
+  // only for a PCB pad: its part and its net.
+  const [probeNet, setProbeNet] = useState<string | null>(null);
+  const selectPart = (id: Id | null) => {
+    setSelected(id);
+    if (id) setProbeNet(null);
+  };
+  const clearShared = () => {
+    setSelected(null);
+    setProbeNet(null);
+  };
+  const shareNet = (name: string) => {
+    setSelected(null);
+    setProbeNet(name);
+  };
+  const share = (t: ProbeTarget) => {
+    if (t.kind === "net") return shareNet(t.name);
+    setSelected(t.symbolId);
+    setProbeNet(t.net ?? null);
+  };
   const [message, setMessage] = useState<string | null>(null);
   const [palette, setPalette] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -167,6 +190,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const [docState, setDocState] = useState(() => loadDocState(initial));
   // One view at a time by default: Schematic and PCB are separate documents; split is opt-in.
   const [split, setSplit] = useState(false);
+  // The sheet used last: Split shows it beside the PCB (not simply the first open sheet).
+  const [lastSheet, setLastSheet] = useState<string | null>(null);
   // Symbol/footprint editor documents with a draft the engine does not have yet (D2).
   const [dirtyParts, setDirtyParts] = useState<ReadonlySet<string>>(new Set());
   const markPartDirty = (id: string, dirty: boolean) =>
@@ -232,7 +257,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     openProjects: projects,
     active,
     selected,
-    select: setSelected,
+    select: selectPart,
     probeTo,
     execute: (c) => edit.execute(c),
     busy,
@@ -267,8 +292,11 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const activeId = docState.active && liveIds.has(docState.active) ? docState.active : (openIds[0] ?? null);
   const effective = { open: openIds, active: activeId };
   useEffect(() => saveDocState(snapshot.project.id, effective), [snapshot.project.id, openIds.join("|"), activeId]);
-  const shown = visibleDocs(effective, docs, split);
+  const shown = visibleDocs(effective, docs, split, lastSheet);
   const activeKind = docs.find((d) => d.id === activeId)?.kind;
+  useEffect(() => {
+    if (activeKind === "schematic") setLastSheet(activeId);
+  }, [activeKind, activeId]);
   const sheetsById: Partial<Snapshot["project"]["schematic"]["sheets"]> = snapshot.project.schematic.sheets;
   const dialogSheet = sheetsById[propsSheet ?? docs.find((d) => d.id === activeId)?.ref ?? ""];
   // The workspace whose dock layout is shown (spec UI-01: layout persists per workspace).
@@ -809,13 +837,14 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     else close();
   };
   const resetLayout = () => docks.reset(ctx);
+  const sheetOf = (docId: string | null): Id | null => docs.find((d) => d.id === docId && d.kind === "schematic")?.ref ?? null;
   // Open the schematic sheet a target is on, select it there (through the editor's pick) and zoom
   // to it. False when the target has no place in the schematic (F7).
   const showInSchematic = (t: Target, netlist: NetRow[] | null): boolean => {
-    const place = schematicPlace(snapshot, t, netlist);
+    const place = schematicPlace(snapshot, t, netlist, sheetOf(lastSheet));
     if (!place) return false;
     const pick = schematicPick(snapshot, t);
-    if (pick?.kind === "symbol") setSelected(pick.id);
+    if (pick?.kind === "symbol") selectPart(pick.id);
     if (pick) requestFindPick({ ...pick, sheet: place.sheetId });
     const docId = `sch:${place.sheetId}`;
     open(docId);
@@ -845,7 +874,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     const d = docs.find((x) => x.kind === kind);
     if (d) open(d.id);
     const target = probeTarget(snapshot, f.objects);
-    if (target) setSelected(target);
+    if (target) selectPart(target);
     setFocus({ n: Date.now(), objects: f.objects, location: f.location });
   };
   // One object a finding names (B5 object references): DRC/DFM objects are highlighted and
@@ -923,7 +952,8 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // the schematic).
   const navigateManager = (t: Target, netlist: NetRow[] | null) => {
     if (t.kind === "page") return open(t.docId);
-    if (t.kind === "component") setSelected(t.symbolId);
+    if (t.kind === "component") selectPart(t.symbolId);
+    if (t.kind === "net") shareNet(t.name);
     const name = t.kind === "component" ? (snapshot.project.schematic.symbols[t.symbolId]?.refdes ?? t.symbolId) : t.kind === "net" ? `Net ${t.name}` : t.id;
     const objs = editorFor(t, activeKind) === "pcb" ? pcbObjects(snapshot, t) : [];
     if (objs.length > 0) {
@@ -949,7 +979,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // schematic editor of that sheet takes the pick) and zooms to it.
   const navigateFind = (h: FindHit) => {
     requestFindPick(h);
-    if (h.kind === "symbol") setSelected(h.id);
+    if (h.kind === "symbol") selectPart(h.id);
     const place = schematicPlace(snapshot, h.kind === "symbol" ? { kind: "component", symbolId: h.id } : { kind: "object", obj: "label", id: h.id }, null);
     const docId = `sch:${place?.sheetId ?? h.sheet}`;
     open(docId);
@@ -1052,7 +1082,120 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   // B3: the active editor's own editing operations (clipboard, arrange, find, net highlight), read
   // from the context it publishes; subscribing re-renders the menus when their state changes.
   const editorDoc = visible && activeKind !== "view" ? activeId : null;
-  const activeTool = useEditorContext(editorDoc)?.tool ?? null;
+  const editorCtx = useEditorContext(editorDoc);
+  const activeTool = editorCtx?.tool ?? null;
+  // Cross-probing (shell/crossProbe.ts): what is picked in the active editor is shared with the other
+  // one. A plain click never changes the tab; in Split the other view also moves to it.
+  const probe = probeOf(snapshot, editorCtx);
+  const seenProbe = useRef({ doc: editorDoc, key: probeKey(probe) });
+  useEffect(() => {
+    const key = probeKey(probe);
+    const was = seenProbe.current;
+    seenProbe.current = { doc: editorDoc, key };
+    // Switching to another document is not a pick.
+    if (was.doc !== editorDoc || was.key === key) return;
+    if (!probe) return setProbeNet(null);
+    const known = probe.kind === "part" ? selected === probe.symbolId && (probe.net ?? null) === probeNet : selected === null && probeNet === probe.name;
+    if (!known) share(probe);
+    void revealBeside(probe);
+  }, [editorDoc, probeKey(probe)]);
+  const seenRef = useRef({ snapshot, activeId });
+  seenRef.current = { snapshot, activeId };
+  /** Split: bring the target into view in the other editor, without making that one active. */
+  const revealBeside = async (t: ProbeTarget) => {
+    const other = shown.find((d) => d.id !== activeId);
+    if (!split || !other) return;
+    if (other.kind === "pcb") {
+      const bounds = pcbPlace(snapshot, t);
+      if (bounds) setPendingZoom({ docId: other.id, bounds });
+      return;
+    }
+    if (other.kind !== "schematic") return;
+    const rows = t.kind === "net" ? await netRows(snapshot) : null;
+    // The design or the active document changed while the netlist was read.
+    if (seenRef.current.snapshot !== snapshot || seenRef.current.activeId !== activeId) return;
+    const place = schematicPlace(snapshot, t.kind === "part" ? { kind: "component", symbolId: t.symbolId } : t, rows, other.ref);
+    if (!place) return;
+    const docId = `sch:${place.sheetId}`;
+    setDocState((st) => ({ ...openDoc(st, docId), active: st.active }));
+    setLastSheet(docId);
+    setPendingZoom({ docId, bounds: place.bounds });
+  };
+  // The explicit jump. A pin on no net stands for its part.
+  const jumpTarget: ProbeTarget | null = probe ?? (editorCtx?.pin ? { kind: "part", symbolId: editorCtx.pin.symbolId } : null);
+  const jump = {
+    enabled: (): true | string => (activeKind === "schematic" ? onPcb(snapshot, jumpTarget) : jumpTarget ? true : "Select one footprint, track, via or zone with a net first"),
+    run: () => {
+      const t = jumpTarget;
+      if (!t) return;
+      if (activeKind === "schematic") {
+        const d = docs.find((x) => x.kind === "pcb");
+        if (!d) return;
+        share(t);
+        setFocus(null);
+        open(d.id);
+        requestPcbReveal(t.kind === "part" ? { kind: "component", ref: t.symbolId } : t);
+        // The PCB may hold this selection already (it follows silently), so it reports no new pick.
+        if (!keepRightClosed.current) showRight("properties", "pcb");
+        setMessage(`${probeName(snapshot, t)}: ${t.kind === "part" ? "selected" : "highlighted"} and zoomed on the PCB`);
+        return;
+      }
+      void netRows(snapshot).then((rows) => {
+        if (seenRef.current.snapshot !== snapshot || seenRef.current.activeId !== activeId) return;
+        if (t.kind === "net") shareNet(t.name);
+        const ok = showInSchematic(t.kind === "part" ? { kind: "component", symbolId: t.symbolId } : t, rows);
+        if (ok && !keepRightClosed.current) showRight("properties", "schematic");
+        setMessage(ok ? `${probeName(snapshot, t)}: ${t.kind === "part" ? "selected" : "highlighted"} and zoomed in the schematic` : `${probeName(snapshot, t)} has no position in the schematic`);
+      });
+    },
+  };
+  /** A pin named in the Properties tab: open its sheet and select it there. */
+  const goToPin = (symbolId: Id, pin: string) => {
+    const place = schematicPlace(snapshot, { kind: "component", symbolId }, null);
+    if (!place) return;
+    requestFindPick({ kind: "symbol", id: symbolId, pin, sheet: place.sheetId });
+    const docId = `sch:${place.sheetId}`;
+    open(docId);
+    setPendingZoom({ docId, bounds: place.bounds });
+  };
+  // A pick on the schematic shows its details at once, by the rule the PCB follows above. The panel
+  // opens after the pointer is released, so the sheet never moves under a press.
+  const canvasPress = useRef(false);
+  const pointerDown = useRef(false);
+  const openDetails = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const flush = () => {
+      pointerDown.current = false;
+      const f = openDetails.current;
+      openDetails.current = null;
+      if (f) setTimeout(f, 0);
+    };
+    // Runs before the canvas marks the press as its own (onPointerDownCapture of the view slot).
+    const down = () => {
+      pointerDown.current = true;
+      canvasPress.current = false;
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", flush);
+    window.addEventListener("pointercancel", flush);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", flush);
+      window.removeEventListener("pointercancel", flush);
+    };
+  }, []);
+  const pickSig =
+    editorCtx?.editor === "schematic" && editorCtx.tool === "select" && (editorCtx.pin || selectionSize(editorCtx.selection) === 1)
+      ? JSON.stringify([editorDoc, editorCtx.pin, editorCtx.selection])
+      : "";
+  useEffect(() => {
+    if (!pickSig || !canvasPress.current) return;
+    canvasPress.current = false;
+    if (keepRightClosed.current || (rightOpen && rightTab === "properties")) return;
+    const show = () => showRight("properties", "schematic");
+    if (pointerDown.current) openDetails.current = show;
+    else show();
+  }, [pickSig]);
   const editorOp = (op: string) => {
     const o = editorContext(editorDoc)?.ops?.[op];
     return o ? { enabled: () => editorContext(editorDoc)?.ops?.[op]?.state ?? o.state, run: () => (editorContext(editorDoc)?.ops?.[op] ?? o).run() } : null;
@@ -1061,6 +1204,9 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
   const powerPortList = usePowerPorts();
   const allActions = workspaceActions({
     editorOp,
+    crossProbe: jump.run,
+    canCrossProbe: jump.enabled,
+    netShown: probeNet !== null,
     snapshot, busy, powerPorts: powerPortList, selected, selectedSymbol, fpOfSelected, theme, sideOpen, bottomOpen, rightOpen, split, recent, library, docs, openIds, projects,
     sideViews: SIDE_VIEWS,
     edaViews,
@@ -1080,7 +1226,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
       if (c) c.fit();
       else setMessage("Fit to view: no canvas is drawing in this document yet");
     },
-    select: setSelected,
+    select: (id) => (id ? selectPart(id) : clearShared()),
     toggleSplit: () => setSplit((v) => !v),
     showSide,
     toggleSide: () => setSideOpen((o) => !o),
@@ -1249,11 +1395,16 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
                 if (d.kind === "file" && !visible) return null;
                 return (
                   <DocIdContext.Provider key={d.id} value={d.id}>
-                    <div className={visible ? "view-slot" : "view-slot off"} onPointerDownCapture={() => d.id !== activeId && open(d.id)}>
+                    <div className={visible ? "view-slot" : "view-slot off"} onPointerDownCapture={() => {
+                        canvasPress.current = true;
+                        if (d.id !== activeId) open(d.id);
+                      }}>
                       {d.kind === "schematic" ? (
-                        <SchematicView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} armPart={armPart} sheetId={d.ref} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
+                        <Frozen live={visible}>
+                          <SchematicView snapshot={snapshot} selected={selected} onSelect={selectPart} probeNet={probeNet} onClearNet={() => setProbeNet(null)} edit={edit} armPart={armPart} sheetId={d.ref} contextMenu={(t) => contextMenuFor(allActions, "schematic", t)} />
+                        </Frozen>
                       ) : d.kind === "pcb" ? (
-                        <PcbView snapshot={snapshot} selected={selected} onSelect={setSelected} edit={edit} onStatus={setStatus} layerView={layerView} focus={focus} airwires={conn && conn.revision === revision ? conn.ratsnest : null} zoneFills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
+                        <PcbView snapshot={snapshot} selected={selected} onSelect={selectPart} probeNet={probeNet} edit={edit} onStatus={setStatus} layerView={layerView} focus={focus} airwires={conn && conn.revision === revision ? conn.ratsnest : null} zoneFills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
                       ) : d.kind === "view" ? (
                         // A registered view document (3D): mounted from its first opening until its tab is closed.
                         (edaViews.find((w) => w.id === d.ref)?.render(wsCtx(visible)) ?? null)
@@ -1291,7 +1442,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
               onTab={(t) => setBottomTab(t)}
               snapshot={snapshot}
               results={results}
-              onProbe={setSelected}
+              onProbe={selectPart}
               tasks={tasks}
               onClearTasks={clearFinished}
               onNavigate={navigateFinding}
@@ -1347,7 +1498,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
             ) : rightTab === "layers" ? (
               <LayerManager snapshot={snapshot} view={layerView} unrouted={conn && conn.revision === revision ? conn.ratsnest.length : null} edit={edit.execute} busy={busy} fills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
             ) : (
-              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} />
+              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} onPin={goToPin} onNet={shareNet} probe={editorCtx ? { label: ctx === "pcb" ? "Show in schematic" : "Show on PCB", state: jump.enabled(), run: jump.run } : undefined} />
             )}
           </RightDock>
         ) : (

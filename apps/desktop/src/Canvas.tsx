@@ -9,7 +9,8 @@ interface Props {
   label: string;
   bounds: Bounds;
   children: ReactNode;
-  onPoint?: (x: number, y: number, e: ReactPointerEvent<SVGSVGElement>) => void;
+  /** `pxPerMm` is the scale on screen, so an editor can keep its pick tolerance in pixels. */
+  onPoint?: (x: number, y: number, e: ReactPointerEvent<SVGSVGElement>, pxPerMm: number) => void;
   onHover?: (x: number, y: number) => void;
   /** Pointer cursor while an editing tool is active. */
   tool?: boolean;
@@ -47,13 +48,20 @@ interface Props {
    */
   boxed?: boolean;
   /** Whether a double-click at this view point fits the drawing (default: always, outside tools). */
-  fitOnDoubleClick?: (x: number, y: number, e: ReactMouseEvent<SVGSVGElement>) => boolean;
+  fitOnDoubleClick?: (x: number, y: number, e: ReactMouseEvent<SVGSVGElement>, pxPerMm: number) => boolean;
   /** Right-click on the canvas (the editor opens its context menu; slice B3). */
-  onContextMenu?: (e: ReactMouseEvent<SVGSVGElement>) => void;
+  onContextMenu?: (e: ReactMouseEvent<SVGSVGElement>, at: CanvasPoint | null) => void;
+}
+
+/** A view-space point with the scale on screen (pixels per view millimetre). */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+  pxPerMm: number;
 }
 
 export interface DragHandler {
-  start: (x: number, y: number, e: ReactPointerEvent<SVGSVGElement>) => boolean;
+  start: (x: number, y: number, e: ReactPointerEvent<SVGSVGElement>, pxPerMm: number) => boolean;
   move: (x: number, y: number) => void;
   end: (x: number, y: number, e: ReactPointerEvent<SVGSVGElement>) => void;
   cancel: () => void;
@@ -159,6 +167,15 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
     return clientToView(vbRef.current, r, paneX(cx, r), cy - r.top);
   };
 
+  const pxPerMm = (): number => {
+    const r = ref.current?.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? Math.min(r.width / vbRef.current.w, r.height / vbRef.current.h) : 1;
+  };
+  const pointAt = (e: { clientX: number; clientY: number }): CanvasPoint | null => {
+    const p = toView(e);
+    return p && { x: p[0], y: p[1], pxPerMm: pxPerMm() };
+  };
+
   // Pointer moves: the first move of a frame is handled at once (no added latency); further
   // moves before the next frame are folded into one, handled in requestAnimationFrame, because
   // they cannot change what is drawn. Pointer-up flushes the pending move first, so a drag
@@ -216,7 +233,7 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
         flushMove(); // a new gesture starts with its first move handled immediately
         drag.current = { x: e.clientX, y: e.clientY };
         const p = e.button === 0 && onDrag ? toView(e) : null;
-        const captured = !!p && !!onDrag?.start(p[0], p[1], e);
+        const captured = !!p && !!onDrag?.start(p[0], p[1], e, pxPerMm());
         down.current = { x: e.clientX, y: e.clientY, moved: false, captured, middle: e.button === 1 };
         // A primary press sets the dX / dY origin of the canvas strip.
         const a = e.button === 0 ? (p ?? toView(e)) : null;
@@ -251,7 +268,7 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
         if (g?.captured) onDrag?.cancel();
         if (!g || g.moved || !onPoint || e.button !== 0) return;
         const p = toView(e);
-        if (p) onPoint(p[0], p[1], e);
+        if (p) onPoint(p[0], p[1], e, pxPerMm());
       }}
       onPointerLeave={() => {
         reportCanvas(docId, { at: null });
@@ -267,9 +284,9 @@ export function Canvas({ label, bounds, children, onPoint, onHover, tool, zoomTo
       }}
       onDoubleClick={(e) => {
         const p = fitOnDoubleClick ? toView(e) : null;
-        if (!tool && !(p && fitOnDoubleClick && !fitOnDoubleClick(p[0], p[1], e))) setVb(fit(bounds));
+        if (!tool && !(p && fitOnDoubleClick && !fitOnDoubleClick(p[0], p[1], e, pxPerMm()))) setVb(fit(bounds));
       }}
-      onContextMenu={onContextMenu}
+      onContextMenu={onContextMenu && ((e) => onContextMenu(e, pointAt(e)))}
       onDragEnter={(e) => {
         const p = toView(e);
         if (p) onDropTarget?.onDragEnter?.(p[0], p[1], e);

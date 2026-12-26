@@ -20,6 +20,8 @@ export interface ActionDeps {
   /** Power-port split entries (Settings › Power ports); the stored list when absent. */
   powerPorts?: readonly PowerPreset[];
   selected: string | null;
+  /** A net is highlighted in both editors (Clear selection clears it too). */
+  netShown?: boolean;
   selectedSymbol: SymbolInstance | undefined;
   fpOfSelected: FootprintInstance | undefined;
   theme: "dark" | "light";
@@ -90,6 +92,10 @@ export interface ActionDeps {
   toggleToolbarLabels: () => void;
   /** The open 3D document's published controls (slice C6); absent or null while none is drawing. */
   view3d?: View3dControls | null;
+  /** The jump from the active editor to the other one, for the part or net selected in it. */
+  crossProbe?: () => void;
+  /** Whether that jump can run now, or why not. */
+  canCrossProbe?: () => true | string;
   /** Cross-probe the selected part into the PCB or the schematic editor (3D document). */
   probeTo?: (kind: "pcb" | "schematic") => void;
   /**
@@ -157,11 +163,23 @@ export function commonActions(d: ActionDeps): Action[] {
     { id: "delete-tool", label: "Delete tool", title: "Delete tool: every click deletes the object under the pointer (schematic key 7, PCB key 6)", docs: EDITING, menu: "Edit", checked: d.activeTool === "delete", enabled: () => true, run: () => d.tool("delete") },
     { id: "rotate", label: "Rotate selection", title: "Rotate selection (key R)", docs: EDITING, menu: "Edit", toolbar: "edit", icon: "rotate", hint: "R", context: ["symbol"], contextSep: true, enabled: viaEditor(d, "rotate", needSel), run: () => runVia(d, "rotate", d.rotateSel) },
     { id: "delete", label: "Delete selection", title: "Delete selection (one undo step: Ctrl+Z restores it)", docs: EDITING, menu: "Edit", context: ["symbol", "wire", "label", "drawn"], enabled: viaEditor(d, "delete", needSel), run: () => runVia(d, "delete", d.deleteSel) },
-    { id: "deselect", label: "Clear selection", keys: ["Escape"], menu: "Edit", enabled: () => (d.selected ? true : "Nothing is selected"), run: () => d.select(null) },
+    { id: "deselect", label: "Clear selection", keys: ["Escape"], menu: "Edit", enabled: () => (d.selected || d.netShown ? true : "Nothing is selected"), run: () => d.select(null) },
 
     { id: "zout", label: "Zoom out", docs: EDITING, menu: "View", enabled: () => true, run: () => d.zoomBy(1.4) },
     { id: "zin", label: "Zoom in", docs: EDITING, menu: "View", enabled: () => true, run: () => d.zoomBy(1 / 1.4) },
     { id: "fit", label: "Fit to view", title: "Fit to view (or double-click the canvas)", docs: EDITING, menu: "View", toolbar: "view", icon: "fit", enabled: () => true, run: d.fit },
+    ...(["schematic", "pcb"] as const).map(
+      (ed): Action => ({
+        id: ed === "schematic" ? "show-on-pcb" : "show-in-schematic",
+        label: ed === "schematic" ? "Show on PCB" : "Show in schematic",
+        title: `Open the ${ed === "schematic" ? "PCB" : "schematic sheet"} at the selected part or net`,
+        docs: [ed],
+        menu: "View",
+        ...(ed === "schematic" ? { context: ["symbol", "wire", "label"] as const, contextSep: true } : {}),
+        enabled: () => d.canCrossProbe?.() ?? "Nothing is selected in this editor",
+        run: () => d.crossProbe?.(),
+      }),
+    ),
     ...gridActions(d),
     { id: "toolbar-labels", label: "Toolbar labels", title: "Show text labels beside the toolbar icons", menu: "View", checked: d.toolbarLabels, enabled: () => true, run: d.toggleToolbarLabels },
     { id: "toggle-side", label: "Side panel", whileTyping: true, menu: "View", sep: true, checked: d.sideOpen, enabled: () => true, run: d.toggleSide },
