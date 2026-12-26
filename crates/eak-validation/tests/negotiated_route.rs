@@ -657,22 +657,26 @@ fn coupled_outside_breakouts(p: &Project, res: &RouteResult) -> f64 {
     router::coupled_share(&pieces[0], &pieces[1], 150_000).0
 }
 
+/// Coupled without a skew limit; with one, length matched, which takes the members apart again.
 #[test]
 fn a_usb_c_pair_stays_coupled_through_its_esd_array() {
     for (name, stackup) in [("usb2", layers(2, &[])), ("usb4", layers(4, &[1, 2]))] {
-        let p = usb_c_board(name, stackup);
-        let res = default_route(&p);
-        assert_complete(&p, &res);
-        let share = coupled_outside_breakouts(&p, &res);
-        let vias = |net: &str| res.vias.iter().filter(|v| v.net == net).count();
-        let vias = (vias("SER_P"), vias("SER_N"));
-        let pair = &res.report().pairs[0];
-        let seen = format!("{name}: {share:.3} {vias:?} {pair:?}");
-        assert!(share >= 0.8, "{seen}");
-        assert!(vias.0 <= 2 && vias.1 <= 2, "{seen}");
-        assert!(pair.fully_routed && pair.unmet.is_empty(), "{pair:?}");
-        assert!(!pair.layers.is_empty());
-        assert_eq!(count(&commit(&p, &res), "DRC-024"), 0);
+        for limit in [None, Some(2_000_000)] {
+            let mut p = usb_c_board(name, stackup.clone());
+            p.constraints.diff_pairs[0].max_skew = limit;
+            let res = default_route(&p);
+            assert_complete(&p, &res);
+            let share = coupled_outside_breakouts(&p, &res);
+            let vias = |net: &str| res.vias.iter().filter(|v| v.net == net).count();
+            let vias = (vias("SER_P"), vias("SER_N"));
+            let pair = &res.report().pairs[0];
+            let seen = format!("{name} {limit:?}: {share:.3} {vias:?} {pair:?}");
+            assert!(limit.is_some() || share >= 0.8, "{seen}");
+            assert!(vias.0 <= 2 && vias.1 <= 2, "{seen}");
+            assert!(pair.fully_routed && pair.unmet.is_empty(), "{seen}");
+            assert!(!pair.layers.is_empty());
+            assert_eq!(count(&commit(&p, &res), "DRC-024"), 0);
+        }
     }
 }
 
