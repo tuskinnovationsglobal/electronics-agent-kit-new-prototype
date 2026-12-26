@@ -1,6 +1,7 @@
 //! Typed design commands. The UI and the AI agent submit exactly these values; there is
 //! no other mutation path into EAK-IR.
 
+use crate::conflict::Conflict;
 use crate::schematic_wires;
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
@@ -1432,6 +1433,14 @@ pub enum CommandError {
     Precondition(String),
     #[error("stale revision: command expected {expected}, project is at {actual}")]
     StaleRevision { expected: u64, actual: u64 },
+    /// The command was planned at `planned_at`, and `objects` changed since in a way that matters to
+    /// it (ADR-0125).
+    #[error("conflict: planned at revision {planned_at}, the project is at {actual}: {}", crate::conflict::summary(.objects))]
+    Conflict {
+        planned_at: u64,
+        actual: u64,
+        objects: Vec<Conflict>,
+    },
     #[error("approval required: {0}")]
     ApprovalRequired(String),
     #[error("integrity violation after apply: {0}")]
