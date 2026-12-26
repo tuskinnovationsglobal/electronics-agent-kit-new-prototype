@@ -29,7 +29,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
 
 /// File (inside the project folder) recording every harness call: who, what, outcome, revision.
 pub const CALL_LOG: &str = "harness-calls.jsonl";
@@ -257,7 +256,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "run_check",
         Validation,
         "Run deterministic verification on the current revision: erc, drc, mech, dfm or all. Each report starts with `causes`: what the findings come down to, how many each explains, the gates it blocks and the call that fixes it, then the first findings of each cause (rule_id, severity, message, location, objects, net, zone, owner, introduced_at_revision, suggested_fix) and not_evaluated. The counts are always complete; ask for one cause, a filter or full to see the rest. Each whole report is stored as evidence. No errors does not prove the design correct.",
-        props(check_args({"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"}), &["check"]),
+        props(check_args(json!({"type": "string", "enum": ["erc", "drc", "mech", "dfm", "all"], "description": "which check"})), &["check"]),
     ));
     v.push(spec(
         "run_gates",
