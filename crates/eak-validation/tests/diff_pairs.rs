@@ -109,7 +109,9 @@ fn a_target_alone_is_judged_with_the_defaults() {
     p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z * 1.05);
     assert_eq!(states(&drc::run(&p)), [CheckState::Pass; 3]);
     p.constraints.diff_pairs[0].target_zdiff_ohm = Some(z * 1.2);
-    p.pcb.tracks.insert("tn".into(), track("tn", "N", 0.3, 20.3));
+    p.pcb
+        .tracks
+        .insert("tn".into(), track("tn", "N", 0.3, 20.3));
     let r = drc::run(&p);
     assert_eq!(r.state_of("DRC-024"), CheckState::Fail);
     assert_eq!(r.state_of("DRC-026"), CheckState::Fail);
@@ -125,7 +127,11 @@ fn a_declared_size_that_cannot_meet_the_target_is_an_error() {
     let mut p = board(20.0, rule);
     p.pcb.tracks.clear();
     let r = drc::run(&p);
-    let found: Vec<_> = r.findings.iter().filter(|f| f.rule_id == "DRC-026").collect();
+    let found: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "DRC-026")
+        .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     let fix = found[0].suggested_fix.as_deref().unwrap();
     assert!(fix.contains("width") && fix.contains("AutoRoute"), "{fix}");
