@@ -43,6 +43,7 @@
 use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
 use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
+use crate::netlen;
 use crate::pair_rules;
 use crate::route_rules::FanOut;
 use crate::routing_intel::{
@@ -224,7 +225,7 @@ pub struct PairOutcome {
 }
 
 /// Least share of a declared pair's length that runs coupled, in percent (DRC-037).
-pub const MIN_COUPLED_PCT: f64 = 60.0;
+pub const MIN_COUPLED_PCT: f64 = 90.0;
 
 /// A limit of a declared pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,17 +784,10 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             };
             let (pos, neg) = (of(&d.positive), of(&d.negative));
             let length = |ts: &[&Track]| ts.iter().map(|t| t.length()).sum::<f64>();
-            let skew = (length(&pos) - length(&neg)).abs();
-            let pieces = |ts: &[&Track]| -> Vec<(CopperLayer, Point, Point, Nm)> {
-                let mut out = vec![];
-                for t in ts {
-                    let path = t.path();
-                    out.extend(path.windows(2).map(|w| (t.layer, w[0], w[1], t.width)));
-                }
-                out
-            };
+            let measured = netlen::pair_skew(after, &copper, &d.positive, &d.negative);
+            let skew = measured.unwrap_or((length(&pos) - length(&neg)).abs());
             let gap = d.gap;
-            let share = gap.map_or(0.0, |g| coupled_share(&pieces(&pos), &pieces(&neg), g).0);
+            let share = gap.map_or(0.0, |g| fan_out.coupled_beyond(&pos, &neg, g));
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
             let mut worst: Option<f64> = None;
@@ -813,7 +807,7 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             let both = !pos.is_empty() && !neg.is_empty();
             let (mut unmet, mut not_evaluated) = (vec![], vec![]);
             match d.max_skew {
-                Some(_) if !both => not_evaluated.push(PairUnmet::Skew),
+                Some(_) if !both || measured.is_none() => not_evaluated.push(PairUnmet::Skew),
                 Some(m) if skew > m as f64 => unmet.push(PairUnmet::Skew),
                 _ => {}
             }
@@ -1648,6 +1642,35 @@ fn class_of(it: &CopperItem, holes: &[Hole]) -> ObjectClass {
     }
 }
 
+/// The way of each of `nets` from driver to receiver (`netlen::lengths`) with the copper of this
+/// run, and for each of its pieces the `placed[k].segs[i]` it is, if it is one.
+type Way = (Option<netlen::Length>, Vec<Option<(usize, usize)>>);
+
+fn ways(env: &Env, placed: &[Placed], nets: &[&str]) -> Vec<Way> {
+    let moved = moved_ids(placed.iter());
+    let stack = &env.p.pcb.board.stackup;
+    let last = env.layers.len() - 1;
+    let (mut paths, mut from) = (vec![], vec![]);
+    for &net in nets {
+        let (mut pieces, mut vias) = netlen::laid(env.p, net, |id| moved.contains(id));
+        let mut origin = vec![None; pieces.len()];
+        for (k, pl) in placed.iter().enumerate().filter(|(_, pl)| pl.net == net) {
+            for (i, piece) in pl.tracks().enumerate() {
+                pieces.push(piece);
+                origin.push((i < pl.segs.len()).then_some((k, i)));
+            }
+            let through = pl.vias.iter();
+            vias.extend(through.map(|&at| (at, pl.via_diameter, 0, last)));
+            let blind = pl.blind.iter();
+            vias.extend(blind.map(|(at, s)| (*at, s.diameter, s.lo, s.hi)));
+        }
+        let copper = &env.geo.copper;
+        paths.push(netlen::NetPaths::new(stack, net, copper, &pieces, &vias));
+        from.push(origin);
+    }
+    netlen::lengths(&paths).into_iter().zip(from).collect()
+}
+
 /// Match the lengths of a declared pair; the note says what was added.
 fn match_note(
     env: &Env,
@@ -1878,16 +1901,35 @@ fn beside(placed: &[Placed], a: &str, b: &str, gap: Nm) -> (f64, BTreeSet<usize>
 
 /// Share of the length of two members (layer, ends and width of each straight piece) that has the
 /// other one beside it, edge to edge at most one and a half times `gap`, and the layers where that
-/// is so. The router's `coupled_fraction` and DRC-037 both use it.
+/// is so.
 pub fn coupled_share<L: Copy + Ord>(
     pa: &[(L, Point, Point, Nm)],
     pb: &[(L, Point, Point, Nm)],
     gap: Nm,
 ) -> (f64, BTreeSet<L>) {
+    share_of(&[(pa, pb), (pb, pa)], gap)
+}
+
+/// [`coupled_share`] of the length of `own` alone.
+pub(crate) fn coupled_along<L: Copy + Ord>(
+    own: &[(L, Point, Point, Nm)],
+    other: &[(L, Point, Point, Nm)],
+    gap: Nm,
+) -> (f64, BTreeSet<L>) {
+    share_of(&[(own, other)], gap)
+}
+
+/// Straight pieces of track: layer, ends, width.
+type Pieces<'a, L> = &'a [(L, Point, Point, Nm)];
+
+fn share_of<L: Copy + Ord>(
+    sides: &[(Pieces<L>, Pieces<L>)],
+    gap: Nm,
+) -> (f64, BTreeSet<L>) {
     const STEP: f64 = 100_000.0;
     let (mut all, mut near) = (0usize, 0usize);
     let mut planes = BTreeSet::new();
-    for (own, other) in [(pa, pb), (pb, pa)] {
+    for &(own, other) in sides {
         for &(l, s, e, w) in own {
             let n = (s.dist(e) / STEP).ceil().max(1.0) as usize;
             for i in 0..n {
@@ -1942,13 +1984,18 @@ fn pair_reports(
         .filter(|(a, b)| conns.iter().any(|c| &c.net == a || &c.net == b))
         .map(|(a, b)| {
             let (la, lb) = (length_mm(a), length_mm(b));
+            let way = ways(env, placed, &[a.as_str(), b.as_str()]);
+            let skew = match (&way[0].0, &way[1].0) {
+                (Some(x), Some(y)) => (x.nm - y.nm).abs(),
+                _ => (length_nm(a) - length_nm(b)).abs(),
+            };
             let fully_routed = complete(a) && complete(b);
             let mut r = PairReport {
                 positive: a.clone(),
                 negative: b.clone(),
                 length_positive_mm: (la * 1e3).round() / 1e3,
                 length_negative_mm: (lb * 1e3).round() / 1e3,
-                skew_mm: ((la - lb).abs() * 1e3).round() / 1e3,
+                skew_mm: (skew / 1e3).round() / 1e3,
                 vias_positive: vias(a),
                 vias_negative: vias(b),
                 fully_routed,
@@ -1982,9 +2029,7 @@ fn pair_reports(
             r.gap_mm = Some(rule.gap as f64 / 1e6);
             r.max_skew_mm = rule.max_skew.map(|s| s as f64 / 1e6);
             if fully_routed {
-                r.skew_within_tolerance = rule
-                    .max_skew
-                    .map(|s| (length_nm(a) - length_nm(b)).abs() <= s as f64 + 1.0);
+                r.skew_within_tolerance = rule.max_skew.map(|s| skew <= s as f64 + 1.0);
             }
             let (fraction, layers) = beside(placed, a, b, rule.gap);
             r.coupled_fraction = (fraction * 1e3).round() / 1e3;

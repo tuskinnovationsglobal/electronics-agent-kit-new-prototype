@@ -5,13 +5,17 @@
 
 use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
-use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
-use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
+use eak_core::{DiffPairRule, Nm, Project, Track};
 use eak_engineering::copper::CopperItem;
+use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
+use eak_engineering::netlen::pair_skew;
 use eak_engineering::pair_rules;
 use eak_engineering::route_rules::FanOut;
-use eak_engineering::router::{coupled_share, MIN_COUPLED_PCT};
+use eak_engineering::router::MIN_COUPLED_PCT;
 use std::collections::BTreeMap;
+
+/// Below this a pair with a target impedance is two single tracks: an error.
+const UNCOUPLED_PCT: f64 = 50.0;
 
 pub(crate) fn rules() -> Vec<RuleInfo> {
     let src = "Project differential-pair declarations (ADR-0055)";
@@ -19,7 +23,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-024",
             "Differential pair length skew",
-            "difference of the members' summed track lengths (vias not counted) ≤ the declared max skew; 0.25 mm (EAK default) for a pair with a target impedance and no declared limit",
+            "difference of the members' track lengths between the two parts they share that are farthest apart (branches and vias not counted) ≤ the declared max skew; 0.25 mm (EAK default) for a pair with a target impedance and no declared limit",
             src,
         ),
         rule(
@@ -37,7 +41,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-037",
             "Differential pair coupled length",
-            format!("≥ {MIN_COUPLED_PCT} % of the members' track length has the other member beside it on the same layer, at most 1.5 x the declared gap away"),
+            format!("≥ {MIN_COUPLED_PCT} % of the members' track length farther than 1.8 mm from their pads has the other member beside it on the same layer, at most 1.5 x the declared gap away; below {UNCOUPLED_PCT} % an error for a pair with a target impedance"),
             "EAK default (engineering judgement, not a standard value)",
         ),
     ]
@@ -57,7 +61,7 @@ pub(crate) fn check(
     let mut unknown: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for pair in &p.constraints.diff_pairs {
         let mut note = |r: &'static str, w: String| unknown.entry(r).or_default().push(w);
-        check_pair(p, &fan_out, pair, f, &mut note);
+        check_pair(p, (copper, &fan_out), pair, f, &mut note);
     }
     unknown
         .into_iter()
@@ -67,7 +71,7 @@ pub(crate) fn check(
 
 fn check_pair(
     p: &Project,
-    fan_out: &FanOut,
+    (copper, fan_out): (&[CopperItem], &FanOut),
     pair: &DiffPairRule,
     f: &mut Vec<Finding>,
     note: &mut impl FnMut(&'static str, String),
@@ -99,13 +103,17 @@ fn check_pair(
         return;
     }
     // DRC-024: length skew.
-    let length = |ts: &[&Track]| ts.iter().map(|t| t.length()).sum::<f64>();
-    let skew = (length(&pos) - length(&neg)).abs();
-    let skew_mm = to_mm(skew as Nm);
     let ids: Vec<String> = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
-    match pair_rules::max_skew(pair) {
-        None => note("DRC-024", format!("{name}: no max skew declared")),
-        Some(max) if skew > max as f64 => {
+    let skew = pair_skew(p, copper, &pair.positive, &pair.negative);
+    match (pair_rules::max_skew(pair), skew) {
+        (None, _) => note("DRC-024", format!("{name}: no max skew declared")),
+        (_, None) => note(
+            "DRC-024",
+            format!("{name}: a member's tracks do not join its two ends"),
+        ),
+        // 1 nm of slack for the rounding of track coordinates.
+        (Some(max), Some(skew)) if skew > max as f64 + 1.0 => {
+            let skew_mm = to_mm(skew as Nm);
             let msg = format!("pair {name}: members differ in length by {skew_mm:.3} mm");
             let max_mm = to_mm(max);
             f.push(
@@ -118,7 +126,7 @@ fn check_pair(
                     )),
             )
         }
-        Some(_) => {}
+        _ => {}
     }
     // DRC-025: the closest approach of the members on a shared layer.
     let mut closest: Option<(f64, &Track, &Track)> = None;
@@ -151,20 +159,14 @@ fn check_pair(
     }
     // DRC-037: how much of the pair runs coupled.
     if let Some(want) = pair.gap {
-        let pieces = |ts: &[&Track]| -> Vec<(CopperLayer, Point, Point, Nm)> {
-            let mut out = vec![];
-            for t in ts {
-                let path = t.path();
-                out.extend(path.windows(2).map(|w| (t.layer, w[0], w[1], t.width)));
-            }
-            out
-        };
-        let pct = coupled_share(&pieces(&pos), &pieces(&neg), want).0 * 100.0;
+        let pct = fan_out.coupled_beyond(&pos, &neg, want) * 100.0;
         if pct < MIN_COUPLED_PCT {
-            let msg = format!("pair {name}: only {pct:.0} % of its length runs coupled");
+            let msg = format!("pair {name}: only {pct:.0} % of its length beyond the pads' fan-out runs coupled");
             let objs = pos.iter().chain(&neg).map(|t| t.id.clone()).collect();
+            let lost = pair.target_zdiff_ohm.is_some() && pct < UNCOUPLED_PCT;
+            let grade = if lost { Error } else { Warning };
             f.push(
-                finding("DRC-037", Warning, msg, objs, Some(pos[0].a))
+                finding("DRC-037", grade, msg, objs, Some(pos[0].a))
                     .key(&name)
                     .measured(pct, "%")
                     .required(Bound::Min, MIN_COUPLED_PCT, "%")

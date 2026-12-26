@@ -20,6 +20,7 @@
 //!   shared by the route tool and zone stitching.
 //! * `interactive` – route-step API for the interactive PCB route tool (walkaround, 45/90, vias).
 //! * `placer`  – constructive footprint placement.
+//! * `netlen` – track length from driver to receiver (skew, DRC-024).
 //! * `placement_intel` – placement mental models (roles, snaps, analysis) ported from DESK.
 //! * `impedance` – microstrip, stripline (centred and offset) and edge-coupled differential Z0 from the stack-up (IPC-2141A, IPC-D-317A).
 //! * `pair_rules` – width, gap, tolerance and skew limit of a pair declared by its impedance only.
@@ -42,6 +43,7 @@ pub mod fill_view;
 pub mod impedance;
 pub mod interactive;
 pub mod ipc;
+pub mod netlen;
 pub mod netlist;
 pub mod pair_rules;
 pub mod pathres;

@@ -149,3 +149,16 @@ fn impedance_without_a_reference_plane_is_unknown() {
     let why = reason(&r, "DRC-026");
     assert!(why.contains("track tp needs"), "{why}");
 }
+
+/// A pair that is parallel for only a small part of its way is two single tracks.
+#[test]
+fn a_mostly_uncoupled_pair_with_a_target_is_an_error() {
+    let mut rule = pair();
+    (rule.gap, rule.target_zdiff_ohm) = (Some(mm(0.15)), Some(90.0));
+    let mut p = board(20.0, rule);
+    p.pcb
+        .tracks
+        .insert("tn".into(), track("tn", "N", 3.0, 20.0));
+    let r = drc::run(&p);
+    assert_eq!(r.state_of("DRC-037"), CheckState::Fail);
+}

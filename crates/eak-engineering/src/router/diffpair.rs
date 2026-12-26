@@ -485,37 +485,34 @@ pub(super) fn partner_ends(cp: &Conn, cn: &Conn) -> (Point, Point) {
     }
 }
 
-/// Give the shorter of two complete nets of a declared pair the length it lacks, over the whole
-/// net: DRC-024 sums every track, also the parts that are not coupled. Returns the length added.
+/// Give the shorter of two complete nets of a declared pair the length it lacks on the way from
+/// driver to receiver, as DRC-024 measures it. Returns the length added.
 pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed]) -> Option<f64> {
     let max = rule.max_skew? as f64;
-    let total = |net: &str| -> f64 {
-        let old = env.p.pcb.tracks.values().filter(|t| t.net == net);
-        let new = placed.iter().filter(|pl| pl.net == net);
-        old.map(|t| t.length()).sum::<f64>() + new.map(Placed::length).sum::<f64>()
-    };
-    let skew = total(&rule.positive) - total(&rule.negative);
+    let both = ways(env, placed, &[&rule.positive, &rule.negative]);
+    let of = |k: usize| both[k].0.as_ref().map(|x| x.nm);
+    let skew = of(0)? - of(1)?;
     if skew.abs() <= max {
         return None;
     }
-    let short = if skew > 0.0 {
-        &rule.negative
+    let (short, way) = if skew > 0.0 {
+        (&rule.negative, &both[1])
     } else {
-        &rule.positive
+        (&rule.positive, &both[0])
     };
     // To the middle of the tolerance: every bump takes the members apart.
     let extra = skew.abs() - max / 2.0;
     let gap = rule.gap.unwrap_or(0);
-    lengthen(env, placed, short, gap, extra, max / 2.0)
+    lengthen(env, placed, (short, way), gap, extra, max / 2.0)
 }
 
-/// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly
-/// and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
+/// Add `extra` nm to the tracks of `net` in `placed` on its `way` with rectangular bumps, each
+/// checked exactly and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
 /// `spare` is missing in the end. Returns the length added.
 fn lengthen(
     env: &Env,
     placed: &mut [Placed],
-    net: &str,
+    (net, way): (&str, &Way),
     gap: Nm,
     extra: f64,
     spare: f64,
@@ -548,6 +545,13 @@ fn lengthen(
         let necks = placed[k].necks.iter();
         own.extend(necks.map(|&(l, a, b, w)| ((k, usize::MAX), bar(l, a, b, w))));
     }
+    // Bumps on a branch beside the way would change nothing.
+    let (measured, origin) = way;
+    let on: BTreeSet<(usize, usize)> = match measured {
+        Some(x) if !x.pieces.is_empty() => x.pieces.iter().filter_map(|&i| origin[i]).collect(),
+        _ => order.iter().copied().collect(),
+    };
+    order.retain(|x| on.contains(x));
     let mut rest = extra;
     let mut bumps: BTreeMap<(usize, usize), Vec<[Point; 4]>> = BTreeMap::new();
     for &(k, i) in &order {

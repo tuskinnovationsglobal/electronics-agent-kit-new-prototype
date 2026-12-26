@@ -818,3 +818,28 @@ fn a_pair_that_misses_its_skew_limit_says_so() {
     assert_eq!(pair.unmet, [router::PairUnmet::Skew]);
     assert_eq!(count(&commit(&p, &res), "DRC-024"), 1);
 }
+
+/// A hole inside a tab is a thermal via; one that cuts the tab's edge is a defect.
+#[test]
+fn a_hole_that_cuts_the_edge_of_a_tab_is_reported() {
+    let mut p = empty("tab", 20.0, 10.0, layers(2, &[]));
+    pads(&mut p, "U1", Side::Top, (3.0, 3.0), &[(10.0, 5.0, "GND")]);
+    let mut via = |id: &str, x: f64| {
+        let via = eak_core::Via {
+            id: id.into(),
+            position: Point::mm(x, 5.0),
+            drill: 300_000,
+            diameter: 600_000,
+            net: "GND".into(),
+            from: CopperLayer::Top,
+            to: CopperLayer::Bottom,
+        };
+        p.pcb.vias.insert(id.into(), via);
+    };
+    via("inside", 10.0);
+    via("cut", 11.5);
+    let report = drc::run(&p);
+    let mut found = report.findings.iter().filter(|f| f.rule_id == "DRC-036");
+    assert_eq!(found.next().unwrap().objects[0], "cut");
+    assert!(found.next().is_none());
+}
