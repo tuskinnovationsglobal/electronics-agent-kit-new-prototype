@@ -921,6 +921,7 @@ fn a_fast_pair_nobody_declared_is_named() {
     });
     let res = default_route(&p);
     assert!(!res.notes.iter().any(|n| n.contains("not declared: routed")));
+}
 
 /// At 0.8 mm pitch a via fits between four balls: none touches a ball.
 #[test]

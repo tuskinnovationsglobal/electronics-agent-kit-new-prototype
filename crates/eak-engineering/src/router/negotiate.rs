@@ -419,6 +419,8 @@ struct Scratch {
     goal: Vec<u32>,
     goal_cost: Vec<u32>,
     epoch: u32,
+    /// The last search left out a via because of another via of its net.
+    own_hole: bool,
 }
 
 impl Scratch {
@@ -433,6 +435,7 @@ impl Scratch {
             goal: vec![0; n],
             goal_cost: vec![0; n],
             epoch: 0,
+            own_hole: false,
         }
     }
 }
@@ -644,6 +647,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
     let (cols, rows) = (w.field.cols, w.field.rows);
     let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
     s.epoch += 1;
+    s.own_hole = false;
     let epoch = s.epoch;
     for p in q.to {
         let st = p.state as usize;
@@ -772,6 +776,7 @@ fn search(w: &World, q: &Query, s: &mut Scratch) -> (End, u64) {
             }
         }
         // Layer change, or a via onto a pour.
+        s.own_hole |= has_vias && w.own_drill[i] == w.serial;
         if !has_vias || came == DIR_VIA || w.own_drill[i] == w.serial {
             continue;
         }
@@ -1387,8 +1392,7 @@ impl<'a> Router<'a> {
                     }
                     Err(_) => {
                         // Vias of this net can also be what is in the way (hole spacing).
-                        let own_vias = legs.iter().any(|l| !l.vias.is_empty());
-                        if !mode.hard && !own_vias {
+                        if !mode.hard && !self.scratch.own_hole {
                             self.jobs[j].dead[e] = true;
                         }
                         break;
@@ -1448,7 +1452,7 @@ impl<'a> Router<'a> {
             to: &dst,
             pours: &pours,
             mode,
-            limit: (self.world.slots.len() * self.world.n) as u64,
+            limit: self.reach(),
         };
         let (end, steps) = search(&self.world, &query, &mut self.scratch);
         self.work += steps;
@@ -1710,6 +1714,17 @@ impl<'a> Router<'a> {
             pressure = (pressure * PRESSURE_GROWTH).min(PRESSURE_MAX);
         }
         (passes, false)
+    }
+
+    /// Most steps of one search: the whole grid, or a short way once the run has spent twice its
+    /// effort or its time. A net can have dozens of connections that each flood the board.
+    fn reach(&self) -> u64 {
+        const LAST_TRY: u64 = 200_000;
+        let all = (self.world.slots.len() * self.world.n) as u64;
+        match self.spent(self.budget.saturating_mul(2)) {
+            true => all.min(LAST_TRY),
+            false => all,
+        }
     }
 
     /// Whether `limit` grid steps or the time of the run are used up.
@@ -2022,6 +2037,12 @@ impl<'a> Router<'a> {
             return fail(
                 FailReason::BudgetExhausted,
                 "BUDGET_EXHAUSTED: the search limit was reached before a path was found".into(),
+            );
+        }
+        if self.env.opts.late() {
+            return fail(
+                FailReason::BudgetExhausted,
+                "BUDGET_EXHAUSTED: no path was found, and the time limit left none to find out why".into(),
             );
         }
         let k = self.jobs[j].profile;

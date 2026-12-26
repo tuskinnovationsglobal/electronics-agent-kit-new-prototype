@@ -5,9 +5,7 @@ use crate::report::{finding, rule, Finding, RuleInfo, Severity};
 use eak_core::geom::to_mm;
 use eak_core::Project;
 use eak_engineering::board::BoardGeometry;
-use eak_engineering::reference::{
-    analyse, controlled_nets, return_distance, ANTIPAD_RUN_NM,
-};
+use eak_engineering::reference::{analyse, controlled_nets, return_distance, ANTIPAD_RUN_NM};
 use eak_engineering::route_rules::FAN_OUT_NM;
 
 const RULE: &str = "DRC-039";

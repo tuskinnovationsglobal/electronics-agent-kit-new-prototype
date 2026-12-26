@@ -1643,7 +1643,7 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, first: &BTreeS
                 b: o.failure.to,
             };
             let costs = Costs { congestion: &cong };
-            let pushed = may_shove
+            let pushed = (may_shove && !env.opts.late())
                 .then(|| shove(&env, &conn, usize::MAX, &placed, &costs))
                 .flatten()
                 .filter(|(route, _)| via_on_pad(&env, route).is_none());
@@ -2393,47 +2393,41 @@ fn is_hidden(it: &CopperItem, hidden: &BTreeSet<String>) -> bool {
 /// Re-derive the grid cells the `hidden` pre-existing tracks covered as if they were gone:
 /// owned by whatever other copper or placed route still covers them, blocked by a track
 /// keep-out, free otherwise (the exact check in `violation_hiding` decides legality).
+///
+/// One pass over the copper: asking every copper item at every cell takes minutes on a board whose
+/// widest track is centimetres wide, as the tracks are inflated by half of that.
 fn unhide(g: &mut Grid, env: &Env, hidden: &BTreeSet<String>, placed: &[&Placed]) {
     let stack = &env.p.pcb.board.stackup;
+    let mut freed: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
     for it in env.geo.copper.iter().filter(|it| is_hidden(it, hidden)) {
         let Some(l) = stack.index_of(it.layer) else {
             continue;
         };
-        let inflate = env.inflate[l];
-        for i in g.cells(&it.shape, inflate) {
-            if env.outside[i] {
-                continue;
+        let mask = freed.entry(l).or_insert_with(|| vec![false; env.outside.len()]);
+        for i in g.cells(&it.shape, env.inflate[l]) {
+            if !env.outside[i] {
+                mask[i] = true;
+                g.owner[l][i] = FREE;
             }
-            let pt = g.center(i % g.cols, i / g.cols);
-            let covers = |s: &Shape| {
-                Shape {
-                    core: s.core.clone(),
-                    radius: s.radius + inflate,
+        }
+    }
+    for (l, mask) in freed {
+        let copper = env.geo.copper.iter();
+        let left = copper.filter(|o| stack.index_of(o.layer) == Some(l) && !is_hidden(o, hidden));
+        let left = left.map(|o| (&o.shape, env.net_ids.get(&o.net).copied().unwrap_or(MULTI)));
+        let new = placed.iter().flat_map(|pl| {
+            let own = pl.shapes.iter().filter(|(sl, _)| *sl == l);
+            own.map(|(_, s)| (s, pl.id))
+        });
+        let shut = env.track_keepouts.iter().filter(|k| k.layers[l]);
+        let shut = shut.map(|k| (&k.shape, MULTI));
+        for (shape, id) in left.chain(new).chain(shut) {
+            for i in g.cells(shape, env.inflate[l]) {
+                if mask[i] {
+                    let o = &mut g.owner[l][i];
+                    *o = if *o == FREE || *o == id { id } else { MULTI };
                 }
-                .contains(pt)
-            };
-            let mut ids: Vec<u32> = env
-                .geo
-                .copper
-                .iter()
-                .filter(|o| o.layer == it.layer && !is_hidden(o, hidden) && covers(&o.shape))
-                .map(|o| env.net_ids.get(&o.net).copied().unwrap_or(MULTI))
-                .collect();
-            for pl in placed {
-                if pl.shapes.iter().any(|(sl, s)| *sl == l && covers(s)) {
-                    ids.push(pl.id);
-                }
             }
-            if env
-                .track_keepouts
-                .iter()
-                .any(|k| k.layers[l] && covers(&k.shape))
-            {
-                ids.push(MULTI);
-            }
-            g.owner[l][i] =
-                ids.into_iter()
-                    .fold(FREE, |o, id| if o == FREE || o == id { id } else { MULTI });
         }
     }
 }
