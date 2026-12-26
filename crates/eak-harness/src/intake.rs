@@ -294,14 +294,18 @@ fn stale(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value, sent
         "expected_revision": sent, "current_revision": now, "changes_since": changes,
     });
     let compared = ctx.apply_mode == ApplyMode::Apply && takes_plan(spec) && sent < now;
+    // Every way to send the call again keeps the plan's revision, so that it is compared.
+    let send = match compared {
+        true => format!("expected_revision {now} and {PLANNED_AT} {sent}"),
+        false => format!("expected_revision {now}"),
+    };
     let advice = if own && repeated {
         details["next"] = json!("project_info {}");
-        format!("you have run {} since, so this may be a repeat; if you still need it, send it with expected_revision {now}", spec.name)
+        format!("you have run {} since, so this may be a repeat; if you still need it, send it with {send}", spec.name)
     } else if compared {
         let mut again = args.clone();
         again["expected_revision"] = json!(now);
         again[PLANNED_AT] = json!(sent);
-        let send = format!("expected_revision {now} and {PLANNED_AT} {sent}");
         details["next"] = if offer(&mut details, &spec.name, Some(again)) {
             json!("send the call in `try`")
         } else {
@@ -314,7 +318,7 @@ fn stale(engine: &Engine, ctx: &CallContext, spec: &ToolSpec, args: &Value, sent
         format!("{who}; send the same call with {send}: it is accepted unless something it touches changed, and the refusal then names what did")
     } else {
         details["next"] = json!(format!("get_history {{\"since_revision\":{sent}}}"));
-        format!("read the project again, check that the call still fits, then send it with expected_revision {now}")
+        format!("read the project again, check that the call still fits, then send it with {send}")
     };
     details["hint"] = json!(advice);
     Fail(
@@ -929,6 +933,52 @@ mod tests {
             (e.project().pcb.tracks.len(), e.project().pcb.vias.len()),
             (0, 2)
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Regression: only the caller had changed the board, so its old batch was offered again with
+    /// the new revision and laid over its own newer copper.
+    #[test]
+    fn an_old_batch_is_compared_with_the_callers_own_newer_edit() {
+        let (root, mut e, a) = project();
+        let at = |x: i64, y: i64| json!({"x": x * MM, "y": y * MM});
+        let corners = [at(0, 0), at(60, 0), at(60, 40), at(0, 40)];
+        ok(&mut e, &a, "SetBoardOutline", json!({ "points": corners }));
+        for (id, net) in [("R1", "SIG"), ("R2", "GND")] {
+            let args = json!({"symbol_id": id, "pin": "1", "name": net});
+            ok(&mut e, &a, "LabelPin", args);
+        }
+        let planned = e.project().revision;
+        let batch = |to: i64, y: i64, expected: u64| {
+            let track = json!({"type": "AddTrack", "layer": "top", "net": "SIG",
+                               "a": at(5, y), "b": at(to, y)});
+            json!({"commands": [track], "expected_revision": expected})
+        };
+        let via = json!({"net": "GND", "position": at(20, 10)});
+        ok(&mut e, &a, "AddVia", via);
+        // The call offered says what it was planned on: over the via it is refused, beside it not.
+        for (y, fits) in [(10, false), (20, true)] {
+            let (m, err) = refused(&mut e, &a, "Batch", batch(30, y, planned));
+            assert!(m.contains("only you changed it since"), "{m}");
+            let again = err["details"]["try"]["arguments"].clone();
+            assert_eq!(again[PLANNED_AT], planned, "{err}");
+            if fits {
+                ok(&mut e, &a, "Batch", again);
+            } else {
+                let (_, err) = refused(&mut e, &a, "Batch", again);
+                assert_eq!(err["code"], "conflict", "{err}");
+                assert_eq!(err["details"]["conflicts"][0]["kind"], "via", "{err}");
+            }
+        }
+        // After a newer batch no call is offered, and the new revision alone does not help.
+        let (m, err) = refused(&mut e, &a, "Batch", batch(31, 10, planned));
+        assert!(m.contains("this may be a repeat"), "{m}");
+        let send = format!("{PLANNED_AT} {planned}");
+        assert!(m.contains(&send), "{m}");
+        assert!(err["details"]["try"].is_null(), "{err}");
+        let now = e.project().revision;
+        let (_, err) = refused(&mut e, &a, "Batch", batch(31, 10, now));
+        assert_eq!(err["code"], "conflict", "{err}");
         let _ = std::fs::remove_dir_all(root);
     }
 
