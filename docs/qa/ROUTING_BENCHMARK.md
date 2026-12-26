@@ -109,13 +109,14 @@ tunes against them.
 ## Independent referee
 
 The `kicad-cross-check` job runs KiCad's own DRC on every exported board and adds a table to the
-job summary. It never fails the pull request, because the `.kicad_pcb` file does not carry
-everything EAK routed by, and KiCad reports the difference as violations:
+job summary. It never fails the pull request, because KiCad checks more than EAK routes by.
+Each board has its rules beside it: `board.kicad_pro` holds the board minimums and net classes,
+`board.kicad_dru` the clearances those cannot say (differential pair gaps, net pairs, voltages, the
+clearance matrix). Known differences:
 
 | KiCad reports | Cause |
 |---|---|
-| `via_diameter`, `drill_out_of_range` | The board's rules are not in the file, so KiCad applies its defaults (0.5 mm via, 0.3 mm drill) |
-| `copper_edge_clearance`, `clearance`, `hole_clearance` at or above EAK's own rule | The same (defaults 0.5 mm to the edge, 0.2 mm between copper, 0.25 mm to a hole) |
+| `starved_thermal` | KiCad wants two spokes per pad; EAK does not set that number in the files |
 | More unconnected items than EAK counts | Zones are written unfilled |
 
 Treat anything else, `shorting_items` first of all, as a lead: look at the measured distance in the

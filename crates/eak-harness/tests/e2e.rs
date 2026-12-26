@@ -349,7 +349,7 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
     assert_eq!(v["error"]["code"], "not_found", "{v}");
     assert_eq!(v["error"]["details"]["sheets"][0]["number"], 1);
 
-    // The KiCad copy of the same revision: two files and what they leave out.
+    // The KiCad copy of the same revision: board, schematic and rules, and what they leave out.
     let (code, v) = eak(&dir, &["export-kicad"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(rev(&v), rev(&r));
@@ -359,7 +359,7 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
         assert!(path.starts_with(dir.join("output")), "{f}");
         assert!(std::fs::read_to_string(path).unwrap().starts_with(head));
     }
-    assert_eq!(files.len(), 2, "{v}");
+    assert_eq!(files.len(), 4, "{v}");
     assert_eq!(files[1]["losses"], json!([]), "{v}");
     let r = exec(&dir, rev(&r), json!({"type": "AddSheet", "name": "Power"}));
     let (_, v) = eak(&dir, &["export-kicad"]);
@@ -370,7 +370,8 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
         .iter()
         .map(|f| f["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["board", "schematic", "sheet", "sheet"], "{v}");
+    let want = ["board", "schematic", "sheet", "sheet", "project", "rules"];
+    assert_eq!(kinds, want, "{v}");
 
     // The off-sheet part is an error: exit code 3, not neat, stored as evidence.
     let (code, v) = eak(&dir, &["readability"]);

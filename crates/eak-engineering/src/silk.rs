@@ -337,8 +337,8 @@ pub fn raw_legend(p: &Project, side: Side) -> Vec<Stroke> {
     out
 }
 
-/// Courtyard outline and pin-1 dot of every footprint on `side`.
-pub fn part_strokes(p: &Project, side: Side) -> Vec<Stroke> {
+/// The four sides of the courtyard of every footprint on `side`, by footprint, unclipped.
+fn outlines(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
     let mut out = Vec::new();
     for fp in p.pcb.footprints.values().filter(|f| f.side == side) {
         let Some(r) = courtyard(p, fp) else {
@@ -351,15 +351,35 @@ pub fn part_strokes(p: &Project, side: Side) -> Vec<Stroke> {
             Point::new(r.min.x, r.max.y),
         ];
         for i in 0..4 {
-            out.push(Stroke {
+            let line = Stroke {
                 a: c[i],
                 b: c[(i + 1) % 4],
                 width: LINE_WIDTH,
-            });
+            };
+            out.push((fp.id.clone(), line));
         }
     }
-    out.extend(pin1_dots(p, side).into_iter().map(|(_, dot)| dot));
     out
+}
+
+/// The part outlines as the legend prints them, by footprint: clipped like `legend`.
+pub fn printed_outlines(p: &Project, side: Side) -> Vec<(Id, Stroke)> {
+    let openings = mask_openings(p, side.copper());
+    let edge = BoardEdge::new(p);
+    let mut out = vec![];
+    for (id, line) in outlines(p, side) {
+        for piece in clip(&line, &openings, MASK_CLEARANCE) {
+            out.extend(edge.clip(&piece).into_iter().map(|s| (id.clone(), s)));
+        }
+    }
+    out
+}
+
+/// Courtyard outline and pin-1 dot of every footprint on `side`.
+pub fn part_strokes(p: &Project, side: Side) -> Vec<Stroke> {
+    let lines = outlines(p, side).into_iter();
+    let dots = pin1_dots(p, side).into_iter();
+    lines.chain(dots).map(|(_, stroke)| stroke).collect()
 }
 
 /// Strokes of `text` with cap height `height`, its baseline centred on `at` and turned by `rot`

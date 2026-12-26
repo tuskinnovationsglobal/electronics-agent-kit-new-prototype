@@ -4,6 +4,7 @@
 use crate::tools::{fail, props, Category, ErrorCode, Fail};
 use eak_core::Project;
 use eak_library::kicad_project::export_kicad_pcb;
+use eak_library::kicad_rules::{export_kicad_dru, export_kicad_pro};
 use eak_library::kicad_schematic::export_kicad_sch;
 use eak_runtime::store;
 use serde_json::{json, Value};
@@ -15,7 +16,7 @@ pub fn tool_spec() -> (&'static str, Category, &'static str, Value) {
     (
         EXPORT,
         Category::Read,
-        "Write the current revision as a KiCad board (.kicad_pcb) and schematic (.kicad_sch) under <project>/output/kicad-rev-N. A design with several sheets gets one file per sheet and a root file that refers to them; open the root. Returns the paths and, per file, `losses`: what the file does not hold. An interchange copy that EAK has not checked in KiCad: refill the zones and run KiCad's own DRC there. Not fabrication output; use export_manufacturing for that. Does not change the design.",
+        "Write the current revision as a KiCad board (.kicad_pcb), schematic (.kicad_sch) and design rules (.kicad_pro, .kicad_dru; keep them beside the board) under <project>/output/kicad-rev-N. A design with several sheets gets one file per sheet and a root file that refers to them; open the root. Returns the paths and, per file, `losses`: what the file does not hold. An interchange copy that EAK has not checked in KiCad: refill the zones and run KiCad's own DRC there. Not fabrication output; use export_manufacturing for that. Does not change the design.",
         props(json!({}), &[]),
     )
 }
@@ -50,6 +51,15 @@ pub(crate) fn export(
         let kind = if i == 0 { "schematic" } else { "sheet" };
         let about = json!({"kind": kind, "sheet_id": f.sheet_id, "losses": f.losses});
         written.push((about, f.file_name, f.text));
+    }
+    // KiCad judges the board by the rules it finds in these two, under the board's own name.
+    let (project, rules) = (export_kicad_pro(p, &stem), export_kicad_dru(p));
+    for (kind, ext, file) in [
+        ("project", "kicad_pro", project),
+        ("rules", "kicad_dru", rules),
+    ] {
+        let about = json!({"kind": kind, "losses": file.losses});
+        written.push((about, format!("{stem}.{ext}"), file.text));
     }
     let mut files = vec![];
     for (mut about, name, text) in written {

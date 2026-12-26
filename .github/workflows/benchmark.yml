@@ -15,6 +15,7 @@ on:
       - "crates/eak-runtime/src/command.rs"
       - "crates/eak-library/src/kicad.rs"
       - "crates/eak-library/src/kicad_project.rs"
+      - "crates/eak-library/src/kicad_rules.rs"
       - "crates/eak-library/src/kicad_schematic.rs"
       - "scripts/kicad-netlist-check.mjs"
       - ".github/workflows/benchmark.yml"
