@@ -404,7 +404,7 @@ fn draw_again(
         ));
         // Each sheet on its own, so that laying one out again finds nothing to do.
         for id in &sheets {
-            if let Ok(done) = draw_again(&mut next, id, false) {
+            if let Ok(done) = draw_again(&mut next, id, false, chained) {
                 created.extend(done.created);
                 warnings.extend(done.warnings);
             }

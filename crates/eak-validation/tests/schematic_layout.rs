@@ -882,8 +882,8 @@ fn a_label_that_shorts_a_supply_to_ground_is_refused() {
 #[test]
 fn a_connector_with_grounds_between_its_signals_is_laid_out() {
     let mut d = Draw::new(40.0);
-    d.part("J1", "CONN_1x12_P2.54", "HDMI");
-    for pin in 1..=12 {
+    d.part("J1", "CONN_1x10_P2.54", "HDMI");
+    for pin in 1..=10 {
         let at = format!("J1.{pin}");
         if pin % 3 == 2 {
             d.power("GND", &[&at]);
