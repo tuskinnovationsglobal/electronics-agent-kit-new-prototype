@@ -483,6 +483,26 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["symbol_id", "field"],
             ),
         ),
+        SetServedPin { .. } => (
+            D::Schematic,
+            "Record which pin a decoupling capacitor serves when several parts share its supply (null forgets it). LayoutSchematic draws the capacitor at that pin. The pin must be on the capacitor's supply net; connectivity does not change. Circuit blocks and LayoutSchematic record it themselves; the project's symbol list shows it as serves.",
+            obj(
+                &[
+                    ("capacitor_id", id("symbol id of the capacitor")),
+                    (
+                        "serves",
+                        nullable(obj(
+                            &[
+                                ("symbol_id", id("symbol id of the part it decouples")),
+                                ("pin", string("pin number on that part")),
+                            ],
+                            &["symbol_id", "pin"],
+                        )),
+                    ),
+                ],
+                &["capacitor_id"],
+            ),
+        ),
         SetNetLabelOrientation { .. } => (
             D::Schematic,
             "Set the direction a net label's name grows in, or null for automatic (away from the symbol or wire).",
@@ -1252,6 +1272,13 @@ pub fn command_samples() -> Vec<Command> {
                 rotation: Rotation::R90,
             }),
         },
+        SetServedPin {
+            capacitor_id: "s".into(),
+            serves: Some(ServedPin {
+                symbol_id: "u".into(),
+                pin: "1".into(),
+            }),
+        },
         SetNetLabelOrientation {
             label_id: "l".into(),
             orientation: Some(LabelOrientation::Up),
@@ -1675,8 +1702,8 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 105);
+        // ADR-0084, and SetServedPin of ADR-0089); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 106);
         for t in &tools {
             assert!(t
                 .spec

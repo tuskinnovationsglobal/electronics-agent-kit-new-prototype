@@ -95,7 +95,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - SCH-003 overlapping bodies, SCH-004 wire through a body: move the part, then redraw the wire.
 - SCH-006 to SCH-010 slanted wires, text collisions, stacked labels: run the layout tool, then nudge.
 - SCH-011 label-only: replace labels inside a block with wires.
-- SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves.
+- SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves. A capacitor drawn at the wrong IC: `SetServedPin`, then `LayoutSchematic`.
 - SCH-015 crowded: one function per sheet.
 - SCH-016 a pin, port or label touches another net: the drawing shows a connection that does not exist. Move it one grid step away; run `LayoutSchematic` when there are several.
 
