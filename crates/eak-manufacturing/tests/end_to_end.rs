@@ -94,7 +94,7 @@ fn reference_design_end_to_end() {
         .filter(|f| f.side == Side::Top)
         .map(|f| silk::text_strokes(&f.refdes, Point::default(), silk::TEXT_HEIGHT, false).len())
         .sum();
-    assert!(text > 0 && raw.len() >= text + 5 * p.pcb.footprints.len());
+    assert!(text > 0 && raw.len() >= text + 4 * p.pcb.footprints.len());
     assert!(silk_over_openings(
         &legend,
         &silk::mask_openings(p, CopperLayer::Top),

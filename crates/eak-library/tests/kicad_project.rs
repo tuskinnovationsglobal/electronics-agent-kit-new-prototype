@@ -187,6 +187,21 @@ fn placed_pads_keep_their_position_shape_hole_and_angle_on_both_sides() {
     );
     assert!(text.contains(&text_at), "{text_at} not in\n{text}");
 
+    // So is the pin-1 dot, on the silk of the part's own side.
+    let turned = [
+        (Side::Top, Rotation::R90, "F"),
+        (Side::Bottom, Rotation::R270, "B"),
+    ];
+    for (side, rotation, layer) in turned {
+        let dot = silk::pin1_dots(&p, side)[0].1;
+        let c = rotation.inverse().apply(dot.a.minus(at));
+        let (x, y) = (eak_core::geom::to_mm(c.x), eak_core::geom::to_mm(-c.y));
+        let head = format!("(fp_circle (center {x} {y}) ");
+        let line = text.lines().find(|l| l.contains(&head));
+        let line = line.unwrap_or_else(|| panic!("{head} not in\n{text}"));
+        assert!(line.contains(&format!("\"{layer}.SilkS\"")), "{line}");
+    }
+
     // The rule a reader of the file applies: turn the stored offset counter-clockwise on screen
     // (Y down) and add the footprint position. It must land on EAK's own pad position.
     let pad = &p.library[PART].footprint.pads[0];

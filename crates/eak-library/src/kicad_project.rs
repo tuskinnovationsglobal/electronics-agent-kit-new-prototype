@@ -296,6 +296,10 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
         .flat_map(|side| silk::labels(project, *side).placed)
         .map(|l| (l.footprint_id.clone(), l))
         .collect();
+    let dots: BTreeMap<_, _> = [Side::Top, Side::Bottom]
+        .iter()
+        .flat_map(|side| silk::pin1_dots(project, *side))
+        .collect();
     for fp in project.pcb.footprints.values() {
         let (side, mirror) = match fp.side {
             Side::Top => ("F", ""),
@@ -322,6 +326,18 @@ pub fn export_kicad_pcb(project: &Project) -> Export {
             if label.is_some() { "" } else { " (hide yes)" }
         )
         .unwrap();
+        if let Some(dot) = dots.get(&fp.id) {
+            let off = dot.a.minus(fp.position);
+            let c = fp.rotation.inverse().apply(off);
+            let rim = Point::new(c.x + dot.width / 2, c.y);
+            writeln!(
+                out,
+                "    (fp_circle (center {}) (end {}) (stroke (width 0) (type solid)) (fill solid) (layer \"{side}.SilkS\"))",
+                xy_down(c),
+                xy_down(rim)
+            )
+            .unwrap();
+        }
         if let Some(def) = project.library.get(&fp.component_id) {
             // EAK knows a part's outline as a rectangle about its origin: the courtyard.
             let f = &def.footprint;
