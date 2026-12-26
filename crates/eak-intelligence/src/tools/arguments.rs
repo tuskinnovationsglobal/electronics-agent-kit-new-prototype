@@ -120,6 +120,45 @@ pub fn check(schema: &Value, args: &Value, lengths: bool) -> Result<Value, Rejec
     }
 }
 
+/// One rectangle, however it is written. `render_board` draws `[x0, y0, x1, y1]`, `run_check` takes
+/// `{min, max}` and a routing run `{rect: {min, max}}`; each of them takes all three. Everything else
+/// is left for `check` to judge.
+pub fn one_region(tool: &str, args: &mut Value) {
+    if tool == "Batch" {
+        let steps = args.get_mut("commands").and_then(Value::as_array_mut);
+        for step in steps.into_iter().flatten() {
+            let step_type = step["type"].as_str().unwrap_or("").to_string();
+            one_region(&step_type, step);
+        }
+        return;
+    }
+    let routes = ["AutoRoute", "analyze_unrouted"].contains(&tool);
+    if !routes && !["run_check", "render_board"].contains(&tool) {
+        return;
+    }
+    let Some(region) = args.get_mut("region") else {
+        return;
+    };
+    if let Ok([x0, y0, x1, y1]) = serde_json::from_value::<[i64; 4]>(region.clone()) {
+        *region = json!({"min": {"x": x0.min(x1), "y": y0.min(y1)},
+                         "max": {"x": x0.max(x1), "y": y0.max(y1)}});
+    }
+    let Some(fields) = region.as_object_mut() else {
+        return;
+    };
+    if !routes {
+        // Only a bare rectangle: these tools have no outline and no layers to keep.
+        if fields.len() == 1 && fields.get("rect").is_some_and(Value::is_object) {
+            *region = region["rect"].take();
+        }
+    } else if !fields.contains_key("rect") && fields.contains_key("min") {
+        let corners = ["min", "max"].map(|k| (k.to_string(), fields.remove(k)));
+        let rect = corners.into_iter().filter_map(|(k, v)| Some((k, v?)));
+        let rect: Map<String, Value> = rect.collect();
+        fields.insert("rect".into(), Value::Object(rect));
+    }
+}
+
 fn plain(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric())
@@ -785,6 +824,38 @@ mod tests {
     fn refused(tool: &str, args: Value) -> (String, Option<Value>) {
         let r = check(command_schema(tool).unwrap(), &args, true).unwrap_err();
         (r.message(tool), r.corrected)
+    }
+
+    #[test]
+    fn a_rectangle_is_taken_in_every_form_by_every_tool() {
+        let corner = |x: i64, y: i64| json!({"x": x, "y": y});
+        let bare = json!({"min": corner(0, 1), "max": corner(8, 9)});
+        let rect = json!({ "rect": bare });
+        let (drawn, turned) = (json!([0, 1, 8, 9]), json!([8, 9, 0, 1]));
+        let forms = [drawn, turned, bare.clone(), rect.clone()];
+        let read = |tool: &str, region: &Value| {
+            let mut args = json!({ "region": region });
+            one_region(tool, &mut args);
+            args["region"].take()
+        };
+        for form in &forms {
+            assert_eq!(read("run_check", form), bare, "{form}");
+            assert_eq!(read("render_board", form), bare, "{form}");
+            assert_eq!(read("AutoRoute", form), rect, "{form}");
+            assert_eq!(read("analyze_unrouted", form), rect, "{form}");
+            let mut batch = json!({"commands": [{"type": "AutoRoute", "region": form}]});
+            one_region("Batch", &mut batch);
+            assert_eq!(batch["commands"][0]["region"], rect, "{form}");
+        }
+        let layered = json!({"min": corner(0, 1), "max": corner(8, 9), "layers": ["top"]});
+        let want = json!({"rect": bare, "layers": ["top"]});
+        assert_eq!(read("AutoRoute", &layered), want);
+        // What a tool cannot do is not dropped: the check refuses it.
+        for odd in [json!([0, 1, 8]), json!({"rect": null}), want, json!("all")] {
+            assert_eq!(read("run_check", &odd), odd);
+        }
+        let args = json!({"region": [0, 0, 8, 9]});
+        assert!(super::super::decode_command("AutoRoute", &args).is_ok());
     }
 
     #[test]

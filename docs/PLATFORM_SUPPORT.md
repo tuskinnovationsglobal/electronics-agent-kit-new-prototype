@@ -1,13 +1,14 @@
 # Platform support
 
-Windows, Linux and macOS are equal targets (no platform assumptions outside `cfg` blocks). CI builds and
-tests on all three. Nobody has recorded a check of the current app on a real Windows or macOS desktop.
+Windows, Linux and macOS are equal targets (no platform assumptions outside `cfg` blocks). CI can build
+and test on all three, but **since 2026-12-26 it runs on Windows only**, by the owner's instruction: Linux and
+macOS are untested for everything merged since, until their workflows are started by hand. Nobody has recorded a check of the current app on a real Windows or macOS desktop.
 
 | Platform | Release package (unsigned) | CI |
 |---|---|---|
-| Linux x86_64 (Debian/Ubuntu) | `.deb`, AppImage | every pull request; the app is also driven in a real window under Xvfb |
-| Windows 10/11 x64 | setup program | every pull request |
-| macOS Apple Silicon and Intel | `.dmg`, not notarized | every commit on `main` |
+| Linux x86_64 (Debian/Ubuntu) | `.deb`, AppImage | by hand only (`ci`); the app is then also driven in a real window under Xvfb (`ui-evidence`) |
+| Windows 10/11 x64 | setup program | every pull request and `main` (`windows`) |
+| macOS Apple Silicon and Intel | `.dmg`, not notarized | by hand only (`ci`) |
 | Linux x86_64 (Fedora, Arch, openSUSE) | AppImage, unverified there | none |
 | Linux aarch64 | none; a source build is allowed with a warning | none, unverified |
 | Windows ARM64 | none; the installer stops | none, not supported |

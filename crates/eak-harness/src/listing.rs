@@ -18,7 +18,7 @@ const FOUND: usize = 15;
 
 /// The core set: tool and the description shown in the listing.
 const CORE: &[(&str, &str)] = &[
-    ("project_info", "Project id, current revision and object counts. Call it first; pass `revision` as expected_revision."),
+    ("project_info", "Id, revision, counts. Call it first: `revision` is expected_revision. Lengths are integer nm (1 mm = 1000000), y up."),
     ("design_stage", "The one call to make next, with its arguments, and what holds each gate. Call it whenever you are unsure."),
     ("create_project", "Create a project folder."),
     ("get_design_summary", "Sheets, symbols, footprints, outline, stackup and constraints, with object ids."),
@@ -32,10 +32,10 @@ const CORE: &[(&str, &str)] = &[
     ("ConnectPins", "Wire two pins of the same sheet. Use it inside a block."),
     ("LabelPin", "Name a pin's net. Use it for supplies (kind power), grounds and nets between blocks."),
     ("SetNoConnect", "Mark a pin as deliberately unconnected."),
-    ("Batch", "Apply several commands as one edit and one undo step: all succeed or nothing changes."),
+    ("Batch", "Several commands as one edit and one undo step, all or nothing. reject_if_new refuses it if it brings new shorts."),
     ("render_schematic", "Draw the sheets to SVG, PDF or PNG files. Look at the picture after every sheet."),
     ("schematic_readability", "Neatness findings SCH-001 to SCH-021 with location and fix, and the call to make next. Errors hold the PCB gate."),
-    ("run_check", "Run erc, drc, mech, dfm or all: findings, fixes, and what could not be judged. drc with tier fast takes seconds."),
+    ("run_check", "Run erc, drc, mech, dfm or all: a digest by cause, and what was not judged. drc with tier fast takes seconds, opens no gate."),
     ("SetBoardOutline", "Set the board outline polygon."),
     ("SetLayerCount", "Set the number of copper layers with an engineered stack-up. Do it before placement."),
     ("SetNetVoltage", "Declare a net's highest voltage. Clearance and rating checks need it."),
@@ -46,17 +46,23 @@ const CORE: &[(&str, &str)] = &[
     ("SyncSchematicToPcb", "Bring parts and nets to the PCB. Refused while ERC or readability has errors."),
     ("AutoPlace", "Place the footprints inside the outline: a starting point to correct."),
     ("MoveFootprint", "Move, rotate or flip one footprint."),
+    ("MoveFootprints", "Move and turn several footprints as one, keeping their arrangement."),
     ("render_board", "Draw the board to PNG and SVG files. Look at the picture after placement and after routing."),
     ("AddRegion", "Keep copper or parts out of an area: antennas, isolation gaps, mounting."),
     ("AddZone", "Pour copper for a net on one layer. Planes before routing, outer ground after."),
     ("StitchZones", "Tie pours and pads together with vias."),
     ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
-    ("AutoRoute", "Route the remaining nets, or only the nets named. Held until placement and net data are there."),
+    ("ApplyFanout", "Lay the escape vias of a ball grid, before AutoRoute. plan_fanout shows the plan first."),
+    ("RouteDiffPair", "Route one declared pair coupled, or refuse and write nothing. Before AutoRoute."),
+    ("analyze_unrouted", "Why each open net is open, tried alone. Writes nothing and needs no open gate."),
+    ("AutoRoute", "Route the open nets, or only `nets` or a `region`. Existing copper stays. Read `held`: what it left out and why."),
     ("export_manufacturing", "Compile the output package. draft false is refused while a check fails or could not run."),
-    ("Undo", "Undo the latest change."),
+    ("Undo", "Undo the latest change, whoever made it: look at get_history first."),
+    ("job_status", "State and answer of a long call that returned a job_id. job_cancel stops one."),
+    ("approval_status", "Give the person your reason for a refused deletion and wait for the answer."),
     ("save_checkpoint", "Save a named snapshot before a risky step."),
     ("guide", "The harness guide, or with topic playbook the engineering playbook and decision tree."),
-    (FIND, "Search every EAK tool by keyword. Most tools are not in this list."),
+    (FIND, "Search every EAK tool. Not listed here: agent_launch, weft_inbox, plan_fanout, TuneLength, SetPinUse and most others."),
     (DESCRIBE, "The full description and input schema of one tool."),
     (CALL, "Run any EAK tool by name, listed or not."),
 ];
@@ -289,26 +295,32 @@ fn full_entry(t: &ToolSpec) -> Value {
     json!({"name": t.name, "description": text, "inputSchema": t.input_schema})
 }
 
-/// Nested arguments a core entry explains by example: tool, argument, JSON type, text. The whole
+/// Nested arguments a core entry explains by example: tool, argument, JSON types, text. The whole
 /// schema is in `describe_tool`, and every call is checked against it.
-const BY_EXAMPLE: &[(&str, &str, &str, &str)] = &[
+const BY_EXAMPLE: &[(&str, &str, &[&str], &str)] = &[
     (
         "AutoRoute",
         "region",
-        "object",
-        r#"route only inside {"rect":{"min":{"x":0,"y":0},"max":{"x":0,"y":0}}} or {"outline":[{"x":0,"y":0},...]}, in nm; optional "layers""#,
+        &["array", "object"],
+        r#"only inside [x0,y0,x1,y1], or {"outline":[{"x":0,"y":0},...],"layers":["top"]}; nm"#,
+    ),
+    (
+        "analyze_unrouted",
+        "region",
+        &["array", "object"],
+        "as in AutoRoute",
     ),
     (
         "AutoRoute",
         "directions",
-        "array",
+        &["array"],
         r#"preferred directions, [{"layer":"top","direction":"horizontal"}]; also vertical, any"#,
     ),
     (
         "run_check",
         "region",
-        "object",
-        r#"drc: only in {"min":{"x":0,"y":0},"max":{"x":0,"y":0}}, nm"#,
+        &["array", "object"],
+        "drc: only in [x0,y0,x1,y1], nm",
     ),
 ];
 
@@ -318,30 +330,78 @@ fn entry(t: &ToolSpec, description: &str) -> Value {
     if let Some(p) = schema.pointer_mut("/properties/project_dir") {
         p["description"] = json!("session default");
     }
+    // The bounds and defaults of these are in describe_tool, and a call is held to them.
+    for (key, text) in [
+        ("max_seconds", "stop then, with what is finished"),
+        ("wait_s", "then answer with a job_id"),
+    ] {
+        // For job_status itself `wait_s` means something else.
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            if !t.name.ends_with("_status") {
+                *p = json!({"type": "integer", "description": text});
+            }
+        }
+    }
+    for (_, key, kinds, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {
+        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
+            *p = json!({"type": kinds, "description": text});
+        }
+    }
+    shorten_fields(&mut schema);
     // An empty list says nothing; without it the schema means the same.
     if schema["required"].as_array().is_some_and(Vec::is_empty) {
         schema.as_object_mut().map(|o| o.remove("required"));
     }
-    // The bounds and defaults of these are in describe_tool, and a call is held to them.
-    for (key, text) in [
-        ("expected_revision", "current revision"),
-        ("max_seconds", "stop then, with what is finished"),
-        ("wait_s", "then answer with a job_id"),
-    ] {
-        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
-            *p = json!({"type": "integer", "description": text});
-        }
+    // `project_info`, the first call, says what the revision is; 40 tools carry these.
+    if let Some(p) = schema.pointer_mut("/properties/expected_revision") {
+        *p = json!({"type": "integer"});
     }
-    for (_, key, kind, text) in BY_EXAMPLE.iter().filter(|x| x.0 == t.name) {
-        if let Some(p) = schema.pointer_mut(&format!("/properties/{key}")) {
-            *p = json!({"type": [kind, "null"], "description": text});
-        }
-    }
-    // Its name says it; 40 tools carry it.
     if let Some(Value::Object(p)) = schema.pointer_mut("/properties/project_id") {
         p.remove("description");
     }
     json!({"name": t.name, "description": description, "inputSchema": schema})
+}
+
+/// How a length ends its description in the schemas, and in the listing.
+const LENGTH: (&str, &str) = (" (integer nanometres; 1 mm = 1000000)", ", nm");
+
+/// Leave out of the fields of an object what the listing need not repeat.
+fn shorten_fields(schema: &mut Value) {
+    let required = schema["required"].as_array().cloned().unwrap_or_default();
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        for (name, field) in fields {
+            shorten(field, !required.contains(&json!(name)));
+        }
+    }
+}
+
+/// An argument that may be left out needs no null beside its type, nested objects are held to their
+/// fields by the call's own check, and the unit of a length has a short form.
+fn shorten(v: &mut Value, optional: bool) {
+    let only = match v["anyOf"].as_array().map(Vec::as_slice) {
+        Some([one, none]) if optional && none["type"] == "null" => Some(one.clone()),
+        _ => None,
+    };
+    if let Some(mut only) = only {
+        if let Some(text) = v.get("description") {
+            only["description"] = text.clone();
+        }
+        *v = only;
+    }
+    if let Some(Value::String(text)) = v.get_mut("description") {
+        *text = text.replace(LENGTH.0, LENGTH.1);
+    }
+    if v["additionalProperties"] == json!(false) {
+        v.as_object_mut().map(|o| o.remove("additionalProperties"));
+    }
+    shorten_fields(v);
+    if let Some(items) = v.get_mut("items") {
+        shorten(items, false);
+    }
+    let either = v.get_mut("anyOf").and_then(Value::as_array_mut);
+    for one in either.into_iter().flatten() {
+        shorten(one, false);
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +425,13 @@ mod tests {
             let mut log = std::io::stderr();
             let count = tools.len();
             let _ = writeln!(log, "tools/list full={full}: {count} tools, {bytes} bytes");
+            if !full {
+                let size = |t: &Value| (t.to_string().len(), t["name"].to_string());
+                let mut each: Vec<_> = tools.iter().map(size).collect();
+                each.sort();
+                each.reverse();
+                let _ = writeln!(log, "tools/list by size: {each:?}");
+            }
             (count, bytes)
         };
         let (_, bytes) = size(false);
@@ -410,6 +477,32 @@ mod tests {
             assert!(listed.iter().any(|n| n == name), "{name} does not exist");
             assert!(text.len() < 130, "{name}: keep the description tight");
         }
+    }
+
+    /// The listing is shorter than the schemas and must not say anything else.
+    #[test]
+    fn a_core_entry_keeps_types_requirements_and_a_null_that_means_something() {
+        let tools = Listing::new(false).tools();
+        let schema = |name: &str| {
+            let t = tools.iter().find(|t| t["name"] == name).unwrap();
+            t["inputSchema"].clone()
+        };
+        let track = schema("AddTrack");
+        assert_eq!(track["additionalProperties"], json!(false));
+        let whole = crate::tools::find_spec("AddTrack").unwrap().input_schema;
+        assert_eq!(track["required"], whole["required"]);
+        let x = &track["properties"]["a"]["properties"]["x"];
+        assert_eq!(x, &json!({"type": "integer", "description": "X, nm"}));
+        // The schemas still end a length as the listing expects it.
+        assert!(!json!(tools).to_string().contains("integer nanometres"));
+        let mut field = json!({"type": "object", "required": ["cleared"], "properties": {
+            "cleared": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+            "optional": {"anyOf": [{"type": "number"}, {"type": "null"}], "description": "d"},
+        }});
+        shorten_fields(&mut field);
+        let fields = &field["properties"];
+        assert_eq!(fields["cleared"]["anyOf"][1]["type"], "null");
+        assert_eq!(fields["optional"], json!({"type": "number", "description": "d"}));
     }
 
     #[test]

@@ -33,6 +33,7 @@
   - Migration v15 to v16 changes only the version number. A v15 build refuses a v16 file, which it would flatten.
   - A v15 project with doubled pads from an earlier import now gets DRC-048 errors; import the part again.
   - The auto-placer may put a low part inside a shield with a stated clear height, as a person may.
-  - The 3D view still draws a hollow part as one box; STEP exports walls and a lid from the bounding boxes.
+  - The 3D view draws a shield can as walls and a lid, without a lid when the library says `open_top` (#311; when this
+    was accepted it was one box). STEP exports walls and a lid from the bounding boxes.
   - Keep-outs of a footprint are not written into an exported KiCad board; the export lists them as lost.
 - **Source requirement:** engineering feedback on a dense board with shield cans, 2026-12-26.

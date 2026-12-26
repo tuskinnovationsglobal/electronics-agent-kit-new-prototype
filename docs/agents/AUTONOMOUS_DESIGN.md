@@ -32,8 +32,8 @@ revision, session and findings: that is the iteration record.
 Rules:
 * Never write project files. The only design write is `design_apply` (or the single-command design
   tools); both go through `Engine::execute`.
-* Plan against the revision you read. A stale plan is refused with `stale_revision`: re-read,
-  re-plan.
+* Plan against the revision you read. A stale plan is refused with `stale_revision`: compare
+  what changed, and plan again. Do not send copper again with only a new revision.
 * Ids created by a plan (symbols, footprints) are only known after it is applied: read them with
   `list_symbols` and use them in the next plan.
 * Labels come from EAK. Do not write "verified" yourself; report the label `design_report` gives.
@@ -122,7 +122,7 @@ Never guess pin numbers: read them from `get_component` (U1 pins: 1 PGND, 2 VIN,
 `eak design validate` → expect findings such as `rail-current-undeclared:VIN`,
 `rail-unrouted:+5V` and ERC errors for unconnected pins (EN, BOOT, VCC). Each has a
 `suggested_fix`; write the next plan with `"addresses": ["rail-current-undeclared:VIN", ...]`.
-Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint`, `render_board`, `AddTrack`
+Continue with `SyncSchematicToPcb`, `SetBoardOutline`, `AutoPlace` / `MoveFootprint` / `MoveFootprints`, `render_board`, `AddTrack`
 (or `AutoRoute`), `AddZone`, re-validating after each apply until `errors` is 0.
 
 ### 5. Claims, report, approval
