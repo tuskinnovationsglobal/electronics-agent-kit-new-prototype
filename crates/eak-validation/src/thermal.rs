@@ -125,8 +125,15 @@ pub fn analyse(p: &Project) -> ThermalReport {
         track_counts: counts,
         hottest,
         nets_not_evaluated: unevaluated.into_iter().collect(),
-        junction_state: rr.map_or(CheckState::Unknown, |r| r.state),
-        junction_reason: rr.map(|r| r.reason.clone()).unwrap_or_default(),
+        // With no dissipation declared, ERC-025 looked at no part.
+        junction_state: rr
+            .filter(|_| !c.part_dissipation_w.is_empty())
+            .map_or(CheckState::Unknown, |r| r.state),
+        junction_reason: if c.part_dissipation_w.is_empty() {
+            "no part has a declared dissipation (part_dissipation_w): no junction was evaluated".into()
+        } else {
+            rr.map(|r| r.reason.clone()).unwrap_or_default()
+        },
         junction_findings: erc
             .findings
             .iter()

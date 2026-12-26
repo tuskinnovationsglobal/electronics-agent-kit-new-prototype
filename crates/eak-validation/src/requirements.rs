@@ -13,11 +13,14 @@ use crate::report::{Bound, Finding, Report, RuleInfo, Severity};
 use crate::state::CheckState;
 use eak_core::geom::to_mm;
 use eak_core::requirements::{is_domain_path, ReqEntry, ReqItemKind, ReqStatus, ReqUnit, ReqValue};
-use eak_core::Project;
+use eak_core::{CopperLayer, Project};
+use eak_engineering::clearance;
 use eak_engineering::impedance;
+use eak_engineering::power::net_voltage;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
-pub(crate) const DRC_030_PARAMETERS: &str = "150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C) natural-convection budget; power counted once where it enters the board, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, other converters without their losses";
+pub(crate) const DRC_030_PARAMETERS: &str = "heat on the board within 150 mW/cm² (<70 °C) / 100 mW/cm² (≥70 °C), a natural-convection budget; heat is part_dissipation_w where declared, linear regulators (LDO or linear in the part name) at (Vin − Vout) × Iout + Vin × Iq, and I²R of shunts. Power that rails only deliver is not counted as heat; UNKNOWN when it could exceed the budget and the losses are not declared. Copper losses are not included";
 pub(crate) const DRC_031_PARAMETERS: &str = "Rail voltage, continuous current, and NetClass target_z0_ohm matched to constraints/PCB; an unconfirmed value is compared and warned about, never passed";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -172,6 +175,82 @@ pub fn iec_creepage_clearance(p: &Project, f: &mut Vec<Finding>) -> Option<Strin
         ""
     };
 
+    // Nets known to carry a high voltage: the distance that counts is the one kept round them.
+    let c = &p.constraints;
+    let volts = |net: &str| net_voltage(c, net).unwrap_or(0.0);
+    let high: Vec<&String> = c
+        .net_voltages_v
+        .iter()
+        .filter(|(_, v)| v.abs() > 50.0)
+        .map(|x| x.0)
+        .collect();
+    if !high.is_empty() {
+        let pads = p
+            .pcb
+            .footprints
+            .values()
+            .flat_map(|fp| fp.pad_nets.values());
+        let mut nets: BTreeSet<&str> = pads
+            .chain(c.net_voltages_v.keys())
+            .map(String::as_str)
+            .collect();
+        if nets.len() < 2 {
+            // Nothing else is known yet: any other net.
+            nets.insert("");
+        }
+        for net in high {
+            let short = nets
+                .iter()
+                .filter(|o| **o != net.as_str())
+                .filter_map(|other| {
+                    let between = (volts(net) - volts(other)).abs();
+                    if between <= 50.0 {
+                        return None;
+                    }
+                    let between = between.max(req_voltage.map_or(0.0, f64::abs));
+                    let (need, creep) = iec_limits_mm(between, altitude_m);
+                    let have = clearance::required(c, net, other, CopperLayer::Top) / 1e6;
+                    (have + 1e-6 < need).then_some((
+                        need - have,
+                        *other,
+                        between,
+                        have,
+                        need,
+                        creep,
+                    ))
+                });
+            let mut short: Vec<_> = short.collect();
+            short.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let Some(&(_, other, between, have, need, creep)) = short.first() else {
+                continue;
+            };
+            let other = if other.is_empty() {
+                "other nets"
+            } else {
+                other
+            };
+            let more = match short.len() {
+                1 => String::new(),
+                n => format!(" and to {} more net(s)", n - 1),
+            };
+            let mut finding = req_finding(
+                "DRC-029",
+                Severity::Error,
+                format!(
+                    "IEC-style clearance rule of {net} to {other}{more} is {have:.3} mm, below {need:.3} mm required for {between:.1} V at {altitude_m:.0} m (minimum creepage {creep:.3} mm{basis}); a net without a declared voltage counts as 0 V"
+                ),
+                vec![],
+            )
+            .key(net)
+            .mm_min(have, need);
+            finding.suggested_fix = Some(format!(
+                "Put {net} in a net class with at least {need:.3} mm clearance (UpsertNetClass) or set the pair (SetNetPairClearance), and verify surface creepage >= {creep:.3} mm. Low-voltage nets keep their own rule."
+            ));
+            f.push(finding);
+        }
+        return None;
+    }
+
     let (req_clr_mm, req_crp_mm) = iec_limits_mm(working_v, altitude_m);
     let actual_clr_mm = to_mm(
         p.constraints
@@ -224,12 +303,15 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
         );
     }
 
-    let Some(power) = power_tree::board_power(p) else {
+    let power = power_tree::board_power(p);
+    let heat = power_tree::heat(p, power.as_ref());
+    if power.is_none() && heat.parts.is_empty() {
         return Some(
-            "no declared rail voltage/current pairs to compute thermal power density".into(),
+            "no declared rail voltage/current pairs and no part_dissipation_w to compute thermal power density".into(),
         );
-    };
-    let total_w = power.total_w;
+    }
+    let total_w: f64 = heat.parts.values().map(|(w, _)| w).sum();
+    let delivered_w = power.map_or(0.0, |b| b.total_w);
 
     let max_ambient_c = p
         .requirement_set
@@ -243,21 +325,19 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
     let density_mw_cm2 = (total_w * 1000.0) / area_cm2;
 
     if density_mw_cm2 > limit_mw_cm2 {
-        let parts: Vec<String> = power
-            .linear_w
+        let mut parts: Vec<_> = heat.parts.iter().collect();
+        parts.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
+        let parts: Vec<String> = parts
             .iter()
-            .map(|(refdes, w)| format!("{refdes} {w:.2} W"))
+            .take(8)
+            .map(|(refdes, (w, source))| format!("{refdes} {w:.2} W ({source})"))
             .collect();
-        let linear = if parts.is_empty() {
-            String::new()
-        } else {
-            format!("; linear regulator dissipation: {}", parts.join(", "))
-        };
+        let linear = format!("; most from {}", parts.join(", "));
         let mut finding = req_finding(
             "DRC-030",
             Severity::Warning,
             format!(
-                "estimated board power density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
+                "estimated heat density {density_mw_cm2:.1} mW/cm² ({total_w:.2} W over {area_cm2:.1} cm²) exceeds {limit_mw_cm2:.1} mW/cm² natural-convection budget at {max_ambient_c:.0} °C{linear}"
             ),
             vec![],
         )
@@ -265,13 +345,31 @@ pub fn thermal_power_density(p: &Project, f: &mut Vec<Finding>) -> Option<String
         .measured((density_mw_cm2 * 1e3).round() / 1e3, "mW/cm2")
         .required(Bound::Max, limit_mw_cm2, "mW/cm2");
         finding.suggested_fix = Some(
-            "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
-                .into(),
+            if heat.parts.values().any(|(_, source)| *source == "linear regulator") {
+                "Increase board copper/area, add thermal vias/heatsinking, or switch linear regulators to buck stages."
+            } else {
+                "Increase board copper/area, add thermal vias/heatsinking, or choose parts with lower losses."
+            }
+            .into(),
         );
         f.push(finding);
+        return None;
     }
 
-    None
+    // Below the limit with what is known. That settles it when all the power the rails bring in
+    // would fit too, or when every part of the current path has a figure.
+    let settled = heat.declared && heat.open.is_empty();
+    if settled || delivered_w.max(total_w) * 1000.0 / area_cm2 <= limit_mw_cm2 {
+        return None;
+    }
+    let open = if heat.open.is_empty() {
+        "the parts that use it".to_string()
+    } else {
+        heat.open.join(", ")
+    };
+    Some(format!(
+        "{total_w:.2} W of heat is known; the rails deliver {delivered_w:.2} W and how much of it stays on the board is not known: declare part_dissipation_w (SetEngineeringInputs) for {open}"
+    ))
 }
 
 /// The proof verdicts for a value that matches the constraints and for one that does not, and
@@ -644,7 +742,7 @@ mod tests {
         p.constraints.min_clearance = 200_000;
         p.constraints.default_class.clearance = 200_000;
 
-        // Rail 3V3: 3.3 V @ 2 A over 4 cm² = 6.6 W / 4 cm² = 1650 mW/cm² -> DRC-030 Warning
+        // Rail 3V3: 3.3 V @ 2 A over 4 cm² = 6.6 W delivered, no losses declared -> DRC-030 Unknown
         // and constraints.net_currents_a["3V3"] = 1.0 < 2.0 -> DRC-031 Fail
         let mut rail_fields = std::collections::BTreeMap::new();
         rail_fields.insert("voltage".into(), confirmed_num(3.3, ReqUnit::Volt));
@@ -690,7 +788,7 @@ mod tests {
 
         let report = run(&p);
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-029"));
-        assert!(report.findings.iter().any(|f| f.rule_id == "DRC-030"));
+        assert_eq!(report.state_of("DRC-030"), CheckState::Unknown);
         assert!(report.findings.iter().any(|f| f.rule_id == "DRC-031"));
         assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
         assert_eq!(report.state_of("DRC-031"), CheckState::Fail);
@@ -789,6 +887,31 @@ mod tests {
             .fields
             .insert("safety.max_working_voltage".into(), low);
         assert_eq!(run(&p).state_of("DRC-029"), CheckState::Fail);
+    }
+
+    /// Regression: one 354 V net asked for 3 mm everywhere on the board, which a fine-pitch part
+    /// cannot keep, so an honest design could not be released.
+    #[test]
+    fn only_the_high_voltage_nets_need_the_large_clearance() {
+        let mut p = Project::new("relay");
+        p.constraints.min_clearance = 150_000;
+        p.constraints.default_class.clearance = 150_000;
+        for (net, v) in [("COM1", 354.0), ("GND", 0.0), ("+3V3", 3.3)] {
+            p.constraints.net_voltages_v.insert(net.into(), v);
+        }
+        let report = run(&p);
+        assert_eq!(report.state_of("DRC-029"), CheckState::Fail);
+        assert!(report.findings.iter().any(|f| f.message.contains("COM1")));
+        p.constraints.net_classes.push(NetClass {
+            name: "MAINS".into(),
+            track_width: 1_000_000,
+            clearance: 3_000_000,
+            via_diameter: 1_200_000,
+            via_drill: 600_000,
+            nets: vec!["COM1".into()],
+            target_z0_ohm: None,
+        });
+        assert_eq!(run(&p).state_of("DRC-029"), CheckState::Pass);
     }
 
     #[test]

@@ -14,8 +14,10 @@ use crate::requirements::entry_number;
 use eak_core::requirements::ReqItemKind;
 use eak_core::{ComponentDef, PinType, Project, SymbolInstance};
 use eak_engineering::calc::linear_reg_dissipation_w;
+use eak_engineering::current;
 use eak_engineering::netlist::{self, Netlist};
 use eak_engineering::power::{is_reference_net, net_voltage};
+use eak_engineering::power_path::{self, Kind};
 use eak_engineering::rating::QUIESCENT_CURRENT_RATINGS;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +33,8 @@ struct Linear {
 }
 
 pub(crate) struct BoardPower {
+    /// Power the rails bring in. It becomes heat only where the board uses it: what leaves
+    /// through a connector does not.
     pub total_w: f64,
     /// Dissipation of each linear regulator (reference designator, W).
     pub linear_w: Vec<(String, f64)>,
@@ -232,6 +236,60 @@ impl Tree {
             }
         }
         fed.max(vin * amps)
+    }
+}
+
+/// Heat the design accounts for, and what it leaves open.
+pub(crate) struct Heat {
+    /// Heat by part (reference designator, W), with where the figure comes from.
+    pub parts: BTreeMap<String, (f64, &'static str)>,
+    /// Parts in the current path whose losses nobody stated.
+    pub open: Vec<String>,
+    pub declared: bool,
+}
+
+/// Declared part dissipation first, then linear regulators and I²R in shunts.
+pub(crate) fn heat(p: &Project, power: Option<&BoardPower>) -> Heat {
+    let path = power_path::of_schematic(p);
+    let currents = current::net_currents(p, &path);
+    let stated = &p.constraints.part_dissipation_w;
+    let mut parts = BTreeMap::new();
+    let mut open = BTreeSet::new();
+    for (refdes, w) in power.map_or(&[][..], |b| &b.linear_w) {
+        let sum = parts
+            .entry(refdes.clone())
+            .or_insert((0.0, "linear regulator"));
+        sum.0 += *w;
+    }
+    for e in &path.elements {
+        let amps = [&e.a, &e.b]
+            .into_iter()
+            .filter_map(|x| currents.get(&x.net));
+        let amps = amps.map(|c| c.amps).reduce(f64::min);
+        let ohms = p
+            .schematic
+            .symbols
+            .get(&e.part)
+            .and_then(|s| power_path::ohms(&s.value));
+        match (e.kind, amps, ohms) {
+            (Kind::Shunt, Some(i), Some(r)) => {
+                parts.insert(e.refdes.clone(), (i * i * r, "I²R"));
+            }
+            (Kind::Transistor | Kind::Diode | Kind::Inductor | Kind::Shunt, _, _) => {
+                open.insert(e.refdes.clone());
+            }
+            _ => {}
+        }
+    }
+    open.extend(path.converters.iter().map(|c| c.refdes.clone()));
+    for (refdes, w) in stated.iter().filter(|(_, w)| w.is_finite() && **w >= 0.0) {
+        parts.insert(refdes.clone(), (*w, "declared"));
+    }
+    open.retain(|r| !parts.contains_key(r));
+    Heat {
+        parts,
+        open: open.into_iter().collect(),
+        declared: !stated.is_empty(),
     }
 }
 

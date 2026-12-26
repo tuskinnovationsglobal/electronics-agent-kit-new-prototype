@@ -4183,9 +4183,40 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     "set a board outline before routing".into(),
                 ));
             }
-            let res = router::route(p, &route_options(p, nets, options)?);
+            // Areas for the nets that carry the load come first, so that the router works around
+            // them. Only when the whole board is routed: a filtered call touches its nets alone.
+            if nets.is_none() {
+                for pour in eak_engineering::power_pour::plan(p) {
+                    let id = new_id("zon");
+                    warnings.push(format!(
+                        "power pour: {} on {}, {:.1} A ({}) needs {:.1} mm of copper; DRC-008 checks its necks",
+                        pour.net,
+                        pour.layer.name(),
+                        pour.current.amps,
+                        pour.current.source,
+                        pour.needs_mm
+                    ));
+                    p.pcb.zones.insert(
+                        id.clone(),
+                        Zone {
+                            id: id.clone(),
+                            layer: pour.layer,
+                            net: pour.net,
+                            outline: pour.outline,
+                            clearance: pour.clearance,
+                        },
+                    );
+                    created.push(id);
+                }
+            }
+            // No track may end up in the antenna area of a part (DRC-021).
+            let board = eak_engineering::placement_intel::with_part_keepouts(p);
+            let res = router::route(&board, &route_options(p, nets, options)?);
             route = Some(res.report());
-            if res.routed_connections == 0 && res.failed_connections.is_empty() {
+            if res.routed_connections == 0
+                && res.failed_connections.is_empty()
+                && created.is_empty()
+            {
                 // Say which nets are still open, so a filtered call is not read as "all done".
                 let open: std::collections::BTreeSet<String> = eak_engineering::copper::analyse(p)
                     .ratsnest
@@ -4205,7 +4236,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     ),
                 }));
             }
-            if res.tracks.is_empty() && res.vias.is_empty() {
+            if res.tracks.is_empty() && res.vias.is_empty() && created.is_empty() {
                 // Every attempt failed: the empty change would otherwise surface as a bare
                 // "no change" and drop the reasons (dev-board run A/B, issue E2).
                 let why: Vec<String> = res
@@ -4380,8 +4411,8 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 created.push(id);
             }
             warnings.push(format!(
-                "stitch: {n_vias} via(s): {} pad escape(s), {} pour island(s) stitched",
-                plan.pads_stitched, plan.islands_stitched
+                "stitch: {n_vias} via(s): {} pad escape(s), {} pour island(s) stitched, {} for current and heat at power pads",
+                plan.pads_stitched, plan.islands_stitched, plan.power_vias
             ));
             for note in plan.notes.iter().take(20) {
                 warnings.push(format!("stitch: {note}"));

@@ -17,7 +17,8 @@
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
-    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Rotation, Side,
+    ComponentDef, FootprintInstance, Id, Nm, PadKind, PinType, Point, Project, Rect, Region,
+    RegionObject, Rotation, Side,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -164,8 +165,14 @@ pub fn classify(refdes: &str, def: Option<&ComponentDef>) -> Role {
         Role::Switch
     } else if category == "led" || has("indicator") || id.starts_with("LED") {
         Role::Indicator
-    } else if has("crystal") {
-        Role::Crystal
+    } else if has("crystal") || base == Role::Crystal {
+        // An oscillator has a supply pin: it is an active part with a capacitor of its own.
+        let powered = |pin: &eak_core::SymbolPin| pin.electrical_type == PinType::PowerIn;
+        if def.symbol.pins.iter().any(powered) {
+            Role::Ic
+        } else {
+            Role::Crystal
+        }
     } else if ["ESD", "TVS", "USBLC"].iter().any(|k| id.contains(k)) {
         Role::Protection
     } else if has("resistor") || has("capacitor") || has("inductor") {
@@ -292,6 +299,38 @@ pub fn antenna(def: &ComponentDef) -> Option<Facing> {
     })
 }
 
+/// The side opposite the one row that holds most contacts, seen from the middle of all pads. A card
+/// socket has switch and shield pads all round, which hide the row in the extent of its pads.
+fn contact_row_side(def: &ComponentDef, contacts: &[Point]) -> Option<Point> {
+    let tol = mm(0.3);
+    let row = |along_x: bool| {
+        let across = |p: &Point| if along_x { p.y } else { p.x };
+        let near = |at: Nm| {
+            contacts
+                .iter()
+                .filter(|q| (across(q) - at).abs() <= tol)
+                .count()
+        };
+        contacts
+            .iter()
+            .map(|p| (near(across(p)), across(p), along_x))
+            .max()
+    };
+    let (n, at, along_x) = row(true).max(row(false))?;
+    let all: Vec<Point> = def.footprint.pads.iter().map(|p| p.position).collect();
+    let middle = Rect::from_points(&all)?.center();
+    let off = at - if along_x { middle.y } else { middle.x };
+    // Clearly one row, and other pads beyond it: a plain header has neither.
+    if n < 4 || n * 3 < contacts.len() * 2 || n == all.len() || off.abs() <= mm(1.0) {
+        return None;
+    }
+    Some(if along_x {
+        Point::new(0, -off.signum())
+    } else {
+        Point::new(-off.signum(), 0)
+    })
+}
+
 /// Mating side of a connector: opposite its row of signal pads, when that row is clearly off the
 /// footprint centre. A vertical header has none.
 fn mating_side(def: &ComponentDef) -> Option<Point> {
@@ -304,6 +343,9 @@ fn mating_side(def: &ComponentDef) -> Option<Point> {
         .filter(|p| !p.number.starts_with('S') && !p.number.starts_with("MP"))
         .map(|p| p.position)
         .collect();
+    if let Some(dir) = contact_row_side(def, &contacts) {
+        return Some(dir);
+    }
     let bb = Rect::from_points(&contacts)?;
     let c = bb.center();
     let (dir, off, spread, row) = if bb.width() >= bb.height() {
@@ -371,6 +413,89 @@ pub fn antenna_keepout(
     let far = along(Point::new(0, 0), f.dir, f.edge_offset + margin);
     let corners = [along(near, lateral, -half), along(far, lateral, half)];
     Rect::from_points(&corners.map(|c| at.plus(turned(c, rot, side))))
+}
+
+/// Keep-outs that come with the parts on the board: the antenna areas of radio modules and chip
+/// antennas (EAK default, no maker's figure).
+///
+/// * Module: no track, via or pour in the antenna area of the module itself, and no pour within
+///   [`ANTENNA_MARGIN_MM`] of it.
+/// * Mounting hole without a net: no pour under the screw head (its radius plus 0.5 mm).
+/// * Antenna as a part of its own: no pour inside its courtyard; its feed runs there.
+pub fn part_keepouts(p: &Project) -> Vec<Region> {
+    use RegionObject::{Tracks, Vias, Zones};
+    let mut out = vec![];
+    for fp in p.pcb.footprints.values() {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        let mut add = |what: &str, name: &str, r: Rect, forbid: &[RegionObject]| {
+            let far = Point::new(r.max.x, r.min.y);
+            let near = Point::new(r.min.x, r.max.y);
+            out.push(Region {
+                id: format!("{what}:{}", fp.id),
+                name: format!("the {name} of {}", fp.refdes),
+                outline: vec![r.min, far, r.max, near],
+                layers: vec![],
+                forbid: forbid.iter().copied().collect(),
+                min_track_width: None,
+                max_track_width: None,
+            });
+        };
+        let area = |margin: Nm| antenna_keepout(def, fp.position, fp.rotation, fp.side, margin);
+        if let (Some(own), Some(wide)) = (area(0), area(mm(ANTENNA_MARGIN_MM))) {
+            // The pads beside the antenna end at its line: leave them their tracks.
+            let own = own.inflate(-p.constraints.min_clearance.max(mm(0.2)));
+            if own.width() > 0 && own.height() > 0 {
+                add("antenna", "antenna area", own, &[Tracks, Vias, Zones]);
+            }
+            add("antenna-margin", "antenna margin", wide, &[Zones]);
+        } else if let Some(r) = bare_screw_head(fp, def) {
+            let square = Rect::centered(fp.position, 2 * r, 2 * r);
+            add("screw", "screw head area", square, &[Zones]);
+        } else if chip_antenna(def) {
+            let f = &def.footprint;
+            let half = Point::new(f.courtyard_half_w, f.courtyard_half_h);
+            let corners = [Point::new(-half.x, -half.y), half];
+            let turn = |c: Point| fp.position.plus(turned(c, fp.rotation, fp.side));
+            if let Some(r) = Rect::from_points(&corners.map(turn)) {
+                add("antenna", "antenna area", r, &[Zones]);
+            }
+        }
+    }
+    out
+}
+
+/// Radius to keep free of pours round a mounting hole whose pads carry no net: a head 1.75 times
+/// as wide as the hole (5.6 mm for a 3.2 mm hole), plus 0.5 mm.
+fn bare_screw_head(fp: &FootprintInstance, def: &ComponentDef) -> Option<Nm> {
+    if classify(&fp.refdes, Some(def)) != Role::MountingHole || !fp.pad_nets.is_empty() {
+        return None;
+    }
+    let drills = def.footprint.pads.iter().filter_map(|pad| pad.drill);
+    let drill = drills.max().filter(|d| *d > 0)?;
+    Some(drill * 7 / 8 + mm(0.5))
+}
+
+/// An antenna that is a part of its own, not a socket for one.
+fn chip_antenna(def: &ComponentDef) -> bool {
+    let id = identity(def);
+    let socket = ["CONN", "U.FL", "UFL", "IPEX", "SMA", "SWITCH", "MODULE"];
+    id.contains("ANTENNA") && def.footprint.pads.len() < 8 && !socket.iter().any(|k| id.contains(k))
+}
+
+/// Every region in force: those of the project and [`part_keepouts`].
+pub fn regions(p: &Project) -> Vec<Region> {
+    let drawn = p.pcb.regions.values().cloned();
+    drawn.chain(part_keepouts(p)).collect()
+}
+
+/// The project as the router has to see it: the keep-outs of the parts are drawn regions too.
+pub fn with_part_keepouts(p: &Project) -> Project {
+    let mut q = p.clone();
+    let own = part_keepouts(p).into_iter().map(|r| (r.id.clone(), r));
+    q.pcb.regions.extend(own);
+    q
 }
 
 /// Pads of `fp` on `net`, supply pins first when the symbol types them. The flag says whether
@@ -793,8 +918,9 @@ pub fn plan(p: &Project) -> Plan {
         match role {
             Role::Passive if kind == "C" && grounded && nets.len() == 1 => {
                 let net = &nets[0];
+                // A capacitor on a supply rail loads no crystal.
                 let load = pads_on(fp, &crystals, &nets);
-                if !load.is_empty() {
+                if !load.is_empty() && !is_rail(net) {
                     let why = format!("crystal load capacitor on {net}");
                     anchors.push((id.clone(), Some(Role::CrystalLoadCapacitor), load, why));
                 } else if stage_rails.contains_key(net)
@@ -1015,7 +1141,7 @@ pub fn analyze(p: &Project) -> Analysis {
             "roles are inferred from the library category, then reference-designator prefixes and net names (heuristic)",
             "distances are pad centre to pad centre on the current placement; no thermal, EMC, RF, impedance or assembly-access analysis",
             "mating faces and antenna ends are inferred from the pad pattern and a courtyard symmetric about the origin; state the library rating board_edge_offset (mm) to fix the overhang",
-            "antenna keep-outs are checked for parts only: add a keep-out region (AddRegion) for tracks, vias and zones",
+            "antenna areas keep out parts here, and tracks, vias and pours in DRC-021; the 5 mm margin is an EAK default, not the maker's figure",
             "not evaluated: switching-node separation, analog/digital partitioning, differential pairs, escape feasibility, copper area",
             "a clean result is not a certification; run DRC / MECH / DFM for verification",
         ],
@@ -1135,6 +1261,7 @@ pub fn analyze(p: &Project) -> Analysis {
     thermal(p, &mut a);
     power_stage(p, &mut a);
     mounting_holes(p, &pl, &mut a);
+    use_of_board(p, &pl, &mut a);
     explain(p, &pl, &mut a);
     a
 }
@@ -1513,6 +1640,51 @@ fn power_stage(p: &Project, a: &mut Analysis) {
     }
 }
 
+/// Parts crowded into one part of the board: the middle of them stands more than this share of the
+/// board's side away from the middle of the board.
+const OFF_MIDDLE_MAX: f64 = 0.2;
+
+fn use_of_board(p: &Project, pl: &Plan, a: &mut Analysis) {
+    let outline = p.pcb.board.outline_path();
+    let Some(bb) = Rect::from_points(&outline) else {
+        return;
+    };
+    let mut extent: Option<Rect> = None;
+    let mut parts = 0;
+    for fp in p.pcb.footprints.values() {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        if pl.role(&fp.id) == Role::MountingHole || !point_in_polygon(fp.position, &outline) {
+            continue;
+        }
+        let half = Point::new(
+            def.footprint.courtyard_half_w,
+            def.footprint.courtyard_half_h,
+        );
+        let half = fp.rotation.apply(half);
+        let r = Rect::centered(fp.position, half.x.abs() * 2, half.y.abs() * 2);
+        extent = Some(extent.map_or(r, |e| e.union(&r)));
+        parts += 1;
+    }
+    let Some(e) = extent.filter(|_| parts >= 8) else {
+        return;
+    };
+    let (c, m) = (e.center(), bb.center());
+    let off = |d: Nm, side: Nm| d.abs() as f64 / side.max(1) as f64;
+    let (x, y) = (off(c.x - m.x, bb.width()), off(c.y - m.y, bb.height()));
+    if x.max(y) > OFF_MIDDLE_MAX {
+        a.findings.push(Finding {
+            rule: "PLACE-BOARD-USE".into(),
+            refdes: String::new(),
+            message: format!(
+                "the parts fill {:.0} x {:.0} mm on one side of a {:.0} x {:.0} mm board; run AutoPlace, or make the board smaller (SetBoardOutline)",
+                to_mm(e.width()), to_mm(e.height()), to_mm(bb.width()), to_mm(bb.height())
+            ),
+        });
+    }
+}
+
 /// Mounting holes away from the corners.
 fn mounting_holes(p: &Project, pl: &Plan, a: &mut Analysis) {
     let Some(bb) = Rect::from_points(&p.pcb.board.outline) else {
@@ -1525,6 +1697,24 @@ fn mounting_holes(p: &Project, pl: &Plan, a: &mut Analysis) {
         .filter(|f| pl.role(&f.id) == Role::MountingHole)
         .collect();
     holes.sort_by(|x, y| x.refdes.cmp(&y.refdes));
+    // Two holes at one corner leave another corner without support.
+    let mut corners: BTreeMap<(bool, bool), &str> = BTreeMap::new();
+    let middle = bb.center();
+    for f in holes.iter().take(4) {
+        let corner = (f.position.x > middle.x, f.position.y > middle.y);
+        if let Some(first) = corners.get(&corner) {
+            a.findings.push(Finding {
+                rule: "PLACE-MOUNT-HOLE".into(),
+                refdes: f.refdes.clone(),
+                message: format!(
+                    "mounting holes {first} and {} stand in the same quarter of the board; move {} to a free corner",
+                    f.refdes, f.refdes
+                ),
+            });
+        } else {
+            corners.insert(corner, &f.refdes);
+        }
+    }
     // More holes than corners stand along the edges.
     for f in holes.iter().take(4) {
         let dx = (f.position.x - bb.min.x).min(bb.max.x - f.position.x);
