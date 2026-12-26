@@ -10,6 +10,7 @@
 //! never sees a datasheet, so a clean result is not a verified part, and whatever it cannot decide
 //! is [`Level::NotChecked`], never a pass.
 
+use crate::courtyard::Headroom;
 use crate::geom::{mm, to_mm, Nm, Point};
 use crate::library::{ComponentDef, FootprintDef, PadDef, PadKind, PadShape};
 use serde::Serialize;
@@ -152,6 +153,11 @@ fn gap(a: &PadDef, b: &PadDef) -> f64 {
     dx.hypot(dy) - ar - br
 }
 
+/// The pads share a copper layer: THT pads are on all of them.
+fn same_side(a: &PadDef, b: &PadDef) -> bool {
+    a.side == b.side || a.kind == PadKind::Tht || b.kind == PadKind::Tht
+}
+
 fn text(v: Nm) -> String {
     format!("{:.3} mm", to_mm(v))
 }
@@ -181,10 +187,15 @@ fn joined(on: &BTreeMap<&str, Vec<(&str, &str)>>, a: &PadDef, b: &PadDef) -> boo
 
 fn overlaps(c: &mut Checks, def: &ComponentDef, pads: &[&PadDef]) {
     let on = pins_on(def);
+    let twins = def.footprint.stacked_pads();
+    let stacked = |a: &PadDef, b: &PadDef| {
+        let hit = |(x, y): &(&PadDef, &PadDef)| x.number == a.number && y.number == b.number;
+        twins.iter().any(hit)
+    };
     let mut found = vec![];
     for (i, a) in pads.iter().enumerate() {
         for b in &pads[i + 1..] {
-            if a.number == b.number || gap(a, b) > 0.0 {
+            if a.number == b.number || !same_side(a, b) || gap(a, b) > 0.0 {
                 continue;
             }
             let what = format!(
@@ -201,6 +212,11 @@ fn overlaps(c: &mut Checks, def: &ComponentDef, pads: &[&PadDef]) {
             let used = |p: &PadDef| on.contains_key(p.number.as_str());
             if !a.has_copper() || !b.has_copper() {
                 found.push((Level::Error, format!("{what}; one is a bare hole")));
+            } else if stacked(a, b) {
+                found.push((
+                    Level::Error,
+                    format!("{what}; they lie exactly on each other: give the pad of the far side \"side\": \"back\", or remove the duplicate"),
+                ));
             } else if joined(&on, a, b) {
                 // Copper built from several shapes of one pin.
             } else if used(a) && used(b) {
@@ -253,6 +269,16 @@ fn courtyard(c: &mut Checks, fp: &FootprintDef) {
             found.push((Level::Warning, format!("the courtyard is tight: {what}")));
         }
     }
+    if fp.cavity().is_some_and(|c| c.headroom == Headroom::Unknown) {
+        found.push((
+            Level::NotChecked,
+            "the courtyard has room inside for other parts, but nobody stated how high it is: set body_cavity.clear_height (or open_top)".into(),
+        ));
+    }
+    if fp.body_height_assumed {
+        let what = "the body height was read from a name or description: compare it with the datasheet, then clear body_height_assumed";
+        found.push((Level::NotChecked, what.into()));
+    }
     c.close("COURTYARD", found, "the courtyard surrounds every pad");
 }
 
@@ -292,7 +318,12 @@ fn mask_web(c: &mut Checks, def: &ComponentDef, pads: &[&PadDef]) {
     for (i, a) in pads.iter().enumerate() {
         for b in &pads[i + 1..] {
             let copper = gap(a, b);
-            if copper <= 0.0 || !a.has_copper() || !b.has_copper() || joined(&on, a, b) {
+            if copper <= 0.0
+                || !same_side(a, b)
+                || !a.has_copper()
+                || !b.has_copper()
+                || joined(&on, a, b)
+            {
                 continue;
             }
             let opening = a.mask_expansion_or(MASK_EXPANSION) + b.mask_expansion_or(MASK_EXPANSION);
@@ -1205,7 +1236,15 @@ mod tests {
         // Copper built from two shapes of one pin is not a short.
         let mut d = part("AMS1117-3.3_SOT-223");
         d.footprint.pads[3].position = d.footprint.pads[1].position;
-        d.footprint.pads[3].size_x = d.footprint.pads[1].size_x;
+        d.footprint.pads[3].size_x = d.footprint.pads[1].size_x + 200_000;
+        assert_eq!(found(&d, "PAD-OVERLAP").0, Level::Pass);
+        // The same shape twice in one place is: the pads of an edge connector that lost their side.
+        d.footprint.pads[3] = PadDef {
+            number: d.footprint.pads[3].number.clone(),
+            ..d.footprint.pads[1].clone()
+        };
+        rejects(&d, "PAD-OVERLAP", "exactly on each other");
+        d.footprint.pads[3].side = crate::library::PadSide::Back;
         assert_eq!(found(&d, "PAD-OVERLAP").0, Level::Pass);
     }
 
