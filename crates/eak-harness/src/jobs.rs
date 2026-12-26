@@ -299,7 +299,10 @@ fn describe(job: &Job, r: &Record, answer: Option<Value>) -> Value {
             v["cancelling"] = json!(job.file("cancel").exists());
         }
         "lost" => {
-            v["next"] = json!(format!("the process of this job ended without an answer: call {} again", r.tool));
+            v["next"] = json!(format!(
+                "the process of this job ended without an answer: call {} again",
+                r.tool
+            ));
         }
         _ => {}
     }
@@ -309,7 +312,10 @@ fn describe(job: &Job, r: &Record, answer: Option<Value>) -> Value {
 
 pub(crate) fn dispatch(project: Option<&Path>, tool: &str, args: &Value) -> Result<Value, Fail> {
     let Some(project) = project else {
-        return Err(fail(ErrorCode::Precondition, "jobs need a saved project folder"));
+        return Err(fail(
+            ErrorCode::Precondition,
+            "jobs need a saved project folder",
+        ));
     };
     let Some(id) = args.get("job_id").and_then(Value::as_str) else {
         return Ok(json!({ "jobs": list(project) }));
@@ -359,7 +365,8 @@ fn list(project: &Path) -> Vec<Value> {
             let r = job.record()?;
             let answer = job.read("result");
             let state = state(&r, answer.as_ref());
-            let line = json!({"job_id": r.id, "tool": r.tool, "state": state, "started_ms": r.started_ms});
+            let line =
+                json!({"job_id": r.id, "tool": r.tool, "state": state, "started_ms": r.started_ms});
             Some((r.started_ms, line))
         })
         .collect();

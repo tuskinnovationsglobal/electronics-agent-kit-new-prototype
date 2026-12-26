@@ -19,7 +19,7 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
-use eak_core::budget::{self, Budget, Stopped};
+use eak_core::budget::{self, Stopped};
 use eak_core::Project;
 use eak_engineering::netlist;
 use eak_intelligence::tools::{command_tools, decode_command, read_tools, readonly};

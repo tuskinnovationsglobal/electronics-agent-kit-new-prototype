@@ -47,7 +47,10 @@ fn one_blocking_call_is_enough_and_a_job_can_be_asked_about() {
     let (code, v) = call(&dir, "run_check", json!({"check": "all", "wait_s": 0}));
     assert_eq!(code, 5, "{v}");
     let r = &v["result"];
-    assert_eq!((&r["state"], &r["errors"]), (&json!("running"), &Value::Null));
+    assert_eq!(
+        (&r["state"], &r["errors"]),
+        (&json!("running"), &Value::Null)
+    );
     let id = r["job_id"].as_str().unwrap();
     let (code, v) = call(&dir, "job_status", json!({"job_id": id, "wait_s": 120}));
     assert_eq!(code, 0, "{v}");
@@ -71,7 +74,13 @@ fn a_cancelled_job_stops_and_is_no_pass() {
     ctx.project = Default::default();
     ctx.job = Some(ID.into());
     let mut e = Engine::snapshot(&dir).unwrap();
-    let v = handle(&mut e, &ctx, "direct", "run_check", &json!({"check": "all"}));
+    let v = handle(
+        &mut e,
+        &ctx,
+        "direct",
+        "run_check",
+        &json!({"check": "all"}),
+    );
     let r = &v["result"];
     assert_eq!(r["stopped_by"], "cancelled", "{v}");
     assert_eq!((&r["partial"], &r["errors"]), (&json!(true), &Value::Null));
@@ -124,7 +133,11 @@ fn an_id_that_is_no_job_id_is_refused() {
         let (_, v) = call(&dir, "job_status", json!({ "job_id": id }));
         assert_eq!(v["error"]["code"], "not_found", "{id}: {v}");
     }
-    let (_, v) = call(&dir, "run_check", json!({"check": "erc", "wait_s": 100_000}));
+    let (_, v) = call(
+        &dir,
+        "run_check",
+        json!({"check": "erc", "wait_s": 100_000}),
+    );
     assert_eq!(v["error"]["code"], "invalid_arguments", "{v}");
     let _ = std::fs::remove_dir_all(root);
 }
