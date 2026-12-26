@@ -45,8 +45,10 @@ fn stand_in_agent() {
         std::thread::sleep(Duration::from_secs(1));
         match text {
             "ask" => {
-                say(json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
-                    "tool_input": {"command": "private"}}));
+                say(
+                    json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                    "tool_input": {"command": "private"}}),
+                );
                 println!("May I? (y/n)");
                 line();
             }
@@ -120,7 +122,10 @@ impl Launcher for StandIn {
         let hooks = r.tool == "stand-in";
         let env = vec![
             ("EAK_SESSION_AGENT".to_string(), r.name.clone()),
-            ("STAND_IN".into(), if hooks { "hooks" } else { "mute" }.into()),
+            (
+                "STAND_IN".into(),
+                if hooks { "hooks" } else { "mute" }.into(),
+            ),
         ];
         Ok(AgentPlan {
             argv,
