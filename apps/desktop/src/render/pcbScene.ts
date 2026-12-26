@@ -136,6 +136,23 @@ export function drawnFill(z: Zone, o: { activeLayer: string; outlineView?: boole
   return f && f.rects.length > 0 ? f : null;
 }
 
+/** Zone outline width in view mm. */
+export const ZONE_LINE_MM = 0.08;
+/** Opacity of a zone outline on a layer that is not active. */
+export const ZONE_DIM_ALPHA = 0.6;
+
+/**
+ * The fill a zone is drawn with, or null when only its outline is drawn. Both renderers use it: a
+ * pour is solid only on the active copper layer, only once the engine has filled it, and never in
+ * outline view. An unfilled zone, and any zone of another layer (an inner plane under the layer
+ * being routed), leaves the board clear.
+ */
+export function drawnFill(z: Zone, o: { activeLayer: string; outlineView?: boolean; fills?: FillView[] | null }): FillView | null {
+  if (o.outlineView || layerKey(z.layer) !== o.activeLayer) return null;
+  const f = o.fills?.find((x) => x.zone_id === z.id);
+  return f && f.rects.length > 0 ? f : null;
+}
+
 /** A fill rectangle `[x0, y0, x1, y1]` (board nm) as its four view corners. */
 export function rectPts([x0, y0, x1, y1]: [number, number, number, number]): Pt[] {
   return [toView({ x: x0, y: y0 }), toView({ x: x1, y: y0 }), toView({ x: x1, y: y1 }), toView({ x: x0, y: y1 })];
