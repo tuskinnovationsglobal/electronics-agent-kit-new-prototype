@@ -535,7 +535,8 @@ pub struct RouterOptions {
 
 impl RouterOptions {
     fn late(&self) -> bool {
-        self.deadline.is_some_and(|t| Instant::now() >= t)
+        let over = self.deadline.is_some_and(|t| Instant::now() >= t);
+        over || eak_core::budget::stopping().is_some()
     }
 }
 
