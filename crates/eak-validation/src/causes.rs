@@ -165,9 +165,10 @@ pub(crate) fn locate(p: &Project, findings: &mut [Finding]) {
                 }
                 if let Some(s) = p.schematic.symbols.get(id) {
                     let def = p.library.get(&s.component_id);
-                    let pin = def.iter().flat_map(|d| &d.symbol.pins).find(|q| {
-                        p.pin_position(s, &q.number) == Some(at)
-                    });
+                    let pin = def
+                        .iter()
+                        .flat_map(|d| &d.symbol.pins)
+                        .find(|q| p.pin_position(s, &q.number) == Some(at));
                     let key = pin.map(|q| (s.id.clone(), q.number.clone()));
                     add(key.and_then(|k| nl.pin_net.get(&k)));
                 }
@@ -227,7 +228,10 @@ fn pad_net<'a>(
         .iter()
         .filter_map(|pad| Some((gap(pad), fp.pad_nets.get(&pad.number)?)))
         .collect();
-    if pads.iter().any(|(_, n)| message.contains(&format!("({n})"))) {
+    if pads
+        .iter()
+        .any(|(_, n)| message.contains(&format!("({n})")))
+    {
         pads.retain(|(_, n)| message.contains(&format!("({n})")));
     }
     let best = pads.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
@@ -352,7 +356,11 @@ fn shared_kind(
     of: impl Fn(&Finding) -> Option<Kind>,
 ) {
     let mut groups: BTreeMap<Kind, Vec<usize>> = BTreeMap::new();
-    for (i, f) in findings.iter().enumerate().filter(|(i, _)| kinds[*i].is_none()) {
+    for (i, f) in findings
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| kinds[*i].is_none())
+    {
         if let Some(kind) = of(f) {
             groups.entry(kind).or_default().push(i);
         }
@@ -366,12 +374,7 @@ fn shared_kind(
 
 /// Finds the objects that many findings of `rules` have in common, the most frequent one first:
 /// one frame around sixty parts, one track across nine vias.
-fn shared_object(
-    p: &Project,
-    findings: &[Finding],
-    kinds: &mut [Option<Kind>],
-    rules: &[&str],
-) {
+fn shared_object(p: &Project, findings: &[Finding], kinds: &mut [Option<Kind>], rules: &[&str]) {
     let open = |(i, f): &(usize, &Finding)| {
         kinds[*i].is_none() && rules.contains(&f.rule_id.as_str()) && f.objects.len() > 1
     };
@@ -537,7 +540,10 @@ fn describe(
             .clone()
             .unwrap_or_else(|| "Read the findings of this cause.".into()),
         run: None,
-        net: nets.first().filter(|_| nets.len() == 1).map(|n| n.to_string()),
+        net: nets
+            .first()
+            .filter(|_| nets.len() == 1)
+            .map(|n| n.to_string()),
         objects,
         owners,
         introduced_at_revision: first.trace.introduced_at_revision.filter(|_| n == 1),
@@ -550,7 +556,10 @@ fn describe(
     };
     let parts = || {
         let ids = group.iter().flat_map(|f| &f.objects);
-        listed(ids.filter(|x| p.pcb.footprints.contains_key(*x)).map(|x| name(p, x)))
+        listed(
+            ids.filter(|x| p.pcb.footprints.contains_key(*x))
+                .map(|x| name(p, x)),
+        )
     };
     match kind {
         Kind::Stitching => {
@@ -566,11 +575,17 @@ fn describe(
             c.run = Some(json!({"tool": "AutoPlace", "arguments": {"only_unplaced": true}}));
         }
         Kind::Pin1(side) => {
-            c.title = format!("{n} part(s) without a visible pin-1 mark on the {side} silkscreen: {}", parts());
+            c.title = format!(
+                "{n} part(s) without a visible pin-1 mark on the {side} silkscreen: {}",
+                parts()
+            );
             c.fix = "These parts can be soldered the wrong way round: leave about 0.6 mm free beside pad 1 of each.".into();
         }
         Kind::Legend(side) => {
-            c.title = format!("{n} designator(s) or text(s) do not print cleanly on the {side} silkscreen: {}", parts());
+            c.title = format!(
+                "{n} designator(s) or text(s) do not print cleanly on the {side} silkscreen: {}",
+                parts()
+            );
             c.fix = "A dense board cannot print every designator. Move or shrink board texts, give important parts (connectors, switches, test points) room, and hand the assembler a placement drawing for the rest.".into();
         }
         Kind::Object(id) => shared_words(p, id, group, &mut c),
@@ -592,7 +607,10 @@ fn describe(
             c.introduced_by = by;
         }
         Kind::Key(rule, _) | Kind::Net(rule, _) => {
-            let net = c.net.clone().unwrap_or_else(|| listed(nets.iter().map(|n| n.to_string())));
+            let net = c
+                .net
+                .clone()
+                .unwrap_or_else(|| listed(nets.iter().map(|n| n.to_string())));
             c.title = format!("{net}: {}, {n} place(s)", what(rule));
             if ["DRC-008", "DRC-027"].contains(&rule.as_str()) {
                 let amps = p.constraints.net_currents_a.get(&net);
@@ -608,7 +626,10 @@ fn describe(
         }
         Kind::Rule(rule) => {
             c.title = match rule.as_str() {
-                "DRC-004" => format!("{n} net(s) are not completely routed: {}", listed(nets.iter().map(|n| n.to_string()))),
+                "DRC-004" => format!(
+                    "{n} net(s) are not completely routed: {}",
+                    listed(nets.iter().map(|n| n.to_string()))
+                ),
                 _ => format!("{}, {n} place(s)", what(rule)),
             };
             c.run = call_of(rule, &nets);
@@ -625,7 +646,10 @@ fn shared_words(p: &Project, id: &str, group: &[&Finding], c: &mut Cause) {
     let others: BTreeSet<&Id> = others.collect();
     let names = listed(others.iter().map(|x| name(p, x)));
     let Some(fp) = p.pcb.footprints.get(id) else {
-        c.title = format!("{who} is in the way of {} other object(s): {names}", others.len());
+        c.title = format!(
+            "{who} is in the way of {} other object(s): {names}",
+            others.len()
+        );
         c.fix = format!("Move or reroute {who} first: it is what these findings have in common.");
         return;
     };
@@ -667,7 +691,9 @@ pub(crate) fn unevaluated(rows: &[NotEvaluated]) -> Vec<Cause> {
         },
         unknown_rules: rules,
         fix_kind: FixKind::Declaration,
-        fix: "Supply what the reason names. design_stage lists the calls under gates.release.supply.".into(),
+        fix:
+            "Supply what the reason names. design_stage lists the calls under gates.release.supply."
+                .into(),
         run: None,
         net: None,
         objects: vec![],

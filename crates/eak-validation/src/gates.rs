@@ -93,10 +93,7 @@ const GATE_RULES: &[(&str, &[(&str, Severity)])] = &[
     ),
     (
         "net_connectivity",
-        &[
-            ("DRC-010", Severity::Error),
-            ("DRC-012", Severity::Warning),
-        ],
+        &[("DRC-010", Severity::Error), ("DRC-012", Severity::Warning)],
     ),
     (
         "clearances",

@@ -411,7 +411,10 @@ fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
         f.trace.cause.as_ref() == Some(&c.id) && c.findings > 1 && c.objects.len() == 1
     });
     if let Some(c) = shared.next() {
-        why = format!("{}. {} It explains {} finding(s)", c.title, c.fix, c.findings);
+        why = format!(
+            "{}. {} It explains {} finding(s)",
+            c.title, c.fix, c.findings
+        );
         if c.fix_kind == FixKind::Library {
             let args = json!({"check": "drc", "cause": c.id});
             return Some(Step::new("placement", "run_check", args, why));
@@ -1443,7 +1446,10 @@ mod tests {
         let def = eak_core::builtin::get("R_0603").unwrap();
         p.library.insert(def.id.clone(), def.clone());
         p.pcb.board.outline = [(0, 0), (40, 0), (40, 20), (0, 20)]
-            .map(|(x, y)| Point { x: x * MM, y: y * MM })
+            .map(|(x, y)| Point {
+                x: x * MM,
+                y: y * MM,
+            })
             .to_vec();
         for (i, x) in [(1, 10), (2, 30)] {
             let part = eak_core::FootprintInstance {
@@ -1451,7 +1457,10 @@ mod tests {
                 symbol_id: format!("s{i}"),
                 component_id: def.id.clone(),
                 refdes: format!("R{i}"),
-                position: Point { x: x * MM, y: 10 * MM },
+                position: Point {
+                    x: x * MM,
+                    y: 10 * MM,
+                },
                 rotation: eak_core::Rotation::R0,
                 side: eak_core::Side::Top,
                 pad_nets: [("1".to_string(), "SDA".to_string())].into(),
@@ -1462,7 +1471,10 @@ mod tests {
         let ends = open_ends(&p);
         assert_eq!(ends.len(), 1, "{ends:?}");
         assert!(ends[0].starts_with("SDA from R"), "{ends:?}");
-        assert!(ends[0].contains("R1.1") && ends[0].contains("R2.1"), "{ends:?}");
+        assert!(
+            ends[0].contains("R1.1") && ends[0].contains("R2.1"),
+            "{ends:?}"
+        );
     }
 
     #[test]

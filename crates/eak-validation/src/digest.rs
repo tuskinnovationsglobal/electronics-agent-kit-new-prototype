@@ -43,7 +43,10 @@ impl Query {
         };
         let introduced_since = match args.get("introduced_since") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(v.as_u64().ok_or("introduced_since must be a revision number")?),
+            Some(v) => Some(
+                v.as_u64()
+                    .ok_or("introduced_since must be a revision number")?,
+            ),
         };
         let rules = match args.get("rules") {
             None | Some(Value::Null) => vec![],
@@ -141,7 +144,9 @@ pub fn report(r: &Report, q: &Query) -> Value {
     }
     let mut per_cause: BTreeMap<&str, usize> = BTreeMap::new();
     for f in &matched {
-        *per_cause.entry(f.trace.cause.as_deref().unwrap_or("")).or_default() += 1;
+        *per_cause
+            .entry(f.trace.cause.as_deref().unwrap_or(""))
+            .or_default() += 1;
     }
     let causes: Vec<&Cause> = r
         .causes
@@ -239,6 +244,10 @@ fn whole(r: &Report, rule: &str) -> Vec<String> {
     out.extend(short.map(|n| n.reason.clone()));
     let cut: Vec<String> = r.full_lists.iter().map(|t| shortened(&t.text)).collect();
     let limits = r.limitations.iter();
-    out.extend(limits.filter(|l| l.contains(rule) && !cut.contains(l)).cloned());
+    out.extend(
+        limits
+            .filter(|l| l.contains(rule) && !cut.contains(l))
+            .cloned(),
+    );
     out
 }

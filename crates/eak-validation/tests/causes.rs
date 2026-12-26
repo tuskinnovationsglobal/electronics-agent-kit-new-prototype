@@ -1,9 +1,7 @@
 //! Causes, filters and size of a report (ADR-0128), on made-up boards that reproduce each family.
 
 use eak_core::geom::mm;
-use eak_core::{
-    CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Zone,
-};
+use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Zone};
 use eak_validation::digest::{self, Query};
 use eak_validation::report::finding_id;
 use eak_validation::{drc, gates, Cause, Finding, FixKind, Report, Severity, Trace};
@@ -81,7 +79,10 @@ fn report(p: &Project, findings: Vec<Finding>) -> Report {
 
 fn cause_of<'a>(r: &'a Report, f: &Finding) -> &'a Cause {
     let id = f.trace.cause.as_ref().expect("a cause");
-    r.causes.iter().find(|c| c.id == *id).expect("a known cause")
+    r.causes
+        .iter()
+        .find(|c| c.id == *id)
+        .expect("a known cause")
 }
 
 /// Every finding is in one cause, and the causes add up to the report.
@@ -112,10 +113,16 @@ fn a_hollow_frame_around_many_parts_is_one_library_cause() {
     part(&mut p, "f1", "FRAME", 31.0, 31.0, ["C", "D"]);
     let r = drc::run(&p);
     assert_complete(&r);
-    let overlaps: Vec<&Finding> = r.findings.iter().filter(|f| f.rule_id == "DRC-007").collect();
+    let overlaps: Vec<&Finding> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "DRC-007")
+        .collect();
     assert_eq!(overlaps.len(), 16);
     let c = cause_of(&r, overlaps[0]);
-    assert!(overlaps.iter().all(|f| f.trace.cause.as_ref() == Some(&c.id)));
+    assert!(overlaps
+        .iter()
+        .all(|f| f.trace.cause.as_ref() == Some(&c.id)));
     assert_eq!((c.fix_kind, c.findings), (FixKind::Library, 16), "{c:?}");
     assert_eq!(c.objects, ["f1"]);
     assert!(c.title.contains("F1"), "{}", c.title);
@@ -131,7 +138,11 @@ fn one_net_with_thin_copper_is_one_cause_and_a_rules_own_key_wins() {
     }
     let r = drc::run(&p);
     assert_complete(&r);
-    let thin: Vec<&Finding> = r.findings.iter().filter(|f| f.rule_id == "DRC-001").collect();
+    let thin: Vec<&Finding> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "DRC-001")
+        .collect();
     assert_eq!(thin.len(), 5);
     let c = cause_of(&r, thin[0]);
     assert_eq!((c.findings, c.net.as_deref()), (5, Some("VBUS")), "{c:?}");
@@ -152,7 +163,14 @@ fn copper_of_one_edit_is_one_cause_with_its_revision() {
     let mut p = board(60.0, 40.0);
     p.revision = 9;
     for i in 0..4 {
-        track(&mut p, &format!("t{i}"), &format!("N{i}"), 0.2, (5.0, 5.0), (9.0, 5.0));
+        track(
+            &mut p,
+            &format!("t{i}"),
+            &format!("N{i}"),
+            0.2,
+            (5.0, 5.0),
+            (9.0, 5.0),
+        );
     }
     let mut found: Vec<Finding> = (0..4)
         .map(|i| finding("DRC-003", Severity::Error, &[&format!("t{i}")], ""))
@@ -175,7 +193,14 @@ fn a_silkscreen_is_one_cause_per_side_with_the_pin_1_marks_apart() {
     let mut found = vec![];
     for i in 0..6 {
         let id = format!("r{i}");
-        part(&mut p, &id, "R_0603", 5.0 + 8.0 * f64::from(i), 10.0, ["A", "B"]);
+        part(
+            &mut p,
+            &id,
+            "R_0603",
+            5.0 + 8.0 * f64::from(i),
+            10.0,
+            ["A", "B"],
+        );
         if i % 2 == 1 {
             p.pcb.footprints.get_mut(&id).unwrap().side = Side::Bottom;
         }
@@ -200,7 +225,14 @@ fn a_silkscreen_is_one_cause_per_side_with_the_pin_1_marks_apart() {
 fn pending_stitching_is_one_cause_and_the_gates_count_every_finding() {
     let mut p = board(60.0, 40.0);
     for i in 0..5 {
-        part(&mut p, &format!("r{i}"), "R_0603", 5.0 + 8.0 * f64::from(i), 10.0, ["A", "B"]);
+        part(
+            &mut p,
+            &format!("r{i}"),
+            "R_0603",
+            5.0 + 8.0 * f64::from(i),
+            10.0,
+            ["A", "B"],
+        );
     }
     let found: Vec<Finding> = (0..5)
         .map(|i| finding("DRC-042", Severity::Error, &[&format!("r{i}")], ""))
@@ -214,11 +246,20 @@ fn pending_stitching_is_one_cause_and_the_gates_count_every_finding() {
     assert_eq!((c.fix_kind, c.errors), (FixKind::StitchingPending, 5));
     assert_eq!(c.run.as_ref().unwrap()["tool"], "StitchZones");
     assert!(c.blocks.contains(&"release".to_string()));
-    assert_eq!((after.errors, after.warnings), (before.errors, before.warnings));
+    assert_eq!(
+        (after.errors, after.warnings),
+        (before.errors, before.warnings)
+    );
     assert_eq!(after.rule_results, before.rule_results);
-    assert_eq!((after.overall, after.outcome), (before.overall, before.outcome));
+    assert_eq!(
+        (after.overall, after.outcome),
+        (before.overall, before.outcome)
+    );
     let severities = |r: &Report| -> Vec<(String, Severity)> {
-        r.findings.iter().map(|f| (f.id.clone(), f.severity)).collect()
+        r.findings
+            .iter()
+            .map(|f| (f.id.clone(), f.severity))
+            .collect()
     };
     assert_eq!(severities(&after), severities(&before));
 }
@@ -231,7 +272,12 @@ fn causes_name_the_gates_that_really_fail() {
     part(&mut p, "r2", "R_0603", 30.0, 10.0, ["A", "B"]);
     track(&mut p, "t1", "A", 0.05, (20.0, 20.0), (25.0, 20.0));
     let r = drc::run(&p);
-    let blocked: BTreeSet<&str> = r.causes.iter().flat_map(|c| &c.blocks).map(|b| b.as_str()).collect();
+    let blocked: BTreeSet<&str> = r
+        .causes
+        .iter()
+        .flat_map(|c| &c.blocks)
+        .map(|b| b.as_str())
+        .collect();
     let named = ["routing", "pcb_sync", "release"];
     let listed: BTreeSet<&str> = blocked.into_iter().filter(|b| !named.contains(b)).collect();
     let g = gates::evaluate(&p, None);
@@ -239,7 +285,10 @@ fn causes_name_the_gates_that_really_fail() {
     let failing: BTreeSet<&str> = failing.map(|g| g.id.as_str()).collect();
     assert!(failing.contains("required_pads_connected"), "{failing:?}");
     for gate in &listed {
-        assert!(failing.contains(gate), "{gate} is listed and does not fail: {failing:?}");
+        assert!(
+            failing.contains(gate),
+            "{gate} is listed and does not fail: {failing:?}"
+        );
     }
     assert!(listed.contains("required_pads_connected"), "{listed:?}");
 }
@@ -257,7 +306,12 @@ fn every_thermal_relief_finding_says_what_to_do() {
     };
     let (weak, hot) = (pad(&p, "r1"), pad(&p, "r2"));
     let mut pour = |id: &str, net: &str, min: Point, max: Point| {
-        let outline = vec![min, Point { x: max.x, y: min.y }, max, Point { x: min.x, y: max.y }];
+        let outline = vec![
+            min,
+            Point { x: max.x, y: min.y },
+            max,
+            Point { x: min.x, y: max.y },
+        ];
         let zone = Zone {
             id: id.into(),
             layer: CopperLayer::Top,
@@ -268,15 +322,28 @@ fn every_thermal_relief_finding_says_what_to_do() {
         p.pcb.zones.insert(id.into(), zone);
     };
     // The pour of GND reaches the pad from one side only.
-    let at = |q: Point, dx: f64, dy: f64| Point { x: q.x + mm(dx), y: q.y + mm(dy) };
+    let at = |q: Point, dx: f64, dy: f64| Point {
+        x: q.x + mm(dx),
+        y: q.y + mm(dy),
+    };
     pour("z1", "GND", at(weak, -6.0, -0.3), at(weak, 0.05, 0.3));
     pour("z2", "PWR", at(hot, -4.0, -4.0), at(hot, 0.4, 4.0));
-    p.constraints.net_currents_a.insert("PWR".into(), 40.0);
-    let r = drc::run(&p);
-    let reliefs: Vec<&Finding> = r.findings.iter().filter(|f| f.rule_id == "DRC-014").collect();
-    assert!(reliefs.len() >= 2, "{reliefs:?}");
-    for f in reliefs {
-        assert!(f.suggested_fix.as_ref().is_some_and(|s| s.len() > 20), "{f:?}");
+    // Below 2 A a pad keeps its relief. Foil this thin heats, and foil of no weight cannot be judged.
+    p.constraints.net_currents_a.insert("PWR".into(), 1.9);
+    let mut said = String::new();
+    for oz in [1.0, 0.005, 0.0] {
+        p.pcb.board.stackup.layers[0].copper_oz = oz;
+        let r = drc::run(&p);
+        let reliefs = r.findings.iter().filter(|f| f.rule_id == "DRC-014");
+        for f in reliefs {
+            let fix = f.suggested_fix.as_deref().unwrap_or("");
+            assert!(fix.len() > 20, "{f:?}");
+            said.push_str(&f.message);
+            said.push('\n');
+        }
+    }
+    for case in ["spokes in the fill", "heats their necks", "is not known"] {
+        assert!(said.contains(case), "{case}: {said}");
     }
 }
 
@@ -295,7 +362,14 @@ fn the_report_of_a_large_board_stays_small() {
         let (a, b) = (format!("NET_{}", i / 2), format!("SIG_{}", i / 3));
         part(&mut p, &format!("r{i}"), "R_0603", x, y, [&a, &b]);
         if i % 2 == 0 {
-            track(&mut p, &format!("t{i}"), &a, 0.1, (x - 0.8, y + 1.2), (x + 0.8, y + 1.2));
+            track(
+                &mut p,
+                &format!("t{i}"),
+                &a,
+                0.1,
+                (x - 0.8, y + 1.2),
+                (x + 0.8, y + 1.2),
+            );
         }
     }
     let start = std::time::Instant::now();
@@ -345,8 +419,15 @@ fn the_report_of_a_large_board_stays_small() {
     assert_eq!(net["matching"]["findings"], 1, "{net}");
     assert_eq!(net["errors"], r.errors);
     // The lists that were cut can be had whole.
-    let row = r.not_evaluated.iter().find(|n| n.count > 0).expect("a long list");
+    let row = r
+        .not_evaluated
+        .iter()
+        .find(|n| n.count > 0)
+        .expect("a long list");
     let q = Query::from_args(&json!({"not_evaluated": row.rule_id})).unwrap();
     let whole = digest::report(&r, &q)["not_evaluated_full"].to_string();
-    assert!(whole.contains("NET_299") && !row.reason.contains("NET_299"), "{row:?}");
+    assert!(
+        whole.contains("NET_299") && !row.reason.contains("NET_299"),
+        "{row:?}"
+    );
 }

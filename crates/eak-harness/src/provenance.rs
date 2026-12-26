@@ -58,7 +58,6 @@ struct SlimEntry {
 struct Op {
     revision: u64,
     actor: String,
-    command: String,
     objects: BTreeSet<String>,
     /// Adds or reshapes a copper pour.
     pours: bool,
@@ -127,7 +126,6 @@ impl Index {
                         .iter()
                         .any(|c| c.path == ["pcb", "zones"] && c.after.is_some()),
                     objects: e.changes.into_iter().filter_map(|c| c.key).collect(),
-                    command: e.command,
                     replay: matches!(e.kind, EntryKind::Undo | EntryKind::Redo),
                     undone: false,
                 };
@@ -405,7 +403,11 @@ fn joining_edit(dir: &Path, p: &Project, f: &Finding) -> Option<Joined> {
     let mut at = p.clone();
     at.pcb = Pcb::default();
     let mut left = LOOK_BACK;
-    for e in edits.iter().rev().filter(|e| e.revision_after <= p.revision) {
+    for e in edits
+        .iter()
+        .rev()
+        .filter(|e| e.revision_after <= p.revision)
+    {
         // An undo records no change of its own: it is its target the other way round.
         let (source, back) = match e.kind {
             EntryKind::Do | EntryKind::Restore => (*e, true),
@@ -415,7 +417,11 @@ fn joining_edit(dir: &Path, p: &Project, f: &Finding) -> Option<Joined> {
         let drawn: Vec<delta::Change> = source
             .changes
             .iter()
-            .filter(|c| c.path.first().is_some_and(|x| x == "schematic" || x == "library"))
+            .filter(|c| {
+                c.path
+                    .first()
+                    .is_some_and(|x| x == "schematic" || x == "library")
+            })
             .cloned()
             .collect();
         if drawn.is_empty() {
@@ -615,7 +621,11 @@ mod tests {
         }
         // Another agent moves the first part: it owns it now, but did not bring the findings.
         let to = json!({"x": 101_600_000, "y": 50_800_000});
-        b.ok("beta", "MoveSymbol", json!({"symbol_id": first, "position": to}));
+        b.ok(
+            "beta",
+            "MoveSymbol",
+            json!({"symbol_id": first, "position": to}),
+        );
         let r = b.erc(json!({}));
         assert_eq!(on(&r, &first)[0]["owner"], "agent:beta@s-beta");
         assert_eq!(on(&r, &first)[0]["introduced_by"], "agent:alpha@s-alpha");
@@ -627,7 +637,11 @@ mod tests {
         assert_eq!(new["findings_total"], r["findings_total"]);
         let none = b.erc(json!({"owner": "alpha", "rules": ["ERC-001"]}));
         assert_eq!(none["matching"]["findings"], 0, "{none}");
-        let bad = b.try_as("alpha", "run_check", json!({"check": "erc", "rules": ["DRC-001"]}));
+        let bad = b.try_as(
+            "alpha",
+            "run_check",
+            json!({"check": "erc", "rules": ["DRC-001"]}),
+        );
         assert_eq!(bad["error"]["code"], "invalid_arguments", "{bad}");
 
         // The move is taken back: the part is its first editor's again.
@@ -701,16 +715,23 @@ mod tests {
         p.revision = 9;
         let mut ix = Index::default();
         let add = |ix: &mut Index, e: [SlimEntry; 2]| e.into_iter().for_each(|e| ix.add(e));
-        let pour = json!({"changes": [{"path": ["pcb", "zones"], "key": "z1", "after": {"id": "z1"}}]});
+        let pour =
+            json!({"changes": [{"path": ["pcb", "zones"], "key": "z1", "after": {"id": "z1"}}]});
         assert!(!ix.stitching_pending(&p));
         add(&mut ix, entry("a", 1, "do", "AddZone", pour.clone()));
         assert!(ix.stitching_pending(&p));
         add(&mut ix, entry("b", 2, "do", "StitchZones", json!({})));
         assert!(!ix.stitching_pending(&p));
         // Taking the stitching back leaves the pour without it.
-        add(&mut ix, entry("c", 3, "undo", "Undo", json!({"target_op": "b"})));
+        add(
+            &mut ix,
+            entry("c", 3, "undo", "Undo", json!({"target_op": "b"})),
+        );
         assert!(ix.stitching_pending(&p));
-        add(&mut ix, entry("d", 4, "redo", "Redo", json!({"target_op": "b"})));
+        add(
+            &mut ix,
+            entry("d", 4, "redo", "Redo", json!({"target_op": "b"})),
+        );
         assert!(!ix.stitching_pending(&p));
         let mut both = pour;
         both["commands"] = json!(["AddZone", "StitchZones"]);
@@ -747,8 +768,10 @@ mod tests {
     #[test]
     fn the_journal_is_read_once() {
         let mut b = Bench::new();
-        for i in 0..60 {
-            b.resistor("alpha", 25_400_000 + i * 10_160_000, None);
+        let (id, _) = b.resistor("alpha", 25_400_000, None);
+        for i in 1..60 {
+            let to = json!({"x": 101_600_000, "y": 50_800_000 + (i % 2) * 25_400_000});
+            b.ok("alpha", "MoveSymbol", json!({"symbol_id": id, "position": to}));
         }
         let dir = b.e.dir().unwrap().to_path_buf();
         let mut reports = vec![eak_validation::erc::run(b.e.project())];

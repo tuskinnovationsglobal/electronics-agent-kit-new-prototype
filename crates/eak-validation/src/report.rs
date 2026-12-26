@@ -640,7 +640,10 @@ mod tests {
     #[test]
     fn a_long_list_keeps_its_length_and_the_words_around_it() {
         let nets: Vec<String> = (0..212).map(|i| format!("NET_{i}")).collect();
-        let text = format!("no voltage for: {} (class checked; voltage not)", nets.join(", "));
+        let text = format!(
+            "no voltage for: {} (class checked; voltage not)",
+            nets.join(", ")
+        );
         let s = shorten(&text).unwrap();
         assert_eq!(s.items, nets);
         assert_eq!(
@@ -664,7 +667,10 @@ mod tests {
             .degrade("DRC-027", CheckState::Unknown, &why);
         assert_eq!(r.state_of("DRC-008"), CheckState::Unknown);
         assert_eq!(r.not_evaluated.len(), 2);
-        assert_eq!((r.not_evaluated[0].count, r.not_evaluated[0].first.len()), (50, 6));
+        assert_eq!(
+            (r.not_evaluated[0].count, r.not_evaluated[0].first.len()),
+            (50, 6)
+        );
         assert_eq!(r.full_lists[0].text, why);
         // One missing declaration behind two rules is one cause.
         assert_eq!(r.causes.len(), 1, "{:?}", r.causes);

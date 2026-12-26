@@ -971,7 +971,8 @@ impl Command {
         let Command::Batch { commands, .. } = self else {
             return vec![];
         };
-        let names: std::collections::BTreeSet<String> = commands.iter().map(Command::name).collect();
+        let names: std::collections::BTreeSet<String> =
+            commands.iter().map(Command::name).collect();
         names.into_iter().collect()
     }
 
