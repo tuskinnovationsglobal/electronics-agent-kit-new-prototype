@@ -72,6 +72,7 @@ Inside an EAK terminal session these are exported; flags and tool arguments over
 | `EAK_PROJECT_ID` | the call is refused (`project_mismatch`) if the folder holds another project (`--project-id`, arg `project_id`) |
 | `EAK_SESSION_ID` | your session id, recorded in the journal (`--session`) |
 | `EAK_AGENT_NAME` | your agent name, recorded in the journal (`--agent`) |
+| `EAK_SESSION_AGENT` | set by EAK for an agent it launched under a name; wins over `--agent` in that session (ADR-0129) |
 | `EAK_HARNESS_SOCKET`, `EAK_HARNESS_TOKEN_FILE` | the desktop app's harness endpoint (informational; the CLI finds it from `<project>/.harness.json`) |
 | `EAK_HARNESS_APPLY_MODE=propose` | propose mode (`--propose`, ADR-0051): design tools build a proposal the user reviews and applies in EAK; the project does not change |
 
@@ -183,7 +184,8 @@ a larger y is higher. The board is always described as seen from its top side, b
 | `knowledge` | none for the design; `knowledge_import` writes only `knowledge/index.json` | `knowledge_search`, `knowledge_lookup`, `knowledge_cite`, `knowledge_import` (ADR-0024): advisory text with source/page/revision/hash, **never a validation result** |
 | `task` | `<project>/agent-tasks.json` only (progress record, never evidence) | `agent_task_begin`, `agent_task_finish`, `agent_task_status` (ADR-0036): phases are recorded from observed calls; `completed` is granted only when evidence supports it. `SyncSchematicToPcb` is refused (`precondition`, `details.gate = "pcb_sync"`) until the `pcb_sync` gate is clear. `save_checkpoint` saves a named snapshot |
 | `proposal` | `<project>/proposals/` only; never applies | `proposal_begin`, `proposal_status`, `proposal_list`, `proposal_submit`, `proposal_discard` (ADR-0051, see "Propose mode") |
-| `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_history` (ADR-0053, see "WEFT orchestration") |
+| `weft` | `<project>/weft/journal.jsonl` only; never the design | `weft_register`, `weft_agents`, `weft_send`, `weft_inbox`, `weft_tasks`, `weft_conflicts`, `weft_milestone`, `weft_history` (ADR-0053, see "WEFT orchestration") |
+| `agent` | none for the design; starts, messages and ends programs in the app's terminal | `agent_launch`, `agent_list`, `agent_send`, `agent_read`, `agent_wait`, `agent_stop` (ADR-0129, see "Starting other agents") |
 | `project` / `discovery` | creates a folder / none | `create_project`, `list_tools`, `find_tools`, `describe_tool`, `call_tool`, `guide`, `design_spec_schema` |
 
 ## Requirements (schema v9, ADR-0057; conflicts and domain classification v11, ADR-0060)
@@ -406,6 +408,38 @@ When the user starts your session in propose mode (`--propose` or
   on, the proposal is stale: discard it and propose again at the new revision.
 
 
+## Starting other agents (ADR-0129)
+
+Needs the EAK desktop app: agents run in its Terminal workspace, where a person sees them. Without the
+app every command says so and does nothing. The same calls exist as tools (`agent_launch`, ...).
+
+```
+eak agent tools                                   # installed tools, their models, how their state is known
+eak agent launch --name layout --tool claude --brief brief.md --scope pcb
+eak agent wait layout --until idle --timeout 300  # exit code 5: it did not come
+eak agent read layout                             # clean text; the cursor goes to stderr
+eak agent send layout "Move J1 to the left edge"  # types and submits in one call
+eak agent list
+eak agent stop layout
+```
+
+- **Launch** returns when the tool runs, or fails with the reason and leaves no session and no name
+  behind. `--dry-run` checks everything and creates nothing. A brief is a file, or `-` for stdin.
+- **Edits** are proposals a person applies. `--apply` lets the agent change the project at once; an agent
+  that is itself in propose mode cannot give it.
+- **One name.** The tab, the project journal and WEFT all call it `layout`; its calls are recorded as
+  `agent:layout@<session>`, and it is on the WEFT bus without `weft_register`.
+- **State:** `starting`, `working`, `idle` (its turn is over), `needs_input` (it asks a person),
+  `blocked` (it stopped on an error), `exited`. `state_source` says how EAK knows: `process` and `hook`
+  are facts, `guess` is read off the screen and may be wrong. Claude Code reports through its hooks.
+  Codex runs hooks only after a person trusted them in Codex, so its state is a guess, like that of
+  OpenCode, Gemini CLI and Kimi.
+- **Send** answers `delivered` (the tool confirmed it), `queued` (it works; the message follows when its
+  turn ends) or `typed` (typed, not confirmed). `--now` types at once, which answers an open question.
+- **Known limits.** Claude Code asks whether to trust a new folder before any hook runs: the state is then
+  `needs_input` as a guess, and a person answers in the tab. After Esc in Claude Code the state stays
+  `working` until its idle notification, about a minute later.
+
 ## WEFT orchestration (ADR-0053)
 
 Agents on one project coordinate through typed messages in `<project>/weft/journal.jsonl`. The
@@ -419,7 +453,13 @@ registry, the tasks and every inbox are rebuilt from that journal, so the histor
   - `weft_tasks` shows what each task waits on and whether it is ready.
 - **Talk.** `weft_send` also takes `context_share`, `finding`, `status` and `blocker`.
   `weft_inbox {since}` returns what was sent to you or to everyone; pass the previous
-  `next_since`.
+  `next_since`. `to` takes an agent's name or its id.
+- **Wait, do not poll.** `weft_inbox {since, wait_s}` comes back when a message arrives (at most 300 s;
+  stay below your client's own limit for a tool call). Every answer to a registered agent has
+  `unread_messages`.
+- **Milestones.** `weft_milestone {action: set, name, note}` once, `{action: wait, name, wait_s}` for
+  the others, `{action: list}`. It is what an agent said, not a check by EAK.
+- **Refused message.** When one reading is left, `details.try` has the corrected call.
 - **Review.** `weft_send {kind: review_request, proposal_id, to: <agent>|engineer}` routes a
   proposal to a reviewer other than its author. That reviewer answers with
   `{kind: review_verdict, proposal_id, verdict}`. A verdict is advice: only the engineer applies a
@@ -431,5 +471,6 @@ registry, the tasks and every inbox are rebuilt from that journal, so the histor
 - **History.** `weft_history` returns every event with its agent, task, proposal and revision.
 - **Launched sessions.** A launcher (the Agents panel, ADR-0075) that starts `eak-mcp` with
   `EAK_AGENT_TOOL` (plus `EAK_AGENT_MODEL`, `EAK_AGENT_CAPABILITIES`, `EAK_AGENT_NAME`,
-  `EAK_SESSION_ID`) gets the session registered automatically once the project exists. Other
-  sessions call `weft_register`.
+  `EAK_SESSION_ID`) gets the session registered automatically once the project exists. An
+  agent launched under a name (`EAK_SESSION_AGENT`) is registered under it, and mail to the identity of
+  its tool (`agent:claude-code@<session>`) reaches it too. Other sessions call `weft_register`.

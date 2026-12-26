@@ -13,7 +13,9 @@ use crate::Session;
 use eak_agents::sessions::{SessionState, SessionView, Sessions, Start};
 use eak_agents::{AgentTool, LaunchPlan, Locator, Surface, ToolStatus};
 use eak_harness::weft;
-use eak_terminal::{CreateOptions, Manager, SessionInfo};
+use eak_terminal::{
+    AgentPlan, AgentRequest, AgentToolInfo, CreateOptions, Launcher, Manager, SessionInfo,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +39,80 @@ impl AgentsState {
             locator,
             sessions: Sessions::new(log_dir),
         }
+    }
+}
+
+/// Starts agents for `eak agent launch` (ADR-0129) with the same tool adapters as Settings.
+pub struct Launchpad {
+    /// `None`: look on `PATH` and in the usual install folders each time, so a tool installed
+    /// while EAK runs is found.
+    pub locator: Option<Locator>,
+    /// The installed `eak`, for the tools' hooks.
+    pub cli: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+}
+
+impl Launchpad {
+    fn find(&self, program: &str) -> Option<PathBuf> {
+        match &self.locator {
+            Some(l) => l.find(program),
+            None => Locator::system().find(program),
+        }
+    }
+}
+
+impl Launcher for Launchpad {
+    fn tools(&self) -> Vec<AgentToolInfo> {
+        let hooks = |t: &dyn AgentTool| {
+            let cli = self.cli.as_deref().filter(|_| self.data.is_some());
+            cli.is_some_and(|c| t.hook_settings(c).is_some())
+        };
+        eak_agents::builtin_tools()
+            .iter()
+            .map(|t| AgentToolInfo {
+                id: t.id().into(),
+                label: t.label().into(),
+                path: self.find(t.program()).map(|p| p.display().to_string()),
+                models: t.chat_models().iter().map(|m| m.to_string()).collect(),
+                state_from: if hooks(t.as_ref()) { "hook" } else { "guess" },
+            })
+            .collect()
+    }
+
+    fn plan(&self, r: &AgentRequest) -> Result<AgentPlan, String> {
+        let tools = eak_agents::builtin_tools();
+        // Its journal name (claude-code) is accepted as well as its id (claude).
+        let tool = tools
+            .iter()
+            .find(|t| t.id() == r.tool || t.agent_name() == r.tool)
+            .ok_or_else(|| {
+                let ids: Vec<&str> = tools.iter().map(|t| t.id()).collect();
+                format!("no tool named `{}`; there are: {}", r.tool, ids.join(", "))
+            })?
+            .as_ref();
+        let bin = self.find(tool.program()).ok_or_else(|| {
+            let (label, url) = (tool.label(), tool.install_url());
+            format!("{label} is not installed on this computer; see {url}")
+        })?;
+        let named = eak_agents::Named {
+            name: &r.name,
+            model: r.model.as_deref(),
+            brief: r.brief.as_deref(),
+            scope: r.scope.as_deref(),
+            project: &r.project_dir,
+            cwd: &r.cwd,
+            apply: r.apply,
+            cli: self.cli.as_deref(),
+            data: self.data.as_deref(),
+        };
+        let p = eak_agents::named_plan(tool, &bin, &named)?;
+        Ok(AgentPlan {
+            argv: p.plan.argv,
+            env: p.plan.env,
+            program: tool.program().into(),
+            hooks: p.hooks,
+            type_brief: p.type_brief,
+        })
     }
 }
 
@@ -289,7 +365,12 @@ pub fn launch(
     let bin = binary(state, tool)?;
     let prompt = prompt.map(str::trim).filter(|p| !p.is_empty());
     let sid = state.sessions.next_id(tool.id());
-    let plan = eak_agents::launch_plan(tool, &bin, project, surface, prompt, &sid)?;
+    let mut plan = eak_agents::launch_plan(tool, &bin, project, surface, prompt, &sid)?;
+    // One registry (ADR-0129): two sessions of one tool are two agents with two names.
+    let name = manager.free_agent_name(tool.agent_name());
+    if surface == Surface::Terminal {
+        eak_agents::name_session(&mut plan.env, &name);
+    }
     let start = Start {
         id: sid,
         tool: tool.id(),
@@ -301,6 +382,21 @@ pub fn launch(
         Surface::Headless => state.sessions.spawn_headless(start, tool.progress_parser()),
         Surface::Terminal => {
             let info = open_tab(manager, &plan, tool.label())?;
+            let request = AgentRequest {
+                name,
+                tool: tool.id().into(),
+                model: None,
+                brief: None,
+                scope: None,
+                project_dir: project.to_path_buf(),
+                cwd: plan.cwd.clone(),
+                apply: false,
+            };
+            let entry = AgentPlan {
+                program: tool.program().into(),
+                ..Default::default()
+            };
+            manager.adopt_agent(&request, &entry, info.id)?;
             Ok(state.sessions.register_terminal(start, info.id, info.pid))
         }
     }
@@ -470,6 +566,8 @@ pub fn weft_view(dir: &Path, revision: u64) -> WeftView {
             weft::Event::TaskStatus { task_id, .. } => {
                 updated.insert(task_id.as_str(), e.ts_ms);
             }
+            // The activity view shows milestones; this view has no place for them.
+            weft::Event::Milestone { .. } => {}
             weft::Event::Message { message } => messages.push(WeftMessageView {
                 seq: e.seq,
                 ts_ms: e.ts_ms,

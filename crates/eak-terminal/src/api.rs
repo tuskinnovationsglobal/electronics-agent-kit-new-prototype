@@ -2,14 +2,21 @@
 //! random token kept in a user-only file. The protocol is documented in
 //! `docs/terminal-api.md`; the `eak-term` binary is a thin client over [`request`].
 //!
+//! Every call is checked against the table in `schema` first (ADR-0129): an unknown method, an
+//! unknown parameter or a missing one is refused with the valid names, and `describe` prints the
+//! table.
+//!
 //! Request:  `{"token": "...", "method": "session.run", "params": {"id": 1, "command": "ls"}}`
 //! Response: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`
 
-use crate::{CreateOptions, Direction, Manager, Report, ReportedState, SessionId, WaitFor};
+use crate::{
+    schema, AgentRequest, CreateOptions, Direction, Manager, Report, ReportedState, SessionId,
+    WaitFor, LAUNCH_WAIT,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +27,12 @@ pub const PROTOCOL: u32 = 1;
 const MAX_LINE: u64 = 1024 * 1024;
 /// Longest `session.wait` a client may ask for.
 const MAX_WAIT_MS: u64 = 10 * 60 * 1000;
+/// Longest launch a client may ask for.
+const MAX_LAUNCH_MS: u64 = 5 * 60 * 1000;
+/// How long `session.run` waits for a new shell's prompt by default.
+const RUN_WAIT_MS: u64 = 20_000;
+/// How long the client waits for a reply, on top of the waiting it asked for.
+const REPLY_WAIT: Duration = Duration::from_secs(90);
 
 /// Contents of the API file: where to connect and the token to send.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,38 +179,68 @@ fn to_value<T: Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-/// Every method the API understands (also returned by the `methods` call).
-pub const METHODS: &[&str] = &[
-    "methods",
-    "shells.list",
-    "session.list",
-    "space.create",
-    "space.rename",
-    "space.close",
-    "tab.move",
-    "tab.rename",
-    "session.create",
-    "session.split",
-    "session.get",
-    "session.send_input",
-    "session.run",
-    "session.read",
-    "session.focus",
-    "session.rename",
-    "session.restart",
-    "session.close",
-    "session.wait",
-    "session.report_state",
-    "session.release",
-];
+/// `session.create` and `session.split`: check, then create the session or nothing.
+fn create(m: &Arc<Manager>, params: &Value, opts: CreateOptions) -> Result<Value, String> {
+    if opt::<bool>(params, "dry_run")? == Some(true) {
+        let command = opts.command.as_deref().and_then(<[String]>::first).cloned();
+        let shell = opts.shell.clone().unwrap_or_else(crate::default_shell);
+        let program = command.unwrap_or(shell);
+        let found = crate::find_on_path(&program).map(|p| p.display().to_string());
+        let names: Vec<&String> = opts.env.iter().map(|(k, _)| k).collect();
+        return Ok(json!({
+            "dry_run": true, "program": program, "found_at": found, "name": opts.name,
+            "cwd": opts.cwd, "env": names,
+        }));
+    }
+    let ready = opt::<u64>(params, "wait_ready_ms")?;
+    let ready = ready.map(|ms| Duration::from_millis(ms.min(MAX_WAIT_MS)));
+    let info = m.create_checked(opts, ready)?;
+    m.mark_program(info.id);
+    to_value(info)
+}
+
+fn launch(m: &Arc<Manager>, params: &Value) -> Result<Value, String> {
+    let project_dir = match opt::<PathBuf>(params, "project_dir")? {
+        Some(d) => d,
+        None => m
+            .context_dir()
+            .ok_or("no project is open in EAK: give project_dir")?,
+    };
+    let request = AgentRequest {
+        name: arg(params, "name")?,
+        tool: arg(params, "tool")?,
+        model: opt(params, "model")?,
+        brief: opt(params, "brief")?,
+        scope: opt(params, "scope")?,
+        cwd: opt(params, "cwd")?.unwrap_or_else(|| project_dir.clone()),
+        project_dir,
+        apply: opt(params, "apply")?.unwrap_or(false),
+    };
+    let ms = opt::<u64>(params, "timeout_ms")?;
+    let timeout = ms.map_or(LAUNCH_WAIT, |ms| {
+        Duration::from_millis(ms.min(MAX_LAUNCH_MS))
+    });
+    let dry_run = opt(params, "dry_run")?.unwrap_or(false);
+    m.launch_agent(&request, timeout, dry_run)
+}
 
 /// Execute one API method against the manager.
 pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, String> {
+    schema::check(method, &params)?;
     let id = || arg::<SessionId>(&params, "id");
-    let create_opts =
-        || serde_json::from_value::<CreateOptions>(params.clone()).map_err(|e| e.to_string());
+    let name = || arg::<String>(&params, "name");
+    let create_opts = || match &params {
+        Value::Null => Ok(CreateOptions::default()),
+        given => serde_json::from_value::<CreateOptions>(given.clone())
+            .map_err(|e| format!("{method}: {e}; `describe` gives the parameters")),
+    };
     match method {
-        "methods" => to_value(METHODS),
+        "methods" => to_value(schema::METHODS.iter().map(|m| m.name).collect::<Vec<_>>()),
+        "describe" => {
+            let mut v = schema::describe(opt::<String>(&params, "method")?.as_deref())?;
+            v["protocol"] = json!(PROTOCOL);
+            Ok(v)
+        }
         "shells.list" => to_value(crate::available_shells()),
         "session.list" => to_value(m.overview()),
         "space.create" => {
@@ -218,33 +261,59 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
             let index: usize = arg(&params, "index")?;
             m.move_tab(id()?, index).map(|_| Value::Null)
         }
-        "session.create" => to_value(m.create(create_opts()?)?),
+        "session.create" => create(m, &params, create_opts()?),
         "session.split" => {
             let mut opts = create_opts()?;
             opts.split_of = Some(id()?);
             opts.direction = Some(opt::<Direction>(&params, "direction")?.unwrap_or_default());
-            to_value(m.create(opts)?)
+            create(m, &params, opts)
         }
         "session.get" => to_value(m.info(id()?)?),
         "session.send_input" => {
             let text: String = arg(&params, "text")?;
+            m.mark_program(id()?);
             m.write(id()?, text.as_bytes()).map(|_| Value::Null)
+        }
+        "session.typed" => {
+            let pids: Vec<u32> = arg(&params, "pids")?;
+            Ok(json!({ "why": m.typed_by_program(&pids, opt(&params, "id")?) }))
         }
         "session.run" => {
             let command: String = arg(&params, "command")?;
-            let since = m.run(id()?, &command)?;
+            let ms = opt::<u64>(&params, "timeout_ms")?.unwrap_or(RUN_WAIT_MS);
+            let id = id()?;
+            m.wait_ready(id, Duration::from_millis(ms.min(MAX_WAIT_MS)))
+                .map_err(|e| {
+                    format!("the command was not typed: {e}. Read the session, or restart it")
+                })?;
+            m.mark_program(id);
+            let since = m.run(id, &command)?;
             Ok(json!({ "since": since }))
         }
         "session.read" => {
             let lines: Option<usize> = opt(&params, "lines")?;
-            Ok(json!({ "text": m.read(id()?, lines)? }))
+            let since: Option<u64> = opt(&params, "since")?;
+            if opt::<bool>(&params, "clean")? != Some(true) {
+                if since.is_some() {
+                    return Err("session.read: `since` needs `clean`: true".into());
+                }
+                return Ok(json!({ "text": m.read(id()?, lines)? }));
+            }
+            let (text, cursor, missing) = m.read_clean(id()?, since, lines)?;
+            Ok(json!({ "text": text, "cursor": cursor, "earlier_output_missing": missing }))
         }
         "session.focus" => m.focus(id()?).map(|_| Value::Null),
         "session.rename" => {
             let name: String = arg(&params, "name")?;
             m.rename(id()?, &name).map(|_| Value::Null)
         }
-        "session.restart" => to_value(m.restart(id()?)?),
+        "session.restart" => {
+            let info = m.restart(id()?)?;
+            match info.pid {
+                Some(_) => to_value(info),
+                None => Err(format!("not restarted: {}", info.status.detail)),
+            }
+        }
         "session.close" => m.close(id()?).map(|_| Value::Null),
         "session.wait" => {
             let what: WaitFor =
@@ -272,32 +341,69 @@ pub fn dispatch(m: &Arc<Manager>, method: &str, params: Value) -> Result<Value, 
             let source: String = arg(&params, "source")?;
             m.release(id()?, &source).map(|_| Value::Null)
         }
-        other => Err(format!(
-            "unknown method `{other}`; call `methods` for the list"
-        )),
+        "agent.tools" => Ok(json!({ "tools": m.agent_tools()? })),
+        "agent.launch" => launch(m, &params),
+        "agent.list" => {
+            let only: Option<String> = opt(&params, "name")?;
+            Ok(json!({ "agents": m.agents(only.as_deref())? }))
+        }
+        "agent.send" => {
+            let text: String = arg(&params, "text")?;
+            let now = opt(&params, "now")?.unwrap_or(false);
+            m.send_agent(&name()?, &text, now)
+        }
+        "agent.read" => m.read_agent(&name()?, opt(&params, "since")?, opt(&params, "lines")?),
+        "agent.wait" => {
+            let until = opt::<String>(&params, "until")?.unwrap_or_else(|| "idle".into());
+            let ms = opt::<u64>(&params, "timeout_ms")?.unwrap_or(60_000);
+            m.wait_agent(&name()?, &until, Duration::from_millis(ms.min(MAX_WAIT_MS)))
+        }
+        "agent.stop" => to_value(m.stop_agent(&name()?)?),
+        "agent.hook" => {
+            let event: String = arg(&params, "event")?;
+            let kind: Option<String> = opt(&params, "kind")?;
+            let message: Option<String> = opt(&params, "message")?;
+            let known = m.agent_event(
+                id()?,
+                &event,
+                kind.as_deref().unwrap_or(""),
+                message.as_deref(),
+            );
+            Ok(json!({ "known": known }))
+        }
+        // `schema::check` let it through, so this is a gap between the table and this match.
+        other => Err(format!("method `{other}` is not implemented")),
     }
 }
+
+/// How a client error begins when there is no app to talk to.
+pub const NOT_RUNNING: &str = "the EAK desktop app is not running";
 
 /// Client: send one request using the API file and return its result.
 pub fn request(api_file: &Path, method: &str, params: Value) -> Result<Value, String> {
     let text = std::fs::read_to_string(api_file)
-        .map_err(|e| format!("cannot read {}: {e} (is EAK running?)", api_file.display()))?;
+        .map_err(|e| format!("{NOT_RUNNING}: cannot read {}: {e}", api_file.display()))?;
     let info: ApiInfo = serde_json::from_str(&text).map_err(|e| format!("bad API file: {e}"))?;
-    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, info.port)).map_err(|e| {
-        format!(
-            "cannot connect to EAK on port {}: {e} (is EAK running?)",
-            info.port
-        )
-    })?;
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, info.port));
+    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))
+        .map_err(|e| format!("{NOT_RUNNING}: nothing answers on port {}: {e}", info.port))?;
+    let asked = ["timeout_ms", "wait_ready_ms"].map(|k| params[k].as_u64().unwrap_or(0));
+    let wait = REPLY_WAIT + Duration::from_millis(asked[0].max(asked[1]).min(MAX_WAIT_MS));
+    stream
+        .set_read_timeout(Some(wait))
+        .map_err(|e| e.to_string())?;
     let mut w = stream.try_clone().map_err(|e| e.to_string())?;
     let req = json!({"token": info.token, "method": method, "params": params});
     let mut bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     w.write_all(&bytes).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    BufReader::new(stream)
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
+    BufReader::new(stream).read_line(&mut line).map_err(|e| {
+        format!(
+            "EAK gave no answer to {method} within {} s: {e}",
+            wait.as_secs()
+        )
+    })?;
     let reply: Value = serde_json::from_str(&line).map_err(|e| format!("bad reply: {e}"))?;
     if reply["ok"] == Value::Bool(true) {
         Ok(reply["result"].clone())
@@ -312,6 +418,37 @@ pub fn request(api_file: &Path, method: &str, params: Value) -> Result<Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table and the dispatcher name the same methods.
+    #[test]
+    fn every_described_method_is_implemented() {
+        let m = Manager::new(Arc::new(|_| {}));
+        for method in schema::METHODS {
+            // A value of the right type for every required parameter; no such session or agent.
+            let mut params = json!({});
+            for p in method.params.iter().filter(|p| p.required) {
+                params[p.name] = match p.ty {
+                    "integer" => json!(999_999),
+                    "integers" => json!([999_999]),
+                    _ => json!("x"),
+                };
+            }
+            if method.name == "session.create" {
+                params["dry_run"] = json!(true);
+            }
+            if let Err(e) = dispatch(&m, method.name, params) {
+                assert!(!e.contains("not implemented"), "{}: {e}", method.name);
+            }
+        }
+        assert!(m.overview().sessions.is_empty(), "nothing was created");
+    }
+
+    #[test]
+    fn a_missing_app_is_named_as_the_reason() {
+        let nowhere = std::env::temp_dir().join("eak-no-such-folder/terminal-api.json");
+        let e = request(&nowhere, "session.list", json!({})).unwrap_err();
+        assert!(e.starts_with(NOT_RUNNING), "{e}");
+    }
 
     #[test]
     fn token_comparison_needs_exact_match() {

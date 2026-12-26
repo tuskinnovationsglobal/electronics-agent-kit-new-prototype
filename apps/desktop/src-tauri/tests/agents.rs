@@ -202,6 +202,7 @@ fn weft_view_replays_the_project_journal_with_times_revisions_and_waits() {
         tool: "codex".into(),
         model: String::new(),
         capabilities: vec!["plan".into()],
+        aliases: vec![],
     };
     let task = |id: &str, deps: &[&str]| Task {
         id: id.into(),

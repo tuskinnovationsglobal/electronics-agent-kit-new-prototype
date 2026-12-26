@@ -14,12 +14,36 @@ use std::time::{Duration, Instant};
 /// How long a direct call waits for another harness process holding the project lock.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
-/// Invoke one tool with an explicit context. Always returns the JSON envelope.
+/// How often a waiting call looks whether the WEFT journal has grown.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// Invoke one tool with an explicit context. Always returns the JSON envelope. A WEFT call with
+/// `wait_s` waits here, between calls: neither the project lock nor the app's engine is held.
 pub fn invoke(base: &CallContext, tool: &str, args: &Value) -> Value {
     if tool == approval_request::STATUS_TOOL {
         wait_for_a_person(base, args);
     }
-    invoke_now(base, tool, args)
+    let longest = crate::weft::wants_to_wait(tool, args);
+    let (Some(longest), Some(dir)) = (longest, base.with_args(args).project.dir) else {
+        return invoke_now(base, tool, args);
+    };
+    let start = Instant::now();
+    loop {
+        // Measured before the call: what is written during it ends the next wait at once.
+        let seen = crate::weft::journal_bytes(&dir);
+        let mut out = invoke_now(base, tool, args);
+        if out["ok"] != json!(true) {
+            return out;
+        }
+        let over = crate::weft::wait_is_over(&out);
+        while !over && start.elapsed() < longest && crate::weft::journal_bytes(&dir) == seen {
+            std::thread::sleep(LOOK_EVERY);
+        }
+        if over || start.elapsed() >= longest {
+            out["result"]["waited_s"] = json!(start.elapsed().as_secs());
+            return out;
+        }
+    }
 }
 
 /// `approval_status` with `wait_s`: wait here, in the caller's own process, so that neither the
@@ -47,7 +71,7 @@ fn wait_for_a_person(base: &CallContext, args: &Value) {
 
 fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
     if tool == crate::listing::CALL {
-        // The inner call is routed, gated and logged under its own name.
+        // The inner call is routed, gated, waited for and logged under its own name.
         return match unwrap_call(args) {
             Ok((inner, inner_args)) => invoke(base, &inner, &inner_args),
             Err(e) => envelope_error(tool, base, e.0, &e.1, e.2),
@@ -73,6 +97,16 @@ fn invoke_now(base: &CallContext, tool: &str, args: &Value) -> Value {
                 Ok(args) => create_project(&ctx, &args),
                 Err(e) => envelope_error(tool, &ctx, e.0, &e.1, e.2),
             }
+        }
+        Category::Agent => {
+            let checked = crate::intake::checked(&spec, args, None);
+            return match checked.and_then(|args| crate::agents::dispatch(&ctx, tool, &args)) {
+                Ok(result) => {
+                    json!({"ok": true, "tool": tool, "category": spec.category, "route": "app",
+                        "session": {"id": ctx.session_id, "agent": ctx.agent}, "result": result})
+                }
+                Err(e) => envelope_error(tool, &ctx, e.0, &e.1, e.2),
+            };
         }
         _ => {}
     }
