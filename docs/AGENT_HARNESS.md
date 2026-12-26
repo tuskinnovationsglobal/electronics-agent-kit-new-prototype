@@ -189,9 +189,9 @@ and text over wires passes ERC. After you finish or change a sheet:
    1-based number. Open the PNG, PDF or SVG if you can view files; otherwise use the boxes. Objects in
    `outside_page` are not visible in the files at all.
 2. `eak readability [SHEET] --json` (tool `schematic_readability {sheet?}`) measures the same drawing
-   and returns findings `SCH-001`..`SCH-016` with `objects`, `location` and `suggested_fix`, metrics per
-   sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score` and
-   `neat`.
+   and returns findings `SCH-001`..`SCH-021` with `objects`, `location` and `suggested_fix`, metrics per
+   sheet (`label_only_ratio`, `floating_symbols`, `wire_crossings`, `occupancy`, ...), a `score`
+   (at most 89 with a warning, 50 with an error), `neat` and `next`, the call to make next.
 3. Fix the findings with typed commands and repeat. `LayoutSchematic {sheet_id?}` (ADR-0076) places and
    wires a whole sheet from its netlist and is the first thing to try; the netlist never changes. Do not call a schematic done while `neat` is
    false; if a finding has to stay, name it and say why. Judge the info findings (crossings, an

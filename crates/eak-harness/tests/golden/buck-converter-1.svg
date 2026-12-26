@@ -1,0 +1,423 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+<title>buck-converter</title>
+<rect x="0" y="0" width="297" height="210" fill="#ffffff"/>
+<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="106.68" cy="74.11" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="106.68" cy="86.81" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="114.3" cy="99.51" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="115.57" cy="74.11" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="142.24" cy="127.45" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="142.24" cy="91.89" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="162.56" cy="91.89" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="171.45" cy="104.59" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="171.45" cy="91.89" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="180.34" cy="104.59" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="180.34" cy="91.89" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="41.91" cy="81.73" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="88.9" cy="74.11" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="88.9" cy="86.81" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="97.79" cy="74.11" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<circle cx="97.79" cy="86.81" r="0.45" stroke="none" fill="#000000" class="junction"/>
+<line x1="100.333" y1="206" x2="100.333" y2="208" stroke-width="0.2" class="frame"/>
+<line x1="100.333" y1="4" x2="100.333" y2="2" stroke-width="0.2" class="frame"/>
+<line x1="105.68" y1="80.08" x2="107.68" y2="80.08" stroke-width="0.3" class="body"/>
+<line x1="105.68" y1="80.84" x2="107.68" y2="80.84" stroke-width="0.3" class="body"/>
+<line x1="106.68" y1="74.11" x2="115.57" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="106.68" y1="75.38" x2="106.68" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="106.68" y1="75.38" x2="106.68" y2="80.08" stroke-width="0.2" class="pin"/>
+<line x1="106.68" y1="85.54" x2="106.68" y2="80.84" stroke-width="0.2" class="pin"/>
+<line x1="106.68" y1="85.54" x2="106.68" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="106.68" y1="86.81" x2="115.57" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="113.03" y1="114.75" x2="115.57" y2="114.75" stroke-width="0.25" class="power-port"/>
+<line x1="113.5" y1="115.23" x2="115.1" y2="115.23" stroke-width="0.25" class="power-port"/>
+<line x1="114" y1="115.71" x2="114.6" y2="115.71" stroke-width="0.25" class="power-port"/>
+<line x1="114.3" y1="102.05" x2="114.3" y2="104.59" stroke-width="0.2" class="pin"/>
+<line x1="114.3" y1="102.05" x2="114.3" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="114.3" y1="112.21" x2="114.3" y2="109.67" stroke-width="0.2" class="pin"/>
+<line x1="114.3" y1="112.21" x2="114.3" y2="113.48" stroke-width="0.25" class="wire"/>
+<line x1="114.3" y1="113.48" x2="114.3" y2="114.75" stroke-width="0.25" class="power-port"/>
+<line x1="114.3" y1="89.35" x2="114.3" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="114.3" y1="99.51" x2="120.65" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="114.57" y1="80.08" x2="116.57" y2="80.08" stroke-width="0.3" class="body"/>
+<line x1="114.57" y1="80.84" x2="116.57" y2="80.84" stroke-width="0.3" class="body"/>
+<line x1="115.57" y1="75.38" x2="115.57" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="115.57" y1="75.38" x2="115.57" y2="80.08" stroke-width="0.2" class="pin"/>
+<line x1="115.57" y1="85.54" x2="115.57" y2="80.84" stroke-width="0.2" class="pin"/>
+<line x1="115.57" y1="85.54" x2="115.57" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="115.57" y1="95.7" x2="118.11" y2="95.7" stroke-width="0.25" class="power-port"/>
+<line x1="116.04" y1="96.18" x2="117.64" y2="96.18" stroke-width="0.25" class="power-port"/>
+<line x1="116.54" y1="96.66" x2="117.14" y2="96.66" stroke-width="0.25" class="power-port"/>
+<line x1="116.84" y1="109.67" x2="119.38" y2="109.67" stroke-width="0.25" class="wire"/>
+<line x1="116.84" y1="127.45" x2="116.84" y2="109.67" stroke-width="0.25" class="wire"/>
+<line x1="116.84" y1="94.43" x2="116.84" y2="95.7" stroke-width="0.25" class="power-port"/>
+<line x1="118.11" y1="113.48" x2="120.65" y2="113.48" stroke-width="0.25" class="power-port"/>
+<line x1="118.11" y1="91.89" x2="120.65" y2="91.89" stroke-width="0.25" class="power-port"/>
+<line x1="119.38" y1="102.05" x2="120.65" y2="102.05" stroke-width="0.25" class="wire"/>
+<line x1="119.38" y1="109.67" x2="119.38" y2="102.05" stroke-width="0.25" class="wire"/>
+<line x1="119.38" y1="114.75" x2="119.38" y2="113.48" stroke-width="0.25" class="power-port"/>
+<line x1="119.38" y1="116.02" x2="119.38" y2="114.75" stroke-width="0.25" class="wire"/>
+<line x1="119.38" y1="116.02" x2="119.38" y2="118.56" stroke-width="0.2" class="pin"/>
+<line x1="119.38" y1="126.18" x2="119.38" y2="123.64" stroke-width="0.2" class="pin"/>
+<line x1="119.38" y1="126.18" x2="119.38" y2="127.45" stroke-width="0.25" class="wire"/>
+<line x1="119.38" y1="127.45" x2="116.84" y2="127.45" stroke-width="0.25" class="wire"/>
+<line x1="119.38" y1="93.16" x2="119.38" y2="91.89" stroke-width="0.25" class="power-port"/>
+<line x1="119.38" y1="96.97" x2="119.38" y2="93.16" stroke-width="0.25" class="wire"/>
+<line x1="120.65" y1="102.05" x2="123.19" y2="102.05" stroke-width="0.2" class="pin"/>
+<line x1="120.65" y1="94.43" x2="116.84" y2="94.43" stroke-width="0.25" class="wire"/>
+<line x1="120.65" y1="94.43" x2="123.19" y2="94.43" stroke-width="0.2" class="pin"/>
+<line x1="120.65" y1="96.97" x2="119.38" y2="96.97" stroke-width="0.25" class="wire"/>
+<line x1="120.65" y1="96.97" x2="123.19" y2="96.97" stroke-width="0.2" class="pin"/>
+<line x1="120.65" y1="99.51" x2="123.19" y2="99.51" stroke-width="0.2" class="pin"/>
+<line x1="124.46" y1="74.11" x2="115.57" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="124.46" y1="75.38" x2="124.46" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="124.46" y1="75.38" x2="124.46" y2="77.92" stroke-width="0.2" class="pin"/>
+<line x1="124.46" y1="85.54" x2="124.46" y2="83" stroke-width="0.2" class="pin"/>
+<line x1="124.46" y1="85.54" x2="124.46" y2="89.35" stroke-width="0.25" class="wire"/>
+<line x1="124.46" y1="89.35" x2="114.3" y2="89.35" stroke-width="0.25" class="wire"/>
+<line x1="129.54" y1="108.4" x2="132.08" y2="108.4" stroke-width="0.25" class="power-port"/>
+<line x1="130.01" y1="108.88" x2="131.61" y2="108.88" stroke-width="0.25" class="power-port"/>
+<line x1="130.51" y1="109.36" x2="131.11" y2="109.36" stroke-width="0.25" class="power-port"/>
+<line x1="130.81" y1="105.86" x2="130.81" y2="104.59" stroke-width="0.2" class="pin"/>
+<line x1="130.81" y1="105.86" x2="130.81" y2="107.13" stroke-width="0.25" class="wire"/>
+<line x1="130.81" y1="107.13" x2="130.81" y2="108.4" stroke-width="0.25" class="power-port"/>
+<line x1="139.7" y1="74.11" x2="139.7" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="139.7" y1="91.89" x2="142.24" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="140.97" y1="102.05" x2="138.43" y2="102.05" stroke-width="0.2" class="pin"/>
+<line x1="140.97" y1="113.48" x2="143.51" y2="113.48" stroke-width="0.25" class="power-port"/>
+<line x1="140.97" y1="141.42" x2="143.51" y2="141.42" stroke-width="0.25" class="power-port"/>
+<line x1="140.97" y1="90.62" x2="140.97" y2="93.16" stroke-width="0.25" class="wire"/>
+<line x1="140.97" y1="93.16" x2="143.51" y2="93.16" stroke-width="0.25" class="wire"/>
+<line x1="140.97" y1="94.43" x2="138.43" y2="94.43" stroke-width="0.2" class="pin"/>
+<line x1="140.97" y1="96.97" x2="138.43" y2="96.97" stroke-width="0.2" class="pin"/>
+<line x1="140.97" y1="99.51" x2="138.43" y2="99.51" stroke-width="0.2" class="pin"/>
+<line x1="140.97" y1="99.51" x2="143.51" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="141.44" y1="141.9" x2="143.04" y2="141.9" stroke-width="0.25" class="power-port"/>
+<line x1="141.94" y1="142.38" x2="142.54" y2="142.38" stroke-width="0.25" class="power-port"/>
+<line x1="142.24" y1="114.75" x2="142.24" y2="113.48" stroke-width="0.25" class="power-port"/>
+<line x1="142.24" y1="116.02" x2="142.24" y2="114.75" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="116.02" x2="142.24" y2="118.56" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="126.18" x2="142.24" y2="123.64" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="126.18" x2="142.24" y2="127.45" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="127.45" x2="148.59" y2="127.45" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="128.72" x2="142.24" y2="127.45" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="128.72" x2="142.24" y2="131.26" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="138.88" x2="142.24" y2="136.34" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="138.88" x2="142.24" y2="140.15" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="140.15" x2="142.24" y2="141.42" stroke-width="0.25" class="power-port"/>
+<line x1="142.24" y1="74.11" x2="139.7" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="75.38" x2="142.24" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="75.38" x2="142.24" y2="80.08" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="85.54" x2="142.24" y2="80.84" stroke-width="0.2" class="pin"/>
+<line x1="142.24" y1="85.54" x2="142.24" y2="90.62" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="90.62" x2="140.97" y2="90.62" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="91.89" x2="142.24" y2="94.43" stroke-width="0.25" class="wire"/>
+<line x1="142.24" y1="94.43" x2="140.97" y2="94.43" stroke-width="0.25" class="wire"/>
+<line x1="143.24" y1="80.08" x2="141.24" y2="80.08" stroke-width="0.3" class="body"/>
+<line x1="143.24" y1="80.84" x2="141.24" y2="80.84" stroke-width="0.3" class="body"/>
+<line x1="143.51" y1="91.89" x2="142.24" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="143.51" y1="91.89" x2="146.05" y2="91.89" stroke-width="0.2" class="pin"/>
+<line x1="143.51" y1="93.16" x2="143.51" y2="96.97" stroke-width="0.25" class="wire"/>
+<line x1="143.51" y1="96.97" x2="140.97" y2="96.97" stroke-width="0.25" class="wire"/>
+<line x1="147.32" y1="102.05" x2="140.97" y2="102.05" stroke-width="0.25" class="wire"/>
+<line x1="147.32" y1="118.56" x2="147.32" y2="102.05" stroke-width="0.25" class="wire"/>
+<line x1="148.5" y1="206" x2="148.5" y2="208" stroke-width="0.2" class="frame"/>
+<line x1="148.5" y1="4" x2="148.5" y2="2" stroke-width="0.2" class="frame"/>
+<line x1="148.59" y1="114.75" x2="151.13" y2="114.75" stroke-width="0.25" class="power-port"/>
+<line x1="148.59" y1="118.56" x2="147.32" y2="118.56" stroke-width="0.25" class="wire"/>
+<line x1="148.59" y1="127.45" x2="148.59" y2="118.56" stroke-width="0.25" class="wire"/>
+<line x1="148.86" y1="106.75" x2="150.86" y2="106.75" stroke-width="0.3" class="body"/>
+<line x1="148.86" y1="107.51" x2="150.86" y2="107.51" stroke-width="0.3" class="body"/>
+<line x1="149.06" y1="115.23" x2="150.66" y2="115.23" stroke-width="0.25" class="power-port"/>
+<line x1="149.56" y1="115.71" x2="150.16" y2="115.71" stroke-width="0.25" class="power-port"/>
+<line x1="149.86" y1="102.05" x2="149.86" y2="106.75" stroke-width="0.2" class="pin"/>
+<line x1="149.86" y1="102.05" x2="149.86" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="149.86" y1="112.21" x2="149.86" y2="107.51" stroke-width="0.2" class="pin"/>
+<line x1="149.86" y1="112.21" x2="149.86" y2="113.48" stroke-width="0.25" class="wire"/>
+<line x1="149.86" y1="113.48" x2="149.86" y2="114.75" stroke-width="0.25" class="power-port"/>
+<line x1="149.86" y1="99.51" x2="143.51" y2="99.51" stroke-width="0.25" class="wire"/>
+<line x1="153.67" y1="91.89" x2="151.13" y2="91.89" stroke-width="0.2" class="pin"/>
+<line x1="153.67" y1="91.89" x2="162.56" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="161.56" y1="97.86" x2="163.56" y2="97.86" stroke-width="0.3" class="body"/>
+<line x1="161.56" y1="98.62" x2="163.56" y2="98.62" stroke-width="0.3" class="body"/>
+<line x1="162.56" y1="103.32" x2="162.56" y2="104.59" stroke-width="0.25" class="wire"/>
+<line x1="162.56" y1="103.32" x2="162.56" y2="98.62" stroke-width="0.2" class="pin"/>
+<line x1="162.56" y1="104.59" x2="171.45" y2="104.59" stroke-width="0.25" class="wire"/>
+<line x1="162.56" y1="91.89" x2="171.45" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="162.56" y1="93.16" x2="162.56" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="162.56" y1="93.16" x2="162.56" y2="97.86" stroke-width="0.2" class="pin"/>
+<line x1="170.45" y1="97.86" x2="172.45" y2="97.86" stroke-width="0.3" class="body"/>
+<line x1="170.45" y1="98.62" x2="172.45" y2="98.62" stroke-width="0.3" class="body"/>
+<line x1="171.45" y1="103.32" x2="171.45" y2="104.59" stroke-width="0.25" class="wire"/>
+<line x1="171.45" y1="103.32" x2="171.45" y2="98.62" stroke-width="0.2" class="pin"/>
+<line x1="171.45" y1="104.59" x2="180.34" y2="104.59" stroke-width="0.25" class="wire"/>
+<line x1="171.45" y1="91.89" x2="180.34" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="171.45" y1="93.16" x2="171.45" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="171.45" y1="93.16" x2="171.45" y2="97.86" stroke-width="0.2" class="pin"/>
+<line x1="179.07" y1="107.13" x2="181.61" y2="107.13" stroke-width="0.25" class="power-port"/>
+<line x1="179.07" y1="89.35" x2="181.61" y2="89.35" stroke-width="0.25" class="power-port"/>
+<line x1="179.34" y1="97.86" x2="181.34" y2="97.86" stroke-width="0.3" class="body"/>
+<line x1="179.34" y1="98.62" x2="181.34" y2="98.62" stroke-width="0.3" class="body"/>
+<line x1="179.54" y1="107.61" x2="181.14" y2="107.61" stroke-width="0.25" class="power-port"/>
+<line x1="180.04" y1="108.09" x2="180.64" y2="108.09" stroke-width="0.25" class="power-port"/>
+<line x1="180.34" y1="103.32" x2="180.34" y2="104.59" stroke-width="0.25" class="wire"/>
+<line x1="180.34" y1="103.32" x2="180.34" y2="98.62" stroke-width="0.2" class="pin"/>
+<line x1="180.34" y1="104.59" x2="180.34" y2="105.86" stroke-width="0.25" class="wire"/>
+<line x1="180.34" y1="105.86" x2="180.34" y2="107.13" stroke-width="0.25" class="power-port"/>
+<line x1="180.34" y1="90.62" x2="180.34" y2="89.35" stroke-width="0.25" class="power-port"/>
+<line x1="180.34" y1="91.89" x2="180.34" y2="90.62" stroke-width="0.25" class="wire"/>
+<line x1="180.34" y1="93.16" x2="180.34" y2="91.89" stroke-width="0.25" class="wire"/>
+<line x1="180.34" y1="93.16" x2="180.34" y2="97.86" stroke-width="0.2" class="pin"/>
+<line x1="196.667" y1="206" x2="196.667" y2="208" stroke-width="0.2" class="frame"/>
+<line x1="196.667" y1="4" x2="196.667" y2="2" stroke-width="0.2" class="frame"/>
+<line x1="197" y1="168.1" x2="293" y2="168.1" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="172.7" x2="293" y2="172.7" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="177.3" x2="293" y2="177.3" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="181.9" x2="293" y2="181.9" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="186.5" x2="293" y2="186.5" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="191.1" x2="293" y2="191.1" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="195.7" x2="293" y2="195.7" stroke-width="0.15" class="frame"/>
+<line x1="197" y1="200.3" x2="293" y2="200.3" stroke-width="0.15" class="frame"/>
+<line x1="213.36" y1="77.92" x2="215.9" y2="77.92" stroke-width="0.25" class="power-port"/>
+<line x1="213.83" y1="78.4" x2="215.43" y2="78.4" stroke-width="0.25" class="power-port"/>
+<line x1="214.33" y1="78.88" x2="214.93" y2="78.88" stroke-width="0.25" class="power-port"/>
+<line x1="214.63" y1="76.65" x2="214.63" y2="77.92" stroke-width="0.25" class="power-port"/>
+<line x1="215.9" y1="72.84" x2="218.44" y2="72.84" stroke-width="0.25" class="power-port"/>
+<line x1="217.17" y1="74.11" x2="217.17" y2="72.84" stroke-width="0.25" class="power-port"/>
+<line x1="219.71" y1="74.11" x2="217.17" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="219.71" y1="74.11" x2="222.25" y2="74.11" stroke-width="0.2" class="pin"/>
+<line x1="219.71" y1="76.65" x2="214.63" y2="76.65" stroke-width="0.25" class="wire"/>
+<line x1="219.71" y1="76.65" x2="222.25" y2="76.65" stroke-width="0.2" class="pin"/>
+<line x1="244.833" y1="206" x2="244.833" y2="208" stroke-width="0.2" class="frame"/>
+<line x1="244.833" y1="4" x2="244.833" y2="2" stroke-width="0.2" class="frame"/>
+<line x1="260.35" y1="71.57" x2="262.89" y2="71.57" stroke-width="0.25" class="power-port"/>
+<line x1="260.35" y1="99.51" x2="262.89" y2="99.51" stroke-width="0.25" class="power-port"/>
+<line x1="260.42" y1="90.99" x2="259.62" y2="90.19" stroke-width="0.25" class="body"/>
+<line x1="260.42" y1="91.89" x2="259.62" y2="91.09" stroke-width="0.25" class="body"/>
+<line x1="260.62" y1="92.89" x2="262.62" y2="92.89" stroke-width="0.25" class="body"/>
+<line x1="260.82" y1="99.99" x2="262.42" y2="99.99" stroke-width="0.25" class="power-port"/>
+<line x1="261.32" y1="100.47" x2="261.92" y2="100.47" stroke-width="0.25" class="power-port"/>
+<line x1="261.62" y1="72.84" x2="261.62" y2="71.57" stroke-width="0.25" class="power-port"/>
+<line x1="261.62" y1="74.11" x2="261.62" y2="72.84" stroke-width="0.25" class="wire"/>
+<line x1="261.62" y1="74.11" x2="261.62" y2="76.65" stroke-width="0.2" class="pin"/>
+<line x1="261.62" y1="84.27" x2="261.62" y2="81.73" stroke-width="0.2" class="pin"/>
+<line x1="261.62" y1="84.27" x2="261.62" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="261.62" y1="86.81" x2="261.62" y2="90.89" stroke-width="0.2" class="pin"/>
+<line x1="261.62" y1="96.97" x2="261.62" y2="92.89" stroke-width="0.2" class="pin"/>
+<line x1="261.62" y1="96.97" x2="261.62" y2="98.24" stroke-width="0.25" class="wire"/>
+<line x1="261.62" y1="98.24" x2="261.62" y2="99.51" stroke-width="0.25" class="power-port"/>
+<line x1="293" y1="105" x2="295" y2="105" stroke-width="0.2" class="frame"/>
+<line x1="293" y1="155.5" x2="295" y2="155.5" stroke-width="0.2" class="frame"/>
+<line x1="293" y1="54.5" x2="295" y2="54.5" stroke-width="0.2" class="frame"/>
+<line x1="4" y1="105" x2="2" y2="105" stroke-width="0.2" class="frame"/>
+<line x1="4" y1="155.5" x2="2" y2="155.5" stroke-width="0.2" class="frame"/>
+<line x1="4" y1="54.5" x2="2" y2="54.5" stroke-width="0.2" class="frame"/>
+<line x1="40.64" y1="81.73" x2="38.1" y2="81.73" stroke-width="0.2" class="pin"/>
+<line x1="40.64" y1="81.73" x2="43.18" y2="81.73" stroke-width="0.25" class="wire"/>
+<line x1="40.64" y1="84.27" x2="38.1" y2="84.27" stroke-width="0.2" class="pin"/>
+<line x1="40.64" y1="84.27" x2="45.72" y2="84.27" stroke-width="0.25" class="wire"/>
+<line x1="41.91" y1="74.11" x2="41.91" y2="81.73" stroke-width="0.25" class="wire"/>
+<line x1="43.18" y1="74.11" x2="41.91" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="43.18" y1="74.11" x2="46.26" y2="74.11" stroke-width="0.2" class="pin"/>
+<line x1="44.45" y1="85.54" x2="46.99" y2="85.54" stroke-width="0.25" class="power-port"/>
+<line x1="44.92" y1="86.02" x2="46.52" y2="86.02" stroke-width="0.25" class="power-port"/>
+<line x1="45.42" y1="86.5" x2="46.02" y2="86.5" stroke-width="0.25" class="power-port"/>
+<line x1="45.72" y1="84.27" x2="45.72" y2="85.54" stroke-width="0.25" class="power-port"/>
+<line x1="47.26" y1="74.91" x2="48.26" y2="73.31" stroke-width="0.25" class="body"/>
+<line x1="48.26" y1="74.91" x2="49.26" y2="73.31" stroke-width="0.25" class="body"/>
+<line x1="49.53" y1="95.7" x2="52.07" y2="95.7" stroke-width="0.25" class="power-port"/>
+<line x1="50" y1="96.18" x2="51.6" y2="96.18" stroke-width="0.25" class="power-port"/>
+<line x1="50.5" y1="96.66" x2="51.1" y2="96.66" stroke-width="0.25" class="power-port"/>
+<line x1="50.8" y1="81.73" x2="43.18" y2="81.73" stroke-width="0.25" class="wire"/>
+<line x1="50.8" y1="83" x2="50.8" y2="81.73" stroke-width="0.25" class="wire"/>
+<line x1="50.8" y1="83" x2="50.8" y2="87.08" stroke-width="0.2" class="pin"/>
+<line x1="50.8" y1="93.16" x2="50.8" y2="89.08" stroke-width="0.2" class="pin"/>
+<line x1="50.8" y1="93.16" x2="50.8" y2="94.43" stroke-width="0.25" class="wire"/>
+<line x1="50.8" y1="94.43" x2="50.8" y2="95.7" stroke-width="0.25" class="power-port"/>
+<line x1="52.167" y1="206" x2="52.167" y2="208" stroke-width="0.2" class="frame"/>
+<line x1="52.167" y1="4" x2="52.167" y2="2" stroke-width="0.2" class="frame"/>
+<line x1="53.34" y1="74.11" x2="50.26" y2="74.11" stroke-width="0.2" class="pin"/>
+<line x1="53.34" y1="74.11" x2="55.88" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="54.61" y1="72.84" x2="57.15" y2="72.84" stroke-width="0.25" class="power-port"/>
+<line x1="55.88" y1="74.11" x2="55.88" y2="72.84" stroke-width="0.25" class="power-port"/>
+<line x1="87.63" y1="71.57" x2="90.17" y2="71.57" stroke-width="0.25" class="power-port"/>
+<line x1="87.63" y1="89.35" x2="90.17" y2="89.35" stroke-width="0.25" class="power-port"/>
+<line x1="87.9" y1="80.08" x2="89.9" y2="80.08" stroke-width="0.3" class="body"/>
+<line x1="87.9" y1="80.84" x2="89.9" y2="80.84" stroke-width="0.3" class="body"/>
+<line x1="88.1" y1="89.83" x2="89.7" y2="89.83" stroke-width="0.25" class="power-port"/>
+<line x1="88.6" y1="90.31" x2="89.2" y2="90.31" stroke-width="0.25" class="power-port"/>
+<line x1="88.9" y1="72.84" x2="88.9" y2="71.57" stroke-width="0.25" class="power-port"/>
+<line x1="88.9" y1="74.11" x2="88.9" y2="72.84" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="74.11" x2="97.79" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="75.38" x2="88.9" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="75.38" x2="88.9" y2="80.08" stroke-width="0.2" class="pin"/>
+<line x1="88.9" y1="85.54" x2="88.9" y2="80.84" stroke-width="0.2" class="pin"/>
+<line x1="88.9" y1="85.54" x2="88.9" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="86.81" x2="88.9" y2="88.08" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="86.81" x2="97.79" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="88.9" y1="88.08" x2="88.9" y2="89.35" stroke-width="0.25" class="power-port"/>
+<line x1="96.79" y1="80.08" x2="98.79" y2="80.08" stroke-width="0.3" class="body"/>
+<line x1="96.79" y1="80.84" x2="98.79" y2="80.84" stroke-width="0.3" class="body"/>
+<line x1="97.79" y1="74.11" x2="106.68" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="97.79" y1="75.38" x2="97.79" y2="74.11" stroke-width="0.25" class="wire"/>
+<line x1="97.79" y1="75.38" x2="97.79" y2="80.08" stroke-width="0.2" class="pin"/>
+<line x1="97.79" y1="85.54" x2="97.79" y2="80.84" stroke-width="0.2" class="pin"/>
+<line x1="97.79" y1="85.54" x2="97.79" y2="86.81" stroke-width="0.25" class="wire"/>
+<line x1="97.79" y1="86.81" x2="106.68" y2="86.81" stroke-width="0.25" class="wire"/>
+<polygon points="259.62,90.19 259.8,90.65 260.08,90.37" stroke-width="0.25" fill="#000000" class="body"/>
+<polygon points="259.62,91.09 259.8,91.55 260.08,91.27" stroke-width="0.25" fill="#000000" class="body"/>
+<polygon points="260.62,90.89 262.62,90.89 261.62,92.89" stroke-width="0.25" class="body"/>
+<polygon points="51.8,89.08 49.8,89.08 50.8,87.08" stroke-width="0.25" fill="#000000" class="body"/>
+<polyline points="147.32,91.89 147.318,91.835 147.31,91.78 147.298,91.726 147.282,91.673 147.261,91.622 147.235,91.573 147.205,91.526 147.171,91.482 147.134,91.441 147.093,91.404 147.049,91.37 147.002,91.34 146.953,91.314 146.902,91.293 146.849,91.277 146.795,91.265 146.74,91.257 146.685,91.255 146.63,91.257 146.575,91.265 146.521,91.277 146.468,91.293 146.417,91.314 146.368,91.34 146.321,91.37 146.277,91.404 146.236,91.441 146.199,91.482 146.165,91.526 146.135,91.573 146.109,91.622 146.088,91.673 146.072,91.726 146.06,91.78 146.052,91.835 146.05,91.89" stroke-width="0.25" class="body"/>
+<polyline points="148.59,91.89 148.588,91.835 148.58,91.78 148.568,91.726 148.552,91.673 148.531,91.622 148.505,91.573 148.475,91.526 148.441,91.482 148.404,91.441 148.363,91.404 148.319,91.37 148.273,91.34 148.223,91.314 148.172,91.293 148.119,91.277 148.065,91.265 148.01,91.257 147.955,91.255 147.9,91.257 147.845,91.265 147.791,91.277 147.738,91.293 147.687,91.314 147.637,91.34 147.591,91.37 147.547,91.404 147.506,91.441 147.469,91.482 147.435,91.526 147.405,91.573 147.379,91.622 147.358,91.673 147.342,91.726 147.33,91.78 147.322,91.835 147.32,91.89" stroke-width="0.25" class="body"/>
+<polyline points="149.86,91.89 149.858,91.835 149.85,91.78 149.838,91.726 149.822,91.673 149.801,91.622 149.775,91.573 149.745,91.526 149.711,91.482 149.674,91.441 149.633,91.404 149.589,91.37 149.542,91.34 149.493,91.314 149.442,91.293 149.389,91.277 149.335,91.265 149.28,91.257 149.225,91.255 149.17,91.257 149.115,91.265 149.061,91.277 149.008,91.293 148.957,91.314 148.907,91.34 148.861,91.37 148.817,91.404 148.776,91.441 148.739,91.482 148.705,91.526 148.675,91.573 148.649,91.622 148.628,91.673 148.612,91.726 148.6,91.78 148.592,91.835 148.59,91.89" stroke-width="0.25" class="body"/>
+<polyline points="151.13,91.89 151.128,91.835 151.12,91.78 151.108,91.726 151.092,91.673 151.071,91.622 151.045,91.573 151.015,91.526 150.981,91.482 150.944,91.441 150.903,91.404 150.859,91.37 150.812,91.34 150.763,91.314 150.712,91.293 150.659,91.277 150.605,91.265 150.55,91.257 150.495,91.255 150.44,91.257 150.385,91.265 150.331,91.277 150.278,91.293 150.227,91.314 150.178,91.34 150.131,91.37 150.087,91.404 150.046,91.441 150.009,91.482 149.975,91.526 149.945,91.573 149.919,91.622 149.898,91.673 149.882,91.726 149.87,91.78 149.862,91.835 149.86,91.89" stroke-width="0.25" class="body"/>
+<polyline points="52.1,86.68 51.8,87.08 49.8,87.08 49.5,87.48" stroke-width="0.25" class="body"/>
+<rect x="113.3" y="104.59" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="118.38" y="118.56" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="123.19" y="91.89" width="15.24" height="12.7" stroke-width="0.25" class="body"/>
+<rect x="123.46" y="77.92" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="141.24" y="118.56" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="141.24" y="131.26" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="197" y="162.2" width="96" height="43.8" stroke-width="0.35" class="frame"/>
+<rect x="209.933" y="62.251" width="24.853" height="22.112" stroke-width="0.15" stroke-dasharray="0.6 0.3" class="drawing"/>
+<rect x="222.25" y="72.84" width="5.08" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="25.859" y="62.251" width="37.912" height="39.002" stroke-width="0.15" stroke-dasharray="0.6 0.3" class="drawing"/>
+<rect x="255.644" y="62.251" width="15.496" height="43.588" stroke-width="0.15" stroke-dasharray="0.6 0.3" class="drawing"/>
+<rect x="260.62" y="76.65" width="2" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="33.02" y="80.46" width="5.08" height="5.08" stroke-width="0.25" class="body"/>
+<rect x="4" y="4" width="289" height="202" stroke-width="0.35" class="frame"/>
+<rect x="46.26" y="73.31" width="4" height="1.6" stroke-width="0.25" class="body"/>
+<rect x="84.63" y="62.251" width="104.443" height="85.498" stroke-width="0.15" stroke-dasharray="0.6 0.3" class="drawing"/>
+<text x="108.68" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C3</text>
+<text x="108.68" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">10u</text>
+<text x="114.3" y="117.28" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="115.3" y="93.63" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">EN</text>
+<text x="116.3" y="106.53" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R4</text>
+<text x="116.3" y="108.73" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">33k</text>
+<text x="116.84" y="98.23" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="117.57" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C4</text>
+<text x="117.57" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">100n</text>
+<text x="119.38" y="112.85" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">5V</text>
+<text x="119.38" y="91.26" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">VIN</text>
+<text x="120.38" y="126.65" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">PG</text>
+<text x="121.38" y="120.5" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R5</text>
+<text x="121.38" y="122.7" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">10k</text>
+<text x="121.92" y="101.7" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">4</text>
+<text x="121.92" y="94.08" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">1</text>
+<text x="121.92" y="96.62" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">2</text>
+<text x="121.92" y="99.16" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">3</text>
+<text x="123.69" y="102.4" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">PG</text>
+<text x="123.69" y="94.78" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">PGND</text>
+<text x="123.69" y="97.32" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">VIN</text>
+<text x="123.69" y="99.86" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">EN</text>
+<text x="124.417" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">3</text>
+<text x="124.417" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">3</text>
+<text x="126.46" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R3</text>
+<text x="126.46" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">100k</text>
+<text x="130.46" y="105.225" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" transform="rotate(-90 130.46 105.225)" fill="#000000" stroke="none" class="pin-number">9</text>
+<text x="130.81" y="110.93" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="131.16" y="104.09" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" transform="rotate(-90 131.16 104.09)" fill="#000000" stroke="none" class="pin-name">AGND</text>
+<text x="133.41" y="107.09" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">LMR33630ADDA</text>
+<text x="133.41" y="90.89" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">U1</text>
+<text x="137.93" y="102.4" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">FB</text>
+<text x="137.93" y="94.78" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">SW</text>
+<text x="137.93" y="97.32" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">BOOT</text>
+<text x="137.93" y="99.86" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">VCC</text>
+<text x="139.7" y="101.7" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">5</text>
+<text x="139.7" y="94.08" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">8</text>
+<text x="139.7" y="96.62" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">7</text>
+<text x="139.7" y="99.16" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">6</text>
+<text x="140.7" y="73.31" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">SW</text>
+<text x="142.24" y="112.85" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">5V</text>
+<text x="142.24" y="143.95" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="143.24" y="126.65" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">FB</text>
+<text x="143.24" y="87.28" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">BOOT</text>
+<text x="144.24" y="120.5" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R1</text>
+<text x="144.24" y="122.7" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">100k</text>
+<text x="144.24" y="133.2" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R2</text>
+<text x="144.24" y="135.4" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">24.9k</text>
+<text x="144.24" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C6</text>
+<text x="144.24" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">100n</text>
+<text x="144.51" y="98.71" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">VCC</text>
+<text x="148.59" y="90.255" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="refdes">L1</text>
+<text x="148.59" y="94.39" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" fill="#000000" stroke="none" class="value">6.8u</text>
+<text x="149.86" y="117.28" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="151.86" y="106.53" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C5</text>
+<text x="151.86" y="108.73" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">1u</text>
+<text x="164.56" y="97.64" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C7</text>
+<text x="164.56" y="99.84" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">22u</text>
+<text x="172.583" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">4</text>
+<text x="172.583" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">4</text>
+<text x="173.45" y="97.64" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C8</text>
+<text x="173.45" y="99.84" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">22u</text>
+<text x="180.34" y="109.66" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="180.34" y="88.72" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">5V</text>
+<text x="182.34" y="97.64" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C9</text>
+<text x="182.34" y="99.84" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">22u</text>
+<text x="199" y="166.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="frame">Title: buck-converter</text>
+<text x="199" y="171.3" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="frame">Sheet: Sheet 1</text>
+<text x="199" y="175.9" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="frame">Sheet no.: 1</text>
+<text x="199" y="180.5" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="frame">Sheets: 1</text>
+<text x="199" y="185.1" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="frame">Revision: 76</text>
+<text x="199" y="189.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="frame">Date: 2026-12-26</text>
+<text x="199" y="194.3" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="frame">Status: DRAFT - NOT FOR FABRICATION</text>
+<text x="199" y="198.9" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="frame">EAK-IR sha256: 0000000000000000</text>
+<text x="199" y="203.5" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="frame">eak-manufacturing 0.2.0</text>
+<text x="2" y="130.95" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">C</text>
+<text x="2" y="181.45" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">D</text>
+<text x="2" y="29.95" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">A</text>
+<text x="2" y="80.45" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">B</text>
+<text x="211.933" y="66.051" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="drawing-text">Output J2</text>
+<text x="214.63" y="80.45" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="217.17" y="72.21" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">5V</text>
+<text x="220.75" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">5</text>
+<text x="220.75" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">5</text>
+<text x="220.98" y="73.76" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">1</text>
+<text x="220.98" y="76.3" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">2</text>
+<text x="222.75" y="74.46" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">1</text>
+<text x="222.75" y="77" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="start" fill="#000000" stroke="none" class="pin-name">2</text>
+<text x="224.79" y="71.84" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="refdes">J2</text>
+<text x="224.79" y="80.42" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" fill="#000000" stroke="none" class="value">MKDS 1,5/ 2-5,08</text>
+<text x="257.644" y="66.051" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="drawing-text">LED D2</text>
+<text x="261.62" y="102.04" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="261.62" y="70.94" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">5V</text>
+<text x="262.62" y="84.74" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">LEDA</text>
+<text x="263.62" y="78.59" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">R6</text>
+<text x="263.62" y="80.79" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">1k</text>
+<text x="263.62" y="90.94" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">D2</text>
+<text x="263.62" y="93.14" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">Green</text>
+<text x="268.917" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">6</text>
+<text x="268.917" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">6</text>
+<text x="27.859" y="66.051" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="drawing-text">Power input J1</text>
+<text x="28.083" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">1</text>
+<text x="28.083" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">1</text>
+<text x="295" y="130.95" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">C</text>
+<text x="295" y="181.45" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">D</text>
+<text x="295" y="29.95" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">A</text>
+<text x="295" y="80.45" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">B</text>
+<text x="35.56" y="79.46" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="refdes">J1</text>
+<text x="35.56" y="88.04" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" fill="#000000" stroke="none" class="value">MKDS 1,5/ 2-5,08</text>
+<text x="37.6" y="82.08" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">1</text>
+<text x="37.6" y="84.62" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="end" fill="#000000" stroke="none" class="pin-name">2</text>
+<text x="39.37" y="81.38" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">1</text>
+<text x="39.37" y="83.92" font-family="Helvetica, Arial, sans-serif" font-size="1" text-anchor="middle" fill="#000000" stroke="none" class="pin-number">2</text>
+<text x="44.18" y="80.93" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="label">VIN_RAW</text>
+<text x="45.72" y="88.07" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="48.26" y="72.31" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="refdes">FB1</text>
+<text x="48.26" y="77.41" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" fill="#000000" stroke="none" class="value">220R@100MHz</text>
+<text x="50.8" y="98.23" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="53.1" y="87.28" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">D1</text>
+<text x="53.1" y="89.48" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">SMAJ24A</text>
+<text x="55.88" y="72.21" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">VIN</text>
+<text x="76.25" y="2.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">2</text>
+<text x="76.25" y="208.7" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="middle" fill="#000000" stroke="none" class="frame">2</text>
+<text x="86.63" y="66.051" font-family="Helvetica, Arial, sans-serif" font-size="2" text-anchor="start" fill="#000000" stroke="none" class="drawing-text">LMR33630ADDA U1</text>
+<text x="88.9" y="70.94" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">VIN</text>
+<text x="88.9" y="91.88" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="middle" font-weight="bold" fill="#000000" stroke="none" class="label">GND</text>
+<text x="90.9" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C1</text>
+<text x="90.9" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">10u</text>
+<text x="99.79" y="79.86" font-family="Helvetica, Arial, sans-serif" font-size="1.8" text-anchor="start" font-weight="bold" fill="#000000" stroke="none" class="refdes">C2</text>
+<text x="99.79" y="82.06" font-family="Helvetica, Arial, sans-serif" font-size="1.6" text-anchor="start" fill="#000000" stroke="none" class="value">10u</text>
+</g>
+</svg>

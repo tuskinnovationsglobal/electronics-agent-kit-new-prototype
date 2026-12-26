@@ -206,6 +206,9 @@ fn has_source(net: &netlist::Net) -> bool {
         .any(|x| x.electrical_type == PinType::PowerOut)
 }
 
+/// Name of an MCU's reset net while the design has no net of that name.
+const RESET_NET: &str = "NRST";
+
 /// Rail name of a voltage: `3V3`, `5V`, `1V25`.
 fn rail_name(v: f64) -> String {
     let text = format!("{v:.2}");
@@ -432,6 +435,8 @@ impl<'a> Builder<'a> {
             None if !port.default_net.is_empty() => port.default_net.to_string(),
             None => match (port.kind, volts) {
                 (NetKind::Supply, Some(v)) => rail_name(v),
+                _ if name == "reset" && !self.taken(RESET_NET) => RESET_NET.to_string(),
+                _ if name == "reset" => self.unique_name(RESET_NET),
                 _ => self.unique_name(&name.to_uppercase()),
             },
         };
@@ -532,18 +537,45 @@ impl<'a> Builder<'a> {
             Some(part) => format!("{}_{suffix}", part.refdes),
             None => suffix.to_string(),
         };
-        let taken = |n: &String| {
-            self.netlist.nets.contains_key(n)
-                || self.nets.iter().any(|x| &x.name == n)
-                || self.p.schematic.labels.values().any(|l| &l.name == n)
-        };
-        if !taken(&base) {
+        if !self.taken(&base) {
             return base;
         }
         (2..)
             .map(|k| format!("{base}_{k}"))
-            .find(|n| !taken(n))
+            .find(|n| !self.taken(n))
             .expect("an unused number exists")
+    }
+
+    /// Whether the design or this block already has a net called `name`.
+    fn taken(&self, name: &str) -> bool {
+        self.netlist.nets.contains_key(name)
+            || self.nets.iter().any(|x| x.name == name)
+            || self.p.schematic.labels.values().any(|l| l.name == name)
+    }
+
+    /// Resets are never joined on a guess: when `port` was not bound and the design already has a
+    /// net that reads like a reset, say how to join it.
+    fn warn_of_other_resets(&mut self, port: &str, net: usize) {
+        const NAMES: [&str; 7] = ["NRST", "RST", "RSTN", "RESET", "NRESET", "RESETN", "MCLR"];
+        if self.bindings.contains_key(port) {
+            return;
+        }
+        let own = self.nets[net].name.clone();
+        let reads_like_reset = |name: &str| {
+            let letters = name.chars().filter(char::is_ascii_alphanumeric);
+            let letters = letters.collect::<String>().to_uppercase();
+            NAMES.contains(&letters.as_str())
+        };
+        let labels = self.p.schematic.labels.values();
+        let others: BTreeSet<String> = labels
+            .map(|l| l.name.trim().to_string())
+            .filter(|n| *n != own && reads_like_reset(n))
+            .collect();
+        for other in others {
+            self.warn(format!(
+                "the design already has a net {other}; port {port} is on {own} and NOT connected to it. If they are the same reset, bind {port} to {other} with net_bindings, or label the other pins {own}"
+            ));
+        }
     }
 
     /// A signal net of the block's own, `<first part>_<suffix>`.

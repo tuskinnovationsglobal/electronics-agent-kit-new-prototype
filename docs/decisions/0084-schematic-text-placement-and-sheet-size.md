@@ -32,6 +32,17 @@
     existing designs stay editable.
   - New projects and sheets are A4 landscape with the standard drawing format.
   - `Annotate` numbers in reading order: Y points up in EAK-IR, so `across` starts at the largest Y.
+- **Addendum 2026-12-26** (same drawing, no new fields):
+  - `~{RESET}` in any text is drawn, and measured, as RESET with a bar over it. The net keeps its
+    name. The canvas shows such a label name without the bar.
+  - Pins of one symbol at one point show their name once and their numbers as one list (`1,3`), or
+    the first and a count (`1 +8`) when the list is longer than the pin.
+  - A pin name moves up to 2.6 mm into the body to clear the symbol's own graphics.
+  - The no-connect cross is 1.2 mm wide and the pin number stands beyond it.
+  - A net label that joins labels on other sheets is followed by their sheet numbers, `[2,4]`. The
+    reference is drawn only where the sheet is free, so it needs no room in a layout and never
+    causes a readability finding; on a crowded sheet some labels go without. Power ports and local
+    labels have none.
 - **Consequences:**
   - An older build ignores the two new fields and drops them when it saves the project.
   - Re-annotating an existing design gives different numbers than before.

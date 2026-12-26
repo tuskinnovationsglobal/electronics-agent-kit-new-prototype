@@ -3,10 +3,12 @@
 //! one revision and one undo step, or nothing.
 
 use crate::command::{apply, sheet_or_first, Applied, Command, CommandError};
-use eak_core::{Id, LabelKind, NetScope, PowerStyle, Project};
+use crate::schematic_layout::{drawn_by_layout, layout_sheet, LARGE_SHEETS, SHEETS};
+use eak_core::{Id, LabelKind, NetScope, Nm, PowerStyle, Project, ServedPin, SheetGraphic};
 use eak_engineering::circuit_blocks::{
     self as blocks, BlockError, BlockPlan, BlockRequest, NetKind,
 };
+use eak_engineering::decoupling;
 use eak_engineering::netlist::{self, Netlist};
 
 fn block_error(e: BlockError) -> CommandError {
@@ -23,6 +25,17 @@ fn block_error(e: BlockError) -> CommandError {
 /// What an `AddCircuitBlock` command would draw in `p` now: parts, nets and computed values.
 /// `None` for any other command. Changes nothing.
 pub fn plan_circuit_block(p: &Project, cmd: &Command) -> Option<Result<BlockPlan, CommandError>> {
+    Some(sized_plan(p, cmd)?.map(|(plan, _)| plan))
+}
+
+/// Width and height of a sheet.
+type Size = (Nm, Nm);
+
+/// The plan, and the size its sheet needs when the present one has no room for the block.
+fn sized_plan(
+    p: &Project,
+    cmd: &Command,
+) -> Option<Result<(BlockPlan, Option<Size>), CommandError>> {
     let Command::AddCircuitBlock {
         sheet_id,
         block,
@@ -44,19 +57,64 @@ pub fn plan_circuit_block(p: &Project, cmd: &Command) -> Option<Result<BlockPlan
         passive_size: passive_size.as_deref(),
         position: *position,
     };
-    Some(blocks::plan(p, &request).map_err(block_error))
+    let first = blocks::plan(p, &request);
+    if let (Err(BlockError::Conflict(_)), None) = (&first, position) {
+        for size in larger_sheets(p, &sheet) {
+            if let Ok(plan) = blocks::plan(&with_size(p, &sheet, size), &request) {
+                return Some(Ok((plan, Some(size))));
+            }
+        }
+    }
+    Some(first.map(|plan| (plan, None)).map_err(block_error))
+}
+
+/// The sheet sizes above the present one.
+fn larger_sheets(p: &Project, sheet: &Id) -> Vec<Size> {
+    let has = p.schematic.sheets.get(sheet);
+    let has = has.map_or((0, 0), |s| (s.width, s.height));
+    let all = SHEETS.into_iter().chain(LARGE_SHEETS);
+    all.filter(|s| s.0 >= has.0 && s.1 >= has.1 && *s != has)
+        .collect()
+}
+
+fn with_size(p: &Project, sheet: &Id, size: Size) -> Project {
+    let mut q = p.clone();
+    if let Some(s) = q.schematic.sheets.get_mut(sheet) {
+        (s.width, s.height) = size;
+    }
+    q
+}
+
+/// Whether every part on a sheet was drawn by a block or a layout, so that nobody chose a place.
+fn drawn_by_eak(p: &Project, sheet: &Id) -> bool {
+    let framed = |g: &SheetGraphic| g.sheet_id == *sheet && drawn_by_layout(&g.id);
+    let laid_out = p.schematic.graphics.values().any(framed);
+    let mut own = p
+        .schematic
+        .symbols
+        .values()
+        .filter(|s| s.sheet_id == *sheet);
+    laid_out || own.all(|s| p.schematic.group_of(&s.id).is_some())
 }
 
 /// Apply an `AddCircuitBlock` command. `created` starts with the symbol ids, in plan order.
 pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
-    let Command::AddCircuitBlock { sheet_id, .. } = cmd else {
+    let Command::AddCircuitBlock {
+        sheet_id, position, ..
+    } = cmd
+    else {
         return Err(CommandError::Invalid("not a circuit block".into()));
     };
     let sheet = sheet_or_first(p, sheet_id)?;
-    let plan = plan_circuit_block(p, cmd)
-        .ok_or_else(|| CommandError::Invalid("not a circuit block".into()))??;
+    let (plan, needs) =
+        sized_plan(p, cmd).ok_or_else(|| CommandError::Invalid("not a circuit block".into()))??;
     let before = netlist::build(p);
+    let arrange = position.is_none() && drawn_by_eak(p, &sheet);
     let mut warnings = plan.warnings.clone();
+    let has = p.schematic.sheets.get(&sheet).map(|s| (s.width, s.height));
+    if let Some(size) = needs {
+        *p = with_size(p, &sheet, size);
+    }
     let mut created: Vec<Id> = vec![];
     for part in &plan.parts {
         let done = apply(
@@ -129,7 +187,40 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
     for step in &rest {
         created.extend(apply(p, step)?.created);
     }
-    verify(&plan, &symbols, &before, &netlist::build(p))?;
+    let after = netlist::build(p);
+    verify(&plan, &symbols, &before, &after)?;
+    for (cap, at) in decoupling::served_pins(p, &after) {
+        if symbols.contains(&cap) {
+            let (symbol_id, pin) = (at.symbol_id, at.pin);
+            p.schematic.serves.insert(cap, ServedPin { symbol_id, pin });
+        }
+    }
+    if arrange {
+        // On a sheet that nobody arranged by hand the block comes out as a finished drawing.
+        let mut next = p.clone();
+        if let (Some(s), Some(size)) = (next.schematic.sheets.get_mut(&sheet), has) {
+            (s.width, s.height) = size;
+        }
+        if let Ok(done) = layout_sheet(&mut next, &sheet) {
+            let drawn = |p: &Project, id: &Id| {
+                p.schematic.wires.contains_key(id) || p.schematic.labels.contains_key(id)
+            };
+            created.retain(|id| !drawn(p, id) || drawn(&next, id));
+            *p = next;
+            created.extend(done.created);
+            let mut seen = std::collections::BTreeSet::new();
+            created.retain(|id| seen.insert(id.clone()));
+            warnings.extend(done.warnings);
+        }
+    }
+    let now = p.schematic.sheets.get(&sheet).map(|s| (s.width, s.height));
+    if let Some((w, h)) = now.filter(|_| needs.is_some() && now != has) {
+        warnings.push(format!(
+            "the sheet is now {} x {} mm: the block had no room on it",
+            w / 1_000_000,
+            h / 1_000_000
+        ));
+    }
     Ok(Applied {
         created,
         warnings,

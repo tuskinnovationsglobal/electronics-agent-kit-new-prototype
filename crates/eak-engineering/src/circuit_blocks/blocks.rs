@@ -700,7 +700,9 @@ fn mcu_minimum(b: &mut Builder, q: &McuMinimum) -> Result<(), BlockError> {
             let why = format!("its pin {} is a supply, not a reset", pins[i].name);
             return Err(unsupported(&id, why));
         }
-        nets.insert(i, b.port("reset", None)?);
+        let net = b.port("reset", None)?;
+        b.warn_of_other_resets("reset", net);
+        nets.insert(i, net);
     }
     for (name, net) in &q.pin_nets {
         let i = find_pin(&def, name)?;
@@ -1107,6 +1109,7 @@ fn reset_button(b: &mut Builder, q: &ResetButton) -> Result<(), BlockError> {
     let s = b.add(def, "push button", None);
     let s = b.link(s, None)?;
     let out = b.port("out", None)?;
+    b.warn_of_other_resets("out", out);
     let gnd = b.port("gnd", None)?;
     b.chain(out, vec![s], &[], gnd);
     if only {

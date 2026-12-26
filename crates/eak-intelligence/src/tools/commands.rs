@@ -242,12 +242,12 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         TidySheet { .. } => (
             D::Schematic,
-            "Re-arrange every symbol on a sheet and redraw its wiring; the netlist never changes (refused otherwise). A user's clean-up action: when drawing, choose grid positions and connect with ConnectPins or LabelPin instead.",
+            "The same as LayoutSchematic; on a sheet with buses it only re-arranges the symbols. The netlist never changes (refused otherwise).",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
         AddCircuitBlock { .. } => (
             D::Schematic,
-            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button, divider, buck converter, input protection, half bridge, current sensing, low-side switch, isolated input or RS-485 port as one step: EAK computes the values, places the parts and connects them. Get the kind's parameters from describe_circuit_block.",
+            "Draw a USB-C sink, LDO, MCU minimum system, I2C pull-ups, LED, crystal, reset button, divider, buck converter, input protection, half bridge, current sensing, low-side switch, isolated input or RS-485 port as one step: EAK computes the values, places the parts and connects them. The result's ports name the net of each port (an MCU's reset is NRST when that name is free): label other pins with exactly those names, or bind a port to an existing net with net_bindings. Get the kind's parameters from describe_circuit_block.",
             obj(
                 &[
                     ("sheet_id", sheet()),
@@ -267,7 +267,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         LayoutSchematic { .. } => (
             D::Schematic,
-            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, labels and power ports on short stubs. Place parts roughly and connect them first, call this, then run schematic_readability. Positions chosen before are not kept. Refused when the parts do not fit the sheet or it has buses.",
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Positions chosen before are not kept. Refused on a sheet with buses.",
             obj(&[("sheet_id", nullable(sheet()))], &[]),
         ),
         PlaceSymbol { .. } => (
@@ -486,6 +486,26 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                     ("placement", nullable(field_placement())),
                 ],
                 &["symbol_id", "field"],
+            ),
+        ),
+        SetServedPin { .. } => (
+            D::Schematic,
+            "Record which pin a decoupling capacitor serves when several parts share its supply (null forgets it). LayoutSchematic draws the capacitor at that pin. The pin must be on the capacitor's supply net; connectivity does not change. Circuit blocks and LayoutSchematic record it themselves; the project's symbol list shows it as serves.",
+            obj(
+                &[
+                    ("capacitor_id", id("symbol id of the capacitor")),
+                    (
+                        "serves",
+                        nullable(obj(
+                            &[
+                                ("symbol_id", id("symbol id of the part it decouples")),
+                                ("pin", string("pin number on that part")),
+                            ],
+                            &["symbol_id", "pin"],
+                        )),
+                    ),
+                ],
+                &["capacitor_id"],
             ),
         ),
         SetNetLabelOrientation { .. } => (
@@ -1297,6 +1317,13 @@ pub fn command_samples() -> Vec<Command> {
                 rotation: Rotation::R90,
             }),
         },
+        SetServedPin {
+            capacitor_id: "s".into(),
+            serves: Some(ServedPin {
+                symbol_id: "u".into(),
+                pin: "1".into(),
+            }),
+        },
         SetNetLabelOrientation {
             label_id: "l".into(),
             orientation: Some(LabelOrientation::Up),
@@ -1766,9 +1793,9 @@ mod tests {
         // schema-v9 requirement commands of ADR-0057, and ResolveRequirementConflict and
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
-        // ADR-0084, and SetIsolationDomain and SetIsolationBarrier of ADR-0110, and SetLengthGroup
-        // and DeleteLengthGroup of ADR-0099); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 109);
+        // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
+        // and DeleteLengthGroup of ADR-0099, and SetServedPin of ADR-0113); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 110);
         for t in &tools {
             assert!(t
                 .spec

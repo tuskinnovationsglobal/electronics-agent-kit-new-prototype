@@ -40,6 +40,7 @@ fn add(e: &mut Engine, block: CircuitBlock) -> CommandResponse {
     let r = add_bound(e, block, &[]);
     assert!(r.accepted, "{:?}", r.error);
     assert_eq!(r.revision_after, r.revision_before + 1);
+    assert_neat(e);
     r
 }
 
@@ -79,6 +80,18 @@ fn assert_values(e: &Engine, want: &[(&str, &str)]) {
         let s = symbols.find(|s| s.refdes == *refdes);
         assert_eq!(s.map(|s| s.value.as_str()), Some(*value), "{refdes}");
     }
+}
+
+/// What a block draws has no readability error, so it does not hold the PCB gate by itself.
+fn assert_neat(e: &Engine) {
+    let r = eak_validation::readability::run(e.project(), None).report;
+    let errors: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.severity == eak_validation::Severity::Error)
+        .map(|f| &f.message)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 /// ERC-003 is left out: a block alone on a sheet has no supply yet.
@@ -342,7 +355,7 @@ fn mcu_minimum_system() {
         &[
             ("3V3", "U1.8 J1.1 C1.1 C2.1 R1.1"),
             ("GND", "U1.4 J1.2 C1.2 C2.2 C3.2 R2.2"),
-            ("U1_RESET", "U1.1 J1.3 R1.2 C3.1"),
+            ("NRST", "U1.1 J1.3 R1.2 C3.1"),
             ("U1_PB0", "U1.5 J1.4"),
             ("U1_PB3", "U1.2 R2.1"),
             ("SDA", "U1.6"),
@@ -368,11 +381,45 @@ fn esp32_module_gets_its_enable_delay_and_straps() {
     }
     add(&mut e, block);
     let nets = topology(&e);
-    assert_eq!(nets["U1_RESET"], ["C3.1", "J1.5", "R1.2", "U1.8"]);
+    assert_eq!(nets["NRST"], ["C3.1", "J1.5", "R1.2", "U1.8"]);
     assert_eq!(nets["U1_IO9"], ["J1.6", "R4.2", "U1.23"]);
     assert_eq!(nets["U1_IO2"], ["R2.2", "U1.5"]);
     assert_values(&e, &[("C3", "1u"), ("R1", "10k"), ("R4", "10k")]);
     assert_no_erc_errors(&e);
+}
+
+/// A pin labelled NRST after the block joins the reset; a second MCU's reset only when bound.
+#[test]
+fn resets_have_the_standard_name_and_join_only_on_request() {
+    let mcu = || {
+        CircuitBlock::McuMinimum(McuMinimum {
+            mcu: "ATTINY85_SOIC-8".into(),
+            supply_v: 3.3,
+            unused_pins: Some(UnusedPins::NoConnect),
+            ..McuMinimum::default()
+        })
+    };
+    let mut e = engine();
+    let first = add(&mut e, mcu());
+    let told = |r: &CommandResponse, a: &str| r.warnings.iter().any(|w| w.contains(a));
+    assert!(!told(&first, "NOT connected"));
+    let second = add(&mut e, mcu());
+    assert!(told(&second, "bind reset to NRST"), "{:?}", second.warnings);
+    let nets = topology(&e);
+    assert!(nets["NRST"].contains(&"U1.1".to_string()));
+    assert!(!nets["NRST"].contains(&"U2.1".to_string()));
+    assert!(nets["U2_NRST"].contains(&"U2.1".to_string()));
+
+    let button = CircuitBlock::ResetButton(ResetButton {
+        supply_v: 3.3,
+        switch_only: Some(true),
+        ..ResetButton::default()
+    });
+    let loose = add(&mut e, button.clone());
+    assert!(told(&loose, "bind out to NRST"), "{:?}", loose.warnings);
+    let bound = add_bound(&mut e, button, &[("out", "NRST")]);
+    assert!(bound.accepted && !told(&bound, "NOT connected"));
+    assert!(topology(&e)["NRST"].contains(&"SW2.1".to_string()));
 }
 
 #[test]

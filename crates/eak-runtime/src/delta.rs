@@ -18,6 +18,7 @@ const COLLECTIONS: &[&[&str]] = &[
     &["schematic", "buses"],
     &["schematic", "bus_entries"],
     &["schematic", "groups"],
+    &["schematic", "serves"],
     &["pcb", "footprints"],
     &["pcb", "tracks"],
     &["pcb", "vias"],
@@ -111,9 +112,15 @@ pub fn apply(p: &Project, changes: &[Change], use_before: bool) -> Result<Projec
             None => (c.path.last(), &c.path[..c.path.len() - 1]),
         };
         for k in parents {
-            node = node
-                .get_mut(k.as_str())
-                .ok_or_else(|| format!("delta path {:?} missing", c.path))?;
+            // A collection that is empty may be absent.
+            node = match (c.key.is_some(), node) {
+                (true, Value::Object(o)) => o
+                    .entry(k.as_str())
+                    .or_insert_with(|| Value::Object(Map::new())),
+                (_, n) => n
+                    .get_mut(k.as_str())
+                    .ok_or_else(|| format!("delta path {:?} missing", c.path))?,
+            };
         }
         let obj = node
             .as_object_mut()

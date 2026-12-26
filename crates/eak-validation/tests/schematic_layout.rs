@@ -187,8 +187,10 @@ fn laid_out(d: Draw) -> Project {
     let r = layout(&mut e, &sheet);
     assert!(r.accepted, "{:?}", r.error);
     let after = e.project().clone();
+    // Which part a capacitor serves is a guess in circuits joined by labels alone.
+    let guess = |w: &String| w.contains("SetServedPin");
     assert!(
-        r.warnings.is_empty(),
+        r.warnings.iter().all(guess),
         "{:?}\n{:#?}",
         r.warnings,
         drawing(&after)
@@ -331,7 +333,7 @@ fn an_mcu_with_everything_around_it() {
 
 #[test]
 fn an_ic_without_a_capacitor_gets_one_from_a_bank() {
-    // As an earlier layout left it: all three capacitors wired to the MCU, none at the sensor.
+    // One wired supply for both ICs: the wires do not say whose the capacitors are.
     let mut d = Draw::new(40.0);
     d.part("U1", "ATTINY85_SOIC-8", "ATtiny85");
     for c in ["C1", "C2", "C3"] {
@@ -342,20 +344,204 @@ fn an_ic_without_a_capacitor_gets_one_from_a_bank() {
     for c in ["C1.1", "C2.1", "C3.1"] {
         d.wire(&["U1.8", c]);
     }
-    d.power("+3V3", &["U1.8", "U2.3", "J1.1"]);
+    d.wire(&["U1.8", "U2.3"]);
+    d.power("+3V3", &["U1.8", "J1.1"]);
     d.power("GND", &["U1.4", "U2.4", "C1.2", "C2.2", "C3.2", "J1.2"]);
     d.net("SDA", &["U1.5", "U2.1", "J1.3"]);
     d.net("SCL", &["U1.7", "U2.2", "J1.4"]);
     let p = laid_out(d);
-    let at = |id: &str| body(&p, &p.schematic.symbols[id]).center();
-    let far = |a: &str, b: &str| (at(a).0 - at(b).0).hypot(at(a).1 - at(b).1);
-    for (cap, own, other) in [
-        ("sym_C1", "sym_U1", "sym_U2"),
-        ("sym_C2", "sym_U1", "sym_U2"),
-        ("sym_C3", "sym_U2", "sym_U1"),
-    ] {
-        assert!(far(cap, own) < far(cap, other), "{cap} is not at {own}");
+    // Each IC has at least one of them inside its frame.
+    let inside = |ic: &str| {
+        let frame = &p.schematic.graphics[&format!("frm_sym_{ic}")].graphic;
+        let Graphic::Rectangle { min, max, .. } = frame else {
+            panic!("{frame:?}")
+        };
+        let at = |c: &&&str| p.schematic.symbols[&format!("sym_{c}")].position;
+        let within = |c: &&&str| {
+            let q = at(c);
+            (min.x..=max.x).contains(&q.x) && (min.y..=max.y).contains(&q.y)
+        };
+        ["C1", "C2", "C3"].iter().filter(within).count()
+    };
+    let (first, second) = (inside("U1"), inside("U2"));
+    assert!(first > 0 && second > 0, "{first} at U1, {second} at U2");
+    assert_eq!(first + second, 3);
+}
+
+/// Four ICs on one supply, joined by ports, and two capacitors.
+fn shared_supply() -> Draw {
+    let mut d = Draw::new(40.0);
+    for u in ["U1", "U2", "U3", "U4"] {
+        d.part(u, "SHT40_DFN-4", "SHT40");
+        d.power("+3V3", &[&format!("{u}.3")]);
+        d.power("GND", &[&format!("{u}.4")]);
+        d.net("SDA", &[&format!("{u}.1")]);
+        d.net("SCL", &[&format!("{u}.2")]);
     }
+    for c in ["C1", "C2"] {
+        d.part(c, "C_0603", "100n");
+        d.power("GND", &[&format!("{c}.2")]);
+    }
+    d
+}
+
+fn serves(p: &Project, cap: &str) -> Option<String> {
+    let at = p.schematic.serves.get(&format!("sym_{cap}"))?;
+    Some(format!("{}.{}", at.symbol_id, at.pin))
+}
+
+/// The IC a capacitor stands nearest to.
+fn beside(p: &Project, cap: &str) -> String {
+    let at = |id: &str| body(p, &p.schematic.symbols[id]).center();
+    let cap = at(&format!("sym_{cap}"));
+    let far = |u: &str| {
+        let u = at(u);
+        (((u.0 - cap.0).hypot(u.1 - cap.1)) * 100.0) as i64
+    };
+    let ics = ["sym_U1", "sym_U2", "sym_U3", "sym_U4"];
+    ics.iter().min_by_key(|u| far(u)).unwrap().to_string()
+}
+
+#[test]
+fn a_capacitor_stays_with_the_ic_it_is_wired_to() {
+    let mut d = shared_supply();
+    d.wire(&["C1.1", "U4.3"]);
+    d.wire(&["C2.1", "U3.3"]);
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted && r.warnings.is_empty(), "{r:?}");
+    let keeps = |p: &Project| {
+        assert_eq!(serves(p, "C1").as_deref(), Some("sym_U4.3"));
+        assert_eq!(serves(p, "C2").as_deref(), Some("sym_U3.3"));
+        assert_eq!(beside(p, "C1"), "sym_U4");
+        assert_eq!(beside(p, "C2"), "sym_U3");
+    };
+    keeps(e.project());
+    // On a larger sheet everything is drawn once more.
+    run(
+        &mut e,
+        C::SetSheetSize {
+            sheet_id: sheet.clone(),
+            width: 420_000_000,
+            height: 297_000_000,
+        },
+    );
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    keeps(e.project());
+}
+
+#[test]
+fn a_recorded_pin_decides_where_a_capacitor_is_drawn() {
+    let mut d = shared_supply();
+    d.power("+3V3", &["C1.1", "C2.1"]);
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let set = |ic: &str, pin: &str| C::SetServedPin {
+        capacitor_id: "sym_C1".into(),
+        serves: Some(ServedPin {
+            symbol_id: ic.into(),
+            pin: pin.into(),
+        }),
+    };
+    run(&mut e, set("sym_U4", "3"));
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    // C1 was told, C2 is assumed and said so.
+    let note = r.warnings.join("\n");
+    assert!(
+        note.contains("C2 at ") && !note.contains("C1 at "),
+        "{note}"
+    );
+    assert_eq!(beside(e.project(), "C1"), "sym_U4");
+    assert!(serves(e.project(), "C2").is_some());
+    // Told otherwise, the next layout moves it.
+    run(&mut e, set("sym_U2", "3"));
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    assert_eq!(beside(e.project(), "C1"), "sym_U2");
+}
+
+fn tried(e: &mut Engine, command: C) -> CommandResponse {
+    e.execute(CommandRequest {
+        expected_revision: e.project().revision,
+        actor: Actor::human(),
+        command,
+        approval: None,
+    })
+}
+
+#[test]
+fn a_served_pin_is_checked_and_goes_with_its_parts() {
+    let mut d = shared_supply();
+    d.power("+3V3", &["C1.1", "C2.1"]);
+    let mut e = Engine::in_memory(d.p);
+    let set = |cap: &str, at: Option<(&str, &str)>| C::SetServedPin {
+        capacitor_id: format!("sym_{cap}"),
+        serves: at.map(|(ic, pin)| ServedPin {
+            symbol_id: format!("sym_{ic}"),
+            pin: pin.into(),
+        }),
+    };
+    use CommandError::{Invalid, NotFound, NothingTo, Precondition};
+    let on_ground = tried(&mut e, set("C1", Some(("U1", "4"))));
+    assert!(
+        matches!(on_ground.error, Some(Precondition(_))),
+        "{on_ground:?}"
+    );
+    let no_pin = tried(&mut e, set("C1", Some(("U1", "99"))));
+    assert!(matches!(no_pin.error, Some(NotFound(_))), "{no_pin:?}");
+    let not_a_capacitor = tried(&mut e, set("U1", Some(("U2", "3"))));
+    assert!(
+        matches!(not_a_capacitor.error, Some(Invalid(_))),
+        "{not_a_capacitor:?}"
+    );
+    let nothing = tried(&mut e, set("C1", None));
+    assert!(matches!(nothing.error, Some(NothingTo(_))), "{nothing:?}");
+
+    let before = nets(e.project());
+    run(&mut e, set("C1", Some(("U1", "3"))));
+    run(&mut e, set("C2", Some(("U2", "3"))));
+    assert_eq!(nets(e.project()), before);
+    // Undo and redo, also of the first entry.
+    for _ in 0..2 {
+        assert!(e.undo(e.project().revision, &Actor::human()).accepted);
+    }
+    assert!(e.project().schematic.serves.is_empty());
+    for _ in 0..2 {
+        assert!(e.redo(e.project().revision, &Actor::human()).accepted);
+    }
+    assert_eq!(serves(e.project(), "C2").as_deref(), Some("sym_U2.3"));
+    // An entry goes when either part is deleted.
+    for gone in ["sym_U1", "sym_C2"] {
+        let symbol_id = gone.into();
+        run(&mut e, C::DeleteSymbol { symbol_id });
+    }
+    assert!(e.project().schematic.serves.is_empty());
+}
+
+#[test]
+fn a_circuit_block_records_what_its_capacitors_serve() {
+    let mut e = Engine::in_memory(Project::new("block"));
+    let block = json!({"kind": "ldo_regulator", "regulator": "LD1117S33_SOT-223", "vin_v": 5.0,
+        "vin_min_v": 4.75, "vout_v": 3.3, "iout_a": 0.4});
+    let r = run(
+        &mut e,
+        C::AddCircuitBlock {
+            sheet_id: None,
+            block: serde_json::from_value(block).unwrap(),
+            net_bindings: Default::default(),
+            position: None,
+            passive_size: None,
+        },
+    );
+    let p = e.project();
+    let served = &p.schematic.serves;
+    assert_eq!(served.len(), 2, "{served:?}");
+    assert!(served.values().all(|at| at.symbol_id == r.created[0]));
+    let pins: std::collections::BTreeSet<&str> = served.values().map(|x| x.pin.as_str()).collect();
+    assert_eq!(pins.len(), 2, "input and output: {served:?}");
 }
 
 #[test]
@@ -565,7 +751,10 @@ fn node_laid_out(switch_only: bool) {
     assert_eq!(hulls.len(), if switch_only { 6 } else { 7 });
     for (i, (a, x)) in hulls.iter().enumerate() {
         for (b, y) in &hulls[i + 1..] {
-            assert!(!x.overlaps(y), "{a} and {b} are mixed: {x:?} {y:?}");
+            // A crystal is drawn at the MCU it clocks.
+            let clock = |s: &str| s.contains("Crystal") || s.contains("MCU");
+            let apart = clock(a) && clock(b) || !x.overlaps(y);
+            assert!(apart, "{a} and {b} are mixed: {x:?} {y:?}");
         }
     }
     // The capacitor drawn at the sensor stayed there.
@@ -590,40 +779,179 @@ fn a_reset_switch_joins_the_mcu_without_false_connections() {
 }
 
 #[test]
-fn tidy_names_the_layout_command_when_that_draws_better() {
+fn tidy_never_spoils_a_sheet_that_is_laid_out() {
     let d = node(true);
+    let sheet = d.sheet.clone();
     let tidy = |e: &mut Engine| {
         e.execute(CommandRequest {
             expected_revision: e.project().revision,
             actor: Actor::human(),
             command: C::TidySheet {
-                sheet_id: Some(d.sheet.clone()),
+                sheet_id: Some(sheet.clone()),
             },
             approval: None,
         })
     };
     let mut e = Engine::in_memory(d.p.clone());
-    let first = tidy(&mut e);
-    assert!(first.accepted, "{:?}", first.error);
-    let told = |w: &String| w.contains("run LayoutSchematic");
-    assert!(first.warnings.iter().any(told), "{:?}", first.warnings);
-    match tidy(&mut e).error {
-        Some(CommandError::NothingTo(m)) => assert!(told(&m), "{m}"),
-        other => panic!("{other:?}"),
-    }
+    assert!(layout(&mut e, &sheet).accepted);
+    let neat = e.project().clone();
+    assert!(matches!(
+        tidy(&mut e).error,
+        Some(CommandError::NothingTo(_))
+    ));
+    assert_eq!(e.project(), &neat);
+    // And from the rough sheet it draws the same as the layout.
+    let mut e = Engine::in_memory(d.p);
+    assert!(tidy(&mut e).accepted);
+    assert_eq!(drawing(e.project()), drawing(&neat));
 }
 
 #[test]
-fn what_does_not_fit_or_is_not_supported_is_refused() {
-    let mut d = Draw::new(40.0);
-    for i in 0..200 {
-        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
-    }
-    match refused(d) {
-        CommandError::Precondition(m) => assert!(m.contains("larger sheet"), "{m}"),
-        other => panic!("{other:?}"),
-    }
+fn capacitors_of_one_supply_stand_in_a_row() {
+    let p = laid_out(mcu(41.0));
+    let at = |c: &str| p.schematic.symbols[&format!("sym_{c}")].position;
+    let row: Vec<Point> = ["C1", "C3", "C4"].map(at).to_vec();
+    assert!(row.iter().all(|q| q.y == row[0].y), "{row:?}");
+    assert_eq!(row[1].x - row[0].x, row[2].x - row[1].x, "{row:?}");
+}
 
+#[test]
+fn a_ground_shorted_to_a_supply_is_named() {
+    let mut d = ldo(40.0);
+    // Dropped on the output capacitor the wrong way round.
+    d.part("C9", "C_0805", "10u");
+    let at = d.p.schematic.symbols["sym_C2"].position;
+    let c9 = d.p.schematic.symbols.get_mut("sym_C9").unwrap();
+    c9.position = at;
+    c9.rotation = Rotation::R180;
+    d.power("GND", &["C9.2"]);
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let r = layout(&mut e, &sheet);
+    let told = |w: &String| w.contains("GND and +3V3 are ONE net");
+    assert!(
+        r.warnings.iter().any(told),
+        "{:?} {:?}",
+        r.warnings,
+        r.error
+    );
+}
+
+/// A stub that lands on the pin of a neighbour is refused where it happens, not later in a layout.
+#[test]
+fn a_label_that_shorts_a_supply_to_ground_is_refused() {
+    let mut e = Engine::in_memory(Project::new("short"));
+    let mut run = |command: C| {
+        e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::human(),
+            command,
+            approval: None,
+        })
+    };
+    let mut part = |refdes: &str, x: f64| {
+        let r = run(C::PlaceSymbol {
+            sheet_id: None,
+            component_id: "R_0603".into(),
+            position: Point::mm(x, 101.6),
+            rotation: Rotation::R0,
+            refdes: Some(refdes.into()),
+            value: None,
+            mirror: false,
+            no_connects: vec![],
+        });
+        assert!(r.accepted, "{:?}", r.error);
+        r.created[0].clone()
+    };
+    // Pin 2 of R1 and pin 1 of R2 share a point.
+    let (a, b) = (part("R1", 101.6), part("R2", 111.76));
+    let mut label = |symbol_id: &Id, pin: &str, name: &str| {
+        run(C::LabelPin {
+            symbol_id: symbol_id.clone(),
+            pin: pin.into(),
+            name: name.into(),
+            kind: LabelKind::Net,
+            scope: NetScope::Global,
+            power_style: None,
+        })
+    };
+    let r = label(&a, "2", "GND");
+    assert!(r.accepted, "{:?}", r.error);
+    let r = label(&b, "1", "3V3");
+    let error = format!("{:?}", r.error);
+    assert!(
+        !r.accepted && error.contains("shorts a supply to ground"),
+        "{error}"
+    );
+    // Two signals are joined with a warning.
+    let r = label(&a, "1", "SDA");
+    assert!(r.accepted && r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+/// The pin order of an HDMI connector: a ground between the pairs.
+#[test]
+fn a_connector_with_grounds_between_its_signals_is_laid_out() {
+    let mut d = Draw::new(40.0);
+    d.part("J1", "CONN_1x10_P2.54", "HDMI");
+    for pin in 1..=10 {
+        let at = format!("J1.{pin}");
+        if pin % 3 == 2 {
+            d.power("GND", &[&at]);
+        } else {
+            d.net(&format!("TMDS_{pin}"), &[&at]);
+        }
+    }
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let before = nets(e.project());
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    assert_eq!(before, nets(e.project()));
+    let r = eak_validation::readability::run(e.project(), None).report;
+    assert_eq!(r.errors, 0, "{:?}", r.findings);
+}
+
+#[test]
+fn what_does_not_fit_moves_to_larger_and_more_sheets() {
+    let mut d = Draw::new(40.0);
+    for i in 0..150 {
+        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
+        d.net("BUS", &[&format!("U{i}.5")]);
+    }
+    for l in d.p.schematic.labels.values_mut() {
+        l.scope = NetScope::Global;
+    }
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let before = nets(e.project());
+    let r = layout(&mut e, &sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    let p = e.project();
+    assert!(p.schematic.sheets.len() > 1, "{:?}", r.warnings);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("new sheet")),
+        "{:?}",
+        r.warnings
+    );
+    assert_eq!(nets(p), before);
+    let report = readability::run(p, None);
+    assert_eq!(report.report.errors, 0);
+    // A local name holds the parts together: one larger sheet.
+    let mut d = Draw::new(40.0);
+    for i in 0..150 {
+        d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
+        d.net("BUS", &[&format!("U{i}.5")]);
+    }
+    let mut e = Engine::in_memory(d.p);
+    let r = layout(&mut e, &d.sheet);
+    assert!(r.accepted, "{:?}", r.error);
+    let p = e.project();
+    assert_eq!(p.schematic.sheets.len(), 1);
+    assert!(p.schematic.sheets[&d.sheet].width > 420_000_000);
+}
+
+#[test]
+fn a_sheet_with_a_bus_is_refused() {
     let mut d = ldo(40.0);
     let bus = Bus {
         id: "bus_1".into(),

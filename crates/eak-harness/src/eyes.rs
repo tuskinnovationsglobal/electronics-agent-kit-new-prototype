@@ -4,7 +4,7 @@
 //! * `render_schematic` writes SVG, PDF and PNG files of one sheet or all sheets into
 //!   `<project>/output/schematic-rev-N/` and returns the paths, page sizes and the bounding box
 //!   of every symbol, label and bus.
-//! * `schematic_readability` runs `eak_validation::readability` (SCH-001..SCH-016).
+//! * `schematic_readability` runs `eak_validation::readability` (SCH-001..SCH-021).
 //!
 //! The board has its own tool in `board_eyes` (ADR-0085).
 
@@ -61,7 +61,7 @@ pub fn tool_specs() -> Vec<(&'static str, Category, &'static str, Value)> {
         (
             READABILITY,
             Category::Validation,
-            "Geometric neatness of the schematic: objects off the sheet, off-grid parts, overlapping bodies, wires through symbols, crossings, slanted wires, overprinted text, stacked labels, label-only connectivity, floating parts, distant decoupling, wrong-way power ports, crowded sheets, pins or ports touching another net. Typed findings SCH-001..SCH-016 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat` (true only when every rule was evaluated and reported no warning or error). Says nothing about electrical correctness: run ERC for that. A run over every sheet is stored as evidence.",
+            "Geometric neatness of the schematic: objects off the sheet, off-grid parts, overlapping bodies, wires through symbols, crossings, slanted wires, overprinted text, stacked labels, label-only connectivity, floating parts, distant decoupling, wrong-way power ports, crowded, lopsided or untitled sheets, ragged rows, detours, pins or ports touching another net. Typed findings SCH-001..SCH-021 with severity, objects, location and fix, metrics per sheet, a 0-100 score and `neat` (true only when every rule was evaluated and reported no warning or error). Says nothing about electrical correctness: run ERC for that. A run over every sheet is stored as evidence.",
             props(json!({"sheet": sheet()}), &[]),
         ),
         crate::board_eyes::tool_spec(),
@@ -309,6 +309,37 @@ fn describe(p: &Project, page: &Page) -> Value {
     })
 }
 
+/// The call that comes next for a weak agent: lay out what no layout drew yet, else the fix of the
+/// worst finding.
+fn next_call(p: &Project, r: &eak_validation::readability::Readability) -> String {
+    use eak_validation::{readability, Severity};
+    if r.neat {
+        return "neat: run render_schematic and look at the picture, then run_check {\"check\":\"erc\"}"
+            .into();
+    }
+    let laid_out = |sheet: &Id| {
+        let mut own = p.schematic.graphics.values();
+        own.any(|g| g.sheet_id == *sheet && g.id.starts_with("frt_"))
+    };
+    let mut sheets = r.sheets.iter().map(|m| &m.sheet_id);
+    let raw = sheets.find(|id| !laid_out(id) && !readability::run(p, Some(id)).neat);
+    if let Some(id) = raw {
+        return format!(
+            "not neat: call LayoutSchematic {{\"sheet_id\":\"{id}\"}}, then schematic_readability again"
+        );
+    }
+    let of = |s: Severity| r.report.findings.iter().find(move |f| f.severity == s);
+    match of(Severity::Error).or(of(Severity::Warning)) {
+        Some(f) => format!(
+            "not neat: {} {}. {}",
+            f.rule_id,
+            f.message,
+            f.suggested_fix.as_deref().unwrap_or_default()
+        ),
+        None => "nothing to judge yet: place and connect the parts first".into(),
+    }
+}
+
 /// `schematic_readability`. A run over every sheet is saved as evidence (`sch-rNNNNNN.json`); a
 /// single sheet is not, because it does not speak for the revision.
 pub(crate) fn readability(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
@@ -330,6 +361,7 @@ pub(crate) fn readability(engine: &mut Engine, args: &Value) -> Result<Value, Fa
         m.insert("rules_evaluated".into(), json!(r.report.rules.len()));
         m.insert("evidence_path".into(), json!(path));
         m.insert("units".into(), json!(UNITS));
+        m.insert("next".into(), json!(next_call(engine.project(), &r)));
     }
     Ok(v)
 }

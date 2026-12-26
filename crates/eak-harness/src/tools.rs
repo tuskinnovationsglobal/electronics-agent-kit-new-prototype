@@ -1637,6 +1637,7 @@ fn sheets(p: &Project) -> Value {
 
 fn list_symbols(p: &Project) -> Value {
     let nl = netlist::build(p);
+    let served = eak_engineering::decoupling::served_pins(p, &nl);
     let symbols: Vec<Value> = p
         .schematic
         .symbols
@@ -1665,6 +1666,7 @@ fn list_symbols(p: &Project) -> Value {
                 "id": s.id, "refdes": s.refdes, "value": s.value,
                 "component_id": s.component_id, "sheet_id": s.sheet_id,
                 "position": s.position, "rotation": s.rotation, "pins": pins,
+                "serves": served.get(&s.id),
             })
         })
         .collect();

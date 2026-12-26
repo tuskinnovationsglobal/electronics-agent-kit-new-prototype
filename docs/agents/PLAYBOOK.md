@@ -44,7 +44,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 - Bring each external supply and its ground in through a connector; a power port (`LabelPin` with kind power) only names the rail.
 - Account for every pin: wired, labelled or `SetNoConnect`. Tie resets, enables and straps to a defined level.
 - State the intended net of each pin in the `intent` of `design_plan`; `design_validate` reads it back.
-- Run `LayoutSchematic` (`TidySheet` on a sheet with buses), then render, look, and run readability and ERC.
+- Run `LayoutSchematic` per sheet, follow its warnings, render, look, run readability and ERC until `neat` is true.
 - Look at the picture as a reviewer: can you follow the signal, and would you sign it?
 
 ## 5. Verified schematic, then PCB
@@ -107,7 +107,8 @@ Work in this order; planes first keeps ground tracks short.
 - SCH-003 overlapping bodies, SCH-004 wire through a body: move the part, then redraw the wire.
 - SCH-006 to SCH-010 slanted wires, text collisions, stacked labels: run the layout tool, then nudge.
 - SCH-011 label-only: replace labels inside a block with wires.
-- SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves.
+- SCH-012 floating part, SCH-013 distant decoupling: move it to the circuit it serves. A capacitor drawn at the wrong IC: `SetServedPin`, then `LayoutSchematic`.
+- SCH-017 lopsided sheet, SCH-018 no titles, SCH-019 ragged row, SCH-020 detour, SCH-021 crystal on labels: run `LayoutSchematic` on that sheet.
 - SCH-015 crowded: one function per sheet.
 - SCH-016 a pin, port or label touches another net: the drawing shows a connection that does not exist. Move it one grid step away; run `LayoutSchematic` when there are several.
 

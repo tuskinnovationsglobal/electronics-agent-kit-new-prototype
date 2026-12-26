@@ -8,7 +8,7 @@ use eak_core::geom::{
 use eak_core::land_check::{self, Level};
 use eak_core::*;
 use eak_engineering::circuit_blocks::CircuitBlock;
-use eak_engineering::{netlist, placer, route_rules, router, schematic_draw};
+use eak_engineering::{decoupling, netlist, placer, route_rules, router, schematic_draw};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -145,9 +145,9 @@ pub enum Command {
     ReorderSheets {
         sheet_ids: Vec<Id>,
     },
-    /// Arrange all symbols on a sheet onto a non-overlapping 2.54 mm grid. Wires and labels
-    /// follow or are drawn again; where no clean wire fits, net labels replace it. Refused,
-    /// with nothing changed, when the symbols do not fit or the netlist would differ.
+    /// `LayoutSchematic` (ADR-0112). On a sheet with buses, which that does not take, arrange the
+    /// symbols on a 2.54 mm grid; wires and labels follow or are drawn again. Refused, with
+    /// nothing changed, when the symbols do not fit or the netlist would differ.
     TidySheet {
         #[serde(default)]
         sheet_id: Option<Id>,
@@ -172,8 +172,8 @@ pub enum Command {
     },
     /// Place and wire a sheet again from its netlist (ADR-0076): functional blocks, decoupling
     /// capacitors beside the pins they serve, orthogonal wires, labels and power ports on stubs.
-    /// Refused, with nothing changed, when it does not fit the sheet, the sheet has buses or the
-    /// netlist would differ.
+    /// It takes a larger sheet or adds sheets when the parts need them (ADR-0112). Refused, with
+    /// nothing changed, when the sheet has buses or the netlist would differ.
     LayoutSchematic {
         #[serde(default)]
         sheet_id: Option<Id>,
@@ -314,6 +314,14 @@ pub enum Command {
         field: SymbolField,
         #[serde(default)]
         placement: Option<FieldPlacement>,
+    },
+    /// Record the pin a decoupling capacitor serves, or null to forget it (ADR-0113). The pin must
+    /// be on the supply net of the capacitor. Connectivity does not change; `LayoutSchematic`
+    /// draws the capacitor there.
+    SetServedPin {
+        capacitor_id: Id,
+        #[serde(default)]
+        serves: Option<ServedPin>,
     },
     /// Draw a named bus (`D[0..7]`, `{SDA,SCL}`) as a polyline. A bus is not a conductor:
     /// members connect through named wires on bus entries (ADR-0040).
@@ -993,6 +1001,7 @@ impl Command {
             | SetPowerPortStyle { .. }
             | SetFieldVisibility { .. }
             | SetFieldPlacement { .. }
+            | SetServedPin { .. }
             | SetNetLabelOrientation { .. }
             | SetSheetSize { .. }
             | AddSheetGraphic { .. }
@@ -1933,8 +1942,13 @@ fn connectivity_proof(p: &Project) -> Vec<String> {
 /// Tracks and vias a caller places itself are accepted wherever they are, so that an agent or
 /// script can place and then check; the routing rules they break come back as warnings.
 pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
+    let nets = connects(cmd).then(|| netlist::build(p));
     let before = moved_symbol(cmd).map(|id| (p.clone(), BTreeSet::from([id.clone()])));
     let mut done = apply_step(p, cmd)?;
+    if let Some(nets) = nets {
+        let found = joined_nets(&nets, p, picks_the_place(cmd))?;
+        done.warnings.extend(found);
+    }
     // In a batch the pins may be joined by an earlier step, so there it is only a warning.
     if matches!(cmd, Command::ConnectPins { .. }) && done.created.is_empty() {
         return Err(CommandError::NothingTo(done.warnings.join("; ")));
@@ -1955,6 +1969,73 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         done.warnings.extend(found);
     }
     Ok(done)
+}
+
+/// Whether a command places something that can touch the pins and wires of the schematic.
+fn connects(cmd: &Command) -> bool {
+    use Command::*;
+    match cmd {
+        AddWire { .. } | AddNetLabel { .. } => true,
+        Batch { commands, .. } => commands.iter().any(connects),
+        _ => picks_the_place(cmd),
+    }
+}
+
+/// Whether EAK or a coordinate decides what a command touches, and no hand on the drawing.
+fn picks_the_place(cmd: &Command) -> bool {
+    use Command::*;
+    match cmd {
+        PlaceSymbol { .. } | LabelPin { .. } | ConnectPins { .. } => true,
+        Batch { commands, .. } => commands.iter().any(picks_the_place),
+        _ => false,
+    }
+}
+
+/// Nets with names of their own that a command made one, usually because a stub or a part landed on
+/// a foreign pin. A supply joined with a ground refuses the command, any other pair is a warning.
+fn joined_nets(
+    before: &netlist::Netlist,
+    p: &Project,
+    refuse: bool,
+) -> Result<Vec<String>, CommandError> {
+    use crate::schematic_layout::named_like_a_supply;
+    use schematic_draw::looks_like_ground;
+    let known: BTreeSet<&String> = before.nets.values().flat_map(|n| &n.label_names).collect();
+    let mut warnings = vec![];
+    for net in netlist::build(p).nets.values() {
+        let old = |n: &&String| known.contains(*n);
+        let names: Vec<&String> = net.label_names.iter().filter(old).collect();
+        let was_one = |n: &netlist::Net| names.iter().all(|x| n.label_names.contains(*x));
+        if net.label_names.len() < 2 || names.len() >= 2 && before.nets.values().any(was_one) {
+            continue;
+        }
+        let base = |n: &String| n.rsplit('/').next().unwrap_or_default().to_string();
+        let all: BTreeSet<String> = net.label_names.iter().map(base).collect();
+        let ground = all.iter().find(|n| looks_like_ground(n));
+        let supply = all
+            .iter()
+            .find(|n| named_like_a_supply(n) && !looks_like_ground(n));
+        let mut at: Vec<String> = net
+            .pins
+            .iter()
+            .map(|q| format!("{}.{}", q.refdes, q.pin))
+            .collect();
+        at.sort();
+        at.truncate(6);
+        let list: Vec<&str> = all.iter().map(String::as_str).collect();
+        let what = format!("{} become ONE net at {}", list.join(" and "), at.join(", "));
+        if refuse && ground.is_some() && supply.is_some() {
+            return Err(CommandError::Precondition(format!(
+                "this shorts a supply to ground: {what}. A label stub, wire or part touches a pin of the other net; place the parts further apart, then repeat. Nothing was changed"
+            )));
+        }
+        if all.len() > 1 {
+            warnings.push(format!(
+                "{what}. If that is not intended, a stub, wire or part touches a foreign pin: Undo, place the parts further apart and repeat"
+            ));
+        }
+    }
+    Ok(warnings)
 }
 
 /// The symbol whose pins a command moves on the sheet.
@@ -2564,6 +2645,9 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             p.schematic
                 .no_connects
                 .retain(|_, n| &n.symbol_id != symbol_id);
+            p.schematic
+                .serves
+                .retain(|cap, at| cap != symbol_id && &at.symbol_id != symbol_id);
             let fps: Vec<Id> = p
                 .pcb
                 .footprints
@@ -3027,6 +3111,53 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             match placement {
                 Some(f) => s.field_placement.insert(*field, *f),
                 None => s.field_placement.remove(field),
+            };
+        }
+        SetServedPin {
+            capacitor_id,
+            serves,
+        } => {
+            let cap = symbol(p, capacitor_id)?;
+            let refdes = cap.refdes.clone();
+            if !decoupling::is_capacitor(p, cap) {
+                return Err(CommandError::Invalid(format!(
+                    "served pin: {refdes} is not a two-pin capacitor"
+                )));
+            }
+            if p.schematic.serves.get(capacitor_id) == serves.as_ref() {
+                return Err(CommandError::NothingTo(format!(
+                    "served pin: {refdes} is already recorded that way"
+                )));
+            }
+            if let Some(at) = serves {
+                let part = symbol(p, &at.symbol_id)?;
+                let name = format!("{}.{}", part.refdes, at.pin);
+                p.library[&part.component_id]
+                    .pin(&at.pin)
+                    .ok_or_else(|| CommandError::NotFound(format!("pin {name}")))?;
+                if decoupling::is_capacitor(p, part) {
+                    return Err(CommandError::Invalid(format!(
+                        "served pin: {} is a capacitor too; name the pin of the part it decouples",
+                        part.refdes
+                    )));
+                }
+                let nl = netlist::build(p);
+                let Some((_, net)) = decoupling::supply_side(p, &nl, capacitor_id) else {
+                    return Err(CommandError::Precondition(format!(
+                        "served pin: {refdes} is not between a supply and a ground; connect it first"
+                    )));
+                };
+                let other = nl.pin_net.get(&(at.symbol_id.clone(), at.pin.clone()));
+                if other.map(String::as_str) != Some(net) {
+                    return Err(CommandError::Precondition(format!(
+                        "served pin: {name} is on {}, but {refdes} is on {net}; name a pin on {net}",
+                        other.map_or("no net", String::as_str)
+                    )));
+                }
+            }
+            match serves {
+                Some(at) => p.schematic.serves.insert(capacitor_id.clone(), at.clone()),
+                None => p.schematic.serves.remove(capacitor_id),
             };
         }
         SetNetLabelOrientation {
