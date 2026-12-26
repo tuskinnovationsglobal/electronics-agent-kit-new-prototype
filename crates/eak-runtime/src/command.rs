@@ -3797,8 +3797,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
             let mut around: Option<Rect> = None;
             for id in &ids {
                 let fp = p.pcb.footprints.get(*id);
-                let fp =
-                    fp.ok_or_else(|| CommandError::NotFound(format!("footprint {id}")))?;
+                let fp = fp.ok_or_else(|| CommandError::NotFound(format!("footprint {id}")))?;
                 if fp.locked {
                     return Err(CommandError::Precondition(format!(
                         "{} is locked; nothing was moved",
