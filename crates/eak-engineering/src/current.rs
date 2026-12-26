@@ -817,8 +817,9 @@ fn settle(
     // Whether the copper as a whole can pass the current, whatever way it takes.
     let (mut g, nodes) = built.take().unwrap_or_else(|| graph(p, mine, pours));
     let places = |g: &mut Graph, e: &End, amps: f64| -> Vec<(usize, f64)> {
-        let node = |pad: &String| nodes.get(&(ItemKind::Pad, e.part.as_str(), pad.as_str()));
-        let pads: Vec<usize> = e.pads.iter().filter_map(node).copied().collect();
+        let part = e.part.as_str();
+        let keys = e.pads.iter().map(|pad| (ItemKind::Pad, part, pad.as_str()));
+        let pads: Vec<usize> = keys.filter_map(|key| nodes.get(&key).copied()).collect();
         if !e.joined {
             let each = amps / pads.len().max(1) as f64;
             return pads.into_iter().map(|k| (k, each)).collect();

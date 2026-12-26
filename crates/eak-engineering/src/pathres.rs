@@ -552,7 +552,6 @@ pub(crate) fn resistors(
 /// Copper network of `net` and the resistance from its source to each sink pad.
 pub fn net_path(p: &Project, net: &str) -> Result<NetPath, PathError> {
     let c = &p.constraints;
-    let st = &p.pcb.board.stackup;
     let ambient = c
         .ambient_temp_c
         .ok_or_else(|| unknown("missing input: ambient temperature"))?;
