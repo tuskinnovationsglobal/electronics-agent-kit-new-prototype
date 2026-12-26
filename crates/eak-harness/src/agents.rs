@@ -5,7 +5,7 @@
 
 use crate::context::CallContext;
 use crate::proposal::ApplyMode;
-use crate::tools::{props, str_schema, Category, ErrorCode, Fail};
+use crate::tools::{props, str_schema, ErrorCode, Fail};
 use eak_terminal::api::{default_api_file, request, NOT_RUNNING};
 use serde_json::{json, Value};
 use std::io::Read;
