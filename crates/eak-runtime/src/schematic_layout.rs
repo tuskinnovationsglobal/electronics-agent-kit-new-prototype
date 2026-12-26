@@ -34,7 +34,7 @@ const G: Nm = 1_270_000;
 const G_MM: f64 = 1.27;
 /// Free space between a new symbol and anything else, mm. The next one is used when a block has
 /// no room for all its labels with the first.
-const GAPS: [f64; 4] = [1.0, 1.8, 3.2, 5.6];
+const GAPS: [f64; 6] = [1.0, 1.8, 3.2, 5.6, 0.4, 9.0];
 /// Free space between the symbol of a port and the wires, pins and parts of other nets, mm.
 const CLEAR: f64 = 0.3;
 /// Free space between the blocks of one unit, mm.
@@ -294,7 +294,7 @@ fn draw_again(p: &mut Project, sheet: &Id, may_split: bool) -> Result<Applied, C
         )));
     };
 
-    let mut warnings = vec![];
+    let mut warnings = joined_supplies(&before);
     let crowded: BTreeSet<&str> = canvases
         .iter()
         .flat_map(|c| &c.crowded)
@@ -343,6 +343,25 @@ fn draw_again(p: &mut Project, sheet: &Id, may_split: bool) -> Result<Applied, C
         warnings,
         route: None,
     })
+}
+
+/// Nets that a ground and a supply both name: pins or labels that touch by accident, as when a
+/// part was dropped on another one. The layout keeps such a net as it is.
+fn joined_supplies(nets: &Netlist) -> Vec<String> {
+    let mut v = vec![];
+    for n in nets.nets.values() {
+        let base = |l: &String| l.rsplit('/').next().unwrap_or_default().to_string();
+        let names: BTreeSet<String> = n.label_names.iter().map(base).collect();
+        let ground = names.iter().find(|l| draw::looks_like_ground(l));
+        let supply = names.iter().find(|l| named_like_a_supply(l));
+        if let (Some(g), Some(s)) = (ground, supply) {
+            v.push(format!(
+                "layout: {g} and {s} are ONE net ({} pins). Parts or labels were probably placed on top of each other; Undo to before that, place them apart and connect again",
+                n.pins.len()
+            ));
+        }
+    }
+    v
 }
 
 /// Text height of a function's title, mm.
@@ -1877,7 +1896,8 @@ impl<'a> Ctx<'a> {
         let frame = frame.inflate(window * G);
         let mut out = vec![];
         let across = |r: Rotation| matches!(r, Rotation::R0 | Rotation::R180);
-        let lines: Vec<&Put> = c.placed.iter().skip(1).collect();
+        let small = |q: &&Put| self.parts[q.part].nets.len() == 2;
+        let lines: Vec<&Put> = c.placed.iter().filter(small).collect();
         for (k, (pose, o)) in poses.iter().enumerate() {
             let reach: Vec<Point> = o.tips.iter().map(|(at, d)| step(*at, *d, 1)).collect();
             let hull = o.hull();

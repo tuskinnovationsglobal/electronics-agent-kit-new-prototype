@@ -20,16 +20,57 @@ pub(crate) struct Cell {
     pub h: f64,
 }
 
-struct Column {
+/// Cells side by side in a column, with the height of the tallest.
+struct Row {
     cells: Vec<usize>,
-    x: f64,
     w: f64,
-    /// Height of the cells with the least gap between them.
     h: f64,
 }
 
+struct Column {
+    cells: Vec<usize>,
+    rows: Vec<Row>,
+    x: f64,
+    w: f64,
+    /// Height of the rows with the least gap between them.
+    h: f64,
+}
+
+impl Column {
+    /// The cells in order in a column at `x` as wide as the widest of them; narrow ones share a
+    /// row.
+    fn of(cells: &[Cell], ids: Vec<usize>, x: f64) -> Column {
+        let w = ids.iter().map(|&i| cells[i].w).fold(0.0, f64::max);
+        let mut rows: Vec<Row> = vec![];
+        for &i in &ids {
+            let c = cells[i];
+            match rows.last_mut() {
+                Some(r) if r.w + GAP + c.w <= w => {
+                    r.w += GAP + c.w;
+                    r.h = r.h.max(c.h);
+                    r.cells.push(i);
+                }
+                _ => rows.push(Row {
+                    cells: vec![i],
+                    w: c.w,
+                    h: c.h,
+                }),
+            }
+        }
+        let gaps = GAP * (rows.len() as f64 - 1.0);
+        let h = rows.iter().map(|r| r.h).sum::<f64>() + gaps;
+        Column {
+            cells: ids,
+            rows,
+            x,
+            w,
+            h,
+        }
+    }
+}
+
 /// The frame of every cell, or `None` when they do not fit in `area` clear of the title `block`
-/// and what is `fixed` on the sheet. Frames in a column have one width.
+/// and what is `fixed` on the sheet. The rows of a column have one width.
 pub(crate) fn arrange(
     cells: &[Cell],
     area: Bounds,
@@ -88,25 +129,20 @@ fn columns(
 ) -> Option<Vec<Column>> {
     let mut out: Vec<Column> = vec![];
     for &i in order {
-        let c = cells[i];
         if let Some(last) = out.last_mut() {
-            let (w, h) = (last.w.max(c.w), last.h + GAP + c.h);
-            if h <= limit.min(room(area, block, last.x, w)) {
-                (last.w, last.h) = (w, h);
-                last.cells.push(i);
+            let ids = last.cells.iter().copied().chain([i]).collect();
+            let more = Column::of(cells, ids, last.x);
+            if more.h <= limit.min(room(area, block, more.x, more.w)) {
+                *last = more;
                 continue;
             }
         }
         let x = out.last().map_or(area.x0, |l| l.x + l.w + GAP);
-        if c.h > room(area, block, x, c.w) {
+        let next = Column::of(cells, vec![i], x);
+        if next.h > room(area, block, x, next.w) {
             return None;
         }
-        out.push(Column {
-            cells: vec![i],
-            x,
-            w: c.w,
-            h: c.h,
-        });
+        out.push(next);
     }
     Some(out)
 }
@@ -130,7 +166,7 @@ fn spread(cells: &[Cell], columns: &[Column], area: Bounds, block: Bounds) -> Ve
     let mut at = vec![];
     for c in columns {
         let room = room(area, block, x, c.w);
-        let gaps = c.cells.len() as f64 - 1.0;
+        let gaps = c.rows.len() as f64 - 1.0;
         let free = (tallest.min(room) - c.h).max(0.0);
         let open = if gaps > 0.0 {
             (free / gaps).min(GAP_MAX - GAP)
@@ -144,14 +180,21 @@ fn spread(cells: &[Cell], columns: &[Column], area: Bounds, block: Bounds) -> Ve
     frames(cells, columns, &at, area.y1 - down.max(0.0))
 }
 
-/// The frames of columns that start at `at` (left edge, gap between cells) and hang from `top`.
+/// The frames of columns that start at `at` (left edge, gap between rows) and hang from `top`. The
+/// cells of a row share its spare width and have one height.
 fn frames(cells: &[Cell], columns: &[Column], at: &[(f64, f64)], top: f64) -> Vec<Bounds> {
     let mut out = vec![Bounds::new(0.0, 0.0, 0.0, 0.0); cells.len()];
     for (c, (x, gap)) in columns.iter().zip(at) {
         let mut y = top;
-        for &i in &c.cells {
-            out[i] = Bounds::new(*x, y - cells[i].h, x + c.w, y);
-            y -= cells[i].h + gap;
+        for r in &c.rows {
+            let more = (c.w - r.w) / r.cells.len() as f64;
+            let mut left = *x;
+            for &i in &r.cells {
+                let right = left + cells[i].w + more;
+                out[i] = Bounds::new(left, y - r.h, right, y);
+                left = right + GAP;
+            }
+            y -= r.h + gap;
         }
     }
     out
@@ -195,6 +238,19 @@ mod tests {
         assert!(all.x1 - all.x0 > 0.6 * (AREA.x1 - AREA.x0), "{all:?}");
         let (left, right) = (all.x0 - AREA.x0, AREA.x1 - all.x1);
         assert!((left - right).abs() < 1.0, "not centred: {all:?}");
+    }
+
+    #[test]
+    fn narrow_functions_share_a_row_under_a_wide_one() {
+        let cells = [
+            cell(1, 120.0, 80.0),
+            cell(2, 50.0, 30.0),
+            cell(2, 50.0, 40.0),
+        ];
+        let f = arrange(&cells, AREA, BLOCK, &[]).expect("they fit");
+        apart(&f);
+        assert_eq!((f[1].y0, f[1].y1), (f[2].y0, f[2].y1));
+        assert!((f[1].x0 - f[0].x0).abs() < 0.01 && (f[2].x1 - f[0].x1).abs() < 0.01);
     }
 
     #[test]

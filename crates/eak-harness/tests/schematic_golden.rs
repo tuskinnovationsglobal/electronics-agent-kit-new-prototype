@@ -29,11 +29,22 @@ impl Agent {
     fn new(name: &str) -> Agent {
         let e = Engine::in_memory(Project::new(name));
         let sheet = e.project().first_sheet_id().unwrap().clone();
-        Agent {
+        let mut a = Agent {
             e,
             sheet,
             placed: 0,
-        }
+        };
+        a.size(1200, 840);
+        a
+    }
+
+    /// Parts are dropped on a large sheet, clear of each other: pins that touch are connected.
+    fn size(&mut self, width: Nm, height: Nm) {
+        self.run(C::SetSheetSize {
+            sheet_id: self.sheet.clone(),
+            width: width * 1_000_000,
+            height: height * 1_000_000,
+        });
     }
 
     fn run(&mut self, command: C) -> CommandResponse {
@@ -51,6 +62,7 @@ impl Agent {
         let made = self.run(C::AddSheet { name: name.into() });
         self.sheet = made.created[0].clone();
         self.placed = 0;
+        self.size(1200, 840);
     }
 
     fn block(&mut self, block: Value, nets: &[(&str, &str)]) {
@@ -68,12 +80,12 @@ impl Agent {
 
     /// Drop a part anywhere and put a label on each pin; `!` marks a pin as not connected.
     fn part(&mut self, refdes: &str, component: &str, value: &str, pins: &[(&str, &str)]) {
-        let (column, row) = ((self.placed % 8) as f64, (self.placed / 8 % 5) as f64);
+        let (column, row) = ((self.placed % 24) as f64, (self.placed / 24) as f64);
         self.placed += 1;
         let made = self.run(C::PlaceSymbol {
             sheet_id: Some(self.sheet.clone()),
             component_id: component.into(),
-            position: Point::mm(20.32 + 33.02 * column, 190.5 - 38.1 * row),
+            position: Point::mm(30.48 + 45.72 * column, 330.2 - 50.8 * row),
             rotation: Rotation::R0,
             refdes: Some(refdes.into()),
             value: (!value.is_empty()).then(|| value.into()),
@@ -121,6 +133,8 @@ fn drawn_as_expected(name: &str, mut a: Agent) {
         all.iter().map(|s| s.id.clone()).collect()
     };
     for sheet_id in sheets {
+        a.sheet = sheet_id.clone();
+        a.size(297, 210);
         let r = a.run(C::LayoutSchematic {
             sheet_id: Some(sheet_id),
         });
@@ -430,6 +444,7 @@ fn a_crowded_sheet() {
 #[test]
 fn every_part_stands_in_the_frame_of_its_function() {
     let mut a = usb_mcu_board();
+    a.size(297, 210);
     a.run(C::LayoutSchematic { sheet_id: None });
     let p = a.e.project().clone();
     let frames: Vec<draw::Bounds> = draw::draw_sheet(&p, None)

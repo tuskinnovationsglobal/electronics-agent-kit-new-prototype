@@ -621,15 +621,37 @@ fn tidy_never_spoils_a_sheet_that_is_laid_out() {
 fn capacitors_of_one_supply_stand_in_a_row() {
     let p = laid_out(mcu(41.0));
     let at = |c: &str| p.schematic.symbols[&format!("sym_{c}")].position;
-    let row: Vec<Point> = ["C1", "C2", "C3"].map(at).to_vec();
+    let row: Vec<Point> = ["C1", "C3", "C4"].map(at).to_vec();
     assert!(row.iter().all(|q| q.y == row[0].y), "{row:?}");
     assert_eq!(row[1].x - row[0].x, row[2].x - row[1].x, "{row:?}");
 }
 
 #[test]
+fn a_ground_shorted_to_a_supply_is_named() {
+    let mut d = ldo(40.0);
+    // Dropped on the output capacitor the wrong way round.
+    d.part("C9", "C_0805", "10u");
+    let at = d.p.schematic.symbols["sym_C2"].position;
+    let c9 = d.p.schematic.symbols.get_mut("sym_C9").unwrap();
+    c9.position = at;
+    c9.rotation = Rotation::R180;
+    d.power("GND", &["C9.2"]);
+    let sheet = d.sheet.clone();
+    let mut e = Engine::in_memory(d.p);
+    let r = layout(&mut e, &sheet);
+    let told = |w: &String| w.contains("GND and +3V3 are ONE net");
+    assert!(
+        r.warnings.iter().any(told),
+        "{:?} {:?}",
+        r.warnings,
+        r.error
+    );
+}
+
+#[test]
 fn what_does_not_fit_moves_to_larger_and_more_sheets() {
     let mut d = Draw::new(40.0);
-    for i in 0..60 {
+    for i in 0..150 {
         d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
         d.net("BUS", &[&format!("U{i}.5")]);
     }
@@ -653,7 +675,7 @@ fn what_does_not_fit_moves_to_larger_and_more_sheets() {
     assert_eq!(report.report.errors, 0);
     // A local name holds the parts together: one larger sheet.
     let mut d = Draw::new(40.0);
-    for i in 0..60 {
+    for i in 0..150 {
         d.part(&format!("U{i}"), "ATTINY85_SOIC-8", "ATtiny85");
         d.net("BUS", &[&format!("U{i}.5")]);
     }
