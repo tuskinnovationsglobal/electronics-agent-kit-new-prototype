@@ -747,7 +747,9 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     opts.vias_in_pads |= p.manufacturing.vias_filled_capped;
     opts.deadline = Instant::now().checked_add(Duration::from_secs(opts.max_seconds));
     let mut first: BTreeSet<String> = BTreeSet::new();
+    let begun = Instant::now();
     let (mut run, mut open) = settle(p, &opts, &first);
+    let took = begun.elapsed();
     // Another order is worth less than a second search of the same size.
     opts.effort = (opts.effort / 4).max(1);
     if run.nets.is_empty() {
@@ -760,7 +762,10 @@ fn route_board(p: &Project, opts: &RouterOptions) -> RouteResult {
     for _ in 0..RETRIES {
         let known = first.len();
         first.extend(last.iter().map(|(net, _)| net.clone()));
-        let spent = run.result.effort_exhausted || opts.late();
+        // A run that would be cut short is no better, and makes the result depend on the machine.
+        let end = Instant::now().checked_add(took);
+        let short = opts.deadline.zip(end).is_some_and(|(d, end)| end > d);
+        let spent = run.result.effort_exhausted || short;
         if open.is_empty() || spent || first.len() == known || first.len() == run.nets.len() {
             break;
         }
@@ -2431,7 +2436,9 @@ fn unhide(g: &mut Grid, env: &Env, hidden: &BTreeSet<String>, placed: &[&Placed]
         let Some(l) = stack.index_of(it.layer) else {
             continue;
         };
-        let mask = freed.entry(l).or_insert_with(|| vec![false; env.outside.len()]);
+        let mask = freed
+            .entry(l)
+            .or_insert_with(|| vec![false; env.outside.len()]);
         for i in g.cells(&it.shape, env.inflate[l]) {
             if !env.outside[i] {
                 mask[i] = true;

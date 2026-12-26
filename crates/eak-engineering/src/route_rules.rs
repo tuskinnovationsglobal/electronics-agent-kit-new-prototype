@@ -90,9 +90,8 @@ impl<'a> FanOut<'a> {
         });
         let share = near.sum::<f64>() / length;
         let alone = beside.iter().map(|(own, other)| {
-            let lone = |x: &&(CopperLayer, Point, Point, Nm)| {
-                coupled_along(&[**x], other, gap).0 < 0.5
-            };
+            let lone =
+                |x: &&(CopperLayer, Point, Point, Nm)| coupled_along(&[**x], other, gap).0 < 0.5;
             longest_chain(own.iter().filter(lone).map(|x| (x.0, x.1, x.2)).collect())
         });
         (share, alone.fold(0.0, f64::max))

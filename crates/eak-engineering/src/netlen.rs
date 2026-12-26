@@ -56,7 +56,9 @@ pub fn track_delays(stack: &Stackup) -> Vec<f64> {
         i if i == last => 0.475 * er(i - 1) + 0.67,
         i => (er(i - 1) + er(i)) / 2.0,
     };
-    (0..=last).map(|i| of(i).sqrt() * VACUUM_PS_PER_MM).collect()
+    (0..=last)
+        .map(|i| of(i).sqrt() * VACUUM_PS_PER_MM)
+        .collect()
 }
 
 impl Speed {

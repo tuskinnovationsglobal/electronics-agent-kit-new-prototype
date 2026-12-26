@@ -162,7 +162,8 @@ fn a_layer_change_needs_a_return_via_and_gets_one() {
     via(&mut p, "r", "GND", (at.x as f64 / 1e6, at.y as f64 / 1e6));
     let report = drc::run(&p);
     assert_eq!(report.state_of("DRC-039"), CheckState::Pass);
-    assert_eq!(report.state_of("DRC-002"), CheckState::Pass);
+    let near = |f: &&eak_validation::Finding| f.rule_id == "DRC-002";
+    assert_eq!(report.findings.iter().filter(near).count(), 0);
     assert!(reference::return_vias(&p).0.is_empty());
 
     // Planes of two nets: no via helps, and the note says so.

@@ -84,7 +84,11 @@ pub(crate) fn check_groups(
     let mut unknown = vec![];
     for (base, nets) in undeclared_groups(p) {
         let paths: Vec<NetPaths> = nets.iter().map(|n| NetPaths::of(p, copper, n)).collect();
-        let ps: Vec<f64> = lengths(&paths).into_iter().flatten().map(|x| x.ps).collect();
+        let ps: Vec<f64> = lengths(&paths)
+            .into_iter()
+            .flatten()
+            .map(|x| x.ps)
+            .collect();
         let most = ps.iter().copied().fold(0.0, f64::max);
         let least = ps.iter().copied().fold(most, f64::min);
         let msg = format!(

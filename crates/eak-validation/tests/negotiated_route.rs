@@ -738,7 +738,9 @@ fn a_usb_c_pair_stays_coupled_through_its_esd_array() {
             assert!(pair.fully_routed && !pair.layers.is_empty(), "{seen}");
             // The report says of the coupled length what DRC-037 says, and nothing else is unmet.
             let done = commit(&p, &res);
-            let apart = vec![router::PairUnmet::Coupling; count(&done, "DRC-037")];
+            let found = drc::run(&done).findings.into_iter();
+            let apart = found.filter(|f| f.rule_id == "DRC-037" && f.message.contains("coupled"));
+            let apart = vec![router::PairUnmet::Coupling; apart.count()];
             assert_eq!(pair.unmet, apart, "{seen}");
             assert_eq!(count(&done, "DRC-024"), 0);
         }
@@ -949,11 +951,20 @@ fn balls_with_room_between_them_fan_out_beside_the_ball() {
 #[test]
 fn a_current_no_track_can_carry_asks_for_a_pour() {
     let mut p = empty("bms", 60.0, 40.0, layers(2, &[]));
-    let ends = [(10.0, 20.0, "BAT"), (50.0, 20.0, "BAT"), (10.0, 24.0, "SIG")];
+    let ends = [
+        (10.0, 20.0, "BAT"),
+        (50.0, 20.0, "BAT"),
+        (10.0, 24.0, "SIG"),
+    ];
     pads(&mut p, "J1", Side::Top, (3.0, 3.0), &ends);
     p.constraints.net_currents_a.insert("BAT".into(), 40.0);
     let res = default_route(&p);
-    let f = &res.outcomes.iter().find(|o| o.net == "BAT").unwrap().failures[0];
+    let f = &res
+        .outcomes
+        .iter()
+        .find(|o| o.net == "BAT")
+        .unwrap()
+        .failures[0];
     assert_eq!(f.reason, FailReason::PourNeeded, "{f:?}");
     let pour = f.pour.as_ref().unwrap();
     assert!(pour.width > 3_000_000 && pour.vias > 1, "{pour:?}");
@@ -1087,7 +1098,11 @@ fn a_wide_net_among_old_tracks_does_not_hang() {
         let (x, y) = (5.0 + 45.0 * (k % 2) as f64, 5.0 + 0.7 * k as f64);
         let track = Track {
             id: format!("old{k}"),
-            layer: if k % 3 == 0 { CopperLayer::Bottom } else { CopperLayer::Top },
+            layer: if k % 3 == 0 {
+                CopperLayer::Bottom
+            } else {
+                CopperLayer::Top
+            },
             width: 250_000,
             a: Point::mm(x, y),
             b: Point::mm(x + 40.0, y),
@@ -1177,8 +1192,20 @@ fn a_pair_changes_layer_with_both_members_or_not_at_all() {
 fn a_length_group_is_judged_by_its_timing_budget() {
     let mut p = empty("timing", 50.0, 20.0, layers(2, &[]));
     for (net, y, end) in [("CLK", 5.0, 25.0), ("D0", 10.0, 35.0)] {
-        pads(&mut p, &format!("U_{net}"), Side::Top, (0.6, 0.6), &[(5.0, y, net)]);
-        pads(&mut p, &format!("J_{net}"), Side::Top, (0.6, 0.6), &[(end, y, net)]);
+        pads(
+            &mut p,
+            &format!("U_{net}"),
+            Side::Top,
+            (0.6, 0.6),
+            &[(5.0, y, net)],
+        );
+        pads(
+            &mut p,
+            &format!("J_{net}"),
+            Side::Top,
+            (0.6, 0.6),
+            &[(end, y, net)],
+        );
         let track = piece(net, CopperLayer::Top, net, y, (5.0, end));
         p.pcb.tracks.insert(net.into(), track);
     }
@@ -1244,7 +1271,11 @@ fn a_filled_via_on_a_land_narrower_than_itself_is_an_error() {
         p.pcb.vias.insert(id.into(), via);
     }
     let report = drc::run(&p);
-    let found: Vec<_> = report.findings.iter().filter(|f| f.rule_id == "DRC-036").collect();
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "DRC-036")
+        .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].objects[0], "narrow");
 }

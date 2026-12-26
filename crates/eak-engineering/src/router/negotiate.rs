@@ -2042,7 +2042,8 @@ impl<'a> Router<'a> {
         if self.env.opts.late() {
             return fail(
                 FailReason::BudgetExhausted,
-                "BUDGET_EXHAUSTED: no path was found, and the time limit left none to find out why".into(),
+                "BUDGET_EXHAUSTED: no path was found, and the time limit left none to find out why"
+                    .into(),
             );
         }
         let k = self.jobs[j].profile;
