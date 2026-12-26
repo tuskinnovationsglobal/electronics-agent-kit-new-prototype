@@ -300,6 +300,12 @@ g.pad { color: var(--c-via); }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(-4px); } }
 
+/* Saved export: above the dialog that started it, and low in the side dock, where it covers neither
+   the dialogs' buttons nor the reports' */
+.export-notice { position: fixed; left: calc(var(--w-rail) + var(--s-1)); bottom: calc(var(--h-bar) + var(--s-3)); z-index: var(--z-modal); width: 256px; display: grid; gap: var(--s-1); padding: var(--s-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: var(--shadow); }
+.export-notice p { margin: 0; }
+.export-notice-path { overflow-wrap: anywhere; user-select: text; }
+
 /* Model settings */
 .modal-backdrop { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: start center; padding: var(--s-3); overflow: auto; z-index: var(--z-modal); }
 .modal { width: min(720px, 100%); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-2); padding: var(--s-2); display: grid; gap: var(--s-1); box-shadow: var(--shadow); }

@@ -2,9 +2,7 @@
 //! through its own harness endpoint handler, stores edits as a proposal without moving the
 //! project; the person's review, export, apply and discard commands then act on it.
 
-use eak_desktop::proposal::{
-    proposal_apply, proposal_discard, proposal_export, proposal_list, proposal_review,
-};
+use eak_desktop::proposal::{proposal_apply, proposal_discard, proposal_list, proposal_review};
 use eak_desktop::*;
 use eak_harness::endpoint::Request;
 use eak_harness::proposal::ApplyMode;
@@ -84,9 +82,9 @@ fn the_person_reviews_exports_and_applies_a_proposal_as_one_undo_step() {
     let bad = proposal_review(&s, &pid, Some(vec![7])).unwrap();
     assert!(bad.problem.is_some());
 
-    // Export saves the engine's review as evidence; nothing is applied.
-    let path = proposal_export(&s, &pid, Some(vec![1])).unwrap();
-    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    // The exported report is the engine's review; nothing is applied.
+    let ready = eak_desktop::exports::proposal_report(&s, &pid, Some(vec![1])).unwrap();
+    let saved: Value = serde_json::from_slice(&ready.package.files[0].1).unwrap();
     assert_eq!(saved["kind"], "proposal_review");
     assert_eq!(saved["review"]["selected"], json!([1]));
     assert_eq!(current_project(&s).unwrap().project.revision, 0);

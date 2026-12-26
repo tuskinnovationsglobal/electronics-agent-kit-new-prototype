@@ -67,30 +67,26 @@ pub fn proposal_discard(s: &Session, id: &str) -> Result<Value, String> {
     })?
 }
 
-/// Save EAK's review of the selection as `evidence/proposal-<id>-rNNNNNN.json` and return the
-/// path. The review is recomputed here, so the file is the engine's, not the UI's.
-pub fn proposal_export(s: &Session, id: &str, steps: Option<Vec<usize>>) -> Result<String, String> {
-    let steps = checked(steps)?;
-    s.with_engine(|e| {
-        let review = proposal::review(e, id, steps.as_deref()).map_err(|err| err.to_string())?;
-        if e.dir().is_none() {
-            return Err("this project has no folder, so the review cannot be saved".to_string());
-        }
-        let report = serde_json::json!({
-            "kind": "proposal_review",
-            "review": review,
-            "note": "EAK's review of an agent proposal; nothing was applied by exporting it",
-        });
-        let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
-        e.save_evidence(&format!("proposal-{id}"), &json)
-            .map(|p| p.display().to_string())
-            .ok_or_else(|| "the review could not be saved".to_string())
-    })?
+/// EAK's review of the selection as the JSON of the review report, and the revision it speaks for.
+/// The review is recomputed here, so the report is the engine's, not the UI's. Nothing is written.
+pub fn report_json(
+    s: &Session,
+    id: &str,
+    steps: Option<Vec<usize>>,
+) -> Result<(String, u64), String> {
+    let review = proposal_review(s, id, steps)?;
+    let report = serde_json::json!({
+        "kind": "proposal_review",
+        "review": review,
+        "note": "EAK's review of an agent proposal; nothing was applied by exporting it",
+    });
+    let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
+    Ok((json, review.current_revision))
 }
 
 /// Tauri command wrappers: argument decoding only, no logic. Listing is an interactive read
-/// (P0); a review runs ERC and DRC on copies (P2, like a check); apply, discard and export write
-/// (P1, never queued behind checks).
+/// (P0); a review runs ERC and DRC on copies (P2, like a check); apply and discard write (P1,
+/// never queued behind checks). The export command is in `exports.rs`.
 pub mod cmd {
     use crate::cmd::blocking;
     use crate::resources::Priority;
@@ -131,18 +127,6 @@ pub mod cmd {
     #[tauri::command(rename_all = "snake_case")]
     pub async fn proposal_discard(app: AppHandle, id: String) -> Result<Value, String> {
         blocking(app, Priority::P1, move |s| super::proposal_discard(s, &id)).await
-    }
-
-    #[tauri::command(rename_all = "snake_case")]
-    pub async fn proposal_export(
-        app: AppHandle,
-        id: String,
-        steps: Option<Vec<usize>>,
-    ) -> Result<String, String> {
-        blocking(app, Priority::P1, move |s| {
-            super::proposal_export(s, &id, steps)
-        })
-        .await
     }
 }
 

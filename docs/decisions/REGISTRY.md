@@ -31,6 +31,7 @@ gap in the numbers needs a change to that check first.
   0086 (#245), 0087 (branch `fable/hs-sizing`), 0088 (current intent), 0089 (branch `fable/hs-skew`), 0090 to 0098 (#232), 0099 (branch `fable/hs-length-groups`), 0100 (branch `fable/hs-protect`), 0103 (#287), 0110 (isolation domains), 0112 (schematic neatness, #272), 0113 (served pin, #272), 0114 (branch `fable/hs-protect`).
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0115:** sign-in without a key (#269).
+- **ADR 0120:** exports ask where to save (desktop).
 - **ADR 0121:** real courtyards, hollow bodies and pad sides (branch `fable/r1-courtyard-shapes`).
 - **ADR 0128:** causes, origin and size of check reports (branch `fable/r8-finding-causes`).
 - **ADR 0130:** impedance between two dielectrics, declared pin use, converter outputs, value tolerance (engine stream R10).

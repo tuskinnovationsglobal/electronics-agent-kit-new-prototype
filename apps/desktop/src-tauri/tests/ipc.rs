@@ -19,6 +19,15 @@ fn session() -> Session {
     Session::new(Index::in_memory())
 }
 
+/// Save a prepared export as the window does, with `chosen` as the answer of the dialog.
+fn save<T>(s: &Session, ready: exports::Prepared<T>, chosen: PathBuf) -> export_save::Saved<T> {
+    let done = export_save::ExportState::load(None)
+        .save(&ready.package, None, |_| Ok(Some(chosen)))
+        .unwrap()
+        .unwrap();
+    exports::record(s, ready, done)
+}
+
 fn path(d: &std::path::Path) -> String {
     d.display().to_string()
 }
@@ -478,8 +487,57 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
     assert_eq!(dfm.report.revision, snap.project.revision);
     assert!(dfm.evidence_path.is_some());
 
-    let out = export_manufacturing(&s).unwrap();
-    let names: Vec<&str> = out.manifest.files.iter().map(|f| f.name.as_str()).collect();
+    // The outer pin of each resistor is open, an ERC error: no fabrication file, and no dialog,
+    // because a refused export has nothing to save. The reports are kept for the person to read.
+    assert!(erc.report.errors > 0);
+    let refused = exports::fabrication(&s).err().unwrap();
+    assert!(refused.contains("ERC"), "{refused}");
+    assert!(refused.contains("not even as a draft"), "{refused}");
+    assert!(!d.join("output").exists());
+    assert_eq!(saved_checks(&s).unwrap().len(), 3);
+
+    close_project(&s).unwrap();
+    let again = open_project(&s, &path(&d), false).unwrap();
+    assert_eq!(again.project.revision, snap.project.revision);
+    assert_eq!(again.project.pcb.footprints.len(), 2);
+    close_project(&s).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// ADR-0120: the package goes to a new folder where the person chose, says DRAFT in its name, and the
+/// project keeps the same files. Cancelling leaves the project as it was.
+#[test]
+fn a_fabrication_export_goes_where_the_person_chose_and_the_project_keeps_a_copy() {
+    let d = tmpdir("fabrication");
+    {
+        let mut e = Engine::create(&d, "Routed").unwrap();
+        fixtures::build_schematic(&mut e).unwrap();
+        fixtures::build_pcb(&mut e).unwrap();
+    }
+    let s = session();
+    let snap = open_project(&s, &path(&d), false).unwrap();
+    let ready = exports::fabrication(&s).unwrap();
+    let cancelled = export_save::ExportState::load(None)
+        .save(&ready.package, None, |_| Ok(None))
+        .unwrap();
+    assert!(cancelled.is_none());
+    assert!(!d.join("output").exists() && saved_checks(&s).unwrap().is_empty());
+
+    let away = tmpdir("fabrication-away");
+    std::fs::create_dir_all(&away).unwrap();
+    let out = save(&s, ready, away.clone());
+    assert_eq!(out.note, None);
+    let made = PathBuf::from(&out.path);
+    let rev = snap.project.revision;
+    assert_eq!(
+        made,
+        away.join(format!(
+            "{}-gerbers-rev{rev}-DRAFT-not-for-fabrication",
+            export_save::safe_name(&snap.project.name)
+        ))
+    );
+    let manifest = &out.result.manifest;
+    let names: Vec<&str> = manifest.files.iter().map(|f| f.name.as_str()).collect();
     for ext in [
         ".gtl",
         ".gbl",
@@ -492,29 +550,40 @@ fn editor_flow_places_wires_routes_and_exports_gerbers() {
     ] {
         assert!(names.iter().any(|n| n.ends_with(ext)), "missing {ext}");
     }
-    let checks: Vec<&str> = out.reports.iter().map(|r| r.check.as_str()).collect();
+    let checks: Vec<&str> = out
+        .result
+        .reports
+        .iter()
+        .map(|r| r.check.as_str())
+        .collect();
     assert_eq!(checks, ["ERC", "DRC", "MECH", "DFM"]);
-    assert!(out.manifest.gates.iter().any(|g| g.check == "DFM"));
-    assert!(std::path::Path::new(&out.out_dir)
-        .join("manifest.json")
-        .exists());
-    assert!(
-        eak_manufacturing::verify_package(std::path::Path::new(&out.out_dir))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(!out
-        .manifest
-        .statement
-        .to_lowercase()
-        .contains("manufacturing-ready claim: yes"));
+    assert!(manifest.gates.iter().any(|g| g.check == "DFM"));
+    let copy = d.join("output").join(format!("rev-{rev}"));
+    assert_eq!(out.record_dir, Some(path(&copy)));
+    for dir in [&made, &copy] {
+        assert!(eak_manufacturing::verify_package(dir).unwrap().is_empty());
+    }
+    assert_eq!(saved_checks(&s).unwrap().len(), 3);
 
-    close_project(&s).unwrap();
-    let again = open_project(&s, &path(&d), false).unwrap();
-    assert_eq!(again.project.revision, snap.project.revision);
-    assert_eq!(again.project.pcb.footprints.len(), 2);
+    // The project moves on while the dialog is open: the file is saved, the note says what is not.
+    let ready = exports::findings(
+        &s,
+        Check::Erc,
+        eak_manufacturing::findings_export::FindingsFormat::Csv,
+    )
+    .unwrap();
+    let r = execute_command(&s, rev, C::SetProjectName { name: "v2".into() }).unwrap();
+    assert!(r.accepted, "{:?}", r.error);
+    let late = save(&s, ready, away.join("erc.csv"));
+    assert!(away.join("erc.csv").is_file());
+    assert!(late.note.unwrap().contains("the project changed"));
+
+    assert!(exports::view_image(&s, b"MZ".to_vec()).is_err());
+    let png = exports::view_image(&s, b"\x89PNG\r\n\x1a\nrest".to_vec()).unwrap();
+    assert_eq!(png.package.files[0].0, PathBuf::from("v2-board-3d.png"));
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&away);
 }
 
 /// D3: the BOM dialog's preview and export, and the schematic/netlist documents, each in its
@@ -564,7 +633,9 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
     assert_eq!(preview.headers, ["Ref", "Quantity"]);
     assert_eq!(preview.rows.len(), 2);
 
-    let bom = export_bom(
+    let away = tmpdir("outputs-away");
+    std::fs::create_dir_all(&away).unwrap();
+    let ready = exports::bom(
         &s,
         BomRequest {
             config: config.clone(),
@@ -572,6 +643,18 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
         },
     )
     .unwrap();
+    assert_eq!(
+        ready.package.target,
+        export_save::Target::File {
+            name: "Outputs-BOM.xlsx".into(),
+            ext: "xlsx".into()
+        }
+    );
+    let saved = save(&s, ready, away.join("parts.xlsx"));
+    assert!(std::fs::read(away.join("parts.xlsx"))
+        .unwrap()
+        .starts_with(b"PK"));
+    let bom = saved.result;
     assert!(bom.out_dir.ends_with("bom"), "{}", bom.out_dir);
     assert_eq!(bom.manifest.revision, 2);
     assert_eq!(bom.manifest.status, eak_manufacturing::PackageStatus::Draft);
@@ -589,17 +672,51 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
     let json = std::fs::read_to_string(dir.join(&saved.name)).unwrap();
     assert_eq!(BomConfig::from_json(&json).unwrap(), config);
 
-    let docs = export_documents(
+    // One document is one file, with its own type; the start of the file says it is that type.
+    let one = |pdf, svg, png| OutputRequest {
+        schematic_pdf: pdf,
+        schematic_svg: svg,
+        schematic_png: png,
+        ..OutputRequest::default()
+    };
+    for (request, ext, magic) in [
+        (one(true, false, false), "pdf", &b"%PDF"[..]),
+        (one(false, true, false), "svg", &b"<"[..]),
+        (one(false, false, true), "png", &b"\x89PNG\r\n\x1a\n"[..]),
+    ] {
+        let ready = exports::documents(&s, request).unwrap();
+        let export_save::Target::File { name, ext: filter } = &ready.package.target else {
+            panic!("{ext}: not a single file");
+        };
+        assert_eq!(filter, ext);
+        assert!(
+            name.starts_with("Outputs-") && name.ends_with(ext),
+            "{name}"
+        );
+        let file = away.join(format!("mine.{ext}"));
+        save(&s, ready, file.clone());
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(bytes.starts_with(magic), "{ext}");
+        assert!(ext != "svg" || String::from_utf8_lossy(&bytes).contains("<svg"));
+    }
+    let ready = exports::documents(
         &s,
         OutputRequest {
             schematic_pdf: true,
             schematic_svg: true,
+            schematic_png: true,
             ipc_d_356: true,
             netlist_json: true,
             ..OutputRequest::default()
         },
     )
     .unwrap();
+    let docs = save(&s, ready, away.clone()).result;
+    assert!(away
+        .join("Outputs-documents-rev2")
+        .join("manifest.json")
+        .is_file());
+    let _ = std::fs::remove_dir_all(&away);
     assert!(docs.out_dir.ends_with("documents"), "{}", docs.out_dir);
     let kinds: Vec<&str> = docs
         .manifest
@@ -607,7 +724,7 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
         .iter()
         .map(|f| f.kind.as_str())
         .collect();
-    assert_eq!(kinds, ["pdf", "svg", "ipc-d-356", "netlist-json"]);
+    assert_eq!(kinds, ["pdf", "svg", "png", "ipc-d-356", "netlist-json"]);
     assert!(docs
         .manifest
         .blocking_reasons
@@ -620,7 +737,7 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
             .unwrap()
             .is_empty()
     );
-    assert!(export_documents(&s, OutputRequest::default()).is_err());
+    assert!(exports::documents(&s, OutputRequest::default()).is_err());
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -628,10 +745,11 @@ fn bom_and_document_exports_are_revision_bound_and_draft() {
 #[test]
 fn export_without_outline_or_project_fails_loudly() {
     let s = session();
-    assert!(export_manufacturing(&s).is_err());
+    assert!(exports::fabrication(&s).is_err());
     let d = tmpdir("noexport");
     create_project(&s, &path(&d), "No outline").unwrap();
-    assert!(export_manufacturing(&s).unwrap_err().contains("outline"));
+    let e = exports::fabrication(&s).err().unwrap();
+    assert!(e.contains("outline"), "{e}");
     close_project(&s).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -1088,10 +1206,13 @@ fn findings_export_writes_the_engine_report_for_the_current_revision() {
     assert!(r.accepted, "{:?}", r.error);
     let rev = current_project(&s).unwrap().project.revision;
 
-    let csv = export_findings(&s, Check::Erc, FindingsFormat::Csv).unwrap();
+    let findings = d.join("output").join(format!("rev-{rev}")).join("findings");
+    let ready = exports::findings(&s, Check::Erc, FindingsFormat::Csv).unwrap();
+    assert!(!findings.exists());
+    let csv_path = d.join("mine.csv");
+    let csv = save(&s, ready, csv_path.clone());
     assert_eq!(csv.result.report.revision, rev);
-    let csv_path = PathBuf::from(&csv.path);
-    assert!(csv_path.starts_with(d.join("output").join(format!("rev-{rev}")).join("findings")));
+    assert!(findings.join("erc-findings.csv").is_file());
     let text = std::fs::read_to_string(&csv_path).unwrap();
     assert_eq!(text.lines().count(), csv.result.report.findings.len() + 1);
     assert!(
@@ -1101,7 +1222,8 @@ fn findings_export_writes_the_engine_report_for_the_current_revision() {
     // The export is a check run: its evidence is recorded too.
     assert!(PathBuf::from(csv.result.evidence_path.unwrap()).exists());
 
-    let json = export_findings(&s, Check::Drc, FindingsFormat::Json).unwrap();
+    let ready = exports::findings(&s, Check::Drc, FindingsFormat::Json).unwrap();
+    let json = save(&s, ready, d.join("mine.json"));
     let back: eak_validation::Report =
         serde_json::from_str(&std::fs::read_to_string(&json.path).unwrap()).unwrap();
     assert_eq!(back.check, "DRC");
