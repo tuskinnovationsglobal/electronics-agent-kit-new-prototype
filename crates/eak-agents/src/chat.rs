@@ -401,10 +401,8 @@ fn run_once(
             ]));
         }
     }
-    out.auth_failed = out
-        .error
-        .as_deref()
-        .is_some_and(|e| auth_failed || reads_unauthorized(e));
+    let said = out.error.as_deref().unwrap_or("");
+    out.auth_failed = !said.is_empty() && (auth_failed || reads_unauthorized(said));
     // A session that cannot be resumed fails before it starts.
     out.session_lost = out.error.is_some() && turn.resume.is_some() && out.session_id.is_none();
     Ok((out, None))

@@ -518,7 +518,7 @@ describe("Agents workspace: starting to work (ADR-0075)", () => {
     expect(sent().map((c) => c.args.own_sign_in)).toEqual([false, true]);
     expect(sent()[1].args).toMatchObject({ prompt: "What is a via?", without_tools: true });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "Claude Code could not sign in" })).toBeNull());
-    expect(shown()).toBe("Claude Code · own sign-in, without the API key variable");
+    expect(chip().options[0].textContent).toBe("Claude Code · own sign-in, without the API key variable");
   });
 
   it("a chosen agent is preselected again the next time", async () => {
