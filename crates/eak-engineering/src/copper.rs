@@ -366,7 +366,7 @@ impl ZoneFill {
         n * (self.pitch as f64 / 1e6).powi(2)
     }
     /// The raster's extent: every filled cell lies inside it.
-    fn bbox(&self) -> Rect {
+    pub fn bbox(&self) -> Rect {
         let (w, h) = (self.cols as Nm * self.pitch, self.rows as Nm * self.pitch);
         Rect {
             min: self.origin,
