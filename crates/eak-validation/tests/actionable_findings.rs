@@ -444,7 +444,7 @@ fn zone_and_failed_current_findings_carry_locations() {
     }
 }
 
-/// ADR-0103: a power port names a rail and does not feed it. The connector does, without any
+/// ADR-0105: a power port names a rail and does not feed it. The connector does, without any
 /// port; when it is gone ERC-003 fires although the port is still drawn.
 #[test]
 fn a_power_port_is_not_a_source() {

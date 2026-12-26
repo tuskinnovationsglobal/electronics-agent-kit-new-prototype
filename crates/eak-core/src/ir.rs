@@ -489,7 +489,7 @@ pub enum LabelKind {
     /// Ordinary net label.
     #[default]
     Net,
-    /// Power port: names a supply net and draws it as a port. It is no source (ADR-0103).
+    /// Power port: names a supply net and draws it as a port. It is no source (ADR-0105).
     Power,
 }
 

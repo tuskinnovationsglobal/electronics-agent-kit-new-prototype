@@ -599,7 +599,7 @@ pub(crate) fn release_data(p: &Project) -> Vec<Step> {
     out
 }
 
-/// Warnings that hold the PCB gate (ADR-0103).
+/// Warnings that hold the PCB gate (ADR-0105).
 fn holds_like_an_error(f: &Finding) -> bool {
     eak_intelligence::stage::HOLDING.contains(&f.rule_id.as_str())
 }

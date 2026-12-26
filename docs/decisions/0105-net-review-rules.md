@@ -1,4 +1,4 @@
-# ADR-0103: Supplies have a source, names reach two pins, microcontrollers can be programmed
+# ADR-0105: Supplies have a source, names reach two pins, microcontrollers can be programmed
 
 Status: accepted (2026-12-26). Changes ERC-003, ERC-004 and ERC-014 (ADR-0046) and the power port of ADR-0030.
 

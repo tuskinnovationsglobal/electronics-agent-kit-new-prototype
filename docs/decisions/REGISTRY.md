@@ -31,7 +31,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0071 and 0074** were set aside and not used. Leave them empty.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
-- **ADR 0103:** ERC-034, ERC-035 and supply sources (agent harness).
+- **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 
 ## Open pull-request stacks

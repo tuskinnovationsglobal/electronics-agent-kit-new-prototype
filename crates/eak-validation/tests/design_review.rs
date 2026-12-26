@@ -448,7 +448,7 @@ fn erc_032_wants_a_resistance_in_series_with_an_led() {
     unknown(&b.done(), "ERC-032", "leaves through J1");
 }
 
-// ---- ERC-003, ERC-004, ERC-014, ERC-034, ERC-035 (ADR-0103)
+// ---- ERC-003, ERC-004, ERC-014, ERC-034, ERC-035 (ADR-0105)
 
 /// `component` with some pins retyped.
 fn retyped(b: &mut Board, base: &str, id: &str, names: &str, types: &[PinType]) {

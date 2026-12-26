@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 /// Gate in front of `SyncSchematicToPcb`.
 pub const PCB_SYNC: &str = "pcb_sync";
 /// Warnings that hold the PCB gate like errors: a net that goes nowhere, and a board nobody can
-/// program (ADR-0103). They stay warnings while the schematic is being drawn.
+/// program (ADR-0105). They stay warnings while the schematic is being drawn.
 pub const HOLDING: [&str; 2] = ["ERC-034", "ERC-035"];
 /// Findings quoted in a refusal message.
 const QUOTED: usize = 3;

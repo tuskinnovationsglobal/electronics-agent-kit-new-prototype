@@ -1,4 +1,4 @@
-//! What a schematic review looks for net by net (ADR-0103): whether a supply really comes from
+//! What a schematic review looks for net by net (ADR-0105): whether a supply really comes from
 //! somewhere (ERC-003), names that reach a single pin (ERC-034), and a microcontroller that nobody
 //! can program (ERC-035).
 
@@ -19,13 +19,13 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
             "ERC-034",
             "Name that reaches one pin",
             "a named net has at least two pins, or a no-connect marker on its only pin",
-            "EAK (ADR-0103)",
+            "EAK (ADR-0105)",
         ),
         rule(
             "ERC-035",
             "Programming access",
             "each microcontroller has a debug, programming, UART or USB pin on a connector or a test point, directly or through one series part or interface chip",
-            "EAK (ADR-0103)",
+            "EAK (ADR-0105)",
         ),
     ]
 }

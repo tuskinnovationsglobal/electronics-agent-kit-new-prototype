@@ -202,7 +202,7 @@ pub fn run(p: &Project) -> Report {
             .iter()
             .filter(|p| p.electrical_type == PinType::PowerIn)
             .collect();
-        // A power port names a rail; it does not feed it (ADR-0103). Ground is the reference.
+        // A power port names a rail; it does not feed it (ADR-0105). Ground is the reference.
         let reference = is_ground_net(&net.name) && net.has_power_port;
         if !power_in.is_empty() && connected && !reference && !crate::nets::driven(p, &nl, net) {
             f.push(
