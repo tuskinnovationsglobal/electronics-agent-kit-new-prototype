@@ -33,7 +33,7 @@ Your tool list is the core set. `find_tools` searches the rest, `describe_tool` 
 
 - Use `search_parts` and `describe_part`.
 - Check pin numbers, footprint, ratings and provenance against the datasheet. Derate capacitors and semiconductors.
-- If the library lacks a part, `import_kicad_part` adds one from files the person supplies. With a datasheet at hand, `UpsertComponentDefinition` creates one: run `validate_component_definition` first and name the datasheet page in `provenance`. Both stay unverified until a person reviews them. Never substitute a similar part silently, and never raise a rating to pass a check.
+- If the library lacks a part, `import_kicad_part` adds one from the KiCad library on this machine (`kicad_symbol`, as `search_parts` lists it) or from files; read the `losses`. With a datasheet, `UpsertComponentDefinition` creates one: name the page in `provenance`. Both stay unverified until a person reviews them. Never substitute a part silently or raise a rating to pass a check.
 
 ## 4. Schematic, one block at a time
 

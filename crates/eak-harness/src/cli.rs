@@ -53,8 +53,10 @@ COMMANDS:
   render-board [VIEW]           draw the board to SVG and PNG files (top, bottom, all, layers,
                                 layer:F.Cu, ...; default top, bottom and all)
   readability [SHEET]           schematic readability report (SCH-001..016, neat, score)
-  parts [WORDS...]              search library parts (words, all must match)
+  parts [WORDS...]              search library parts (words, all must match); when none does, the
+                                KiCad library installed on this machine is searched too
   part <ID>                     one part: pins, pads, ratings, verification status
+  import-kicad <REV> <LIB:NAME> add a part of the installed KiCad library, unverified
   import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]
                                 add a part from a .kicad_sym and a .kicad_mod file to the
                                 project library, unverified; ARGS_JSON holds the other
@@ -363,6 +365,13 @@ pub fn main_with(args: Vec<String>) -> i32 {
         "part" => match a(1) {
             Some(id) => ("describe_part".into(), json!({"component_id": id})),
             None => return usage("part <ID>"),
+        },
+        "import-kicad" if rest.len() == 3 => match a(1).and_then(|s| s.parse::<u64>().ok()) {
+            Some(rev) => (
+                crate::parts::IMPORT.into(),
+                json!({"expected_revision": rev, "kicad_symbol": a(2)}),
+            ),
+            None => return usage("import-kicad <REV> <LIB:NAME>"),
         },
         "import-kicad" => {
             let how = "import-kicad <REV> <SYM> <MOD> <LICENCE> <SOURCE> [ARGS_JSON|-]";
