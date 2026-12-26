@@ -6,7 +6,11 @@
 
 use crate::command::Command as C;
 use crate::engine::{Actor, CommandRequest, CommandResponse, Engine};
-use eak_core::{CopperLayer, Enclosure, Id, LabelKind, Point, Rating, Rotation, ViaSpanRule};
+use eak_core::{
+    CopperLayer, Enclosure, Id, LabelKind, PadKind, Point, Rating, Rotation, ViaSpanRule,
+};
+use eak_engineering::copper::{self, CopperItem, ItemKind};
+use eak_engineering::pad_via::PadVias;
 
 pub struct Builder<'a> {
     pub engine: &'a mut Engine,
@@ -54,6 +58,52 @@ impl Builder<'_> {
             power_style: None,
         })
         .map(|_| ())
+    }
+}
+
+impl Builder<'_> {
+    /// A via with a short track beside every surface-mount ground pad of the ICs and capacitors:
+    /// the autorouter leaves them up to 6 mm of track from the pour (DRC-042).
+    fn ground_vias(&mut self) -> Result<(), String> {
+        let p = self.engine.project();
+        let smd = |i: &CopperItem| {
+            let fp = p.pcb.footprints.get(&i.object_id)?;
+            let pads = &p.library.get(&fp.component_id)?.footprint.pads;
+            let pad = pads.iter().find(|pad| pad.number == i.sub)?;
+            (pad.kind == PadKind::Smd && fp.refdes.starts_with(['C', 'U']))
+                .then(|| (fp.refdes.clone(), i.sub.clone()))
+        };
+        let mut pads: Vec<((String, String), CopperItem)> = copper::items(p)
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::Pad && i.net == "GND")
+            .filter_map(|i| Some((smd(&i)?, i)))
+            .collect();
+        // By name: the ids that order the footprints are random.
+        pads.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, pad) in pads {
+            let p = self.engine.project();
+            let items = copper::items(p);
+            let via = PadVias::new(p, &items)
+                .beside(&pad, |_| true)
+                .ok_or(format!("no room for a ground via at {name:?}"))?;
+            self.run(C::AddVia {
+                position: via.at,
+                net: "GND".into(),
+                drill: Some(via.drill),
+                diameter: Some(via.diameter),
+                from: None,
+                to: None,
+            })?;
+            self.run(C::AddTrack {
+                layer: pad.layer,
+                a: via.from,
+                b: via.at,
+                width: Some(via.width),
+                net: "GND".into(),
+                arc_deg: None,
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -210,6 +260,7 @@ pub fn build_pcb_layers(engine: &mut Engine, copper_layers: u8) -> Result<Vec<St
         ],
         clearance: Some(300_000),
     })?;
+    b.ground_vias()?;
     if copper_layers >= 4 {
         let last_inner = CopperLayer::Inner(copper_layers - 2);
         let board = vec![

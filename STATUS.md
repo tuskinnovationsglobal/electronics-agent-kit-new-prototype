@@ -53,7 +53,7 @@ ERC, DRC, DFM, MECH and SRC rule tables). Every report lists its own rules, `not
 
 | ERC | DRC | DFM | MECH | SRC (sourcing) | FP (footprint) | PP (pin-to-pad) | SCH (readability) |
 |---|---|---|---|---|---|---|---|
-| 35 | 41 | 11 | 5 | 12 | 9 | 5 | 15 |
+| 35 | 47 | 12 | 5 | 12 | 9 | 5 | 15 |
 
 Free IDs: [docs/decisions/REGISTRY.md](docs/decisions/REGISTRY.md).
 

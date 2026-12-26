@@ -1104,6 +1104,14 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let iec_unknown = crate::requirements::iec_creepage_clearance(p, &mut f);
     let thermal_unknown = crate::requirements::thermal_power_density(p, &mut f);
     let req_trace = crate::requirements::trace_requirements(p, &mut f);
+    // DRC-042..047: planes, screw heads, thermal vias, connector marking and pour edges (ADR-0111).
+    let taps = crate::plane_return::Taps::new(p, geo);
+    let return_unknown = crate::plane_return::check(p, geo, &taps, &mut f);
+    crate::plane_webs::check(p, geo, &mut f);
+    let hardware_unknown = crate::hardware_room::check(p, geo, &mut f);
+    let pads_unknown = crate::thermal_pads::check(p, geo, &taps, &mut f);
+    let marking_unknown = crate::connector_text::check(p, &mut f);
+    crate::via_on_pour::check(p, geo, &mut f);
 
     let mut rules = vec![
         rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
@@ -1212,6 +1220,12 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     rules.push(crate::reference::rule_info(p));
     rules.push(crate::protected::rule_info());
     rules.push(crate::pairs::group_rule());
+    rules.push(crate::plane_return::rule_info());
+    rules.push(crate::plane_webs::rule_info());
+    rules.push(crate::hardware_room::rule_info());
+    rules.push(crate::thermal_pads::rule_info());
+    rules.push(crate::connector_text::rule_info());
+    rules.push(crate::via_on_pour::rule_info());
     let not_implemented = vec![
         "Signal integrity beyond the checks of declared pairs and net classes with a target impedance (DRC-024 to 026, DRC-031, DRC-037, DRC-039): crosstalk, reflections, via stubs, losses and timing".into(),
         "DC voltage drop through copper zones (DRC-028 leaves a net with a pour UNKNOWN)".into(),
@@ -1227,7 +1241,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         ),
     ];
     let mut limitations: Vec<String> = vec![
-        "Zone fill connectivity is evaluated on a 0.1 mm raster; necks narrower than the raster may be misjudged".into(),
+        "Zone fill is a 0.1 mm raster: a neck narrower than the minimum track width does not connect, and its width is known to within one raster step".into(),
         "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet; pads of power parts carrying 2 A or more connect solidly); vias and tracks connect solidly".into(),
         "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
         "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
@@ -1243,6 +1257,11 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));
     limitations.extend(undeclared_nets_not_evaluated(p));
+    limitations.extend(crate::plane_return::limitations());
+    limitations.push(crate::plane_webs::limitation());
+    limitations.push(crate::hardware_room::limitation());
+    limitations.push(crate::thermal_pads::limitation());
+    limitations.push(crate::connector_text::limitation());
     limitations.extend(crate::current::limitations(&currents, &carried));
     let (no_current, no_voltage) = undeclared_nets(p, items);
     let mut report = Report::new("DRC", p, rules, f, not_implemented, limitations);
@@ -1279,6 +1298,16 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
     if let Some(why) = iec_unknown {
         report = report.degrade("DRC-029", CheckState::Unknown, &why);
+    }
+    for (rule, why) in [
+        (crate::plane_return::RULE, return_unknown),
+        (crate::hardware_room::RULE, hardware_unknown),
+        (crate::thermal_pads::RULE, pads_unknown),
+        (crate::connector_text::RULE, marking_unknown),
+    ] {
+        if let Some(why) = why {
+            report = report.degrade(rule, CheckState::Unknown, &why);
+        }
     }
     if let Some(why) = thermal_unknown {
         report = report.degrade("DRC-030", CheckState::Unknown, &why);
