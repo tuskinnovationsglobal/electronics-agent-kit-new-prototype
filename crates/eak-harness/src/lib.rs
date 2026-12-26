@@ -46,6 +46,7 @@ pub mod eyes;
 pub mod intake;
 pub mod intel;
 pub mod kicad_export;
+pub mod kicad_stock;
 pub mod knowledge;
 pub mod listing;
 pub mod mcp;
