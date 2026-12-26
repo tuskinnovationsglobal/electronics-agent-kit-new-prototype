@@ -7,7 +7,9 @@ use crate::report::{finding, rule, Bound, Finding, RuleInfo, Severity::*};
 use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, DiffPairRule, Nm, Point, Project, Track};
 use eak_engineering::impedance::{coupled_tracks, track_gap as gap};
+use eak_engineering::copper::CopperItem;
 use eak_engineering::pair_rules;
+use eak_engineering::route_rules::FanOut;
 use eak_engineering::router::{coupled_share, MIN_COUPLED_PCT};
 use std::collections::BTreeMap;
 
@@ -29,7 +31,7 @@ pub(crate) fn rules() -> Vec<RuleInfo> {
         rule(
             "DRC-026",
             "Differential pair impedance",
-            "each coupled positive-member track (a negative track on its layer within twice the declared gap, else twice its width): Zdiff from its width, that gap and the stack-up, within the declared target ± tolerance (±10 % when undeclared); and a declared width and gap that meet the target on at least one signal layer",
+            "each coupled positive-member track farther than 1.8 mm from a pad (a negative track on its layer within twice the declared gap, else twice its width): Zdiff from its width, that gap and the stack-up, within the declared target ± tolerance (±10 % when undeclared); and a declared width and gap that meet the target on at least one signal layer",
             "IPC-2141A eq. 4-9 / 4-10 estimates via eak_engineering::impedance (typically within ±10 % of a field solver); the fabricator's controlled-impedance stack-up is authoritative",
         ),
         rule(
@@ -46,11 +48,16 @@ fn tracks<'a>(p: &'a Project, net: &str) -> Vec<&'a Track> {
 }
 
 /// DRC-024..026 findings for every declared pair, and per rule why a pair was not evaluated.
-pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Vec<(&'static str, String)> {
+pub(crate) fn check(
+    p: &Project,
+    copper: &[CopperItem],
+    f: &mut Vec<Finding>,
+) -> Vec<(&'static str, String)> {
+    let fan_out = FanOut::new(copper);
     let mut unknown: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for pair in &p.constraints.diff_pairs {
         let mut note = |r: &'static str, w: String| unknown.entry(r).or_default().push(w);
-        check_pair(p, pair, f, &mut note);
+        check_pair(p, &fan_out, pair, f, &mut note);
     }
     unknown
         .into_iter()
@@ -60,6 +67,7 @@ pub(crate) fn check(p: &Project, f: &mut Vec<Finding>) -> Vec<(&'static str, Str
 
 fn check_pair(
     p: &Project,
+    fan_out: &FanOut,
     pair: &DiffPairRule,
     f: &mut Vec<Finding>,
     note: &mut impl FnMut(&'static str, String),
@@ -173,6 +181,8 @@ fn check_pair(
         note("DRC-026", format!("{name}: no target impedance declared"));
         return;
     };
+    // The fan-out at the pads has no controlled impedance: the members come together there.
+    let pos: Vec<&Track> = pos.into_iter().filter(|t| !fan_out.holds(t)).collect();
     let coupled = coupled_tracks(&p.pcb.board.stackup, pair.gap, &pos, &neg);
     let none = coupled.is_empty();
     for (a, b, est) in coupled {
@@ -207,7 +217,7 @@ fn check_pair(
         }
     }
     if none {
-        let why = format!("{name}: no coupled segment (the members never run side by side)");
+        let why = format!("{name}: no coupled segment outside the fan-out at the pads");
         note("DRC-026", why);
     }
 }

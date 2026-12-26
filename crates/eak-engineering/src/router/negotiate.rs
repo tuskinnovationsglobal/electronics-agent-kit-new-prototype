@@ -149,6 +149,8 @@ struct Profile {
     group: usize,
     /// Track width per stack-up plane.
     widths: Vec<Nm>,
+    /// Narrower track that may leave an outer pad the full width does not fit out of (0: none).
+    neck: Nm,
     /// Vias this profile may use: the through via first, then the allowed spans.
     spans: Vec<SpanRule>,
     /// The vias may touch SMD pads.
@@ -314,6 +316,8 @@ struct Port {
     cost: u32,
     /// Off-grid stub: from the pad centre to (not including) the grid point.
     stub: Vec<Point>,
+    /// The stub is as narrow as `Profile::neck`.
+    neck: bool,
 }
 
 /// A port of a cluster: piece and index of its port, or `NONE` for a point of an earlier leg.
@@ -331,11 +335,23 @@ struct Leg {
     /// Group the leg started from.
     group: usize,
     segs: Vec<(usize, Point, Point)>,
+    /// Tracks as narrow as `Profile::neck`.
+    necks: Vec<(usize, Point, Point)>,
     /// Via point and index into the profile's spans.
     vias: Vec<(Point, usize)>,
     /// Grid states later connections of the net may start from or end at.
     states: Vec<u32>,
 }
+
+impl Leg {
+    fn necks_as(&self, width: Nm) -> Vec<(usize, Point, Point, Nm)> {
+        let necks = self.necks.iter();
+        necks.map(|&(l, a, b)| (l, a, b, width)).collect()
+    }
+}
+
+/// The off-grid points of a port, and whether the way over them is a neck.
+type Stub = (Vec<Point>, bool);
 
 /// One track or via, for exact conflict checks and for the maps.
 #[derive(Clone)]
@@ -1006,6 +1022,7 @@ impl<'a> Router<'a> {
             let p = Profile {
                 group: env.rules.of(net),
                 widths: env.widths(net),
+                neck: s.neck_or_none(),
                 spans: spans_of(env, s),
                 on_pads: env.on_pads.allows(net),
             };
@@ -1225,22 +1242,29 @@ impl<'a> Router<'a> {
         let Some(slot) = self.slot_of[q.plane] else {
             return vec![];
         };
-        let width = self.profiles[job.profile].widths[q.plane];
+        let profile = &self.profiles[job.profile];
+        let widths = (profile.widths[q.plane], profile.neck);
         ports_of(
             (self.env, self.fixed, &self.world),
             (slot, q),
-            (job.id, &job.net, width),
+            (job.id, &job.net, widths),
             &track[slot],
         )
     }
 
     /// Whether a stub of job `j` on plane `l` (from a pad to grid point `end`) is too close to a
     /// route of this run. The maps only answer that for grid points.
-    fn stub_clash(&self, j: usize, l: usize, stub: &[Point], end: Point) -> bool {
+    fn stub_clash(&self, j: usize, l: usize, port: &Port, end: Point) -> bool {
         let job = &self.jobs[j];
         let profile = &self.profiles[job.profile];
-        let half = profile.widths[l] as f64 / 2.0;
+        let width = if port.neck {
+            profile.neck
+        } else {
+            profile.widths[l]
+        };
+        let half = width as f64 / 2.0;
         let reach = self.env.max_clear.ceil() as Nm + 1;
+        let stub = &port.stub;
         stub.iter().enumerate().any(|(k, &a)| {
             let b = stub.get(k + 1).copied().unwrap_or(end);
             let p = Prim {
@@ -1288,7 +1312,7 @@ impl<'a> Router<'a> {
                 for (index, p) in self.ports[piece].iter().flatten().enumerate() {
                     let end = self.world.field.center(p.state as usize % self.world.n);
                     let mut cost = p.cost;
-                    if self.stub_clash(j, self.pieces[piece].plane, &p.stub, end) {
+                    if self.stub_clash(j, self.pieces[piece].plane, p, end) {
                         if mode.hard {
                             continue;
                         }
@@ -1455,14 +1479,14 @@ impl<'a> Router<'a> {
     /// Geometry of a found path, with the stubs at its ends.
     fn leg(&self, j: usize, group: usize, f: &Found, src: &[PortRef], dst: &[PortRef]) -> Leg {
         let profile = &self.profiles[self.jobs[j].profile];
-        let stub = |ports: &[PortRef], state: u32| -> Vec<Point> {
+        let stub = |ports: &[PortRef], state: u32| -> Stub {
             ports
                 .iter()
                 .filter(|p| p.state == state)
                 .min_by_key(|p| p.cost)
                 .filter(|p| p.piece != NONE)
                 .and_then(|p| self.ports[p.piece as usize].as_ref()?.get(p.index as usize))
-                .map_or_else(Vec::new, |p| p.stub.clone())
+                .map_or_else(Stub::default, |p| (p.stub.clone(), p.neck))
         };
         let (head, tail) = (
             stub(src, f.states[0]),
@@ -1479,8 +1503,10 @@ impl<'a> Router<'a> {
         let mut prims = vec![];
         let mut cost = 0.0;
         for leg in &legs {
-            for &(l, a, b) in &leg.segs {
-                let half = profile.widths[l] as f64 / 2.0;
+            let full = leg.segs.iter().map(|&s| (s, profile.widths[s.0]));
+            let necks = leg.necks.iter().map(|&s| (s, profile.neck));
+            for ((l, a, b), width) in full.chain(necks) {
+                let half = width as f64 / 2.0;
                 cost += a.dist(b) * f64::from(STEP) / self.world.field.pitch as f64;
                 prims.push(Prim {
                     via: false,
@@ -1856,6 +1882,7 @@ impl<'a> Router<'a> {
                     via_drill: spec.via_drill,
                     via_diameter: spec.via_diameter,
                     segs: leg.segs.clone(),
+                    necks: leg.necks_as(profile.neck),
                     vias: through,
                     blind,
                     shapes: vec![],
@@ -2216,11 +2243,12 @@ fn clear(
 
 /// Where a track of net `id` may meet piece `q` on routing slot `slot` (`map`: the closed cells
 /// there): the open grid points on it and, for a pad with hardly any, stubs that leave its
-/// centre straight along an axis.
+/// centre straight along an axis. If a track of full width has no way out of an outer pad, the stubs
+/// are as narrow as `neck` until the full width fits.
 fn ports_of(
     (env, fixed, w): (&Env, &[Placed], &World),
     (slot, q): (usize, &Piece),
-    (id, net, width): (u16, &str, Nm),
+    (id, net, (width, neck)): (u16, &str, (Nm, Nm)),
     map: &[u16],
 ) -> Vec<Port> {
     let field = &w.field;
@@ -2240,17 +2268,54 @@ fn ports_of(
                 state: (base + i) as u32,
                 cost,
                 stub: vec![],
+                neck: false,
             });
         }
     });
     if !q.pad || out.len() >= 3 {
         return out;
     }
+    leave_straight(
+        (env, fixed, w),
+        (slot, q),
+        (id, net, width),
+        (map, 2),
+        &mut out,
+    );
+    let outer = q.plane == 0 || q.plane + 1 == env.layers.len();
+    if out.is_empty() && outer && neck > 0 && neck < width {
+        // Neighbours at fine pitch have to widen one behind the other: offer every length.
+        let every = usize::MAX;
+        leave_straight(
+            (env, fixed, w),
+            (slot, q),
+            (id, net, neck),
+            (map, every),
+            &mut out,
+        );
+        out.iter_mut().for_each(|p| p.neck = true);
+    }
+    out
+}
+
+/// Stubs of `width` from the centre of pad `q` straight along an axis, each way to the nearest
+/// `most` open grid points.
+fn leave_straight(
+    (env, fixed, w): (&Env, &[Placed], &World),
+    (slot, q): (usize, &Piece),
+    (id, net, width): (u16, &str, Nm),
+    (map, most): (&[u16], usize),
+    out: &mut Vec<Port>,
+) {
+    let field = &w.field;
+    let base = slot * w.n;
+    let center = core_center(&q.shape.core);
+    let units = f64::from(STEP) / field.pitch as f64;
     let bb = q.shape.bbox();
     for (ux, uy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let size = if ux != 0 { bb.width() } else { bb.height() };
         let (mut t, mut found, mut last) = (0, 0, None);
-        while t <= size / 2 + 1_500_000 && found < 2 {
+        while t <= size / 2 + 1_500_000 && found < most {
             let at = field.nearest(Point::new(center.x + ux * t, center.y + uy * t));
             t += field.pitch;
             let Some(i) = at.filter(|i| Some(*i) != last && open_for(map[*i], id)) else {
@@ -2276,23 +2341,33 @@ fn ports_of(
                     state: (base + i) as u32,
                     cost: ((along as f64 + 0.4 * aside as f64) * units) as u32,
                     stub: vec![center, bend],
+                    neck: false,
                 });
                 found += 1;
             }
         }
     }
-    out
 }
 
 /// Geometry of a found path between a stub at each end: `head` from the start pad to the first
 /// grid point, `tail` from the last one, both given outwards from their pad.
-fn trace(w: &World, profile: &Profile, f: &Found, head: Vec<Point>, tail: Vec<Point>) -> Leg {
+fn trace(w: &World, profile: &Profile, f: &Found, head: Stub, tail: Stub) -> Leg {
     let n = w.n;
     let mut leg = Leg::default();
     let first = f.states[0];
     let last = f.states[f.states.len() - 1];
-    let mut run: Vec<Point> = head;
     let mut slot = first as usize / n;
+    // A neck is a track of its own up to the grid point.
+    let neck = |leg: &mut Leg, (mut way, narrow): Stub, state: u32| -> Vec<Point> {
+        if !narrow {
+            return way;
+        }
+        let (k, i) = (state as usize / n, state as usize % n);
+        way.push(w.field.center(i));
+        push_run(&mut leg.necks, w.slots[k], &way);
+        vec![]
+    };
+    let mut run: Vec<Point> = neck(&mut leg, head, first);
     let mut spans = f.vias.iter();
     let reuse = |leg: &mut Leg, i: usize, span: usize| {
         let s = profile.spans[span];
@@ -2323,7 +2398,7 @@ fn trace(w: &World, profile: &Profile, f: &Found, head: Vec<Point>, tail: Vec<Po
             leg.vias.push((w.field.center(i), span));
             reuse(&mut leg, i, span);
         }
-        None => run.extend(tail.into_iter().rev()),
+        None => run.extend(neck(&mut leg, tail, last).into_iter().rev()),
     }
     push_run(&mut leg.segs, w.slots[slot], &run);
     leg.states.sort_unstable();

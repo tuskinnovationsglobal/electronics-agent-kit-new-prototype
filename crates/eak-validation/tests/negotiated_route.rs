@@ -366,6 +366,58 @@ fn every_open_connection_has_a_typed_reason() {
     assert!(f.at.is_some(), "{f:?}");
 }
 
+/// Two rows of 0.2 mm pads at 0.4 mm pitch, nets N0 to N5 straight across.
+fn fine_rows(stackup: Stackup) -> Project {
+    let mut p = empty("fine", 30.0, 16.0, stackup);
+    let nets = ["N0", "N1", "N2", "N3", "N4", "N5"];
+    let row = |x: f64| [0, 1, 2, 3, 4, 5].map(|k| (x, 6.0 + 0.4 * k as f64, nets[k]));
+    pads(&mut p, "U1", Side::Top, (0.8, 0.2), &row(5.0));
+    pads(&mut p, "U2", Side::Top, (0.8, 0.2), &row(25.0));
+    p
+}
+
+/// A track wider than the pads let out leaves them narrow and is wide everywhere else.
+#[test]
+fn a_wide_track_necks_down_at_fine_pitch_pads_only() {
+    let mut p = fine_rows(layers(2, &[]));
+    p.constraints.default_class.track_width = 300_000;
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let narrow: Vec<_> = res.tracks.iter().filter(|t| t.width < 300_000).collect();
+    assert!(!narrow.is_empty());
+    assert!(narrow.iter().all(|t| t.width == 150_000), "{narrow:?}");
+    let length = |ts: &[&router::RoutedTrack]| ts.iter().map(|t| t.a.dist(t.b)).sum::<f64>();
+    let all: Vec<_> = res.tracks.iter().collect();
+    assert!(length(&narrow) < 0.25 * length(&all));
+    assert_eq!(count(&commit(&p, &res), "DRC-001"), 0);
+
+    // A declared current that needs the full width is not narrowed.
+    for k in 0..6 {
+        p.constraints.net_currents_a.insert(format!("N{k}"), 1.5);
+    }
+    let res = default_route(&p);
+    assert!(res.tracks.iter().all(|t| t.width >= 300_000));
+    assert!(!res.failed_connections.is_empty());
+}
+
+/// "50 ohm" on a net class is enough: the tracks get the width the stack-up asks for.
+#[test]
+fn a_class_with_a_target_impedance_is_routed_to_it() {
+    let mut p = fine_rows(Stackup::template(4, 1_600_000, "FR-4", FR4_ER));
+    let mut class = p.constraints.default_class.clone();
+    class.name = "RF".into();
+    class.nets = (0..6).map(|k| format!("N{k}")).collect();
+    class.target_z0_ohm = Some(50.0);
+    p.constraints.net_classes.push(class);
+    let res = default_route(&p);
+    assert_complete(&p, &res);
+    let done = commit(&p, &res);
+    assert_eq!(count(&done, "DRC-031"), 0, "{:?}", drc::run(&done).findings);
+    assert_eq!(count(&done, "DRC-001"), 0);
+    let wide = res.tracks.iter().map(|t| t.width).max().unwrap();
+    assert!(wide > p.constraints.default_class.track_width, "{wide}");
+}
+
 #[test]
 fn auto_route_commands_written_before_the_options_still_decode() {
     let old: Command = serde_json::from_str(r#"{"type":"AutoRoute","nets":["A"]}"#).unwrap();

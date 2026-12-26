@@ -277,6 +277,12 @@ pub struct NetSpec {
     /// a declared current or without inner signal layers).
     #[serde(default)]
     pub inner_track_width: Nm,
+    /// Narrowest track that may leave an outer-layer pad the full width does not fit out of, up
+    /// to `route_rules::FAN_OUT_NM` from the pad: never below the board minimum, the declared
+    /// current or, without an impedance target, half the class width. Equal to `track_width` when
+    /// the track may not be narrowed.
+    #[serde(default)]
+    pub neck_width: Nm,
     pub clearance: Nm,
     pub via_drill: Nm,
     pub via_diameter: Nm,
@@ -289,13 +295,25 @@ pub struct NetSpec {
     pub notes: Vec<String>,
 }
 
+impl NetSpec {
+    /// The neck width, or 0 when the track may not be narrowed.
+    pub(crate) fn neck_or_none(&self) -> Nm {
+        if self.neck_width < self.track_width {
+            self.neck_width
+        } else {
+            0
+        }
+    }
+}
+
 fn nm_ceil(mm: f64) -> Nm {
     (mm * 1_000_000.0).ceil() as Nm
 }
 
 /// Track width and via size for `net`.
 ///
-/// * width = max(net class width, board minimum, IPC-2221 width for the declared current);
+/// * width = max(net class width, board minimum, IPC-2221 width for the declared current); a class
+///   with a target impedance has the width the stack-up gives for it in place of the class width;
 /// * via = the class via, with the diameter raised to keep the minimum annular ring;
 /// * a net with no declared current keeps its class width and the note says the width is not
 ///   current-sized (it never invents a current).
@@ -304,6 +322,48 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
     let class = c.class_for(net);
     let mut notes = vec![];
     let class_width = class.track_width.max(c.min_track_width);
+    // Width for the class's target impedance on the first signal layer of each group.
+    let mut for_target = |outer: bool| -> Nm {
+        let (Some(target), stack) = (class.target_z0_ohm, &p.pcb.board.stackup) else {
+            return class_width;
+        };
+        let mut layers = stack.layers.iter();
+        let Some(l) = layers
+            .find(|l| l.layer.is_outer() == outer && l.kind == eak_core::LayerKind::Signal)
+        else {
+            return class_width;
+        };
+        match crate::impedance::width_for(stack, l.layer, target) {
+            crate::impedance::Sizing::Known {
+                value,
+                achieved_ohm,
+                ..
+            } if value >= c.min_track_width => {
+                notes.push(format!(
+                    "width {:.3} mm on {} for {target} ohm (gives {achieved_ohm:.1} ohm)",
+                    value as f64 / 1e6,
+                    l.layer.name()
+                ));
+                value
+            }
+            crate::impedance::Sizing::Known { value, .. } => {
+                notes.push(format!(
+                    "class width kept on {}: {target} ohm needs {:.3} mm, below the board minimum [DRC-031]",
+                    l.layer.name(),
+                    value as f64 / 1e6
+                ));
+                class_width
+            }
+            crate::impedance::Sizing::Unknown { missing } => {
+                notes.push(format!(
+                    "class width kept on {}, not sized for {target} ohm: missing {missing} [DRC-031]",
+                    l.layer.name()
+                ));
+                class_width
+            }
+        }
+    };
+    let (outer_base, inner_base) = (for_target(true), for_target(false));
     let current = c.net_currents_a.get(net).copied().filter(|a| *a > 0.0);
     let stack = &p.pcb.board.stackup;
     // The thinnest copper of each group needs the widest track.
@@ -316,6 +376,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
             .reduce(f64::min)
     };
     let mut sized = |internal: bool, oz: Option<f64>| -> Nm {
+        let class_width = if internal { inner_base } else { outer_base };
         let (Some(a), Some(oz)) = (current, oz) else {
             return class_width;
         };
@@ -344,6 +405,19 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         Some(oz) => sized(true, Some(oz)),
         None => width,
     };
+    let half = match class.target_z0_ohm {
+        Some(_) => 0,
+        None => class.track_width / 2,
+    };
+    let carries = match current {
+        None => Some(0),
+        Some(a) => ipc::trace_width_mm(a, false, thinnest(true).unwrap_or(1.0), c.temp_rise_c)
+            .ok()
+            .map(nm_ceil),
+    };
+    let neck_width = carries.map_or(width, |need| {
+        need.max(half).max(c.min_track_width).min(width)
+    });
     if current.is_none() {
         notes.push(
             "no declared current: class width kept (not current-sized; declare net_currents_a to size it)".into(),
@@ -382,6 +456,7 @@ pub fn net_spec(p: &Project, net: &str) -> NetSpec {
         class: class.name.clone(),
         track_width: width,
         inner_track_width: inner_width,
+        neck_width,
         clearance: class.clearance.max(c.min_clearance),
         via_drill: drill,
         via_diameter: diameter,

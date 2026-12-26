@@ -462,18 +462,31 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
 
     f.extend(unconfirmed_values(p));
 
+    let copper = eak_engineering::copper::items(p);
+    let fan_out = eak_engineering::route_rules::FanOut::new(&copper);
+
     // Trace single-ended impedance targets declared on NetClass::target_z0_ohm
     for nc in &p.constraints.net_classes {
         let Some(target_z0) = nc.target_z0_ohm else {
             continue;
         };
         let mut checked = false;
+        // Tracks without an estimate: UNKNOWN, also beside tracks that have one.
+        let mut unmodelled: Vec<String> = vec![];
         for t in p
             .pcb
             .tracks
             .values()
             .filter(|t| nc.nets.iter().any(|n| n == &t.net))
+            // A pair member answers to the pair's impedance (DRC-026).
+            .filter(|t| !p.constraints.diff_pairs.iter().any(|d| d.has(&t.net)))
+            .filter(|t| !fan_out.holds(t))
         {
+            let known = impedance::geometry(&p.pcb.board.stackup, t.layer)
+                .is_ok_and(|g| impedance::z0(g, t.width).ohm().is_some());
+            if !known {
+                unmodelled.push(t.id.clone());
+            }
             if let Ok(geom) = impedance::geometry(&p.pcb.board.stackup, t.layer) {
                 if let impedance::Estimate::Known { ohm, .. } = impedance::z0(geom, t.width) {
                     checked = true;
@@ -511,11 +524,19 @@ pub fn trace_requirements(p: &Project, f: &mut Vec<Finding>) -> RequirementTrace
                 }
             }
         }
-        if !checked {
-            let reason = format!(
-                "net class {} declares target_z0_ohm={target_z0} Ω but has no routed tracks with calculable stackup geometry",
-                nc.name
-            );
+        if !checked || !unmodelled.is_empty() {
+            let reason = if unmodelled.is_empty() {
+                format!(
+                    "net class {} declares target_z0_ohm={target_z0} Ω but has no routed tracks with calculable stackup geometry",
+                    nc.name
+                )
+            } else {
+                format!(
+                    "net class {} declares target_z0_ohm={target_z0} Ω; no impedance estimate for its track(s) {} (no adjacent reference plane, or a width outside the model)",
+                    nc.name,
+                    unmodelled.join(", ")
+                )
+            };
             out.unknown_reasons.push(reason.clone());
             out.proofs.push(RequirementProof {
                 id: format!("REQ-Z0:{}", nc.name),

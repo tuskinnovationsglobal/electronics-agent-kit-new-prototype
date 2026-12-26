@@ -1,4 +1,4 @@
-# ADR-0087: A target impedance is enough to route a pair to it
+# ADR-0087: A target impedance is enough to route to it
 - **Date:** 2026-12-26
 - **Status:** Accepted
 - **Context:** An agent that declares only "USB, 90 ohm" and runs `AutoRoute` got two single nets,
@@ -20,6 +20,14 @@
     track is laid. The fix names a size that meets it. The router does not overrule the declaration.
   - A pair with no gap and no derivable one runs coupled at its net-class clearance, not as two nets.
     Its impedance stays UNKNOWN.
+  - **A net class with a target impedance gives its nets the width the stack-up asks for**, per layer
+    group (outer, inner), in place of the class width. DRC-031 judges it.
+  - **Neck-down:** a track whose width has no way out of an outer pad leaves it narrower, straight
+    along an axis, until the full width fits. The neck is at least the board minimum, the width of
+    the declared current and, without an impedance target, half the class width.
+  - **Fan-out:** within 1.8 mm of a pad of its net a track may be narrower than its class (DRC-001),
+    and neither DRC-026 nor DRC-031 judges its impedance. A track without an estimate elsewhere
+    makes DRC-031 UNKNOWN, also beside tracks that have one.
 - **Consequences:**
   - No schema change. `RouteResult` gains `sized_pairs`.
   - After a stack-up change the stored width and gap may miss the target: DRC-026 then says so.

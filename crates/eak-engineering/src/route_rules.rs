@@ -15,9 +15,39 @@ use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape};
 use crate::interactive::{ClearanceFeedback, RouteSegment};
 use eak_core::geom::{point_in_polygon, segment_segment_distance};
 use eak_core::{Constraints, CopperLayer, Id, Nm, ObjectClass, Point, Project, Rect};
-use eak_core::{Region, RegionObject};
+use eak_core::{Region, RegionObject, Track};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How far from a pad of its net a track still counts as the pad's fan-out: there it may be narrower
+/// than its class, and neither pair nor track impedance is judged (EAK default).
+pub const FAN_OUT_NM: f64 = 1_800_000.0;
+
+/// The pads of a board by net, to tell which tracks are fan-out.
+pub struct FanOut<'a> {
+    pads: BTreeMap<&'a str, Vec<&'a CopperItem>>,
+}
+
+impl<'a> FanOut<'a> {
+    pub fn new(copper: &'a [CopperItem]) -> FanOut<'a> {
+        let mut pads: BTreeMap<&str, Vec<&CopperItem>> = BTreeMap::new();
+        for it in copper.iter().filter(|it| it.kind == ItemKind::Pad) {
+            pads.entry(it.net.as_str()).or_default().push(it);
+        }
+        FanOut { pads }
+    }
+
+    /// Whether the whole track lies within [`FAN_OUT_NM`] of one pad of its net on its layer.
+    pub fn holds(&self, t: &Track) -> bool {
+        let mut pads = self.pads.get(t.net.as_str()).into_iter().flatten();
+        pads.any(|pad| {
+            pad.layer == t.layer
+                && [t.a, t.b]
+                    .iter()
+                    .all(|p| distance(&round(*p, 0), &pad.shape) <= FAN_OUT_NM)
+        })
+    }
+}
 
 /// The rule that refuses a piece of copper.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

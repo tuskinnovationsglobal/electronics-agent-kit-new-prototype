@@ -28,8 +28,9 @@
 //!   `Constraints::via_spans` allows; a via must clear every layer it spans.
 //!
 //! Track width comes from the net class and declared current (IPC-2221, external on the outer
-//! layers, internal on inner layers); a connection whose width does not fit fails and says why,
-//! it is never necked below its current-sized width. A pair found by name only is routed as two
+//! layers, internal on inner layers), or from the class's target impedance. Where that width does
+//! not fit out of a pad the track leaves it narrower (`NetSpec::neck_width`), for the shortest way to
+//! where the full width fits, and never below its current-sized width. A pair found by name only is routed as two
 //! nets, and the report says spacing and length are not controlled.
 //!
 //! Every segment and via is checked with exact geometry before it is returned (`violation`),
@@ -43,6 +44,7 @@ use crate::board::{BoardGeometry, Hole};
 use crate::clearance;
 use crate::copper::{distance, hole_obstacles, CopperItem, Core, ItemKind, Shape};
 use crate::pair_rules;
+use crate::route_rules::FanOut;
 use crate::routing_intel::{
     self as intel, CongestionMap, Hotspot, NetSpec, PassRecord, Stagnation,
 };
@@ -535,6 +537,8 @@ struct Placed {
     via_drill: Nm,
     via_diameter: Nm,
     segs: Vec<(usize, Point, Point)>,
+    /// Narrower tracks that leave a pad the full width does not fit out of.
+    necks: Vec<(usize, Point, Point, Nm)>,
     vias: Vec<Point>,
     /// Blind/buried vias (where a through via did not fit) and their span.
     blind: Vec<(Point, SpanRule)>,
@@ -543,6 +547,20 @@ struct Placed {
     pair: bool,
     /// The pre-existing track this copper replaces (moved aside by a shove).
     moved: Option<String>,
+}
+
+impl Placed {
+    /// Every track with its width.
+    fn tracks(&self) -> impl Iterator<Item = (usize, Point, Point, Nm)> + '_ {
+        let full = self.segs.iter();
+        let full = full.map(move |&(l, a, b)| (l, a, b, self.widths[l]));
+        full.chain(self.necks.iter().copied())
+    }
+
+    /// Track length in nm.
+    fn length(&self) -> f64 {
+        self.tracks().map(|(_, a, b, _)| a.dist(b)).sum()
+    }
 }
 
 /// A region polygon some objects may not touch.
@@ -752,6 +770,8 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
         return vec![];
     }
     let open = per_net(&crate::copper::analyse(after).ratsnest);
+    let copper = crate::copper::items(after);
+    let fan_out = FanOut::new(&copper);
     rules
         .iter()
         .map(|d| {
@@ -777,7 +797,9 @@ fn pair_outcomes(after: &Project, res: &RouteResult) -> Vec<PairOutcome> {
             let layers: BTreeSet<CopperLayer> = pos.iter().chain(&neg).map(|t| t.layer).collect();
             let stack = &after.pcb.board.stackup;
             let mut worst: Option<f64> = None;
-            let tracks = crate::impedance::coupled_tracks(stack, d.gap, &pos, &neg);
+            let controlled: Vec<&Track> =
+                pos.iter().copied().filter(|t| !fan_out.holds(t)).collect();
+            let tracks = crate::impedance::coupled_tracks(stack, d.gap, &controlled, &neg);
             let mut judged = !tracks.is_empty() && d.zdiff_tolerance_pct.is_some();
             for (_, _, est) in tracks {
                 let (Ok(ohm), Some(target)) = (est, d.target_zdiff_ohm) else {
@@ -1518,12 +1540,12 @@ fn route_once(p: &Project, opts: &RouterOptions, may_shove: bool, on_pads: OnPad
 
     let mut notes: BTreeSet<String> = matched.into_iter().map(|(_, n)| n).collect();
     for pl in &placed {
-        for (l, s, e) in &pl.segs {
+        for (l, a, b, width) in pl.tracks() {
             result.tracks.push(RoutedTrack {
-                layer: layers[*l],
-                a: *s,
-                b: *e,
-                width: pl.widths[*l],
+                layer: layers[l],
+                a,
+                b,
+                width,
                 net: pl.net.clone(),
             });
         }
@@ -1801,9 +1823,7 @@ fn best_trunk(
 fn trunk_price(rule: &diffpair::Coupled, members: &[Placed]) -> f64 {
     let length = |net: &str| -> f64 {
         let own = members.iter().filter(|pl| pl.net == net);
-        own.flat_map(|pl| pl.segs.iter())
-            .map(|(_, a, b)| a.dist(*b))
-            .sum()
+        own.map(Placed::length).sum()
     };
     let (p, n) = (length(&rule.positive), length(&rule.negative));
     let vias: usize = members.iter().map(|pl| pl.vias.len()).sum();
@@ -1851,8 +1871,7 @@ fn group_pairs(conns: Vec<Conn>, pairs: &[(String, String)]) -> (Vec<Conn>, Vec<
 fn beside(placed: &[Placed], a: &str, b: &str, gap: Nm) -> (f64, BTreeSet<usize>) {
     let of = |net: &str| -> Vec<(usize, Point, Point, Nm)> {
         let own = placed.iter().filter(|pl| pl.net == net);
-        own.flat_map(|pl| pl.segs.iter().map(|&(l, s, e)| (l, s, e, pl.widths[l])))
-            .collect()
+        own.flat_map(Placed::tracks).collect()
     };
     coupled_share(&of(a), &of(b), gap)
 }
@@ -1905,8 +1924,7 @@ fn pair_reports(
         placed
             .iter()
             .filter(|pl| pl.net == net)
-            .flat_map(|pl| pl.segs.iter())
-            .map(|(_, a, b)| a.dist(*b))
+            .map(Placed::length)
             .sum::<f64>()
     };
     let length_mm = |net: &str| length_nm(net) / 1e6;
@@ -2079,6 +2097,13 @@ fn grid_with<'a>(env: &Env, placed: impl Iterator<Item = &'a Placed>) -> Grid {
 /// All copper of `pl`: tracks, through vias on every layer, blind and buried vias on theirs.
 fn placed_shapes(pl: &Placed, nl: usize) -> Vec<(usize, Shape)> {
     let mut out = shapes_for(&pl.segs, &pl.vias, &pl.widths, pl.via_diameter, nl);
+    out.extend(pl.necks.iter().map(|&(l, a, b, width)| {
+        let track = Shape {
+            core: Core::Segment(a, b),
+            radius: width as f64 / 2.0,
+        };
+        (l, track)
+    }));
     for (at, s) in &pl.blind {
         out.extend((s.lo..=s.hi).map(|l| {
             let pad = Shape {
@@ -2346,6 +2371,7 @@ fn shove(
         via_drill: spec.via_drill,
         via_diameter: spec.via_diameter,
         segs,
+        necks: vec![],
         vias,
         blind: vec![],
         shapes,
@@ -2371,6 +2397,7 @@ fn shove(
             via_drill: 0,
             via_diameter: 0,
             segs,
+            necks: vec![],
             vias: vec![],
             blind: vec![],
             pair: false,

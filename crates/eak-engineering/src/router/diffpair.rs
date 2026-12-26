@@ -451,8 +451,7 @@ pub(super) fn attempt(
     }
     // Match this connection now, while there is room beside it.
     if let Some(max) = rule.max_skew {
-        let len = |pl: &Placed| length(&pl.segs);
-        let skew = len(&pair[0]) - len(&pair[1]);
+        let skew = pair[0].length() - pair[1].length();
         if skew.abs() > max as f64 {
             let short = usize::from(skew > 0.0);
             let mut all = placed.to_vec();
@@ -493,7 +492,7 @@ pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed
     let total = |net: &str| -> f64 {
         let old = env.p.pcb.tracks.values().filter(|t| t.net == net);
         let new = placed.iter().filter(|pl| pl.net == net);
-        old.map(|t| t.length()).sum::<f64>() + new.map(|pl| length(&pl.segs)).sum::<f64>()
+        old.map(|t| t.length()).sum::<f64>() + new.map(Placed::length).sum::<f64>()
     };
     let skew = total(&rule.positive) - total(&rule.negative);
     if skew.abs() <= max {
@@ -545,6 +544,10 @@ fn lengthen(
             ((k, i), bar(l, a, b, placed[k].widths[l]))
         })
         .collect();
+    for &k in &mine {
+        let necks = placed[k].necks.iter();
+        own.extend(necks.map(|&(l, a, b, w)| ((k, usize::MAX), bar(l, a, b, w))));
+    }
     let mut rest = extra;
     let mut bumps: BTreeMap<(usize, usize), Vec<[Point; 4]>> = BTreeMap::new();
     for &(k, i) in &order {
@@ -574,8 +577,8 @@ fn lengthen(
                 let three = [bar(l, p0, u0, w), bar(l, u0, u1, w), bar(l, u1, p1, w)];
                 let blocked = violation(env, &three, &[], 0, net, placed).is_some()
                     || placed.iter().filter(|o| o.net != net).any(|o| {
-                        let tracks = o.segs.iter().filter(|s| s.0 == l);
-                        tracks.map(|s| bar(l, s.1, s.2, o.widths[l])).any(|t| {
+                        let tracks = o.tracks().filter(|s| s.0 == l);
+                        tracks.map(|(l, a, b, w)| bar(l, a, b, w)).any(|t| {
                             three
                                 .iter()
                                 .any(|x| distance(&x.1, &t.1) < gap as f64 - 1.0)
@@ -790,6 +793,7 @@ fn side_by_side(
         via_drill: specs[k].via_drill,
         via_diameter: specs[k].via_diameter,
         segs: m.segs[k].clone(),
+        necks: vec![],
         vias: m.vias[k].clone(),
         blind: vec![],
         shapes,

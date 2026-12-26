@@ -13,6 +13,7 @@ use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::{self, distance, Core, ItemKind};
 use eak_engineering::ipc::{self, ClearanceCondition};
 use eak_engineering::power::net_voltage;
+use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{netlist, pathres, silk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,8 +73,18 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     }
 
     // DRC-001 / DRC-008: track widths, including IPC-2221 current capacity.
+    let fan_out = FanOut::new(&geo.copper);
     for t in p.pcb.tracks.values() {
-        let class_width = c.class_for(&t.net).track_width;
+        // An impedance sets the width of a pair with a declared width and of a class with a target
+        // (DRC-026, DRC-031), not the class; near its pads a track may be narrower than its class.
+        let pair_width = c.diff_pairs.iter().find(|d| d.has(&t.net));
+        let class = c.class_for(&t.net);
+        let class_width = match pair_width.and_then(|d| d.width) {
+            _ if fan_out.holds(t) => 0,
+            Some(width) => width.min(class.track_width),
+            None if class.target_z0_ohm.is_some() => 0,
+            None => class.track_width,
+        };
         if t.width < c.min_track_width {
             f.push(
                 finding(
@@ -1024,7 +1035,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         .map_or(SILK_TO_EDGE_MIN, |m| m.max(SILK_TO_EDGE_MIN));
     f.extend(holes::silk_to_edge(geo, silk_min));
     // DRC-024..026: declared differential pairs.
-    let pair_unknown = crate::pairs::check(p, &mut f);
+    let pair_unknown = crate::pairs::check(p, &geo.copper, &mut f);
     // DRC-027: via barrel current.
     let via_unknown = via_current(p, &mut f);
     // DRC-028: DC voltage drop along the routed copper.
@@ -1035,7 +1046,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     let req_trace = crate::requirements::trace_requirements(p, &mut f);
 
     let mut rules = vec![
-        rule("DRC-001", "Minimum / net-class track width", format!("min {}", mm(c.min_track_width as f64)), "Project constraints"),
+        rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
         rule("DRC-002", "Copper clearance", format!("min {}, net classes, declared net voltages, clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 B2 for declared voltages (table unverified against standard text)"),
         rule("DRC-003", "Shorts between nets", "", "EAK"),
         rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
