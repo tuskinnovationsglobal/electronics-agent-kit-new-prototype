@@ -48,6 +48,15 @@
     reported by the placer: `rationale` per part, and the findings PLACE-CONNECTOR-FACING,
     PLACE-ANTENNA-EDGE, PLACE-ANTENNA-KEEPOUT and PLACE-DECAP-IC. The command result carries them as
     warnings; `analyze_placement` returns the typed form.
+  - Power stages (2026-12-26): `power_path` reads the parts the load current runs through and the
+    switching nodes from categories, pin names and values. The low-side switch and the rectifier
+    follow the high-side switch, the inductor follows the switch pin, the bootstrap capacitor its two
+    pins, the shunt the transistor it measures, and capacitors on a switched rail or an inductor
+    output stand there instead of at the nearest IC. Supply and load connectors that share only
+    ground pull apart, so that the current crosses the board. Mounting holes share one corner inset.
+    New findings with measured distances: PLACE-POWER-LOOP, PLACE-SWITCH-NODE, PLACE-OUTPUT-CAP and
+    PLACE-MOUNT-HOLE. The limits (25 mm round a loop, 12 mm at a switching node; bypass capacitors
+    2 mm, 6 mm from 4 uF, 15 mm from 33 uF) are EAK defaults, not values from a standard.
 - **Consequences:**
   - Snap distances in `analyze_placement` are now pad to pad instead of part centre to pad.
   - The legend outline of an overhanging connector, and the reference text above a module on the top
