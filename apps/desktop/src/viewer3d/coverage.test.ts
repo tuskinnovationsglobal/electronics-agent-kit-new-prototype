@@ -89,18 +89,19 @@ describe("alignment", () => {
   it("leads and terminals touch the board only inside pads, and pins go through holes and come out", () => {
     const report = drawn.flatMap((r) => {
       const m = models.get(r);
-      // A standoff and a bolted lug fill or cap their hole instead of sending a pin through it.
-      if (!m || ["standoff", "lug"].includes(classify(r.pkg))) return [];
+      // A standoff and a bolted lug fill or cap their hole instead of sending a pin through it; an
+      // edge-launch jack straddles the board edge, with its flange beside the board and legs under it.
+      if (!m || ["standoff", "lug"].includes(classify(r.pkg)) || /EdgeMount/.test(r.name)) return [];
       return misplaced(r.pkg, m).slice(0, 3).map((b) => `${r.name}: ${b}`);
     });
     expect(report).toEqual([]);
   });
 
   it("models are as high as the library says, else nominal for the package", () => {
-    // Parts that rise past the named body height by design: actuators, bolt heads, terminals' funnels.
+    // A lug's bolt, and right-angle headers and SMA jacks, whose height follows rows and axis, are left out.
     const report = drawn.flatMap((r) => {
       const [m, kind] = [models.get(r), classify(r.pkg)];
-      if (!m || kind === "lug") return [];
+      if (!m || ["lug", "header-angled", "sma"].includes(kind)) return [];
       const want = drawnHeight(r.pkg, kind);
       const off = m.box.max.z - want;
       return Math.abs(off) <= Math.max(0.12, want * 0.12) ? [] : [`${r.name}: ${m.box.max.z.toFixed(2)} instead of ${want}`];

@@ -23,6 +23,7 @@ import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
 import { Board3dPage } from "./board3d";
+import { GALLERY_PAGES } from "./partsBoard";
 
 const SNAP: Size = { width: 800, height: 600 };
 /** A channel difference above this counts the pixel as changed (antialiasing noise stays under). */
@@ -362,6 +363,7 @@ const qa = {
   snapshot: async (name: string) => drawBoard(name).toDataURL("image/png"),
   diff,
   bench,
+  gallery: GALLERY_PAGES,
   clientOf,
   shown3d: () => shown3d,
   sent: () => sent.map((c) => c.type),

@@ -58,13 +58,14 @@ const PAGES: Record<string, () => Item[]> = {
   ],
   placement: () => [...PLACED(), ...PLACED().map((i) => ({ ...i, bottom: true }))],
 };
-export const GALLERY_PAGES = Object.keys(PAGES);
+export const GALLERY_PAGES = Object.entries(PAGES).map(([name, items]) => ({ name, count: items().length }));
 
-/** One gallery page as a snapshot with its engine geometry. `loose` leaves the board out, to see the undersides. */
-export function galleryBoard(page: string, loose = false): { snap: Snapshot; geometry: BoardGeometry } {
+/** One gallery page ("ics", or "ics:6-12" for some of it) as a snapshot with its engine geometry. `loose` leaves the board out, to see the undersides. */
+export function galleryBoard(view: string, loose = false): { snap: Snapshot; geometry: BoardGeometry } {
+  const [page, range] = view.split(":");
   const make = PAGES[page];
   if (!make) throw new Error(`no gallery page ${page}`);
-  const items = make();
+  const items = make().slice(...(range?.split("-").map(Number) ?? []));
   const letter = page === "chips" ? 0.8 : 1.3;
   const gap = page === "chips" ? 1.4 : 2;
   const cells = items.map((i) => {

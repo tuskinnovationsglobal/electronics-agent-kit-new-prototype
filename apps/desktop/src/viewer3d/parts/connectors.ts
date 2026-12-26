@@ -289,7 +289,8 @@ export function block(c: Ctx) {
   const room = { w: 2 * p.halfW - 0.5, d: 2 * p.halfH - 0.5 };
   const [w0, d0] = kind === "rj45" ? [16.2, 21.5] : kind === "usb-b" ? [12, 16.2] : kind === "barrel" ? [9, 14.4] : [6.4, 14];
   const [w, d] = [Math.min(room.w, w0), Math.min(room.d, d0)];
-  const y0 = -p.halfH + 0.25;
+  // A jack's threaded nose reaches past its body.
+  const y0 = -p.halfH + (kind === "audio" ? 1.4 : 0.25);
   const y1 = y0 + d;
   const deep = Math.min(d * 0.7, 10);
   const mat: MaterialKey = kind === "rj45" || kind === "usb-b" ? "steel" : "plastic";
@@ -318,7 +319,7 @@ export function block(c: Ctx) {
     s.prism(M("white"), 0, y0 + deep / 2, zc - 1.3, zc + 1.5, [5.6, deep - 1]);
     for (const x of [-1.25, 1.25]) for (const z of [zc - 1.34, zc + 1.5]) s.prism(M("gold"), x, y0 + deep * 0.45, z, z + 0.04, [1, deep * 0.6]);
   } else if (kind === "barrel") s.lying(0, y0 + deep, zc, () => s.lathe(M("tin"), 0, 0, [[1.05, 0], [1.05, deep - 1.2], [0.7, deep - 0.6], [0, deep - 0.6]], 16));
-  else s.lying(0, y0 + 0.02, zc, () => s.lathe(M("tin"), 0, 0, [[2.8, 0], [2.8, 1.2], [1.8, 1.2], [1.8, 0]], 24));
+  else s.lying(0, y0 + 0.02, zc, () => s.lathe(M("tin"), 0, 0, [[2.35, 0], [2.35, 1.2], [1.8, 1.2], [1.8, 0]], 24));
   if (kind === "barrel" || kind === "audio") for (const q of signals) foot(t, q, M("tin"), 0.3, 0.75, 1);
   else tails(t, signals, mounts, "steel", 1.5);
 }

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { chipSize, ledColour, namedBody, namedDiameter } from "../classify";
 import type { MaterialKey } from "../materials";
 import { roundedRect } from "../solid";
-import { alongPads, clamp, CLEAR, fitted, HALF, lead, leadWidth, M, outline, padBox, sector, turned, wideRow, type Ctx } from "./kit";
+import { alongPads, clamp, CLEAR, fitted, HALF, land, lead, leadWidth, M, outline, padBox, sector, turned, wideRow, type Ctx } from "./kit";
 
 /** Real chip bodies by imperial size code: [length, width]. */
 const CHIP_BODY: Record<string, [number, number]> = {
@@ -193,7 +193,8 @@ export function crystalSmd(c: Ctx) {
   // Terminals are castellated: they show on the side of the body as well as under it.
   for (const pad of p.pads) {
     const [tw, td] = [Math.min(w * 0.36, pad.sx * 0.9), Math.min(p.pads.length === 2 ? d * 0.8 : d * 0.34, pad.sy * 0.9)];
-    s.prism(M("gold"), clamp(pad.x, -w / 2 + tw / 2 - 0.01, w / 2 - tw / 2 + 0.01), clamp(pad.y, -d / 2 + td / 2 - 0.01, d / 2 - td / 2 + 0.01), 0, h * 0.3, [tw, td]);
+    s.prism(M("gold"), clamp(pad.x, -w / 2 + tw / 2 - 0.01, w / 2 - tw / 2 + 0.01), clamp(pad.y, -d / 2 + td / 2 - 0.01, d / 2 - td / 2 + 0.01), 0.04, h * 0.3, [tw, td]);
+    land(c, pad, M("gold"), w, d);
   }
 }
 

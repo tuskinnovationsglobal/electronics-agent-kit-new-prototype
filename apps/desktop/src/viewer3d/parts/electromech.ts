@@ -55,11 +55,11 @@ export function slideSwitch(c: Ctx) {
 
 /** DIP switch: a coloured block with one slider per position. */
 export function dipSwitch(c: Ctx) {
-  const t = turned(c, wideRow(c.p.pads) || c.p.pads.length === 2 ? 0 : HALF);
   // Positions run along x once the two rows of pins are above and below.
-  const rows = new Set(t.p.pads.map((q) => Math.round(q.y * 5))).size;
-  const u = rows <= 2 ? t : turned(c, HALF);
-  const { s, p, h } = u;
+  const rows = new Set(c.p.pads.map((q) => Math.round(q.y * 5))).size;
+  const u = turned(c, rows <= 2 ? 0 : HALF);
+  const { s, p } = u;
+  const h = c.h - 0.5;
   const n = Math.max(1, Math.round(p.pads.length / 2));
   const xs = [...new Set(p.pads.map((q) => Math.round(q.x * 100) / 100))].sort((a, b) => a - b);
   const pitch = xs.length > 1 ? (xs[xs.length - 1] - xs[0]) / (xs.length - 1) : 2.54;
@@ -225,7 +225,7 @@ export function encoder(c: Ctx) {
 function radialFuse(c: Ctx) {
   const { s, p, h } = c;
   alongPads(c);
-  const r = clamp(h / 2, 1.5, 8);
+  const r = clamp((h - 1) / 2, 1.5, 8);
   s.within(new THREE.Matrix4().makeTranslation(0, 0, 1), () => s.extrudeY(M("tape"), roundedRect(0, r, 2 * r, 2 * r, r * 0.6), -1.4, 1.4));
   s.place(0, 0, 0);
   for (const q of p.pads) lead(c, q, M("tin"), 1.6, leadWidth(q, 0.7));

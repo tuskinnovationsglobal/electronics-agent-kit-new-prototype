@@ -37,14 +37,14 @@ export interface PackageInput {
 const NOMINAL = {
   // passives
   resistor: 0.5, capacitor: 0.8, inductor: 0.9, ferrite: 0.8, "fuse-chip": 0.8, shunt: 1, melf: 1.5, tantalum: 1.8, electrolytic: 5.4,
-  "electrolytic-tht": 11, "power-inductor": 3, axial: 2.5, disc: 5, film: 9, crystal: 0.8, "crystal-can": 3.6,
+  "electrolytic-tht": 11, "power-inductor": 3, axial: 2.7, disc: 5.6, film: 9, crystal: 0.8, "crystal-can": 3.6,
   // discretes
   led: 0.7, "led-multi": 1.6, "led-tht": 8.6, diode: 1.1, tabbed: 2.3, "tab-tht": 20, "to-92": 6.8,
   // ICs
   gullwing: 1.5, "quad-gullwing": 1.4, "no-lead": 0.85, bga: 1.2, lga: 1, dip: 4.5, module: 3.1,
   // connectors
   header: 8.5, "header-smd": 5, "header-angled": 2.54, "box-header": 9, socket: 8.5, jst: 6, "jst-side": 4.8, ffc: 2, terminal: 10,
-  "usb-c": 3.2, "usb-micro": 2.6, "usb-mini": 3.9, "usb-a": 7, "usb-b": 11, hdmi: 5.6, rj45: 13.4, sd: 1.9, m2: 4.2, sma: 9.5, bnc: 14.5,
+  "usb-c": 3.2, "usb-micro": 2.6, "usb-mini": 3.9, "usb-a": 5.8, "usb-b": 11, hdmi: 5.6, rj45: 13.4, sd: 1.9, m2: 4.2, sma: 9.5, bnc: 14.5,
   "coax-mini": 1.25, barrel: 11, audio: 5, testpoint: 3.5, lug: 6, standoff: 5,
   // electromechanical
   switch: 5, "slide-switch": 4.7, "dip-switch": 3.8, relay: 15, buzzer: 9.5, battery: 5.4, "fuse-tht": 7, heatsink: 12, transformer: 14,
@@ -54,8 +54,14 @@ const NOMINAL = {
 };
 export type PackageKind = keyof typeof NOMINAL;
 export const PACKAGE_KINDS = Object.keys(NOMINAL) as PackageKind[];
+function nominal(p: PackageInput, kind: PackageKind): number {
+  if (kind === "tab-tht" && /HORIZONTAL|TAB ?DOWN|TAB ?UP/i.test(p.footprint)) return 4.6;
+  // A leaded choke stands about as tall as it is wide.
+  if (kind === "power-inductor" && tht(p)) return Math.max(6, 2 * Math.min(p.halfW, p.halfH));
+  return NOMINAL[kind];
+}
 /** Height drawn for a part: the library's, else the nominal one for its package. */
-export const drawnHeight = (p: PackageInput, kind: PackageKind): number => (p.height !== null && p.height > 0 ? p.height : NOMINAL[kind]);
+export const drawnHeight = (p: PackageInput, kind: PackageKind): number => (p.height !== null && p.height > 0 ? p.height : nominal(p, kind));
 
 const CHIP = /\b(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)\b/;
 /** Upper case with every separator as one space, so `\b` works on KiCad-style names. */
@@ -228,6 +234,7 @@ const TWO_PIN: [RegExp, Pick][] = [
   [/\bMELF|MINI ?MELF|MICRO ?MELF/, "melf"],
   [/TANTAL|\bCP EIA/, "tantalum"],
   [/\bCP (SMD|ELEC|RADIAL)|ELECTROLYTIC|\bE ?CAP\b|ALUMINI?UM|POLYMER/, (p) => (tht(p) ? "electrolytic-tht" : "electrolytic")],
+  [/^(L|IND) [\d.]/, (p) => (smd(p) && chipSize(p) ? "inductor" : "power-inductor")],
   [/\bC RECT|\bFILM\b|\bMK[PT]\b/, (p) => (tht(p) ? "film" : "capacitor")],
   [/\bSOD ?\d|\bSM[ABC]\b|\bDO ?\d/, (p) => (tht(p) ? "axial" : "diode")],
 ];
@@ -297,6 +304,8 @@ export function classify(p: PackageInput): PackageKind {
     byName(active ? [...PACKAGES, ...MODULES, ...TIMING] : two(p) ? [...TWO_PIN, ...TIMING, ...NAMES] : [...NAMES, ...TIMING, ...PACKAGES, ...MODULES], c, p) ??
     byRole(p, prefix) ??
     byPads(p, prefix) ??
+    // A bare chip size without a word on what the part is: the plain ceramic chip.
+    (two(p) && smd(p) && chipSize(p) ? "capacitor" : null) ??
     "generic"
   );
 }

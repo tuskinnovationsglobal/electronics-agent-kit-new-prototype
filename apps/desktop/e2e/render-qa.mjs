@@ -7,14 +7,16 @@
 //   3. screenshots of the PCB editor (Canvas2D and the SVG fallback, and the benchmark board);
 //   4. the 2,000-footprint / 20,000-segment pan/zoom benchmark;
 //   5. the 3D board view on a populated demo board: it draws, a real click picks the right part from
-//      above (the view is not mirrored), and screenshots for people to look at.
+//      above (the view is not mirrored), and screenshots for people to look at; then the parts gallery,
+//      one labelled board per group of package kinds.
 // Results go to $RENDER_QA_OUT (RENDER_QA.md, render-qa.json, snapshots/, diffs/, screens/).
 // Exit code 1 when a snapshot differs or has no baseline, a picking check fails, or a benchmark
 // correctness check fails (the fast pan/zoom paths must end on the same pixels as a fresh render).
 // Frame rates are recorded, never a pass/fail gate: under 30 fps is reported as a shortfall.
 //
 // Env: RENDER_QA_OUT (default: new temp dir), CHROME (browser binary), RENDER_QA_UPDATE=1 (write
-// the current snapshots as the new baselines; review them before committing).
+// the current snapshots as the new baselines; review them before committing), RENDER_QA_ONLY=parts (only
+// the 3D parts gallery, with a close-up of every six parts).
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,6 +28,7 @@ const app = path.resolve(here, "..");
 const OUT = process.env.RENDER_QA_OUT ?? fs.mkdtempSync(path.join(os.tmpdir(), "eak-render-qa-"));
 const BASELINES = path.join(here, "render-baselines");
 const UPDATE = process.env.RENDER_QA_UPDATE === "1";
+const ONLY = process.env.RENDER_QA_ONLY ?? "";
 const PORT = Number(process.env.RENDER_QA_PORT ?? 1431);
 const DEBUG_PORT = Number(process.env.RENDER_QA_DEBUG_PORT ?? 9333);
 /** A snapshot passes when at most this share of its pixels changed. */
@@ -174,6 +177,59 @@ async function main() {
     await sleep(300);
   };
 
+  const press3d = (label) =>
+    cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
+  const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
+  const settle3d = () => sleep(3500); // software rendering: the settled frame takes a while
+  const wheel = async (x, y, ticks) => {
+    for (let i = 0; i < Math.abs(ticks); i++) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
+      await sleep(120);
+    }
+  };
+  const check3d = (name, ok, detail) => {
+    if (!ok) failed = true;
+    results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
+  };
+
+  // The parts gallery: every package kind on labelled boards, from above, from below through the board,
+  // and without the board to see the undersides. `page:from-to` shows part of a page, larger.
+  const gallery = async (full) => {
+    await open("");
+    const pages = await cdp.eval("window.__qa.gallery");
+    for (const { name, count } of pages) {
+      await open(`?view=3d&fast=1&parts=${name}`);
+      await settle3d();
+      const generic = await cdp.eval("document.querySelector('[aria-label=\"Generic models\"]')?.textContent ?? ''");
+      // Only the made-up part on the electromechanical page is unknown on purpose.
+      check3d(`gallery page ${name}: generic models`, (generic !== "") === (name === "electromech"), generic || "none");
+      await shot(`parts-${name}.png`);
+      if (name === "placement" || full) {
+        await press3d("Bottom");
+        await settle3d();
+        await shot(`parts-${name}-bottom.png`);
+        await press3d("Top");
+        await settle3d();
+        await shot(`parts-${name}-top.png`);
+      }
+      if (name === "placement") continue;
+      await open(`?view=3d&fast=1&loose=1&parts=${name}`);
+      await press3d("Bottom");
+      await settle3d();
+      await shot(`parts-${name}-underside.png`);
+      for (let i = 0; full && i < count; i += 6) {
+        await open(`?view=3d&fast=1&parts=${name}:${i}-${i + 6}`);
+        await settle3d();
+        await shot(`parts-${name}-close-${i / 6 + 1}.png`);
+      }
+    }
+  };
+  if (ONLY === "parts") {
+    await gallery(true);
+    cdp.close();
+    return;
+  }
+
   // 3. Pixel-diff snapshots of the reference boards.
   await open("");
   const boards = await cdp.eval("window.__qa.boards");
@@ -228,20 +284,6 @@ async function main() {
   }
 
   // 5. The 3D view. Pictures are for people to look at; drawing and picking are checked.
-  const press3d = (label) =>
-    cdp.eval(`(() => { const b = [...document.querySelectorAll('[role="toolbar"][aria-label="3D view"] button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error("no 3D button " + ${JSON.stringify(label)}); b.click(); return true; })()`);
-  const canvas3d = () => cdp.eval("(() => { const r = document.querySelector('.v3d-canvas canvas').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
-  const settle3d = () => sleep(3500); // software rendering: the settled frame takes a while
-  const wheel = async (x, y, ticks) => {
-    for (let i = 0; i < Math.abs(ticks); i++) {
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: ticks > 0 ? -120 : 120 });
-      await sleep(120);
-    }
-  };
-  const check3d = (name, ok, detail) => {
-    if (!ok) failed = true;
-    results.view3d.push({ name, status: ok ? "PASS" : "FAIL", detail });
-  };
   await open("?view=3d&fast=1");
   const firstMs = await cdp.eval("window.__qa.shown3d()");
   await settle3d();
@@ -287,6 +329,8 @@ async function main() {
     await settle3d();
     await shot("3d-slow-gpu-blue.png");
   }
+
+  if (message === null) await gallery(false);
 
   // 6. Benchmark (recorded; not a gate).
   await open("");
