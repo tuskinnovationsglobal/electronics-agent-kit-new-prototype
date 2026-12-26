@@ -1434,10 +1434,7 @@ mod tests {
         assert_eq!(r["error"]["details"]["gate"], "reject_if_new", "{r}");
         let first = &r["error"]["details"]["findings"][0];
         assert!(
-            first["nets"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(net)),
+            first["nets"].as_array().unwrap().contains(&json!(net)),
             "{r}"
         );
         assert_eq!(b.e.project().revision, revision);
