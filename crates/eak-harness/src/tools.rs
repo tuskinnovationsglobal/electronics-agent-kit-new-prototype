@@ -2032,7 +2032,7 @@ mod tests {
     #[test]
     fn a_stopped_check_is_never_a_pass() {
         let mut e = Engine::in_memory(Project::new("stopped"));
-        let over = Budget::new(Some(Duration::ZERO));
+        let over = budget::Budget::new(Some(Duration::ZERO));
         let r = budget::run(&over, || run_checks(&mut e, "all"));
         let v = r.unwrap().unwrap_or_else(|f| panic!("{}", f.1));
         assert_eq!(v["partial"], true, "{v}");
