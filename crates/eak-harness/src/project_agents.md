@@ -10,7 +10,7 @@ session does have EAK's MCP tools, they are the same tools and you can use them 
 1. `eak guide`: how to work on an EAK project, and the format of every call
 2. `eak playbook`: how to engineer the design, and what to do about each kind of finding
 3. `eak stage`: where this design stands, what holds each gate and what to do next
-4. `eak tools`: every tool with its arguments (add `--json` for one JSON object)
+4. `eak tools`: every tool on one line; `eak tools <NAME>` gives the full schema of one
 
 ## Rules
 
@@ -19,7 +19,7 @@ session does have EAK's MCP tools, they are the same tools and you can use them 
 - Never edit `project.eak.json`, `journal.jsonl` or any other project file by hand.
 - Run the checks (`eak check erc`, `eak check drc`, `eak readability`) and fix what they find. The PCB
   gate and the release gate stay closed until their checks are clear. Do not work around a gate. Only a
-  person can waive one.
+  person can waive one, or allow deleting what you did not draw.
 - Do not certify your own work. Report what EAK's checks said, name every check that is UNKNOWN or was
   not run, and say which values you assumed. Never call a design ready for manufacturing.
 
