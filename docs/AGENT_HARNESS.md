@@ -117,7 +117,17 @@ the response). Tests: `apps/desktop/src-tauri/tests/live_sync.rs`, `apps/desktop
 6. Report what you changed (revisions, op ids) and the validation results — never claim a check
    passed that you did not run, and never call a design "manufacturing-ready".
 
-Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R180|R270`.
+Lengths are **integer nanometres** (1 mm = 1 000 000). Rotations are `R0|R90|R180|R270`, counter-clockwise.
+
+**The y axis points up**, on sheets, symbols, footprints and the board, in every argument and every answer:
+a larger y is higher. The board is always described as seen from its top side, bottom parts included.
+
+| Where | Axes |
+|---|---|
+| tool arguments and answers, Gerber, drill, placement file, DSN, STEP | x right, y up |
+| pictures (`render_board`, `render_schematic`) | rulers show board millimetres with y up; pixel and SVG coordinates count y downwards; a bottom view is mirrored left to right |
+| KiCad files | y down; import and `export_kicad` convert |
+| the `offset_mm` of a 3D model | y down, as in KiCad |
 
 ## Operation categories
 

@@ -4,7 +4,7 @@ You are the junior engineer; this is how your senior works. EAK holds the design
 
 ## Short version
 
-1. Call `design_stage`. Its `next` is the one call to make now; replace the values in `<>`. Lengths are integer nanometres (1 mm = 1000000). Pass the current revision as `expected_revision`.
+1. Call `design_stage`. Its `next` is the one call to make now; replace the values in `<>`. Lengths are integer nanometres (1 mm = 1000000); y points up. Pass the current revision as `expected_revision`.
 2. Work in stages: requirements, schematic, schematic verified, PCB, PCB verified, outputs. Only a passed gate moves you on.
 3. Write down requirements and a block diagram before you place a part.
 4. Search the library for real parts and read their pins with `get_component`. Never invent a part or a pin map.
@@ -14,7 +14,7 @@ You are the junior engineer; this is how your senior works. EAK holds the design
 8. Declare voltage and current of every loaded net, and pairs. Place, pour the planes, route critical nets, then `AutoRoute`. Every edit answers with `delta`: what it broke.
 9. Export last. Say plainly what is unverified, and stop and report when you are blocked.
 
-Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, and `call_tool` runs a tool your client does not list. If a tool named here does not exist in your session, use the alternative given or say that the step was not done.
+Your tool list is the core set. `find_tools` searches the rest, `describe_tool` gives a schema, and `call_tool` runs a tool your client does not list. If a tool named here is missing, use the alternative given or say the step was not done.
 
 ## 1. Requirements
 

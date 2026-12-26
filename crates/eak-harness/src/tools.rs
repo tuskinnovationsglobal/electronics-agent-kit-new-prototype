@@ -1457,7 +1457,10 @@ fn simulation(engine: &mut Engine, name: &str, args: &Value) -> Result<Value, Fa
     Ok(out)
 }
 
-pub(crate) const UNITS: &str = "lengths are integer nanometres (1 mm = 1000000)";
+pub(crate) const UNITS: &str =
+    "lengths are integer nanometres (1 mm = 1000000); x points right and y points up";
+/// Which way the board's axes run, and where that changes (ADR-0130).
+const AXES: &str = "seen from the top side, x points right and y points up, for every object on either side; rotation is counter-clockwise. Gerber, drill, placement, DSN and STEP files keep that. Pictures (SVG, PNG) count y downwards, a bottom view is mirrored left to right, and KiCad files measure y downwards; EAK converts them on import and export";
 
 fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
     let p = engine.project();
@@ -1493,18 +1496,15 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
                 .ok_or_else(|| fail(ErrorCode::InvalidArguments, "component_id is required"))?;
             let (def, in_project) = match p.library.get(id) {
                 Some(d) => (d.clone(), true),
-                None => (
-                    eak_core::builtin::components()
-                        .into_iter()
-                        .find(|d| d.id == id)
-                        .ok_or_else(|| {
-                            fail(
-                                ErrorCode::NotFound,
-                                format!("component {id} (call search_parts)"),
-                            )
-                        })?,
-                    false,
-                ),
+                None => {
+                    let known = eak_core::builtin::components();
+                    let found = known.into_iter().find(|d| d.id == id);
+                    let missing = || {
+                        let why = eak_intelligence::tools::parts::no_part(p, id);
+                        fail(ErrorCode::NotFound, why)
+                    };
+                    (found.ok_or_else(missing)?, false)
+                }
             };
             Ok(
                 json!({"revision": p.revision, "in_project": in_project, "component": def, "units": UNITS}),
@@ -1551,6 +1551,7 @@ fn read(engine: &Engine, name: &str, args: &Value) -> Result<Value, Fail> {
             "zones": p.pcb.zones.values().collect::<Vec<_>>(),
             "constraints": p.constraints,
             "units": UNITS,
+            "axes": AXES,
         })),
         "get_connectivity" => {
             let c = eak_engineering::copper::analyse(p);

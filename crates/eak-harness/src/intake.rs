@@ -10,7 +10,7 @@ use crate::proposal::ApplyMode;
 use crate::tools::{fail, tool_specs, Category, ErrorCode, Fail, ToolSpec};
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
-use eak_intelligence::tools::arguments::{check, nearest};
+use eak_intelligence::tools::arguments::{alike, check, nearest};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::Engine;
 use serde_json::{json, Value};
@@ -195,6 +195,15 @@ const MAKES_NETS: &[&str] = &[
     "SyncSchematicToPcb",
 ];
 
+/// What to say about names like the one sent: the one it must be, or the few it may be.
+fn hint(near: Option<&str>, like: &[&str]) -> String {
+    match near {
+        Some(n) => format!("; did you mean {n}?"),
+        None if like.is_empty() => String::new(),
+        None => format!("; the nearest are {}", like.join(", ")),
+    }
+}
+
 /// The names a call may refer to, and what was filled in.
 struct Names<'a> {
     p: &'a Project,
@@ -348,12 +357,13 @@ impl<'a> Names<'a> {
             return Ok(());
         }
         let near = nearest(&sent, ids.iter().map(String::as_str));
-        let hint = near.map_or(String::new(), |n| format!("; did you mean {n}?"));
+        let like = alike(&sent, ids.iter().map(String::as_str), 5);
+        let hint = hint(near, &like);
         let word = sent.split(['_', '-', ' ']).next().unwrap_or("");
         Err(Fail(
             ErrorCode::NotFound,
             format!("not found: component {sent}{hint} (not in the project or the built-in library; call search_parts, and never invent a part)"),
-            json!({"field": format!("{path}component_id"), "did_you_mean": near,
+            json!({"field": format!("{path}component_id"), "did_you_mean": near, "nearest": like,
                    "next": format!("search_parts {{\"query\":{}}}", json!(word))}),
         ))
     }
@@ -444,12 +454,13 @@ impl<'a> Names<'a> {
             return Ok(());
         }
         let near = nearest(&sent, nets.iter().map(String::as_str));
-        let hint = near.map_or(String::new(), |n| format!("; did you mean {n}?"));
+        let like = alike(&sent, nets.iter().map(String::as_str), 5);
+        let hint = hint(near, &like);
         let some: Vec<&String> = nets.iter().take(LISTED).collect();
         Err(Fail(
             ErrorCode::NotFound,
             format!("not found: {at}: the design has no net \"{sent}\"{hint}; a net exists once a pin is wired or labelled with it (LabelPin)"),
-            json!({"field": at, "did_you_mean": near, "nets": some, "nets_total": nets.len(),
+            json!({"field": at, "did_you_mean": near, "nearest": like, "nets": some, "nets_total": nets.len(),
                    "next": "get_netlist {}"}),
         ))
     }
@@ -729,6 +740,12 @@ mod tests {
         let args = json!({"component_id": "R_0604", "position": {"x": 0, "y": 0}});
         let (m, _) = refused(&mut e, &ctx, "PlaceSymbol", args);
         assert!(m.contains("never invent a part"), "{m}");
+        for tool in ["describe_part", "get_component"] {
+            let args = json!({"component_id": "LM358_SO8"});
+            let (m, err) = refused(&mut e, &ctx, tool, args);
+            assert!(m.contains("LM358_SOIC-8"), "{m}");
+            assert_eq!(err["details"]["nearest"][0], "LM358_SOIC-8", "{err}");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
