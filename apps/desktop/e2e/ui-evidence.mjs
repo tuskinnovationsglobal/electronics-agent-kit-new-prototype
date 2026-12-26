@@ -17,6 +17,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remote } from "webdriverio";
+import { judgeState, median, pageLayerState, SPEC } from "./layer-view.mjs";
+import { buildSixLayer } from "./six-layer.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
@@ -34,6 +36,12 @@ if (!fs.existsSync(APP)) {
   process.exit(2);
 }
 const scenario = JSON.parse(fs.readFileSync(SCENARIO, "utf8"));
+// UI_ONLY (workflow_dispatch `only`): run just this scenario; every other one says it was skipped.
+if (env("UI_ONLY", "") && path.basename(SCENARIO, ".json") !== env("UI_ONLY", "")) {
+  fs.writeFileSync(path.join(OUT, "UI_EVIDENCE.md"), `# UI evidence: ${scenario.name}\n\nSKIPPED, not run: this run was limited to ${env("UI_ONLY", "")}.\n`);
+  console.log(`SKIPPED ${scenario.name}: UI_ONLY=${env("UI_ONLY", "")}`);
+  process.exit(0);
+}
 
 // Isolated app data: no recent projects, no saved layout, nothing from a real profile.
 const appHome = path.join(OUT, "app-data");
@@ -389,6 +397,7 @@ async function run(st, fn) {
   } catch (e) {
     result = "FAIL";
     evidence = String(e?.message ?? e).split("\n")[0];
+    file = e?.file ?? null; // the picture the check was made on
   }
   if (!file && st.shot !== false) file = shot(st.id);
   // Evidence that was expected but not taken is a failure, not a pass without a picture.
@@ -402,6 +411,7 @@ async function run(st, fn) {
 }
 
 const savedRects = new Map();
+let markerOn = false;
 
 /** Step types (docs/qa/UI_EVIDENCE.md). Each returns evidence text or throws. */
 const handlers = {
@@ -429,6 +439,79 @@ const handlers = {
     }
     if (s.expect) await waitRect(s.expect, s.expectText, s.timeout ?? 20000);
     return `SETUP (IPC execute_command: ${s.commands.map((c) => c.type).join(", ")}; not a UI action)${s.expect ? `; then visible: ${s.expect}` : ""}`;
+  },
+  // SETUP: the synthetic 6-layer board of the layer-view evidence (`six-layer.mjs`), built with typed
+  // engine commands. `stage`: "placement" (parts and zones) or "routing" (tracks and vias).
+  async "fixture-six-layer"(s) {
+    await browser.setTimeout({ script: 120000 });
+    const built = await buildSixLayer(
+      s.stage,
+      async (command) => {
+        const snap = await ipc("current_project");
+        const r = await ipc("execute_command", { expected_revision: snap.project.revision, command });
+        if (!r?.accepted) throw new Error(`${command.label ?? command.type} refused: ${JSON.stringify(r?.error)}`);
+      },
+      () => ipc("current_project"),
+    );
+    if (s.expect) await waitRect(s.expect, s.expectText, s.timeout ?? 60000);
+    return `SETUP (IPC execute_command: ${built}; not a UI action)${s.expect ? `; then visible: ${s.expect}` : ""}`;
+  },
+  // XTest click at a board point `at` (mm, Y up) of the PCB canvas.
+  async "click-board"(s) {
+    const page = await browser.execute(pageLayerState, { p: s.at });
+    const o = origin();
+    const [x, y] = [Math.round(o.x + page.at.p[0]), Math.round(o.y + page.at.p[1])];
+    sh("xdotool", ["mousemove", "--sync", String(x), String(y)]);
+    await sleep(200);
+    sh("xdotool", ["click", "1"]);
+    if (s.expect) await waitRect(s.expect, s.expectText, s.timeout ?? 20000);
+    return `XTest click at ${x},${y} (board ${s.at.join(", ")} mm)${s.expect ? `; then visible: ${s.expect}` : ""}`;
+  },
+  // Pixels of the real window against the look `state` requires (`layer-view.mjs`). The picture is
+  // the one that is judged, and it is known to be current: the canvas frame counter must be still,
+  // then a 6 px marker in the window's bottom right corner changes colour, and only a screenshot
+  // that shows the new marker colour (so a window frame painted after the canvas) is used.
+  async "layer-pixels"(s) {
+    const read = () => browser.execute(pageLayerState, SPEC.probes);
+    const o = origin();
+    sh("xdotool", ["mousemove", "--sync", String(o.x + 2), String(o.y + 2)]); // no tooltip over the canvas
+    let page = await read();
+    for (let still = 0, end = Date.now() + 20000; still < 4 || page?.draw !== "drawn"; ) {
+      if (Date.now() > end) throw new Error(`the PCB canvas did not settle (draw state ${page?.draw}, ${page?.frames} frames)`);
+      await sleep(200);
+      const next = await read();
+      still = next && next.frames === page?.frames ? still + 1 : 0;
+      page = next;
+    }
+    const patch = (file, x, y) =>
+      median(execFileSync("convert", [path.join(SHOTS, file), "-crop", `5x5+${Math.floor(x) - 2}+${Math.floor(y) - 2}`, "+repage", "-depth", "8", "rgb:-"]), 3);
+    const sample = (file) => Object.fromEntries(Object.entries(page.at).map(([k, [x, y]]) => [k, patch(file, o.x + x, o.y + y)]));
+    const before = shot(`${s.id}-before-marker`);
+    if (!before) throw new Error("no screenshot taken");
+    const unforced = sample(before);
+    fs.rmSync(path.join(SHOTS, before));
+    markerOn = !markerOn;
+    const colour = markerOn ? [255, 0, 255] : [0, 255, 0];
+    const corner = await browser.execute((rgb) => {
+      const m = document.getElementById("qa-frame-marker") ?? document.body.appendChild(Object.assign(document.createElement("div"), { id: "qa-frame-marker" }));
+      m.style.cssText = `position:fixed;right:0;bottom:0;width:6px;height:6px;z-index:2147483647;pointer-events:none;background:rgb(${rgb})`;
+      return [innerWidth - 3, innerHeight - 3];
+    }, colour);
+    let file = null;
+    for (const end = Date.now() + 15000; ; ) {
+      file = shot(s.id);
+      if (!file) throw new Error("no screenshot taken");
+      if (patch(file, o.x + corner[0], o.y + corner[1]).every((v, i) => Math.abs(v - colour[i]) <= 8)) break;
+      fs.rmSync(path.join(SHOTS, file));
+      if (Date.now() > end) throw new Error("the window never showed the frame marker: every screenshot would be stale");
+      await sleep(200);
+    }
+    const pixels = sample(file);
+    const late = Object.keys(pixels).filter((k) => pixels[k].some((v, i) => Math.abs(v - unforced[k][i]) > 8));
+    const got = judgeState(s.state, pixels, page);
+    const evidence = `${s.state}, canvas frame ${page.frames}, ${page.pxPerMm.toFixed(1)} px/mm${late.length ? `; the window was still stale at ${late.join(", ")} before the marker` : ""}: ${got.text}`;
+    if (!got.ok) throw Object.assign(new Error(evidence), { file });
+    return { evidence, file };
   },
   // SETUP: an agent session in propose mode (ADR-0051) reaching the app through its harness
   // endpoint, exactly as `eak --propose` in the Terminal workspace would: proposal_begin (`proposalTitle`,
