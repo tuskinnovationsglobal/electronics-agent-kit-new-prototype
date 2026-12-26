@@ -79,12 +79,7 @@ fn power_nets_are_poured_and_exposed_pads_get_vias() {
             let vbat = |m: &str| m.starts_with("pour of VBAT") && m.contains("narrows to");
             assert!(errors.iter().any(|f| vbat(&f.message)), "{errors:#?}");
         }
-        // StitchZones skips pads the top pour reaches, so DRC-042 rightly reports the ground pads of
-        // the capacitors (ADR-0111).
-        let others: Vec<_> = errors
-            .iter()
-            .filter(|f| f.rule_id != "DRC-042" && !neck(&f.message))
-            .collect();
+        let others: Vec<_> = errors.iter().filter(|f| !neck(&f.message)).collect();
         assert!(others.is_empty(), "{name}: {others:#?}");
         if name == "buck" {
             let u1 = p

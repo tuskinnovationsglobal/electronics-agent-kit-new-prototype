@@ -361,13 +361,13 @@ fn constrained_usb_device_is_auto_routed_complete_coupled_and_drc_clean() {
         }
     }
 
+    // The planes came after the tracks: StitchZones joins the pads to them (DRC-042).
+    run(&mut e, C::StitchZones { net: None });
+    let p = e.project();
     let errors: Vec<String> = drc::run(p)
         .findings
         .into_iter()
         .filter(|f| f.severity == Severity::Error)
-        // AutoRoute and StitchZones place no via at a pad that some copper already reaches, so
-        // DRC-042 rightly reports the capacitors and ICs of this board (ADR-0111).
-        .filter(|f| f.rule_id != "DRC-042")
         .map(|f| format!("{}: {}", f.rule_id, f.message))
         .collect();
     assert!(errors.is_empty(), "DRC errors: {errors:#?}");
