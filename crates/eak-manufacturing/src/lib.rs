@@ -125,8 +125,9 @@ pub fn bom_csv(p: &Project) -> String {
         row.0.push(s.refdes.clone());
     }
     let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-    let mut out =
-        String::from("Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity\n");
+    let mut out = String::from(
+        "Comment,Designator,Footprint,Distributor Part #,Manufacturer,MPN,Rating,Quantity\n",
+    );
     for ((value, footprint, mpn, rating), (mut refs, distributor, manufacturer)) in groups {
         refs.sort_by_key(|a| natural(a));
         out.push_str(&format!(

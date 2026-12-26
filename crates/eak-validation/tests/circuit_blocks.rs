@@ -256,7 +256,10 @@ fn a_regulator_is_judged_by_its_rating_and_not_by_its_name() {
     assert!(format!("{:?}", r.error).contains("its output is 3.3 V"));
     add(&mut e, q("TPS70933", 3.3));
     let r = add_bound(&mut e, q("UNRATED", 3.3), &[]);
-    let said = r.warnings.iter().any(|w| w.contains("no output_voltage rating"));
+    let said = r
+        .warnings
+        .iter()
+        .any(|w| w.contains("no output_voltage rating"));
     assert!(said, "{:?} {:?}", r.error, r.warnings);
 }
 

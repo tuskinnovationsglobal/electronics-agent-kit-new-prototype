@@ -122,11 +122,18 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
         if def.mpn.is_none() && generic && (def.ratings.is_empty() || no_dielectric) {
             issues.push(format!(
                 "not orderable by value: no part number, and {} is not stated",
-                if def.ratings.is_empty() { "a rating" } else { "the dielectric or type" }
+                if def.ratings.is_empty() {
+                    "a rating"
+                } else {
+                    "the dielectric or type"
+                }
             ));
         } else if def.mpn.is_none()
             && !generic
-            && !matches!(def.category.as_str(), "Connector" | "Mechanical" | "Test point")
+            && !matches!(
+                def.category.as_str(),
+                "Connector" | "Mechanical" | "Test point"
+            )
         {
             issues.push("not orderable: no manufacturer part number".to_string());
         }
@@ -140,7 +147,9 @@ pub fn build(p: &Project, records: &[SourcingRecord]) -> Vec<BomLine> {
             def.category.as_str(),
         ) {
             let kind = def.dielectric();
-            issues.extend(eak_core::land_check::ceramic_problem(case, farad, v.value, kind));
+            issues.extend(eak_core::land_check::ceramic_problem(
+                case, farad, v.value, kind,
+            ));
         }
         let record = distributor.as_ref().and_then(|c| {
             records.iter().find(|r| {

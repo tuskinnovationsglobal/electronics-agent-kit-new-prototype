@@ -297,7 +297,9 @@ fn usb_c_sink(b: &mut Builder, q: &UsbCSink) -> Result<(), BlockError> {
 
     if pd {
         b.note("Connect USB_CC1 and USB_CC2 to the PD controller. It must present Rd itself, dead battery included: if its datasheet asks for external 5.1 kΩ resistors, add them; if it has them inside, a second pair halves Rd and the source sees no valid sink.");
-        b.cite("USB Type-C specification: exactly one Rd of 5.1 kΩ to ground on each CC pin of a sink");
+        b.cite(
+            "USB Type-C specification: exactly one Rd of 5.1 kΩ to ground on each CC pin of a sink",
+        );
     } else {
         rd_resistors(b, cc, gnd, RD)?;
     }

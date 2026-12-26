@@ -429,7 +429,7 @@ impl Package {
             let up = words
                 .iter()
                 .any(|w| w.starts_with("TOPEP") || *w == "SLUGUP");
-            let no_exposed = words.iter().any(|w| *w == "NOEP");
+            let no_exposed = words.contains(&"NOEP");
             return Some(Package {
                 family: letters.to_string(),
                 kind,
@@ -455,7 +455,6 @@ impl Package {
 /// The pads by position: the numbered leads around the outside, and the rest.
 struct Outline<'a> {
     centre: Point,
-    half: (f64, f64),
     /// Copper pads with plain numbers, in number order, without exposed pads.
     leads: Vec<(u32, &'a PadDef)>,
     /// Copper pads over the middle of the pattern.
@@ -495,7 +494,6 @@ impl Outline<'_> {
         leads.sort_by_key(|(n, _)| *n);
         Some(Outline {
             centre,
-            half,
             leads,
             inner,
             named,
@@ -666,9 +664,8 @@ fn pin_one(c: &mut Checks, p: &Package, o: &Outline, at: &[Point]) {
     // Two pads share a side when they line up one pitch apart.
     let last = at[at.len() - 1];
     let pitch = at[0].dist(at[1]);
-    let same_side = at.len() > 4
-        && (last.x == at[0].x || last.y == at[0].y)
-        && at[0].dist(last) <= 1.2 * pitch;
+    let same_side =
+        at.len() > 4 && (last.x == at[0].x || last.y == at[0].y) && at[0].dist(last) <= 1.2 * pitch;
     if same_side {
         c.add(
             "PIN-1",
@@ -733,9 +730,11 @@ fn grid(c: &mut Checks, fp: &FootprintDef, p: &Package) {
             Level::NotChecked,
             format!("the footprint name does not say how many balls {label} has"),
         ),
-        Some(n) if n == copper => {
-            c.add("PACKAGE-PINS", Level::Pass, format!("{label} has {n} balls"))
-        }
+        Some(n) if n == copper => c.add(
+            "PACKAGE-PINS",
+            Level::Pass,
+            format!("{label} has {n} balls"),
+        ),
         Some(n) => c.add(
             "PACKAGE-PINS",
             Level::Warning,
@@ -1134,7 +1133,6 @@ fn pitch(c: &mut Checks, fp: &FootprintDef, o: &Outline) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1190,7 +1188,7 @@ mod tests {
     #[test]
     fn overlapping_pads_of_different_pins_are_rejected() {
         let mut d = part("R_0603");
-        d.footprint.pads[1].position.x = 0;
+        d.footprint.pads[1].position.x = d.footprint.pads[0].position.x;
         rejects(&d, "PAD-OVERLAP", "pads 1 and 2 overlap");
         // Copper built from two shapes of one pin is not a short.
         let mut d = part("AMS1117-3.3_SOT-223");
@@ -1395,7 +1393,7 @@ mod tests {
             }
         }
         let all: Vec<String> = d.footprint.pads.iter().map(|p| p.number.clone()).collect();
-        d.pin_map.insert("1".into(), all);
+        d.pin_map.insert(d.symbol.pins[0].number.clone(), all);
         assert_eq!(check(&d).valid(), Some(true), "{:?}", check(&d));
         mirror(&mut d);
         rejects(&d, "PAD-ORDER", "mirrored");
@@ -1410,10 +1408,17 @@ mod tests {
             d.ratings[0].value = volts;
             d
         };
-        rejects(&cap("C_0603_50V_X7R", "4.7u", 50.0), "CERAMIC", "larger case");
+        rejects(
+            &cap("C_0603_50V_X7R", "4.7u", 50.0),
+            "CERAMIC",
+            "larger case",
+        );
         rejects(&cap("C_0603", "10uF", 50.0), "CERAMIC", "0603");
         // 10 µF 25 V X5R in 0603 is an ordinary part.
-        assert_eq!(check(&cap("C_0603_25V_X5R", "10u", 25.0)).valid(), Some(true));
+        assert_eq!(
+            check(&cap("C_0603_25V_X5R", "10u", 25.0)).valid(),
+            Some(true)
+        );
         assert_eq!(check(&cap("C_0603", "10 parrots", 25.0)).valid(), None);
         assert_eq!(ceramic_problem("2220", 1.0, 100.0, None), None);
     }
@@ -1421,13 +1426,22 @@ mod tests {
     #[test]
     fn package_names_are_read() {
         let of = |n: &str| Package::of(n).map(|p| (p.kind, p.leads, p.exposed));
-        assert_eq!(of("SOIC-8_3.9x4.9mm_P1.27mm"), Some((Kind::Dual, Some(8), false)));
+        assert_eq!(
+            of("SOIC-8_3.9x4.9mm_P1.27mm"),
+            Some((Kind::Dual, Some(8), false))
+        );
         assert_eq!(of("SOT-23-6"), Some((Kind::Dual, Some(6), false)));
         assert_eq!(of("SOT-23"), Some((Kind::Dual, Some(3), false)));
         assert_eq!(of("SOT-223-3_TabPin2"), None);
-        assert_eq!(of("QFN-48-1EP_6x6mm_P0.4mm"), Some((Kind::Quad, Some(48), true)));
+        assert_eq!(
+            of("QFN-48-1EP_6x6mm_P0.4mm"),
+            Some((Kind::Quad, Some(48), true))
+        );
         assert_eq!(of("MSOP-12-16-1EP_3x4mm"), Some((Kind::Dual, None, true)));
-        assert_eq!(of("HTSSOP-44_TopEP4.1x7mm"), Some((Kind::Dual, Some(44), false)));
+        assert_eq!(
+            of("HTSSOP-44_TopEP4.1x7mm"),
+            Some((Kind::Dual, Some(44), false))
+        );
         assert_eq!(of("Diodes_DFN1006-3"), Some((Kind::Dual, None, false)));
         assert_eq!(of("R_0603"), None);
         assert_eq!(ball("AA3"), Some((21.0, 3.0)));
