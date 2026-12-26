@@ -1168,7 +1168,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
         "Arc tracks and arc board edges are checked as chords with at most 10 µm error; the autorouter avoids keep-out regions, the auto-placer does not (DRC-021 reports what it puts there)".into(),
         "Text and dimensions on the documentation layer are not fabricated and not checked; DRC-038 does not compare dimension drawings with other silk".into(),
         "The route tool, zone stitching and the autorouter keep the clearance-matrix cells of tracks and vias to copper, holes and the outline; zone fills keep only the zone / zone cell (ADR-0046)".into(),
-        "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled".into(),
+        "Differential pairs: skew counts track length only (no via barrels); the gap rule checks only the closest approach, not where the members run apart; impedance uses the positive member's width and is not checked on uncoupled segments; DRC-037 reports a pair that runs mostly uncoupled; the default skew limit of a pair with only a target impedance is EAK's, not that of an interface standard".into(),
         "DRC-036 takes any SMD pad at least 2 mm wide both ways, and one at least 1 mm wide at the centre of its part, for a thermal pad; it does not know whether a via is filled".into(),
     ];
     limitations.extend(pathres::LIMITATIONS.iter().map(|l| l.to_string()));

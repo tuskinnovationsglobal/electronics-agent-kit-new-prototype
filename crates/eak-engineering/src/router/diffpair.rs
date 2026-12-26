@@ -13,13 +13,12 @@
 //! without running over its partner's. Length matching: when the pair declares `max_skew` and
 //! the members differ by more, the shorter member gets a serpentine (rectangular bumps on its
 //! outer side, away from the partner) that adds exactly the difference, again checked exactly;
-//! larger bumps are tried first. Width and gap come from the rule, or the gap is derived from the target impedance with
-//! `impedance` (IPC-2141A); a gap that is neither declared nor derivable means the pair is not
-//! routed coupled, and the reason names the missing input.
+//! larger bumps are tried first. Width and gap come from the rule; what it leaves out is worked out
+//! for the target impedance before the run (`pair_rules`).
 
 use super::*;
 use crate::clearance;
-use crate::impedance::{self, Estimate, Sizing};
+use crate::impedance::{self, Estimate};
 use eak_core::DiffPairRule;
 
 /// A pair rule the router can route coupled: the declared rule with its width and gap resolved.
@@ -32,78 +31,17 @@ pub(super) struct Coupled {
     pub max_skew: Option<Nm>,
     pub target_zdiff_ohm: Option<f64>,
     pub zdiff_tolerance_pct: Option<f64>,
-    /// How width and gap were chosen.
-    pub notes: Vec<String>,
 }
 
-/// Resolve the routing width and gap of a declared pair, or say why it cannot be routed coupled.
+/// The declared pair (completed by `pair_rules`) as the router uses it, or why it cannot be routed
+/// coupled.
 pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, String> {
     let c = &p.constraints;
-    let mut notes = vec![];
-    let width = match rule.width {
-        Some(w) => w,
-        None => {
-            let w = intel::net_spec(p, &rule.positive).track_width;
-            notes.push(format!(
-                "width undeclared: the net-class width {:.3} mm is used",
-                w as f64 / 1e6
-            ));
-            w
-        }
-    }
-    .max(c.min_track_width);
-    let mut resolved_layer = CopperLayer::Top;
-    let gap = match (rule.gap, rule.target_zdiff_ohm) {
-        (Some(g), _) => g,
-        (None, Some(z)) => {
-            let candidates: Vec<CopperLayer> = p
-                .pcb
-                .board
-                .stackup
-                .layer_ids()
-                .into_iter()
-                .filter(|&l| p.pcb.board.stackup.kind_of(l) != Some(LayerKind::Plane))
-                .collect();
-            let mut found = None;
-            let mut last_missing = "no routing layer in stackup".to_string();
-            for layer in candidates {
-                match impedance::gap_for(&p.pcb.board.stackup, layer, width, z) {
-                    Sizing::Known {
-                        value,
-                        achieved_ohm,
-                        formula,
-                        ..
-                    } => {
-                        resolved_layer = layer;
-                        notes.push(format!(
-                            "gap {:.3} mm derived for {z} ohm (gives {achieved_ohm:.1} ohm on {:?}; {formula})",
-                            value as f64 / 1e6,
-                            layer
-                        ));
-                        found = Some(value);
-                        break;
-                    }
-                    Sizing::Unknown { missing } => {
-                        last_missing = missing;
-                    }
-                }
-            }
-            match found {
-                Some(v) => v,
-                None => {
-                    return Err(format!(
-                        "gap undeclared and not derivable from the {z} ohm target: missing {last_missing}"
-                    ))
-                }
-            }
-        }
-        (None, None) => {
-            return Err(
-                "gap undeclared (declare gap or target_zdiff_ohm to route the pair coupled)".into(),
-            )
-        }
+    let (Some(width), Some(gap)) = (rule.width, rule.gap) else {
+        return Err("width or gap unknown".into());
     };
-    let need = clearance::required(c, &rule.positive, &rule.negative, resolved_layer);
+    let width = width.max(c.min_track_width);
+    let need = clearance::required(c, &rule.positive, &rule.negative, CopperLayer::Top);
     if (gap as f64) < need - 1.0 {
         return Err(format!(
             "gap {:.3} mm is below the {:.3} mm clearance the rules require between {} and {}",
@@ -121,7 +59,6 @@ pub(super) fn resolve(p: &Project, rule: &DiffPairRule) -> Result<Coupled, Strin
         max_skew: rule.max_skew,
         target_zdiff_ohm: rule.target_zdiff_ohm,
         zdiff_tolerance_pct: rule.zdiff_tolerance_pct,
-        notes,
     })
 }
 
@@ -520,20 +457,14 @@ pub(super) fn attempt(
             let short = usize::from(skew > 0.0);
             let mut all = placed.to_vec();
             all.extend(pair.iter().cloned());
-            if lengthen(
-                env,
-                &mut all,
-                &pair[short].net,
-                rule.gap,
-                skew.abs(),
-                max as f64,
-            ) {
+            let net = &pair[short].net;
+            if let Some(added) = lengthen(env, &mut all, net, rule.gap, skew.abs(), max as f64) {
                 let own = all.split_off(placed.len());
                 if let Ok(own) = <[Placed; 2]>::try_from(own) {
                     pair = own;
                     note.push_str(&format!(
                         "; length matched with a serpentine ({:.3} mm added)",
-                        skew.abs() / 1e6
+                        added / 1e6
                     ));
                 }
             }
@@ -576,13 +507,20 @@ pub(super) fn match_lengths(env: &Env, rule: &DiffPairRule, placed: &mut [Placed
     // To the middle of the tolerance: every bump takes the members apart.
     let extra = skew.abs() - max / 2.0;
     let gap = rule.gap.unwrap_or(0);
-    lengthen(env, placed, short, gap, extra, max / 2.0).then_some(extra)
+    lengthen(env, placed, short, gap, extra, max / 2.0)
 }
 
 /// Add `extra` nm to the tracks of `net` in `placed` with rectangular bumps, each checked exactly
-/// and kept `gap` from other nets' tracks. Nothing changes unless less than `spare` is missing in
-/// the end.
-fn lengthen(env: &Env, placed: &mut [Placed], net: &str, gap: Nm, extra: f64, spare: f64) -> bool {
+/// and kept `gap` from other nets' tracks. Nothing changes, and the answer is `None`, unless at most
+/// `spare` is missing in the end. Returns the length added.
+fn lengthen(
+    env: &Env,
+    placed: &mut [Placed],
+    net: &str,
+    gap: Nm,
+    extra: f64,
+    spare: f64,
+) -> Option<f64> {
     let mine: Vec<usize> = (0..placed.len())
         .filter(|&k| placed[k].net == net)
         .collect();
@@ -659,7 +597,7 @@ fn lengthen(env: &Env, placed: &mut [Placed], net: &str, gap: Nm, extra: f64, sp
         }
     }
     if rest > spare {
-        return false;
+        return None;
     }
     let nl = env.layers.len();
     for k in mine {
@@ -679,7 +617,7 @@ fn lengthen(env: &Env, placed: &mut [Placed], net: &str, gap: Nm, extra: f64, sp
         placed[k].segs = segs;
         placed[k].shapes = placed_shapes(&placed[k], nl);
     }
-    true
+    Some(extra - rest)
 }
 
 /// The pair as one centreline from pad to pad, or why there is no room for it.
