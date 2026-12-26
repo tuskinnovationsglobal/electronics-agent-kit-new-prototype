@@ -1112,7 +1112,10 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
         notes.push("no courtyard in the file; derived from pad extents plus 0.25 mm".into());
         for p in &pads {
             let half = Point::new(p.size_x / 2 + 250_000, p.size_y / 2 + 250_000);
-            corners.extend([p.position.minus(half), p.position.plus(half)]);
+            // Both sides of the origin: without a drawn courtyard the file's origin stays.
+            for corner in [p.position.minus(half), p.position.plus(half)] {
+                corners.extend([corner, Point::new(0, 0).minus(corner)]);
+            }
         }
     }
     let span = |of: fn(&Point) -> Nm| {
