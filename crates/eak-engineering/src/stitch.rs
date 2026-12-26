@@ -27,7 +27,7 @@ use crate::fill::Filler;
 use crate::ipc;
 use crate::pad_via;
 use crate::route_rules::{BoardRules, Obstacles};
-use crate::router::{RoutedTrack, RoutedVia};
+use crate::router::{ring_holds, RouteRegion, RoutedTrack, RoutedVia};
 use crate::routing_intel::net_spec;
 use crate::via_in_pad::{smd_pads, PadUse};
 use eak_core::{CopperLayer, Point, Project, Rect};
@@ -68,9 +68,31 @@ struct Ctx<'a> {
     pours: Vec<ZoneFill>,
     /// Nets that carry the load: no via of another net goes through their pours at all.
     strong: BTreeSet<String>,
+    /// New copper stays in this polygon.
+    ring: Option<Vec<Point>>,
+    /// The layers new tracks may use.
+    layers: Option<Vec<CopperLayer>>,
 }
 
 impl Ctx<'_> {
+    /// Whether copper of `radius` along `a`-`b` stays in the region.
+    fn inside(&self, a: Point, b: Point, radius: f64) -> bool {
+        let ring = self.ring.as_ref();
+        ring.is_none_or(|r| ring_holds(r, (a, b), radius))
+    }
+
+    /// Whether the middle of `pad` is in the region; only such pads are looked at.
+    fn has_pad(&self, pad: &CopperItem) -> bool {
+        let c = core_center(&pad.shape.core);
+        self.inside(c, c, 0.0)
+    }
+
+    /// Whether a track of `pad` may lie on its layer.
+    fn may_track(&self, pad: &CopperItem) -> bool {
+        let layers = self.layers.as_ref();
+        layers.is_none_or(|l| l.contains(&pad.layer))
+    }
+
     /// Whether a via of `net` at `c` leaves the pours of the other nets in one piece. `radius`
     /// reaches from the middle of the via to the pour round it.
     fn keeps_pours_whole(&self, net: &str, c: Point, radius: f64) -> bool {
@@ -100,6 +122,7 @@ impl Ctx<'_> {
             radius: r,
         };
         self.board.outline.len() >= 3
+            && self.inside(c, c, r)
             && rules.clear(c, c, 0.0)
             && self.keeps_pours_whole(net, c, r + cl)
             && self
@@ -366,6 +389,18 @@ fn lattice(area: &Rect, step: i64) -> Vec<Point> {
 
 /// Plan escape and stitching vias for the zones of `net` (every zoned net when `None`).
 pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
+    plan_in(p, net, None).unwrap_or_default()
+}
+
+/// [`plan`] in one part of the board (ADR-0126): only pads whose middle is in `region` get a via, and
+/// new vias and tracks lie wholly inside, tracks on its layers only. Says what is wrong with the region.
+pub fn plan_in(
+    p: &Project,
+    net: Option<&str>,
+    region: Option<&RouteRegion>,
+) -> Result<StitchPlan, String> {
+    let ring = region.map(RouteRegion::ring).transpose()?;
+    let place = region.map_or("", |_| " inside the region");
     let rules = crate::isolation::effective_project(p);
     let p = rules.as_ref();
     let copper = crate::copper::obstacles(p);
@@ -396,6 +431,8 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
         placed: vec![],
         pours: p.pcb.zones.keys().filter_map(|id| filler.raw(id)).collect(),
         strong: strong_nets(p),
+        ring,
+        layers: region.and_then(|r| r.layers.clone()),
     };
     let power = solid_pads(p);
     let surface = smd_pads(p, &copper);
@@ -456,15 +493,21 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                 let key = (pad.object_id.clone(), pad.sub.clone());
                 let through = |i: &CopperItem| layers_of(i) > 1;
                 if layers_of(pad) > 1
+                    || !ctx.has_pad(pad)
+                    || !ctx.may_track(pad)
                     || skip.contains(&key)
                     || lands.iter().all(|(f, _)| f.layer == pad.layer)
                     || tapped(&ctx.board.copper, &fills, pad, through)
                 {
                     continue;
                 }
+                let middle = core_center(&pad.shape.core);
+                let widest = w.max(p.constraints.min_track_width as f64);
                 let found = pad_via::place(p, &ctx.board, &ctx.board.copper, pad, |c| {
                     let mut others = lands.iter().filter(|(f, _)| f.layer != pad.layer);
-                    others.any(|(f, live)| live.contains(&cell_value(f, c)))
+                    ctx.inside(c, c, r)
+                        && ctx.inside(middle, c, widest / 2.0)
+                        && others.any(|(f, live)| live.contains(&cell_value(f, c)))
                         && ctx.keeps_pours_whole(net, c, r + cl)
                 });
                 // Without room the pad stays as it is, and DRC-042 says so.
@@ -515,7 +558,16 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                 .iter()
                 .filter(|f| f.layer == pad.layer)
                 .any(|f| !f.islands_touching(&pad.shape).is_empty());
-            if reached || escaped(&copper, pad) {
+            if reached || !ctx.has_pad(pad) || escaped(&copper, pad) {
+                continue;
+            }
+            if !ctx.may_track(pad) {
+                out.notes.push(format!(
+                    "{net} pad {}.{}: it needs a track on {}, which is not among the layers of the region",
+                    pad.object_id,
+                    pad.sub,
+                    pad.layer.name()
+                ));
                 continue;
             }
             let c0 = core_center(&pad.shape.core);
@@ -541,7 +593,10 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                     if land == 0 || found.is_some_and(|(best, _)| best >= land) {
                         continue;
                     }
-                    if ctx.via_ok(&via, net, c, r, cl) && track.clear(c0, c, 0.0) {
+                    if ctx.via_ok(&via, net, c, r, cl)
+                        && ctx.inside(c0, c, w / 2.0)
+                        && track.clear(c0, c, 0.0)
+                    {
                         found = Some((land, c));
                     }
                 }
@@ -573,7 +628,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                     out.pads_stitched += 1;
                 }
                 None => out.notes.push(format!(
-                    "{net} pad {}.{}: no escape via within {RING_MAX_MM} mm lands in {net} fill on another layer with {:.2} mm clearance; route it with a track",
+                    "{net} pad {}.{}: no escape via within {RING_MAX_MM} mm{place} lands in {net} fill on another layer with {:.2} mm clearance; route it with a track",
                     pad.object_id,
                     pad.sub,
                     cl / 1e6
@@ -583,6 +638,9 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
 
         // 2. Heat and current at the pads of power parts. Before the islands: these vias join some.
         for pad in surface.iter().filter(|s| s.item.net == *net) {
+            if !ctx.has_pad(pad.item) {
+                continue;
+            }
             let key = (pad.item.object_id.clone(), pad.item.sub.clone());
             let Some(&amps) = power.get(&key) else {
                 continue;
@@ -591,7 +649,9 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             let fits = |ctx: &Ctx, c: Point, on_pad: bool| {
                 let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
                 if on_pad {
-                    via.clear(c, c, 0.0) && ctx.keeps_pours_whole(net, c, r + cl)
+                    ctx.inside(c, c, r)
+                        && via.clear(c, c, 0.0)
+                        && ctx.keeps_pours_whole(net, c, r + cl)
                 } else {
                     ctx.via_ok(&via, net, c, r, cl)
                 }
@@ -654,7 +714,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             let got = within(&ctx);
             if got < want {
                 out.notes.push(format!(
-                    "{net} pad {}.{}: {got} of the {want} vias for {amps:.1} A fit beside it; give it more room, a larger via drill (UpsertNetClass) or heavier copper",
+                    "{net} pad {}.{}: {got} of the {want} vias for {amps:.1} A fit beside it{place}; give it more room, a larger via drill (UpsertNetClass) or heavier copper",
                     pad.item.object_id, pad.item.sub
                 ));
             }
@@ -699,11 +759,16 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                     .collect();
                 let via = ctx.board.via(net, spec.via_drill, spec.via_diameter);
                 let cells = &mut by_island[k as usize];
+                let middle = |i: usize| f.cell_center(i % f.cols, i / f.cols);
+                if !cells.iter().any(|&i| ctx.inside(middle(i), middle(i), 0.0)) {
+                    continue;
+                }
+                cells.retain(|&i| ctx.inside(middle(i), middle(i), r));
                 cells.sort_by_key(|&i| std::cmp::Reverse(d[i]));
                 let found = cells
                     .iter()
                     .take(ISLAND_CANDIDATES)
-                    .map(|&i| f.cell_center(i % f.cols, i / f.cols))
+                    .map(|&i| middle(i))
                     .find(|&c| {
                         live_other
                             .iter()
@@ -716,7 +781,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
                         out.islands_stitched += 1;
                     }
                     None => out.notes.push(format!(
-                        "{net} island {k} of zone {} on {}: no via position lands in connected {net} fill on another layer with {:.2} mm clearance; it is removed as dead copper on refill",
+                        "{net} island {k} of zone {} on {}: no via position{place} lands in connected {net} fill on another layer with {:.2} mm clearance; it is removed as dead copper on refill",
                         f.zone_id,
                         f.layer.name(),
                         cl / 1e6
@@ -725,7 +790,7 @@ pub fn plan(p: &Project, net: Option<&str>) -> StitchPlan {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -892,6 +957,52 @@ mod tests {
         p.pcb.zones.get_mut("load").unwrap().layer = CopperLayer::Top;
         p.constraints.net_currents_a.insert("VBAT".into(), 20.0);
         assert_eq!(plan(&p, Some("GND")).pads_stitched, 0);
+    }
+
+    /// ADR-0126: a region limits which pads and islands are looked at and where new copper goes.
+    #[test]
+    fn a_region_keeps_the_stitching_inside() {
+        let area = |x0: f64, x1: f64, layers: Option<Vec<CopperLayer>>| RouteRegion {
+            rect: Some(Rect {
+                min: Point::mm(x0, 6.0),
+                max: Point::mm(x1, 14.0),
+            }),
+            outline: None,
+            layers,
+        };
+        let within = |plan: &StitchPlan, r: &RouteRegion| {
+            let ring = r.ring().unwrap();
+            for v in &plan.vias {
+                assert!(r.holds(v.position, v.diameter as f64 / 2.0), "{v:?}");
+            }
+            for t in &plan.tracks {
+                assert!(ring_holds(&ring, (t.a, t.b), t.width as f64 / 2.0), "{t:?}");
+            }
+        };
+        let p = board();
+        assert_eq!(plan(&p, None).vias.len(), 4);
+        // Round R1 there are its two pads and no island.
+        let left = area(4.0, 11.5, None);
+        let first = plan_in(&p, None, Some(&left)).unwrap();
+        assert_eq!((first.pads_stitched, first.islands_stitched), (2, 0));
+        within(&first, &left);
+        // The same place, but no track may lie on the layer of the pads.
+        let bottom = area(4.0, 11.5, Some(vec![CopperLayer::Bottom]));
+        let none = plan_in(&p, None, Some(&bottom)).unwrap();
+        assert!(none.vias.is_empty() && none.tracks.is_empty(), "{none:?}");
+        assert!(none.notes[0].contains("layers of the region"), "{none:?}");
+        // One of the two islands lies right of x = 20 mm; the deepest place of it is outside.
+        let p = apply(&p, &first);
+        let right = area(21.0, 23.0, None);
+        let second = plan_in(&p, None, Some(&right)).unwrap();
+        assert_eq!((second.pads_stitched, second.islands_stitched), (0, 1));
+        within(&second, &right);
+        // Too narrow for a via: said, and nothing is placed outside instead.
+        let narrow = plan_in(&p, None, Some(&area(24.0, 24.4, None))).unwrap();
+        assert!(narrow.vias.is_empty(), "{narrow:?}");
+        assert!(narrow.notes[0].contains("inside the region"), "{narrow:?}");
+        // What is no region is refused, never read as the whole board.
+        assert!(plan_in(&p, None, Some(&RouteRegion::default())).is_err());
     }
 
     fn rect(a: Point, b: Point) -> Vec<Point> {

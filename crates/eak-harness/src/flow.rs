@@ -1358,6 +1358,53 @@ mod tests {
         b.ok("AutoRoute", json!({}));
     }
 
+    /// ADR-0126: a stitching dry run is a question. It takes no lock and leaves no revision.
+    #[test]
+    fn a_stitching_dry_run_asks_and_a_region_limits_the_run() {
+        let mut p = Project::new("stitch");
+        let rect = |x0: f64, x1: f64| {
+            [(x0, 1.0), (x1, 1.0), (x1, 19.0), (x0, 19.0)]
+                .map(|(x, y)| Point::mm(x, y))
+                .to_vec()
+        };
+        p.pcb.board.outline = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .to_vec();
+        // Three pours on top over one plane; a via joins the first to it.
+        for (id, layer, x0, x1) in [
+            ("a", "top", 1.0, 11.0),
+            ("b", "top", 14.0, 24.0),
+            ("c", "top", 27.0, 39.0),
+            ("plane", "bottom", 1.0, 39.0),
+        ] {
+            let zone = json!({"id": id, "layer": layer, "net": "GND", "outline": rect(x0, x1),
+                              "clearance": 300_000});
+            let zone = serde_json::from_value(zone).unwrap();
+            p.pcb.zones.insert(id.into(), zone);
+        }
+        let via = json!({"id": "v", "position": Point::mm(5.0, 10.0), "drill": 300_000,
+                         "diameter": 600_000, "net": "GND", "from": "top", "to": "bottom"});
+        let via = serde_json::from_value(via).unwrap();
+        p.pcb.vias.insert("v".into(), via);
+        let mut b = Bench::new();
+        b.e = Engine::in_memory(p);
+        let before = b.e.project().clone();
+        let region = json!({"rect": {"min": Point::mm(28.0, 3.0), "max": Point::mm(38.0, 17.0)}});
+        let ask = json!({"region": region, "dry_run": true});
+        let spec = crate::tools::find_spec("StitchZones").unwrap();
+        assert!(crate::tools::lock_free(&spec, &ask));
+        assert!(!crate::tools::lock_free(&spec, &json!({"region": region})));
+        let dry = b.ok("StitchZones", ask);
+        assert!(dry["warnings"].to_string().contains("nothing was written: 1 via(s)"), "{dry}");
+        assert!(dry["delta"].is_null(), "{dry}");
+        assert_eq!(b.e.project(), &before);
+        let done = b.ok("StitchZones", json!({"region": region}));
+        assert_eq!(done["created"].as_array().unwrap().len(), 1, "{done}");
+        let wrong = json!({"region": region, "dryrun": true});
+        let r = b.call("StitchZones", wrong);
+        assert_eq!(r["error"]["code"], "invalid_arguments", "{r}");
+    }
+
     /// Regression: a 16-layer stack of signal layers was accepted and no check said a word.
     #[test]
     fn a_multilayer_board_needs_a_plane() {
