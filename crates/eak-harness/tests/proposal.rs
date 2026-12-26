@@ -355,7 +355,8 @@ fn a_proposed_batch_is_held_to_the_rules_it_names() {
     let track = |net: &str, a: Value, b: Value| json!({"type": "AddTrack", "layer": "top", "a": a, "b": b, "net": net});
     propose(&dir, 0, outline);
     // Both nets exist on the pins of a connector.
-    let at = json!({"type": "PlaceSymbol", "component_id": "CONN_1x02_P2.54", "position": mm(50, 50)});
+    let at =
+        json!({"type": "PlaceSymbol", "component_id": "CONN_1x02_P2.54", "position": mm(50, 50)});
     let v = propose(&dir, 0, at);
     let j1 = &v["result"]["created"][0];
     for (pin, net) in [("1", "A"), ("2", "B")] {
