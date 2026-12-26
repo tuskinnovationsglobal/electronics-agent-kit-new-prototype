@@ -456,7 +456,8 @@ pub(super) fn attempt(
             let short = usize::from(skew > 0.0);
             let mut all = placed.to_vec();
             all.extend(pair.iter().cloned());
-            let net = &pair[short].net;
+            // One connection: all of it is on the way.
+            let net = (pair[short].net.as_str(), &(None, vec![]));
             if let Some(added) = lengthen(env, &mut all, net, rule.gap, skew.abs(), max as f64) {
                 let own = all.split_off(placed.len());
                 if let Ok(own) = <[Placed; 2]>::try_from(own) {
