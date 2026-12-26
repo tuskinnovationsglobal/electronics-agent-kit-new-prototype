@@ -107,9 +107,7 @@ pub(crate) fn park(p: &mut Project, ids: &[Id]) {
     let size = Point::new(width, y + row);
 
     let board = eak_core::placed::BoardArea::new(p).bounds();
-    let mut corner = board.map_or(Point::new(0, 0), |b| {
-        Point::new(b.max.x + BESIDE, b.min.y)
-    });
+    let mut corner = board.map_or(Point::new(0, 0), |b| Point::new(b.max.x + BESIDE, b.min.y));
     let taken: Vec<Rect> = p
         .pcb
         .footprints

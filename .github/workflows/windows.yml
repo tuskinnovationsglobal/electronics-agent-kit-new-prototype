@@ -1,0 +1,70 @@
+name: windows
+# Windows fast track: the one check a pull request and main wait for while the owner works on
+# Windows only. It runs what the Linux `ci` job runs (policy scripts, frontend typecheck, tests and
+# build, rustfmt, clippy, the workspace tests) on a Windows runner. The Linux and macOS workflows
+# (ci, golden-corpus, benchmark, ui-evidence) are manual-only meanwhile: start them with
+# `gh workflow run <name>.yml --ref <branch>` when a change needs them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # One cache for every branch's Windows job, saved from main only.
+          shared-key: windows-fast
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Python-free policy
+        shell: bash
+        run: bash scripts/check-no-python.sh
+      - name: Engine boundary (no direct project-folder writes from the desktop IPC layer)
+        shell: bash
+        run: |
+          bash scripts/check-engine-boundary.sh --self-test
+          bash scripts/check-engine-boundary.sh
+      - name: Frontend install and typecheck
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run typecheck
+      - name: Frontend tests
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        env:
+          DEBUG_PRINT_LIMIT: "200000"
+        run: npm test
+      # The Tauri context macro embeds apps/desktop/dist, so the frontend must be built before
+      # any cargo step compiles apps/desktop/src-tauri.
+      - name: Frontend build (embedded by the desktop crate)
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        run: npm run build
+      - run: cargo fmt --all -- --check
+        if: ${{ !cancelled() }}
+      # A formatting failure still fails the job, but clippy and the tests run anyway so one
+      # round reports everything. --no-fail-fast does the same across test crates.
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --workspace --locked --no-fail-fast
+        if: ${{ !cancelled() }}

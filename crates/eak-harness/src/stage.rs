@@ -411,7 +411,10 @@ mod tests {
         assert_eq!(b["sheets"].as_array().unwrap().len(), 3);
         assert!(b["sheets"][0]["total_mm2"].as_f64().unwrap() > 0.0, "{b}");
         let warning = s["warnings"][0].as_str().unwrap();
-        assert!(warning.contains("enlarge the board to at least"), "{warning}");
+        assert!(
+            warning.contains("enlarge the board to at least"),
+            "{warning}"
+        );
         let size = &b["smallest_board_top_only_mm"];
         let (w, h) = (size[0].as_f64().unwrap(), size[1].as_f64().unwrap());
         let s = stage(w, h);
