@@ -6,7 +6,7 @@ import { lengthText, netInfo, routedText, type Airwires } from "../pcbNet";
 import type { Id, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { pinPlaces, type PinPlace } from "./crossProbe";
-import type { PropField, PropModel } from "./inspectorModel";
+import { defOf, type PropField, type PropModel } from "./inspectorModel";
 import { sheetsInOrder } from "./sheets";
 
 export interface PinRow {
@@ -52,7 +52,7 @@ export function pinRows(s: Snapshot, symbolId: Id, rows: readonly NetRow[] | nul
 /** Read-only rows about the library part: name, category, datasheet and its ratings with their source. */
 export function specFields(s: Snapshot, symbolId: Id): PropField[] {
   const inst = s.project.schematic.symbols[symbolId];
-  const def = inst && s.project.library?.[inst.component_id];
+  const def = inst && defOf(s, inst.component_id);
   if (!def) return [];
   const text = (id: string, label: string, value: string | null | undefined): PropField[] => (value ? [{ id, label, value }] : []);
   return [

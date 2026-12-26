@@ -204,7 +204,7 @@ type LibraryPart = NonNullable<Snapshot["project"]["library"]>[string] & {
   /** Symbol pin number to pad numbers. */
   pin_map?: Record<string, string[]>;
 };
-const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId] as LibraryPart | undefined;
+export const defOf = (s: Snapshot, componentId: string) => s.project.library?.[componentId] as LibraryPart | undefined;
 /** "Maker MPN" from the part's library definition, or "not set". */
 const mpnText = (s: Snapshot, componentId: string) => {
   const d = defOf(s, componentId);
