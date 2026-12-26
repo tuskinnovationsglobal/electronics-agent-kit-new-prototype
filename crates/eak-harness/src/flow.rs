@@ -1222,8 +1222,8 @@ mod tests {
             b.call("Batch", batch)["error"]["details"]["gate"],
             "routing"
         );
-        let r = b.call("RouteDiffPair", json!({"pair": "GND"}));
-        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+        let pair = b.call("RouteDiffPair", json!({"pair": "GND"}));
+        assert_eq!(pair["error"]["details"]["gate"], "routing", "{pair}");
         // Asking what a run would do, or why nets are open, needs no open gate and writes nothing.
         let dry = b.ok("AutoRoute", json!({"dry_run": true}));
         assert_eq!(dry["route"]["dry_run"], true, "{dry}");
