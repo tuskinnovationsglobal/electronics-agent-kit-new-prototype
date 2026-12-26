@@ -181,6 +181,9 @@ fn exit_code(v: &Value) -> i32 {
             1
         };
     }
+    if v.pointer("/result/partial") == Some(&json!(true)) {
+        return 5;
+    }
     let gated = v["category"] == json!("validation")
         || v["tool"] == json!("design_validate")
         || v["tool"] == json!("design_report");

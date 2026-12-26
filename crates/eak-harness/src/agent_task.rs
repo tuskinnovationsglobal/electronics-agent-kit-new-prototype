@@ -584,12 +584,21 @@ pub fn record(
         symbols: p.schematic.symbols.len(),
         now: now(),
     };
-    let mut ledger = read(dir);
-    if ledger.observe(&ev).is_some() {
-        if let Err(e) = write(dir, &ledger) {
-            eprintln!("eak-harness: agent task ledger not written: {e}");
+    alone(dir, || {
+        let mut ledger = read(dir);
+        if ledger.observe(&ev).is_some() {
+            if let Err(e) = write(dir, &ledger) {
+                eprintln!("eak-harness: agent task ledger not written: {e}");
+            }
         }
-    }
+    });
+}
+
+/// Change the ledger while no other call does: checks run beside each other (ADR-0124).
+fn alone<T>(dir: &Path, work: impl FnOnce() -> T) -> T {
+    static HERE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _here = HERE.lock().unwrap_or_else(|e| e.into_inner());
+    store::briefly_locked(dir, ".agent-tasks.lock", work)
 }
 
 /// The evidence behind the PCB synchronisation gate.
@@ -678,6 +687,19 @@ pub(crate) fn dispatch(
             "agent tasks need a saved project folder",
         )
     })?;
+    if name == "agent_task_status" {
+        return change(engine, ctx, name, args, dir);
+    }
+    alone(dir, || change(engine, ctx, name, args, dir))
+}
+
+fn change(
+    engine: &Engine,
+    ctx: &CallContext,
+    name: &str,
+    args: &Value,
+    dir: &Path,
+) -> Result<Value, Fail> {
     let p = engine.project();
     let mut ledger = read(dir);
     let save = |l: &Ledger| write(dir, l).map_err(|e| fail(ErrorCode::Storage, e));

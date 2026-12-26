@@ -990,6 +990,19 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["net"],
             ),
         ),
+        SetPinCurrent { .. } => (
+            D::Constraints,
+            "Declare (or clear with null) the continuous current of single pins: what a load draws from its net, or with flow source what a supply delivers. DRC-008 and DRC-027 then hold each track and via to the current it carries instead of the total of the net. Several pins of one part go in one call, several parts in a Batch.",
+            obj(
+                &[
+                    ("symbol_id", id("symbol id of the part")),
+                    ("pins", array(string("pin number"), "pin numbers")),
+                    ("amps", nullable(number("current of each pin in A; 0 for a pin that only senses"))),
+                    ("flow", enumeration(&["sink", "source"], "sink (default): the pin draws the current; source: it delivers it")),
+                ],
+                &["symbol_id", "pins"],
+            ),
+        ),
         SetNetVoltage { .. } => (
             D::Constraints,
             "Declare (or clear with null) a net's peak working voltage; drives clearance checks.",
@@ -1622,6 +1635,12 @@ pub fn command_samples() -> Vec<Command> {
             net: "N".into(),
             amps: Some(1.5),
         },
+        SetPinCurrent {
+            symbol_id: "s".into(),
+            pins: vec!["1".into()],
+            amps: Some(0.05),
+            flow: PinFlow::Sink,
+        },
         SetNetVoltage {
             net: "N".into(),
             volts: None,
@@ -1840,8 +1859,8 @@ mod tests {
         // ClassifyDomain of ADR-0060, LayoutSchematic of ADR-0076, AddCircuitBlock of
         // ADR-0077, and SetFieldPlacement, SetNetLabelOrientation and SetSheetSize of
         // ADR-0084, SetIsolationDomain and SetIsolationBarrier of ADR-0110, SetLengthGroup
-        // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
-        assert_eq!(tools.len(), 112);
+        // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
+        assert_eq!(tools.len(), 113);
         for t in &tools {
             assert!(t
                 .spec

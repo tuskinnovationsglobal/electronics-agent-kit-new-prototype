@@ -58,9 +58,8 @@ pub fn classify_command(command_type: &str) -> Option<Change> {
         | "UpsertRequirementItem"
         | "DeleteRequirementItem" => Some(Change::Requirements),
         // A pad's own mask or paste expansion changes the fabrication outputs, like SetManufacturing.
-        "SetNetCurrent" | "SetNetVoltage" | "SetManufacturing" | "SetPadExpansion" => {
-            Some(Change::Constraints)
-        }
+        "SetNetCurrent" | "SetPinCurrent" | "SetNetVoltage" | "SetManufacturing"
+        | "SetPadExpansion" => Some(Change::Constraints),
         "SetDesignRules"
         | "UpsertNetClass"
         | "SetRuleConfig"

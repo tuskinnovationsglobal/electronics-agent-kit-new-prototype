@@ -41,6 +41,10 @@ pub(crate) fn is_supply_pin(name: &str) -> bool {
 }
 
 pub fn run(p: &Project) -> Report {
+    crate::memo::report("erc", "", p, || evaluate(p))
+}
+
+fn evaluate(p: &Project) -> Report {
     let nl = netlist::build(p);
     let mut f: Vec<Finding> = Vec::new();
     let nc_pins: BTreeSet<(String, String)> = p
@@ -628,6 +632,7 @@ pub fn run(p: &Project) -> Report {
     let tj_unknown = crate::stress::junction(p, &mut f);
     let review_unknown = crate::design_review::check(p, &nl, &mut f);
     crate::current::undeclared(p, &mut f);
+    let doubt = crate::current::doubtful(p, &mut f);
 
     let mut rules = vec![
         rule(
@@ -716,6 +721,7 @@ pub fn run(p: &Project) -> Report {
     rules.extend(crate::design_review::rules());
     rules.push(crate::current::rule_033());
     rules.extend(crate::nets::rules());
+    rules.push(crate::current::rule_036());
     let not_implemented = vec![
         "Pin-conflict cells for EasyEDA pin types EAK does not have (open emitter, ground, high impedance, terminator, undefined): OE-OUT, OE-OC, OE-OE, Power-OE, Ground-IN/OUT/BI/Power, HiZ-IN/OUT/Power and every Undefined pairing".into(),
         "Bus contention timing between tri-state/bidirectional drivers".into(),
@@ -746,6 +752,9 @@ pub fn run(p: &Project) -> Report {
     // A rating rule that could not evaluate a part checked nothing for it: UNKNOWN, never PASS.
     for (id, why) in stress_unknown.into_iter().chain(review_unknown) {
         report = report.degrade(id, CheckState::Unknown, &why);
+    }
+    if let Some(why) = doubt {
+        report = report.degrade(crate::current::DOUBT, CheckState::Unknown, &why);
     }
     if let Some(why) = tj_unknown {
         report = report.degrade("ERC-025", CheckState::Unknown, &why);

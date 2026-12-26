@@ -16,6 +16,7 @@ mod hardware_room;
 pub mod holes;
 mod insulation;
 pub mod mech;
+pub mod memo;
 mod nets;
 mod pairs;
 pub mod pin_pad;
@@ -38,6 +39,7 @@ mod thermal_pads;
 mod via_on_pour;
 mod zone_clearance;
 
+pub use current::suggested_current;
 pub use design_review::converter_output_problem;
 pub use gates::{GateReport, GateState};
 pub use report::{Bound, Finding, Limit, Outcome, Quantity, Report, Severity};
