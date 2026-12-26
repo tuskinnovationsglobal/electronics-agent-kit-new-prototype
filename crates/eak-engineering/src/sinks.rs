@@ -465,13 +465,17 @@ pub fn drops(
     total_a: f64,
 ) -> Result<Drops, String> {
     let c = &p.constraints;
-    let ambient = c.ambient_temp_c.ok_or("missing input: ambient temperature")?;
+    let ambient = c
+        .ambient_temp_c
+        .ok_or("missing input: ambient temperature")?;
     let temp_k = ambient + c.temp_rise_c + 273.15;
     let mut all = ends(p, path, net);
     // The only part with a supply output on the net feeds it, a connector too.
     let outputs = pathres::source_pads(p, net);
     if let (1, Some(part)) = (outputs.len(), outputs.keys().next()) {
-        let undeclared = all.iter_mut().filter(|e| e.part == *part && e.amps.is_none());
+        let undeclared = all
+            .iter_mut()
+            .filter(|e| e.part == *part && e.amps.is_none());
         undeclared.for_each(|e| e.feeds = Feeds::Surely);
     }
     let demand = Demand::split(all, total_a, false)?;

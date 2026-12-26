@@ -881,8 +881,14 @@ fn voltage_drop(p: &Project, items: &[copper::CopperItem], f: &mut Vec<Finding>)
             }
         };
         let over = |v: f64| v > max * (1.0 + 1e-9);
-        let least = drops.loads.iter().max_by(|a, b| a.least_v.total_cmp(&b.least_v));
-        let most = drops.loads.iter().max_by(|a, b| a.most_v.total_cmp(&b.most_v));
+        let least = drops
+            .loads
+            .iter()
+            .max_by(|a, b| a.least_v.total_cmp(&b.least_v));
+        let most = drops
+            .loads
+            .iter()
+            .max_by(|a, b| a.most_v.total_cmp(&b.most_v));
         if let Some(l) = least.filter(|l| over(l.least_v)) {
             let (from, to) = (&drops.from, &l.to);
             let msg = format!(
@@ -1520,7 +1526,9 @@ mod tests {
             Point::mm(1.0, 19.0),
         ]);
         p.pcb.footprints.get_mut("fp").unwrap().refdes = "U1".into();
-        p.library.values_mut().for_each(|d| d.category = "IC".into());
+        p.library
+            .values_mut()
+            .for_each(|d| d.category = "IC".into());
         p.constraints.net_currents_a.insert("GND".into(), 500.0);
         let f = drc014(&p);
         assert_eq!(f.len(), 1, "{f:?}");
@@ -1528,13 +1536,17 @@ mod tests {
         let flow = eak_core::PinFlow::Sink;
         for amps in [0.2, 0.0] {
             let pin = ("1".to_string(), eak_core::PinCurrent { amps, flow });
-            p.constraints.pin_currents.insert("sym".into(), [pin].into());
+            p.constraints
+                .pin_currents
+                .insert("sym".into(), [pin].into());
             assert!(drc014(&p).is_empty(), "{amps} A: {:?}", drc014(&p));
         }
         // More than the net says: the pin counts here, and ERC-036 reports the net.
         p.constraints.net_currents_a.insert("GND".into(), 1.0);
         let pin = eak_core::PinCurrent { amps: 500.0, flow };
-        p.constraints.pin_currents.insert("sym".into(), [("1".to_string(), pin)].into());
+        p.constraints
+            .pin_currents
+            .insert("sym".into(), [("1".to_string(), pin)].into());
         assert_eq!(drc014(&p).len(), 1);
     }
 

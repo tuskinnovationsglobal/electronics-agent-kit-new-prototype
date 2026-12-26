@@ -1084,7 +1084,11 @@ mod tests {
             ("U1", "KNOWN", 40.0, 10.0, nets),
             ("U2", "OPEN", 40.0, 30.0, nets),
         ]);
-        for (id, category) in [("SRC", "Connector"), ("KNOWN", "Module"), ("OPEN", "Module")] {
+        for (id, category) in [
+            ("SRC", "Connector"),
+            ("KNOWN", "Module"),
+            ("OPEN", "Module"),
+        ] {
             let mut def = p.library["R_0603"].clone();
             def.id = id.into();
             def.category = category.into();

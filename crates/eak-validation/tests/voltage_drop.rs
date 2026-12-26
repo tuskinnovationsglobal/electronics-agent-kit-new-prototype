@@ -113,7 +113,8 @@ fn two_loads(allowed: f64) -> Project {
 fn declare(p: &mut Project, symbol: &str, amps: f64) {
     let flow = PinFlow::Sink;
     let pins = p.constraints.pin_currents.entry(symbol.into());
-    pins.or_default().insert("1".into(), PinCurrent { amps, flow });
+    pins.or_default()
+        .insert("1".into(), PinCurrent { amps, flow });
 }
 
 /// Regression: every load was charged the whole current of its net (ADR-0127).
@@ -146,7 +147,10 @@ fn undeclared_loads_leave_the_drop_unknown_unless_no_split_helps() {
     assert_eq!(r.state_of("DRC-028"), CheckState::Unknown);
     assert!(!r.findings.iter().any(|f| f.rule_id == "DRC-028"));
     let why = reason(&r);
-    assert!(why.contains("J2, J3") && why.contains("SetPinCurrent"), "{why}");
+    assert!(
+        why.contains("J2, J3") && why.contains("SetPinCurrent"),
+        "{why}"
+    );
     // Too much however they share it, and enough however they share it.
     let state = |allowed| drc::run(&two_loads(allowed)).state_of("DRC-028");
     assert_eq!(state(0.08), CheckState::Fail);
