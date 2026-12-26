@@ -243,9 +243,12 @@ fn members(p: &Project, set: &ChannelParts, side: &str) -> Result<Vec<Id>, Comma
                 }
             }
         }
-        _ => return invalid(format!(
-            "{side} needs exactly one of parts, sheet and zone, e.g. {{\"parts\":[\"U1\",\"R1\"]}}"
-        )),
+        _ => {
+            let form = r#"{"parts":["U1","R1"]}"#;
+            return invalid(format!(
+                "{side} needs exactly one of parts, sheet and zone, e.g. {form}"
+            ));
+        }
     };
     match ids.is_empty() {
         true => invalid(format!("{side} names no part on the board")),
