@@ -49,9 +49,9 @@
 //!   new and absent means a round, plated hole, exactly the v11 meaning. Only the version number
 //!   changes; a v12 file is refused by v11 builds, which would silently drill a slot round and
 //!   plate a bare hole.
-//! * v13 → v14 (ADR-0110): `constraints.isolation_domains` and `constraints.isolation_barriers` are
-//!   new and absent means none declared, exactly the v13 meaning. Only the version number changes; a
-//!   v14 file is refused by v13 builds, which would silently drop the barriers.
+//! * v12 → v13 (ADR-0110): `constraints.isolation_domains` and `constraints.isolation_barriers` are
+//!   new and absent means none declared, exactly the v12 meaning. Only the version number changes; a
+//!   v13 file is refused by v12 builds, which would silently drop the barriers.
 
 use crate::ir::{Stackup, FR4_ER, SCHEMA_VERSION};
 use crate::library::SymbolDef;
@@ -84,9 +84,9 @@ pub fn migrate(mut raw: Value) -> Result<Value, CoreError> {
     if found <= 5 {
         raw = v5_to_v6(raw);
     }
-    // Every step from v6 to v14 only adds optional data: the version number is all that changes.
-    if found <= 13 {
-        raw["schema_version"] = Value::from(14);
+    // Every step from v6 to v13 only adds optional data: the version number is all that changes.
+    if found <= 12 {
+        raw["schema_version"] = Value::from(13);
     }
     Ok(raw)
 }
@@ -1026,17 +1026,17 @@ mod tests {
         assert_eq!(a, to_json(&back));
     }
 
-    /// v13 → v14 (ADR-0110): a project without isolation domains saves without the keys, declared
+    /// v12 → v13 (ADR-0110): a project without isolation domains saves without the keys, declared
     /// ones round-trip, and a barrier to a domain nobody declared is refused.
     #[test]
-    fn v14_isolation_domains_migrate_and_round_trip() {
+    fn v13_isolation_domains_migrate_and_round_trip() {
         use crate::{InsulationKind, IsolationBarrier, IsolationDomain};
-        let plain = Project::new("v13-board");
+        let plain = Project::new("v12-board");
         let json = to_json(&plain);
         assert!(!json.contains("isolation_"), "nothing declared is written");
         let mut v: Value = serde_json::from_str(&json).unwrap();
-        v["schema_version"] = Value::from(13);
-        assert_eq!(from_json(&v.to_string()).expect("v13 project loads"), plain);
+        v["schema_version"] = Value::from(12);
+        assert_eq!(from_json(&v.to_string()).expect("v12 project loads"), plain);
 
         let mut q = Project::new("declared");
         for (name, net, working_v_rms, ovc) in [("LOGIC", "GND", 5.0, 1), ("MAINS", "L", 250.0, 2)]
@@ -1074,12 +1074,12 @@ mod tests {
     }
 
     #[test]
-    fn v1_through_v14_round_trip_and_idempotency() {
-        // v1 fixture upgrades cleanly through v2..v14 and is idempotent on re-migration.
+    fn v1_through_v13_round_trip_and_idempotency() {
+        // v1 fixture upgrades cleanly through v2..v13 and is idempotent on re-migration.
         let v1_val: Value = serde_json::from_str(&v1_fixture()).unwrap();
-        let migrated = migrate(v1_val).expect("v1 migrates to v14");
+        let migrated = migrate(v1_val).expect("v1 migrates to v13");
         assert_eq!(migrated["schema_version"], Value::from(SCHEMA_VERSION));
-        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v14");
+        let remigrated = migrate(migrated.clone()).expect("migrate is idempotent at v13");
         assert_eq!(migrated, remigrated);
 
         let project = from_json(&migrated.to_string()).expect("migrated v1 loads as Project");
@@ -1094,7 +1094,7 @@ mod tests {
         for ver in 2..=SCHEMA_VERSION {
             let mut val: Value = serde_json::from_str(&v2_json).unwrap();
             val["schema_version"] = Value::from(ver);
-            let up = migrate(val).expect("version migrates to v14");
+            let up = migrate(val).expect("version migrates to v13");
             assert_eq!(up["schema_version"], Value::from(SCHEMA_VERSION));
             let up2 = migrate(up.clone()).expect("re-migrate is idempotent");
             assert_eq!(up, up2);

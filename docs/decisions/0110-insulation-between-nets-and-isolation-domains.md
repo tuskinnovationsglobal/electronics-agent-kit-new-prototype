@@ -21,7 +21,7 @@
       doubled for reinforced), on every layer. Coating does not reduce them.
     - A net over 120 V with no declared barrier gets basic insulation from every other net, also from
       one without a declared voltage. The report says that this is assumed.
-  - Schema v14: `constraints.isolation_domains` `{name, nets, working_v_rms, ovc, ground?}` and
+  - Schema v13: `constraints.isolation_domains` `{name, nets, working_v_rms, ovc, ground?}` and
     `constraints.isolation_barriers` `{a, b, insulation, test_v_rms?}`. Commands `SetIsolationDomain`
     and `SetIsolationBarrier`. A net can be in one domain only, so an edit that joins two is refused.
   - `eak_engineering::isolation` reads the schematic. A domain spreads from its named nets through
