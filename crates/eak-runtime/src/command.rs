@@ -722,6 +722,17 @@ pub enum Command {
         #[serde(flatten)]
         options: AutoRouteOptions,
     },
+    /// Lay the fan-out plan of a ball grid (ADR-0126): a via and a short track for every ball that
+    /// needs and has room for them.
+    ApplyFanout {
+        footprint_id: Id,
+        #[serde(default)]
+        layers: Option<Vec<CopperLayer>>,
+        #[serde(default)]
+        via: Option<eak_engineering::fanout::ViaSize>,
+        #[serde(default)]
+        priority_nets: Vec<String>,
+    },
     /// Remove all tracks and vias (optionally of one net).
     ClearRouting {
         #[serde(default)]
@@ -1255,6 +1266,7 @@ impl Command {
             | SetOutlineArc { .. }
             | AutoPlace { .. }
             | AutoRoute { .. }
+            | ApplyFanout { .. }
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -2154,6 +2166,36 @@ fn add_return_vias(
     ids
 }
 
+/// What to plan, or why it is refused.
+pub fn fanout_request(
+    p: &Project,
+    footprint: &Id,
+    layers: Option<Vec<CopperLayer>>,
+    via: Option<eak_engineering::fanout::ViaSize>,
+    priority_nets: Vec<String>,
+) -> Result<eak_engineering::fanout::FanoutRequest, CommandError> {
+    if !p.pcb.footprints.contains_key(footprint) {
+        return Err(CommandError::NotFound(format!("footprint {footprint}")));
+    }
+    // The same rules for layers as in a routing run.
+    let options = AutoRouteOptions {
+        layers: layers.clone(),
+        ..Default::default()
+    };
+    route_options(p, &None, &options)?;
+    if via.is_some_and(|v| v.drill <= 0 || v.diameter <= v.drill) {
+        return Err(CommandError::Invalid(
+            "via needs a drill above 0 and a diameter larger than the drill".into(),
+        ));
+    }
+    Ok(eak_engineering::fanout::FanoutRequest {
+        footprint: footprint.clone(),
+        layers,
+        via,
+        priority_nets,
+    })
+}
+
 /// Connectivity proof of the board as it now is: every net's pads in one copper group (tracks,
 /// vias, pads and zone fills of the one board geometry, the same input as DRC-004), and no shorts.
 /// Each open net and short is named; nothing is assumed from what the router reported.
@@ -2201,7 +2243,10 @@ pub fn apply(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         done.created.extend(created);
         done.warnings.extend(warnings);
     }
-    let places = |c: &Command| matches!(c, Command::AddTrack { .. } | Command::AddVia { .. });
+    let places = |c: &Command| {
+        use Command::*;
+        matches!(c, AddTrack { .. } | AddVia { .. } | ApplyFanout { .. })
+    };
     let placed = match cmd {
         Command::Batch { commands, .. } => commands.iter().any(places),
         c => places(c),
@@ -5048,6 +5093,54 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 "stitch: connectivity is not certified here; run run_check drc (DRC-004/013/014)"
                     .into(),
             );
+        }
+        ApplyFanout {
+            footprint_id,
+            layers,
+            via,
+            priority_nets,
+        } => {
+            let ask = fanout_request(p, footprint_id, layers.clone(), *via, priority_nets.clone())?;
+            let plan = eak_engineering::fanout::plan(p, &ask).map_err(CommandError::Invalid)?;
+            let vias: Vec<_> = plan.plan.iter().filter(|b| b.via.is_some()).collect();
+            if vias.is_empty() {
+                return Err(CommandError::NothingTo(format!(
+                    "fan out: no ball of {} needs and has room for a via; plan_fanout gives the reason for each ball",
+                    plan.refdes
+                )));
+            }
+            // The same typed commands a caller would send for each ball.
+            for b in &vias {
+                let track = b.track.iter().map(|t| AddTrack {
+                    layer: t.layer,
+                    a: t.a,
+                    b: t.b,
+                    width: Some(t.width),
+                    net: t.net.clone(),
+                    arc_deg: None,
+                });
+                let via = b.via.iter().map(|v| AddVia {
+                    position: v.position,
+                    net: v.net.clone(),
+                    drill: Some(v.drill),
+                    diameter: Some(v.diameter),
+                    from: None,
+                    to: None,
+                });
+                for step in track.chain(via).collect::<Vec<_>>() {
+                    created.extend(apply_step(p, &step)?.created);
+                }
+            }
+            warnings.push(format!(
+                "fan-out of {}: {} via(s) placed, {} of {} connected ball(s) cannot escape",
+                plan.refdes,
+                vias.len(),
+                plan.blocked.len(),
+                plan.connected
+            ));
+            let stuck = plan.blocked.iter().take(20);
+            warnings.extend(stuck.map(|b| format!("ball {} ({}): {}", b.ball, b.net, b.detail)));
+            warnings.extend(plan.suggestion.map(|s| s.text));
         }
         ClearRouting { net } => {
             let before = p.pcb.tracks.len() + p.pcb.vias.len();

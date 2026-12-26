@@ -86,6 +86,28 @@ pub fn route_region() -> Value {
     );
     v
 }
+/// Arguments of `ApplyFanout` and `plan_fanout`.
+pub fn fanout_fields() -> Vec<(&'static str, Value)> {
+    let via = obj(
+        &[("drill", nm("drill")), ("diameter", nm("diameter"))],
+        &["drill", "diameter"],
+    );
+    vec![
+        ("footprint_id", string("the ball grid's footprint")),
+        (
+            "layers",
+            nullable(array(
+                copper_layer(),
+                "signal layers the balls may leave on; omit for all",
+            )),
+        ),
+        ("via", nullable(via)),
+        (
+            "priority_nets",
+            array(string("net name"), "nets that choose first"),
+        ),
+    ]
+}
 pub fn rotation() -> Value {
     enumeration(&["R0", "R90", "R180", "R270"], "quarter-turn rotation")
 }

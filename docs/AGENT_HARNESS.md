@@ -305,7 +305,9 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    If no connection can be routed, AutoRoute fails with `precondition` and lists each connection
    and why; `nothing_to_do` names the nets still unrouted. `region` keeps a run to one part of the
    board, `max_seconds` limits it, and what it routed is kept either way (`allow_partial` false: all
-   or nothing). Copper that is there stays unless `keep_existing` is false. Before routing,
+   or nothing). Copper that is there stays unless `keep_existing` is false. Under a ball grid, `plan_fanout` finds the
+   place of each via, the balls that parts below block, and a better pattern for those parts;
+   `ApplyFanout` lays it. Before routing,
    `analyze_unrouted` and `AutoRoute {"dry_run":true}` say what is blocked and by what; they write
    nothing and need no open gate.
 3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then
