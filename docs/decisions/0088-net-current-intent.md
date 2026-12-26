@@ -20,6 +20,8 @@
     the rating of the converter at that end). What holds the flow back is reported: DRC-008 for tracks,
     DRC-027 for vias. Pads do not limit the flow; a pour does at its necks, measured on the fill. A net with fewer than two power parts is
     checked track by track against its declared current, as before.
+  - Ground without a declared current carries back what the supply nets bring to each connector,
+    converter and switch (`add_returns`), and is checked in the same way.
   - An error for declared, requirement, fuse and connector currents. A warning for a converter rating.
   - A pour neck that would rise more than 40 °C as a long track is an error, else a warning.
   - ERC-033 asks for the current of every power net that has none declared. It is an error on a
@@ -43,8 +45,7 @@
     report's limitations say so.
   - The input current of a converter is lower than the peak current in its switch. A current stated only
     for the input is a lower bound for the switching node.
-  - Not covered: ripple current, transient current, the return current in
-    ground unless it is declared, a current limit in a branch, heat of neighbouring conductors,
+  - Not covered: ripple current, transient current, a current limit in a branch, heat of neighbouring conductors,
     IPC-2152. The formula and its constants are not verified against the standard text.
 - **Source requirement:** AGENTS.md ("unknown or unimplemented checks are never reported as passing");
   owner feedback of 2026-12-26 on high-current boards.

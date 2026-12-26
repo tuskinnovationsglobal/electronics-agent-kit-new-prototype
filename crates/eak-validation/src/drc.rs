@@ -73,7 +73,8 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
 
     // DRC-008 / DRC-027: what has to flow between the power parts of each net.
     let path = power_path::of_board(p);
-    let currents = current::net_currents(p, &path);
+    let mut currents = current::net_currents(p, &path);
+    current::add_returns(&path, &mut currents);
     let carried = current::weak_copper(p, &path, &currents, &geo.copper, &geo.fills);
     crate::current::weak_findings(p, &currents, &carried, &mut f);
     // DRC-001 / DRC-008: track widths, including IPC-2221 current capacity.
