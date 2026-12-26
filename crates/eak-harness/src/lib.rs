@@ -38,6 +38,8 @@ pub mod agent_files;
 pub mod agent_task;
 pub(crate) mod approval;
 pub mod board_eyes;
+#[cfg(test)]
+mod board_scale;
 pub mod circuit_block;
 pub mod cli;
 pub mod context;
