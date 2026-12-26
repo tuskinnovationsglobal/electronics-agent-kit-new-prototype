@@ -9,14 +9,12 @@
 use crate::tools::commands::{describe, Domain};
 use eak_core::Project;
 use eak_runtime::Command;
-use eak_validation::{drc, erc, readability, Finding, Report, Severity};
+use eak_validation::{erc, readability, Finding, Report, Severity};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// Gate in front of `SyncSchematicToPcb`.
 pub const PCB_SYNC: &str = "pcb_sync";
-/// Gate in front of a manufacturing export that is not a draft.
-pub const RELEASE: &str = "release";
 /// Findings quoted in a refusal message.
 const QUOTED: usize = 3;
 
@@ -50,7 +48,6 @@ impl Gate {
         for (report, run) in checks {
             let check = match report.check.as_str() {
                 "ERC" => "erc",
-                "DRC" => "drc",
                 _ => "readability",
             };
             rows.push(GateCheck {
@@ -128,16 +125,6 @@ pub fn pcb_sync(p: &Project) -> Gate {
         (readability::run(&q, None).report, "schematic_readability"),
     ];
     Gate::new(PCB_SYNC, p, checks)
-}
-
-/// The verified-board gate: no ERC error and no DRC error.
-pub fn release(p: &Project) -> Gate {
-    let q = at_default_rules(p);
-    let checks = vec![
-        (erc::run(&q), "run_check {\"check\":\"erc\"}"),
-        (drc::run(&q), "run_check {\"check\":\"drc\"}"),
-    ];
-    Gate::new(RELEASE, p, checks)
 }
 
 /// Whether a command is, or (in a batch) contains, the schematic-to-PCB synchronisation.

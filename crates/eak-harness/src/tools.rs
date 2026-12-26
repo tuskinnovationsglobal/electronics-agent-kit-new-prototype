@@ -200,7 +200,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             ),
         ),
         spec("project_info", Read, "Project id, name, folder, current revision, schematic sheets (id and name; use the id as sheet_id), undo/redo availability, recovery block and object counts. Call this first; use `revision` as expected_revision for design tools.", empty()),
-        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (ERC and readability before the PCB, ERC and DRC before a release export), what holds it, the tool to run next, and any waiver a person recorded.", empty()),
+        spec(crate::stage::TOOL, Read, "Where the design stands: requirements, schematic, schematic_verified, pcb, pcb_verified or outputs; each gate recomputed now (schematic to PCB, routing, release), what holds it with finding ids and the call that fixes each, any waiver a person recorded, and in `next` the one call to make now with its arguments; replace the values in <> that `fill_in` names.", empty()),
         spec("list_symbols", Read, "Schematic sheets (id and name) and symbols with refdes, value, component, sheet_id, position and every pin (number, name, electrical type, absolute position, net).", empty()),
         spec("get_component", Read, "Full definition of one component (project library or built-in): properties, pins, footprint pads, pin map, ratings, provenance.", props(json!({"component_id": str_schema("component id, e.g. R_0805")}), &["component_id"])),
         spec(
@@ -331,8 +331,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     v.push(spec(
         "export_manufacturing",
         Manufacturing,
-        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. draft false asks for a release candidate and is refused while ERC or DRC has errors. Never 'manufacturing-ready'.",
-        props(json!({"draft": {"type": "boolean", "description": "default true: compile whatever the state is; false: refuse unless ERC and DRC are clean"}}), &[]),
+        "Compile the manufacturing package (Gerber, drill, BOM, CPL, manifest) of the current revision into <project>/output/rev-N after re-running ERC/DRC/MECH/DFM. Failing gates mark the package draft. draft false asks for a release candidate and is refused while any check fails or could not run. `status`, `summary` and `draft_because` say what the package is. Never 'manufacturing-ready'.",
+        props(json!({"draft": {"type": "boolean", "description": "default true: compile whatever the state is; false: refuse unless every release check ran and passed"}}), &[]),
     ));
     v.push(spec(
         "export_dsn",
@@ -1125,6 +1125,7 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
+    let watch = crate::flow::Watch::new(engine.project());
     let mut plan = None;
     let mut extra = Value::Null;
     let resp = match spec.name.as_str() {
@@ -1171,6 +1172,7 @@ fn design(
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
     crate::intake::shorten(&mut v);
+    v["delta"] = watch.delta(engine);
     add_fields(&mut v, extra);
     Ok(v)
 }
@@ -1208,7 +1210,7 @@ pub(crate) fn all_reports(p: &Project) -> Vec<eak_validation::Report> {
         eak_validation::erc::run(p),
         eak_validation::drc::run(p),
         eak_validation::mech::run(p),
-        eak_validation::dfm::run(p, &eak_validation::dfm::default_profile(p)),
+        eak_validation::dfm::run(p, &crate::flow::profile(p)),
     ]
 }
 
@@ -1218,10 +1220,7 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
         "erc" => vec![eak_validation::erc::run(p)],
         "drc" => vec![eak_validation::drc::run(p)],
         "mech" => vec![eak_validation::mech::run(p)],
-        "dfm" => vec![eak_validation::dfm::run(
-            p,
-            &eak_validation::dfm::default_profile(p),
-        )],
+        "dfm" => vec![eak_validation::dfm::run(p, &crate::flow::profile(p))],
         "all" => all_reports(p),
         other => {
             return Err(fail(
@@ -1249,8 +1248,11 @@ pub(crate) fn run_checks(engine: &mut Engine, check: &str) -> Result<Value, Fail
     }
     let errors: usize = reports.iter().map(|r| r.errors).sum();
     let warnings: usize = reports.iter().map(|r| r.warnings).sum();
+    let not_checked: Vec<Value> = reports.iter().flat_map(crate::flow::not_checked).collect();
     Ok(json!({
         "revision": engine.project().revision,
+        "summary": crate::flow::headline(errors, warnings, not_checked.len()),
+        "not_checked": not_checked,
         "errors": errors,
         "warnings": warnings,
         "reports": out,
@@ -1295,7 +1297,7 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     }
     match args.get("draft") {
         None | Some(Value::Null | Value::Bool(true)) => {}
-        Some(Value::Bool(false)) => crate::stage::release_guard(engine.project())?,
+        Some(Value::Bool(false)) => crate::stage::release_guard(engine)?,
         Some(_) => {
             let msg = "draft must be true or false";
             return Err(fail(ErrorCode::InvalidArguments, msg));
@@ -1329,8 +1331,21 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     let consistency = eak_manufacturing::readback::consistency(&out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
+    let draft = !manifest.blocking_reasons.is_empty();
+    let summary = match draft {
+        true => format!(
+            "DRAFT, NOT for fabrication: {} reason(s), first: {}",
+            manifest.blocking_reasons.len(),
+            manifest.blocking_reasons[0]
+        ),
+        false => "Release candidate: the automated checks passed for this revision; engineering and fabricator review are still required".into(),
+    };
     Ok(json!({
         "revision": engine.project().revision,
+        "status": manifest.status,
+        "draft": draft,
+        "summary": summary,
+        "draft_because": manifest.blocking_reasons.iter().take(20).collect::<Vec<_>>(),
         "out_dir": out,
         "manifest": manifest,
         "consistency": consistency,

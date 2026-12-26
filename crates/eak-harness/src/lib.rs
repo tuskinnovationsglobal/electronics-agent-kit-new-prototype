@@ -43,6 +43,7 @@ pub mod design;
 pub mod endpoint;
 pub mod engineering;
 pub mod eyes;
+pub(crate) mod flow;
 pub mod intake;
 pub mod intel;
 pub mod kicad_export;

@@ -1,6 +1,7 @@
-//! Stage gates for agents and the human waiver (ADR-0083). The gates themselves are computed by
-//! `eak_intelligence::stage`; this module holds them in front of the harness tools, tells an agent
-//! where the design stands, and records a person's decision to go ahead in spite of a gate.
+//! Stage gates for agents and the human waiver (ADR-0083, ADR-0102). The PCB gate is computed by
+//! `eak_intelligence::stage`, the routing and release gates and the next call by [`crate::flow`];
+//! this module holds them in front of the harness tools, tells an agent where the design stands,
+//! and records a person's decision to go ahead in spite of a gate.
 //!
 //! No tool records a waiver: `eak gate waive` needs an interactive terminal and a typed phrase,
 //! like `eak design approve`. A waiver names the exact findings it accepts, so a new error is
@@ -8,11 +9,11 @@
 
 use crate::context::CallContext;
 use crate::design::{append_jsonl, read_jsonl, FLOW_DIR};
+use crate::flow::{self, Facts, Release};
 use crate::proposal::ApplyMode;
 use crate::tools::{ErrorCode, Fail};
-use eak_core::Project;
 use eak_intelligence::stage::{
-    carries_pcb_sync, pcb_sync, release, unchecked_edit_before_sync, Gate, PCB_SYNC,
+    carries_pcb_sync, pcb_sync, unchecked_edit_before_sync, Gate, PCB_SYNC,
 };
 use eak_runtime::{store, Command, Engine};
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ use std::path::Path;
 
 /// The harness tool that reports the stage.
 pub const TOOL: &str = "design_stage";
+const RELEASE: &str = "release";
 /// Waivers, one JSON object per line, in the project's `design-flow` folder.
 const WAIVERS: &str = "stage-waivers.jsonl";
 /// Findings quoted in a refusal or a status; the total is always given.
@@ -45,13 +47,13 @@ fn gate_json(g: &Gate) -> Value {
 }
 
 /// A person's recorded decision to pass exactly this gate, if there is one.
-fn waiver(dir: Option<&Path>, g: &Gate) -> Option<Value> {
+fn waiver(dir: Option<&Path>, gate: &str, fingerprint: &str) -> Option<Value> {
     read_jsonl(&dir?.join(FLOW_DIR).join(WAIVERS))
         .into_iter()
         .rev()
         .find(|w| {
-            w["gate"] == json!(g.gate)
-                && w["fingerprint"] == json!(g.fingerprint)
+            w["gate"] == json!(gate)
+                && w["fingerprint"] == json!(fingerprint)
                 && w["approved_by"]
                     .as_str()
                     .is_some_and(|by| by.starts_with("human:"))
@@ -61,6 +63,7 @@ fn waiver(dir: Option<&Path>, g: &Gate) -> Option<Value> {
 /// Hold a PCB synchronisation until the schematic is verified: ERC evidence for the schematic as
 /// it stands (ADR-0036) and no ERC or readability error now, unless a person waived them.
 pub(crate) fn guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Result<(), Fail> {
+    flow::routing_guard(engine.project(), command)?;
     if !carries_pcb_sync(command) {
         return Ok(());
     }
@@ -90,7 +93,7 @@ pub(crate) fn guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Re
         }
     }
     let g = pcb_sync(p);
-    if g.clear || waiver(engine.dir(), &g).is_some() {
+    if g.clear || waiver(engine.dir(), PCB_SYNC, &g.fingerprint).is_some() {
         return Ok(());
     }
     let mut details = gate_json(&g);
@@ -104,43 +107,51 @@ pub(crate) fn guard(engine: &Engine, ctx: &CallContext, command: &Command) -> Re
     ))
 }
 
-/// Hold a manufacturing export that is not a draft until ERC and DRC have no error. There is no
-/// waiver: an export with known errors is a draft.
-pub(crate) fn release_guard(p: &Project) -> Result<(), Fail> {
-    let g = release(p);
-    if g.clear {
+/// A person accepted the checks that could not run. An error is never covered.
+fn release_waiver(dir: Option<&Path>, r: &Release) -> Option<Value> {
+    if r.failing {
+        return None;
+    }
+    waiver(dir, RELEASE, &r.fingerprint)
+}
+
+/// Hold a manufacturing export that is not a draft while the exporter would mark it DRAFT: a check
+/// fails, or could not run. A person can accept the second kind, never the first.
+pub(crate) fn release_guard(engine: &Engine) -> Result<(), Fail> {
+    let p = engine.project();
+    let r = flow::release(p);
+    if r.clear || release_waiver(engine.dir(), &r).is_some() {
         return Ok(());
     }
-    let mut details = gate_json(&g);
+    let mut details = r.json(p);
     details["stage"] = json!("pcb");
+    details["next"] = json!("design_stage {}, or export a draft: export_manufacturing {\"draft\":true}");
+    if !r.failing {
+        details["waiver"] = json!(format!(
+            "no check fails, but some could not run. Only a person can accept that, in an interactive terminal: eak gate waive {} \"<reason>\"",
+            r.fingerprint
+        ));
+    }
     Err(Fail(
         ErrorCode::Precondition,
         format!(
-            "export refused: {}. Fix the findings, or export with draft true",
-            g.message()
+            "export refused: {}. Fix them, or export with draft true",
+            r.message()
         ),
         details,
     ))
 }
 
-fn next_step(stage: &str) -> &'static str {
-    match stage {
-        "requirements" => "record requirements and a block diagram, then draw the first block",
-        "schematic" => "run_check with erc and schematic_readability; fix what they report",
-        "schematic_verified" => "set the board outline, then SyncSchematicToPcb",
-        "pcb" => "place and route, then run_check with drc; fix what it reports",
-        "pcb_verified" => "run_check with all, run_gates, then export_manufacturing",
-        _ => "report what was exported and what is still unverified",
-    }
-}
-
-/// `design_stage`: the furthest stage the project's own state supports, and what comes next.
+/// `design_stage`: the furthest stage the project's own state supports, what holds each gate, and
+/// the one call to make next.
 pub(crate) fn status(engine: &Engine) -> Value {
     let p = engine.project();
-    let (sync, rel) = (pcb_sync(p), release(p));
+    let (sync, rel) = (pcb_sync(p), flow::release(p));
     let evidence = crate::agent_task::pcb_sync_gate(engine).err();
-    let waived = waiver(engine.dir(), &sync);
+    let waived = waiver(engine.dir(), PCB_SYNC, &sync.fingerprint);
+    let accepted = release_waiver(engine.dir(), &rel);
     let verified = evidence.is_none() && (sync.clear || waived.is_some());
+    let released = rel.clear || accepted.is_some();
     let exported = engine
         .dir()
         .is_some_and(|d| d.join(format!("output/rev-{}", p.revision)).is_dir());
@@ -150,26 +161,39 @@ pub(crate) fn status(engine: &Engine) -> Value {
         "schematic"
     } else if p.pcb.footprints.is_empty() {
         "schematic_verified"
-    } else if !rel.clear {
+    } else if !released {
         "pcb"
     } else if exported {
         "outputs"
     } else {
         "pcb_verified"
     };
+    let next = flow::step(engine, &Facts::of(p), verified, released);
+    let holds: Vec<Value> = flow::routing_holds(p, None)
+        .iter()
+        .map(|s| s.json(p))
+        .collect();
     let mut sync = gate_json(&sync);
+    sync["clear"] = json!(sync["clear"] == json!(true) && evidence.is_none());
     sync["evidence_missing"] = json!(evidence);
     sync["waiver"] = json!(waived);
+    let mut release = rel.json(p);
+    release["waiver"] = json!(accepted);
     json!({
         "revision": p.revision,
         "stage": stage,
-        "next": next_step(stage),
-        "gates": {"pcb_sync": sync, "release": gate_json(&rel)},
-        "note": "verified means only that the checks named here report no error at this revision; it is not engineering sign-off",
+        "next": next.json(p),
+        "gates": {
+            "pcb_sync": sync,
+            "routing": {"gate": "routing", "clear": holds.is_empty(), "blocked_by": holds},
+            "release": release,
+        },
+        "note": "a gate is clear only when every check behind it ran and none failed; clear is not engineering sign-off",
     })
 }
 
-/// `eak gate waive <FINGERPRINT> <REASON>`: a person accepts the findings that hold the PCB gate.
+/// `eak gate waive <FINGERPRINT> <REASON>`: a person accepts the findings that hold the PCB gate,
+/// or the checks behind the release gate that could not run.
 /// Refused unless stdin is an interactive terminal and the typed phrase matches. Returns the
 /// process exit code.
 pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
@@ -183,25 +207,40 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         return 1;
     }
     let env = crate::route::invoke(ctx, TOOL, &json!({}));
-    let gate = &env["result"]["gates"][PCB_SYNC];
+    let gates = &env["result"]["gates"];
+    let name = [PCB_SYNC, RELEASE]
+        .into_iter()
+        .find(|g| gates[*g]["fingerprint"].as_str() == Some(fp));
+    let gate = &gates[name.unwrap_or(PCB_SYNC)];
     if env["ok"] != json!(true) {
         eprintln!("eak gate waive: {}", env["error"]["message"]);
         return 1;
     }
-    if gate["clear"] == json!(true) || gate["fingerprint"].as_str() != Some(fp) {
+    let Some(name) = name.filter(|_| gate["clear"] != json!(true)) else {
         eprintln!("eak gate waive: {fp} is not what holds the gate now; run `eak stage` and review the findings again");
+        return 1;
+    };
+    if gate["failing"] == json!(true) {
+        eprintln!("eak gate waive: checks behind the release fail; errors are fixed or exported as a draft, never waived");
+        return 1;
+    }
+    if name == PCB_SYNC && gate["findings_total"] == json!(0) {
+        eprintln!("eak gate waive: there is no finding to waive; run `eak check erc`");
         return 1;
     }
     println!(
-        "{} error(s) hold the {PCB_SYNC} gate at revision {}:",
-        gate["findings_total"], gate["revision"]
+        "The {name} gate is held at revision {} by:",
+        gate["revision"]
     );
+    for why in gate["blocked_by"].as_array().into_iter().flatten() {
+        println!("  {}", why.as_str().unwrap_or(""));
+    }
     for f in gate["findings"].as_array().into_iter().flatten() {
         let rule = f["rule_id"].as_str().unwrap_or("?");
         let message = f["message"].as_str().unwrap_or("");
         println!("  {rule}: {message}");
     }
-    println!("This records YOUR decision to take the schematic to the PCB with these errors. It does not fix them.");
+    println!("This records YOUR decision to go on in spite of this. It fixes and checks nothing.");
     let phrase = format!("waive {fp}");
     print!("Type '{phrase}' to go ahead: ");
     let _ = std::io::stdout().flush();
@@ -215,7 +254,7 @@ pub fn waive_cli(ctx: &CallContext, fp: &str, reason: &str) -> i32 {
         .unwrap_or_else(|_| "unknown".into());
     let entry = json!({
         "ts_ms": store::now_ms() as u64,
-        "gate": PCB_SYNC,
+        "gate": name,
         "fingerprint": fp,
         "project_id": env["project"]["id"],
         "revision": gate["revision"],

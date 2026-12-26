@@ -1,0 +1,1111 @@
+//! What to do next, and what an edit changed (ADR-0102). `step` walks the design in the order a
+//! senior engineer works and returns the first thing that is not done, as one call with its
+//! arguments. `routing_guard` holds the router until placement and the engineering data are there.
+//! `release` is the exporter's own verdict: the harness has no second opinion about what a DRAFT
+//! is. `Watch` compares the checks before and after an edit.
+//!
+//! No figure is ever made up here: a value only the designer knows is sent as `<...>` and named
+//! in `fill_in`; the argument check refuses it until it is replaced.
+
+use crate::design::{fingerprint, stored_spec};
+use crate::tools::{find_spec, Category, ErrorCode, Fail};
+use eak_core::geom::{point_in_polygon, to_mm};
+use eak_core::pcb_objects::RegionObject;
+use eak_core::{CopperLayer, LayerKind, Point, Project};
+use eak_engineering::placement_intel::{antenna_keepout, is_ground, is_power};
+use eak_engineering::{netlist, power, routing_intel};
+use eak_runtime::{store, Command, Engine};
+use eak_validation::report::project_hash;
+use eak_validation::{
+    dfm, drc, erc, gates, readability, CheckState, Finding, GateState, Report, Severity,
+};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+const MM: i64 = 1_000_000;
+/// New findings quoted after an edit; the counts are always complete.
+const QUOTED: usize = 5;
+/// Reasons quoted in a refusal.
+const REASONS: usize = 6;
+/// Tracks and vias up to which the checks are repeated after every edit.
+const SMALL_BOARD: usize = 1_200;
+/// Share of the board area the courtyards may take in a suggested outline.
+const FILL: f64 = 0.35;
+
+/// The checks an edit is judged by, at their default severities.
+pub(crate) struct Facts {
+    erc: Report,
+    readability: Report,
+    /// `None` until there is a board with parts.
+    drc: Option<Report>,
+}
+
+impl Facts {
+    fn compute(p: &Project) -> Facts {
+        let mut q = p.clone();
+        q.constraints.rules.clear();
+        let board = !q.pcb.footprints.is_empty() && q.pcb.board.outline.len() >= 3;
+        Facts {
+            erc: erc::run(&q),
+            readability: readability::run(&q, None).report,
+            drc: board.then(|| drc::run(&q)),
+        }
+    }
+
+    /// The facts of `p`, reused while the project is the same: a session that edits step by step
+    /// checks each state once.
+    pub(crate) fn of(p: &Project) -> Arc<Facts> {
+        static LAST: Mutex<Option<(String, Arc<Facts>)>> = Mutex::new(None);
+        let key = project_hash(p);
+        if let Ok(last) = LAST.lock() {
+            if let Some((k, facts)) = last.as_ref() {
+                if *k == key {
+                    return facts.clone();
+                }
+            }
+        }
+        let facts = Arc::new(Facts::compute(p));
+        if let Ok(mut last) = LAST.lock() {
+            *last = Some((key, facts.clone()));
+        }
+        facts
+    }
+
+    fn reports(&self) -> impl Iterator<Item = &Report> {
+        [&self.erc, &self.readability].into_iter().chain(&self.drc)
+    }
+
+    /// Errors and warnings by finding id.
+    fn findings(&self) -> BTreeMap<&str, &Finding> {
+        self.reports()
+            .flat_map(|r| &r.findings)
+            .filter(|f| matches!(f.severity, Severity::Error | Severity::Warning))
+            .map(|f| (f.id.as_str(), f))
+            .collect()
+    }
+
+    fn board_findings(&self, rule: &str) -> Vec<&Finding> {
+        let drc = self.drc.iter().flat_map(|r| &r.findings);
+        drc.filter(|f| f.rule_id == rule).collect()
+    }
+}
+
+/// Rules of `r` that could not be evaluated, with the reason.
+pub(crate) fn not_checked(r: &Report) -> Vec<Value> {
+    let unknown = r
+        .rule_results
+        .iter()
+        .filter(|x| x.state == CheckState::Unknown || x.default_state == Some(CheckState::Unknown));
+    unknown
+        .map(|x| json!({"rule_id": x.rule_id, "reason": x.reason}))
+        .collect()
+}
+
+/// "2 errors, 5 warnings, 3 rules NOT CHECKED": the unknown part belongs in the headline.
+pub(crate) fn headline(errors: usize, warnings: usize, unchecked: usize) -> String {
+    let tail = match unchecked {
+        0 => "every rule was evaluated".to_string(),
+        n => format!("{n} rule(s) NOT CHECKED for want of data: not a pass"),
+    };
+    format!("{errors} error(s), {warnings} warning(s), {tail}")
+}
+
+/// One call to make, with its arguments.
+#[derive(Debug, Clone)]
+pub(crate) struct Step {
+    pub(crate) name: &'static str,
+    tool: String,
+    arguments: Value,
+    why: String,
+    fill_in: Vec<&'static str>,
+}
+
+impl Step {
+    fn new(name: &'static str, tool: &str, arguments: Value, why: impl Into<String>) -> Step {
+        Step {
+            name,
+            tool: tool.into(),
+            arguments,
+            why: why.into(),
+            fill_in: vec![],
+        }
+    }
+
+    fn fill(mut self, what: &[&'static str]) -> Step {
+        self.fill_in = what.to_vec();
+        self
+    }
+
+    /// The call, with the revision a design tool needs.
+    pub(crate) fn call(&self, p: &Project) -> Value {
+        let mut args = self.arguments.clone();
+        let design = find_spec(&self.tool).is_some_and(|s| s.category == Category::Design);
+        if design {
+            args["expected_revision"] = json!(p.revision);
+        }
+        json!({"tool": self.tool, "arguments": args})
+    }
+
+    pub(crate) fn json(&self, p: &Project) -> Value {
+        let mut v = self.call(p);
+        v["step"] = json!(self.name);
+        v["why"] = json!(self.why);
+        if !self.fill_in.is_empty() {
+            v["fill_in"] = json!(self.fill_in);
+        }
+        v
+    }
+}
+
+fn listed(names: &[String]) -> String {
+    let shown: Vec<&str> = names.iter().take(12).map(String::as_str).collect();
+    match names.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// The command of the last journal entry.
+fn last_command(engine: &Engine) -> String {
+    let journal = engine.dir().map(store::read_journal).unwrap_or_default();
+    journal.last().map_or(String::new(), |e| e.command.clone())
+}
+
+/// The call that deals with a finding, when one call does.
+pub(crate) fn fix(p: &Project, f: &Finding) -> Option<Value> {
+    let object = f.objects.first().cloned().unwrap_or_default();
+    let step = |tool: &str, args: Value| Some(Step::new("fix", tool, args, ""));
+    let s = match f.rule_id.as_str() {
+        "ERC-001" => step(
+            "LabelPin",
+            json!({"symbol_id": object, "pin": "<pin>", "name": "<net>"}),
+        ),
+        "ERC-006" | "ERC-007" => step("Annotate", json!({})),
+        "DRC-004" => step("AutoRoute", json!({})),
+        "DRC-007" => step(
+            "MoveFootprint",
+            json!({"footprint_id": object, "position": {"x": "<nm>", "y": "<nm>"}}),
+        ),
+        "DRC-010" | "DRC-011" => step("SyncSchematicToPcb", json!({})),
+        "DRC-013" => step("StitchZones", json!({})),
+        rule if rule.starts_with("SCH-") => step("LayoutSchematic", json!({})),
+        _ => None,
+    }?;
+    Some(s.call(p))
+}
+
+fn finding_json(p: &Project, f: &Finding) -> Value {
+    json!({"id": f.id, "rule_id": f.rule_id, "severity": f.severity, "message": f.message,
+           "suggested_fix": f.suggested_fix, "fix": fix(p, f)})
+}
+
+/// Every named net with a pin on it.
+fn nets(p: &Project) -> BTreeSet<String> {
+    let built = netlist::build(p);
+    let used = built.nets.values().filter(|n| !n.pins.is_empty());
+    used.map(|n| n.name.clone()).collect()
+}
+
+fn declare(what: &str, field: &str, value: &str, nets: &[String]) -> Vec<Value> {
+    nets.iter()
+        .map(|n| json!({"type": what, "net": n, field: value}))
+        .collect()
+}
+
+/// Buses whose pairs need an impedance, by a word in the net name, with the figure their
+/// interface standard asks for.
+const FAST: [(&str, f64); 9] = [
+    ("USB", 90.0),
+    ("ETH", 100.0),
+    ("MDI", 100.0),
+    ("LVDS", 100.0),
+    ("HDMI", 100.0),
+    ("TMDS", 100.0),
+    ("DSI", 100.0),
+    ("CSI", 100.0),
+    ("PCIE", 85.0),
+];
+
+/// Words in a part's id, name or category that say it stands in a load path.
+const LOAD_PARTS: [&str; 11] = [
+    "RELAY", "SHUNT", "FUSE", "TERMINAL", "SCREW", "BARREL", "BATTERY", "MOTOR", "XT30", "XT60",
+    "INDUCTOR",
+];
+/// A transistor rated below this (A) switches signals.
+const SIGNAL_TRANSISTOR_A: f64 = 1.0;
+
+/// Nets that may carry a load or a dangerous voltage: the supplies, and what terminals, relays,
+/// fuses, shunts, inductors and power transistors connect to. Each needs an answer, even if it is
+/// "a signal": nobody else in the flow can know.
+fn loaded_nets(p: &Project) -> Vec<String> {
+    let mut out: BTreeSet<String> = gates::power_nets(p).into_iter().collect();
+    let built = netlist::build(p);
+    for n in built.nets.values().filter(|n| !power::is_reference_net(&n.name)) {
+        let loaded = n.pins.iter().any(|pin| {
+            let part = p.schematic.symbols.get(&pin.symbol_id);
+            let Some(def) = part.and_then(|s| p.library.get(&s.component_id)) else {
+                return false;
+            };
+            let text = format!("{} {} {}", def.id, def.name, def.category).to_ascii_uppercase();
+            if text.contains("TRANSISTOR") || text.contains("MOSFET") {
+                let amps = def
+                    .ratings
+                    .iter()
+                    .filter(|r| r.unit == "A")
+                    .map(|r| r.value)
+                    .fold(f64::NAN, f64::max);
+                let main = pin.pin_name.to_ascii_uppercase();
+                let main = ["D", "S", "C", "E"].iter().any(|m| main.starts_with(m));
+                return main && (amps.is_nan() || amps >= SIGNAL_TRANSISTOR_A);
+            }
+            LOAD_PARTS.iter().any(|w| text.contains(w))
+        });
+        if (loaded || is_power(&n.name)) && !n.pins.is_empty() {
+            out.insert(n.name.clone());
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Data the router cannot do without: voltage and current of the power nets, impedance of the
+/// fast pairs. With `only`, for those nets alone.
+fn missing_data(p: &Project, only: Option<&[String]>) -> Vec<Step> {
+    let c = &p.constraints;
+    let wanted = |n: &String| only.is_none_or(|o| o.contains(n));
+    let supply: Vec<String> = loaded_nets(p).into_iter().filter(wanted).collect();
+    let mut out = vec![];
+    let volts: Vec<String> = supply
+        .iter()
+        .filter(|n| power::net_voltage(c, n).is_none())
+        .cloned()
+        .collect();
+    let amps: Vec<String> = supply
+        .iter()
+        .filter(|n| !c.net_currents_a.contains_key(*n))
+        .cloned()
+        .collect();
+    let mut steps = declare("SetNetVoltage", "volts", "<volts>", &volts);
+    steps.extend(declare("SetNetCurrent", "amps", "<amps>", &amps));
+    if !steps.is_empty() {
+        let mut lacks = vec![];
+        if !volts.is_empty() {
+            lacks.push(format!("no voltage is declared for {}", listed(&volts)));
+        }
+        if !amps.is_empty() {
+            lacks.push(format!("no current is declared for {}", listed(&amps)));
+        }
+        let why = format!("{}. Track width, clearance and rating checks need both; take them from the requirements and the datasheets, worst case (above 50 V and above 1 A they decide safety). For a net that only carries a signal declare its signal level and a small current such as 0.01; if you do not know a value, ask", lacks.join("; "));
+        let args = json!({"commands": steps, "label": "Declare supplies"});
+        out.push(Step::new("engineering_data", "Batch", args, why).fill(&["volts", "amps"]));
+    }
+    for (positive, negative) in routing_intel::diff_pairs(&nets(p)) {
+        let up = positive.to_ascii_uppercase();
+        let known = FAST.iter().find(|(word, _)| up.contains(word));
+        let declared = c
+            .diff_pairs
+            .iter()
+            .any(|r| r.has(&positive) || r.has(&negative));
+        let Some((_, ohm)) = known.filter(|_| !declared) else {
+            continue;
+        };
+        if !(wanted(&positive) || wanted(&negative)) {
+            continue;
+        }
+        let why = format!("{positive} and {negative} are a fast pair that nobody declared, so they would be routed as two single tracks. {ohm} ohm is the usual figure for this interface; check it against the datasheet");
+        let rule = json!({"positive": positive, "negative": negative, "target_zdiff_ohm": ohm});
+        let args = json!({"rule": rule});
+        out.push(Step::new("engineering_data", "SetDiffPair", args, why));
+    }
+    out
+}
+
+/// Courtyard area of every part on the schematic, in mm2, and the longest courtyard side in mm.
+fn parts_area(p: &Project) -> (f64, f64) {
+    let mut area = 0.0;
+    let mut longest: f64 = 0.0;
+    for s in p.schematic.symbols.values() {
+        if let Some(def) = p.library.get(&s.component_id) {
+            let w = to_mm(def.footprint.courtyard_half_w * 2);
+            let h = to_mm(def.footprint.courtyard_half_h * 2);
+            area += w * h;
+            longest = longest.max(w).max(h);
+        }
+    }
+    (area, longest)
+}
+
+fn outline_step(p: &Project) -> Step {
+    let (area, longest) = parts_area(p);
+    let up5 = |v: f64| ((v / 5.0).ceil() * 5.0).max(20.0);
+    // 4:3, and never narrower than the longest part with room beside it.
+    let w = up5((area / FILL * 4.0 / 3.0).sqrt().max(longest + 4.0));
+    let h = up5((area / FILL / w).max(longest.min(w) * 0.5));
+    let (x, y) = (w as i64 * MM, h as i64 * MM);
+    let points =
+        json!([{"x": 0, "y": 0}, {"x": x, "y": 0}, {"x": x, "y": y}, {"x": 0, "y": y}]);
+    let why = format!("the board has no outline. The parts' courtyards take {area:.0} mm2; this {w:.0} x {h:.0} mm rectangle would be {:.0} % full on one side. Use the size in the requirements if they give one; above about 60 % plan parts on both sides or a larger board", area / (w * h) * 100.0);
+    Step::new("outline", "SetBoardOutline", json!({"points": points}), why)
+}
+
+/// Footprints whose centre is not on the board, by designator.
+fn off_board(p: &Project) -> Vec<(&str, &str)> {
+    let outline = p.pcb.board.outline_path();
+    let fps = p.pcb.footprints.values().filter(|f| !f.locked);
+    let mut out: Vec<(&str, &str)> = fps
+        .filter(|f| !point_in_polygon(f.position, &outline))
+        .map(|f| (f.refdes.as_str(), f.id.as_str()))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn move_step(name: &'static str, id: &str, why: String) -> Step {
+    let args = json!({"footprint_id": id, "position": {"x": "<nm>", "y": "<nm>"}});
+    Step::new(name, "MoveFootprint", args, why).fill(&["position"])
+}
+
+/// What is wrong with the placement, as the call that goes on from there.
+fn placement(p: &Project, facts: &Facts, last: &str) -> Option<Step> {
+    let off = off_board(p);
+    if let Some((first, id)) = off.first() {
+        let names: Vec<String> = off.iter().map(|(r, _)| r.to_string()).collect();
+        let why = format!("{} part(s) are not on the board: {}", off.len(), listed(&names));
+        if off.len() == p.pcb.footprints.len() {
+            return Some(Step::new("placement", "AutoPlace", json!({}), why));
+        }
+        if last != "AutoPlace" {
+            let args = json!({"only_unplaced": true});
+            return Some(Step::new("placement", "AutoPlace", args, why));
+        }
+        let why = format!("{why}. AutoPlace found no room for them: move {first} yourself, enlarge the board with SetBoardOutline, or allow passives below with AutoPlace {{\"bottom_passives\":true}}");
+        return Some(move_step("placement", id, why));
+    }
+    let overlap = facts.board_findings("DRC-007");
+    let f = overlap.first()?;
+    let id = f.objects.first()?;
+    let why = format!("{} ({}); {} overlap(s) in all", f.message, f.id, overlap.len());
+    Some(move_step("placement", id, why))
+}
+
+/// The ground net with the most pins.
+fn ground(p: &Project) -> Option<String> {
+    let built = netlist::build(p);
+    let grounds = built.nets.values().filter(|n| is_ground(&n.name));
+    let best = grounds.max_by_key(|n| n.pins.len())?;
+    Some(best.name.clone())
+}
+
+/// A keep-out for the first module antenna that has none.
+fn antenna_step(p: &Project) -> Option<Step> {
+    let board = &p.pcb.board.outline;
+    let (x0, x1) = (board.iter().map(|q| q.x).min()?, board.iter().map(|q| q.x).max()?);
+    let (y0, y1) = (board.iter().map(|q| q.y).min()?, board.iter().map(|q| q.y).max()?);
+    for fp in p.pcb.footprints.values() {
+        let Some(def) = p.library.get(&fp.component_id) else {
+            continue;
+        };
+        let Some(r) = antenna_keepout(def, fp.position, fp.rotation, fp.side, 0) else {
+            continue;
+        };
+        let (a, b) = (
+            Point::new(r.min.x.max(x0), r.min.y.max(y0)),
+            Point::new(r.max.x.min(x1), r.max.y.min(y1)),
+        );
+        if a.x >= b.x || a.y >= b.y {
+            continue; // the antenna hangs over the edge
+        }
+        let centre = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
+        let kept = p.pcb.regions.values().any(|g| {
+            g.forbid.contains(&RegionObject::Zones) && point_in_polygon(centre, &g.outline)
+        });
+        if kept {
+            continue;
+        }
+        let outline = json!([{"x": a.x, "y": a.y}, {"x": b.x, "y": a.y}, {"x": b.x, "y": b.y}, {"x": a.x, "y": b.y}]);
+        let args = json!({"name": format!("antenna {}", fp.refdes), "outline": outline,
+                          "layers": [], "forbid": ["tracks", "vias", "zones"]});
+        let why = format!("{} has an antenna here and copper under it detunes it: keep every copper layer clear before anything is poured. Compare the area with the module's datasheet", fp.refdes);
+        return Some(Step::new("planes", "AddRegion", args, why));
+    }
+    None
+}
+
+fn pour(p: &Project, layers: &[CopperLayer], net: &str, stitch: bool) -> Value {
+    let outline = json!(p.pcb.board.outline_path());
+    let mut commands: Vec<Value> = layers
+        .iter()
+        .map(|l| json!({"type": "AddZone", "layer": l, "net": net, "outline": outline}))
+        .collect();
+    if stitch {
+        commands.push(json!({"type": "StitchZones"}));
+    }
+    json!({"commands": commands, "label": format!("Pour {net}")})
+}
+
+/// Copper that has to be there before the router runs: antenna keep-outs, then the planes.
+fn planes(p: &Project) -> Option<Step> {
+    if let Some(s) = antenna_step(p) {
+        return Some(s);
+    }
+    let has_zone = |l: CopperLayer| p.pcb.zones.values().any(|z| z.layer == l);
+    let stack = p.pcb.board.stackup.layers.iter();
+    let empty: Vec<CopperLayer> = stack
+        .filter(|l| l.kind == LayerKind::Plane && !has_zone(l.layer))
+        .map(|l| l.layer)
+        .collect();
+    if empty.is_empty() {
+        return None;
+    }
+    let net = ground(p)?;
+    let why = format!("{} plane layer(s) have no copper. Pour them before routing: the router then drops a via to the plane instead of drawing ground tracks. Give a layer meant for a supply that net instead of {net}", empty.len());
+    let args = pour(p, &empty, &net, false);
+    Some(Step::new("planes", "Batch", args, why))
+}
+
+/// Ground on the outer layers, once the signals are routed.
+fn outer_pour(p: &Project) -> Option<Step> {
+    let net = ground(p)?;
+    let poured = |l: CopperLayer| p.pcb.zones.values().any(|z| z.layer == l && is_ground(&z.net));
+    let open: Vec<CopperLayer> = CopperLayer::OUTER
+        .into_iter()
+        .filter(|l| !poured(*l))
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let why = format!("{net} is not poured on {} outer layer(s): it is the return path of every signal. The pour keeps out of keep-out regions and is stitched in the same step", open.len());
+    let args = pour(p, &open, &net, true);
+    Some(Step::new("pour", "Batch", args, why))
+}
+
+/// The fabrication profile the project declares, when EAK has data for it.
+pub(crate) fn declared_profile(p: &Project) -> Option<dfm::FabProfile> {
+    known_profile(&p.manufacturing.fabricator_profile)
+}
+
+/// The built-in profile with this name or id.
+pub(crate) fn known_profile(id: &str) -> Option<dfm::FabProfile> {
+    [
+        ("fabricator_standard", dfm::fabricator_standard()),
+        ("eak_multilayer", dfm::eak_multilayer()),
+    ]
+    .into_iter()
+    .find_map(|(name, fab)| (id == name || id == fab.id).then_some(fab))
+}
+
+/// The profile DFM checks against: the declared one, else the one for the layer count.
+pub(crate) fn profile(p: &Project) -> dfm::FabProfile {
+    declared_profile(p).unwrap_or_else(|| dfm::default_profile(p))
+}
+
+fn profile_step(p: &Project) -> Option<Step> {
+    if declared_profile(p).is_some() {
+        return None;
+    }
+    let id = match p.pcb.board.stackup.layers.len() {
+        0..=2 => "fabricator_standard",
+        _ => "eak_multilayer",
+    };
+    let mut config = serde_json::to_value(&p.manufacturing).unwrap_or_default();
+    config["fabricator_profile"] = json!(id);
+    let why = format!("the project names no fabrication profile EAK has limits for ({:?}). Track, gap, drill and ring are held to it, so choose it before routing", p.manufacturing.fabricator_profile);
+    let args = json!({"config": config});
+    Some(Step::new("engineering_data", "SetManufacturing", args, why))
+}
+
+/// Data a release needs beyond what the router needs.
+fn release_data(p: &Project) -> Option<Step> {
+    let c = &p.constraints;
+    let all: Vec<String> = nets(p).into_iter().collect();
+    let volts: Vec<String> = all
+        .iter()
+        .filter(|n| power::net_voltage(c, n).is_none())
+        .cloned()
+        .collect();
+    let amps: Vec<String> = all
+        .iter()
+        .filter(|n| !c.net_currents_a.contains_key(*n))
+        .cloned()
+        .collect();
+    let mut commands = declare("SetNetVoltage", "volts", "<volts>", &volts);
+    commands.extend(declare("SetNetCurrent", "amps", "<amps>", &amps));
+    if !commands.is_empty() {
+        let args = json!({"commands": commands, "label": "Declare nets"});
+        let why = format!("clearance, rating and current checks are UNKNOWN for want of a voltage on {} net(s) and a current on {} net(s). Give the highest value each net sees; if you do not know one, ask, and export a draft meanwhile", volts.len(), amps.len());
+        return Some(Step::new("release_data", "Batch", args, why).fill(&["volts", "amps"]));
+    }
+    let undropped: Vec<String> = gates::power_nets(p)
+        .into_iter()
+        .filter(|n| !c.net_max_drop_v.contains_key(n))
+        .collect();
+    if !undropped.is_empty() {
+        let mut drop = json!(c.net_max_drop_v);
+        for n in &undropped {
+            drop[n] = json!("<volts>");
+        }
+        let args = json!({"ambient_temp_c": c.ambient_temp_c, "via_plating_um": c.via_plating_um,
+                          "net_max_drop_v": drop, "part_dissipation_w": c.part_dissipation_w,
+                          "insulation": c.insulation, "enclosure": c.enclosure});
+        let why = format!("DRC-028 cannot judge the voltage drop: no allowed drop for {}. The call replaces every engineering input, so it repeats the present ones", listed(&undropped));
+        let step = Step::new("release_data", "SetEngineeringInputs", args, why);
+        return Some(step.fill(&["net_max_drop_v"]));
+    }
+    if c.max_component_height.is_none() {
+        let args = json!({"max_component_height": "<nm>"});
+        let why = "no height limit is declared, so mechanical fit is UNKNOWN; take it from the enclosure";
+        let step = Step::new("release_data", "SetDesignRules", args, why);
+        return Some(step.fill(&["max_component_height"]));
+    }
+    None
+}
+
+/// The first error of `r` with the call that fixes it, or the check that shows it.
+fn error_step(p: &Project, name: &'static str, r: &Report, last: &str) -> Option<Step> {
+    let f = r.findings.iter().find(|f| f.severity == Severity::Error)?;
+    let advice = f.suggested_fix.as_deref().unwrap_or("");
+    let why = format!("{} error(s); first {}: {}. {advice}", r.errors, f.id, f.message);
+    if let Some(call) = fix(p, f) {
+        let tool = call["tool"].as_str().unwrap_or_default().to_string();
+        // The same repair twice in a row changes nothing: show the findings instead.
+        if tool != last {
+            let mut args = call["arguments"].clone();
+            if let Some(m) = args.as_object_mut() {
+                m.remove("expected_revision");
+            }
+            let open = args.to_string().contains('<');
+            let step = Step::new(name, &tool, args, why);
+            return Some(if open { step.fill(&["the values in <>"]) } else { step });
+        }
+    }
+    let (tool, args) = match r.check.as_str() {
+        "ERC" => ("run_check", json!({"check": "erc"})),
+        "DRC" => ("run_check", json!({"check": "drc"})),
+        _ => ("schematic_readability", json!({})),
+    };
+    Some(Step::new(name, tool, args, why))
+}
+
+/// The next call. `verified`: the schematic gate is open (or a person waived it).
+pub(crate) fn step(engine: &Engine, facts: &Facts, verified: bool, clear: bool) -> Step {
+    let p = engine.project();
+    let last = last_command(engine);
+    if p.schematic.symbols.is_empty() {
+        let set = &p.requirement_set;
+        let spec = engine.dir().and_then(|d| stored_spec(d).ok().flatten());
+        let none = p.requirements.is_empty() && set.fields.is_empty() && set.items.is_empty();
+        if none && spec.is_none() {
+            let text = "<supplies and currents, interfaces, board size, layers, environment>";
+            let why = "nothing is written down yet; every later check is judged against it. Use SetRequirementField or design_spec_set for structured values";
+            let step = Step::new("requirements", "AddRequirement", json!({"text": text}), why);
+            return step.fill(&["text"]);
+        }
+        let why = "the schematic is empty: draw it block by block, starting from ready circuits (add_circuit_block), one function per sheet";
+        return Step::new("schematic", "list_circuit_blocks", json!({}), why);
+    }
+    if !verified {
+        for r in [&facts.erc, &facts.readability] {
+            if let Some(s) = error_step(p, "schematic", r, &last) {
+                return s;
+            }
+        }
+        let why = "no error now, but ERC has not been run on this schematic: the PCB gate needs that record. Draw the blocks that are still missing first";
+        return Step::new("schematic", "run_check", json!({"check": "erc"}), why);
+    }
+    if p.pcb.board.outline.len() < 3 {
+        return outline_step(p);
+    }
+    if let Some(s) = missing_data(p, None).into_iter().next() {
+        return s;
+    }
+    if let Some(s) = profile_step(p) {
+        return s;
+    }
+    let absent = facts.board_findings("DRC-011").len();
+    let differ = facts.board_findings("DRC-010").len();
+    if p.pcb.footprints.is_empty() || (last != "SyncSchematicToPcb" && absent + differ > 0) {
+        let why = format!("the schematic is verified and the board does not follow it yet ({absent} part(s) missing, {differ} with other nets)");
+        return Step::new("sync", "SyncSchematicToPcb", json!({}), why);
+    }
+    if let Some(s) = placement(p, facts, &last).or_else(|| planes(p)) {
+        return s;
+    }
+    let open = facts.board_findings("DRC-004");
+    if let Some(first) = open.first() {
+        if last != "AutoRoute" {
+            let why = format!("{} net(s) are not completely routed", open.len());
+            return Step::new("routing", "AutoRoute", json!({}), why);
+        }
+        let messages: Vec<String> = open.iter().map(|f| f.message.clone()).collect();
+        let why = format!("AutoRoute left connections open: {}. Its answer says why for each. Look at the picture, give the boxed-in part room (MoveFootprint), then route again; the first is {}", listed(&messages), first.id);
+        return Step::new("routing", "render_board", json!({}), why);
+    }
+    if let Some(s) = outer_pour(p) {
+        return s;
+    }
+    if let Some(s) = facts
+        .drc
+        .as_ref()
+        .and_then(|r| error_step(p, "verify", r, &last))
+    {
+        return s;
+    }
+    if !clear {
+        if let Some(s) = release_data(p) {
+            return s;
+        }
+    }
+    let output = |name: String| {
+        engine
+            .dir()
+            .is_some_and(|d| d.join("output").join(name).is_dir())
+    };
+    if !output(format!("board-rev-{}", p.revision)) {
+        let why = "no check sees everything: look at the finished board as a reviewer would";
+        return Step::new("verify", "render_board", json!({}), why);
+    }
+    if !output(format!("rev-{}", p.revision)) {
+        let why = match clear {
+            true => "nothing holds the release",
+            false => "the release is held (see gates.release); a draft shows a person what is still open",
+        };
+        return Step::new("outputs", "export_manufacturing", json!({"draft": !clear}), why);
+    }
+    let why = "the outputs of this revision are written: report what was exported, what is unverified and what needs a person";
+    Step::new("report", "run_gates", json!({}), why)
+}
+
+/// Whether a command is, or (in a batch) contains, an automatic routing run; its nets, or `None`
+/// for all of them.
+fn routes(c: &Command) -> Option<Option<Vec<String>>> {
+    match c {
+        Command::AutoRoute { nets, .. } => Some(nets.clone().filter(|n| !n.is_empty())),
+        Command::Batch { commands, .. } => commands.iter().find_map(routes),
+        _ => None,
+    }
+}
+
+/// What holds the router, first thing first.
+pub(crate) fn routing_holds(p: &Project, only: Option<&[String]>) -> Vec<Step> {
+    if p.pcb.board.outline.len() < 3 {
+        return vec![outline_step(p)];
+    }
+    if p.pcb.footprints.is_empty() {
+        let why = "there is no part on the board";
+        return vec![Step::new("sync", "SyncSchematicToPcb", json!({}), why)];
+    }
+    let mut out = vec![];
+    let facts = Facts::of(p);
+    let stale = facts.board_findings("DRC-010");
+    if let Some(f) = stale.first() {
+        let why = format!("{} ({})", f.message, f.id);
+        out.push(Step::new("sync", "SyncSchematicToPcb", json!({}), why));
+    }
+    out.extend(placement(p, &facts, ""));
+    out.extend(missing_data(p, only));
+    out
+}
+
+/// Hold `AutoRoute` until every part has its place and the router knows what the nets carry.
+pub(crate) fn routing_guard(p: &Project, command: &Command) -> Result<(), Fail> {
+    let Some(only) = routes(command) else {
+        return Ok(());
+    };
+    let holds = routing_holds(p, only.as_deref());
+    let Some(first) = holds.first() else {
+        return Ok(());
+    };
+    let why: Vec<&str> = holds.iter().map(|s| s.why.as_str()).collect();
+    let next = match first.fill_in.is_empty() {
+        true => "send the call in `try`, then route again",
+        false => "replace the values in <> in the call in `try`, send it, then route again",
+    };
+    Err(Fail(
+        ErrorCode::Precondition,
+        format!("routing refused: {}", why.join("; ")),
+        json!({"gate": "routing", "stage": "pcb", "blocked_by": why, "next": next,
+               "try": first.call(p), "fill_in": first.fill_in}),
+    ))
+}
+
+/// The release verdict: what the exporter would write on the package.
+pub(crate) struct Release {
+    /// Nothing holds it. Then, and only then, the package is not a DRAFT.
+    pub(crate) clear: bool,
+    /// A check fails, as opposed to a check that could not run. Never waivable.
+    pub(crate) failing: bool,
+    pub(crate) reasons: Vec<String>,
+    pub(crate) errors: Vec<Finding>,
+    pub(crate) fingerprint: String,
+}
+
+pub(crate) fn release(p: &Project) -> Release {
+    let reports = crate::tools::all_reports(p);
+    let refs: Vec<&Report> = reports.iter().collect();
+    let (_, reasons, gate_report) = eak_manufacturing::release_gates_with_report(p, &refs);
+    let failed = |s: GateState| matches!(s, GateState::Fail | GateState::NotRun);
+    let failing = reports.iter().any(|r| {
+        r.errors > 0
+            || r.rule_results.iter().any(|x| {
+                x.state == CheckState::Disabled || x.default_state == Some(CheckState::Fail)
+            })
+    }) || gate_report
+        .gates
+        .iter()
+        .any(|g| g.required && failed(g.state));
+    let errors: Vec<Finding> = reports
+        .iter()
+        .flat_map(|r| &r.findings)
+        .filter(|f| f.severity == Severity::Error)
+        .cloned()
+        .collect();
+    let ids: Vec<&str> = errors.iter().map(|f| f.id.as_str()).collect();
+    let print = fingerprint(&json!(["release", p.id, reasons, ids]));
+    Release {
+        clear: reasons.is_empty(),
+        failing,
+        fingerprint: print[..16].to_string(),
+        reasons,
+        errors,
+    }
+}
+
+impl Release {
+    pub(crate) fn json(&self, p: &Project) -> Value {
+        let first = self.errors.iter().take(20);
+        json!({
+            "gate": "release",
+            "clear": self.clear,
+            "revision": p.revision,
+            "failing": self.failing,
+            "blocked_by": self.reasons.iter().take(20).collect::<Vec<_>>(),
+            "blocked_by_total": self.reasons.len(),
+            "findings": first.map(|f| finding_json(p, f)).collect::<Vec<_>>(),
+            "findings_total": self.errors.len(),
+            "fingerprint": self.fingerprint,
+        })
+    }
+
+    pub(crate) fn message(&self) -> String {
+        let shown: Vec<&str> = self
+            .reasons
+            .iter()
+            .take(REASONS)
+            .map(String::as_str)
+            .collect();
+        format!(
+            "{} thing(s) hold the release: {}",
+            self.reasons.len(),
+            shown.join("; ")
+        )
+    }
+}
+
+/// The checks before an edit, to compare with after it.
+pub(crate) struct Watch {
+    /// `None` on a board too large to check twice for every edit.
+    before: Option<Arc<Facts>>,
+    rules: Vec<Finding>,
+}
+
+/// Where the project's own design rules are below the fabrication profile.
+fn rules_below_profile(p: &Project) -> Vec<Finding> {
+    let mut bare = p.clone();
+    // Only the rule values: the drawn copper is judged by run_check with dfm.
+    bare.pcb.tracks.clear();
+    bare.pcb.vias.clear();
+    bare.pcb.zones.clear();
+    bare.pcb.footprints.clear();
+    let report = dfm::run(&bare, &profile(p));
+    let below = report.findings.into_iter();
+    below
+        .filter(|f| f.message.contains("below the fabricator minimum"))
+        .collect()
+}
+
+fn small(p: &Project) -> bool {
+    p.pcb.tracks.len() + p.pcb.vias.len() <= SMALL_BOARD
+}
+
+impl Watch {
+    pub(crate) fn new(p: &Project) -> Watch {
+        Watch {
+            before: small(p).then(|| Facts::of(p)),
+            rules: rules_below_profile(p),
+        }
+    }
+
+    /// Findings the edit brought and removed, the state of the checks, and the next call.
+    pub(crate) fn delta(&self, engine: &Engine) -> Value {
+        let p = engine.project();
+        let Some(before) = self.before.as_ref().filter(|_| small(p)) else {
+            return json!({"not_computed": "this board is too large to check again after every edit; call run_check when the step is finished"});
+        };
+        let after = Facts::of(p);
+        let (old, new) = (before.findings(), after.findings());
+        let brought: Vec<&Finding> = new
+            .iter()
+            .filter(|(id, _)| !old.contains_key(*id))
+            .map(|(_, f)| *f)
+            .collect();
+        let gone: Vec<&Finding> = old
+            .iter()
+            .filter(|(id, _)| !new.contains_key(*id))
+            .map(|(_, f)| *f)
+            .collect();
+        let count = |all: &[&Finding]| {
+            let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
+            for f in all {
+                *by_rule.entry(f.rule_id.clone()).or_default() += 1;
+            }
+            json!(by_rule)
+        };
+        let mut worst = brought.clone();
+        worst.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.id.cmp(&b.id)));
+        let first: Vec<Value> = worst
+            .iter()
+            .take(QUOTED)
+            .map(|f| finding_json(p, f))
+            .collect();
+        let now: BTreeMap<String, String> = after
+            .reports()
+            .map(|r| {
+                let line = headline(r.errors, r.warnings, not_checked(r).len());
+                (r.check.to_lowercase(), line)
+            })
+            .collect();
+        let mut v = json!({
+            "new": {"count": brought.len(), "by_rule": count(&brought), "first": first},
+            "fixed": {"count": gone.len(), "by_rule": count(&gone)},
+            "now": now,
+        });
+        let known: BTreeSet<&str> = self.rules.iter().map(|f| f.message.as_str()).collect();
+        let below: Vec<String> = rules_below_profile(p)
+            .into_iter()
+            .filter(|f| !known.contains(f.message.as_str()))
+            .map(|f| f.message)
+            .collect();
+        if !below.is_empty() {
+            v["below_fabrication_profile"] = json!({"profile": profile(p).id, "rules": below,
+                "note": "the board cannot be released against this profile with these rules"});
+        }
+        v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::CallContext;
+    use crate::proposal::ApplyMode;
+    use crate::tools::handle;
+
+    struct Bench {
+        root: std::path::PathBuf,
+        e: Engine,
+        ctx: CallContext,
+    }
+
+    impl Bench {
+        fn new() -> Bench {
+            let id = uuid::Uuid::new_v4().simple();
+            let root = std::env::temp_dir().join(format!("eak-flow-{id}"));
+            let e = Engine::create(&root.join("f.eak"), "Flow").unwrap();
+            let mut ctx = CallContext::from_env();
+            ctx.project = Default::default();
+            ctx.agent = "weak".into();
+            ctx.apply_mode = ApplyMode::Apply;
+            Bench { root, e, ctx }
+        }
+
+        fn call(&mut self, tool: &str, mut args: Value) -> Value {
+            if find_spec(tool).is_some_and(|s| s.category == Category::Design) {
+                args["expected_revision"] = json!(self.e.project().revision);
+            }
+            handle(&mut self.e, &self.ctx, "direct", tool, &args)
+        }
+
+        fn ok(&mut self, tool: &str, args: Value) -> Value {
+            let r = self.call(tool, args);
+            assert_eq!(r["ok"], true, "{tool}: {r}");
+            r["result"].clone()
+        }
+
+        fn next(&mut self) -> Value {
+            self.ok("design_stage", json!({}))["next"].clone()
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// Fill the open values of a suggested call the way a designer would.
+    fn filled(v: &Value) -> Value {
+        match v {
+            Value::String(s) if s == "<volts>" => json!(5.0),
+            Value::String(s) if s == "<amps>" => json!(0.1),
+            Value::String(s) if s == "<nm>" => json!(10 * MM),
+            Value::String(s) if s.starts_with('<') => json!("5 V, 100 mA, 20 x 20 mm"),
+            Value::Array(a) => Value::Array(a.iter().map(filled).collect()),
+            Value::Object(m) => {
+                Value::Object(m.iter().map(|(k, v)| (k.clone(), filled(v))).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// A decoupled resistor load on VIN: every pin is on a net.
+    fn draw(b: &mut Bench) {
+        for (part, x) in [("R_0603", 101_600_000_i64), ("C_0603", 127_000_000)] {
+            let at = json!({"x": x, "y": 101_600_000});
+            let r = b.ok("PlaceSymbol", json!({"component_id": part, "position": at}));
+            let id = r["created"][0].clone();
+            for (pin, net) in [("1", "VIN"), ("2", "GND")] {
+                b.ok(
+                    "LabelPin",
+                    json!({"symbol_id": id, "pin": pin, "name": net, "kind": "power"}),
+                );
+            }
+        }
+    }
+
+    /// The whole point: an agent that only ever sends `next` gets from nothing to an exported
+    /// draft, every suggested call is accepted, and no step is suggested for ever.
+    #[test]
+    fn following_next_leads_from_an_empty_project_to_a_draft() {
+        let mut b = Bench::new();
+        let mut steps: Vec<String> = vec![];
+        for _ in 0..40 {
+            let next = b.next();
+            let name = next["step"].as_str().unwrap().to_string();
+            let tool = next["tool"].as_str().unwrap().to_string();
+            assert!(!next["why"].as_str().unwrap().is_empty(), "{next}");
+            if steps.last() != Some(&name) {
+                steps.push(name.clone());
+            }
+            if name == "report" {
+                break;
+            }
+            if tool == "list_circuit_blocks" {
+                draw(&mut b);
+                continue;
+            }
+            let r = handle(
+                &mut b.e,
+                &b.ctx,
+                "direct",
+                &tool,
+                &filled(&next["arguments"]),
+            );
+            assert_eq!(r["ok"], true, "{next} answered {r}");
+        }
+        assert_eq!(steps.last().map(String::as_str), Some("report"), "{steps:?}");
+        let at = |s: &str| steps.iter().position(|x| x == s);
+        for pair in [
+            ("requirements", "schematic"),
+            ("schematic", "outline"),
+            ("outline", "engineering_data"),
+            ("engineering_data", "sync"),
+            ("sync", "placement"),
+            ("placement", "pour"),
+            ("pour", "outputs"),
+        ] {
+            assert!(at(pair.0).is_some() && at(pair.0) < at(pair.1), "{pair:?} in {steps:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_project_has_no_open_gate() {
+        let mut b = Bench::new();
+        let s = b.ok("design_stage", json!({}));
+        assert_eq!(s["stage"], "requirements");
+        for gate in ["pcb_sync", "routing", "release"] {
+            assert_eq!(s["gates"][gate]["clear"], false, "{gate}: {s}");
+        }
+    }
+
+    #[test]
+    fn the_router_waits_for_parts_and_currents() {
+        let mut b = Bench::new();
+        draw(&mut b);
+        b.ok("run_check", json!({"check": "erc"}));
+        let r = b.call("AutoRoute", json!({}));
+        assert_eq!(r["error"]["details"]["gate"], "routing", "{r}");
+        assert_eq!(r["error"]["details"]["try"]["tool"], "SetBoardOutline");
+        let outline = r["error"]["details"]["try"]["arguments"].clone();
+        b.ok("SetBoardOutline", outline);
+        b.ok("SyncSchematicToPcb", json!({}));
+        b.ok("AutoPlace", json!({}));
+        let before = b.e.project().revision;
+        let r = b.call("AutoRoute", json!({}));
+        assert_eq!(r["error"]["code"], "precondition", "{r}");
+        let m = r["error"]["message"].as_str().unwrap();
+        assert!(m.contains("no current is declared for VIN"), "{m}");
+        let batch = json!({"commands": [{"type": "AutoRoute"}]});
+        assert_eq!(b.call("Batch", batch)["error"]["details"]["gate"], "routing");
+        assert_eq!(b.e.project().revision, before);
+        // The call it offers is refused as long as the designer has not filled it in.
+        let offered = r["error"]["details"]["try"]["arguments"].clone();
+        let raw = b.call("Batch", offered.clone());
+        assert_eq!(raw["error"]["code"], "invalid_arguments", "{raw}");
+        b.ok("Batch", filled(&offered));
+        b.ok("AutoRoute", json!({}));
+    }
+
+    #[test]
+    fn an_edit_reports_what_it_broke_and_what_it_fixed() {
+        let mut b = Bench::new();
+        let at = json!({"x": 101_600_000, "y": 101_600_000});
+        let r = b.ok("PlaceSymbol", json!({"component_id": "R_0603", "position": at}));
+        assert_eq!(r["delta"]["new"]["by_rule"]["ERC-001"], 2, "{r}");
+        let first = &r["delta"]["new"]["first"][0];
+        assert_eq!(first["fix"]["tool"], "LabelPin", "{r}");
+        let id = r["created"][0].clone();
+        let r = b.ok("SetNoConnect", json!({"symbol_id": id, "pin": "1"}));
+        assert_eq!(r["delta"]["fixed"]["by_rule"]["ERC-001"], 1, "{r}");
+        assert!(r["delta"]["now"]["erc"].as_str().unwrap().starts_with("1 error(s)"));
+    }
+
+    #[test]
+    fn rules_below_the_fabrication_profile_are_named_when_they_are_set() {
+        let mut b = Bench::new();
+        let r = b.ok("SetDesignRules", json!({"min_track_width": 50_000}));
+        let below = &r["delta"]["below_fabrication_profile"];
+        assert_eq!(below["profile"], dfm::fabricator_standard().id, "{r}");
+        assert!(!below["rules"].as_array().unwrap().is_empty());
+        let r = b.ok("SetDesignRules", json!({"min_track_width": 200_000}));
+        assert!(r["delta"]["below_fabrication_profile"].is_null(), "{r}");
+    }
+
+    /// Regression: `design_stage` showed the release clear while `run_gates` failed, and an
+    /// export with DFM errors or rules nobody could check was accepted as final.
+    #[test]
+    fn the_release_gate_is_the_exporters_own_verdict() {
+        let mut b = Bench::new();
+        draw(&mut b);
+        let p = b.e.project().clone();
+        let rel = release(&p);
+        let reports = crate::tools::all_reports(&p);
+        let refs: Vec<&Report> = reports.iter().collect();
+        assert_eq!(rel.reasons, eak_manufacturing::release_gates(&p, &refs).1);
+        assert!(!rel.clear);
+        assert!(rel.reasons.iter().any(|r| r.contains("UNKNOWN")), "{:?}", rel.reasons);
+        let s = b.ok("design_stage", json!({}));
+        let total = s["gates"]["release"]["blocked_by_total"].as_u64().unwrap();
+        assert_eq!(total as usize, rel.reasons.len());
+    }
+
+    #[test]
+    fn a_check_says_in_its_headline_how_much_it_did_not_check() {
+        let mut b = Bench::new();
+        draw(&mut b);
+        let r = b.ok("run_check", json!({"check": "all"}));
+        let n = r["not_checked"].as_array().unwrap().len();
+        assert!(n > 0);
+        let s = r["summary"].as_str().unwrap();
+        assert!(s.contains(&format!("{n} rule(s) NOT CHECKED")), "{s}");
+    }
+}

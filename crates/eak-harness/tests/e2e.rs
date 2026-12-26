@@ -220,6 +220,16 @@ fn cli_drives_a_fresh_project_from_create_to_checks() {
     );
     assert!(task["result"]["session_task"]["starting_revision"].is_u64());
     let r = exec(&dir, rev(&r), json!({"type": "AutoPlace"}));
+    // The router waits until the supplies are declared (ADR-0102).
+    let (_, v) = eak(
+        &dir,
+        &["exec", &rev(&r).to_string(), r#"{"type":"AutoRoute"}"#],
+    );
+    assert_eq!(v["error"]["details"]["gate"], "routing", "{v}");
+    let supply = json!({"type": "Batch", "commands": [
+        {"type": "SetNetVoltage", "net": "VIN", "volts": 5.0},
+        {"type": "SetNetCurrent", "net": "VIN", "amps": 0.1}]});
+    let r = exec(&dir, rev(&r), supply);
     let r = exec(&dir, rev(&r), json!({"type": "AutoRoute"}));
     assert!(r["result"]["rerun_checks"]
         .as_array()
