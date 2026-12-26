@@ -254,7 +254,7 @@ jobs:
           GDK_BACKEND: x11
         run: xvfb-run -a -s "-screen 0 1600x1000x24" node ui-evidence.mjs
       # D2 (symbol and footprint editors): a part created in the editors places, syncs, passes DRC
-      # on a fixture board and exports.
+      # on a fixture board; its export is refused, because the part is unconnected.
       - name: Run D2 editors scenario under Xvfb
         if: always()
         working-directory: apps/desktop/e2e

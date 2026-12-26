@@ -300,8 +300,9 @@ g.pad { color: var(--c-via); }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(-4px); } }
 
-/* Saved export: above the dialog that started it */
-.export-notice { position: fixed; right: var(--s-3); bottom: calc(var(--h-bar) + var(--s-3)); z-index: var(--z-modal); width: min(440px, calc(100vw - 2 * var(--s-3))); display: grid; gap: var(--s-1); padding: var(--s-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: var(--shadow); }
+/* Saved export: above the dialog that started it, and low in the side dock, where it covers neither
+   the dialogs' buttons nor the reports' */
+.export-notice { position: fixed; left: calc(var(--w-rail) + var(--s-1)); bottom: calc(var(--h-bar) + var(--s-3)); z-index: var(--z-modal); width: 256px; display: grid; gap: var(--s-1); padding: var(--s-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-2); box-shadow: var(--shadow); }
 .export-notice p { margin: 0; }
 .export-notice-path { overflow-wrap: anywhere; user-select: text; }
 

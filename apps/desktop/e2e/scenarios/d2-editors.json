@@ -94,6 +94,7 @@
     { "id": "d2-reports", "do": "menu", "menu": "View", "item": "Show check reports", "expect": "section[aria-label=\"Bottom panel\"] [role=\"tab\"][aria-selected=\"true\"]", "expectText": "Check reports", "title": "View › Show check reports opens the full check report tab" },
     { "id": "d2-drc", "do": "menu", "title": "D2: Design › Run DRC: no errors in implemented checks", "menu": "Design", "item": "Run DRC", "expect": "section[aria-label=\"DRC report\"] p", "expectText": "No errors in implemented checks", "timeout": 60000 },
     { "id": "d2-export-open", "do": "menu", "title": "D2: Manufacturing › Export manufacturing files…", "menu": "Manufacturing", "item": "Export manufacturing files", "expect": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"]", "shot": false },
-    { "id": "d2-export", "do": "click", "title": "D2: Export writes the files (status as the engine words it)", "selector": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"] button.primary", "text": "Export", "expect": "ul[aria-label=\"Exported files\"] li", "timeout": 120000 }
+    { "id": "d2-export", "do": "click", "title": "D2: the part has no connections, so Export is refused with the reason and writes nothing (ADR-0120)", "selector": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"] button.primary", "text": "Export", "expect": "[role=\"dialog\"][aria-label=\"Export manufacturing files\"] [role=\"alert\"]", "expectText": "Export refused: ERC", "timeout": 120000 },
+    { "id": "d2-export-none", "do": "export-check", "title": "D2: no folder was asked for", "asked": 0, "unchanged": true, "shot": false }
   ]
 }
