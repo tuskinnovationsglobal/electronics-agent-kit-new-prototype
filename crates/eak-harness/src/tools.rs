@@ -18,6 +18,7 @@
 //! harness cannot drift from the command set.
 
 use crate::context::CallContext;
+use crate::flow::Watch;
 use crate::proposal::ApplyMode;
 use eak_core::Project;
 use eak_engineering::netlist;
@@ -1093,7 +1094,7 @@ fn propose_design(
             json!({"apply_mode": "propose"}),
         ));
     }
-    let (command, extra) = match file_import(engine, &spec.name, args)? {
+    let (mut command, extra) = match file_import(engine, &spec.name, args)? {
         Some(import) => import,
         None => (
             decode_command(
@@ -1104,8 +1105,8 @@ fn propose_design(
             Value::Null,
         ),
     };
-    // The same stage gate as standing mode guards a proposed PCB synchronisation (ADR-0083).
-    crate::stage::guard(engine, ctx, &command)?;
+    // The same stage gates as in standing mode guard a proposed step (ADR-0083, ADR-0122).
+    let held = crate::stage::guard(engine, ctx, &mut command)?;
     // Planned on what the session sees: the project with its own open proposal applied.
     let is_block = matches!(command, eak_runtime::Command::AddCircuitBlock { .. });
     let plan = is_block.then(|| {
@@ -1118,6 +1119,9 @@ fn propose_design(
         v["circuit_block"] = crate::circuit_block::report(&plan, &v["created"]);
     }
     v["rerun_checks"] = json!(spec.rerun_checks);
+    if !held.is_null() {
+        v["held"] = held;
+    }
     add_fields(&mut v, extra);
     Ok(v)
 }
@@ -1147,14 +1151,21 @@ fn design(
 ) -> Result<Value, Fail> {
     let expected = expected_revision(args)?;
     let actor = Actor::agent_in_session(&ctx.agent, &ctx.session_id);
-    let watch = crate::flow::Watch::new(engine.project());
+    // The checks before the edit are run last before it: a refusal must not wait for them.
     let mut plan = None;
     let mut extra = Value::Null;
-    let resp = match spec.name.as_str() {
-        "Undo" => engine.undo(expected, &actor),
-        "Redo" => engine.redo(expected, &actor),
+    let mut held = Value::Null;
+    let (watch, resp) = match spec.name.as_str() {
+        "Undo" => (
+            Watch::new(engine.project()),
+            engine.undo(expected, &actor),
+        ),
+        "Redo" => (
+            Watch::new(engine.project()),
+            engine.redo(expected, &actor),
+        ),
         name => {
-            let command = match file_import(engine, name, args)? {
+            let mut command = match file_import(engine, name, args)? {
                 Some((command, fields)) => {
                     extra = fields;
                     command
@@ -1166,10 +1177,12 @@ fn design(
                 .map_err(|e| fail(ErrorCode::InvalidArguments, e))?,
             };
             // ADR-0083: PCB synchronisation needs a verified schematic, or a person's waiver.
-            crate::stage::guard(engine, ctx, &command)?;
+            // ADR-0122: a routing run is narrowed to what the routing gate lets through.
+            held = crate::stage::guard(engine, ctx, &mut command)?;
             let max_class = crate::approval::class(engine, ctx, &command);
             plan = eak_runtime::plan_circuit_block(engine.project(), &command);
-            engine.execute(CommandRequest {
+            let before = Watch::new(engine.project());
+            let resp = engine.execute(CommandRequest {
                 expected_revision: expected,
                 actor,
                 command,
@@ -1178,13 +1191,17 @@ fn design(
                     max_class,
                     note: "standing approval of the user who started this agent session through the EAK harness".into(),
                 }),
-            })
+            });
+            (before, resp)
         }
     };
     if let Some(e) = &resp.error {
         let mut f = command_error(e);
         if f.2.is_null() {
             f.2 = json!({"op_id": resp.op_id, "revision": resp.revision_before});
+        }
+        if !held.is_null() {
+            f.2["held"] = held;
         }
         return Err(f);
     }
@@ -1200,6 +1217,9 @@ fn design(
     }
     crate::intake::shorten(&mut v);
     v["delta"] = watch.delta(engine);
+    if !held.is_null() {
+        v["held"] = held;
+    }
     add_fields(&mut v, extra);
     Ok(v)
 }
@@ -1303,6 +1323,7 @@ fn run_gates(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
     };
     let mut v = serde_json::to_value(&r).map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
     v["evidence_path"] = json!(path);
+    v["routing_waivers"] = json!(crate::stage::routing_waivers(engine.dir(), engine.project()));
     Ok(v)
 }
 
@@ -1386,7 +1407,9 @@ fn export(engine: &mut Engine, args: &Value) -> Result<Value, Fail> {
         crate::flow::release(engine).clear,
     ));
     let refs: Vec<&eak_validation::Report> = reports.iter().collect();
-    let manifest = eak_manufacturing::compile(engine.project(), &refs, &out)
+    let waivers = crate::stage::routing_waivers(engine.dir(), engine.project());
+    let p = engine.project();
+    let manifest = eak_manufacturing::compile_with_waivers(p, &refs, &waivers, &out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
     let consistency = eak_manufacturing::readback::consistency(&out)
         .map_err(|e| fail(ErrorCode::ExportFailed, e))?;
@@ -1751,6 +1774,7 @@ fn history(engine: &Engine, since: u64) -> Value {
         "journal": revisions,
         "tool_calls": calls,
         "evidence": evidence,
+        "routing_waivers": crate::stage::routing_waivers(engine.dir(), engine.project()),
     })
 }
 

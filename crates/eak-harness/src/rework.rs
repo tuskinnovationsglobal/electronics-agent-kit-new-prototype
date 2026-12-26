@@ -1150,7 +1150,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         for s in repair["steps"].as_array().cloned().unwrap_or_default() {
             commands.push(decode_step(&s).map_err(invalid)?.0);
         }
-        let command = if commands.len() == 1 {
+        let mut command = if commands.len() == 1 {
             commands.remove(0)
         } else {
             Command::Batch {
@@ -1160,7 +1160,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         };
         let before = engine.project().revision;
         // ADR-0083: rework repairs obey the same stage gate before PCB synchronisation.
-        crate::stage::guard(engine, ctx, &command)?;
+        let held = crate::stage::guard(engine, ctx, &mut command)?;
         let max_class = crate::approval::class(engine, ctx, &command);
         let resp = engine.execute(CommandRequest {
             expected_revision: before,
@@ -1218,7 +1218,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         applied.push(json!({
             "repair_id": rid, "issue_id": repair["issue_id"], "op_id": resp.op_id,
             "revision_before": resp.revision_before, "revision_after": resp.revision_after,
-            "created": resp.created,
+            "created": resp.created, "held": held,
             "readback": {"revision_ok": true, "protected_and_accepted_objects_unchanged": true},
         }));
     }

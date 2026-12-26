@@ -1330,7 +1330,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
     for s in plan["steps"].as_array().cloned().unwrap_or_default() {
         commands.push(decode_step(&s).map_err(invalid)?.0);
     }
-    let command = if commands.len() == 1 {
+    let mut command = if commands.len() == 1 {
         commands.remove(0)
     } else {
         Command::Batch {
@@ -1342,7 +1342,7 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
         }
     };
     // ADR-0083: the autonomous flow obeys the same stage gate before PCB synchronisation.
-    crate::stage::guard(engine, ctx, &command)?;
+    let held = crate::stage::guard(engine, ctx, &mut command)?;
     // Propose mode (ADR-0051): the plan becomes steps of the session's proposal; nothing runs.
     if ctx.apply_mode == crate::proposal::ApplyMode::Propose {
         let mut v = crate::proposal::propose(engine, ctx, "design_apply", command, expected)?;
@@ -1354,6 +1354,9 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
             json!({"plan_id": plan_id, "proposal_id": v["proposal_id"], "steps_added": v["steps_added"]}),
         )?;
         v["plan_id"] = json!(plan_id);
+        if !held.is_null() {
+            v["held"] = held;
+        }
         return Ok(v);
     }
     let max_class = crate::approval::class(engine, ctx, &command);
@@ -1383,6 +1386,9 @@ fn apply(engine: &mut Engine, ctx: &CallContext, root: &Path, args: &Value) -> R
     }
     let mut v = serde_json::to_value(&resp).map_err(storage)?;
     v["plan_id"] = json!(plan_id);
+    if !held.is_null() {
+        v["held"] = held;
+    }
     v["next"] = json!("design_validate");
     Ok(v)
 }

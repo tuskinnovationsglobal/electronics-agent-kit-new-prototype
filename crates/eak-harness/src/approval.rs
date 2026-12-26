@@ -111,7 +111,7 @@ fn deletes_only_own(engine: &Engine, ctx: &CallContext, command: &Command) -> bo
 }
 
 /// Ask the person at the terminal to type `phrase`. `Err` holds the process exit code.
-fn confirmed(command: &str, phrase: &str) -> Result<String, i32> {
+pub(crate) fn confirmed(command: &str, phrase: &str) -> Result<String, i32> {
     if !std::io::stdin().is_terminal() {
         eprintln!("eak {command}: needs an interactive terminal; this is a person's decision and is not available to agents, MCP or `eak call`");
         return Err(1);

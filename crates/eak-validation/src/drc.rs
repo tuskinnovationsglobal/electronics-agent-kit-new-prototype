@@ -17,7 +17,7 @@ use eak_engineering::ipc;
 use eak_engineering::route_rules::{FanOut, FAN_OUT_NM};
 use eak_engineering::verify::{self, Verdict};
 use eak_engineering::{current, netlist, pathres, placement_intel, power_path, silk};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 fn mm(v: f64) -> String {
     format!("{:.3} mm", v / 1e6)
@@ -831,43 +831,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
     f.extend(crate::silk_text::check(p));
 
     // DRC-007: courtyard overlaps on the same side.
-    let fps: Vec<_> = p.pcb.footprints.values().collect();
-    let court = |fp: &eak_core::FootprintInstance| {
-        p.library.get(&fp.component_id).map(|d| {
-            let (w, h) = fp.rotation.apply_size(
-                d.footprint.courtyard_half_w * 2,
-                d.footprint.courtyard_half_h * 2,
-            );
-            Rect::centered(fp.position, w, h)
-        })
-    };
-    for i in 0..fps.len() {
-        for j in i + 1..fps.len() {
-            if fps[i].side != fps[j].side {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (court(fps[i]), court(fps[j])) {
-                if a.intersects(&b) {
-                    f.push(
-                        finding(
-                            "DRC-007",
-                            Error,
-                            format!(
-                                "courtyards of {} and {} overlap",
-                                fps[i].refdes, fps[j].refdes
-                            ),
-                            vec![fps[i].id.clone(), fps[j].id.clone()],
-                            Some(a.center()),
-                        )
-                        .fix(format!(
-                            "Move or rotate {} or {} until their courtyards no longer overlap, or place one of them on the other side of the board.",
-                            fps[i].refdes, fps[j].refdes
-                        )),
-                    );
-                }
-            }
-        }
-    }
+    f.extend(crate::placement::overlaps(p).into_iter().map(|o| o.finding));
 
     // DRC-010 / DRC-011: schematic ↔ PCB consistency.
     let nl = netlist::build(p);
@@ -897,43 +861,7 @@ pub fn run_with(p: &Project, geo: &BoardGeometry) -> Report {
             );
         }
     }
-    for fp in p.pcb.footprints.values() {
-        let Some(def) = p.library.get(&fp.component_id) else {
-            continue;
-        };
-        let mut expected: BTreeMap<String, String> = BTreeMap::new();
-        for (pin, pads) in &def.pin_map {
-            if let Some(net) = nl.pin_net.get(&(fp.symbol_id.clone(), pin.clone())) {
-                let single = nl
-                    .nets
-                    .get(net)
-                    .is_none_or(|n| n.pins.len() + n.label_ids.len() <= 1);
-                if !single {
-                    for pad in pads {
-                        expected.insert(pad.clone(), net.clone());
-                    }
-                }
-            }
-        }
-        if expected != fp.pad_nets {
-            f.push(
-                finding(
-                    "DRC-010",
-                    Error,
-                    format!(
-                        "{} pad nets differ from the schematic netlist (run schematic → PCB sync)",
-                        fp.refdes
-                    ),
-                    vec![fp.id.clone(), fp.symbol_id.clone()],
-                    Some(fp.position),
-                )
-                .fix(format!(
-                    "Run schematic → PCB sync to update the pad nets of {} from the schematic, then re-check the copper connected to its pads.",
-                    fp.refdes
-                )),
-            );
-        }
-    }
+    f.extend(crate::placement::stale_pad_nets(p, &nl));
 
     // DRC-012: dangling track ends.
     for t in p.pcb.tracks.values() {

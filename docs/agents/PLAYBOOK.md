@@ -69,7 +69,7 @@ Work in this order; planes first keeps ground tracks short.
 3. High current (above about 5 A): pour the net on several layers over the pads of its power parts and join the pours with rows of vias.
 4. Critical nets by hand or by declaration: converter loops, `SetDiffPair` for USB, Ethernet, LVDS, HDMI and PCIe, `UpsertNetClass` for a controlled impedance, crystals.
 5. Sense lines: from the shunt's own pads (Kelvin), as a pair, away from the load current. Parallel FETs: the same copper length to each, a gate resistor each.
-6. `AutoRoute` for the rest. It is held while parts overlap or net data is missing.
+6. `AutoRoute` for the rest. Nets on overlapping parts, or without data, are held.
 7. Ground on the outer layers, then `StitchZones`.
 8. `run_check` with drc and `verify_routing`. Look at `render_board` after placement and routing.
 

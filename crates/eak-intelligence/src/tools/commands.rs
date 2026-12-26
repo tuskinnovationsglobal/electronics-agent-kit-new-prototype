@@ -1550,6 +1550,7 @@ pub fn command_samples() -> Vec<Command> {
                     layer: CopperLayer::Top,
                     direction: eak_engineering::router::Direction::Horizontal,
                 }]),
+                ..Default::default()
             },
         },
         StitchZones {

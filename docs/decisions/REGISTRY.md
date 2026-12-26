@@ -34,6 +34,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0101:** strict tool arguments (agent harness). The harness takes 0101 to 0109 on 2026-12-26.
 - **ADR 0102:** one next step, gates that hold on UNKNOWN (agent harness).
 - **ADR 0105:** ERC-034, ERC-035 and supply sources (agent harness).
+- **ADR 0122:** the routing gate is quick, local and waivable by a person (engine stream R2).
 - **ADR 0104:** lock takeover, `eak recover`, who may delete (agent harness).
 
 ## Open pull-request stacks

@@ -1298,7 +1298,8 @@ pub fn export_manufacturing(s: &Session) -> Result<ExportResult, String> {
     let reports = release_reports(s, &key, &p)?;
     let out = dir.join("output").join(format!("rev-{}", p.revision));
     let refs: Vec<&Report> = reports.iter().collect();
-    let manifest = eak_manufacturing::compile(&p, &refs, &out)?;
+    let waivers = eak_harness::stage::routing_waivers(Some(&dir), &p);
+    let manifest = eak_manufacturing::compile_with_waivers(&p, &refs, &waivers, &out)?;
     Ok(ExportResult {
         out_dir: out.display().to_string(),
         manifest,
