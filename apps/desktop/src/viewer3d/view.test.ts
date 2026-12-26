@@ -98,10 +98,10 @@ describe("board appearance", () => {
     expect(a.maskName).toBe("Glitter");
     expect(a.unknown).toEqual(['mask colour "Glitter"', 'finish "Hard gold"']);
   });
-  it("defaults to the engine defaults (Green, HASL) when the project has no settings", () => {
+  it("defaults to Green and ENIG when the project has no settings", () => {
     const s = fixture(7);
     delete s.project.manufacturing;
-    expect(appearance(s)).toMatchObject({ maskName: "Green", finishName: "HASL" });
+    expect(appearance(s)).toMatchObject({ maskName: "Green", finishName: "ENIG", finishKey: "ENIG" });
   });
 });
 

@@ -460,7 +460,7 @@ fn fp007(
     limits: Option<&FabLimits>,
 ) -> RuleResult {
     let (cw, ch) = (fp.courtyard_half_w, fp.courtyard_half_h);
-    let mut problems = Vec::new();
+    let mut problems = fp.shape_problems();
     for p in &fp.pads {
         let (lo, hi) = extent(p);
         if lo.x < -cw || hi.x > cw || lo.y < -ch || hi.y > ch {

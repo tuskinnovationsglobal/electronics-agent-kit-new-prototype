@@ -2,14 +2,12 @@
 // shadows, contact shadow, ambient occlusion on a settled view, and frames drawn only on demand.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { documentColour } from "../render/canvas2d";
 import type { ResourceProfile } from "../resourceProfile";
 import type { Loop } from "./boardGeometry";
+import { disposeStudio, KEY, studioScene } from "./studio";
 
 export const FOV = 40;
 export type StageCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -18,6 +16,28 @@ export type StageCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 export const tuning = { slowFrameMs: 60 };
 /** Quiet time (ms) before a still view gets its ambient-occlusion frame. */
 const SETTLE_MS = 160;
+
+/** What the last plain frame drew, for the render QA report. */
+export interface FrameStats { calls: number; triangles: number; geometries: number; textures: number; gpu: string }
+
+/** Darkens the finished picture by the occlusion map. The picture itself keeps its antialiased edges and its
+ * see-through background, which a second, high-range render of the scene would lose. */
+const shade = () =>
+  new THREE.ShaderMaterial({
+    uniforms: { occlusion: { value: null as THREE.Texture | null } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }",
+    // The picture is already encoded for the screen, so the factor is too.
+    fragmentShader: "uniform sampler2D occlusion; varying vec2 vUv; void main() { gl_FragColor = vec4( vec3( pow( mix( 1.0, texture2D( occlusion, vUv ).r, 0.9 ), 0.4545 ) ), 1.0 ); }",
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.ZeroFactor,
+    blendDst: THREE.SrcColorFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+    depthTest: false,
+    depthWrite: false,
+    transparent: true,
+    toneMapped: false,
+  });
 
 export interface StageOptions {
   profile: ResourceProfile;
@@ -33,11 +53,12 @@ export class Stage {
   readonly controls: OrbitControls<StageCamera>;
   /** Orthographic frustum half height before zoom. */
   orthoHalf = 50;
+  readonly stats: FrameStats = { calls: 0, triangles: 0, geometries: 0, textures: 0, gpu: "" };
   private readonly key = new THREE.DirectionalLight(0xffffff, 1.7);
   private ground: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
   private environment: THREE.WebGLRenderTarget | null = null;
-  private composer: EffectComposer | null = null;
-  private composerCamera: StageCamera | null = null;
+  private ao: GTAOPass | null = null;
+  private readonly shade = new FullScreenQuad(shade());
   private profile: ResourceProfile;
   private frame = 0;
   private settle = 0;
@@ -69,10 +90,13 @@ export class Stage {
     r.setPixelRatio(this.pixelRatio());
     r.domElement.style.display = "block";
     host.appendChild(r.domElement);
-    this.scene.environmentIntensity = 0.8;
+    // Readable from the render QA page.
+    Object.assign(r.domElement, { stats3d: this.stats });
+    this.scene.environmentIntensity = 0.85;
     this.light();
-    const under = new THREE.DirectionalLight(0xffffff, 1.3);
-    under.position.set(-40, -120, 60);
+    // The same key from below, for the board turned over; it needs no shadows of its own.
+    const under = new THREE.DirectionalLight(0xffffff, 1.5);
+    under.position.set(KEY[0], -KEY[1], KEY[2]).multiplyScalar(60);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
     this.key.shadow.radius = 4;
@@ -102,13 +126,13 @@ export class Stage {
     return Math.min(window.devicePixelRatio || 1, Math.max(this.profile.pixel_ratio_cap, 0.5));
   }
 
-  /** Soft room light computed in code (no image files). */
+  /** Soft studio light computed in code (no image files). */
   private light() {
     this.environment?.dispose();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const room = new RoomEnvironment();
-    this.environment = pmrem.fromScene(room, 0.04);
-    room.dispose();
+    const studio = studioScene();
+    this.environment = pmrem.fromScene(studio, 0.03);
+    disposeStudio(studio);
     pmrem.dispose();
     this.scene.environment = this.environment.texture;
   }
@@ -118,7 +142,7 @@ export class Stage {
     const [x0, y0, x1, y1] = bounds;
     const [cx, cz] = [(x0 + x1) / 2, -(y0 + y1) / 2];
     const r = Math.hypot(x1 - x0, y1 - y0, high - low) / 2 + 2;
-    this.key.position.set(cx - r * 0.9, r * 2.1, cz + r * 0.7);
+    this.key.position.set(cx + KEY[0] * r, KEY[1] * r, cz + KEY[2] * r);
     this.key.target.position.set(cx, 0, cz);
     this.key.target.updateMatrixWorld();
     const cam = this.key.shadow.camera;
@@ -179,6 +203,7 @@ export class Stage {
   /** Queues one frame. */
   render = () => {
     if (this.frame || this.lost || this.disposed) return;
+    this.renderer.domElement.dataset.frame = "moving";
     this.frame = requestAnimationFrame(this.draw);
   };
 
@@ -198,13 +223,20 @@ export class Stage {
     if (!was && !this.moved && this.occlusion) {
       // A still view that changed (selection, visibility): straight to the final image, no flicker.
       this.occluded();
+      this.done();
       return;
     }
     this.plain();
     if (this.loaded && (this.fast || !this.probed)) this.settle = window.setTimeout(this.settled, SETTLE_MS);
+    else if (this.loaded) this.done();
   };
 
-  /** Near and far planes follow the distance, which keeps ink and mask 15 µm apart in depth. */
+  /** Marks the canvas once its final image is drawn; screenshots wait for `data-frame="settled"`. */
+  private done() {
+    if (!this.frame) this.renderer.domElement.dataset.frame = "settled";
+  }
+
+  /** Near and far planes follow the distance, which keeps mask, ink and pads, 4 µm or more apart, in order. */
   private planes() {
     const cam = this.camera;
     const d = cam.position.distanceTo(this.controls.target);
@@ -216,6 +248,11 @@ export class Stage {
   private plain() {
     this.planes();
     this.renderer.render(this.scene, this.camera);
+    const { render, memory } = this.renderer.info;
+    this.stats.calls = render.calls;
+    this.stats.triangles = render.triangles;
+    this.stats.geometries = memory.geometries;
+    this.stats.textures = memory.textures;
   }
 
   /**
@@ -224,6 +261,9 @@ export class Stage {
    */
   private probe() {
     this.probed = true;
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    this.stats.gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     this.plain();
     this.finish();
     const t = performance.now();
@@ -254,7 +294,9 @@ export class Stage {
     if (this.lost || this.disposed || this.frame) return;
     if (!this.probed) this.probe();
     // Turning shadows on queued a frame, which comes back here once it settles.
-    if (!this.frame && this.occlusion) this.occluded();
+    if (this.frame) return;
+    if (this.occlusion) this.occluded();
+    this.done();
   };
 
   /** Ambient occlusion is known to be affordable here. */
@@ -264,43 +306,43 @@ export class Stage {
 
   /** One frame with ambient occlusion; a GPU that cannot do it keeps the plain image. */
   private occluded() {
+    const r = this.renderer;
+    this.plain();
     try {
-      if (!this.composer || this.composerCamera !== this.camera) this.compose();
-      this.planes();
-      this.composer?.render(0);
+      // The pass is compiled for one kind of camera, so a projection switch rebuilds it.
+      if (this.ao?.camera !== this.camera) this.compose();
+      const ao = this.ao;
+      if (!ao) return;
+      // With its output off, the pass only fills its own targets.
+      ao.render(r, ao.pdRenderTarget, ao.pdRenderTarget, 0, false);
+      r.setRenderTarget(null);
+      (this.shade.material as THREE.ShaderMaterial).uniforms.occlusion.value = ao.gtaoMap;
+      r.autoClear = false;
+      this.shade.render(r);
     } catch {
       this.fast = false;
-      this.dropComposer();
-      this.renderer.setRenderTarget(null);
+      this.dropOcclusion();
+      r.setRenderTarget(null);
+      r.autoClear = true;
       this.plain();
+    } finally {
+      r.autoClear = true;
     }
   }
 
-  /** The occlusion pass is compiled for one kind of camera, so a projection switch rebuilds it. */
   private compose() {
-    this.dropComposer();
-    const { clientWidth: w, clientHeight: h } = this.host;
+    this.dropOcclusion();
     const ratio = this.renderer.getPixelRatio();
-    const target = new THREE.WebGLRenderTarget(Math.max(w, 1) * ratio, Math.max(h, 1) * ratio, { type: THREE.HalfFloatType, samples: this.profile.antialias ? 4 : 0 });
-    const composer = new EffectComposer(this.renderer, target);
-    composer.setPixelRatio(ratio);
-    composer.setSize(Math.max(w, 1), Math.max(h, 1));
-    composer.addPass(new RenderPass(this.scene, this.camera));
-    const ao = new GTAOPass(this.scene, this.camera, Math.max(w, 1), Math.max(h, 1));
+    const ao = new GTAOPass(this.scene, this.camera, Math.max(Math.round(this.host.clientWidth * ratio), 1), Math.max(Math.round(this.host.clientHeight * ratio), 1));
+    ao.output = GTAOPass.OUTPUT.Off;
     ao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.4, thickness: 1, scale: 1.1, samples: 16 });
     ao.updatePdMaterial({ radius: 5, samples: 16 });
-    ao.blendIntensity = 0.9;
-    composer.addPass(ao);
-    composer.addPass(new OutputPass());
-    this.composer = composer;
-    this.composerCamera = this.camera;
+    this.ao = ao;
   }
 
-  private dropComposer() {
-    this.composer?.passes.forEach((p) => p.dispose());
-    this.composer?.dispose();
-    this.composer = null;
-    this.composerCamera = null;
+  private dropOcclusion() {
+    this.ao?.dispose();
+    this.ao = null;
   }
 
   resize = () => {
@@ -309,7 +351,7 @@ export class Stage {
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = `${w}px`;
     this.renderer.domElement.style.height = `${h}px`;
-    this.dropComposer();
+    this.dropOcclusion();
     this.moved = true;
     this.persp.aspect = w / h;
     this.persp.updateProjectionMatrix();
@@ -359,7 +401,7 @@ export class Stage {
   };
   private onRestored = () => {
     this.lost = false;
-    this.dropComposer();
+    this.dropOcclusion();
     this.light();
     this.options.onRestored();
     this.refresh();
@@ -372,7 +414,7 @@ export class Stage {
     this.watcher.disconnect();
     this.controls.removeEventListener("change", this.onChange);
     this.controls.dispose();
-    this.dropComposer();
+    this.dropOcclusion();
     this.environment?.dispose();
     if (this.ground) {
       this.ground.geometry.dispose();
@@ -380,6 +422,8 @@ export class Stage {
       this.ground.material.dispose();
     }
     this.key.shadow.dispose();
+    (this.shade.material as THREE.ShaderMaterial).dispose();
+    this.shade.dispose();
     const dom = this.renderer.domElement;
     dom.removeEventListener("webglcontextlost", this.onLost);
     dom.removeEventListener("webglcontextrestored", this.onRestored);

@@ -15,12 +15,19 @@
 //! Coordinates are taken in millimetres exactly as written. The symbol y-axis direction is not
 //! converted (a note says so), because EAK's convention was not changed by this module.
 
-use crate::geom::{Nm, Point, Rotation};
+use crate::courtyard::{
+    Area, CourtyardLoop, CourtyardRegion, FootprintKeepout, KeepoutLayer, MAX_COURTYARD_POINTS,
+};
+use crate::geom::{
+    point_in_polygon, polygon_area2, polygon_self_intersects, segments_intersect, Nm, Point, Rect,
+    Rotation,
+};
 use crate::graphic::{Graphic, LineStyle, Stroke};
 use crate::library::{
-    FootprintDef, PadDef, PadKind, PadShape, PinOrientation, PinType, Slot, SlotAxis, SymbolDef,
-    SymbolPin,
+    FootprintDef, PadDef, PadKind, PadShape, PadSide, PinOrientation, PinType, Slot, SlotAxis,
+    SymbolDef, SymbolPin,
 };
+use crate::pcb_objects::{arc_points, OutlineArc, RegionObject, ARC_FLATTEN_ERR_NM};
 use crate::sexpr::{parse, Limits, Node, ParseError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -887,6 +894,376 @@ fn separate_repeats(
     }
 }
 
+/// One drawn piece of a courtyard with Y up: an open edge, or a loop on its own.
+enum Drawn {
+    Edge(CourtEdge),
+    Loop(CourtyardLoop),
+}
+
+#[derive(Clone, Copy)]
+struct CourtEdge {
+    a: Point,
+    b: Point,
+    /// Turn of an arc from `a` to `b`, counter-clockwise positive.
+    sweep_deg: Option<f64>,
+}
+
+/// Courtyard lines whose ends are this close meet (KiCad allows the same).
+const COURTYARD_JOIN: f64 = 20_000.0;
+/// Most lines tried to be joined into loops.
+const MAX_COURTYARD_EDGES: usize = 2_000;
+
+/// Sweep of the arc from `a` through `m` to `b`; `None` when they are on one line. The angle at
+/// `m` over the chord is half a turn less half the sweep.
+fn sweep_through(a: Point, m: Point, b: Point) -> Option<f64> {
+    let v = |p: Point| ((p.x - m.x) as f64, (p.y - m.y) as f64);
+    let ((ax, ay), (bx, by)) = (v(a), v(b));
+    let (cross, dot) = (ax * by - ay * bx, ax * bx + ay * by);
+    let sweep = 2.0 * (180.0 - cross.abs().atan2(dot).to_degrees());
+    // `a`-`m`-`b` turns left on a counter-clockwise arc, which puts `b` clockwise of `a` from `m`.
+    (a != b && (0.01..359.99).contains(&sweep)).then_some(if cross < 0.0 { sweep } else { -sweep })
+}
+
+/// The point named `key` of `node`, Y up.
+fn point_of(node: &Node, key: &str) -> Option<Point> {
+    let n = node.child(key)?;
+    Some(Point::mm(num_at(n, 1)?, -num_at(n, 2)?))
+}
+
+fn arc_edge(node: &Node) -> Option<CourtEdge> {
+    let (start, end) = (point_of(node, "start")?, point_of(node, "end")?);
+    if let Some(mid) = point_of(node, "mid") {
+        return Some(CourtEdge {
+            a: start,
+            b: end,
+            sweep_deg: sweep_through(start, mid, end),
+        });
+    }
+    // Before KiCad 6: `start` is the centre, `end` the first point, the angle runs clockwise.
+    let sweep = -num_at(node.child("angle")?, 1)?;
+    let (from, turn) = (end.minus(start), sweep.to_radians());
+    let (x, y) = (from.x as f64, from.y as f64);
+    let to = Point::new(
+        (x * turn.cos() - y * turn.sin()).round() as Nm,
+        (x * turn.sin() + y * turn.cos()).round() as Nm,
+    );
+    Some(CourtEdge {
+        a: end,
+        b: start.plus(to),
+        sweep_deg: Some(sweep),
+    })
+}
+
+/// The corners of a `(pts ...)` list, Y up; its arcs are flattened.
+fn corners_of(node: &Node) -> Vec<Point> {
+    let mut out: Vec<Point> = vec![];
+    for n in node.child("pts").map_or(&[] as &[Node], items) {
+        match n.head() {
+            Some("xy") => {
+                if let (Some(x), Some(y)) = (num_at(n, 1), num_at(n, 2)) {
+                    out.push(Point::mm(x, -y));
+                }
+            }
+            Some("arc") => {
+                if let Some(e) = arc_edge(n) {
+                    let sweep = e.sweep_deg.unwrap_or(0.0);
+                    out.extend(arc_points(e.a, e.b, sweep, ARC_FLATTEN_ERR_NM));
+                }
+            }
+            _ => {}
+        }
+    }
+    out.dedup();
+    if out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// One courtyard graphic, and the points its bounding box needs.
+fn courtyard_graphic(g: &Node, drawn: &mut Vec<Drawn>, reach: &mut Vec<Point>) {
+    let ends = (point_of(g, "start"), point_of(g, "end"));
+    match (g.head().unwrap_or(""), ends) {
+        ("fp_line", (Some(a), Some(b))) => {
+            reach.extend([a, b]);
+            drawn.push(Drawn::Edge(CourtEdge {
+                a,
+                b,
+                sweep_deg: None,
+            }));
+        }
+        ("fp_arc", _) => {
+            if let Some(e) = arc_edge(g) {
+                let sweep = e.sweep_deg.unwrap_or(0.0);
+                reach.extend(arc_points(e.a, e.b, sweep, ARC_FLATTEN_ERR_NM));
+                drawn.push(Drawn::Edge(e));
+            }
+        }
+        ("fp_rect", (Some(a), Some(b))) => {
+            reach.extend([a, b]);
+            let r = Rect::from_points(&[a, b]).expect("two points");
+            drawn.push(Drawn::Loop(CourtyardLoop::rect(r)));
+        }
+        ("fp_circle", (_, Some(on))) => {
+            if let Some(c) = point_of(g, "center") {
+                let r = c.dist(on).round() as Nm;
+                let half = Point::new(r, r);
+                reach.extend([c.minus(half), c.plus(half)]);
+                drawn.push(Drawn::Loop(CourtyardLoop::circle(c, r)));
+            }
+        }
+        ("fp_poly", _) => {
+            let points = corners_of(g);
+            reach.extend(&points);
+            drawn.push(Drawn::Loop(CourtyardLoop::polygon(points)));
+        }
+        _ => {}
+    }
+}
+
+/// The closed loops the pieces make; `None` when a line leads nowhere.
+fn closed_loops(drawn: Vec<Drawn>) -> Option<Vec<CourtyardLoop>> {
+    let near = |a: Point, b: Point| a.dist(b) <= COURTYARD_JOIN;
+    let (mut loops, mut edges) = (vec![], vec![]);
+    for d in drawn {
+        match d {
+            Drawn::Loop(l) => loops.push(l),
+            Drawn::Edge(e) if e.sweep_deg.is_none() && near(e.a, e.b) => {}
+            Drawn::Edge(e) => edges.push(e),
+        }
+    }
+    if edges.len() > MAX_COURTYARD_EDGES {
+        return None;
+    }
+    while !edges.is_empty() {
+        let mut chain = vec![edges.remove(0)];
+        let start = chain[0].a;
+        let mut end = chain[0].b;
+        while !near(end, start) {
+            let next = edges
+                .iter()
+                .position(|e| near(e.a, end) || near(e.b, end))?;
+            let mut e = edges.remove(next);
+            if !near(e.a, end) {
+                e = CourtEdge {
+                    a: e.b,
+                    b: e.a,
+                    sweep_deg: e.sweep_deg.map(|s| -s),
+                };
+            }
+            end = e.b;
+            chain.push(e);
+        }
+        let arc = |(edge, e): (usize, &CourtEdge)| {
+            let sweep_deg = e.sweep_deg?;
+            Some(OutlineArc { edge, sweep_deg })
+        };
+        loops.push(CourtyardLoop {
+            points: chain.iter().map(|e| e.a).collect(),
+            arcs: chain.iter().enumerate().filter_map(arc).collect(),
+        });
+    }
+    Some(loops)
+}
+
+/// Loops as regions: a loop inside another is its hole, one inside that a region again. `None`
+/// when a loop is no outline or two of them cross or touch, so inside and outside are not clear.
+fn nested(mut loops: Vec<CourtyardLoop>) -> Option<Vec<CourtyardRegion>> {
+    loops.dedup();
+    let flat: Vec<Vec<Point>> = loops.iter().map(CourtyardLoop::flat).collect();
+    let corners: usize = flat.iter().map(Vec::len).sum();
+    let broken =
+        |r: &Vec<Point>| r.len() < 3 || polygon_area2(r) == 0 || polygon_self_intersects(r);
+    if corners > MAX_COURTYARD_POINTS || flat.iter().any(broken) {
+        return None;
+    }
+    let edge = |r: &[Point], i: usize| (r[i], r[(i + 1) % r.len()]);
+    for (i, p) in flat.iter().enumerate() {
+        for q in &flat[i + 1..] {
+            for k in 0..p.len() {
+                let (a, b) = edge(p, k);
+                let hit = |m: usize| {
+                    let (c, d) = edge(q, m);
+                    segments_intersect(a, b, c, d)
+                };
+                if (0..q.len()).any(hit) {
+                    return None;
+                }
+            }
+        }
+    }
+    let around = |i: usize| -> Vec<usize> {
+        let holds = |j: &usize| *j != i && point_in_polygon(flat[i][0], &flat[*j]);
+        (0..flat.len()).filter(holds).collect()
+    };
+    let depth: Vec<usize> = (0..flat.len()).map(|i| around(i).len()).collect();
+    let mut out = vec![];
+    for (i, outline) in loops.iter().enumerate().filter(|(i, _)| depth[*i] % 2 == 0) {
+        let mine = |j: &usize| depth[*j] == depth[i] + 1 && around(*j).contains(&i);
+        let holes = (0..loops.len()).filter(mine).map(|j| loops[j].clone());
+        out.push(CourtyardRegion {
+            outline: outline.clone(),
+            holes: holes.collect(),
+        });
+    }
+    Some(out)
+}
+
+/// The keep-out areas of the footprint (`zone` with `keepout`), Y up. Copper areas are counted as
+/// not imported.
+fn keepouts(
+    root: &Node,
+    report: &mut ImportReport,
+    notes: &mut Vec<String>,
+) -> Vec<FootprintKeepout> {
+    let mut out = vec![];
+    for z in root.children("zone") {
+        let polygon = z.child("polygon").map(corners_of).unwrap_or_default();
+        let Some(rules) = z.child("keepout").filter(|_| polygon.len() >= 3) else {
+            count(&mut report.unsupported, "footprint/zone".into());
+            continue;
+        };
+        let banned = |what: &str| {
+            let rule = rules.child(what).and_then(|n| items(n).get(1));
+            rule.and_then(Node::text) == Some("not_allowed")
+        };
+        let forbid: BTreeSet<RegionObject> = [
+            ("tracks", RegionObject::Tracks),
+            ("vias", RegionObject::Vias),
+            ("pads", RegionObject::Components),
+            ("footprints", RegionObject::Components),
+            ("copperpour", RegionObject::Zones),
+        ]
+        .into_iter()
+        .filter(|(what, _)| banned(what))
+        .map(|(_, object)| object)
+        .collect();
+        if forbid.is_empty() {
+            continue; // forbids nothing
+        }
+        let named = ["layer", "layers"].into_iter().filter_map(|k| z.child(k));
+        let names: Vec<&str> = named
+            .flat_map(|n| items(n).iter().skip(1).filter_map(Node::text))
+            .collect();
+        let mut layers = BTreeSet::new();
+        for name in &names {
+            match *name {
+                "F.Cu" => layers.extend([KeepoutLayer::Front]),
+                "B.Cu" => layers.extend([KeepoutLayer::Back]),
+                "F&B.Cu" => layers.extend([KeepoutLayer::Front, KeepoutLayer::Back]),
+                "*.Cu" => {
+                    layers.extend([KeepoutLayer::Front, KeepoutLayer::Back, KeepoutLayer::Inner])
+                }
+                n if n.starts_with("In") && n.ends_with(".Cu") => {
+                    layers.extend([KeepoutLayer::Inner])
+                }
+                _ => {}
+            }
+        }
+        if layers.is_empty() && !names.is_empty() {
+            continue; // on no copper layer
+        }
+        if names.iter().any(|n| n.starts_with("In")) {
+            notes.push("a keep-out on some inner layers applies to all of them".into());
+        }
+        let every = layers.len() == 3;
+        out.push(FootprintKeepout {
+            outline: polygon,
+            layers: layers.into_iter().filter(|_| !every).collect(),
+            forbid,
+        });
+    }
+    out
+}
+
+/// `text` as a length: a number and, unless `bare` is allowed, its unit.
+fn length_mm(text: &str, bare: bool) -> Option<f64> {
+    let text = text.trim();
+    let end = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let v = text[..end].parse::<f64>().ok()?;
+    let unit = text[end..].trim_start();
+    let word: String = unit.chars().take_while(|c| c.is_alphabetic()).collect();
+    let mm = match word.as_str() {
+        "mm" => v,
+        "um" | "µm" => v / 1000.0,
+        "" if bare && unit.is_empty() => v,
+        _ => return None,
+    };
+    (0.05..=200.0).contains(&mm).then_some(mm)
+}
+
+/// The body height the file states, and where: a height property, `_H5.4mm` in the name of the
+/// footprint or of its 3D model, or "height 5.4mm" in the description. The model is not opened.
+fn stated_height(
+    root: &Node,
+    name: &str,
+    description: Option<&str>,
+    model: Option<&str>,
+) -> Option<(Nm, &'static str)> {
+    for p in root.children("property") {
+        let field = |k: usize| items(p).get(k).and_then(Node::text).unwrap_or("");
+        let key = field(1).to_lowercase().replace(['_', '-'], " ");
+        let is_height = [
+            "height",
+            "body height",
+            "package height",
+            "component height",
+            "max height",
+            "maximum height",
+            "maximum package height",
+        ];
+        if is_height.contains(&key.trim()) {
+            if let Some(h) = length_mm(field(2), true) {
+                return Some((mm_nm(h), "a property of the footprint"));
+            }
+        }
+    }
+    let file = model.and_then(|m| m.rsplit(['/', '\\']).next());
+    for (text, place) in [
+        (file, "the name of the 3D model"),
+        (Some(name), "the name of the footprint"),
+    ] {
+        let text = text.unwrap_or("");
+        // `CP_Elec_6.3x5.8`: diameter and height of a can.
+        let can = text.strip_prefix("CP_Elec_").and_then(|t| {
+            let size = t.split('_').next()?;
+            let size = size.trim_end_matches(".step").trim_end_matches(".wrl");
+            length_mm(size.split_once('x')?.1, true)
+        });
+        let token = |t: &str| length_mm(t.strip_prefix(['H', 'h'])?, false);
+        if let Some(h) = can.or_else(|| text.split('_').find_map(token)) {
+            return Some((mm_nm(h), place));
+        }
+    }
+    let text = description.unwrap_or("").to_lowercase();
+    for (at, word) in text.match_indices("height") {
+        // "pad height", "stacking height" and the like are other heights.
+        let before = text[..at].trim_end();
+        let last = before.rsplit([' ', '(']).next().unwrap_or("");
+        let own = [
+            "",
+            "body",
+            "package",
+            "component",
+            "max",
+            "max.",
+            "maximum",
+            "overall",
+            "total",
+        ];
+        if !own.contains(&last) && !before.ends_with([',', ';']) {
+            continue;
+        }
+        let after = text[at + word.len()..].trim_start_matches([' ', '=', ':']);
+        if let Some(h) = length_mm(after, false) {
+            return Some((mm_nm(h), "the description"));
+        }
+    }
+    None
+}
+
 /// Parse one footprint file. The file measures Y downwards and EAK upwards, so pad positions are
 /// converted here, once, for every caller. EAK's courtyard is centred on the origin, so the origin
 /// moves to the middle of the file's courtyard; the report says by how much.
@@ -925,6 +1302,8 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             "pad",
             "model",
             "fp_line",
+            "fp_arc",
+            "zone",
             "fp_rect",
             "fp_circle",
             "fp_poly",
@@ -975,16 +1354,30 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             // `MP...` is the number of a mechanical pad throughout EAK.
             number = free_number(&numbers, "MPH", 1);
         }
-        let on_copper = |l: &Node| {
-            let mut layers = items(l).iter().skip(1).filter_map(Node::text);
-            layers.any(|l| l.ends_with(".Cu"))
+        let layers: Option<Vec<&str>> = p.child("layers").map(|l| {
+            let names = items(l).iter().skip(1);
+            names.filter_map(Node::text).collect()
+        });
+        let on = |ends: &[&str]| {
+            let mut names = layers.iter().flatten();
+            names.any(|l| ends.iter().any(|e| l.ends_with(e)))
         };
-        if plated && p.child("layers").is_some_and(|l| !on_copper(l)) {
+        if plated && layers.is_some() && !on(&[".Cu"]) {
             notes.push(format!(
                 "pad {number} is a stencil or mask opening without copper; skipped"
             ));
             continue;
         }
+        let side = match kind {
+            PadKind::Smd if on(&["B.Cu"]) && !on(&["F.Cu", "*.Cu"]) => PadSide::Back,
+            PadKind::Smd if on(&["B.Cu", "*.Cu"]) => {
+                notes.push(format!(
+                    "pad {number} is on both sides without a hole; the far side is not imported"
+                ));
+                PadSide::Front
+            }
+            _ => PadSide::Front,
+        };
         numbers.insert(number.clone());
         let (x, y, rot) = match p.child("at") {
             Some(a) => (num_at(a, 1), num_at(a, 2), num_at(a, 3).unwrap_or(0.0)),
@@ -1053,6 +1446,7 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             paste_expansion: None,
             slot,
             plated,
+            side,
         });
     }
     if pads.is_empty() {
@@ -1066,18 +1460,23 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
     for pad in &mut pads {
         pad.position.y = -pad.position.y;
     }
-    // Courtyard: extent of graphics on the courtyard layers, Y down as in the file.
-    let mut court: Vec<(f64, f64)> = Vec::new();
+    // The courtyard: its box for the origin and the half extents, and its real shape.
+    let layer_of = |g: &Node| -> String {
+        let l = g.child("layer").and_then(|l| items(l).get(1));
+        l.and_then(Node::text).unwrap_or("").to_string()
+    };
+    let mut corners: Vec<Point> = vec![];
+    let mut front: Vec<Drawn> = vec![];
+    let mut back: Vec<Drawn> = vec![];
     for g in items(&root) {
         let Some(h) = g.head() else { continue };
-        if !matches!(h, "fp_line" | "fp_rect" | "fp_circle" | "fp_poly") {
+        if !matches!(
+            h,
+            "fp_line" | "fp_arc" | "fp_rect" | "fp_circle" | "fp_poly"
+        ) {
             continue;
         }
-        let layer = g
-            .child("layer")
-            .and_then(|l| items(l).get(1))
-            .and_then(Node::text)
-            .unwrap_or("");
+        let layer = layer_of(g);
         if !layer.ends_with("CrtYd") {
             count(
                 &mut report.unsupported,
@@ -1085,29 +1484,26 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
             );
             continue;
         }
-        let mut pts: Vec<(f64, f64)> = Vec::new();
-        for key in ["start", "end", "center"] {
-            if let Some(n) = g.child(key) {
-                if let (Some(x), Some(y)) = (num_at(n, 1), num_at(n, 2)) {
-                    pts.push((x, y));
-                }
-            }
-        }
-        if let Some(poly) = g.child("pts") {
-            for xy in poly.children("xy") {
-                if let (Some(x), Some(y)) = (num_at(xy, 1), num_at(xy, 2)) {
-                    pts.push((x, y));
-                }
-            }
-        }
-        // A circle is its centre and a point on it.
-        if let ("fp_circle", [centre, on]) = (h, &pts[..]) {
-            let r = (centre.0 - on.0).hypot(centre.1 - on.1);
-            pts = vec![(centre.0 - r, centre.1 - r), (centre.0 + r, centre.1 + r)];
-        }
-        court.extend(pts);
+        let into = if layer == "B.CrtYd" {
+            &mut back
+        } else {
+            &mut front
+        };
+        courtyard_graphic(g, into, &mut corners);
     }
-    let mut corners: Vec<Point> = court.iter().map(|(x, y)| Point::mm(*x, -*y)).collect();
+    // One shape serves both sides; the side of the part decides.
+    let drawn = if front.is_empty() { back } else { front };
+    let mut courtyard = vec![];
+    if !drawn.is_empty() {
+        match closed_loops(drawn).and_then(nested) {
+            Some(regions) => courtyard = regions,
+            None => notes.push(
+                "the courtyard lines do not make closed loops; the rectangle around them is used"
+                    .into(),
+            ),
+        }
+    }
+    let mut keepouts = keepouts(&root, &mut report, &mut notes);
     if corners.is_empty() {
         notes.push("no courtyard in the file; derived from pad extents plus 0.25 mm".into());
         for p in &pads {
@@ -1125,7 +1521,27 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
     };
     let ((mid_x, court_w), (mid_y, court_h)) = (span(|p| p.x), span(|p| p.y));
     let middle = Point::new(mid_x, mid_y);
+    // A courtyard that is its own box needs no shape.
+    let own = Area::from_regions(&courtyard);
+    let plain = own.bbox().is_some_and(|b| {
+        let is_box = matches!(&courtyard[..], [r] if r.holes.is_empty()
+            && polygon_area2(&r.outline.flat()).abs() == 2 * b.width() as i128 * b.height() as i128);
+        is_box && Some(b) == Rect::from_points(&corners)
+    });
+    if plain {
+        courtyard.clear();
+    }
     if middle != Point::new(0, 0) {
+        for r in &mut courtyard {
+            for l in std::iter::once(&mut r.outline).chain(&mut r.holes) {
+                *l = l.clone().minus(middle);
+            }
+        }
+        for k in &mut keepouts {
+            for q in &mut k.outline {
+                *q = q.minus(middle);
+            }
+        }
         for pad in &mut pads {
             pad.position = pad.position.minus(middle);
         }
@@ -1152,6 +1568,19 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
         .and_then(|d| items(d).get(1))
         .and_then(Node::text)
         .map(str::to_string);
+    let height = stated_height(&root, &name, description.as_deref(), model_path.as_deref());
+    if let Some((h, place)) = height {
+        notes.push(format!(
+            "body height {} mm read from {place}; assumed, compare it with the datasheet",
+            crate::geom::to_mm(h)
+        ));
+    }
+    if courtyard.iter().any(|r| !r.holes.is_empty()) {
+        notes.push(
+            "the courtyard is a ring: other parts may stand inside once body_cavity.clear_height is set"
+                .into(),
+        );
+    }
     report.items.push(ImportItem {
         name: name.clone(),
         status: ImportStatus::Imported,
@@ -1165,7 +1594,11 @@ pub fn import_footprint(src: &str, limits: Limits) -> Result<FootprintFileImport
                 pads,
                 courtyard_half_w: court_w,
                 courtyard_half_h: court_h,
-                body_height: None,
+                body_height: height.map(|(h, _)| h),
+                body_height_assumed: height.is_some(),
+                courtyard,
+                body_cavity: None,
+                keepouts,
             },
             description,
             model_path,
@@ -1441,6 +1874,138 @@ mod tests {
         // The file's courtyard middle is (5.5, 1) with Y down, so pad 1 is at (-5.5, +1).
         assert_eq!(def.pads[0].position, Point::mm(-5.5, 1.0));
         assert!(r.report.items[0].notes[0].contains("not centred"));
+    }
+
+    fn footprint_of(body: &str) -> (FootprintImport, ImportReport) {
+        let src = format!(
+            r#"(footprint "T" {body} (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask")))"#
+        );
+        let r = import_footprint(&src, Limits::default()).unwrap();
+        (r.footprint.expect("imported"), r.report)
+    }
+
+    /// Regression: the courtyard of a shield frame came in as its filled bounding box, so every
+    /// part inside it was reported as an overlap.
+    #[test]
+    fn a_ring_courtyard_comes_in_as_a_ring() {
+        let square = |r: f64| {
+            let c = [(-r, -r), (r, -r), (r, r), (-r, r)];
+            let line = |i: usize| {
+                let ((x0, y0), (x1, y1)) = (c[i], c[(i + 1) % 4]);
+                format!(r#"(fp_line (start {x0} {y0}) (end {x1} {y1}) (layer "F.CrtYd"))"#)
+            };
+            // Out of order, as libraries write them.
+            [2, 0, 3, 1].map(line).concat()
+        };
+        let (f, report) = footprint_of(&(square(10.0) + &square(8.5)));
+        assert_eq!(f.def.courtyard.len(), 1);
+        assert_eq!(f.def.courtyard[0].holes.len(), 1);
+        assert_eq!(f.def.courtyard_half_w, 10_000_000);
+        let area = f.def.courtyard_area();
+        assert!(!area.contains(Point::mm(0.0, 0.0)) && area.contains(Point::mm(9.0, 0.0)));
+        assert!(f.def.cavity().is_some());
+        assert_eq!(f.def.shape_problems(), Vec::<String>::new());
+        assert!(report.losses().is_empty(), "{:?}", report.losses());
+        // One plain square needs no shape of its own.
+        assert!(footprint_of(&square(10.0)).0.def.courtyard.is_empty());
+    }
+
+    #[test]
+    fn circles_and_arcs_of_a_courtyard_are_kept() {
+        let (f, _) = footprint_of(
+            r#"(fp_circle (center 2 0) (end 5 0) (layer "F.CrtYd")) (fp_circle (center 2 0) (end 4 0) (layer "F.CrtYd"))"#,
+        );
+        let ring = &f.def.courtyard[0];
+        let radius = |l: &CourtyardLoop| l.as_circle().map(|c| c.1);
+        assert_eq!(radius(&ring.outline), Some(3_000_000));
+        assert_eq!(radius(&ring.holes[0]), Some(2_000_000));
+        // A slot shape: two lines and two half circles, in both ways KiCad writes an arc.
+        let slot = |arcs: &str| {
+            format!(
+                r#"(fp_line (start -2 -1) (end 2 -1) (layer "F.CrtYd")) (fp_line (start 2 1) (end -2 1) (layer "F.CrtYd")) {arcs}"#
+            )
+        };
+        for arcs in [
+            r#"(fp_arc (start 2 -1) (mid 3 0) (end 2 1) (layer "F.CrtYd")) (fp_arc (start -2 1) (mid -3 0) (end -2 -1) (layer "F.CrtYd"))"#,
+            r#"(fp_arc (start 2 0) (end 2 -1) (angle 180) (layer "F.CrtYd")) (fp_arc (start -2 0) (end -2 1) (angle 180) (layer "F.CrtYd"))"#,
+        ] {
+            let (f, report) = footprint_of(&slot(arcs));
+            assert!(report.losses().is_empty(), "{:?}", report.losses());
+            let half = (f.def.courtyard_half_w, f.def.courtyard_half_h);
+            assert!((half.0 - 3_000_000).abs() < 20_000, "{half:?}");
+            assert!((half.1 - 1_000_000).abs() < 20_000, "{half:?}");
+            let area = f.def.courtyard_area();
+            assert!(area.contains(Point::mm(2.8, 0.0)), "{arcs}");
+            assert!(!area.contains(Point::mm(2.9, 0.9)), "{arcs}");
+            assert_eq!(f.def.shape_problems(), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn lines_that_do_not_close_fall_back_to_their_box_and_say_so() {
+        let (f, report) = footprint_of(
+            r#"(fp_line (start -3 -2) (end 3 -2) (layer "F.CrtYd")) (fp_line (start 3 -2) (end 3 2) (layer "F.CrtYd"))"#,
+        );
+        assert!(f.def.courtyard.is_empty());
+        assert_eq!(f.def.courtyard_half_w, 3_000_000);
+        let notes = &report.items[0].notes;
+        assert!(
+            notes.iter().any(|n| n.contains("closed loops")),
+            "{notes:?}"
+        );
+    }
+
+    /// Regression: the pads on the far side of an edge connector came in on the near one.
+    #[test]
+    fn pads_keep_their_side() {
+        let src = r#"(footprint "EDGE"
+          (pad "1" smd rect (at 0 0) (size 1 3) (layers "F.Cu" "F.Mask"))
+          (pad "2" smd rect (at -3 0) (size 1 3) (layers "F.Cu" "F.Mask"))
+          (pad "3" smd rect (at -3 0) (size 1 3) (layers "B.Cu" "B.Mask")))"#;
+        let def = import_footprint(src, Limits::default()).unwrap();
+        let def = def.footprint.expect("imported").def;
+        let sides: Vec<PadSide> = def.pads.iter().map(|p| p.side).collect();
+        assert_eq!(sides, [PadSide::Front, PadSide::Front, PadSide::Back]);
+        assert!(def.stacked_pads().is_empty());
+    }
+
+    #[test]
+    fn keep_out_areas_come_in_and_copper_areas_are_reported() {
+        let (f, report) = footprint_of(
+            r#"(zone (net 0) (layers "F.Cu") (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+                 (polygon (pts (xy 1 1) (xy 3 1) (xy 3 2) (xy 1 2))))
+               (zone (net 1) (layers "F.Cu") (polygon (pts (xy 1 1) (xy 3 1) (xy 3 2))))"#,
+        );
+        let [k] = &f.def.keepouts[..] else {
+            panic!("{:?}", f.def.keepouts);
+        };
+        assert_eq!(k.layers, [KeepoutLayer::Front]);
+        assert_eq!(k.forbid.len(), 3);
+        assert_eq!(k.outline[0], Point::mm(1.0, -1.0));
+        let losses = report.losses();
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
+
+    #[test]
+    fn a_stated_height_is_read_and_flagged_as_assumed() {
+        for (body, want) in [
+            (r#"(property "Height" "5.4mm")"#, Some(5.4)),
+            (r#"(property "MAXIMUM_PACKAGE_HEIGHT" "1.2")"#, Some(1.2)),
+            (r#"(model "${X}/Relay_10x20mm_H11.5mm.step")"#, Some(11.5)),
+            (r#"(model "${X}/CP_Elec_6.3x5.8.wrl")"#, Some(5.8)),
+            (
+                r#"(descr "Coil, 4x4mm, height 2.1 mm, magnetic")"#,
+                Some(2.1),
+            ),
+            (r#"(descr "Socket, stacking height 4 mm")"#, None),
+            (r#"(descr "Coil 4x4mm") (model "${X}/L_4x4.step")"#, None),
+        ] {
+            let (f, report) = footprint_of(body);
+            assert_eq!(f.def.body_height, want.map(crate::geom::mm), "{body}");
+            assert_eq!(f.def.body_height_assumed, want.is_some());
+            let notes = report.items[0].notes.join("; ");
+            assert_eq!(notes.contains("assumed"), want.is_some(), "{notes}");
+        }
     }
 
     #[test]
