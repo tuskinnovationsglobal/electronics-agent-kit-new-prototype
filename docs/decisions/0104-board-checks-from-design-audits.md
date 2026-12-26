@@ -19,6 +19,9 @@
   | DRC-044 | 90 % of a via pad on the pour it joins, unless a track or pad joins it too. | Warning, an error on a net declared above 0.5 A |
   | DFM-012 | A 1 mm test pad or a through-hole pin on every supply rail and every bus, reset and programming net. | Warning |
 
+- **Slivers of a pour:** the fill drops copper narrower than the minimum track width, for connectivity and
+  for the Gerber files alike, because a fab may etch it away. Widths count in raster cells of 0.1 mm. The
+  necks that remain are measured by DRC-008 (ADR-0088), which now names the track that cuts the pour.
 - **Hardware keep-out:** `eak_engineering::hardware` is the one source. The pours of other nets, the
   autorouter (holes without a net) and DRC-041 read it. It replaces the square around bare holes that
   only pours kept. Diameters: M2 4.5 mm, M2.5 5.5 mm, M3 7 mm, M4 9 mm, M5 11 mm, for a pan head with a

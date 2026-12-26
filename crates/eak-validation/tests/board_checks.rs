@@ -253,6 +253,33 @@ fn a_cut_pour_joined_by_a_thin_track_is_too_weak() {
     assert!(weak(&p) && f.iter().any(|x| x.objects == ["bridge"]), "{f:?}");
 }
 
+/// Audit p01, D1: a gate track across the source pour left a sliver of copper to the shunt.
+/// The neck is measured and its cutting track named; below the minimum track width it is no
+/// connection at all.
+#[test]
+fn a_track_that_leaves_a_sliver_of_a_pour_is_named() {
+    let at = |end: f64| {
+        let mut p = board();
+        p.constraints.min_track_width = 150_000;
+        p.constraints.net_currents_a.insert("5V".into(), 6.0);
+        part(&mut p, "J1", "TERM_1x02_P5.08", (12.0, 20.0), &[("1", "5V"), ("2", "GND")]);
+        part(&mut p, "J2", "TERM_1x02_P5.08", (48.0, 20.0), &[("1", "5V"), ("2", "GND")]);
+        zone(&mut p, "in", CopperLayer::Bottom, "5V", rect(2.0, 10.0, 58.0, 30.0));
+        via(&mut p, "v0", "5V", 5.0, 27.0);
+        track(&mut p, "gate", "HO", (30.0, 1.0), (30.0, end));
+        p.pcb.tracks.get_mut("gate").unwrap().layer = CopperLayer::Bottom;
+        p
+    };
+    let open = |p: &Project| found(p, "DRC-004").iter().any(|f| f.message.contains("5V"));
+    let p = at(29.15);
+    assert!(!open(&p));
+    let f = found(&p, "DRC-008");
+    let neck = f.iter().find(|f| f.objects == ["in"]).unwrap_or_else(|| panic!("{f:?}"));
+    assert_eq!(neck.severity, Severity::Error);
+    assert!(neck.message.contains("beside track gate (HO), which cuts it"), "{}", neck.message);
+    assert!(open(&at(29.45)), "0.1 mm of copper is no connection");
+}
+
 /// Audit p02, D23: a grounded M3 hole with a switching node one clearance from its pad.
 #[test]
 fn foreign_copper_under_a_screw_head_is_an_error() {

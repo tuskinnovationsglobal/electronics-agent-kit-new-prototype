@@ -853,9 +853,10 @@ pub fn fill_zone_raw_with_relief(
         .iter()
         .map(|&f| if f { u32::MAX } else { 0 })
         .collect();
-    // Label islands (4-connectivity flood fill).
     let cols = grid.cols;
     let rows = grid.rows;
+    drop_slivers(&mut cells, cols, rows, p.constraints.min_track_width, pitch);
+    // Label islands (4-connectivity flood fill).
     let mut islands = 0u32;
     let mut stack = Vec::new();
     for start in 0..cells.len() {
@@ -901,6 +902,31 @@ pub fn fill_zone_raw_with_relief(
         reliefs,
     };
     Some(fill)
+}
+
+/// Empty the cells of a fill that lie in copper narrower than `min_width`, the narrowest track the
+/// board may have: a fab may etch such a sliver away, so it neither connects nor is drawn. A cell
+/// stays when a filled square of that width covers it. Widths count in whole cells, as
+/// `trace_spoke` measures the spokes; a raster coarser than `min_width` keeps everything.
+fn drop_slivers(cells: &mut [u32], cols: usize, rows: usize, min_width: Nm, pitch: Nm) {
+    let k = ((min_width + pitch - 1) / pitch).max(1) as usize;
+    if k == 1 {
+        return;
+    }
+    let mut keep = vec![false; cells.len()];
+    for r in 0..(rows + 1).saturating_sub(k) {
+        for c in 0..(cols + 1).saturating_sub(k) {
+            let square = || (r..r + k).flat_map(move |y| (c..c + k).map(move |x| y * cols + x));
+            if square().all(|i| cells[i] != 0) {
+                square().for_each(|i| keep[i] = true);
+            }
+        }
+    }
+    for (cell, keep) in cells.iter_mut().zip(keep) {
+        if !keep {
+            *cell = 0;
+        }
+    }
 }
 
 /// Drop islands that touch no copper (pad, track or via) of the zone net on the zone layer and
