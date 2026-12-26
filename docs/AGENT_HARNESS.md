@@ -354,7 +354,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    place of each via, the balls that parts below block, and a better pattern for those parts;
    `ApplyFanout` lays it. `analyze_length_matching` finds swapped pairs and length groups without
    room while parts can still move. `RouteDiffPair` routes one pair coupled on the layer you name,
-   `TuneLength` brings routed nets to a length. Before routing,
+   `TuneLength` brings routed nets to a length. `AddTracks` and `AddVias` lay a route you planned
+   yourself, thousands of tracks or vias in one edit; put both in a `Batch` with `reject_if_new`. Before routing,
    `analyze_unrouted` and `AutoRoute {"dry_run":true}` say what is blocked and by what; they write
    nothing and need no open gate.
 3. Pour GND on the outer layers too (`AddZone` per layer), except across an isolation gap, then

@@ -51,7 +51,7 @@ const CORE: &[(&str, &str)] = &[
     ("AddRegion", "Keep copper or parts out of an area: antennas, isolation gaps, mounting."),
     ("AddZone", "Pour copper for a net on one layer. Planes before routing, outer ground after."),
     ("StitchZones", "Tie pours and pads together with vias."),
-    ("AddTrack", "Route one track by hand. Do critical nets this way before AutoRoute."),
+    ("AddTrack", "Route one track by hand (many: AddTracks, AddVias). Do critical nets this way before AutoRoute."),
     ("ApplyFanout", "Lay the escape vias of a ball grid, before AutoRoute. plan_fanout shows the plan first."),
     ("RouteDiffPair", "Route one declared pair coupled, or refuse and write nothing. Before AutoRoute."),
     ("analyze_unrouted", "Why each open net is open, tried alone. Writes nothing and needs no open gate."),

@@ -567,6 +567,13 @@ impl Walk {
                 .filter(|_| probe.problems.is_empty())
                 .map(|x| json!([x]));
         };
+        if let Some(least) = schema.get("minItems").and_then(Value::as_u64) {
+            let n = a.len();
+            if n < least as usize {
+                self.refuse(path, format!("has {n} items, it takes at least {least}"));
+                return None;
+            }
+        }
         if let Some(max) = schema.get("maxItems").and_then(Value::as_u64) {
             let (n, max) = (a.len(), max as usize);
             if n > max {
@@ -953,6 +960,23 @@ mod tests {
         let (m, _) = refused("AddCircuitBlock", block);
         assert!(m.contains("did you mean \"vin_v\""), "{m}");
         assert!(m.contains("missing required field \"regulator\""), "{m}");
+    }
+
+    #[test]
+    fn a_list_outside_its_published_length_is_refused() {
+        let at = json!({"x": 1_000_000, "y": 1_000_000});
+        let path = json!({"net": "A", "layer": "top", "points": [at]});
+        let (m, fixed) = refused("AddTracks", json!({"tracks": [path]}));
+        assert!(
+            m.contains("tracks[0].points: has 1 items, it takes at least 2"),
+            "{m}"
+        );
+        assert_eq!(fixed, None);
+        let many = vec![json!({"position": at}); eak_runtime::command::MAX_VIAS + 1];
+        let (m, _) = refused("AddVias", json!({"net": "A", "vias": many}));
+        assert!(m.contains("vias: has 5001 items, the limit is 5000"), "{m}");
+        let most = command_schema("AddVias").unwrap()["properties"]["vias"]["maxItems"].clone();
+        assert_eq!(most, json!(eak_runtime::command::MAX_VIAS));
     }
 
     #[test]

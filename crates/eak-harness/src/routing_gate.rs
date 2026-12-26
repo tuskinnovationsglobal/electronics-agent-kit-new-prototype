@@ -1090,6 +1090,8 @@ mod tests {
             }
             AddTrack { .. }
             | AddVia { .. }
+            | AddTracks { .. }
+            | AddVias { .. }
             | MoveTrack { .. }
             | EditTrack { .. }
             | MoveVia { .. } => Copper::Exempt(BY_HAND),
