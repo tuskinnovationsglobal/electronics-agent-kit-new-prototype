@@ -108,7 +108,7 @@ export function ApprovalsDialog({ approvals, onClose }: { approvals: Approvals; 
   const past = approvals.requests.filter((r) => r.state !== "pending").reverse();
   return (
     <div className="palette-backdrop" onClick={onClose}>
-      <div className="palette eco-preview approvals" role="dialog" aria-modal="true" aria-label="Approval requests" onClick={(e) => e.stopPropagation()}>
+      <div className="palette eco-preview proposal-review approvals" role="dialog" aria-modal="true" aria-label="Approval requests" onClick={(e) => e.stopPropagation()}>
         <h3>Approval requests</h3>
         <div className="proposal-body">
           {approvals.error && (
