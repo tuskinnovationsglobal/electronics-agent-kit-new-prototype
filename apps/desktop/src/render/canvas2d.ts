@@ -21,8 +21,9 @@
 // size) is skipped at zooms where none of its labels can fit, and objects under half a CSS pixel
 // both ways are not drawn. The overlay (selection, highlights, drag previews) is drawn last,
 // uncached.
-import { GridIndex, intersects } from "./geometry";
+import { GridIndex, grow, intersects } from "./geometry";
 import { PickIndex } from "./pick";
+import { hatchLines, tracePour } from "./pour";
 import type { Box, DrawOp, OverlayScene, PickHit, PickOptions, RenderLayer, RenderObject, RenderStats, Scene, SceneRenderer, ViewTransform } from "./types";
 
 type Ctx = CanvasRenderingContext2D;
@@ -364,7 +365,7 @@ export class Canvas2DRenderer implements SceneRenderer {
       const sc = l.layer.alpha < 1 ? this.scratchSurface(comp.canvas.width, comp.canvas.height) : null;
       if (!sc) {
         c.globalAlpha = l.layer.alpha;
-        this.drawShapes(c, objs, view, null);
+        this.drawShapes(c, objs, view, null, q);
         continue;
       }
       const s = sc.ctx;
@@ -375,7 +376,7 @@ export class Canvas2DRenderer implements SceneRenderer {
       s.rect(x, y, w, h);
       s.clip();
       s.clearRect(x, y, w, h);
-      this.drawShapes(s, objs, view, null);
+      this.drawShapes(s, objs, view, null, q);
       s.restore();
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalAlpha = l.layer.alpha;
@@ -390,7 +391,7 @@ export class Canvas2DRenderer implements SceneRenderer {
   private drawRegion(ctx: Ctx, l: LayerState, view: ViewTransform, q: Box, what: "shapes" | "labels"): number {
     const objs = l.index.query(q).map((i) => l.objects[i]);
     if (what === "labels") this.drawLabels(ctx, objs, view);
-    else this.drawShapes(ctx, objs, view, null);
+    else this.drawShapes(ctx, objs, view, null, q);
     return objs.length;
   }
 
@@ -414,9 +415,10 @@ export class Canvas2DRenderer implements SceneRenderer {
 
   /**
    * Draw shape ops in world space. Consecutive segments of one colour, width and opacity share a
-   * single path and stroke call, which is what keeps 20,000 tracks cheap.
+   * single path and stroke call, which is what keeps 20,000 tracks cheap. `region`: the world box being
+   * drawn, the whole view unless given; pours leave out what lies outside it.
    */
-  private drawShapes(ctx: Ctx, objs: RenderObject[], view: ViewTransform, delta: [number, number] | null) {
+  private drawShapes(ctx: Ctx, objs: RenderObject[], view: ViewTransform, delta: [number, number] | null, region = worldBox(view, 0, 0, view.width * view.dpr, view.height * view.dpr)) {
     this.world(ctx, view, delta);
     const minW = 1 / view.scale; // never thinner than one CSS pixel
     const lod = LOD_PX / view.scale; // smaller than this both ways: not drawn
@@ -448,7 +450,8 @@ export class Canvas2DRenderer implements SceneRenderer {
         }
         flush();
         ctx.globalAlpha = base;
-        this.drawOp(ctx, op, view, minW, delta);
+        if (op.t === "pour") this.drawPour(ctx, op, view, grow(region, 2 * minW), minW);
+        else this.drawOp(ctx, op, view, minW, delta);
       }
     }
     flush();
@@ -470,6 +473,29 @@ export class Canvas2DRenderer implements SceneRenderer {
     }
   }
 
+  private drawPour(ctx: Ctx, op: DrawOp & { t: "pour" }, view: ViewTransform, region: Box, minW: number) {
+    const k = view.scale * view.dpr;
+    ctx.globalAlpha *= op.alpha ?? 1; // drawShapes resets it for the next op
+    ctx.beginPath();
+    tracePour(ctx, op.pour, k, region);
+    if (op.hatch === undefined) {
+      ctx.fillStyle = this.colour(op.fill);
+      ctx.fill("evenodd");
+      return;
+    }
+    ctx.save();
+    ctx.clip("evenodd");
+    ctx.beginPath();
+    for (const [a, b] of hatchLines(op.hatch, k, region)) {
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+    }
+    ctx.strokeStyle = this.colour(op.fill);
+    ctx.lineWidth = minW;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawOp(ctx: Ctx, op: DrawOp, view: ViewTransform, minW: number, delta: [number, number] | null) {
     switch (op.t) {
       case "poly": {
@@ -482,11 +508,6 @@ export class Canvas2DRenderer implements SceneRenderer {
         this.fillStroke(ctx, op.fill, op.stroke, op.lineWidth, minW, op.alpha ?? 1);
         return;
       }
-      case "rects":
-        ctx.beginPath();
-        for (const r of op.rects) ctx.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
-        this.fillStroke(ctx, op.fill, undefined, undefined, minW);
-        return;
       case "rect":
         ctx.beginPath();
         roundRect(ctx, op.x, op.y, op.w, op.h, op.radius);
@@ -516,7 +537,8 @@ export class Canvas2DRenderer implements SceneRenderer {
       }
       case "seg":
       case "label":
-        return; // segments are batched by drawShapes; labels belong to annotation layers
+      case "pour":
+        return; // segments and pours are drawn by drawShapes; labels belong to annotation layers
     }
   }
 

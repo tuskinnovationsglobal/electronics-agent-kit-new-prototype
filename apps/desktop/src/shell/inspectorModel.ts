@@ -13,6 +13,7 @@ import { trackEdit, widthFromMm } from "../routeTool";
 import type { Command, CopperLayer, FillView, FootprintDef, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { trackLengthNm, viaLayerNames } from "../pcbNet";
+import { pourArea, pourOf } from "../render/pour";
 import type { NetHighlight } from "../tools/schematic/nets";
 import { moveSymbolsTo } from "../tools/schematic/selection";
 import { sheetsInOrder } from "./sheets";
@@ -626,8 +627,9 @@ export function fillState(z: { id: Id; net: string }, fills: FillView[] | null):
   const f = fills.find((x) => x.zone_id === z.id);
   if (!f) return { state: "unfilled: the zone outline does not enclose an area", area: "0.00 mm²" };
   const removed = f.removed_islands ? `${plural(f.removed_islands, "island")} removed: no ${z.net} copper of this layer touches ${f.removed_islands === 1 ? "it" : "them"}` : "";
-  if (!f.rects.length) return { state: `unfilled: ${removed || "the clearance to other copper leaves no room"}`, area: "0.00 mm²" };
-  return { state: [`filled: ${plural(f.islands, "island")}`, removed].filter(Boolean).join("; "), area: `${f.filled_area_mm2.toFixed(2)} mm²` };
+  if (!f.polygons) return { state: "not known: the engine sent no shape for this fill", area: "not known" };
+  if (!f.polygons.length) return { state: `unfilled: ${removed || "the clearance to other copper leaves no room"}`, area: "0.00 mm²" };
+  return { state: [`filled: ${plural(f.polygons.length, "island")}`, removed].filter(Boolean).join("; "), area: `${pourArea(pourOf(f)).toFixed(2)} mm²` };
 }
 
 /** How the engine fills a zone (`eak-engineering`: `relief_rule`, `drop_slivers`, `zone_outranks`): read-only. */

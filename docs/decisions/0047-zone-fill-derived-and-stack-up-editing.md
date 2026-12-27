@@ -30,6 +30,12 @@
     copper layer only. A zone of another layer, and a zone whose fill is unknown or empty, is its
     outline alone (never a translucent area), so planes do not tint the board. A zone is picked by
     its outline or its drawn fill, or from the Layers panel's zone list.
+    *Amended 2026-12-27:* the drawn shape is the engine's polygons (ADR-0136), not the cells. The
+    active layer's pours stay solid. The pours of the other shown layers are thin hatch lines in
+    their layer's colour at the inactive strength, each layer in its own direction, never a tint:
+    several translucent planes would mix into one colour that belongs to no layer, while lines of two
+    directions stay apart and leave the copper above them readable. A corner is left out only where
+    that moves the edge by a quarter of a device pixel or less, so no clearance gap closes.
   - The Layers panel edits copper weight, dielectric gap, εr, finished thickness and dielectric
     material as `SetStackup` commands; the engine validates every one and refuses an inconsistent
     build-up with its reason.
