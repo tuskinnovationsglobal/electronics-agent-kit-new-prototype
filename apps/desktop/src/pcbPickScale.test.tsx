@@ -5,12 +5,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditCtx } from "./EditContext";
-import { layerKey, padSide } from "./layers";
+import { layerColour, layerKey, padSide } from "./layers";
 import { resetPcbProbe } from "./pcbProbe";
 import { PcbView } from "./PcbView";
-import { denseAirwires, denseBoard, denseFills } from "./render/denseBoard";
+import { DENSE_ORDER, denseAirwires, denseBoard, denseFills } from "./render/denseBoard";
 import { setCanvas2dAvailableForTests } from "./render/flag";
 import { segDist } from "./render/geometry";
+import { buildPcbScene } from "./render/pcbScene";
+import { PickIndex } from "./render/pick";
 import { PX_PER_MM_AT_100 } from "./shell/CanvasStrip";
 import { editorContext, resetInspectorStore } from "./shell/inspectorModel";
 import { canvasControls, DocIdContext, forgetViewports } from "./shell/viewState";
@@ -166,4 +168,49 @@ describe("clicking a track selects that track", () => {
       expect(wrong).toEqual([]);
     }, 120_000);
   }
+});
+
+describe("clicking a pour", () => {
+  it("selects the pour where no copper or airwire is under the pointer, and the smaller of two", () => {
+    const svg = open("top", false);
+    const scale = 6 * PX_PER_MM_AT_100;
+    const reach = 1.6 / scale;
+    const clear = (x: number, y: number) =>
+      ["top", "in2", "bottom"].every((l) => nearest(l, x, y)[0].d > reach) && air.every(([, a, b]) => segDist(x, y, [a.x / 1e6, a.y / 1e6], [b.x / 1e6, b.y / 1e6]) > reach);
+    let n = 0;
+    for (const id of ["pour_top", "isl_0", "isl_6"]) {
+      const { rects } = fills.find((f) => f.zone_id === id)!;
+      for (let i = 0, got = 0; i < rects.length && got < 12; i += Math.max(1, Math.floor(rects.length / 60))) {
+        const [x, y] = [(rects[i][0] + rects[i][2]) / 2e6, (rects[i][1] + rects[i][3]) / 2e6];
+        if (!clear(x, y)) continue;
+        look(x, y, scale, [0, 0], false);
+        clickAt(svg, ...CENTRE, false);
+        expect(picked()).toBe(id);
+        got++;
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(15);
+  }, 60_000);
+});
+
+describe("speed", () => {
+  it("a pick on the dense board takes well under a few milliseconds", () => {
+    const t0 = performance.now();
+    const scene = buildPcbScene(snap, { order: DENSE_ORDER, hidden: new Set(), colourOf: layerColour, activeLayer: "top", airwires: air, fills });
+    const t1 = performance.now();
+    const index = new PickIndex(scene);
+    const t2 = performance.now();
+    const spent: string[] = [];
+    for (const percent of [77, 600]) {
+      const tol = 3 / ((percent / 100) * PX_PER_MM_AT_100);
+      index.stack(75, -60, { tol, activeLayer: "top" }); // the first pick builds the fill mask
+      const t = performance.now();
+      for (let i = 0; i < 2000; i++) index.stack(2 + ((i * 37) % 146), -(2 + ((i * 53) % 121)), { tol, activeLayer: "top" });
+      const mean = (performance.now() - t) / 2000;
+      spent.push(`${percent} %: ${mean.toFixed(3)} ms`);
+      expect(mean).toBeLessThan(3);
+    }
+    console.info(`PICK-SPEED ${scene.objects.length} objects: scene ${(t1 - t0).toFixed(0)} ms, index ${(t2 - t1).toFixed(0)} ms, mean pick ${spent.join(", ")}`);
+  });
 });

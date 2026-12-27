@@ -64,6 +64,23 @@ Option 3, in `apps/desktop/src/render/`:
   topmost element would have been (vias > footprints and their pads > tracks > zones).
   Active-layer-exclusive picking (a miss is a miss) is available through `PickOptions.activeLayer`.
   It is not yet used by the editor, to keep parity with the SVG behaviour.
+  (Amended 2026-12-27.) The Select tool asks `PickIndex.stack`: everything under the pointer, best
+  first. The order is one rule for every zoom:
+  1. pads, vias and tracks of the active layer under the pointer;
+  2. the nearest of them (or an airwire's end) within half the tolerance of 3 screen pixels;
+  3. a part under 24 px wide, which cannot be aimed at more closely, then the nearest copper within the
+     full tolerance;
+  4. the part whose pad is under the pointer; an airwire (it selects its net);
+  5. copper of the other shown layers, then the parts of their pads;
+  6. pours, by their outline or visible fill, active layer first, the smallest first;
+  7. part bodies and courtyards, active side first, the smallest first.
+
+  No pour, courtyard or body hides copper. Near misses go by distance, because at 77 % a 0.127 mm
+  track is 0.4 px wide and a pointer on whole pixels almost never lies on it. A further click within
+  2 px takes the next object, and the status bar says "n of m". A press on a part's body still drags the
+  part when only a pour, an airwire or copper of another layer is picked before it. The Move and Delete
+  tools keep `pick`: one object, active layer only. The index is built once per scene; a filled zone
+  is tested against a cell mask built once per fill.
 * **Integration:** `Canvas.tsx` keeps pan, zoom and the pointer contract (`onPoint`, `onHover`,
   `onDrag`). With a `scene` it stacks the underlay SVG (board fill, grid), the scene canvas and a
   transparent interactive SVG that holds the live tool previews and the rulers. `PcbView.tsx`

@@ -19,9 +19,9 @@ import { stubContext, type Call } from "./render/stubContext.test-util";
 import type { PickHit } from "./render/types";
 import { netTrackLength } from "./routeTool";
 import { Inspector } from "./shell/Inspector";
-import { NO_SELECTION, footprintDetails, resetInspectorStore, selectionModel, selectionNet, type PropModel } from "./shell/inspectorModel";
+import { NO_SELECTION, fillState, footprintDetails, resetInspectorStore, selectionModel, selectionNet, type PropModel } from "./shell/inspectorModel";
 import { DocIdContext, forgetViewports } from "./shell/viewState";
-import type { Command, CopperLayer, Id, Snapshot } from "./types";
+import type { Command, CopperLayer, FillView, Id, Snapshot } from "./types";
 import { fit, type ViewBox } from "./viewport";
 
 const nm = (v: number) => v * 1_000_000;
@@ -69,10 +69,39 @@ function board(): Snapshot {
 const AIR: Airwires = [["BUS", pt(8, 5), pt(12, 4)], ["GND", pt(0, 0), pt(1, 1)]];
 const BUS_MM = 5 + 10 + (Math.PI / 2) * 10;
 
-const sceneOf = (s: Snapshot, activeLayer = "top", hidden: string[] = [], airwires: Airwires | null = AIR) =>
-  buildPcbScene(s, { order: stackLayers(s.project.pcb.board.stackup).map((l) => l.layer), hidden: new Set(hidden), colourOf: layerColour, activeLayer, airwires });
+const sceneOf = (s: Snapshot, activeLayer = "top", hidden: string[] = [], airwires: Airwires | null = AIR, fills: FillView[] | null = null) =>
+  buildPcbScene(s, { fills, order: stackLayers(s.project.pcb.board.stackup).map((l) => l.layer), hidden: new Set(hidden), colourOf: layerColour, activeLayer, airwires });
 const name = (h: PickHit) => (h.object.pad !== undefined ? `pad:${h.ref.id}.${h.object.pad}` : `${h.ref.kind}:${h.ref.id}`);
 const stack = (s: Snapshot, x: number, y: number, tol = 0.1, activeLayer = "top") => new PickIndex(sceneOf(s, activeLayer)).stack(x, -y, { tol, activeLayer }).map(name);
+
+/** The board with a filled GND pour on F.Cu under everything. */
+function poured(): { s: Snapshot; fills: FillView[] } {
+  const s = board();
+  s.project.pcb.zones.pour = { id: "pour", layer: "top", net: "GND", outline: [pt(0, 0), pt(30, 0), pt(30, 20), pt(0, 20)], clearance: nm(0.3) };
+  return { s, fills: [{ zone_id: "pour", layer: "top", net: "GND", islands: 2, removed_islands: 1, filled_area_mm2: 512.25, pitch: nm(0.1), rects: [[nm(0.5), nm(0.5), nm(29.5), nm(19.5)]] }] };
+}
+
+describe("order of a click over a pour", () => {
+  const { s, fills } = poured();
+  const at = (x: number, y: number, activeLayer = "top") => new PickIndex(sceneOf(s, activeLayer, [], AIR, fills)).stack(x, -y, { tol: 0.1, activeLayer }).map(name);
+  it("copper and airwires before the pour, the pour before the body of a part", () => {
+    expect(at(14, 5.5)).toEqual(["track:bus_top", "zone:pour", "footprint:fp_j1"]);
+    expect(at(15, 3)).toEqual(["track:bus_in1", "zone:pour", "footprint:fp_j1"]); // a track of another layer too
+    expect(at(8, 5)).toEqual(["pad:fp_j1.1", "footprint:fp_j1", "airwire:BUS", "zone:pour"]);
+    expect(at(10, 4.5)).toEqual(["airwire:BUS", "zone:pour", "footprint:fp_j1"]);
+    expect(at(15, 15)).toEqual(["via:via_1", "zone:pour"]);
+    expect(at(11, 6)).toEqual(["zone:pour", "footprint:fp_j1"]);
+    expect(at(25, 15)).toEqual(["zone:pour"]);
+  });
+  it("of two near misses the nearer track wins, however long each is", () => {
+    const t = board();
+    t.project.pcb.tracks.long = { id: "long", layer: "top", width: nm(0.1), a: pt(1, 14), b: pt(29, 15), net: "A" };
+    t.project.pcb.tracks.short = { id: "short", layer: "top", width: nm(0.1), a: pt(8, 14.65), b: pt(9, 14.68), net: "B" };
+    const y = 14 + (7.5 / 28) + 0.05; // on x = 8.5: the long track's upper edge
+    expect(stack(t, 8.5, y + 0.05, 0.6)[0]).toBe("track:long");
+    expect(stack(t, 8.5, 14.55, 0.6)[0]).toBe("track:short");
+  });
+});
 
 describe("what is under the pointer (PickIndex.stack)", () => {
   it("the small object wins inside a large part: track, via and pad before the courtyard around them", () => {
@@ -89,7 +118,7 @@ describe("what is under the pointer (PickIndex.stack)", () => {
   it("prefers the active layer; the other layers follow and are never unreachable", () => {
     const s = board();
     s.project.pcb.tracks.over = { ...s.project.pcb.tracks.bus_in1, id: "over", layer: "top", net: "N1" };
-    expect(stack(s, 15, 3)).toEqual(["track:over", "footprint:fp_j1", "track:bus_in1"]);
+    expect(stack(s, 15, 3)).toEqual(["track:over", "track:bus_in1", "footprint:fp_j1"]);
     expect(stack(s, 15, 3, 0.1, "in1")[0]).toBe("track:bus_in1");
   });
   it("the tolerance is the caller's (screen pixels over scale): a near miss counts only zoomed out", () => {
@@ -139,23 +168,23 @@ afterEach(() => {
 let vb: ViewBox;
 let pickElsewhere: (id: Id | null) => void;
 /** The editor and the inspector sharing one symbol selection, as the workspace wires them. */
-function Desk({ snap }: { snap: Snapshot }) {
+function Desk({ snap, fills }: { snap: Snapshot; fills: FillView[] | null }) {
   const [selected, setSelected] = useState<Id | null>(null);
   pickElsewhere = setSelected;
   const e = edit();
   return (
     <>
       <DocIdContext.Provider value="pcb:t">
-        <PcbView snapshot={snap} selected={selected} onSelect={setSelected} edit={e} airwires={AIR} />
+        <PcbView snapshot={snap} selected={selected} onSelect={setSelected} edit={e} airwires={AIR} zoneFills={fills} />
       </DocIdContext.Provider>
-      <Inspector snapshot={snap} docId="pcb:t" pcb selected={selected} edit={e} airwires={AIR} />
+      <Inspector snapshot={snap} docId="pcb:t" pcb selected={selected} edit={e} airwires={AIR} fills={fills} />
       <output data-testid="symbol">{selected ?? "none"}</output>
     </>
   );
 }
-function setup(snap = board()) {
+function setup(snap = board(), fills: FillView[] | null = null) {
   vb = fit(pcbBounds(snap));
-  const r = render(<Desk snap={snap} />);
+  const r = render(<Desk snap={snap} fills={fills} />);
   return { ...r, svg: r.container.querySelector("svg.canvas")! };
 }
 function client(x: number, y: number) {
@@ -220,6 +249,67 @@ describe("clicking on the canvas", () => {
     const zoomed = svg.getAttribute("viewBox");
     fireEvent.doubleClick(svg, client(14, 5.5)); // zoomed about this point: it is still under the pointer
     expect(svg.getAttribute("viewBox")).toBe(zoomed);
+  });
+});
+
+describe("pours", () => {
+  const field = (id: string) => screen.getByRole("region", { name: "Properties" }).querySelector(`[data-field="${id}"] dd`)!.textContent;
+  const open = () => {
+    const { s, fills } = poured();
+    return setup(s, fills);
+  };
+
+  it("a click on pour copper selects the pour; again, the part over it; and says which of how many", () => {
+    const { svg } = open();
+    click(svg, 11, 6);
+    expect(title()).toBe("Zone GND");
+    expect(pcbSelection()).toMatchObject({ zone: "Zone GND · F.Cu", cycle: { n: 1, of: 2 } });
+    expect(screen.getByTestId("pick-cycle").textContent).toMatch(/^1 of 2 here/);
+    click(svg, 11, 6);
+    expect([title(), pcbSelection()?.cycle]).toEqual(["Footprint J1", { n: 2, of: 2 }]);
+    click(svg, 25, 15);
+    expect([title(), pcbSelection()?.cycle]).toEqual(["Zone GND", null]);
+    expect(screen.queryByTestId("pick-cycle")).toBeNull();
+  });
+
+  it("Properties: layer, net, priority, clearance, width, pad connection, area and fill state", () => {
+    const { svg } = open();
+    click(svg, 25, 15);
+    const box = within(screen.getByRole("region", { name: "Properties" }));
+    const input = (id: string) => screen.getByRole("region", { name: "Properties" }).querySelector<HTMLInputElement>(`[data-field="${id}"] :is(select, input)`)!.value;
+    expect(["net", "layer", "clearance"].map(input)).toEqual(["GND", "top", "0.300"]);
+    expect(field("priority")).toMatch(/^fixed by the engine/);
+    expect(field("min-width")).toBe("0.100 mm (the narrowest track allowed)");
+    expect(field("thermal")).toBe("thermal relief: 0.300 mm gap, up to 4 spokes of 0.250 mm");
+    expect(field("fill-area")).toBe("512.25 mm²");
+    expect(field("fill-state")).toBe("filled: 2 islands; 1 island removed: no GND copper of this layer touches it");
+    fireEvent.change(box.getByLabelText("Layer"), { target: { value: "in1" } });
+    fireEvent.click(box.getByRole("button", { name: "Delete this zone" }));
+    expect(sent).toEqual([{ type: "EditZone", zone_id: "pour", layer: { inner: 1 } }, { type: "DeleteZone", zone_id: "pour" }]);
+  });
+
+  it("an unfilled zone says why", () => {
+    const { s, fills } = poured();
+    const z = s.project.pcb.zones.pour;
+    expect(fillState(z, null).state).toMatch(/^not known yet/);
+    expect(fillState(z, []).state).toMatch(/^unfilled: the zone outline/);
+    expect(fillState(z, [{ ...fills[0], rects: [], islands: 0, removed_islands: 2 }]).state).toBe("unfilled: 2 islands removed: no GND copper of this layer touches them");
+    expect(fillState(z, [{ ...fills[0], rects: [], islands: 0, removed_islands: 0 }]).state).toMatch(/leaves no room$/);
+  });
+
+  it("a part over a pour is still dragged by its body", () => {
+    const { svg } = open();
+    const [a, b] = [client(10.4, 10.5), client(10.4, 13.5)];
+    fireEvent.pointerDown(svg, { ...a, button: 0, buttons: 1 });
+    fireEvent.pointerMove(svg, { ...b, buttons: 1 });
+    fireEvent.pointerUp(svg, { ...b, button: 0 });
+    expect(sent).toMatchObject([{ type: "MoveFootprint", footprint_id: "fp_r1" }]);
+  });
+
+  it("a click on an airwire selects its net", () => {
+    const { svg } = open();
+    click(svg, 10, 4.5);
+    expect([title(), pcbSelection()?.net]).toEqual(["Net BUS", "BUS"]);
   });
 });
 

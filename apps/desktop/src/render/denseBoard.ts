@@ -86,8 +86,9 @@ export function denseBoard(seed = 11): Snapshot {
 
   // Tracks: bundles of three at a random angle in a cell, and twelve long, slightly sloping lines.
   const tracks: Record<string, Track> = {};
+  let made = 0;
   const track = (layer: CopperLayer, a: Pt, b: Pt) => {
-    const id = `t_${layerKey(layer)}_${Object.keys(tracks).length}`;
+    const id = `t_${layerKey(layer)}_${made++}`;
     tracks[id] = { id, layer, width: nm(TRACK_W), a: pt(...a), b: pt(...b), net: net() };
   };
   for (const layer of DENSE_SIGNAL) {

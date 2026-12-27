@@ -8,7 +8,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { EditCtx } from "../EditContext";
 import { netInfo, type Airwires } from "../pcbNet";
 import { useNetRows } from "../tools/schematic/useNetRows";
-import type { Id, Snapshot } from "../types";
+import type { FillView, Id, Snapshot } from "../types";
 import { NetDetails, PartDetails } from "./PcbDetails";
 import { NetPanel, SymbolDetails, type DetailLinks } from "./SchematicDetails";
 import { pinModel } from "./schematicInspect";
@@ -173,12 +173,14 @@ interface Props {
   edit: EditCtx | null;
   /** The engine's unrouted connections of this revision; null while they are being computed. */
   airwires?: Airwires | null;
+  /** The engine's zone fills of this revision; null while they are being computed. */
+  fills?: FillView[] | null;
   /** The jump to the other editor ("Show on PCB" / "Show in schematic"), with why it cannot run. */
   probe?: { label: string; state: true | string; run: () => void };
 }
 
 /** The inspector: tool options while a tool is active, else the selection, else the document. */
-export function Inspector({ snapshot, docId, pcb, selected, edit, airwires = null, probe, onPin, onNet }: Props & DetailLinks) {
+export function Inspector({ snapshot, docId, pcb, selected, edit, airwires = null, fills = null, probe, onPin, onNet }: Props & DetailLinks) {
   useInspectorHost();
   const ctx = useEditorContext(docId);
   const tool = ctx && ctx.tool !== "select" ? ctx : null;
@@ -187,9 +189,11 @@ export function Inspector({ snapshot, docId, pcb, selected, edit, airwires = nul
   const schNet = pcb ? null : (ctx?.net ?? null);
   const part = !pcb && !pin && selectionSize(sel) === 1 ? (sel.symbols[0] ?? null) : null;
   const rows = useNetRows(snapshot, !!pin || !!part);
-  const selModel = (pin ? pinModel(snapshot, pin.symbolId, pin.pin, rows) : selectionModel(snapshot, sel)) ?? (schNet ? { title: "", fields: [] } : null);
+  const selModel = (pin ? pinModel(snapshot, pin.symbolId, pin.pin, rows) : selectionModel(snapshot, sel, { fills })) ?? (schNet ? { title: "", fields: [] } : null);
   const model = selModel ?? documentModel(snapshot, pcb, ctx?.sheetId);
   const mode = tool ? "tool" : selModel ? "selection" : "document";
+  // The editor's own delete (one typed command; layer locks and the engine's ownership rules apply).
+  const del = pcb && edit && sel.zones.length === 1 && selectionSize(sel) === 1 ? ctx?.ops?.delete : undefined;
   const parts = selModel ? footprintDetails(snapshot, sel) : null;
   const net = selModel ? selectionNet(snapshot, sel) : null;
   const info = useMemo(() => (net ? netInfo(snapshot, net, airwires) : null), [snapshot, net, airwires]);
@@ -214,6 +218,13 @@ export function Inspector({ snapshot, docId, pcb, selected, edit, airwires = nul
             </div>
           )}
           {model.fields.length > 0 && <Fields fields={model.fields} edit={edit} />}
+          {del && docId && (
+            <div className="probe-row">
+              <button type="button" disabled={del.state !== true} title={del.state === true ? "Delete this zone from the board (one undo step)" : del.state} onClick={() => editorContext(docId)?.ops?.delete?.run()}>
+                Delete this zone
+              </button>
+            </div>
+          )}
           {part && <SymbolDetails snapshot={snapshot} symbolId={part} rows={rows} onPin={onPin} onNet={onNet} />}
           {schNet && selectionSize(sel) <= 1 && !part && <NetPanel snapshot={snapshot} net={schNet} airwires={airwires} onPin={onPin} />}
           {parts && <PartDetails {...parts} />}
