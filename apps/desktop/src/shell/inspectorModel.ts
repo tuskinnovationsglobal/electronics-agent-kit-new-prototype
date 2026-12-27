@@ -10,7 +10,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { mmToNm } from "../editing";
 import { LAYER_COUNTS, layerKey, layerName, stackLayers } from "../layers";
 import { trackEdit, widthFromMm } from "../routeTool";
-import type { Command, CopperLayer, FootprintDef, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
+import type { Command, CopperLayer, FillView, FootprintDef, Id, Point, Rating, Rotation, Side, Snapshot } from "../types";
 import { mm } from "../viewport";
 import { trackLengthNm, viaLayerNames } from "../pcbNet";
 import type { NetHighlight } from "../tools/schematic/nets";
@@ -620,8 +620,37 @@ export function selectionNet(s: Snapshot, sel: SelectionRef): string | null {
   return s.geometry.footprints.find((f) => f.id === fid)?.pads.find((p) => p.number === number)?.net ?? null;
 }
 
+/** What the engine made of a zone, in words. `fills`: null while this revision's fills are computed. */
+export function fillState(z: { id: Id; net: string }, fills: FillView[] | null): { state: string; area: string } {
+  if (fills === null) return { state: "not known yet: the fill of this revision is being computed", area: "not known yet" };
+  const f = fills.find((x) => x.zone_id === z.id);
+  if (!f) return { state: "unfilled: the zone outline does not enclose an area", area: "0.00 mm²" };
+  const removed = f.removed_islands ? `${plural(f.removed_islands, "island")} removed: no ${z.net} copper of this layer touches ${f.removed_islands === 1 ? "it" : "them"}` : "";
+  if (!f.rects.length) return { state: `unfilled: ${removed || "the clearance to other copper leaves no room"}`, area: "0.00 mm²" };
+  return { state: [`filled: ${plural(f.islands, "island")}`, removed].filter(Boolean).join("; "), area: `${f.filled_area_mm2.toFixed(2)} mm²` };
+}
+
+/** How the engine fills a zone (`eak-engineering`: `relief_rule`, `drop_slivers`, `zone_outranks`): read-only. */
+function pourRules(s: Snapshot, zs: { net: string; clearance: number }[]): PropField[] {
+  const c = s.project.constraints;
+  const none = "not known: the project states no design rules";
+  const spoke = (net: string) => (c ? Math.max(((c.net_classes ?? []).find((k) => k.nets.includes(net)) ?? c.default_class).track_width, c.min_track_width) : null);
+  return [
+    { id: "priority", label: "Priority", value: "fixed by the engine: where zones overlap, the one with the smaller outline keeps its copper" },
+    { id: "min-width", label: "Minimum width", value: c ? `${fmt(c.min_track_width)} mm (the narrowest track allowed)` : none },
+    {
+      id: "thermal",
+      label: "Pad connection",
+      ...common(zs.map((z) => {
+        const w = spoke(z.net);
+        return `thermal relief: ${fmt(z.clearance)} mm gap, up to 4 spokes${w === null ? "" : ` of ${fmt(w)} mm`}`;
+      })),
+    },
+  ];
+}
+
 /** F2 (M2): a zone's net, layer and clearance are edited with `EditZone` (a Batch for several). */
-function zoneFields(s: Snapshot, ids: Id[]): PropModel {
+function zoneFields(s: Snapshot, ids: Id[], { fills }: SelectionFacts = {}): PropModel {
   const zs = ids.map((id) => s.project.pcb.zones[id]).filter(present);
   const order = stackLayers(s.project.pcb.board.stackup).map((l) => l.layer);
   const nets = [...new Set([...s.geometry.footprints.flatMap((f) => f.pads.map((p) => p.net)), ...Object.values(s.project.pcb.tracks).map((t) => t.net), ...zs.map((z) => z.net)])]
@@ -664,17 +693,29 @@ function zoneFields(s: Snapshot, ids: Id[]): PropModel {
           },
         },
       },
+      ...pourRules(s, zs),
+      ...(fills === undefined
+        ? []
+        : [
+            { id: "fill-area", label: "Filled area", ...common(zs.map((z) => fillState(z, fills).area)) },
+            { id: "fill-state", label: "Fill", ...common(zs.map((z) => fillState(z, fills).state)) },
+          ]),
       { id: "outline", label: "Outline", ...common(zs.map((z) => `${z.outline.length} points`)) },
-      unavailable("fill", "Fill method, islands, priority", "Not available yet: every zone is filled solid"),
+      unavailable("fill", "Fill method, islands", "Not available yet: every zone is filled solid and islands without copper of its net are removed"),
     ],
   };
+}
+
+/** What the engine derived for this revision, shown with the selection. Absent: not shown. */
+export interface SelectionFacts {
+  fills?: FillView[] | null;
 }
 
 /**
  * Field rows for a selection. Objects of one kind show their common fields (a value that
  * differs is "mixed"); a selection of several kinds lists what it holds.
  */
-export function selectionModel(s: Snapshot, sel: SelectionRef): PropModel | null {
+export function selectionModel(s: Snapshot, sel: SelectionRef, facts: SelectionFacts = {}): PropModel | null {
   const kinds = (Object.keys(NO_SELECTION) as (keyof SelectionRef)[]).filter((k) => sel[k].length > 0);
   if (kinds.length === 0) return null;
   const grouping = groupField(s, sel);
@@ -688,8 +729,9 @@ export function selectionModel(s: Snapshot, sel: SelectionRef): PropModel | null
       ],
     };
   const k = kinds[0];
-  const build = { symbols: symbolFields, footprints: footprintFields, wires: wireFields, labels: labelFields, tracks: trackFields, vias: viaFields, zones: zoneFields, pads: padFields, nets: netFields }[k];
-  const m = build(s, sel[k]);
+  const builders: Record<keyof SelectionRef, (s: Snapshot, ids: string[], facts: SelectionFacts) => PropModel> = { symbols: symbolFields, footprints: footprintFields, wires: wireFields, labels: labelFields, tracks: trackFields, vias: viaFields, zones: zoneFields, pads: padFields, nets: netFields };
+  const build = builders[k];
+  const m = build(s, sel[k], facts);
   return grouping ? { ...m, fields: [...m.fields, grouping] } : m;
 }
 

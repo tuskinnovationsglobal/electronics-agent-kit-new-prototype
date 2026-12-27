@@ -21,7 +21,8 @@ export type Pt = [number, number];
 
 /** What a pick can return: the IR object a render object stands for. */
 /** `pin`, `pad` and `graphic` are the symbol and footprint editors' objects (D2): a pin or pad number, a graphic index. */
-export type PickKind = "footprint" | "track" | "via" | "zone" | "pin" | "pad" | "graphic";
+/** `airwire` is an open connection; its id is the name of its net. */
+export type PickKind = "footprint" | "track" | "via" | "zone" | "airwire" | "pin" | "pad" | "graphic";
 export interface PickRef {
   kind: PickKind;
   id: Id;
@@ -58,6 +59,8 @@ export interface RenderObject {
   bbox: Box;
   /** Precise pick: is view point (x, y) on the object within `tol` mm? */
   hit: (x: number, y: number, tol: number) => boolean;
+  /** Copper and airwires: distance in mm from (x, y), 0 on the object. Of two near misses the nearer wins. */
+  dist?: (x: number, y: number) => number;
   /** Selection outline that hugs the object's path (tracks, zones). */
   pathPts?: Pt[];
   /** Selection box polygon (footprints, pads). */
