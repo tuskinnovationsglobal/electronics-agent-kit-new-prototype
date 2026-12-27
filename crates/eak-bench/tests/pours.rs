@@ -32,8 +32,9 @@ fn pours_of_a_large_board_keep_every_clearance() {
     let start = Instant::now();
     let fills = copper::fill_zones(&p, &items);
     let spent = start.elapsed();
-    let count =
-        |f: fn(&Piece) -> usize| -> usize { fills.iter().flat_map(|x| x.pieces.iter()).map(f).sum() };
+    let count = |f: fn(&Piece) -> usize| -> usize {
+        fills.iter().flat_map(|x| x.pieces.iter()).map(f).sum()
+    };
     let corners = count(|x| x.rings().map(Vec::len).sum());
     note(&format!(
         "{} zones in {spent:?}: {} pieces, {} holes, {corners} corners, {} rectangles",

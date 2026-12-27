@@ -312,9 +312,15 @@ fn a_board_of_three_metres_is_filled() {
 #[test]
 fn a_piece_cut_open_is_one_line_with_the_same_area() {
     let mut p = board();
-    for (k, at) in [(8.0, 8.0), (12.0, 8.0), (10.0, 8.0), (10.0, 13.0), (5.0, 13.0)]
-        .into_iter()
-        .enumerate()
+    for (k, at) in [
+        (8.0, 8.0),
+        (12.0, 8.0),
+        (10.0, 8.0),
+        (10.0, 13.0),
+        (5.0, 13.0),
+    ]
+    .into_iter()
+    .enumerate()
     {
         via(&mut p, &format!("v{k}"), "SIG", at);
     }

@@ -237,7 +237,11 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, focus: &Focus, f: &mut Vec
             let mut sides = BTreeSet::new();
             run.iter()
                 .for_each(|i| pieces(fill, holes[*i], clearance, &mut sides));
-            let area = |k: &u32| fill.pieces.get(*k as usize - 1).map_or(0.0, |x| x.area_mm2());
+            let area = |k: &u32| {
+                fill.pieces
+                    .get(*k as usize - 1)
+                    .map_or(0.0, |x| x.area_mm2())
+            };
             sides.retain(|k| area(k) >= MIN_PIECE_MM2);
             // Another pour of the net on the layer can bridge the cut.
             let bridged = geo

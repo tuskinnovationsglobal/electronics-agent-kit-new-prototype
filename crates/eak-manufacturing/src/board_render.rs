@@ -553,7 +553,10 @@ impl Painter<'_> {
         let mut all: Vec<Element> = vec![];
         for z in self.geo.fill_views.iter().filter(|z| z.layer == layer) {
             let ring = |r: &FillRing| r.iter().map(|c| f.at(Point::new(c[0], c[1]))).collect();
-            let rings = z.polygons.iter().flat_map(|x| std::iter::once(&x.outer).chain(&x.holes));
+            let rings = z
+                .polygons
+                .iter()
+                .flat_map(|x| std::iter::once(&x.outer).chain(&x.holes));
             let mark = Mark::Path {
                 parts: rings.map(ring).collect(),
                 closed: true,

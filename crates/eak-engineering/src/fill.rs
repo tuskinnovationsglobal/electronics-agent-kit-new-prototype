@@ -432,7 +432,11 @@ fn bridges(cells: &[u32], cols: usize, rows: usize) -> BTreeMap<usize, Vec<usize
     ways.sort_unstable();
     // Parts with a piece of other copper between them have no such pair.
     for parts in of.values() {
-        ways.extend(parts[1..].iter().map(|k| (u32::MAX, first[parts[0]], first[*k])));
+        ways.extend(
+            parts[1..]
+                .iter()
+                .map(|k| (u32::MAX, first[parts[0]], first[*k])),
+        );
     }
     let mut group: Vec<usize> = (0..first.len()).collect();
     fn root(group: &[usize], mut k: usize) -> usize {

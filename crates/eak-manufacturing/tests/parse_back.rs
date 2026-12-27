@@ -238,8 +238,7 @@ fn the_regions_of_a_pour_are_the_polygons_that_are_checked() {
             with_holes += usize::from(!piece.holes.is_empty());
             // Every corner of the polygon is there, and nothing but the ends of the slits besides.
             let have: BTreeSet<(Nm, Nm)> = region.iter().map(|q| (q.x, q.y)).collect();
-            let want: BTreeSet<(Nm, Nm)> =
-                piece.rings().flatten().map(|q| (q.x, q.y)).collect();
+            let want: BTreeSet<(Nm, Nm)> = piece.rings().flatten().map(|q| (q.x, q.y)).collect();
             assert!(want.is_subset(&have), "{layer:?}");
             assert!(have.len() <= want.len() + piece.holes.len(), "{layer:?}");
             // The slits have no area: outline minus holes is what is drawn.
