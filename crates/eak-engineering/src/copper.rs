@@ -338,6 +338,11 @@ impl ZoneFill {
     pub fn has_copper(&self, at: Point) -> bool {
         self.edges.piece_at(at).is_some()
     }
+    /// Whether the whole of `s` is copper, or none of it; `None` when an edge may run through it.
+    pub fn all_or_none(&self, s: &Shape) -> Option<bool> {
+        let clear = !self.edges.any_near(s.bbox());
+        clear.then(|| self.has_copper(s.bbox().center()))
+    }
     /// The cells that hang together with cell `i` within its island.
     pub fn neighbours(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         let (c, r) = (i % self.cols, i / self.cols);

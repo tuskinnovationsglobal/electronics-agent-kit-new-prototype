@@ -12,7 +12,7 @@ Maxima computed from `main` at `289118d0` on 2026-12-25.
 | ERC rule | ERC-036 | From ERC-040: open stacks | **ERC-037** (to 039) |
 | MECH rule | MECH-005 | none | **MECH-006** |
 | SCH rule | SCH-021 | none | **SCH-022** |
-| ADR | 0135 | 0116 to 0133: open pull requests | **0136** |
+| ADR | 0136 | 0116 to 0133: open pull requests | **0137** |
 | IR schema version | 18 | none | **19** |
 
 Where they are declared: `RULE_FAMILIES` in `crates/eak-core/src/ir.rs` (ERC, DRC, DFM, MECH, SRC),

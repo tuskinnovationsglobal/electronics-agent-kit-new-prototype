@@ -266,7 +266,8 @@ function tiled({ snap, geometry }: ReturnType<typeof makeBoard>, nx: number, ny:
       g.mask?.[side].push(...move(geometry.mask?.[side] ?? []));
     }
     // One fill per copy: the ground zone of every tile is its own zone.
-    g.fill_views.push(...geometry.fill_views.map((f) => ({ ...f, zone_id: `${f.zone_id}_${c}`, rects: f.rects.map(([x0, y0, x1, y1]) => [x0 + dx, y0 + dy, x1 + dx, y1 + dy] as [number, number, number, number]) })));
+    const shift = (ring: [number, number][]) => ring.map(([x, y]) => [x + dx, y + dy] as [number, number]);
+    g.fill_views.push(...geometry.fill_views.map((f) => ({ ...f, zone_id: `${f.zone_id}_${c}`, rects: f.rects.map(([x0, y0, x1, y1]) => [x0 + dx, y0 + dy, x1 + dx, y1 + dy] as [number, number, number, number]), polygons: f.polygons?.map((g) => ({ outer: shift(g.outer), holes: g.holes.map(shift) })) })));
     many.snap.geometry.footprints.push(...move(snap.geometry.footprints));
     for (const [id, f] of Object.entries(snap.project.pcb.footprints)) pcb.footprints[`${id}_${c}`] = move(f);
   }

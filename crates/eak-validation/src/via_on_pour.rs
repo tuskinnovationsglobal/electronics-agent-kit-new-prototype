@@ -28,6 +28,9 @@ pub(crate) fn rule_info() -> RuleInfo {
 /// Share of the via pad that lies on the filled copper.
 fn share(fill: &ZoneFill, via: &CopperItem) -> f64 {
     const STEPS: i64 = 20;
+    if let Some(all) = fill.all_or_none(&via.shape) {
+        return f64::from(u8::from(all));
+    }
     let at = via.shape.bbox().center();
     let step = via.shape.radius / STEPS as f64;
     let (mut on, mut all) = (0u32, 0u32);
