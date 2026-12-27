@@ -12,6 +12,7 @@ use super::schema::*;
 use crate::message::ToolSpec;
 use eak_core::*;
 use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
+use eak_runtime::command::{TrackPath, ViaSpot, MAX_PATH_POINTS, MAX_TRACK_PATHS, MAX_VIAS};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -267,8 +268,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         LayoutSchematic { .. } => (
             D::Schematic,
-            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Positions chosen before are not kept. Refused on a sheet with buses.",
-            obj(&[("sheet_id", nullable(sheet()))], &[]),
+            "Place and wire a whole sheet neatly from its netlist, which never changes (refused otherwise): parts grouped by function, decoupling capacitors beside the supply pins they serve, orthogonal wires, each function in a titled frame (named after its group). Takes a larger sheet or adds sheets when the parts do not fit. Place parts roughly and connect them first, call this, then do what its warnings say. Every symbol gets a new position; to leave some as placed, name them in `keep`, or name in `only` the ones to arrange. Refused on a sheet with buses.",
+            obj(
+                &[
+                    ("sheet_id", nullable(sheet())),
+                    ("keep", array(json!({"type": "string"}), "symbols that stay as placed")),
+                    ("only", array(json!({"type": "string"}), "or: the only ones to arrange")),
+                ],
+                &[],
+            ),
         ),
         PlaceSymbol { .. } => (
             D::Schematic,
@@ -727,6 +735,30 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 &["layer", "a", "b", "net"],
             ),
         ),
+        AddTracks { .. } => (
+            D::Pcb,
+            "Lay many tracks as one edit: each entry is a path on one net and layer, a straight track from point to point. All or none; the same rules and findings as AddTrack. At most 5000 tracks in all paths together. Put it in a Batch with AddVias and reject_if_new to lay a planned route in one step.",
+            obj(
+                &[(
+                    "tracks",
+                    sized(
+                        obj(
+                            &[
+                                ("net", string("net name")),
+                                ("layer", copper_layer()),
+                                ("width", nullable(nm("track width; omit for the net class width"))),
+                                ("points", sized(point("vertex"), 2, MAX_PATH_POINTS, "the path, in order")),
+                            ],
+                            &["net", "layer", "points"],
+                        ),
+                        0,
+                        MAX_TRACK_PATHS,
+                        "paths",
+                    ),
+                )],
+                &["tracks"],
+            ),
+        ),
         DeleteTrack { .. } => (
             D::Pcb,
             "Delete a track segment.",
@@ -746,6 +778,26 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 ],
                 &["position", "net"],
             ),
+        ),
+        AddVias { .. } => (
+            D::Pcb,
+            "Place many vias as one edit. net, drill, diameter, from and to hold for every via that does not give its own. All or none; the same rules and findings as AddVia.",
+            {
+                let via = || {
+                    vec![
+                        ("net", nullable(string("net name"))),
+                        ("drill", nullable(nm("drill; omit for the net class value"))),
+                        ("diameter", nullable(nm("pad diameter; omit for the net class value"))),
+                        ("from", nullable(copper_layer())),
+                        ("to", nullable(copper_layer())),
+                    ]
+                };
+                let mut one = via();
+                one.insert(0, ("position", point("via centre")));
+                let mut all = via();
+                all.insert(0, ("vias", sized(obj(&one, &["position"]), 0, MAX_VIAS, "the vias")));
+                obj(&all, &["vias"])
+            },
         ),
         DeleteVia { .. } => (
             D::Pcb,
@@ -1226,7 +1278,7 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
         ),
         Batch { .. } => (
             D::Mixed,
-            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps (send more as several batches with the same planned_at_revision); the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
+            "Apply several EAK commands in order as ONE atomic edit: all succeed or nothing changes; one revision and one undo step. Each step is {\"type\": <command tool name>, ...that tool's arguments}. Batches do not nest; at most 1000 steps (send more as several batches with the same planned_at_revision; AddTracks and AddVias lay many in one); the batch needs approval for its riskiest step. With reject_if_new, the batch is refused as a whole when it would bring a new finding of one of those rules: use [\"DRC-002\",\"DRC-003\"] whenever you place tracks, vias, zones or parts.",
             obj(
                 &[
                     ("commands", batch_steps()),
@@ -1354,7 +1406,11 @@ pub fn command_samples() -> Vec<Command> {
             position: Some(p),
             passive_size: Some("0402".into()),
         },
-        LayoutSchematic { sheet_id: None },
+        LayoutSchematic {
+            sheet_id: None,
+            keep: vec!["s1".into()],
+            only: None,
+        },
         PlaceSymbol {
             sheet_id: None,
             component_id: "c".into(),
@@ -1609,6 +1665,14 @@ pub fn command_samples() -> Vec<Command> {
             net: "N".into(),
             arc_deg: Some(-45.0),
         },
+        AddTracks {
+            tracks: vec![TrackPath {
+                net: "N".into(),
+                layer: CopperLayer::Inner(1),
+                width: Some(200_000),
+                points: vec![p, Point::new(5, 0), Point::new(5, 5)],
+            }],
+        },
         DeleteTrack {
             track_id: "t".into(),
         },
@@ -1619,6 +1683,21 @@ pub fn command_samples() -> Vec<Command> {
             diameter: None,
             from: Some(CopperLayer::Top),
             to: Some(CopperLayer::Inner(1)),
+        },
+        AddVias {
+            vias: vec![ViaSpot {
+                position: p,
+                net: Some("M".into()),
+                drill: None,
+                diameter: Some(500_000),
+                from: None,
+                to: Some(CopperLayer::Bottom),
+            }],
+            net: Some("N".into()),
+            drill: Some(300_000),
+            diameter: None,
+            from: Some(CopperLayer::Top),
+            to: None,
         },
         DeleteVia { via_id: "v".into() },
         AddZone {
@@ -2008,8 +2087,9 @@ pub fn decode(name: &str, arguments: &Value) -> Result<Command, String> {
     };
     obj.remove("type");
     if let Some(schema) = command_schema(name) {
-        let used = super::arguments::check(schema, &Value::Object(obj), false)
-            .map_err(|r| r.message(name))?;
+        let mut sent = Value::Object(obj);
+        super::arguments::one_region(name, &mut sent);
+        let used = super::arguments::check(schema, &sent, false).map_err(|r| r.message(name))?;
         obj = used.as_object().cloned().unwrap_or_default();
     }
     obj.insert("type".into(), json!(name));
@@ -2040,7 +2120,8 @@ mod tests {
         // and DeleteLengthGroup of ADR-0099, SetServedPin of ADR-0113, SetPinCurrent of ADR-0127, and SetPinUse and SetConverterOutput of ADR-0130); keep in step with REQUIREMENTS_TRACEABILITY INT-04.
         // ApplyFanout, RouteDiffPair and TuneLength of ADR-0126.
         // UpsertFloorZone, DeleteFloorZone, SetCourtyardFillLimit, MoveFootprints and EditPcbText of ADR-0132.
-        assert_eq!(tools.len(), 121);
+        // AddTracks and AddVias of ADR-0133.
+        assert_eq!(tools.len(), 123);
         for t in &tools {
             assert!(t
                 .spec

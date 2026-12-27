@@ -13,7 +13,7 @@ use crate::tools::{
 };
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
-use eak_intelligence::tools::arguments::{alike, check, nearest};
+use eak_intelligence::tools::arguments::{alike, check, nearest, one_region};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::{same_actor, Actor, Engine, Plan};
 use serde_json::{json, Value};
@@ -47,6 +47,7 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
         Value::Null => json!({}),
         given => given.clone(),
     };
+    one_region(&spec.name, &mut args);
     let mut schema = spec.input_schema.clone();
     let mut missing = false;
     if let Some(props) = schema["properties"].as_object_mut() {
@@ -84,7 +85,12 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
         }
         Ok(used) => Ok(used),
         Err(r) => {
-            let mut details = json!({"problems": r.problems, "next": describe});
+            // A list of thousands may have the same mistake in every entry.
+            let first = &r.problems[..r.problems.len().min(LISTED)];
+            let mut details = json!({"problems": first, "next": describe});
+            if r.problems.len() > LISTED {
+                details["problems_total"] = json!(r.problems.len());
+            }
             if let Some(now) = revision {
                 details["current_revision"] = json!(now);
             }
@@ -402,11 +408,30 @@ impl<'a> Names<'a> {
             self.symbol(args, symbol, path)?;
             self.pin(args, symbol, pin, path)?;
         }
+        if tool == "LayoutSchematic" {
+            for key in ["keep", "only"] {
+                self.symbols(args, key, path)?;
+            }
+        }
         self.footprint(args, path)?;
         self.sheet(args, path)?;
         self.component(tool, args, path)?;
         self.net_fields(tool, args, path)?;
-        self.on_board(tool, args, path)
+        // Each entry of the bulk forms is checked like a call of the single form (ADR-0133).
+        let list = match tool {
+            "AddTracks" => "tracks",
+            "AddVias" => "vias",
+            _ => return self.on_board(tool, args, path),
+        };
+        let entries = args.get_mut(list).and_then(Value::as_array_mut);
+        for (i, entry) in entries.into_iter().flatten().enumerate() {
+            let at = format!("{path}{list}[{i}].");
+            self.net_fields(tool, entry, &at)?;
+            self.on_board(tool, entry, &at)?;
+        }
+        self.resolved
+            .dedup_by(|b, a| a["sent"] == b["sent"] && a["used"] == b["used"]);
+        Ok(())
     }
 
     /// The id for `sent`: itself, or the only object with that name.
@@ -461,6 +486,20 @@ impl<'a> Names<'a> {
         let all = self.p.schematic.symbols.values();
         let known: Vec<_> = all.map(|s| (s.id.clone(), s.refdes.clone())).collect();
         self.id(args, key, path, "symbol", &known, "list_symbols")
+    }
+
+    /// Each entry of a list of symbols.
+    fn symbols(&mut self, args: &mut Value, key: &str, path: &str) -> Result<(), Fail> {
+        let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        for (i, item) in list.iter_mut().enumerate() {
+            let mut one = json!({"": item.take()});
+            let done = self.symbol(&mut one, "", &format!("{path}{key}[{i}]"));
+            *item = one[""].take();
+            done?;
+        }
+        Ok(())
     }
 
     fn footprint(&mut self, args: &mut Value, path: &str) -> Result<(), Fail> {
@@ -653,7 +692,8 @@ impl<'a> Names<'a> {
     fn on_board(&self, tool: &str, args: &Value, path: &str) -> Result<(), Fail> {
         let (keys, margin): (&[&str], i64) = match tool {
             "AddTrack" => (&["a", "b"], 0),
-            "AddVia" | "MoveVia" => (&["position"], 0),
+            "AddTracks" => (&["points"], 0),
+            "AddVia" | "AddVias" | "MoveVia" => (&["position"], 0),
             "AddZone" => (&["outline"], 20 * MM),
             "MoveFootprint" => (&["position"], 200 * MM),
             _ => return Ok(()),
@@ -988,6 +1028,12 @@ mod tests {
         let args = json!({"symbol_id": "r1", "pin": "1", "name": "VIN"});
         let r = ok(&mut e, &ctx, "LabelPin", args);
         assert_eq!(r["result"]["resolved"][0]["sent"], "r1", "{r}");
+        let args = json!({"keep": ["R1", "R7"]});
+        let (m, _) = refused(&mut e, &ctx, "LayoutSchematic", args);
+        assert!(m.contains("keep[1]: no symbol \"R7\""), "{m}");
+        let args = json!({"only": ["R2"]});
+        let r = ok(&mut e, &ctx, "LayoutSchematic", args);
+        assert_eq!(r["result"]["resolved"][0]["field"], "only[0]", "{r}");
         let args = json!({"symbol_id": "R7", "pin": "1", "name": "VIN"});
         let (m, err) = refused(&mut e, &ctx, "LabelPin", args);
         assert!(m.contains("no symbol \"R7\""), "{m}");
