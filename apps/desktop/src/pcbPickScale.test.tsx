@@ -141,9 +141,9 @@ describe("clicking a track selects that track", () => {
       const scale = (percent / 100) * PX_PER_MM_AT_100;
       const wrong: string[] = [];
       let n = 0;
-      // Exactly on the track: its middle, and near either edge.
-      for (const t of sample(layer, 24))
-        for (const [along, across] of [[0.5, 0], [0.3, 0.42], [0.7, -0.42]]) {
+      // Exactly on the track: its middle, and near either edge (never twice in a row at one place).
+      for (const [along, across] of [[0.5, 0], [0.3, 0.42], [0.7, -0.42]])
+        for (const t of sample(layer, 24)) {
           const p = at(t, along, across);
           look(...p, scale, [0, 0], flip);
           clickAt(svg, ...CENTRE, flip);
@@ -154,9 +154,10 @@ describe("clicking a track selects that track", () => {
       // On the whole pixel nearest to it, anywhere in the pane: the nearest copper within reach.
       let m = 0;
       sample(layer, 40).forEach((t, i) => {
-        const off: [number, number] = [((i * 137) % 1100) - 550, ((i * 71) % 600) - 300];
+        // The track is a fraction of a pixel off the whole pixel a mouse reports.
+        const off: [number, number] = [((i * 137) % 1100) - 550 + ((i * 0.618) % 1) - 0.5, ((i * 71) % 600) - 300 + ((i * 0.382) % 1) - 0.5];
         look(...at(t, 0.5, 0), scale, off, flip);
-        const [x, y] = clickAt(svg, Math.round(CENTRE[0] + off[0] + 0.37), Math.round(CENTRE[1] + off[1] - 0.29), flip);
+        const [x, y] = clickAt(svg, Math.round(CENTRE[0] + off[0]), Math.round(CENTRE[1] + off[1]), flip);
         const near = nearest(layer, x, y);
         if (near[0].d * scale > 1.4) return;
         m++;
