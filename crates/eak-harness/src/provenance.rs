@@ -708,6 +708,107 @@ mod tests {
         assert_eq!(bad["error"]["code"], "invalid_arguments", "{bad}");
     }
 
+    /// The floorplan zone is a field of its own: `zone` stays the schematic sheet.
+    #[test]
+    fn a_finding_on_the_board_names_its_floorplan_zone() {
+        let mut p = eak_runtime::fixtures::parts_on_sheets(2, 1, 40.0, 20.0);
+        let mut e = Engine::in_memory(p.clone());
+        let r = e.execute(CommandRequest {
+            expected_revision: e.project().revision,
+            actor: Actor::human(),
+            command: Command::SyncSchematicToPcb,
+            approval: None,
+        });
+        assert!(r.accepted, "{:?}", r.error);
+        p = e.project().clone();
+        let rect = |x0: f64, x1: f64| {
+            [(x0, 0.0), (x1, 0.0), (x1, 20.0), (x0, 20.0)]
+                .map(|(x, y)| eak_core::Point::mm(x, y))
+                .to_vec()
+        };
+        for (name, x0, x1) in [("LEFT", 0.0, 20.0), ("RIGHT", 20.0, 40.0)] {
+            let zone = eak_core::FloorZone {
+                id: name.into(),
+                name: name.into(),
+                outline: rect(x0, x1),
+                owner: None,
+                sheets: vec![],
+            };
+            p.pcb.floor_zones.insert(zone.id.clone(), zone);
+        }
+        for (k, fp) in p.pcb.footprints.values_mut().enumerate() {
+            fp.position = eak_core::Point::mm(10.0 + 20.0 * k as f64, 10.0);
+        }
+        // Foreign copper on a pad of the part on the left.
+        let part = p.pcb.footprints.values().next().unwrap();
+        let pad = &p.library[&part.component_id].footprint.pads[0];
+        let alien = eak_core::Via {
+            id: "via_short".into(),
+            position: p.pad_position(part, pad),
+            drill: 300_000,
+            diameter: 600_000,
+            net: "ALIEN".into(),
+            from: eak_core::CopperLayer::Top,
+            to: eak_core::CopperLayer::Bottom,
+        };
+        p.pcb.vias.insert(alien.id.clone(), alien);
+        // A drill that is too small, in each half.
+        for (id, x) in [("via_l", 5.0), ("via_r", 35.0)] {
+            let via = eak_core::Via {
+                id: id.into(),
+                position: eak_core::Point::mm(x, 5.0),
+                drill: 1_000,
+                diameter: 600_000,
+                net: String::new(),
+                from: eak_core::CopperLayer::Top,
+                to: eak_core::CopperLayer::Bottom,
+            };
+            p.pcb.vias.insert(id.into(), via);
+        }
+        let sheet = p.schematic.sheets.values().next().unwrap().name.clone();
+        let mut b = Bench::new();
+        b.e = Engine::in_memory(p);
+        let mut ask = |more: Value| {
+            let mut args = json!({"check": "drc", "rules": ["DRC-006"]});
+            for (k, v) in more.as_object().unwrap() {
+                args[k] = v.clone();
+            }
+            b.ok("alpha", "run_check", args)["reports"][0].clone()
+        };
+        let r = ask(json!({"floor_zone": "right"}));
+        assert_eq!(r["matching"]["findings"], 1, "{r}");
+        let f = &r["findings"][0];
+        assert_eq!(
+            (&f["objects"][0], &f["floor_zone"]),
+            (&json!("via_r"), &json!("RIGHT"))
+        );
+        assert!(f["zone"].is_null(), "a via is on no sheet: {f}");
+        assert_eq!(r["errors"], 2, "the totals stay those of the report");
+        let r = ask(json!({"floor_zone": "NOWHERE"}));
+        assert_eq!(r["matching"]["findings"], 0, "{r}");
+        // A part has both, and one does not answer for the other.
+        let args = json!({"check": "drc", "zone": sheet, "floor_zone": "LEFT", "full": true});
+        let r = b.ok("alpha", "run_check", args)["reports"][0].clone();
+        let found = r["findings"].as_array().unwrap();
+        assert!(!found.is_empty(), "{r}");
+        for f in found {
+            assert_eq!(
+                (&f["zone"], &f["floor_zone"]),
+                (&json!(sheet), &json!("LEFT"))
+            );
+        }
+        let r = b.ok(
+            "alpha",
+            "run_check",
+            json!({"check": "drc", "zone": "LEFT"}),
+        );
+        assert_eq!(r["reports"][0]["matching"]["findings"], 0, "{r}");
+        // A finding of the schematic has a place on a sheet, not on the board.
+        let r = b.ok("alpha", "run_check", json!({"check": "erc", "full": true}));
+        let erc = r["reports"][0]["findings"].as_array().unwrap();
+        assert!(erc.iter().all(|f| f["floor_zone"].is_null()), "{r}");
+    }
+
     #[test]
     fn a_footprint_is_its_symbols_authors_until_a_person_arranges_it() {
         let mut p = Project::new("whose");

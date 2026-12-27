@@ -48,6 +48,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0123:** fast DRC tier, partial runs, the delta after every edit and `reject_if_new` (engine stream R3).
 - **ADR 0124:** calls that do not wait for each other (branch `fable/r4-snapshot-workers`).
 - **ADR 0135:** replicating the layout of a channel (`ReplicateLayout`, `plan_replication`).
+- **ADR 0133:** many tracks or vias in one command (`AddTracks`, `AddVias`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 - **ADR 0134:** `LayoutSchematic` around kept symbols (2026-12-27).
 

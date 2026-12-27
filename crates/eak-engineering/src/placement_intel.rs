@@ -15,6 +15,8 @@
 //! limitations and is never a certification.
 
 use crate::courtyards::Standing;
+use crate::decoupling::{self, Basis};
+use crate::netlist;
 use crate::power_path::{self, End, Kind, PowerPath};
 use eak_core::geom::{mm, point_in_polygon, point_segment_distance, to_mm};
 use eak_core::{
@@ -678,9 +680,56 @@ fn symbol_distance(p: &Project, a: &str, b: &str) -> i64 {
     }
 }
 
-/// Which IC supply pin each bypass capacitor of `net` serves. Every IC gets one capacitor of a
-/// kind before any gets a second; bulk values go to regulators first and small values to the
-/// other ICs first; the schematic distance decides between equals.
+/// The pin a capacitor serves, as pads of the board.
+struct ServedPads {
+    part: Id,
+    pads: Vec<String>,
+    /// Somebody recorded it (`SetServedPin`); otherwise the drawing says so.
+    recorded: bool,
+}
+
+/// What `decoupling::served_pins` knows (ADR-0113), by the footprint of the capacitor.
+fn served_pads(p: &Project) -> BTreeMap<Id, ServedPads> {
+    let parts = p.pcb.footprints.values();
+    let of: BTreeMap<&str, &FootprintInstance> = parts.map(|f| (f.symbol_id.as_str(), f)).collect();
+    let served = decoupling::served_pins(p, &netlist::build(p)).into_iter();
+    served
+        .filter_map(|(cap, s)| {
+            let (cap, part) = (of.get(cap.as_str())?, of.get(s.symbol_id.as_str())?);
+            let pads = p.library.get(&part.component_id)?.pin_map.get(&s.pin)?;
+            // The board may be behind the schematic.
+            let on_net = pads
+                .iter()
+                .filter(|pad| part.pad_nets.get(*pad) == Some(&s.net));
+            let pads: Vec<String> = on_net.cloned().collect();
+            let found = ServedPads {
+                part: part.id.clone(),
+                recorded: s.basis == Basis::Recorded,
+                pads,
+            };
+            (!found.pads.is_empty()).then(|| (cap.id.clone(), found))
+        })
+        .collect()
+}
+
+/// The pad of `pads` on `part` that the pad of `cap` on `net` is nearest to, where both stand now.
+fn nearest_pad(p: &Project, cap: &str, net: &str, part: &str, pads: &[String]) -> Option<String> {
+    let (cap, part) = (p.pcb.footprints.get(cap)?, p.pcb.footprints.get(part)?);
+    let own = pad_at(p, &cap.id, cap.position, cap.rotation, &pad_on(cap, net))?;
+    let far = pads.iter().filter_map(|pad| {
+        let at = pad_at(p, &part.id, part.position, part.rotation, pad)?;
+        Some((own.dist(at), pad))
+    });
+    far.min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, pad)| pad.clone())
+}
+
+/// Which IC supply pin each bypass capacitor of `net` serves. The pin in `served` comes first: always
+/// when somebody recorded it, and where the drawing says so unless a power stage wants capacitors on
+/// the net. For the others every IC gets one capacitor of a kind before any gets a second; bulk values
+/// go to regulators first and small values to the other ICs first; the schematic distance decides
+/// between equals. Of several pads, `standing` takes the one the capacitor stands nearest to;
+/// before a placement they are dealt out in turn.
 /// `stages` are the places a power stage needs its capacitors at: a transistor on the rail it
 /// switches, the output end of an inductor.
 fn attribute_decaps(
@@ -689,6 +738,8 @@ fn attribute_decaps(
     caps: &[Id],
     ics: &[Id],
     stages: &[(Id, Vec<String>)],
+    served: &BTreeMap<Id, ServedPads>,
+    standing: bool,
 ) -> Vec<(Id, AnchorTarget)> {
     struct Consumer {
         id: Id,
@@ -723,8 +774,28 @@ fn attribute_decaps(
         given: [0, 0],
     }));
     let bulk = |id: &Id| capacitance(p, id).is_some_and(|f| f >= BULK_FARADS);
+    let near = |cap: &Id, part: &Id, pads: &[String]| {
+        let near = standing.then(|| nearest_pad(p, cap, net, part, pads));
+        near.flatten()
+    };
     let mut left: Vec<(&Id, bool)> = caps.iter().map(|c| (c, bulk(c))).collect();
     let mut out = vec![];
+    left.retain(|(cap, big)| {
+        let known = served.get(*cap);
+        let Some(s) = known.filter(|s| s.recorded || stages.is_empty()) else {
+            return true;
+        };
+        if let Some(u) = users.iter_mut().find(|u| u.id == s.part) {
+            u.given[usize::from(*big)] += 1;
+        }
+        let target = AnchorTarget {
+            footprint_id: s.part.clone(),
+            pad: near(cap, &s.part, &s.pads).unwrap_or_else(|| s.pads[0].clone()),
+            own_pad: pad_on(&p.pcb.footprints[*cap], net),
+        };
+        out.push(((*cap).clone(), target));
+        false
+    });
     while !left.is_empty() {
         let mut best: Option<((usize, bool, i64), usize, usize)> = None;
         for (ci, (cap, big)) in left.iter().enumerate() {
@@ -742,7 +813,8 @@ fn attribute_decaps(
         let Some((_, ci, ui)) = best else { break };
         let (cap, big) = left.remove(ci);
         let u = &mut users[ui];
-        let pad = u.pads[(u.given[0] + u.given[1]) % u.pads.len()].clone();
+        let in_turn = || u.pads[(u.given[0] + u.given[1]) % u.pads.len()].clone();
+        let pad = near(cap, &u.id, &u.pads).unwrap_or_else(in_turn);
         u.given[usize::from(big)] += 1;
         out.push((
             cap.clone(),
@@ -880,8 +952,13 @@ fn pad_on(fp: &FootprintInstance, net: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Classify every footprint and compute which pins each supporting part serves.
+/// Classify every footprint and compute which pins each supporting part serves, before a placement.
 pub fn plan(p: &Project) -> Plan {
+    plan_for(p, false)
+}
+
+/// `plan`, or with `standing` the same for the parts where they stand now.
+fn plan_for(p: &Project, standing: bool) -> Plan {
     let mut out = Plan::default();
     // In refdes order, not id order: ids are random per run and the anchor candidates built from
     // these lists break placement ties, so the same board would place differently each run.
@@ -1051,9 +1128,10 @@ pub fn plan(p: &Project) -> Plan {
             _ => {}
         }
     }
+    let served = served_pads(p);
     for (net, caps) in &rail_caps {
         let users = stage_rails.get(net).map_or(&[][..], Vec::as_slice);
-        for (id, target) in attribute_decaps(p, net, caps, &ics, users) {
+        for (id, target) in attribute_decaps(p, net, caps, &ics, users, &served, standing) {
             let why = format!("decoupling on {net}");
             // The smallest capacitor stands nearest to the pin, the reservoir furthest.
             match capacitance(p, &id) {
@@ -1193,7 +1271,7 @@ pub struct Analysis {
 }
 
 pub fn analyze(p: &Project) -> Analysis {
-    let pl = plan(p);
+    let pl = plan_for(p, true);
     let waiting = p.unplaced();
     let outline = &p.pcb.board.outline;
     let (total, longest) = airwire(p, &waiting);
@@ -1986,6 +2064,121 @@ mod tests {
         let near = |v: &str, f: f64| (farads(v).unwrap() / f - 1.0).abs() < 1e-9;
         assert!(near("100n", 1e-7) && near("4.7uF", 4.7e-6) && near("10u 16V", 1e-5));
         assert!(near("22pF", 2.2e-11) && farads("DNP").is_none() && farads("").is_none());
+    }
+
+    /// ICs with two supply pins, on opposite sides, and capacitors on one supply; the symbols stand in
+    /// one row in the order given. All of it on the schematic too.
+    fn supplied(parts: &[(&str, f64, f64)]) -> Project {
+        let mut p = Project::new("supplied");
+        let mut ic = eak_core::builtin::get("ATTINY85_SOIC-8").unwrap();
+        ic.id = "TWO_SUPPLIES".into();
+        for pin in &mut ic.symbol.pins {
+            if ["1", "8"].contains(&pin.number.as_str()) {
+                pin.electrical_type = PinType::PowerIn;
+            }
+        }
+        let cap = eak_core::builtin::get("C_0603").unwrap();
+        p.pcb.board.outline = [(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)]
+            .map(|(x, y)| Point::mm(x, y))
+            .into();
+        let sheet = p.schematic.sheets.keys().next().unwrap().clone();
+        for (k, (refdes, x, y)) in parts.iter().enumerate() {
+            let (def, nets) = match refdes.starts_with('U') {
+                true => (&ic, vec![("1", "+3V3"), ("8", "+3V3"), ("4", "GND")]),
+                false => (&cap, vec![("1", "+3V3"), ("2", "GND")]),
+            };
+            p.library.insert(def.id.clone(), def.clone());
+            let symbol = eak_core::SymbolInstance {
+                id: format!("sym-{refdes}"),
+                sheet_id: sheet.clone(),
+                component_id: def.id.clone(),
+                refdes: refdes.to_string(),
+                value: "100n".into(),
+                position: Point::new(mm(50.8) * (k as i64 + 1), mm(50.8)),
+                rotation: Rotation::R0,
+                mirror: false,
+                field_visibility: Default::default(),
+                field_placement: Default::default(),
+                tolerance_pct: None,
+                pin_uses: Default::default(),
+                converter_output: None,
+            };
+            for (pin, net) in &nets {
+                let label = eak_core::NetLabel {
+                    id: format!("lbl-{refdes}-{pin}"),
+                    sheet_id: sheet.clone(),
+                    name: net.to_string(),
+                    position: p.pin_position(&symbol, pin).unwrap(),
+                    kind: eak_core::LabelKind::Power,
+                    scope: Default::default(),
+                    power_style: None,
+                    orientation: None,
+                };
+                p.schematic.labels.insert(label.id.clone(), label);
+            }
+            let fp = FootprintInstance {
+                id: format!("fp-{refdes}"),
+                symbol_id: symbol.id.clone(),
+                component_id: def.id.clone(),
+                refdes: refdes.to_string(),
+                position: Point::mm(*x, *y),
+                rotation: Rotation::R0,
+                side: Side::Top,
+                pad_nets: nets
+                    .iter()
+                    .map(|(pad, net)| (pad.to_string(), net.to_string()))
+                    .collect(),
+                locked: false,
+            };
+            p.schematic.symbols.insert(symbol.id.clone(), symbol);
+            p.pcb.footprints.insert(fp.id.clone(), fp);
+        }
+        p
+    }
+
+    fn anchor(p: &Project, refdes: &str) -> String {
+        let a = analyze(p);
+        let snap = a.snaps.iter().find(|s| s.refdes == refdes).unwrap();
+        assert_eq!(snap.role, Role::DecouplingCapacitor);
+        format!("{}.{}", snap.anchor, snap.anchor_pad)
+    }
+
+    /// Regression: the supply pads were dealt out in turn, so a capacitor at pin 8 was measured to
+    /// pin 1 on the other side of the part.
+    #[test]
+    fn a_capacitor_is_measured_to_the_supply_pad_it_stands_at() {
+        // Pin 8 is on the right and pin 1 on the left.
+        let p = supplied(&[("U1", 20.0, 20.0), ("C1", 25.0, 21.9), ("C2", 15.0, 21.9)]);
+        assert_eq!(
+            (anchor(&p, "C1"), anchor(&p, "C2")),
+            ("U1.8".into(), "U1.1".into())
+        );
+        // Before a placement each pad still gets its own.
+        let pl = plan(&p);
+        let pads: BTreeSet<&str> = ["fp-C1", "fp-C2"]
+            .map(|c| pl.anchors[c][0].pad.as_str())
+            .into();
+        assert_eq!(pads, ["1", "8"].into());
+    }
+
+    /// Regression: `SetServedPin` had no effect on `analyze_placement`.
+    #[test]
+    fn a_recorded_pin_decides_which_part_a_capacitor_serves() {
+        let mut p = supplied(&[("U1", 20.0, 20.0), ("C1", 25.0, 21.9), ("U2", 45.0, 20.0)]);
+        assert_eq!(anchor(&p, "C1"), "U1.8");
+        let pin = eak_core::ServedPin {
+            symbol_id: "sym-U2".into(),
+            pin: "8".into(),
+        };
+        p.schematic.serves.insert("sym-C1".into(), pin);
+        // The far pin of the far part, although two others are nearer.
+        assert_eq!(anchor(&p, "C1"), "U2.8");
+        assert_eq!(plan(&p).anchors["fp-C1"][0].footprint_id, "fp-U2");
+        let rules: Vec<String> = analyze(&p).findings.into_iter().map(|f| f.rule).collect();
+        assert!(
+            rules.contains(&"PLACE-DECAP-DISTANCE".to_string()),
+            "{rules:?}"
+        );
     }
 
     #[test]

@@ -201,10 +201,18 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
     let p = rules.as_ref();
     let board = BoardRules::new(p);
     let mut out = Vec::new();
+    // Pieces of one path or one row of vias come together and have the same things in the way.
+    let mut lane: Option<((&str, CopperLayer, Nm), Obstacles)> = None;
+    type Drilled<'a> = (&'a str, CopperLayer, CopperLayer, Nm, Nm);
+    let mut drill: Option<(Drilled, Obstacles)> = None;
     for id in ids {
         let (label, found) = if let Some(t) = p.pcb.tracks.get(id) {
             let mut found: Vec<ClearanceFeedback> = Vec::new();
-            let around = board.track(&t.net, t.layer, t.width);
+            let key = (t.net.as_str(), t.layer, t.width);
+            if lane.as_ref().is_none_or(|(k, _)| *k != key) {
+                lane = Some((key, board.track(&t.net, t.layer, t.width)));
+            }
+            let Some((_, around)) = &lane else { continue };
             for w in t.path().windows(2) {
                 for f in around.violations_of(w[0], w[1], id) {
                     if !found.iter().any(|x| x.object == f.object) {
@@ -214,9 +222,14 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
             }
             (format!("track {id}"), found)
         } else if let Some(v) = p.pcb.vias.get(id) {
-            let layers = v.layers(&p.pcb.board.stackup);
-            let class = ObjectClass::Via;
-            let around = board.around(&v.net, class, &layers, v.diameter, Some(v.drill));
+            let key = (v.net.as_str(), v.from, v.to, v.diameter, v.drill);
+            if drill.as_ref().is_none_or(|(k, _)| *k != key) {
+                let layers = v.layers(&p.pcb.board.stackup);
+                let class = ObjectClass::Via;
+                let around = board.around(&v.net, class, &layers, v.diameter, Some(v.drill));
+                drill = Some((key, around));
+            }
+            let Some((_, around)) = &drill else { continue };
             let found = around.violations_of(v.position, v.position, id);
             (format!("via {id}"), found)
         } else {
@@ -235,6 +248,7 @@ pub fn placement_warnings(p: &Project, ids: &[Id]) -> Vec<String> {
 
 /// Pours of other nets the tracks and vias `ids` cut into more pieces than they had.
 fn cut_pours(p: &Project, ids: &[Id]) -> Vec<String> {
+    let ids: BTreeSet<&Id> = ids.iter().collect();
     let new = |id: &Id| ids.contains(id);
     let tracks = p.pcb.tracks.values().filter(|t| new(&t.id));
     let vias = p.pcb.vias.values().filter(|v| new(&v.id));

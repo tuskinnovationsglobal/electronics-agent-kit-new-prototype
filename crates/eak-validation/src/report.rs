@@ -91,6 +91,9 @@ pub struct Trace {
     /// Name of the schematic sheet the part or drawing belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// Name of the floorplan zone (ADR-0132) the finding lies in, for a finding on the board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_zone: Option<String>,
     /// Whose the object is: its author (ADR-0131).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,

@@ -13,7 +13,7 @@ use crate::tools::{
 };
 use eak_core::{Point, Project};
 use eak_engineering::netlist;
-use eak_intelligence::tools::arguments::{alike, check, nearest};
+use eak_intelligence::tools::arguments::{alike, check, nearest, one_region};
 use eak_runtime::store::{self, EntryState};
 use eak_runtime::{same_actor, Actor, Engine, Plan};
 use serde_json::{json, Value};
@@ -47,6 +47,7 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
         Value::Null => json!({}),
         given => given.clone(),
     };
+    one_region(&spec.name, &mut args);
     let mut schema = spec.input_schema.clone();
     let mut missing = false;
     if let Some(props) = schema["properties"].as_object_mut() {
@@ -84,7 +85,12 @@ pub(crate) fn checked(spec: &ToolSpec, args: &Value, revision: Option<u64>) -> R
         }
         Ok(used) => Ok(used),
         Err(r) => {
-            let mut details = json!({"problems": r.problems, "next": describe});
+            // A list of thousands may have the same mistake in every entry.
+            let first = &r.problems[..r.problems.len().min(LISTED)];
+            let mut details = json!({"problems": first, "next": describe});
+            if r.problems.len() > LISTED {
+                details["problems_total"] = json!(r.problems.len());
+            }
             if let Some(now) = revision {
                 details["current_revision"] = json!(now);
             }
@@ -411,7 +417,21 @@ impl<'a> Names<'a> {
         self.sheet(args, path)?;
         self.component(tool, args, path)?;
         self.net_fields(tool, args, path)?;
-        self.on_board(tool, args, path)
+        // Each entry of the bulk forms is checked like a call of the single form (ADR-0133).
+        let list = match tool {
+            "AddTracks" => "tracks",
+            "AddVias" => "vias",
+            _ => return self.on_board(tool, args, path),
+        };
+        let entries = args.get_mut(list).and_then(Value::as_array_mut);
+        for (i, entry) in entries.into_iter().flatten().enumerate() {
+            let at = format!("{path}{list}[{i}].");
+            self.net_fields(tool, entry, &at)?;
+            self.on_board(tool, entry, &at)?;
+        }
+        self.resolved
+            .dedup_by(|b, a| a["sent"] == b["sent"] && a["used"] == b["used"]);
+        Ok(())
     }
 
     /// The id for `sent`: itself, or the only object with that name.
@@ -672,7 +692,8 @@ impl<'a> Names<'a> {
     fn on_board(&self, tool: &str, args: &Value, path: &str) -> Result<(), Fail> {
         let (keys, margin): (&[&str], i64) = match tool {
             "AddTrack" => (&["a", "b"], 0),
-            "AddVia" | "MoveVia" => (&["position"], 0),
+            "AddTracks" => (&["points"], 0),
+            "AddVia" | "AddVias" | "MoveVia" => (&["position"], 0),
             "AddZone" => (&["outline"], 20 * MM),
             "MoveFootprint" => (&["position"], 200 * MM),
             _ => return Ok(()),

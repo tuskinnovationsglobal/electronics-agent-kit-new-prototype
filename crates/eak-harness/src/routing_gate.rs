@@ -1134,6 +1134,8 @@ mod tests {
             | ReplicateLayout(_) => Copper::Gated,
             AddTrack { .. }
             | AddVia { .. }
+            | AddTracks { .. }
+            | AddVias { .. }
             | MoveTrack { .. }
             | EditTrack { .. }
             | MoveVia { .. } => Copper::Exempt(BY_HAND),

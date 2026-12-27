@@ -34,11 +34,14 @@ Low-memory machines: `docs/dev/LOW_MEMORY_DEVELOPMENT.md`, `scripts/ci-local.sh`
 
 ## CI (GitHub Actions)
 Builds and tests run on GitHub Actions, not on developer machines. CI is the evidence that counts.
-- `ci.yml` (every pull request and push to `main`): `linux` (Python-free check, engine-boundary check,
+- `windows.yml` (every pull request and push to `main`): the only automatic check for now, by the owner's
+  instruction of 2026-12-26. It runs the policy scripts, frontend typecheck, tests and build, fmt, clippy and the
+  workspace tests on Windows. The Linux and macOS workflows below start by hand only.
+- `ci.yml` (by hand for now): `linux` (Python-free check, engine-boundary check,
   release-doc and status-evidence checks, frontend typecheck and tests, UI inventory diff, frontend
   build, fmt, clippy, workspace tests), `render-qa` (PCB canvas pixel-diff snapshots, picking, a large-board benchmark and pictures of the 3D view, in Chrome under Xvfb) and `cross-platform`
   (frontend build, clippy and workspace tests on Windows; also macOS arm64 and x64 on `main`).
-- `ui-evidence.yml` (changes under `apps/desktop/`, or manual): builds the app, drives data-driven
+- `ui-evidence.yml` (by hand for now): builds the app, drives data-driven
   scenarios in a real window under Xvfb and uploads screenshots. Not a required check. How to add a
   scenario: `docs/qa/UI_EVIDENCE.md`. `STATUS.md` and `README.md` may cite only
   scenarios it runs (`scripts/check-status-evidence.sh`).
