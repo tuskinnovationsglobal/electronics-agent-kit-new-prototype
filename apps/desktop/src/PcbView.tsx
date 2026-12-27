@@ -49,7 +49,8 @@ import { ToolOptionFields } from "./shell/Inspector";
 import { NO_SELECTION, useHasInspector, usePublishEditorContext, type OptionField } from "./shell/inspectorModel";
 import { boundsOf, fromView, mm, toView, type Bounds } from "./viewport";
 import { pcbRenderer } from "./render/flag";
-import { buildPcbScene, copperDrawOrder, drawnFill, fillPath, INACTIVE_ALPHA } from "./render/pcbScene";
+import { buildPcbScene, copperDrawOrder, drawnFill, INACTIVE_ALPHA } from "./render/pcbScene";
+import { hatchAngle, pourOf, pourPath } from "./render/pour";
 import { dimensionDrawing, outlinePath, trackPath } from "./render/pcbObjects";
 import { PcbSceneCanvas } from "./render/PcbSceneCanvas";
 import { netMarks, netObjects, NET_VEIL_ALPHA } from "./render/netHighlight";
@@ -1652,23 +1653,38 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
           Object.values(pcb.zones)
           .filter((z) => shown(z.layer))
           .map((z) => {
-            // The same rule as the canvas scene: the outline, plus the engine fill (DRC raster) on
-            // the active layer only. What is drawn is what is picked: the edge and the fill.
-            const fill = drawnFill(z, { activeLayer: activeKey, outlineView: lv.outline, fills: zoneFills });
+            // The same rule as the canvas scene: the outline, plus the engine fill, solid on the
+            // active layer and hatched on the others.
+            const fill = drawnFill(z, { outlineView: lv.outline, fills: zoneFills });
             const off = offLayer(z.layer) ? " off-layer" : "";
+            const active = layerKey(z.layer) === activeKey;
+            const hatch = `hatch-${layerKey(z.layer)}`;
             return [
               <polygon
                 key={z.id}
                 data-zone-id={z.id}
                 className={`zone ${layerKey(z.layer)}${fill ? " has-fill" : ""}${highlighted.has(z.id) ? " finding-hit" : ""}${netHit(z.net)}${off}`}
-                style={{ stroke: layerColour(z.layer), strokeOpacity: layerKey(z.layer) === activeKey ? undefined : INACTIVE_ALPHA }}
+                style={{ stroke: layerColour(z.layer), strokeOpacity: active ? undefined : INACTIVE_ALPHA }}
                 points={poly(z.outline)}
               >
                 <title>{`zone ${z.net} (${layerName(z.layer)})`}</title>
               </polygon>,
               !off && <polygon key={`${z.id}-hit`} className="hit" data-zone-id={z.id} points={poly(z.outline)} />,
+              fill && !active && (
+                <pattern key={`${z.id}-hatch`} id={`${hatch}-${z.id}`} patternUnits="userSpaceOnUse" width={1.5} height={1.5} patternTransform={`rotate(${hatchAngle(order.findIndex((l) => layerKey(l) === layerKey(z.layer)))})`}>
+                  <line x1={0} y1={0.75} x2={1.5} y2={0.75} style={{ stroke: layerColour(z.layer), strokeWidth: 0.08 }} />
+                </pattern>
+              ),
               fill && (
-                <path key={`${z.id}-fill`} className={`zone-fill${off}`} data-zone-id={z.id} data-zone-fill={z.id} style={{ fill: layerColour(z.layer) }} d={fillPath(fill)} />
+                <path
+                  key={`${z.id}-fill`}
+                  className={`zone-fill${off}`}
+                  data-zone-id={z.id}
+                  data-zone-fill={z.id}
+                  fillRule="evenodd"
+                  style={active ? { fill: layerColour(z.layer) } : { fill: `url("#${hatch}-${z.id}")`, fillOpacity: INACTIVE_ALPHA }}
+                  d={pourPath(pourOf(fill))}
+                />
               ),
             ];
           })}

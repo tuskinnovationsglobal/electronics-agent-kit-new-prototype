@@ -22,6 +22,7 @@ import { fit, visibleViewBox, type Size } from "../../viewport";
 import { Canvas2DRenderer, documentColour, SETTLE_MS } from "../canvas2d";
 import { RENDERER_KEY } from "../flag";
 import { BENCH_FOOTPRINTS, BENCH_SEGMENTS, benchmarkBoard, REFERENCE_BOARDS, referenceFourLayerFills, shieldBoard } from "../fixtures";
+import { denseAirwires, denseBoard, denseFills } from "../denseBoard";
 import { buildPcbScene } from "../pcbScene";
 import { viewTransform } from "../PcbSceneCanvas";
 import type { Scene, ViewTransform } from "../types";
@@ -44,13 +45,14 @@ function boardOf(id: string): Snapshot {
   if (name === "benchmark") return benchmarkBoard();
   // Looked at in the editor (no pixel baseline).
   if (name === "shield") return shieldBoard();
+  if (name === "dense-six") return denseBoard();
   const b = REFERENCE_BOARDS.find((x) => x.name === name);
   if (!b) throw new Error(`unknown board ${name}`);
   return b.build();
 }
 const airwiresOf = (name: string): [string, Point, Point][] | null =>
-  name.split("@")[0] === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
-const fillsOf = (name: string): FillView[] | null => (name.split("@")[0] === "ref-four-layer" ? referenceFourLayerFills() : null);
+  name.split("@")[0] === "dense-six" ? denseAirwires(denseBoard()) : name.split("@")[0] === "ref-four-layer" ? [["GND", { x: 15_000_000, y: 15_000_000 }, { x: 42_000_000, y: 22_000_000 }]] : null;
+const fillsOf = (name: string): FillView[] | null => (name.split("@")[0] === "dense-six" ? denseFills(denseBoard()) : name.split("@")[0] === "ref-four-layer" ? referenceFourLayerFills() : null);
 
 function sceneOf(snap: Snapshot, name: string): Scene {
   const order = stackLayers(snap.project.pcb.board.stackup).map((s) => s.layer);

@@ -25,6 +25,9 @@
     {"id":"s6-pad-link","do":"click","title":"S6: a listed pad is selected and zoomed to","selector":"ul[aria-label=\"Connected pads\"] button","text":"J1.3","expect":"section[aria-label=\"Properties\"] h3","expectText":"Pad J1.3"},
     {"id":"s6-fit","do":"menu","menu":"View","item":"Fit to view","title":"S6: Fit to view","shot":false},
     {"id":"s6-cycle-1","do":"click-board","at":[12,53.52],"title":"S6: a click on the F.Cu track inside J1's courtyard takes the track","expect":"section[aria-label=\"PCB view\"][data-net=\"CH1_IN\"]"},
-    {"id":"s6-cycle-2","do":"click-board","at":[12,53.52],"title":"S6: a second click there takes J1, the part under it","expect":"section[aria-label=\"Properties\"] h3","expectText":"Footprint J1"}
+    {"id":"s6-cycle-2","do":"click-board","at":[12,53.52],"title":"S6: a second click there takes J1, the part under it","expect":"section[aria-label=\"Properties\"] h3","expectText":"Footprint J1"},
+    {"id":"s6-cycle-status","do":"wait","title":"S6: the status bar says which of the objects there is selected","selector":"footer.status","text":"2 of "},
+    {"id":"s6-pour","do":"click-board","at":[26.3,7.7],"title":"S6: a click on the F.Cu pour selects it","expect":"section[aria-label=\"Properties\"] h3","expectText":"Zone GND"},
+    {"id":"s6-pour-state","do":"wait","title":"S6: Properties shows the engine's fill of it","selector":"section[aria-label=\"Properties\"] [data-field=\"fill-state\"] dd","text":"filled"}
   ]
 }

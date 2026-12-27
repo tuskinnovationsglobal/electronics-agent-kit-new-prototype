@@ -275,6 +275,7 @@ async function main() {
     ["ref-four-layer", "canvas"],
     ["ref-four-layer", "svg"],
     ["ref-dense", "canvas"],
+    ["dense-six", "canvas"],
     ["benchmark", "canvas"],
   ]) {
     await open(`?view=pcb&board=${board}&renderer=${renderer}`);
@@ -288,6 +289,15 @@ async function main() {
       const picked = typeof sel === "string" && sel.includes("R2");
       check.status = check.status === "PASS" && picked ? "PASS" : "FAIL";
       check.detail += `; click on R2 pad 1 → selection bar: ${sel === null ? "none" : JSON.stringify(sel.slice(0, 40))}`;
+    }
+    if (board === "dense-six") {
+      // On copper of the F.Cu pour with nothing over it: a click selects the pour.
+      const at = await cdp.eval("window.__qa.clientOf(75, 5)");
+      if (at) await click(at[0], at[1]);
+      const sel = await cdp.eval("window.__qa.selectionText()");
+      const picked = typeof sel === "string" && /zone/i.test(sel);
+      check.status = check.status === "PASS" && picked ? "PASS" : "FAIL";
+      check.detail += `; click on the pour → selection bar: ${sel === null ? "none" : JSON.stringify(sel.slice(0, 40))}`;
     }
     if (check.status !== "PASS") failed = true;
     results.picking.push(check);

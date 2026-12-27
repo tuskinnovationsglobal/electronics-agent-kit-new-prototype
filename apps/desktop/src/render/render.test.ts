@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { layerKey } from "../layers";
 import type { CopperLayer, FillView, Snapshot } from "../types";
 import { Canvas2DRenderer, diffBoxes, MAX_DIRTY_RECTS, SETTLE_MS, STALE_ZOOM_RANGE } from "./canvas2d";
-import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, referenceBasic, referenceFourLayer } from "./fixtures";
+import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, rectPolygons, referenceBasic, referenceFourLayer } from "./fixtures";
 import { GridIndex } from "./geometry";
 import { buildPcbScene, copperDrawOrder, INACTIVE_ALPHA, MULTI_LAYER_COLOUR, pcbLayers, type PcbSceneOptions } from "./pcbScene";
 import { PickIndex } from "./pick";
@@ -134,26 +134,28 @@ function sixLayer(): { snap: Snapshot; fills: FillView[] } {
   for (const [id, layer] of [["z_top", "top"], ["z_in1", { inner: 1 }], ["z_in3", { inner: 3 }], ["z_in4", { inner: 4 }]] as [string, CopperLayer][]) {
     snap.project.pcb.zones[id] = { ...z, id, layer };
     // Two halves with a gap from x = 14 to 16 mm.
-    fills.push({ zone_id: id, layer, net: "GND", islands: 2, removed_islands: 0, filled_area_mm2: 468, pitch: 100_000, rects: [[1e6, 1e6, 14e6, 19e6], [16e6, 1e6, 29e6, 19e6]] });
+    fills.push({ zone_id: id, layer, net: "GND", islands: 2, removed_islands: 0, filled_area_mm2: 468, pitch: 100_000, rects: [], polygons: rectPolygons([[1e6, 1e6, 14e6, 19e6], [16e6, 1e6, 29e6, 19e6]]) });
   }
   return { snap, fills };
 }
 const sixOpts = (o: Partial<PcbSceneOptions>) => opts(SIX, { colourOf: (l) => SIX_COLOURS[typeof l === "string" ? l : `in${l.inner}`], ...o });
 
-describe("zone fills: solid on the active layer only, nothing else tints the board", () => {
+describe("zone fills: solid on the active layer, hatched on the others", () => {
   const { snap, fills } = sixLayer();
   const zones = (o: Partial<PcbSceneOptions>, s = snap) => buildPcbScene(s, sixOpts({ fills, ...o })).objects.filter((ob) => ob.key.startsWith("zone:"));
   const filled = (o: Partial<PcbSceneOptions>, s = snap) =>
-    zones(o, s).flatMap((ob) => ob.ops.flatMap((op) => ("fill" in op && op.fill ? [`${ob.key} ${op.fill}`] : [])));
+    zones(o, s).flatMap((ob) => ob.ops.flatMap((op) => ("fill" in op && op.fill && !("hatch" in op) ? [`${ob.key} ${op.fill}`] : [])));
+  const hatched = (o: Partial<PcbSceneOptions>) => zones(o).flatMap((ob) => ob.ops.flatMap((op) => (op.t === "pour" && op.hatch !== undefined ? [`${ob.key} ${op.fill} ${op.hatch}`] : [])));
 
-  it("with F.Cu active only the F.Cu pour is filled; the three planes are dim outlines", () => {
+  it("with F.Cu active only the F.Cu pour is solid; the three planes are dim hatches, each its own way", () => {
     expect(filled({ activeLayer: "top" })).toEqual(["zone:z_top #c0392b"]);
+    expect(hatched({ activeLayer: "top" })).toEqual(["zone:z_in1 #c9a227 135", "zone:z_in3 #8a5cc6 112.5", "zone:z_in4 #d9743c 67.5"]);
     const planes = zones({ activeLayer: "top" }).filter((z) => z.key !== "zone:z_top");
     expect(planes).toHaveLength(3);
     // Dimmed once, by their layer.
     const alpha = new Map(pcbLayers(SIX, "top").map((l) => [l.key, l.alpha]));
     for (const p of planes) {
-      expect(p.ops).toEqual([expect.objectContaining({ t: "poly", alpha: 1 })]);
+      expect(p.ops).toEqual([expect.objectContaining({ t: "pour" }), expect.objectContaining({ t: "poly", alpha: 1 })]);
       expect(alpha.get(p.layerKey)).toBe(INACTIVE_ALPHA);
     }
   });
@@ -168,7 +170,10 @@ describe("zone fills: solid on the active layer only, nothing else tints the boa
     expect(filled({ activeLayer: "in1", fills: null })).toEqual([]);
     expect(filled({ activeLayer: "in1", fills: [] })).toEqual([]);
     expect(filled({ activeLayer: "in1", outlineView: true })).toEqual([]);
-    for (const o of [{ fills: null }, { outlineView: true }]) expect(zones({ activeLayer: "in1", ...o })).toHaveLength(4);
+    for (const o of [{ fills: null }, { outlineView: true }]) {
+      expect(zones({ activeLayer: "in1", ...o })).toHaveLength(4);
+      expect(hatched({ activeLayer: "in1", ...o })).toEqual([]);
+    }
   });
 
   it("a hidden layer and a deleted zone draw nothing at all", () => {
@@ -205,7 +210,7 @@ describe("zone fills: solid on the active layer only, nothing else tints the boa
     expect(pickAt(1, 5, { activeLayer: "in1", outlineView: true })).toEqual(plane);
   });
 
-  it("the backend fills the rectangles as one path and dims a stroke-only outline", () => {
+  it("the backend fills a pour as one path, hatches inside a clip, and dims a stroke-only outline", () => {
     const target = stubContext(600, 400);
     const alphas: number[] = [];
     const ctx = target.ctx;
@@ -219,8 +224,9 @@ describe("zone fills: solid on the active layer only, nothing else tints the boa
     r.setScene({ layers: [{ key: "L", order: 0, alpha: 1 }], objects: [top, { ...in1, ops: in1.ops.map((op) => ({ ...op, alpha: 0.5 }) as DrawOp) }].map((o) => ({ ...o, layerKey: "L" })), bounds: null });
     r.render({ x0: 0, y0: -20, scale: 20, width: 600, height: 400, dpr: 1 });
     expect(target.calls.filter((c) => c.fn === "fill")).toHaveLength(1);
-    expect(target.calls.filter((c) => c.fn === "rect")).toHaveLength(2);
-    expect(alphas).toEqual([1, 0.5]);
+    expect(target.calls.filter((c) => c.fn === "fill")[0].args).toEqual(["evenodd"]);
+    expect(target.calls.filter((c) => c.fn === "clip").map((c) => c.args)).toEqual([["evenodd"]]);
+    expect(alphas).toEqual([1, 0.5, 0.5]); // the solid pour's outline, then the hatch and its outline
   });
 });
 
@@ -322,7 +328,7 @@ describe("active layer on a 6-layer board: on top, opaque, in its Layers panel c
   it("picks the active layer's track over a part on another layer, and that part over a pour", () => {
     const s = referenceBasic();
     s.project.pcb.tracks.under = { id: "under", layer: "bottom", width: 200_000, a: { x: 8_000_000, y: 10_000_000 }, b: { x: 12_000_000, y: 10_000_000 }, net: "GND" };
-    const pour: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [[1e6, 1e6, 29e6, 19e6]] };
+    const pour: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [], polygons: rectPolygons([[1e6, 1e6, 29e6, 19e6]]) };
     const pk = new PickIndex(buildPcbScene(s, opts(["top", "bottom"], { activeLayer: "bottom", fills: [pour] })));
     const at = (y: number, activeLayer: string) => pk.pick(10, -y, { tol: 0.05, activeLayer })?.ref ?? null;
     expect(at(10, "top")).toEqual({ kind: "footprint", id: "fp_0" });

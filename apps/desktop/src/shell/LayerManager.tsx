@@ -7,6 +7,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { activeLayerOf, layerCountOptions, layerKey, layerName, stackLayers } from "../layers";
 import { COLOUR_PRESETS, type LayerView } from "../layerView";
+import { pourArea, pourOf } from "../render/pour";
 import type { Command, CopperLayer, FillView, Snapshot } from "../types";
 import { LayerStackDialog } from "./LayerStackDialog";
 import { stitchBlocked, zoneNets } from "./planes";
@@ -124,8 +125,8 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
                   className="zone-row"
                   data-zone-row={z.id}
                   data-layer={layerKey(z.layer)}
-                  data-fill-area={f ? f.filled_area_mm2.toFixed(1) : undefined}
-                  data-islands={f ? f.islands : undefined}
+                  data-fill-area={f ? pourArea(pourOf(f)).toFixed(1) : undefined}
+                  data-islands={f ? (f.polygons ?? []).length : undefined}
                   data-removed={f ? f.removed_islands : undefined}
                 >
                   <button type="button" className="grow" title="Select this zone in the PCB editor and make its layer active" onClick={() => view.pickZone(z.id, z.layer)}>
@@ -135,7 +136,7 @@ export function LayerManager({ snapshot, view, unrouted, edit, busy, fills = nul
                     {fills === null
                       ? "fill not computed yet"
                       : f
-                        ? `${f.filled_area_mm2.toFixed(1)} mm² · ${f.islands} island(s)${f.removed_islands ? ` · ${f.removed_islands} dead removed` : ""}`
+                        ? `${pourArea(pourOf(f)).toFixed(1)} mm² · ${(f.polygons ?? []).length} island(s)${f.removed_islands ? ` · ${f.removed_islands} dead removed` : ""}`
                         : "no fill (zone outline unusable)"}
                   </span>
                 </li>

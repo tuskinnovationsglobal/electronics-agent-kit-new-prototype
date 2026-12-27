@@ -8,6 +8,8 @@
 //   < the ACTIVE copper layer, opaque
 //   < multi-layer (through-hole pads, vias reaching the active layer) < multi-layer pad numbers
 //   < board outline < ratsnest < drill holes on top.
+// Pours: the active layer's are solid, the others' are thin hatch lines in their own direction, so the
+// planes under the layer being worked on are recognised without tinting the board.
 // Within one copper layer: zone < copper (tracks, SMD pads) < net names < pad numbers < silk
 // (courtyard, refdes; outer layers only).
 // Colour: tracks, SMD pads and zones use their layer's colour from the Layers panel (`colourOf`).
@@ -21,7 +23,7 @@ import { mm, toView } from "../viewport";
 import { boxDist, boxOfPts, grow, inBox, inRings, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
 import type { Box, DrawOp, Pt, RenderLayer, RenderObject, Scene } from "./types";
 import { dimensionDrawing, outlinePath, trackPath } from "./pcbObjects";
-import { filledAt } from "./pour";
+import { hatchAngle, pourAt, pourOf } from "./pour";
 
 export interface PcbSceneOptions {
   /** Copper layers in stack order, top first. */
@@ -39,8 +41,8 @@ export interface PcbSceneOptions {
   /** Outline view (slice C1): tracks, pads, vias and zones drawn as outlines, not filled. */
   outlineView?: boolean;
   /**
-   * Engine zone fills for this revision (slice E5): the copper the engine fill leaves (the DRC
-   * raster), drawn for the zones of the active layer only (`drawnFill`). Absent or null (not
+   * Engine zone fills for this revision (slice E5): the copper the engine fill leaves, solid on the
+   * active layer and hatched on the others (`drawnFill`). Absent or null (not
    * computed yet): every zone is its outline alone.
    */
   fills?: FillView[] | null;
@@ -124,42 +126,14 @@ export function pcbLayers(order: CopperLayer[], activeLayer: string): RenderLaye
 export const ZONE_LINE_MM = 0.08;
 
 /**
- * The fill a zone is drawn with, or null when only its outline is drawn. Both renderers use it: a
- * pour is solid only on the active copper layer, only once the engine has filled it, and never in
- * outline view. An unfilled zone, and any zone of another layer (an inner plane under the layer
- * being routed), leaves the board clear.
+ * The fill a zone is drawn and picked with, or null when it is only its outline: before the engine has
+ * filled it, when nothing is left of it, and in outline view. Both renderers use it, solid on the active
+ * copper layer and hatched on the others.
  */
-export function drawnFill(z: Zone, o: { activeLayer: string; outlineView?: boolean; fills?: FillView[] | null }): FillView | null {
-  if (o.outlineView || layerKey(z.layer) !== o.activeLayer) return null;
+export function drawnFill(z: Zone, o: { outlineView?: boolean; fills?: FillView[] | null }): FillView | null {
+  if (o.outlineView) return null;
   const f = o.fills?.find((x) => x.zone_id === z.id);
-  return f && f.rects.length > 0 ? f : null;
-}
-
-/** A fill rectangle `[x0, y0, x1, y1]` (board nm) as its four view corners. */
-export function rectPts([x0, y0, x1, y1]: [number, number, number, number]): Pt[] {
-  return [toView({ x: x0, y: y0 }), toView({ x: x1, y: y0 }), toView({ x: x1, y: y1 }), toView({ x: x0, y: y1 })];
-}
-
-/** A fill rectangle as a view box. */
-function rectBox(r: [number, number, number, number]): Box {
-  return boxOfPts(rectPts(r));
-}
-
-/** A fill as one SVG path (one subpath per rectangle), in view mm. */
-export function fillPath(f: FillView): string {
-  return f.rects
-    .map((r) => {
-      const [[ax, ay], , [cx, cy]] = rectPts(r);
-      return `M${ax} ${ay}H${cx}V${cy}H${ax}Z`;
-    })
-    .join("");
-}
-
-/** Content signature of a fill (rectangle count plus a running hash of the corners). */
-function fillSig(f: FillView): string {
-  let h = 0;
-  for (const r of f.rects) for (const v of r) h = (h * 31 + v / f.pitch) | 0;
-  return `${f.pitch}:${f.rects.length}:${h}`;
+  return f && pourOf(f).rings.length > 0 ? f : null;
 }
 
 /** Text that reads left to right: track angle folded into (-90°, 90°]. */
@@ -178,30 +152,31 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   const allCopper = o.order.map(layerKey);
 
   // Zones (pours sit under the copper of their layer). A zone is its outline; its engine fill is
-  // drawn, and picked, only where `drawnFill` says so, so nothing else ever tints the board. Off the
-  // active layer the outline is dimmed with the rest of its layer (`INACTIVE_ALPHA`).
+  // drawn, and picked, only where `drawnFill` says so. Off the active layer both the outline and the
+  // hatch are dimmed with the rest of their layer (`INACTIVE_ALPHA`).
   for (const z of Object.values(pcb.zones)) {
     if (!shown(z.layer)) continue;
     const pts = z.outline.map(toView);
     const c = o.colourOf(z.layer);
     const lk = layerKey(z.layer);
     const fill = drawnFill(z, o);
-    const rects = (fill?.rects ?? []).map(rectBox);
+    const pour = fill && pourOf(fill);
+    const hatch = lk === o.activeLayer ? undefined : hatchAngle(allCopper.indexOf(lk));
     const ops: DrawOp[] = [];
-    if (rects.length) ops.push({ t: "rects", rects, fill: c });
+    if (pour) ops.push({ t: "pour", pour, fill: c, ...(hatch === undefined ? {} : { hatch }) });
     ops.push({ t: "poly", pts, stroke: c, lineWidth: ZONE_LINE_MM, alpha: 1 });
     objects.push({
       key: `zone:${z.id}`,
       ref: { kind: "zone", id: z.id },
       layerKey: `${lk}:zone`,
-      // Everything drawn is inside the box (the raster may pass the outline by under one cell), so
+      // Everything drawn is inside the box (the fill may pass the outline by under one cell), so
       // the dirty rectangle of a removed zone clears all of it.
       bbox: boxOfPts(pts, Math.max(ZONE_LINE_MM / 2, fill ? mm(fill.pitch) : 0)),
-      hit: (x, y, tol) => polyEdgeDist(pts, x, y) <= tol || (fill !== null && filledAt(fill, x, y)),
+      hit: (x, y, tol) => polyEdgeDist(pts, x, y) <= tol || (pour !== null && pourAt(pour, x, y)),
       pathPts: pts,
       pickLayers: [lk],
       ops,
-      sig: `${pts.join(";")}|${c}|fill:${fill ? fillSig(fill) : "none"}`,
+      sig: `${pts.join(";")}|${c}|fill:${pour ? `${pour.sig}|${hatch ?? "solid"}` : "none"}`,
     });
   }
 

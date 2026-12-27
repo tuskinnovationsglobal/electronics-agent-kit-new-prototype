@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rectPolygons } from "./render/fixtures";
 import type { EditCtx } from "./EditContext";
 import { fixture } from "./fixture.test-data";
 import { layerColour, stackLayers } from "./layers";
@@ -11,7 +12,7 @@ import { onPcbSelection, pcbSelection, requestPcbReveal, resetPcbProbe, type Pcb
 import { PcbView, pcbBounds } from "./PcbView";
 import { Canvas2DRenderer } from "./render/canvas2d";
 import { setCanvas2dAvailableForTests } from "./render/flag";
-import { netMarks, netObjects } from "./render/netHighlight";
+import { LIT_POUR_ALPHA, netMarks, netObjects } from "./render/netHighlight";
 import { buildPcbScene } from "./render/pcbScene";
 import { PickIndex } from "./render/pick";
 import { sixLayerAirwires, sixLayerBoard } from "./render/sixLayer";
@@ -78,7 +79,7 @@ const stack = (s: Snapshot, x: number, y: number, tol = 0.1, activeLayer = "top"
 function poured(): { s: Snapshot; fills: FillView[] } {
   const s = board();
   s.project.pcb.zones.pour = { id: "pour", layer: "top", net: "GND", outline: [pt(0, 0), pt(30, 0), pt(30, 20), pt(0, 20)], clearance: nm(0.3) };
-  return { s, fills: [{ zone_id: "pour", layer: "top", net: "GND", islands: 2, removed_islands: 1, filled_area_mm2: 512.25, pitch: nm(0.1), rects: [[nm(0.5), nm(0.5), nm(29.5), nm(19.5)]] }] };
+  return { s, fills: [{ zone_id: "pour", layer: "top", net: "GND", islands: 1, removed_islands: 1, filled_area_mm2: 0, pitch: nm(0.1), rects: [], polygons: rectPolygons([[nm(0.5), nm(0.5), nm(29.5), nm(19.5)]]) }] };
 }
 
 describe("order of a click over a pour", () => {
@@ -281,8 +282,8 @@ describe("pours", () => {
     expect(field("priority")).toMatch(/^fixed by the engine/);
     expect(field("min-width")).toBe("0.100 mm (the narrowest track allowed)");
     expect(field("thermal")).toBe("thermal relief: 0.300 mm gap, up to 4 spokes of 0.250 mm");
-    expect(field("fill-area")).toBe("512.25 mm²");
-    expect(field("fill-state")).toBe("filled: 2 islands; 1 island removed: no GND copper of this layer touches it");
+    expect(field("fill-area")).toBe("551.00 mm²");
+    expect(field("fill-state")).toBe("filled: 1 island; 1 island removed: no GND copper of this layer touches it");
     fireEvent.change(box.getByLabelText("Layer"), { target: { value: "in1" } });
     fireEvent.click(box.getByRole("button", { name: "Delete this zone" }));
     expect(sent).toEqual([{ type: "EditZone", zone_id: "pour", layer: { inner: 1 } }, { type: "DeleteZone", zone_id: "pour" }]);
@@ -293,8 +294,8 @@ describe("pours", () => {
     const z = s.project.pcb.zones.pour;
     expect(fillState(z, null).state).toMatch(/^not known yet/);
     expect(fillState(z, []).state).toMatch(/^unfilled: the zone outline/);
-    expect(fillState(z, [{ ...fills[0], rects: [], islands: 0, removed_islands: 2 }]).state).toBe("unfilled: 2 islands removed: no GND copper of this layer touches them");
-    expect(fillState(z, [{ ...fills[0], rects: [], islands: 0, removed_islands: 0 }]).state).toMatch(/leaves no room$/);
+    expect(fillState(z, [{ ...fills[0], polygons: [], islands: 0, removed_islands: 2 }]).state).toBe("unfilled: 2 islands removed: no GND copper of this layer touches them");
+    expect(fillState(z, [{ ...fills[0], polygons: [], islands: 0, removed_islands: 0 }]).state).toMatch(/leaves no room$/);
   });
 
   it("a part over a pour is still dragged by its body", () => {
@@ -386,13 +387,19 @@ describe("net details", () => {
 describe("net highlight", () => {
   const keys = (s: Snapshot, net: string, active = "top") => netObjects(sceneOf(s, active), s, net).map((o) => o.key);
 
-  it("covers tracks on every layer, vias, pads, zone outlines and airwires, whichever layer is active", () => {
+  it("covers tracks on every layer, vias, pads, pours and airwires, whichever layer is active", () => {
     const s = board();
     s.project.pcb.zones.z_bus = { ...s.project.pcb.zones.zon_1, id: "z_bus", layer: { inner: 2 }, net: "BUS" };
     for (const active of ["top", "in2", "bottom"])
       expect(keys(s, "BUS", active).sort()).toEqual(["airwire:0:BUS", "pad:fp_j1:1", "track:bus_arc", "track:bus_in1", "track:bus_top", "via:bus_via", "viadrill:bus_via", "zone:z_bus"]);
     const zone = netObjects(sceneOf(s, "in2"), s, "BUS").find((o) => o.key === "zone:z_bus")!;
-    expect(zone.ops).toEqual([expect.objectContaining({ t: "poly", fill: undefined, alpha: 1 })]);
+    expect(zone.ops).toEqual([expect.objectContaining({ t: "poly", alpha: 1 })]);
+    // Filled: the copper is lit too, light where it is solid so that the route in it stays readable.
+    const p = poured();
+    const lit = (active: string) => netObjects(sceneOf(p.s, active, [], AIR, p.fills), p.s, "GND").find((o) => o.key === "zone:pour")!.ops[0];
+    expect(lit("top")).toMatchObject({ t: "pour", alpha: LIT_POUR_ALPHA });
+    expect(lit("in1")).toMatchObject({ t: "pour", hatch: 45 });
+    expect(lit("in1")).not.toHaveProperty("alpha");
     expect(netMarks(netObjects(sceneOf(s), s, "BUS"))).toHaveLength(7); // all but the drill hole
   });
 

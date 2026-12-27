@@ -243,8 +243,8 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-dim); b
 .label.power text { fill: var(--c-power); }
 .no-connect { stroke: var(--err); stroke-width: 0.25; fill: none; }
 .board { fill: var(--c-board); stroke: var(--c-edge); stroke-width: 0.15; }
-/* A zone is its outline only; the copper drawn is the engine fill (E5, DRC raster), a path of its
-   own that exists on the active layer only. Nothing else tints the board. */
+/* A zone is its outline; the copper drawn is the engine fill (E5), a path of its own: solid on the
+   active layer, hatched on the others. Nothing else tints the board. */
 .zone { fill: none; stroke-width: 0.08; }
 /* Schema v4 PCB objects (ADR-0042): cut-outs are holes in the board fill; regions are tinted, dashed
    outlines (keep-outs stronger); text and dimensions follow their layer (documentation is muted). */

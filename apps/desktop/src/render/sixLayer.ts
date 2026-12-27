@@ -5,6 +5,7 @@
 // simplified stand-ins.
 import type { CopperLayer, FillView, PadGeom, Point, Snapshot, Track, Via, Zone } from "../types";
 import { layerKey } from "../layers";
+import { cellPolygons } from "./denseBoard";
 import { segDist } from "./geometry";
 import type { Pt } from "./types";
 import data from "./sixLayerScope.json";
@@ -209,7 +210,12 @@ export function sixLayerFills(s: Snapshot): FillView[] {
       }
     }
     const area = rects.reduce((t, r) => t + ((r[2] - r[0]) / MM) * ((r[3] - r[1]) / MM), 0);
-    return { zone_id: z.id, layer: z.layer, net: z.net, islands: rects.length ? 1 : 0, removed_islands: rects.length ? 0 : 1, filled_area_mm2: area, pitch: nm(PITCH), rects };
+    const [cols, rows] = [Math.round((x1 - x0) / PITCH), Math.round((y1 - y0) / PITCH)];
+    const cells = new Uint8Array(cols * rows);
+    const cell = (v: number, from: number) => Math.round((v / MM - from) / PITCH);
+    for (const [ax, ay, bx] of rects) cells.fill(1, cell(ay, y0) * cols + cell(ax, x0), cell(ay, y0) * cols + cell(bx, x0));
+    const polygons = cellPolygons(cells, cols, rows, { x: nm(x0), y: nm(y0) }, nm(PITCH));
+    return { zone_id: z.id, layer: z.layer, net: z.net, islands: polygons.length, removed_islands: rects.length ? 0 : 1, filled_area_mm2: area, pitch: nm(PITCH), rects, polygons };
   });
 }
 
