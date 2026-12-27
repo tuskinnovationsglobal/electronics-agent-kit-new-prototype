@@ -29,14 +29,6 @@ pub(crate) fn rule_info() -> RuleInfo {
 fn share(fill: &ZoneFill, via: &CopperItem) -> f64 {
     const STEPS: i64 = 20;
     let at = via.shape.bbox().center();
-    let filled = |q: Point| {
-        let (x, y) = (q.x - fill.origin.x, q.y - fill.origin.y);
-        if x < 0 || y < 0 {
-            return false;
-        }
-        let (c, r) = ((x / fill.pitch) as usize, (y / fill.pitch) as usize);
-        c < fill.cols && r < fill.rows && fill.cells[r * fill.cols + c] != 0
-    };
     let step = via.shape.radius / STEPS as f64;
     let (mut on, mut all) = (0u32, 0u32);
     for i in -STEPS..=STEPS {
@@ -49,7 +41,7 @@ fn share(fill: &ZoneFill, via: &CopperItem) -> f64 {
                 at.x + (step * i as f64) as i64,
                 at.y + (step * k as f64) as i64,
             );
-            on += u32::from(filled(q));
+            on += u32::from(fill.has_copper(q));
         }
     }
     f64::from(on) / f64::from(all)

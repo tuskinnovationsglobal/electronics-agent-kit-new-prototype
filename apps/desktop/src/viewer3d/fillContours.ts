@@ -1,4 +1,5 @@
-// Smooth outlines of an engine zone fill (ADR-0086). The engine hands a fill over as rectangles on a
+// Smooth outlines of an engine zone fill (ADR-0086), for a host that does not send the polygons of the
+// fill (ADR-0136). Such a host hands a fill over as rectangles on a
 // square raster; drawn as they are, every slanted pour edge is a staircase. This joins the midpoints
 // of the raster's boundary edges (marching squares), so steps become straight slopes while no point
 // moves by more than half a cell. Drawing only: DRC keeps reading the cells.

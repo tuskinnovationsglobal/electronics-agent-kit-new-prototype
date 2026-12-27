@@ -30,6 +30,12 @@
   - `FillView` (the `zone_fills` of the `connectivity` IPC and the `fill_views` of `board_geometry`) gets
     `polygons: [{ outer: [[x, y], ...], holes: [[[x, y], ...], ...] }]` in board nm: outer edges counter-clockwise,
     holes clockwise (Y up), each ring closed from its last corner to its first. `rects` stays until its readers moved.
-- **Steps:** this change adds the polygons beside the cells. The readers follow: Gerber, board picture, DRC and
-  connectivity. Until then DRC and the Gerber files still use the cells.
+- **Readers:** the polygons came first, beside the cells; every reader then moved to them. DRC, connectivity, the board
+  picture, the 3D view and the Gerber files use the same `ZoneFill::pieces`.
+  - **Gerber:** one G36 region per piece, with the corners unchanged. A region has no holes, so a horizontal slit of no
+    width joins each hole to the ring on its left (`Piece::cut_open`). Clear polarity was rejected: it would erase the
+    copper of another pour drawn before.
+  - **The cells are a sampling of the polygons**, kept for the current and resistance solvers, stitching and the router,
+    which need a mesh. Where copper is narrower than a cell the parts of a piece are joined by a stored link, so the
+    mesh is connected exactly where the polygons are. `FillView.rects` comes from these cells, for the old canvas only.
 - **Consequences:** a new dependency (`i_overlay` with `i_float`, `i_shape`, `i_key_sort`, `i_tree` and `libm`).

@@ -124,7 +124,7 @@ pub(crate) fn copper_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> 
 }
 
 /// DRC-034 for zone fills: filled copper closer than `min` to a slot or non-plated hole, measured
-/// to the filled cells the Gerber emits. The fill keeps this distance itself, so a finding means
+/// to the polygons the Gerber emits. The fill keeps this distance itself, so a finding means
 /// that it failed to.
 pub(crate) fn fill_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> {
     let g = b.geo;
@@ -133,7 +133,7 @@ pub(crate) fn fill_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> {
     if !g.holes.iter().any(|h| special(&h)) {
         return f;
     }
-    for (fill, rects) in g.fills.iter().zip(&b.rects) {
+    for fill in &g.fills {
         let whole = focus.has(&fill.zone_id);
         for h in g.holes.iter().filter(special) {
             if h.plated && !h.net.is_empty() && h.net == fill.net {
@@ -142,7 +142,7 @@ pub(crate) fn fill_to_hole(b: &Board, focus: &Focus, min: Nm) -> Vec<Finding> {
             if !whole && !focus.has(&h.object_id) {
                 continue;
             }
-            if let Some((d, _)) = rects.nearest(&h.shape(), min as f64 - 1.0) {
+            if let Some((d, _)) = fill.edges.nearest(&h.shape(), min as f64 - 1.0) {
                 f.push(
                     finding(
                         "DRC-034",

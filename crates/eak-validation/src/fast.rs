@@ -8,7 +8,7 @@
 
 use crate::drc::core_to_ring;
 use crate::holes;
-use crate::insulation::{FillRects, Need, Voltages};
+use crate::insulation::{Need, Voltages};
 use crate::report::{finding, Finding, Severity::*};
 use eak_core::budget::{checkpoint, part};
 use eak_core::geom::{point_in_polygon, point_segment_distance, polygon_self_intersects, to_mm};
@@ -70,8 +70,6 @@ pub(crate) struct Board<'a> {
     pub(crate) classes: Vec<ObjectClass>,
     /// Indices of the copper of each object.
     pub(crate) of: HashMap<&'a str, Vec<usize>>,
-    /// The filled rectangles of each fill.
-    pub(crate) rects: Vec<FillRects>,
 }
 
 fn mm(v: f64) -> String {
@@ -118,7 +116,6 @@ impl<'a> Board<'a> {
             boxes: items.iter().map(|i| i.shape.bbox()).collect(),
             classes: items.iter().map(|i| copper::object_class(p, i)).collect(),
             of,
-            rects: geo.fills.iter().map(FillRects::new).collect(),
         }
     }
 
@@ -428,13 +425,13 @@ pub(crate) fn drills(b: &Board, focus: &Focus, f: &mut Vec<Finding>) {
     }
 }
 
-/// DRC-032: zone fills of different nets, measured between the filled cells the Gerber emits
+/// DRC-032: zone fills of different nets, measured between the polygons the Gerber emits
 /// (ADR-0070). The fill already keeps this distance, so a finding means that it failed to.
 pub(crate) fn fill_pairs(board: &Board, focus: &Focus, f: &mut Vec<Finding>) {
     let (p, fills) = (board.p, &board.geo.fills);
     for (i, a) in fills.iter().enumerate() {
         checkpoint();
-        for (j, b) in fills.iter().enumerate().skip(i + 1) {
+        for b in &fills[i + 1..] {
             if a.layer != b.layer || a.net == b.net {
                 continue;
             }
@@ -446,9 +443,8 @@ pub(crate) fn fill_pairs(board: &Board, focus: &Focus, f: &mut Vec<Finding>) {
                 continue;
             };
             let req = copper::zone_clearance(&board.voltages.c, za, zb);
-            let copper = ((a, &board.rects[i].all[..]), (b, &board.rects[j].all[..]));
             let limit = (req - 1.0).max(0.0);
-            let Some((gap, at)) = copper::rects_gap(copper.0, copper.1, limit) else {
+            let Some((gap, at)) = copper::fill_gap(a, b, limit) else {
                 continue;
             };
             let what = if gap <= 0.0 {

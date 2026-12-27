@@ -307,3 +307,24 @@ fn a_board_of_three_metres_is_filled() {
     let near = lines(&f.pieces).into_iter().map(|l| off(&v, l));
     assert!(near.fold(f64::INFINITY, f64::min) >= GAP);
 }
+
+/// Formats without holes get one closed line; the slits between the rings must not cost area.
+#[test]
+fn a_piece_cut_open_is_one_line_with_the_same_area() {
+    let mut p = board();
+    for (k, at) in [(8.0, 8.0), (12.0, 8.0), (10.0, 8.0), (10.0, 13.0), (5.0, 13.0)]
+        .into_iter()
+        .enumerate()
+    {
+        via(&mut p, &format!("v{k}"), "SIG", at);
+    }
+    let f = raw(&p);
+    let piece = &f.pieces[0];
+    assert_eq!(piece.holes.len(), 5);
+    let line = piece.cut_open();
+    let corners: usize = piece.rings().map(Vec::len).sum();
+    // For each hole both ends of its slit, and its first corner once more.
+    assert_eq!(line.len(), corners + 3 * 5);
+    let area = eak_core::geom::polygon_area2(&line) as f64 / 2e12;
+    assert!((area - piece.area_mm2()).abs() < 1e-6, "{area}");
+}

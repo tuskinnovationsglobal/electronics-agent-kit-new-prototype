@@ -170,32 +170,13 @@ fn for_pads(p: &Project, layer: CopperLayer, mut f: impl FnMut(Point, PadShape, 
 
 pub fn copper_layer(p: &Project, layer: CopperLayer) -> String {
     let mut w = Writer::new();
-    // Zones: emit the raster fill (with thermal reliefs) as merged horizontal runs.
+    // Zones: each piece of copper is one region with the very corners DRC checks (ADR-0136).
+    // Slits join the holes to the outline, so the image has one polarity and no order.
     let items = copper::items(p);
     let fills = copper::fill_zones(p, &items);
     for fill in fills.iter().filter(|f| f.layer == layer) {
-        for r in 0..fill.rows {
-            let mut c = 0;
-            while c < fill.cols {
-                if fill.cells[r * fill.cols + c] == 0 {
-                    c += 1;
-                    continue;
-                }
-                let start = c;
-                while c < fill.cols && fill.cells[r * fill.cols + c] != 0 {
-                    c += 1;
-                }
-                let x0 = fill.origin.x + start as Nm * fill.pitch;
-                let x1 = fill.origin.x + c as Nm * fill.pitch;
-                let y0 = fill.origin.y + r as Nm * fill.pitch;
-                let y1 = y0 + fill.pitch;
-                w.region(&[
-                    Point::new(x0, y0),
-                    Point::new(x1, y0),
-                    Point::new(x1, y1),
-                    Point::new(x0, y1),
-                ]);
-            }
+        for piece in fill.pieces.iter() {
+            w.region(&piece.cut_open());
         }
     }
     for_pads(p, layer, |at, shape, pw, ph, pad| {

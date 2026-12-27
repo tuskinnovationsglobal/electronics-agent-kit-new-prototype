@@ -174,7 +174,7 @@ fn cut_off<'a>(
 /// Pieces of the plane that border the clearance hole of `it`.
 fn pieces(fill: &ZoneFill, it: &CopperItem, clearance: f64, out: &mut BTreeSet<u32>) {
     let mut around = it.shape.clone();
-    // The fill keeps 0.71 cells more than the clearance; the next cells are plane.
+    // Beside the hole, or past a web that was too narrow to be kept.
     around.radius += clearance + 2.8 * fill.pitch as f64;
     out.extend(fill.islands_touching(&around));
 }
@@ -199,7 +199,6 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, focus: &Focus, f: &mut Vec
         let own =
             |i: &&CopperItem| i.kind == ItemKind::Via && i.layer == fill.layer && i.net == fill.net;
         let own: Vec<&CopperItem> = geo.copper.iter().filter(own).collect();
-        let mut area: BTreeMap<u32, usize> = BTreeMap::new();
         for run in runs(&holes, clearance, &zone.outline) {
             let ring: Vec<&CopperItem> = run.iter().map(|i| holes[*i]).collect();
             if !around(&ring, clearance).is_some_and(|area| focus.meets(&area)) {
@@ -238,13 +237,8 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, focus: &Focus, f: &mut Vec
             let mut sides = BTreeSet::new();
             run.iter()
                 .for_each(|i| pieces(fill, holes[*i], clearance, &mut sides));
-            if area.is_empty() {
-                for k in fill.cells.iter().filter(|k| **k != 0) {
-                    *area.entry(*k).or_default() += 1;
-                }
-            }
-            let cell = to_mm(fill.pitch).powi(2);
-            sides.retain(|k| area.get(k).copied().unwrap_or(0) as f64 * cell >= MIN_PIECE_MM2);
+            let area = |k: &u32| fill.pieces.get(*k as usize - 1).map_or(0.0, |x| x.area_mm2());
+            sides.retain(|k| area(k) >= MIN_PIECE_MM2);
             // Another pour of the net on the layer can bridge the cut.
             let bridged = geo
                 .fills

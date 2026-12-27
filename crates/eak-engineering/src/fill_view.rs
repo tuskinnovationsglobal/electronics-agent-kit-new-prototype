@@ -1,5 +1,4 @@
-//! Zone fills as the editor draws them (slice E5, AD-6): the cells [`copper::fill_zone`] leaves
-//! filled, the same raster DRC and connectivity use, merged into axis-aligned rectangles.
+//! Zone fills as the editor draws them (slice E5, AD-6): the polygons DRC and connectivity use.
 //! Derived on request from the IR (which stores only the zone outline); never stored.
 
 use crate::copper::{self, ZoneFill};
@@ -19,13 +18,13 @@ pub struct FillView {
     /// Islands dropped as dead copper (not drawn).
     pub removed_islands: u32,
     pub filled_area_mm2: f64,
-    /// Raster pitch of the fill in nm.
+    /// Pitch of `rects` in nm.
     pub pitch: Nm,
-    /// Filled copper as `[x0, y0, x1, y1]` rectangles (x0 < x1, y0 < y1) that tile exactly the
-    /// filled cells: no overlap, no gap.
+    /// The copper sampled on a grid, as `[x0, y0, x1, y1]` rectangles (x0 < x1, y0 < y1) without
+    /// overlap. Only for readers that do not know `polygons` yet.
     pub rects: Vec<[Nm; 4]>,
     /// The filled copper as polygons with holes, one per connected piece (ADR-0136): what to draw,
-    /// pick and export. `rects` stays until every reader has moved here.
+    /// pick and measure.
     #[serde(default)]
     pub polygons: Vec<FillPolygon>,
 }

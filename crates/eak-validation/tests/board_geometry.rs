@@ -6,7 +6,7 @@
 use eak_core::{CopperLayer, FootprintInstance, Nm, Point, Project, Rotation, Side, Track, Zone};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::ItemKind;
-use eak_engineering::fill_view::{self, FillView};
+use eak_engineering::fill_view::{self, FillRing, FillView};
 use eak_validation::drc;
 
 /// 20 × 20 mm board: header J1 at (10, 10) with pin 1 on GND inside a bottom GND zone, and a
@@ -72,9 +72,13 @@ fn drawn_fills(g: &BoardGeometry) -> Vec<FillView> {
 }
 
 fn drawn_at(f: &FillView, q: Point) -> bool {
-    f.rects
+    let inside = |ring: &FillRing| {
+        let ring: Vec<Point> = ring.iter().map(|c| Point::new(c[0], c[1])).collect();
+        point_in_polygon(q, &ring)
+    };
+    f.polygons
         .iter()
-        .any(|[x0, y0, x1, y1]| (*x0..*x1).contains(&q.x) && (*y0..*y1).contains(&q.y))
+        .any(|x| inside(&x.outer) && !x.holes.iter().any(inside))
 }
 
 /// Per spoke (+X, +Y, -X, -Y) of pad J1.1: whether the drawn fill has copper half-way across the
@@ -110,7 +114,7 @@ fn drc_and_the_drawn_fill_agree_across_a_clearance_edit() {
         assert_eq!(report, drc::run(&p));
         // The payload's fill is DRC's fill (and an independent recomputation agrees).
         let fill = g.fill("z").expect("zone fills");
-        assert_eq!(drawn_fills(&g)[0].rects, fill_view::rects_of(fill));
+        assert_eq!(drawn_fills(&g)[0], fill_view::view_of(fill));
         assert_eq!(drawn_fills(&g), fill_view::fill_views(&p));
         // Spoke by spoke: DRC's relief state is what the drawn copper shows.
         let relief = fill
