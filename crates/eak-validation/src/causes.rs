@@ -129,13 +129,37 @@ const ONE_PER_NET: [&str; 2] = ["DRC-004", "ERC-034"];
 
 // ---- where a finding belongs
 
-/// Fills in the net and the sheet of each finding from the project.
+/// Checks whose findings have a place on the board; those of the others lie on a sheet.
+const ON_BOARD: [&str; 3] = ["DRC-", "DFM-", "MECH-"];
+
+/// The floorplan zone a finding lies in: by its place, else by the part, via or track it names.
+fn floor_zone_of(p: &Project, f: &Finding) -> Option<String> {
+    if p.pcb.floor_zones.is_empty() || !ON_BOARD.iter().any(|c| f.rule_id.starts_with(c)) {
+        return None;
+    }
+    let named = |at: Point| p.floor_zone_at(at).map(|z| z.name.clone());
+    let place = |id: &Id| {
+        let part = p.pcb.footprints.get(id).map(|x| x.position);
+        let via = || p.pcb.vias.get(id).map(|v| v.position);
+        let track = || p.pcb.tracks.get(id).map(|t| t.a);
+        part.or_else(via).or_else(track)
+    };
+    match f.location {
+        Some(at) => named(at),
+        None => f.objects.iter().filter_map(place).find_map(named),
+    }
+}
+
+/// Fills in the net, the sheet and the floorplan zone of each finding from the project.
 pub(crate) fn locate(p: &Project, findings: &mut [Finding]) {
     let by_key = LazyCell::new(|| open_nets(p));
     let nl = LazyCell::new(|| netlist::build(p));
     for f in findings {
         if f.trace.zone.is_none() {
             f.trace.zone = f.objects.iter().find_map(|id| sheet_of(p, id));
+        }
+        if f.trace.floor_zone.is_none() {
+            f.trace.floor_zone = floor_zone_of(p, f);
         }
         if f.trace.net.is_some() {
             continue;

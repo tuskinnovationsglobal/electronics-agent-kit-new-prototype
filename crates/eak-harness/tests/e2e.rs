@@ -442,6 +442,55 @@ fn cli_renders_the_schematic_and_reports_its_readability() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// `eak converter-output` from the command line: its arguments are read, and without a person at a
+/// terminal nothing is recorded (ADR-0130).
+#[test]
+fn cli_converter_output_reads_its_arguments_and_needs_a_person() {
+    let root = temp_dir("converter-output");
+    let dir = root.join("c.eak");
+    let (code, v) = eak(&dir, &["new", dir.to_str().unwrap(), "Converter"]);
+    assert_eq!(code, 0, "{v}");
+    let place = json!({"type": "PlaceSymbol", "component_id": "LMR33630_HSOIC-8", "position": {"x": 101600000, "y": 101600000}});
+    let revision = rev(&exec(&dir, 0, place));
+    let run = |args: &[&str]| {
+        // No standard input, as for a program that calls it.
+        let out = Command::new(env!("CARGO_BIN_EXE_eak"))
+            .arg("--project")
+            .arg(&dir)
+            .arg("converter-output")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        let shown = String::from_utf8_lossy(&out.stdout).to_string();
+        (out.status.code().unwrap_or(-1), said, shown)
+    };
+    for few in [&[][..], &["U1"][..]] {
+        let (code, said, shown) = run(few);
+        assert_ne!(code, 0);
+        assert!(
+            format!("{said}{shown}").contains("<REFDES> <NET|none>"),
+            "{said}{shown}"
+        );
+    }
+    let (code, said, _) = run(&["U9", "VOUT"]);
+    assert_eq!(code, 1);
+    assert!(said.contains("there is no part U9"), "{said}");
+    for (net, what) in [
+        ("VOUT", "VOUT is the output of U1"),
+        ("none", "forgets the declared output of U1"),
+    ] {
+        let (code, said, shown) = run(&["U1", net]);
+        assert_eq!(code, 1, "{said}");
+        assert!(shown.contains(what), "{shown}");
+        assert!(said.contains("needs an interactive terminal"), "{said}");
+    }
+    let (_, v) = eak(&dir, &["info"]);
+    assert_eq!(rev(&v), revision, "{v}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// An agent draws the board and gets pictures it can open (ADR-0085); the design stays as it is.
 #[test]
 fn cli_renders_the_board_and_the_schematic_as_png() {

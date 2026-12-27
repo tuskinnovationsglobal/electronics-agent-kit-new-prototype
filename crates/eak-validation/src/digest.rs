@@ -23,7 +23,10 @@ pub struct Query {
     pub rules: Vec<String>,
     pub net: Option<String>,
     pub owner: Option<String>,
+    /// The schematic sheet.
     pub zone: Option<String>,
+    /// The floorplan zone of the board.
+    pub floor_zone: Option<String>,
     pub introduced_since: Option<u64>,
     /// A rule id: print whole what it could not judge.
     pub not_evaluated: Option<String>,
@@ -66,6 +69,7 @@ impl Query {
             net: text("net")?,
             owner: text("owner")?,
             zone: text("zone")?,
+            floor_zone: text("floor_zone")?,
             introduced_since,
             not_evaluated: text("not_evaluated")?.map(|r| r.to_uppercase()),
         })
@@ -103,6 +107,7 @@ impl Query {
             && same(&self.cause, &[&t.cause])
             && same(&self.net, &[&t.net, &t.other_net])
             && same(&self.zone, &[&t.zone])
+            && same(&self.floor_zone, &[&t.floor_zone])
             && (self.rules.is_empty() || self.rules.contains(&f.rule_id))
     }
 }
