@@ -725,6 +725,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
     const n = pcbNet ? netInfo(snapshot, pcbNet, conn && conn.revision === revision ? conn.ratsnest : null) : null;
     return n ? [pcbSel?.pad, netShort(n)].filter(Boolean).join(" · ") : null;
   }, [snapshot, conn, pcbNet, pcbSel?.pad]);
+  const pcbCycle = ctx === "pcb" && pcbSel?.cycle ? `${pcbSel.cycle.n} of ${pcbSel.cycle.of} here` : null;
   // A pick on the PCB shows its details: Properties replaces the tab in front, and a closed right
   // panel opens, unless the user closed it with a selection showing (then it stays closed until
   // they open it again).
@@ -1498,7 +1499,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
             ) : rightTab === "layers" ? (
               <LayerManager snapshot={snapshot} view={layerView} unrouted={conn && conn.revision === revision ? conn.ratsnest.length : null} edit={edit.execute} busy={busy} fills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} />
             ) : (
-              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} onPin={goToPin} onNet={shareNet} probe={editorCtx ? { label: ctx === "pcb" ? "Show in schematic" : "Show on PCB", state: jump.enabled(), run: jump.run } : undefined} />
+              <Inspector snapshot={snapshot} docId={activeKind === "view" ? null : activeId} selected={selected} pcb={ctx === "pcb"} edit={edit} airwires={conn && conn.revision === revision ? conn.ratsnest : null} fills={conn && conn.revision === revision ? (conn.zone_fills ?? null) : null} onPin={goToPin} onNet={shareNet} probe={editorCtx ? { label: ctx === "pcb" ? "Show in schematic" : "Show on PCB", state: jump.enabled(), run: jump.run } : undefined} />
             )}
           </RightDock>
         ) : (
@@ -1511,7 +1512,7 @@ export function Workspace({ initial, visible, onClosed, onOpened, onSettings, th
         layer={ctx === "pcb" ? statusLayerName(status.layer) : null}
         grid={activeGrid ? `${formatLength(activeGrid.cfg.spacingMm, activeGrid.cfg.unit)}${activeGrid.cfg.snap ? "" : " (snap off)"}` : null}
         drc={results.drc}
-        selection={pcbNetText ?? (selLabel ? `Selected ${selLabel}` : null)}
+        selection={[pcbNetText ?? (ctx === "pcb" ? pcbSel?.zone : null) ?? (selLabel ? `Selected ${selLabel}` : null), pcbCycle].filter(Boolean).join(" · ") || null}
         task={shownTask ? { text: taskPhase(shownTask, revision), title: taskTitle(shownTask) } : undefined}
         busy={busy}
         message={message}
