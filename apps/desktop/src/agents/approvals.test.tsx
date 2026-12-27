@@ -90,6 +90,12 @@ describe("approval requests", () => {
     // The dialog keeps its height in the window and scrolls its body, so a long request still shows its buttons.
     expect(screen.getByRole("dialog", { name: "Approval requests" }).classList.contains("proposal-review")).toBe(true);
     expect(card.closest(".proposal-body")).not.toBeNull();
+    // The note and both decisions sit in the part of the card that stays at the lower edge while the list scrolls.
+    const decide = card.querySelector(".approval-decide")!;
+    expect(within(decide as HTMLElement).getByRole("button", { name: "Approve deletion" })).toBeTruthy();
+    expect(within(decide as HTMLElement).getByRole("button", { name: "Deny" })).toBeTruthy();
+    expect(within(decide as HTMLElement).getByLabelText("Note to the agent (optional)")).toBeTruthy();
+    expect(decide.querySelector("table")).toBeNull();
     for (const text of ["not in the specification", "tried 3 times", "revision 7", "C_0805 at (1.00, 2.00) mm", "layout (session s1)", "a person"]) expect(card.textContent).toContain(text);
     fireEvent.change(screen.getByLabelText("Note to the agent (optional)"), { target: { value: "fine" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve deletion" }));

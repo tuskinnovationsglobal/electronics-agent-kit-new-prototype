@@ -72,17 +72,19 @@ function RequestCard({ r, working, onDecide }: { r: ApprovalRequest; working: bo
       </table>
       {r.count > r.objects.length && <p className="muted">and {r.count - r.objects.length} more</p>}
       <p className="muted">Your approval is for this one operation on these objects as they are now. It can be undone afterwards.</p>
-      <label className="approval-note">
-        Note to the agent (optional)
-        <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      <div className="dlg-actions">
-        <button type="button" disabled={working} onClick={() => onDecide(r, false, note)}>
-          Deny
-        </button>
-        <button type="button" className="danger" disabled={working} onClick={() => onDecide(r, true, note)}>
-          Approve deletion
-        </button>
+      <div className="approval-decide">
+        <label className="approval-note">
+          Note to the agent (optional)
+          <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="dlg-actions">
+          <button type="button" disabled={working} onClick={() => onDecide(r, false, note)}>
+            Deny
+          </button>
+          <button type="button" className="danger" disabled={working} onClick={() => onDecide(r, true, note)}>
+            Approve deletion
+          </button>
+        </div>
       </div>
     </section>
   );
