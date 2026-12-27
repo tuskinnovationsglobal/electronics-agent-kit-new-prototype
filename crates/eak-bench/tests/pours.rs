@@ -1,5 +1,5 @@
 //! The pours of the measured board as polygons (ADR-0136): every clearance is kept, the copper is
-//! that of the raster, and working them out takes a bounded time.
+//! that of the cells sampled from it, and working them out takes a bounded time.
 
 use eak_bench::big_board::build;
 use eak_core::Project;
@@ -32,8 +32,9 @@ fn pours_of_a_large_board_keep_every_clearance() {
     let start = Instant::now();
     let fills = copper::fill_zones(&p, &items);
     let spent = start.elapsed();
-    let count =
-        |f: fn(&Piece) -> usize| -> usize { fills.iter().flat_map(|x| &x.pieces).map(f).sum() };
+    let count = |f: fn(&Piece) -> usize| -> usize {
+        fills.iter().flat_map(|x| x.pieces.iter()).map(f).sum()
+    };
     let corners = count(|x| x.rings().map(Vec::len).sum());
     note(&format!(
         "{} zones in {spent:?}: {} pieces, {} holes, {corners} corners, {} rectangles",
@@ -51,7 +52,7 @@ fn pours_of_a_large_board_keep_every_clearance() {
     assert!(spent.as_secs() < 120, "{spent:?}");
 
     let rules = isolation::effective(&p);
-    let (mut smooth, mut raster, mut missed, mut cells) = (0.0, 0.0, 0usize, 0usize);
+    let (mut smooth, mut sampled, mut missed, mut cells) = (0.0, 0.0, 0usize, 0usize);
     let mut band = 0.0;
     for f in &fills {
         let z = &p.pcb.zones[&f.zone_id];
@@ -72,7 +73,8 @@ fn pours_of_a_large_board_keep_every_clearance() {
             }
         }
         smooth += f.pieces.iter().map(Piece::area_mm2).sum::<f64>();
-        raster += f.filled_area_mm2();
+        let cell = (f.pitch as f64 / 1e6).powi(2);
+        sampled += f.cells.iter().filter(|k| **k != 0).count() as f64 * cell;
         band += perimeter_mm(&f.pieces) * f.pitch as f64 / 1e6;
         // One filled cell in seven stands for all.
         for i in (0..f.cells.len()).step_by(7).filter(|i| f.cells[*i] != 0) {
@@ -82,10 +84,10 @@ fn pours_of_a_large_board_keep_every_clearance() {
         }
     }
     note(&format!(
-        "area {smooth:.1} mm2, raster {raster:.1} mm2, {missed} of {cells} cells outside, edge band {band:.1} mm2"
+        "area {smooth:.1} mm2, sampled {sampled:.1} mm2, {missed} of {cells} cells outside, edge band {band:.1} mm2"
     ));
-    // The raster gives away up to a cell along every edge; nothing else may differ.
-    assert!(smooth >= raster * 0.99, "{smooth} {raster}");
-    assert!(smooth <= raster + band, "{smooth} {raster} {band}");
+    // The cells sample the polygons: they may differ by a part of a cell along every edge.
+    assert!(smooth >= sampled * 0.99, "{smooth} {sampled}");
+    assert!(smooth <= sampled + band, "{smooth} {sampled} {band}");
     assert!(missed * 100 <= cells, "{missed} of {cells}");
 }

@@ -128,10 +128,10 @@ pub struct BoardGeometry {
     pub thickness: Nm,
     /// Every copper item except zones: the shapes DRC checks and connectivity joins.
     pub copper: Vec<CopperItem>,
-    /// Zone fills as fabricated, in zone-id order; DRC and connectivity read these cells.
+    /// Zone fills as fabricated, in zone-id order; DRC and connectivity read these polygons.
     #[serde(skip)]
     pub fills: Vec<ZoneFill>,
-    /// `fills` as rectangles for drawing: the very same cells, one entry per fill.
+    /// `fills` for drawing: the very same polygons, one entry per fill.
     pub fill_views: Vec<FillView>,
     pub holes: Vec<Hole>,
     pub silk: Legend,

@@ -323,16 +323,7 @@ impl Mesh {
     fn of(f: &ZoneFill) -> Mesh {
         let size = f.cols.max(f.rows).div_ceil(MESH_SQUARES).max(1);
         let square = |i: usize| ((i % f.cols) / size, (i / f.cols) / size);
-        let around = |i: usize| {
-            let (c, r) = (i % f.cols, i / f.cols);
-            let near = [
-                (c > 0).then(|| i - 1),
-                (c + 1 < f.cols).then_some(i + 1),
-                (r > 0).then(|| i - f.cols),
-                (r + 1 < f.rows).then_some(i + f.cols),
-            ];
-            near.into_iter().flatten().filter(|j| f.cells[*j] != 0)
-        };
+        let around = |i: usize| f.neighbours(i);
         let mut m = Mesh {
             size,
             node: vec![usize::MAX; f.cells.len()],

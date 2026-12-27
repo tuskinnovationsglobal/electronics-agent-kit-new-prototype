@@ -108,7 +108,8 @@ and against the manufacturers' recommended land patterns.
 | Thermal-relief gap | = zone clearance | `copper::relief_rule` | EAK DEFAULT. No IPC thermal-relief value is transcribed or used. |
 | Thermal-relief spoke width | zone net-class track width (≥ minimum track width). The raster spoke is never narrower and is less than 2 × 0.1 mm wider. | `copper::relief_rule` | EAK DEFAULT |
 | Spokes per relief / minimum landed | 4 axis spokes / 2 | `copper::SPOKE_DIRS`, `drc::MIN_SPOKES` | EAK DEFAULT |
-| Zone fill raster pitch | 0.1 mm, plus a 0.071 mm halo on every keep-out | `copper::ZONE_FILL_PITCH` | EAK DEFAULT |
+| Zone fill chord tolerance | 5 um outside the exact clearance arc, never inside | `fill::TOLERANCE` | EAK DEFAULT |
+| Zone fill analysis grid | 0.1 mm (current and resistance only) | `copper::ZONE_FILL_PITCH` | EAK DEFAULT |
 | Silkscreen line width | 0.16 mm | `silk::LINE_WIDTH` | EAK DEFAULT (above the 0.153 mm Fabricator minimum checked by DFM-010; unverified) |
 | Reference-designator cap height | 1.0 mm | `silk::TEXT_HEIGHT` | EAK DEFAULT |
 | Smallest reference-designator cap height | 0.8 mm | `silk::MIN_TEXT_HEIGHT`, DRC-023, DRC-038 | EAK DEFAULT |

@@ -78,18 +78,12 @@ pub(crate) fn check(p: &Project, geo: &BoardGeometry, f: &mut Vec<Finding>) -> O
             .iter()
             .filter(|z| outer(z.layer) && foreign(&z.net))
         {
-            // The pour keeps out by itself: a cell clearly inside means that it did not.
-            let area = Shape {
+            // The pour keeps out by itself: copper clearly inside means that it did not.
+            let centre = Shape {
                 core: Core::Segment(h.center, h.center),
-                radius: (radius - fill.pitch as f64).max(0.0),
+                radius: 0.0,
             };
-            let cells = fill.cells_under(&area).into_iter();
-            let near = cells.map(|i| {
-                fill.cell_center(i % fill.cols, i / fill.cols)
-                    .dist(h.center)
-            });
-            let near = near.fold(f64::INFINITY, f64::min);
-            if near.is_finite() {
+            if let Some((near, _)) = fill.edges.nearest(&centre, radius * 0.99) {
                 let name = format!("zone {} on {}", fill.zone_id, fill.layer.name());
                 add(fill.net.as_str(), near, name, &fill.zone_id);
             }

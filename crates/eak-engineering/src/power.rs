@@ -407,15 +407,6 @@ pub fn rail_drops(p: &Project) -> Vec<RailDrop> {
     out
 }
 
-fn filled_at(f: &copper::ZoneFill, pt: Point) -> bool {
-    if pt.x < f.origin.x || pt.y < f.origin.y || f.pitch <= 0 {
-        return false;
-    }
-    let c = ((pt.x - f.origin.x) / f.pitch) as usize;
-    let r = ((pt.y - f.origin.y) / f.pitch) as usize;
-    c < f.cols && r < f.rows && f.cells[r * f.cols + c] != 0
-}
-
 /// Return-path continuity: signal tracks whose adjacent reference plane has a gap under them,
 /// and reference zones split into islands. `min_gap` is the shortest reported gap.
 pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
@@ -429,7 +420,7 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
     let limitations = vec![
         "reference nets are found by name (GND*, *GND, VSS, 0V); the IR has no net-role field".into(),
         "only the adjacent copper layers are taken as the reference, and a gap counts where neither has copper; power planes as references are not evaluated".into(),
-        "zone fill is a 0.1 mm raster; gaps are measured by sampling the track centreline".into(),
+        "gaps are measured by sampling the track centreline".into(),
         "high-frequency return current spreading, stitching-via pitch and plane-edge effects are not evaluated".into(),
     ];
     if fills.is_empty() {
@@ -489,7 +480,7 @@ pub fn return_path(p: &Project, min_gap: Nm) -> ReturnPathReport {
             );
             // Only stretches inside a plane's own outline count: a track leaving the
             // plane area entirely is a different (unreferenced-routing) question.
-            if let Some((f, _)) = near.iter().find(|(f, _)| filled_at(f, pt)) {
+            if let Some((f, _)) = near.iter().find(|(f, _)| f.has_copper(pt)) {
                 plane = Some(*f);
                 run = 0;
             } else if near

@@ -518,13 +518,7 @@ fn join_pour(
             g.join(neck, y);
             neck
         };
-        let around = [
-            (c > 0).then(|| i - 1),
-            (c + 1 < f.cols).then_some(i + 1),
-            (r > 0).then(|| i - f.cols),
-            (r + 1 < f.rows).then_some(i + f.cols),
-        ];
-        for j in around.into_iter().flatten().filter(|j| done[*j]) {
+        for j in f.neighbours(i).filter(|j| done[*j]) {
             let (a, b) = (root(&mut parent, i), root(&mut parent, j));
             if a == b {
                 continue;

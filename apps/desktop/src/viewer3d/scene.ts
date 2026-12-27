@@ -32,8 +32,11 @@ export interface SceneTrack { layer: string; ax: number; ay: number; bx: number;
 export interface ScenePad { layer: string; shape: "rect" | "circle" | "oval"; x: number; y: number; sx: number; sy: number }
 export interface SceneVia { x: number; y: number; diameter: number; drill: number; yTop: number; yBottom: number }
 export interface SceneZone { layer: string; outline: [number, number][] }
-/** One zone's engine fill on a layer: [x0, y0, x1, y1] rectangles in mm (the DRC raster). */
-export interface SceneFill { layer: string; zoneId: string; pitch: number; rects: [number, number, number, number][] }
+/**
+ * One zone's engine fill on a layer, in mm. `loops` are the engine's polygons, outer edges and holes, as
+ * flat [x, y, ...] lists (even-odd fill); an older host sends only the rectangles of its raster.
+ */
+export interface SceneFill { layer: string; zoneId: string; pitch: number; rects: [number, number, number, number][]; loops?: number[][] }
 /** One solder-mask opening, mm. */
 export interface SceneOpening { side: "top" | "bottom"; shape: ScenePad["shape"]; x: number; y: number; sx: number; sy: number }
 /** One drilled hole through the board, mm. `via` holes are tented (no mask opening); `slot` is the full size of an oblong hole. */
@@ -307,13 +310,13 @@ export function buildScene(s: Snapshot, colourOf: (l: CopperLayer) => string = l
       return span([a.key, b.key], x, y, toMm(v.diameter), toMm(v.drill));
     });
 
-  // Zone outlines from the IR; their copper is the engine fill (the cells DRC checks).
+  // Zone outlines from the IR; their copper is the engine fill (the polygons DRC checks).
   const zones: SceneZone[] = Object.values(p.pcb.zones)
     .filter((z) => byKey.has(layerKey(z.layer)))
     .map((z) => ({ layer: layerKey(z.layer), outline: z.outline.map(pt) }));
   const fills: SceneFill[] = (geo?.fill_views ?? [])
     .filter((f) => byKey.has(layerKey(f.layer)))
-    .map((f) => ({ layer: layerKey(f.layer), zoneId: f.zone_id, pitch: toMm(f.pitch), rects: f.rects.map(([x0, y0, x1, y1]) => [toMm(x0), toMm(y0), toMm(x1), toMm(y1)] as [number, number, number, number]) }));
+    .map((f) => ({ layer: layerKey(f.layer), zoneId: f.zone_id, pitch: toMm(f.pitch), rects: f.rects.map(([x0, y0, x1, y1]) => [toMm(x0), toMm(y0), toMm(x1), toMm(y1)] as [number, number, number, number]), loops: f.polygons?.flatMap((g) => [g.outer, ...g.holes].map((ring) => ring.flatMap(([x, y]) => [toMm(x), toMm(y)]))) }));
   const silk: SceneSilk[] = geo
     ? (["top", "bottom"] as const).flatMap((side) =>
         geo.silk[side].map((st) => {

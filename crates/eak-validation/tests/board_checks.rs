@@ -497,7 +497,9 @@ fn a_track_that_leaves_a_sliver_of_a_pour_is_named() {
         "{}",
         neck.message
     );
-    assert!(open(&at(29.45)), "0.1 mm of copper is no connection");
+    // 30 mm less half the track (0.15 mm) and the clearance (0.2 mm).
+    assert!(!open(&at(29.45)), "0.2 mm of copper is a connection");
+    assert!(open(&at(29.55)), "0.1 mm of copper is no connection");
 }
 
 /// Audit p02, D23: a grounded M3 hole with a switching node one clearance from its pad.

@@ -19,14 +19,14 @@ use crate::copper::{
     core_center, core_distance, Core, ItemKind, ReliefMode, Shape, Spoke, ThermalRelief,
     DIAG_SPOKE_DIRS, SPOKE_DIRS,
 };
-use eak_core::geom::{point_in_polygon, polygon_area2};
+use eak_core::geom::{point_in_polygon, polygon_area2, segment_segment_distance};
 use eak_core::{Nm, Point, Rect};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{IntOverlayOptions, Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::core::solver::Solver;
 use i_overlay::i_float::int::point::IntPoint;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far (nm) the edge of a pour may lie outside the exact clearance of a round obstacle. It
@@ -45,6 +45,9 @@ const SPECK: i64 = 100_000_000;
 type Dot = IntPoint<i32>;
 type Ring = Vec<Dot>;
 
+/// A slit from a hole to another ring: where it ends there, the hole, and its corner.
+type Slit = (Point, usize, usize);
+
 /// One connected piece of copper: its outer edge counter-clockwise and its holes clockwise (Y up),
 /// each ring closed from its last point to its first.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -61,16 +64,99 @@ impl Piece {
         let twice: i128 = self.rings().map(|r| polygon_area2(r)).sum();
         twice.abs() as f64 / 2e12
     }
+
+    /// The piece as one closed line without holes, for formats that know none: a slit joins every
+    /// hole to the ring on its left. A slit is horizontal and passed once in each direction, so it
+    /// has no area.
+    pub fn cut_open(&self) -> Vec<Point> {
+        let rings: Vec<&Vec<Point>> = self.rings().collect();
+        let mut starts = vec![];
+        let mut all = vec![];
+        for (k, ring) in rings.iter().enumerate() {
+            starts.push(all.len());
+            all.extend(edges(ring).map(|(a, b)| (a, b, k as u32)));
+        }
+        let all = Edges::of(all);
+        let left = |k: usize| rings[k].iter().map(|p| (p.x, p.y)).min();
+        // By ring and corner: the slits on the edge after it.
+        let mut slits: BTreeMap<(usize, usize), Vec<Slit>> = BTreeMap::new();
+        for (h, ring) in rings.iter().enumerate().skip(1) {
+            let corners = ring.iter().enumerate();
+            let Some((corner, from)) = corners.min_by_key(|(_, p)| (p.x, p.y)) else {
+                continue;
+            };
+            let mut best: Option<(Point, usize)> = None;
+            let band = ((from.y - all.low) / all.step.max(1)) as usize;
+            for &i in all.bands.get(band).into_iter().flatten() {
+                let (a, b, k) = all.edges[i as usize];
+                // A slit goes to the outer ring or to a hole that starts farther left, so that no
+                // two holes wait for each other.
+                let onward = k == 0 || left(k as usize) < Some((from.x, from.y));
+                if !onward || k as usize == h || (a.y > from.y) == (b.y > from.y) {
+                    continue;
+                }
+                let part = (from.y - a.y) as f64 / (b.y - a.y) as f64;
+                let x = a.x + (part * (b.x - a.x) as f64).round() as Nm;
+                if x <= from.x && best.is_none_or(|(p, _)| x > p.x) {
+                    best = Some((Point::new(x, from.y), i as usize));
+                }
+            }
+            let (at, edge) = best.unwrap_or((self.outer[0], 0));
+            let k = all.edges[edge].2 as usize;
+            let on = slits.entry((k, edge - starts[k])).or_default();
+            on.push((at, h, corner));
+        }
+        for ((ring, corner), on) in &mut slits {
+            let from = rings[*ring][*corner];
+            on.sort_by(|x, y| from.dist(x.0).total_cmp(&from.dist(y.0)));
+        }
+        enum Step {
+            /// Ring, corner it starts from, corners passed.
+            Walk(usize, usize, usize),
+            Dot(Point),
+        }
+        let mut out: Vec<Point> = vec![];
+        let mut todo = vec![Step::Walk(0, 0, 0)];
+        while let Some(step) = todo.pop() {
+            let (k, start, passed) = match step {
+                Step::Walk(k, start, passed) => (k, start, passed),
+                Step::Dot(p) => {
+                    out.push(p);
+                    continue;
+                }
+            };
+            let n = rings[k].len();
+            let corner = (start + passed) % n;
+            if passed == n {
+                if k > 0 {
+                    out.push(rings[k][start]);
+                }
+                continue;
+            }
+            out.push(rings[k][corner]);
+            todo.push(Step::Walk(k, start, passed + 1));
+            for (at, hole, from) in slits.get(&(k, corner)).into_iter().flatten().rev() {
+                todo.push(Step::Dot(*at));
+                todo.push(Step::Walk(*hole, *from, 0));
+                todo.push(Step::Dot(*at));
+            }
+        }
+        out.dedup();
+        out
+    }
 }
 
 /// The copper of one zone.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pour {
     pub pieces: Vec<Piece>,
+    pub edges: Edges,
     /// Pieces left out because they touch no copper of the zone net on the layer.
     pub removed: u32,
     /// One entry per pad of the zone net with a relief that the zone surrounds or reaches.
     pub reliefs: Vec<ThermalRelief>,
+    /// The spokes drawn: from the middle of the pad to the end, and the width.
+    pub spokes: Vec<(Point, Point, Nm)>,
 }
 
 /// Board coordinates to and from the 32-bit coordinates of the polygon engine.
@@ -285,8 +371,11 @@ fn convex(poly: &[Point]) -> Option<Vec<Point>> {
     (turned < TAU + PI / 2.0).then_some(ring)
 }
 
-/// The edges of a pour, sorted into horizontal bands, to ask where a point or a shape lies.
+/// The edges of a pour, sorted into horizontal bands, to ask where a point or a shape lies and how
+/// far other copper is.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Edges {
+    /// Both ends, and the number of the piece.
     edges: Vec<(Point, Point, u32)>,
     low: Nm,
     step: Nm,
@@ -300,30 +389,43 @@ impl Edges {
             let of = piece.rings().flat_map(|r| edges(r));
             all.extend(of.map(|(a, b)| (a, b, k as u32)));
         }
-        let ys = || all.iter().map(|(a, _, _)| a.y);
+        Edges::of(all)
+    }
+
+    fn of(edges: Vec<(Point, Point, u32)>) -> Edges {
+        let ys = || edges.iter().map(|(a, _, _)| a.y);
         let (low, high) = (ys().min().unwrap_or(0), ys().max().unwrap_or(0));
-        let count = (all.len() as Nm / 8).clamp(1, 1024);
+        let count = (edges.len() as Nm / 8).clamp(1, 1024);
         let step = (high - low) / count + 1;
         let mut bands = vec![vec![]; count as usize];
-        for (i, (a, b, _)) in all.iter().enumerate() {
+        for (i, (a, b, _)) in edges.iter().enumerate() {
             let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
             for band in (y0 - low) / step..=(y1 - low) / step {
                 bands[band as usize].push(i as u32);
             }
         }
         Edges {
-            edges: all,
+            edges,
             low,
             step,
             bands,
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.edges.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
     /// The edges of the bands from `y0` to `y1`; an edge of several bands comes more than once.
     fn between(&self, y0: Nm, y1: Nm) -> impl Iterator<Item = &(Point, Point, u32)> {
         let last = self.bands.len() as Nm - 1;
-        let a = (y0 - self.low).div_euclid(self.step);
-        let b = (y1 - self.low).div_euclid(self.step);
+        let step = self.step.max(1);
+        let a = (y0 - self.low).div_euclid(step);
+        let b = (y1 - self.low).div_euclid(step);
         let range = if b < 0 || a > last {
             0..0
         } else {
@@ -331,6 +433,79 @@ impl Edges {
         };
         let bands = self.bands[range].iter().flatten();
         bands.map(move |i| &self.edges[*i as usize])
+    }
+
+    /// The edges whose box touches `window`.
+    fn near(&self, window: Rect) -> impl Iterator<Item = &(Point, Point, u32)> {
+        let all = self.between(window.min.y, window.max.y);
+        all.filter(move |(a, b, _)| edge_box(*a, *b).touches(&window))
+    }
+
+    /// The smallest distance (nm) from `s` to the copper below `limit`, and the middle of the gap.
+    /// 0 when they touch.
+    pub fn nearest(&self, s: &Shape, limit: f64) -> Option<(f64, Point)> {
+        if limit <= 0.0 {
+            return None;
+        }
+        let bb = s.bbox();
+        if let Some(p) = inner_point(&s.core).filter(|p| self.piece_at(*p).is_some()) {
+            return Some((0.0, p));
+        }
+        let mut best: Option<(f64, Point)> = None;
+        for (a, b, _) in self.near(bb.inflate(limit.ceil() as Nm + 1)) {
+            let d = core_distance(&Core::Segment(*a, *b), &s.core) - s.radius;
+            if d < limit && best.is_none_or(|x| d < x.0) {
+                best = Some((d.max(0.0), middle(&bb, &edge_box(*a, *b))));
+            }
+        }
+        best
+    }
+
+    /// The smallest distance (nm) between the copper of two pours that is not above `limit`, and
+    /// the middle of the gap. 0 when they touch or overlap.
+    pub fn gap(&self, other: &Edges, limit: f64) -> Option<(f64, Point)> {
+        // One inside the other without a common edge.
+        for (x, y) in [(self, other), (other, self)] {
+            let mut seen = None;
+            for (a, _, k) in &x.edges {
+                if seen != Some(*k) && y.piece_at(*a).is_some() {
+                    return Some((0.0, *a));
+                }
+                seen = Some(*k);
+            }
+        }
+        let reach = limit.max(0.0).ceil() as Nm + 1;
+        let corners: Vec<Point> = other.edges.iter().map(|(a, _, _)| *a).collect();
+        let window = Rect::from_points(&corners)?.inflate(reach);
+        let mut best: Option<(f64, Point)> = None;
+        for (a, b, _) in &self.edges {
+            let own = edge_box(*a, *b);
+            if !own.touches(&window) {
+                continue;
+            }
+            for (c, d, _) in other.near(own.inflate(reach)) {
+                let far = segment_segment_distance(*a, *b, *c, *d);
+                if far <= limit && best.is_none_or(|x| far < x.0) {
+                    best = Some((far, middle(&own, &edge_box(*c, *d))));
+                }
+            }
+        }
+        best
+    }
+
+    /// Where a horizontal line at `y` runs through copper, as (piece, from, to).
+    pub fn row(&self, y: Nm) -> Vec<(u32, f64, f64)> {
+        let mut cuts: Vec<(u32, f64)> = vec![];
+        for (a, b, k) in self.between(y, y) {
+            if (a.y > y) != (b.y > y) {
+                let part = (y - a.y) as f64 / (b.y - a.y) as f64;
+                cuts.push((*k, a.x as f64 + part * (b.x - a.x) as f64));
+            }
+        }
+        cuts.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
+        // A piece is entered and left again, so its crossings come in pairs.
+        let (pairs, _) = cuts.as_chunks::<2>();
+        pairs.iter().map(|[a, b]| (a.0, a.1, b.1)).collect()
     }
 
     /// The piece that `at` lies in.
@@ -358,12 +533,9 @@ impl Edges {
 
     /// The pieces that `s` touches.
     pub fn touching(&self, s: &Shape) -> BTreeSet<usize> {
-        let inside = match &s.core {
-            Core::Segment(a, _) => Some(*a),
-            Core::Polygon(poly) => poly.first().copied(),
-        };
         // A shape that meets no edge lies in one piece or in none.
-        let mut out: BTreeSet<usize> = inside.and_then(|p| self.piece_at(p)).into_iter().collect();
+        let inside = inner_point(&s.core).and_then(|p| self.piece_at(p));
+        let mut out: BTreeSet<usize> = inside.into_iter().collect();
         let bb = s.bbox();
         for (a, b, k) in self.between(bb.min.y, bb.max.y) {
             let near = a.x.min(b.x) <= bb.max.x && a.x.max(b.x) >= bb.min.x;
@@ -378,13 +550,45 @@ impl Edges {
     }
 }
 
+/// A point of a core.
+fn inner_point(core: &Core) -> Option<Point> {
+    match core {
+        Core::Segment(a, _) => Some(*a),
+        Core::Polygon(poly) => poly.first().copied(),
+    }
+}
+
+fn edge_box(a: Point, b: Point) -> Rect {
+    Rect {
+        min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+        max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+    }
+}
+
+/// The middle of the gap between two boxes, or of their overlap.
+fn middle(a: &Rect, b: &Rect) -> Point {
+    let mid = |a0: Nm, a1: Nm, b0: Nm, b1: Nm| (a0.max(b0) + a1.min(b1)) / 2;
+    Point::new(
+        mid(a.min.x, a.max.x, b.min.x, b.max.x),
+        mid(a.min.y, a.max.y, b.min.y, b.max.y),
+    )
+}
+
 /// One spoke that keeps every clearance.
 struct Arm {
     /// The rectangle, counter-clockwise, from the centre of the pad to just past the relief gap.
     ring: Vec<Point>,
+    end: Point,
     width: Nm,
     /// Points across its end, and whether each lies in the pour around the reliefs.
     ends: [(Point, bool); 3],
+}
+
+/// A spoke that is part of the pour.
+struct Drawn {
+    ring: Vec<Point>,
+    /// From the middle of the pad to the end, and the width.
+    line: (Point, Point, Nm),
 }
 
 struct Relief<'a> {
@@ -411,8 +615,8 @@ impl Room {
                 keep.push((shape.core, need));
             }
         };
-        for b in &x.blocked {
-            add(b.shape.core.clone(), b.shape.radius);
+        for s in &x.blocked {
+            add(s.core.clone(), s.radius);
         }
         // An edge that asks for no distance must still not be crossed.
         let edge = x.edge.max(1.0);
@@ -499,12 +703,17 @@ fn arm(
         let at = along(center, u, far, aside);
         (at, pour.piece_at(at).is_some())
     });
-    Some(Arm { ring, width, ends })
+    Some(Arm {
+        ring,
+        end: along(center, u, far, 0.0),
+        width,
+        ends,
+    })
 }
 
 /// The reliefs of `pads` with the spokes that end in copper: in `pour`, or in a spoke of another
 /// pad that is itself drawn.
-fn reliefs(x: &FillInputs, pads: &[&Own], pour: &Edges) -> (Vec<ThermalRelief>, Vec<Vec<Point>>) {
+fn reliefs(x: &FillInputs, pads: &[&Own], pour: &Edges) -> (Vec<ThermalRelief>, Vec<Drawn>) {
     let all: Vec<Relief> = pads
         .iter()
         .map(|&pad| {
@@ -582,7 +791,10 @@ fn reliefs(x: &FillInputs, pads: &[&Own], pour: &Edges) -> (Vec<ThermalRelief>, 
             .zip(on[i])
         {
             let arm = arm.as_ref().filter(|_| on);
-            drawn.extend(arm.map(|a| a.ring.clone()));
+            drawn.extend(arm.map(|a| Drawn {
+                ring: a.ring.clone(),
+                line: (r.center, a.end, a.width),
+            }));
             spokes.push(Spoke {
                 dir: *dir,
                 connected: arm.is_some(),
@@ -630,7 +842,7 @@ pub fn solve(x: &FillInputs) -> Pour {
         .iter()
         .chain(&x.keepouts)
         .chain([&x.board, &x.outline]);
-    let shapes = x.blocked.iter().map(|b| &b.shape).chain(&voids);
+    let shapes = x.blocked.iter().chain(&voids);
     let f = Frame::over(rings.flatten().copied().chain(shapes.flat_map(corners)));
 
     // The board part of the zone.
@@ -664,7 +876,7 @@ pub fn solve(x: &FillInputs) -> Pour {
     for k in &x.keepouts {
         f.grow(&Core::Polygon(k.clone()), more, &mut cut);
     }
-    for s in x.blocked.iter().map(|b| &b.shape).chain(&voids) {
+    for s in x.blocked.iter().chain(&voids) {
         f.grow(&s.core, s.radius + more, &mut cut);
     }
     let zone: Vec<Ring> = area.into_iter().flatten().collect();
@@ -675,29 +887,31 @@ pub fn solve(x: &FillInputs) -> Pour {
     let (reliefs, spokes) = reliefs(x, &pads, &Edges::new(&around));
     if !spokes.is_empty() {
         let mut all: Vec<Ring> = copper.into_iter().flatten().collect();
-        all.extend(spokes.iter().map(|s| f.ring(s)));
+        all.extend(spokes.iter().map(|s| f.ring(&s.ring)));
         copper = f.overlay(&all, &[], OverlayRule::Subject, FillRule::NonZero);
     }
     let mut pieces = pieces(&f, &copper);
+    let mut edges = Edges::new(&pieces);
     let mut removed = 0;
     if x.finished {
-        let edges = Edges::new(&pieces);
-        let live: BTreeSet<usize> = x
-            .own
-            .iter()
-            .flat_map(|o| edges.touching(&o.shape))
-            .collect();
-        removed = (pieces.len() - live.len()) as u32;
-        let mut k = 0;
-        pieces.retain(|_| {
-            k += 1;
-            live.contains(&(k - 1))
-        });
+        let own = x.own.iter().flat_map(|o| edges.touching(&o.shape));
+        let live: BTreeSet<usize> = own.collect();
+        if live.len() < pieces.len() {
+            removed = (pieces.len() - live.len()) as u32;
+            let mut k = 0;
+            pieces.retain(|_| {
+                k += 1;
+                live.contains(&(k - 1))
+            });
+            edges = Edges::new(&pieces);
+        }
     }
     Pour {
         pieces,
+        edges,
         removed,
         reliefs,
+        spokes: spokes.into_iter().map(|s| s.line).collect(),
     }
 }
 

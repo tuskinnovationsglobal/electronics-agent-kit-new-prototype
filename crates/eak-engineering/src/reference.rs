@@ -124,12 +124,7 @@ fn dot(at: Point) -> Shape {
 
 /// The filled copper's net at `at`, among `fills` of one layer.
 fn under<'f>(fills: &[&'f ZoneFill], at: Point) -> Option<&'f str> {
-    let filled = |f: &&&ZoneFill| {
-        let c = (at.x - f.origin.x).div_euclid(f.pitch);
-        let r = (at.y - f.origin.y).div_euclid(f.pitch);
-        let inside = c >= 0 && r >= 0 && c < f.cols as Nm && r < f.rows as Nm;
-        inside && f.cells[r as usize * f.cols + c as usize] != 0
-    };
+    let filled = |f: &&&ZoneFill| f.has_copper(at);
     fills.iter().find(filled).map(|f| f.net.as_str())
 }
 

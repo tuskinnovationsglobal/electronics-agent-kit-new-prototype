@@ -10,6 +10,7 @@
 use crate::board::BoardGeometry;
 use crate::copper::{self, distance, CopperItem, Core, ItemKind, Shape, ZoneFill};
 use crate::current::net_currents;
+use crate::fill::Piece;
 use crate::placement_intel::is_ground;
 use crate::power_path;
 use crate::reference::controlled_nets;
@@ -162,13 +163,8 @@ pub fn guards(p: &Project, copper: &[CopperItem]) -> Vec<Guard> {
 
 /// Pieces of at least [`PIECE_MM2`] in a fill.
 fn pieces(fill: &ZoneFill) -> usize {
-    let mut cells = vec![0usize; fill.islands as usize + 1];
-    for &k in &fill.cells {
-        cells[k as usize] += 1;
-    }
-    let cell = (fill.pitch as f64 / 1e6).powi(2);
-    let large = |n: &&usize| **n as f64 * cell >= PIECE_MM2;
-    cells[1..].iter().filter(large).count()
+    let large = |x: &&Piece| x.area_mm2() >= PIECE_MM2;
+    fill.pieces.iter().filter(large).count()
 }
 
 /// Pours that tracks and vias of other nets split into more pieces than the pads leave them in.

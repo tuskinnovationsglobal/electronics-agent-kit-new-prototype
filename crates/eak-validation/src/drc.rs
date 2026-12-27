@@ -557,7 +557,7 @@ pub fn run_clocked(p: &Project, geo: &BoardGeometry, clock: &mut Clock) -> Repor
         ),
     ];
     let mut limitations: Vec<String> = vec![
-        "Zone fill is a 0.1 mm raster: a neck narrower than the minimum track width does not connect, and its width is known to within one raster step".into(),
+        "Zone fills are polygons (ADR-0136): copper narrower than the minimum track width is removed; round clearances are drawn up to 5 um wide of the exact arc, never inside it".into(),
         "Thermal reliefs: relief gap and spoke width are derived from the zone clearance and net class (no per-zone/per-pad relief settings in the IR yet; pads of power parts carrying 2 A or more connect solidly); vias and tracks connect solidly".into(),
         "Zone priority is fixed (smaller outline area wins, then net name, then id) and cannot be set per zone; a zone yields to the whole outline of a higher-priority zone, even where that zone has no fill".into(),
         "DRC-033 checks only which layers a via joins, not its drill against the declared span's drill, nor whether the fabricator can make the span".into(),
@@ -703,7 +703,7 @@ pub(crate) fn rule_table(p: &Project) -> Vec<RuleInfo> {
         rule("DRC-001", "Minimum / net-class track width", format!("min {}; the class width except within {} of a pad of the net and where a target impedance sets the width", mm(c.min_track_width as f64), mm(FAN_OUT_NM)), "Project constraints"),
         rule("DRC-002", "Copper clearance", format!("min {}, net classes, net voltages and insulation (declared, or bounded by the supplies of the parts on a net), clearance-matrix cells, net-pair rules", mm(c.min_clearance as f64)), "Project constraints; IPC-2221B Table 6-1 and IEC 60664-1 for voltages (tables unverified against standard text)"),
         rule("DRC-003", "Shorts between nets", "", "EAK"),
-        rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands (0.1 mm raster)", "EAK"),
+        rule("DRC-004", "Unrouted connections", "physical copper connectivity incl. zone fill islands", "EAK"),
         rule("DRC-005", "Board edge clearance", format!("{} from the outline (arc edges flattened, chord error ≤ 10 µm) and from every board cut-out; non-plated holes keep the same distance", mm(c.board_edge_clearance as f64)), "Project constraints"),
         rule("DRC-006", "Drill size / annular ring", format!("drill ≥ {}, ring ≥ {}", mm(c.min_drill as f64), mm(c.min_annular_ring as f64)), "Project constraints"),
         rule("DRC-007", "Courtyard overlap", crate::courtyard_overlap::PARAMETERS, "EAK (ADR-0121)"),
@@ -1129,7 +1129,7 @@ fn thermal_reliefs(
                     "DRC-014",
                     Error,
                     format!(
-                        "thermal spoke {:?} of {name} is {} wide on the fill raster, below the minimum track width {}",
+                        "thermal spoke {:?} of {name} is {} wide, below the minimum track width {}",
                         s.dir,
                         mm(s.width as f64),
                         mm(c.min_track_width as f64)

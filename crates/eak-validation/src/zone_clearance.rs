@@ -38,7 +38,7 @@ pub(crate) fn check(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open: &mut V
     let mm = |nm: f64| format!("{:.3} mm", to_mm(nm.round() as i64));
     let (p, geo, rules) = (b.p, b.geo, b.voltages);
     let reach = clearance::largest(&rules.c);
-    for (fill, rects) in geo.fills.iter().zip(&b.rects) {
+    for fill in &geo.fills {
         let Some(z) = p.pcb.zones.get(&fill.zone_id) else {
             continue;
         };
@@ -63,7 +63,7 @@ pub(crate) fn check(b: &Board, focus: &Focus, f: &mut Vec<Finding>, open: &mut V
             if !near.intersects(&area) {
                 continue;
             }
-            let Some((d, at)) = rects.nearest(&i.shape, limit) else {
+            let Some((d, at)) = fill.edges.nearest(&i.shape, limit) else {
                 continue;
             };
             let d = d.max(0.0);

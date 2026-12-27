@@ -41,6 +41,7 @@ function trace(ctx: Ctx, p: Omit<ScenePad, "layer">) {
 
 const contourCache = new WeakMap<SceneFill, number[][] | null>();
 function contoursOf(f: SceneFill) {
+  if (f.loops) return f.loops;
   let c = contourCache.get(f);
   if (c === undefined) {
     c = fillContours(f.rects, f.pitch)?.map((l) => smoothLoop(l, f.pitch)) ?? null;

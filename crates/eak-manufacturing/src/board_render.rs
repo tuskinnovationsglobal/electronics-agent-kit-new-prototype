@@ -15,6 +15,7 @@ use eak_core::geom::to_mm;
 use eak_core::{CopperLayer, Point, Project, Rect, Side, Stackup, Zone};
 use eak_engineering::board::{BoardGeometry, Hole};
 use eak_engineering::copper::{Connectivity, CopperItem, Core, ItemKind, Shape};
+use eak_engineering::fill_view::FillRing;
 use eak_engineering::schematic_draw::{text_width, Anchor, Bounds, Pos};
 use eak_engineering::silk;
 use serde::Serialize;
@@ -211,7 +212,7 @@ pub fn unfilled<'a>(p: &'a Project, geo: &BoardGeometry) -> Vec<(&'a Zone, &'sta
         }
         match view {
             None => Some("its outline is no usable polygon"),
-            Some(v) if !v.rects.is_empty() => None,
+            Some(v) if !v.polygons.is_empty() => None,
             Some(v) if v.removed_islands > 0 => Some(
                 "it touches no pad, track or via of its net on this layer, so its fill was removed",
             ),
@@ -551,17 +552,13 @@ impl Painter<'_> {
         let colour = |net: &str, plain: Rgb| if lit(net) { HIGHLIGHT } else { plain };
         let mut all: Vec<Element> = vec![];
         for z in self.geo.fill_views.iter().filter(|z| z.layer == layer) {
-            let corner = |x, y| f.at(Point::new(x, y));
-            let rect = |r: &[i64; 4]| {
-                vec![
-                    corner(r[0], r[1]),
-                    corner(r[2], r[1]),
-                    corner(r[2], r[3]),
-                    corner(r[0], r[3]),
-                ]
-            };
+            let ring = |r: &FillRing| r.iter().map(|c| f.at(Point::new(c[0], c[1]))).collect();
+            let rings = z
+                .polygons
+                .iter()
+                .flat_map(|x| std::iter::once(&x.outer).chain(&x.holes));
             let mark = Mark::Path {
-                parts: z.rects.iter().map(rect).collect(),
+                parts: rings.map(ring).collect(),
                 closed: true,
                 ink: Ink::fill(mix(colour(&z.net, base), SUBSTRATE, 0.55)),
             };

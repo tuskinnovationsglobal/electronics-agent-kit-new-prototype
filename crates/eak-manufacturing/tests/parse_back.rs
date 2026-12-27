@@ -4,10 +4,13 @@
 //! (zone fills are regions, counted apart). The profile's extents must equal the outline's, and
 //! the plated drill file must hold one hole per through via and through-hole pad, size by size.
 
-use eak_core::{CopperLayer, Nm, PadKind, Project, ViaKind};
+use eak_core::geom::polygon_area2;
+use eak_core::{CopperLayer, Nm, PadKind, Point, Project, ViaKind};
+use eak_engineering::board::BoardGeometry;
+use eak_manufacturing::gerber::copper_layer;
 use eak_manufacturing::{compile, file_stem};
 use eak_runtime::{fixtures, Engine};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug, Default, PartialEq)]
@@ -188,4 +191,60 @@ fn the_reader_counts_what_it_is_given() {
         "M48\nT1C0.300\nT2C1.000\n%\nT1\nX1.0Y1.0\nX2.0Y1.0\nT2\nX3.0Y3.0\nT0\nM30\n",
     );
     assert_eq!(d, BTreeMap::from([(300_000, 2), (1_000_000, 1)]));
+}
+
+/// The regions of a Gerber file as closed lines, the closing corner left out.
+fn read_regions(text: &str) -> Vec<Vec<Point>> {
+    let mut out: Vec<Vec<Point>> = vec![];
+    let mut open = false;
+    for line in text.lines() {
+        match line {
+            "G36*" => {
+                open = true;
+                out.push(vec![]);
+            }
+            "G37*" => {
+                open = false;
+                let ring = out.last_mut().unwrap();
+                assert_eq!(ring.first(), ring.last(), "a region must be closed");
+                ring.pop();
+            }
+            _ if open => {
+                let at = |key| field(line, key).unwrap();
+                out.last_mut().unwrap().push(Point::new(at('X'), at('Y')));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Regression (ADR-0136): pours went out as one rectangle per row of a raster, so every slanted or
+/// round edge was a staircase on the made board. The regions are the polygons that DRC checks.
+#[test]
+fn the_regions_of_a_pour_are_the_polygons_that_are_checked() {
+    let mut e = Engine::in_memory(Project::new("parse-back-pours"));
+    fixtures::build_schematic(&mut e).expect("schematic");
+    fixtures::build_pcb_layers(&mut e, 4).expect("pcb");
+    let p = e.project();
+    let geo = BoardGeometry::build(p);
+    let mut with_holes = 0;
+    for layer in p.pcb.board.stackup.layer_ids() {
+        let regions = read_regions(&copper_layer(p, layer));
+        let fills = geo.fills.iter().filter(|f| f.layer == layer);
+        let pieces: Vec<_> = fills.flat_map(|f| f.pieces.iter()).collect();
+        assert_eq!(regions.len(), pieces.len(), "{layer:?}");
+        for (region, piece) in regions.iter().zip(pieces) {
+            with_holes += usize::from(!piece.holes.is_empty());
+            // Every corner of the polygon is there, and nothing but the ends of the slits besides.
+            let have: BTreeSet<(Nm, Nm)> = region.iter().map(|q| (q.x, q.y)).collect();
+            let want: BTreeSet<(Nm, Nm)> = piece.rings().flatten().map(|q| (q.x, q.y)).collect();
+            assert!(want.is_subset(&have), "{layer:?}");
+            assert!(have.len() <= want.len() + piece.holes.len(), "{layer:?}");
+            // The slits have no area: outline minus holes is what is drawn.
+            let area = polygon_area2(region) as f64 / 2e12;
+            assert!((area - piece.area_mm2()).abs() < 1e-5, "{layer:?}: {area}");
+        }
+    }
+    assert!(with_holes > 0, "the fixture has pours with holes");
 }
