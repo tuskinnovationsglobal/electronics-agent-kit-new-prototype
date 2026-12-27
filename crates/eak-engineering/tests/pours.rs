@@ -329,8 +329,9 @@ fn a_piece_cut_open_is_one_line_with_the_same_area() {
     assert_eq!(piece.holes.len(), 5);
     let line = piece.cut_open();
     let corners: usize = piece.rings().map(Vec::len).sum();
-    // For each hole both ends of its slit, and its first corner once more.
-    assert_eq!(line.len(), corners + 3 * 5);
+    // For each hole its first corner once more, and the other end of the slit twice, or once where
+    // that is a corner already.
+    assert!((corners + 2 * 5..=corners + 3 * 5).contains(&line.len()));
     let area = eak_core::geom::polygon_area2(&line) as f64 / 2e12;
     assert!((area - piece.area_mm2()).abs() < 1e-6, "{area}");
 }
