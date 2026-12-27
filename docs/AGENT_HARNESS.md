@@ -352,7 +352,8 @@ The heuristics are listed at the top of `crates/eak-validation/src/design_review
    or nothing). Copper that is there stays unless `keep_existing` is false. Read `held` in the answer: nets
    left out for a placement finding were not tried. Under a ball grid, `plan_fanout` finds the
    place of each via, the balls that parts below block, and a better pattern for those parts;
-   `ApplyFanout` lays it. `analyze_length_matching` finds swapped pairs and length groups without
+   `ApplyFanout` lays it. For a circuit that repeats, lay out one channel and copy it with `ReplicateLayout`
+   (`plan_replication` first: it matches parts and nets by the circuit). `analyze_length_matching` finds swapped pairs and length groups without
    room while parts can still move. `RouteDiffPair` routes one pair coupled on the layer you name,
    `TuneLength` brings routed nets to a length. `AddTracks` and `AddVias` lay a route you planned
    yourself, thousands of tracks or vias in one edit; put both in a `Batch` with `reject_if_new`. Before routing,

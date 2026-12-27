@@ -707,6 +707,7 @@ fn step_touches(step: &Value, idx: &Index) -> Result<Touches, String> {
     let missing = |k: &str| step.get(k).is_none_or(Value::is_null);
     match ty {
         "AutoPlace" => return Err("AutoPlace repositions every unlocked footprint; rework repairs must be surgical (use MoveFootprint on named footprints)".into()),
+        "ReplicateLayout" => return Err("ReplicateLayout moves and routes a whole channel; rework repairs must be surgical (use MoveFootprint and AddTrack)".into()),
         "AutoRoute" if missing("nets") => return Err("AutoRoute needs `nets`: rework routes only the nets an issue names".into()),
         "ClearRouting" if missing("net") => return Err("ClearRouting needs a `net`".into()),
         "StitchZones" if missing("net") => return Err("StitchZones needs a `net`: rework stitches only the net an issue names".into()),

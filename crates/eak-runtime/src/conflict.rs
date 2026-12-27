@@ -699,7 +699,8 @@ impl Names {
                 "a_symbol" | "b_symbol" | "members" | "symbols" => {
                     self.ids.insert(s.to_lowercase());
                 }
-                "footprint_id" => {
+                // `parts`, `part`: the channels of `ReplicateLayout`.
+                "footprint_id" | "parts" | "part" => {
                     self.footprints.insert(s.to_lowercase());
                 }
                 k if k.ends_with("_id") || k.ends_with("_ids") => {

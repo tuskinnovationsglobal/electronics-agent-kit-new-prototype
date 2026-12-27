@@ -2,6 +2,7 @@
 //! no other mutation path into EAK-IR.
 
 use crate::conflict::Conflict;
+use crate::replicate::{self, Replicate, Replication};
 use crate::{schematic_layout, schematic_wires};
 use eak_core::geom::{
     point_in_polygon, point_segment_distance, polygon_self_intersects, segments_intersect, to_mm,
@@ -510,6 +511,9 @@ pub enum Command {
         #[serde(default)]
         rotate: Option<Rotation>,
     },
+    /// Lay the placement and routing of one channel again for another one (ADR-0135): the pairing
+    /// comes from the circuit or is given. All of it or nothing.
+    ReplicateLayout(Box<Replicate>),
     SetFootprintLocked {
         footprint_id: Id,
         locked: bool,
@@ -1366,10 +1370,11 @@ pub enum OperationClass {
 }
 
 impl Command {
-    /// A routing or stitching run that only says what it would do.
+    /// A run that only says what it would do.
     pub fn is_dry_run(&self) -> bool {
         match self {
             Command::AutoRoute { options, .. } => options.dry_run,
+            Command::ReplicateLayout(ask) => ask.dry_run,
             Command::StitchZones { dry_run, .. } => *dry_run,
             _ => false,
         }
@@ -1509,6 +1514,7 @@ impl Command {
             | ApplyFanout { .. }
             | RouteDiffPair { .. }
             | TuneLength { .. }
+            | ReplicateLayout(_)
             | StitchZones { .. }
             | SetDesignRules { .. }
             | UpsertNetClass { .. }
@@ -1679,6 +1685,8 @@ pub struct Applied {
     pub warnings: Vec<String>,
     /// What `AutoRoute` did, per net (in a batch: the last `AutoRoute`).
     pub route: Option<router::RouteReport>,
+    /// What `ReplicateLayout` did (in a batch: the last one).
+    pub replication: Option<Box<Replication>>,
 }
 
 /// Why an agent may not submit `cmd` against project `p`, looking inside batches: only a person
@@ -2769,6 +2777,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
     let mut created = vec![];
     let mut warnings = vec![];
     let mut route = None;
+    let mut replication = None;
     match cmd {
         SetProjectName { name } => {
             if name.trim().is_empty() {
@@ -4484,6 +4493,19 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                 warnings.push("existing tracks are not dragged with the footprint; run DRC".into());
             }
         }
+        ReplicateLayout(ask) => {
+            let done = replicate::work_out(p, ask, false)?;
+            if ask.dry_run {
+                warnings.push("dry run, nothing was written".into());
+            } else if done.report.ready {
+                *p = done.next;
+                created = done.created;
+                warnings.extend(replicate::told(&done.report));
+            } else {
+                return Err(replicate::refusal(&done.report));
+            }
+            replication = Some(Box::new(done.report));
+        }
         MoveFootprints {
             footprint_ids,
             by,
@@ -5376,6 +5398,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     created: vec![],
                     warnings,
                     route,
+                    replication,
                 });
             }
             if options.allow_partial == Some(false) && !res.failed_connections.is_empty() {
@@ -5863,6 +5886,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     created,
                     warnings,
                     route,
+                    replication,
                 });
             }
             for n in &class.nets {
@@ -6211,6 +6235,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
                     .map_err(|e| within(&format!("batch step {} ({})", i + 1, c.name()), e))?;
                 created.extend(step.created);
                 route = step.route.or(route);
+                replication = step.replication.or(replication);
                 warnings.extend(
                     step.warnings
                         .into_iter()
@@ -6246,6 +6271,7 @@ fn apply_step(p: &mut Project, cmd: &Command) -> Result<Applied, CommandError> {
         created,
         warnings,
         route,
+        replication,
     })
 }
 

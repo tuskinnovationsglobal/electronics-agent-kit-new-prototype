@@ -100,6 +100,9 @@ pub struct CommandResponse {
     /// Outcome of `AutoRoute`: totals and, per net, routed or why not (ADR-0080).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<eak_engineering::router::RouteReport>,
+    /// Outcome of `ReplicateLayout`: the pairing, what was copied and what is in the way (ADR-0135).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replication: Option<Box<crate::replicate::Replication>>,
     pub error: Option<CommandError>,
     pub approval: Option<Approval>,
     /// Journal reference for undo.
@@ -787,6 +790,7 @@ impl Engine {
             affected: vec![],
             warnings: vec![],
             route: None,
+            replication: None,
             error: None,
             approval: req.approval.clone(),
             undo_ref: None,
@@ -846,6 +850,7 @@ impl Engine {
                 resp.accepted = true;
                 resp.warnings = applied.warnings;
                 resp.route = applied.route;
+                resp.replication = applied.replication;
             }
             Ok((next, applied, changes)) => {
                 let actor = req.actor.label();
@@ -874,6 +879,7 @@ impl Engine {
                 resp.created = applied.created;
                 resp.warnings = applied.warnings;
                 resp.route = applied.route;
+                resp.replication = applied.replication;
                 resp.affected = delta::affected_ids(&changes);
                 resp.undo_ref = Some(op.clone());
                 self.did(Done {
@@ -961,6 +967,7 @@ impl Engine {
             affected: vec![],
             warnings: vec![],
             route: None,
+            replication: None,
             error: None,
             approval: None,
             undo_ref: None,
@@ -1158,6 +1165,7 @@ impl Engine {
             affected: vec![],
             warnings: vec![],
             route: None,
+            replication: None,
             error: None,
             approval: None,
             undo_ref: None,

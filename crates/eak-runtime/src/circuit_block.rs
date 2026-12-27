@@ -225,6 +225,7 @@ pub(crate) fn expand(p: &mut Project, cmd: &Command) -> Result<Applied, CommandE
         created,
         warnings,
         route: None,
+        replication: None,
     })
 }
 

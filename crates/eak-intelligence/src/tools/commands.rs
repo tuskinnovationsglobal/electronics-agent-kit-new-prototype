@@ -13,6 +13,7 @@ use crate::message::ToolSpec;
 use eak_core::*;
 use eak_engineering::circuit_blocks::{CircuitBlock, IndicatorLed};
 use eak_runtime::command::{TrackPath, ViaSpot, MAX_PATH_POINTS, MAX_TRACK_PATHS, MAX_VIAS};
+use eak_runtime::replicate::{ChannelParts, LayoutKind, Replicate};
 use eak_runtime::{AnnotateOrder, AnnotateScope, Command, OperationClass};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -711,6 +712,15 @@ pub fn describe(c: &Command) -> (Domain, &'static str, Value) {
                 ],
                 &["footprint_ids", "by"],
             ),
+        ),
+        ReplicateLayout(_) => (
+            D::Pcb,
+            "Lay out one channel like another that is done: its parts take the same arrangement, and the copper between them is copied to the matching nets, as one edit. Parts and nets are matched by the circuit, not by designator; what does not match is named and nothing is guessed. Quarter turns only; mirror goes to the other side. Never deletes, and refuses with the list of what is in the way. dry_run writes nothing. plan_replication shows the matching first.",
+            {
+                let mut all = replicate_fields();
+                all.push(("dry_run", boolean("answer with the result and the DRC changes, write nothing")));
+                obj(&all, &["from", "to"])
+            },
         ),
         SetFootprintLocked { .. } => (
             D::Pcb,
@@ -1653,6 +1663,24 @@ pub fn command_samples() -> Vec<Command> {
             by: p,
             rotate: Some(Rotation::R90),
         },
+        ReplicateLayout(Box::new(Replicate {
+            from: ChannelParts {
+                parts: Some(vec!["U1".into(), "R1".into()]),
+                ..Default::default()
+            },
+            to: ChannelParts {
+                sheet: Some("Channel 2".into()),
+                ..Default::default()
+            },
+            mapping: [("U1".to_string(), "U2".to_string())].into(),
+            offset: Some(p),
+            anchor: None,
+            rotation: Some(Rotation::R180),
+            mirror: true,
+            include: Some(vec![LayoutKind::Placement, LayoutKind::Tracks]),
+            dry_run: true,
+            hold: None,
+        })),
         SetFootprintLocked {
             footprint_id: "f".into(),
             locked: true,
@@ -2121,7 +2149,8 @@ mod tests {
         // ApplyFanout, RouteDiffPair and TuneLength of ADR-0126.
         // UpsertFloorZone, DeleteFloorZone, SetCourtyardFillLimit, MoveFootprints and EditPcbText of ADR-0132.
         // AddTracks and AddVias of ADR-0133.
-        assert_eq!(tools.len(), 123);
+        // ReplicateLayout of ADR-0135.
+        assert_eq!(tools.len(), 124);
         for t in &tools {
             assert!(t
                 .spec

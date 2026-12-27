@@ -796,6 +796,7 @@ fn rewire(
         created,
         warnings,
         route: None,
+        replication: None,
     })
 }
 

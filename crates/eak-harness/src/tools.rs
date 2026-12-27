@@ -787,7 +787,7 @@ pub(crate) fn takes_plan(spec: &ToolSpec) -> bool {
 pub(crate) const TURNS_BACK: [&str; 2] = ["Undo", "Redo"];
 
 /// Tools that stop at a time limit, with the limit in seconds when the caller sets none.
-static LIMITED: [(&str, u64); 15] = [
+static LIMITED: [(&str, u64); 16] = [
     ("run_check", 300),
     ("run_gates", 300),
     (crate::stage::TOOL, 300),
@@ -800,6 +800,7 @@ static LIMITED: [(&str, u64); 15] = [
     ("thermal_analysis", 120),
     (crate::eyes::RENDER, 120),
     ("plan_fanout", 120),
+    ("plan_replication", 120),
     ("analyze_length_matching", 120),
     ("design_validate", 300),
     (crate::eyes::READABILITY, 120),
@@ -1482,10 +1483,11 @@ pub(crate) fn discovery(tool: &str, args: &Value) -> Result<Value, Fail> {
     })
 }
 
-/// Whether a call only asks what `AutoRoute` or `StitchZones` would do: it needs no lock and no open
-/// gate.
+/// Whether a call only asks what `AutoRoute`, `StitchZones` or `ReplicateLayout` would do: it needs
+/// no lock and no open gate.
 pub(crate) fn is_dry_run(tool: &str, args: &Value) -> bool {
-    ["AutoRoute", "StitchZones"].contains(&tool) && args.get("dry_run") == Some(&json!(true))
+    ["AutoRoute", "StitchZones", "ReplicateLayout"].contains(&tool)
+        && args.get("dry_run") == Some(&json!(true))
 }
 
 fn design(
