@@ -372,8 +372,111 @@ fn convex(poly: &[Point]) -> Option<Vec<Point>> {
     (turned < TAU + PI / 2.0).then_some(ring)
 }
 
-/// The edges of a pour, sorted into horizontal bands, to ask where a point or a shape lies and how
-/// far other copper is.
+/// Square tiles over the box of a pour, each with the edges that pass through it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Tiles {
+    origin: Point,
+    size: Nm,
+    cols: usize,
+    rows: usize,
+    /// Where the edges of each tile start in `edges`, and the end of the last.
+    first: Vec<u32>,
+    edges: Vec<u32>,
+    /// For a tile without an edge: the piece that covers all of it from 1, or 0.
+    covered: Vec<u32>,
+}
+
+/// The most tiles of one pour.
+const MAX_TILES: f64 = 250_000.0;
+
+impl Tiles {
+    fn new(bbox: &Rect, edges: &[(Point, Point, u32)]) -> Tiles {
+        // Two tiles for each edge: most of a pour with holes has none within reach.
+        let count = (2.0 * edges.len() as f64).clamp(1.0, MAX_TILES);
+        let (w, h) = (bbox.width() as f64, bbox.height() as f64);
+        // A long narrow box has more tiles along it than its area says.
+        let size = (w * h / count).sqrt().max(w.max(h) / count);
+        let size = size.ceil() as Nm + 1;
+        let mut t = Tiles {
+            origin: bbox.min,
+            size,
+            cols: (bbox.width() / size) as usize + 1,
+            rows: (bbox.height() / size) as usize + 1,
+            ..Tiles::default()
+        };
+        let mut first = vec![0u32; t.cols * t.rows + 1];
+        for (a, b, _) in edges {
+            t.along(*a, *b).for_each(|k| first[k + 1] += 1);
+        }
+        for k in 1..first.len() {
+            first[k] += first[k - 1];
+        }
+        let mut next = first.clone();
+        t.edges = vec![0; first.last().map_or(0, |n| *n as usize)];
+        for (i, (a, b, _)) in edges.iter().enumerate() {
+            for k in t.along(*a, *b) {
+                t.edges[next[k] as usize] = i as u32;
+                next[k] += 1;
+            }
+        }
+        t.first = first;
+        t
+    }
+
+    /// The tiles that the line from `a` to `b` touches, and perhaps one beside it.
+    fn along(&self, a: Point, b: Point) -> impl Iterator<Item = usize> {
+        let whole = edge_box(a, b);
+        let (o, size, cols) = (self.origin, self.size, self.cols as Nm);
+        let row = move |y: Nm| (y - o.y) / size;
+        (row(whole.min.y)..=row(whole.max.y)).flat_map(move |r| {
+            // The part of the line in this row, two nanometres wider for the rounding.
+            let low = (o.y + r * size).max(whole.min.y);
+            let high = (o.y + (r + 1) * size).min(whole.max.y);
+            let x = |y: Nm| {
+                let part = (y - a.y) as f64 / (b.y - a.y) as f64;
+                a.x + (part * (b.x - a.x) as f64).round() as Nm
+            };
+            let (p, q) = if a.y == b.y {
+                (a.x, b.x)
+            } else {
+                (x(low), x(high))
+            };
+            let from = ((p.min(q) - 2 - o.x) / size).max(0);
+            let to = ((p.max(q) + 2 - o.x) / size).min(cols - 1);
+            (from..=to).map(move |c| (r * cols + c) as usize)
+        })
+    }
+
+    /// The tiles that `window` touches.
+    fn under(&self, window: &Rect) -> impl Iterator<Item = usize> {
+        let span = |lo: Nm, hi: Nm, n: usize| {
+            let from = lo.div_euclid(self.size).max(0) as usize;
+            let to = (hi.div_euclid(self.size) + 1).clamp(0, n as Nm) as usize;
+            from..to
+        };
+        let (o, cols) = (self.origin, self.cols);
+        let columns = span(window.min.x - o.x, window.max.x - o.x, self.cols);
+        let rows = span(window.min.y - o.y, window.max.y - o.y, self.rows);
+        rows.flat_map(move |r| columns.clone().map(move |c| r * cols + c))
+    }
+
+    fn edges_of(&self, tile: usize) -> &[u32] {
+        &self.edges[self.first[tile] as usize..self.first[tile + 1] as usize]
+    }
+
+    /// The tile that `at` lies in.
+    fn at(&self, at: Point) -> Option<usize> {
+        let (x, y) = (at.x - self.origin.x, at.y - self.origin.y);
+        if self.size == 0 || x < 0 || y < 0 {
+            return None;
+        }
+        let (c, r) = ((x / self.size) as usize, (y / self.size) as usize);
+        (c < self.cols && r < self.rows).then_some(r * self.cols + c)
+    }
+}
+
+/// The edges of a pour, to ask where a point or a shape lies and how far other copper is: sorted
+/// into tiles for what is near a place, and into horizontal bands for a line across the pour.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Edges {
     /// Both ends, and the number of the piece.
@@ -384,6 +487,7 @@ pub struct Edges {
     low: Nm,
     step: Nm,
     bands: Vec<Vec<u32>>,
+    tiles: Tiles,
 }
 
 impl Edges {
@@ -411,14 +515,36 @@ impl Edges {
                 bands[band as usize].push(i as u32);
             }
         }
-        Edges {
+        let tiles = bbox.map_or_else(Tiles::default, |b| Tiles::new(&b, &edges));
+        let mut all = Edges {
             edges,
             firsts,
             bbox,
             low,
             step,
             bands,
+            tiles,
+        };
+        all.tiles.covered = all.covered();
+        all
+    }
+
+    /// `Tiles::covered`: the piece at the middle of every tile, which counts where no edge is.
+    fn covered(&self) -> Vec<u32> {
+        let t = &self.tiles;
+        let mut out = vec![0; t.cols * t.rows];
+        for r in 0..t.rows {
+            let y = t.origin.y + r as Nm * t.size + t.size / 2;
+            for (piece, from, to) in self.row(y) {
+                let tile = |x: f64| {
+                    let c = (x - t.origin.x as f64) / t.size as f64 - 0.5;
+                    c.ceil().clamp(0.0, t.cols as f64) as usize
+                };
+                let (from, to) = (tile(from), tile(to));
+                out[r * t.cols + from..r * t.cols + to.max(from)].fill(piece + 1);
+            }
         }
+        out
     }
 
     pub fn len(&self) -> usize {
@@ -444,10 +570,18 @@ impl Edges {
         bands.map(move |i| &self.edges[*i as usize])
     }
 
-    /// The edges whose box touches `window`.
+    /// The edges that may pass through `window`; an edge of several tiles comes more than once.
     fn near(&self, window: Rect) -> impl Iterator<Item = &(Point, Point, u32)> {
-        let all = self.between(window.min.y, window.max.y);
+        let tiles = self.edges.first().map(|_| self.tiles.under(&window));
+        let all = tiles.into_iter().flatten();
+        let all = all.flat_map(move |k| self.tiles.edges_of(k));
+        let all = all.map(move |i| &self.edges[*i as usize]);
         all.filter(move |(a, b, _)| edge_box(*a, *b).touches(&window))
+    }
+
+    /// Whether an edge may pass through `window`.
+    pub fn any_near(&self, window: Rect) -> bool {
+        self.near(window).next().is_some()
     }
 
     /// The smallest distance (nm) from `s` to the copper below `limit`, and the middle of the gap.
@@ -515,6 +649,10 @@ impl Edges {
 
     /// The piece that `at` lies in.
     pub fn piece_at(&self, at: Point) -> Option<usize> {
+        let tile = self.tiles.at(at)?;
+        if self.tiles.edges_of(tile).is_empty() {
+            return (self.tiles.covered[tile] as usize).checked_sub(1);
+        }
         // Pieces with an odd number of edges to the right of the point.
         let mut odd: Vec<u32> = vec![];
         for (a, b, k) in self.between(at.y, at.y) {
@@ -542,9 +680,8 @@ impl Edges {
         let inside = inner_point(&s.core).and_then(|p| self.piece_at(p));
         let mut out: BTreeSet<usize> = inside.into_iter().collect();
         let bb = s.bbox();
-        for (a, b, k) in self.between(bb.min.y, bb.max.y) {
-            let near = a.x.min(b.x) <= bb.max.x && a.x.max(b.x) >= bb.min.x;
-            if near && !out.contains(&(*k as usize)) {
+        for (a, b, k) in self.near(bb) {
+            if !out.contains(&(*k as usize)) {
                 let edge = Core::Segment(*a, *b);
                 if core_distance(&edge, &s.core) <= s.radius {
                     out.insert(*k as usize);

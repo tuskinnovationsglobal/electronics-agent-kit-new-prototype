@@ -1,5 +1,6 @@
 //! The polygons of a zone fill (ADR-0136) on boards whose copper is known by hand.
 
+use eak_core::geom::point_in_polygon;
 use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Via, Zone};
 use eak_engineering::copper::{self, distance, Core, Shape, ZoneFill};
 use eak_engineering::fill::{Edges, Piece, TOLERANCE};
@@ -334,4 +335,30 @@ fn a_piece_cut_open_is_one_line_with_the_same_area() {
     assert!((corners + 2 * 5..=corners + 3 * 5).contains(&line.len()));
     let area = eak_core::geom::polygon_area2(&line) as f64 / 2e12;
     assert!((area - piece.area_mm2()).abs() < 1e-6, "{area}");
+}
+
+/// The look-up by tiles says what the polygons say, also where a tile has no edge.
+#[test]
+fn a_place_is_in_the_piece_whose_polygon_holds_it() {
+    let mut p = board();
+    track(&mut p, "t", "SIG", (0.5, 7.0), (19.5, 12.0));
+    for (k, x) in [4.0, 7.5, 11.0].into_iter().enumerate() {
+        via(&mut p, &format!("v{k}"), "SIG", (x, 15.0));
+    }
+    let f = raw(&p);
+    assert_eq!(f.pieces.len(), 2);
+    let mut seen = [0; 3];
+    for x in 0..=100 {
+        for y in 0..=100 {
+            let at = Point::mm(0.2003 * f64::from(x), 0.2007 * f64::from(y));
+            let holds = |piece: &Piece| {
+                let odd = piece.rings().filter(|r| point_in_polygon(at, r)).count();
+                odd % 2 == 1
+            };
+            let want = f.pieces.iter().position(holds);
+            assert_eq!(f.edges.piece_at(at), want, "{at:?}");
+            seen[want.unwrap_or(2)] += 1;
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
 }
