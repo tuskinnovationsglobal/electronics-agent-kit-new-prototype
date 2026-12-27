@@ -145,7 +145,10 @@ impl Frame {
                 let (before, after) = (heading(i + n - 1), heading(i));
                 let turn = (after - before).rem_euclid(TAU);
                 // Rounding can make "straight on" a hair less than a full turn.
-                (before - FRAC_PI_2, if turn > TAU - 1e-6 { 0.0 } else { turn })
+                (
+                    before - FRAC_PI_2,
+                    if turn > TAU - 1e-6 { 0.0 } else { turn },
+                )
             };
             let steps = if r == 0.0 {
                 1.0
@@ -170,8 +173,12 @@ impl Frame {
             Core::Polygon(poly) => match convex(poly) {
                 Some(ring) => out.push(self.around(&ring, r)),
                 None => {
-                    let whole =
-                        self.overlay(&[self.ring(poly)], &[], OverlayRule::Subject, FillRule::EvenOdd);
+                    let whole = self.overlay(
+                        &[self.ring(poly)],
+                        &[],
+                        OverlayRule::Subject,
+                        FillRule::EvenOdd,
+                    );
                     out.extend(whole.into_iter().flatten());
                     self.grow_edge(poly, r, out);
                 }
@@ -215,7 +222,10 @@ fn offset_ring(ring: &[Dot], h: f64, most: f64) -> Ring {
     let n = ring.len();
     let mut out = Ring::with_capacity(3 * n);
     let heading = |a: Dot, b: Dot| {
-        let (dx, dy) = (f64::from(b.x) - f64::from(a.x), f64::from(b.y) - f64::from(a.y));
+        let (dx, dy) = (
+            f64::from(b.x) - f64::from(a.x),
+            f64::from(b.y) - f64::from(a.y),
+        );
         let l = dx.hypot(dy).max(f64::MIN_POSITIVE);
         (dx / l, dy / l)
     };
@@ -423,7 +433,10 @@ impl Room {
 
     /// How much farther than needed `core` stays from the nearest thing; negative when too close.
     fn around(&self, core: &Core) -> f64 {
-        let room = self.keep.iter().map(|(k, need)| core_distance(core, k) - need);
+        let room = self
+            .keep
+            .iter()
+            .map(|(k, need)| core_distance(core, k) - need);
         room.fold(f64::INFINITY, f64::min)
     }
 }
@@ -563,7 +576,11 @@ fn reliefs(x: &FillInputs, pads: &[&Own], pour: &Edges) -> (Vec<ThermalRelief>, 
     for (i, r) in all.iter().enumerate() {
         let dirs = [SPOKE_DIRS, DIAG_SPOKE_DIRS][usize::from(diagonal[i])];
         let mut spokes = vec![];
-        for ((dir, arm), on) in dirs.iter().zip(&r.arms[usize::from(diagonal[i])]).zip(on[i]) {
+        for ((dir, arm), on) in dirs
+            .iter()
+            .zip(&r.arms[usize::from(diagonal[i])])
+            .zip(on[i])
+        {
             let arm = arm.as_ref().filter(|_| on);
             drawn.extend(arm.map(|a| a.ring.clone()));
             spokes.push(Spoke {
@@ -608,16 +625,30 @@ pub fn solve(x: &FillInputs) -> Pour {
         let bb = s.bbox();
         [bb.min, bb.max]
     };
-    let rings = x.cutouts.iter().chain(&x.keepouts).chain([&x.board, &x.outline]);
+    let rings = x
+        .cutouts
+        .iter()
+        .chain(&x.keepouts)
+        .chain([&x.board, &x.outline]);
     let shapes = x.blocked.iter().map(|b| &b.shape).chain(&voids);
     let f = Frame::over(rings.flatten().copied().chain(shapes.flat_map(corners)));
 
     // The board part of the zone.
     let one = |ring: &[Point]| vec![f.ring(ring)];
-    let mut area = f.overlay(&one(&x.outline), &[], OverlayRule::Subject, FillRule::EvenOdd);
+    let mut area = f.overlay(
+        &one(&x.outline),
+        &[],
+        OverlayRule::Subject,
+        FillRule::EvenOdd,
+    );
     if x.board.len() >= 3 {
         let zone: Vec<Ring> = area.into_iter().flatten().collect();
-        area = f.overlay(&zone, &one(&x.board), OverlayRule::Intersect, FillRule::EvenOdd);
+        area = f.overlay(
+            &zone,
+            &one(&x.board),
+            OverlayRule::Intersect,
+            FillRule::EvenOdd,
+        );
     }
     // Minus everything it keeps away from, each grown by half the narrowest copper more.
     let half = x.min_track_width.max(0) as f64 / 2.0;
@@ -651,7 +682,11 @@ pub fn solve(x: &FillInputs) -> Pour {
     let mut removed = 0;
     if x.finished {
         let edges = Edges::new(&pieces);
-        let live: BTreeSet<usize> = x.own.iter().flat_map(|o| edges.touching(&o.shape)).collect();
+        let live: BTreeSet<usize> = x
+            .own
+            .iter()
+            .flat_map(|o| edges.touching(&o.shape))
+            .collect();
         removed = (pieces.len() - live.len()) as u32;
         let mut k = 0;
         pieces.retain(|_| {

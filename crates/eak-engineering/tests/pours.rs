@@ -1,8 +1,6 @@
 //! The polygons of a zone fill (ADR-0136) on boards whose copper is known by hand.
 
-use eak_core::{
-    CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Via, Zone,
-};
+use eak_core::{CopperLayer, FootprintInstance, Point, Project, Rotation, Side, Track, Via, Zone};
 use eak_engineering::copper::{self, distance, Core, Shape, ZoneFill};
 use eak_engineering::fill::{Edges, Piece, TOLERANCE};
 

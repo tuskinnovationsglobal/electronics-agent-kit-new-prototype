@@ -32,7 +32,8 @@ fn pours_of_a_large_board_keep_every_clearance() {
     let start = Instant::now();
     let fills = copper::fill_zones(&p, &items);
     let spent = start.elapsed();
-    let count = |f: fn(&Piece) -> usize| -> usize { fills.iter().flat_map(|x| &x.pieces).map(f).sum() };
+    let count =
+        |f: fn(&Piece) -> usize| -> usize { fills.iter().flat_map(|x| &x.pieces).map(f).sum() };
     let corners = count(|x| x.rings().map(Vec::len).sum());
     note(&format!(
         "{} zones in {spent:?}: {} pieces, {} holes, {corners} corners, {} rectangles",
@@ -56,7 +57,10 @@ fn pours_of_a_large_board_keep_every_clearance() {
         let z = &p.pcb.zones[&f.zone_id];
         let edges = Edges::new(&f.pieces);
         let bb = f.bbox();
-        for it in items.iter().filter(|i| i.layer == z.layer && i.net != z.net) {
+        for it in items
+            .iter()
+            .filter(|i| i.layer == z.layer && i.net != z.net)
+        {
             let need = item_clearance(&rules, z, &it.net, object_class(&p, it));
             let grown = Shape {
                 core: it.shape.core.clone(),
