@@ -18,9 +18,10 @@
 import { layerKey, padSide, viaLayers } from "../layers";
 import type { CopperLayer, FillView, Point, SilkStroke, Snapshot, Zone } from "../types";
 import { mm, toView } from "../viewport";
-import { boxOfPts, grow, inBox, inRings, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
+import { boxDist, boxOfPts, grow, inBox, inRings, polyEdgeDist, rectPoly, segDist, union } from "./geometry";
 import type { Box, DrawOp, Pt, RenderLayer, RenderObject, Scene } from "./types";
 import { dimensionDrawing, outlinePath, trackPath } from "./pcbObjects";
+import { filledAt } from "./pour";
 
 export interface PcbSceneOptions {
   /** Copper layers in stack order, top first. */
@@ -196,7 +197,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       // Everything drawn is inside the box (the raster may pass the outline by under one cell), so
       // the dirty rectangle of a removed zone clears all of it.
       bbox: boxOfPts(pts, Math.max(ZONE_LINE_MM / 2, fill ? mm(fill.pitch) : 0)),
-      hit: (x, y, tol) => polyEdgeDist(pts, x, y) <= tol || rects.some((r) => inBox(r, x, y)),
+      hit: (x, y, tol) => polyEdgeDist(pts, x, y) <= tol || (fill !== null && filledAt(fill, x, y)),
       pathPts: pts,
       pickLayers: [lk],
       ops,
@@ -215,12 +216,14 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
     // An arc track (schema v4) is drawn and picked as its chords.
     const path = trackPath(t).map(toView);
     const segs = path.slice(1).map((q, i): [Pt, Pt] => [path[i], q]);
+    const dist = (x: number, y: number) => Math.max(0, segs.reduce((d, [p, q]) => Math.min(d, segDist(x, y, p, q)), Infinity) - w / 2);
     objects.push({
       key: `track:${t.id}`,
       ref: { kind: "track", id: t.id },
       layerKey: `${lk}:copper`,
       bbox: boxOfPts(path, w / 2),
-      hit: (x, y, tol) => segs.some(([p, q]) => segDist(x, y, p, q) <= w / 2 + tol),
+      hit: (x, y, tol) => dist(x, y) <= tol,
+      dist,
       pathPts: path,
       pickLayers: [lk],
       ops: segs.map(([p, q]): DrawOp => ({ t: "seg", a: p, b: q, width: w, colour: c })),
@@ -276,6 +279,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
         layerKey: tht ? "multi" : `${pside}:copper`,
         bbox: pb,
         hit: (hx, hy, tol) => inBox(pb, hx, hy, tol),
+        dist: (hx, hy) => boxDist(pb, hx, hy),
         selPoly: rectPoly(pb),
         pickLayers: tht ? allCopper : [pside],
         owner: f.id,
@@ -361,6 +365,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
       layerKey: reaches ? "multi" : "multi:off",
       bbox: bb,
       hit: (hx, hy, tol) => Math.hypot(hx - x, hy - y) <= r + tol,
+      dist: (hx, hy) => Math.max(0, Math.hypot(hx - x, hy - y) - r),
       selPoly: rectPoly(bb),
       pickLayers: span.map(layerKey),
       ops: [{ t: "circle", cx: x, cy: y, r, fill: MULTI_LAYER_COLOUR }],
@@ -461,10 +466,12 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
     const b = toView(q);
     objects.push({
       key: `airwire:${i}:${n}`,
-      ref: null,
+      ref: { kind: "airwire", id: n },
       layerKey: "ratsnest",
       bbox: boxOfPts([a, b], 0.1),
-      hit: () => false,
+      hit: (x, y, tol) => segDist(x, y, a, b) <= tol,
+      dist: (x, y) => segDist(x, y, a, b),
+      pathPts: [a, b],
       ops: [{ t: "seg", a, b, width: 0.12, colour: "--c-airwire", alpha: 0.7 }],
       sig: `${a}|${b}`,
     });
@@ -475,7 +482,7 @@ export function buildPcbScene(s: Snapshot, o: PcbSceneOptions): Scene {
   const drawn = o.outlineView
     ? objects
         .filter((ob) => !/^(pad|via)drill:/.test(ob.key))
-        .map((ob) => (ob.ref ? { ...ob, ops: ob.ops.map(outlineOp), sig: `outline|${ob.sig}` } : ob))
+        .map((ob) => (ob.ref && ob.ref.kind !== "airwire" ? { ...ob, ops: ob.ops.map(outlineOp), sig: `outline|${ob.sig}` } : ob))
     : objects;
   let bounds: Box | null = null;
   for (const ob of drawn) bounds = union(bounds, ob.bbox);

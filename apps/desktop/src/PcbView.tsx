@@ -59,12 +59,14 @@ import type { OverlayItem, OverlayScene, RenderObject } from "./render/types";
 
 /** Canvas picking tolerance in screen pixels. */
 const PICK_PX = 3;
+/** A click this close (px) to the last one is at the same place: it takes the next object there. */
+const REPEAT_PX = 2;
 /** A press released within this many pixels that moved nothing was a click by an unsteady hand. */
 const JITTER_PX = 10;
 
-/** One object a click can select. `pad`: a pad of footprint `id`. */
+/** One object a click can select. `pad`: a pad of footprint `id`. `airwire`: `id` is its net. */
 interface Hit {
-  kind: "footprint" | "track" | "via" | "zone";
+  kind: "footprint" | "track" | "via" | "zone" | "airwire";
   id: Id;
   pad?: string;
 }
@@ -396,7 +398,9 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   const origin = useRef<PcbSelection["origin"]>("external");
   const reported = useRef<Id | null>(selected);
   const [clicks, setClicks] = useState(0);
-  const lastClick = useRef<{ x: number; y: number; keys: string; i: number } | null>(null);
+  const lastClick = useRef<{ x: number; y: number; stack: Hit[]; i: number; picker: PickIndex | null } | null>(null);
+  /** Which of the objects under the pointer the last click took (the status bar says "n of m"). */
+  const [cycle, setCycle] = useState<{ n: number; of: number } | null>(null);
   const report = (symbol: Id | null) => {
     reported.current = symbol;
     if (symbol !== null) setDismissed(null);
@@ -405,6 +409,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   /** Nothing but footprints stays selected. */
   const clearCopper = () => {
     lastClick.current = null;
+    setCycle(null);
     setTrackSel(null);
     setCopperSel(null);
     setPadSel(null);
@@ -425,7 +430,8 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
       report(snapshot.geometry.footprints.find((g) => g.id === h.id)?.symbol_id ?? null);
       return;
     }
-    if (h.kind === "track") {
+    if (h.kind === "airwire") setNetSel(h.id);
+    else if (h.kind === "track") {
       setTrackSel(h.id);
       const t = pcb.tracks[h.id];
       if (t) setTrackWidthText((t.width / 1_000_000).toString());
@@ -524,6 +530,8 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
     }),
     pad: padOwner && selPad ? `${padOwner.refdes}.${selPad.number}` : null,
     net: hiNet,
+    zone: selZone ? `Zone ${selZone.net} · ${layerName(selZone.layer)}` : null,
+    cycle,
     empty: !sel.length && !selTrack && !selVia && !selZone && !selPad && !netSel,
   };
   const publishedKey = JSON.stringify([published, selTrack?.id, copperSel, clicks]);
@@ -740,17 +748,20 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
    * on a locked layer. The SVG fallback knows only the element under the pointer, on the active layer.
    */
   const stackAt = (e: { target: EventTarget }, x: number, y: number): Hit[] => {
-    const free = (h: Hit) => !objectLocked(snapshot, locks, h.kind, h.id);
-    if (picker)
+    const free = (h: Hit) => h.kind === "airwire" || !objectLocked(snapshot, locks, h.kind, h.id);
+    if (picker) {
+      const seen = new Set<string>();
       return picker
         .stack(x, y, { tol: PICK_PX / (scaleRef.current > 0 ? scaleRef.current : 10), activeLayer: activeKey })
-        .flatMap(({ ref, object }): Hit[] => (isLockKind(ref.kind) ? [{ kind: ref.kind, id: ref.id, pad: object.pad }] : []))
-        .filter(free);
+        .flatMap(({ ref, object }): Hit[] => (isLockKind(ref.kind) || ref.kind === "airwire" ? [{ kind: ref.kind, id: ref.id, pad: object.pad }] : []))
+        // Several airwires of one net are one choice.
+        .filter((h) => free(h) && !seen.has(hitKey(h)) && seen.add(hitKey(h)));
+    }
     const via = hit(e, "data-via-id");
     const track = hit(e, "data-track-id");
     const zone = hit(e, "data-zone-id");
     const part = hit(e, "data-footprint-id");
-    const h: Hit | null = via
+    const h: (Hit & { kind: "footprint" | "track" | "via" | "zone" }) | null = via
       ? { kind: "via", id: via }
       : track
         ? { kind: "track", id: track }
@@ -769,8 +780,12 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   const selectClick = (e: { target: EventTarget; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, x: number, y: number) => {
     origin.current = "canvas";
     setClicks((n) => n + 1);
-    const stack = stackAt(e, x, y);
     const mode = P.pickMode(e);
+    const last = lastClick.current;
+    const near = REPEAT_PX / (scaleRef.current > 0 ? scaleRef.current : 10);
+    // The same place in the same picture: go on through what was found there.
+    const again = mode === "replace" && last !== null && last.picker === picker && picker !== null && Math.hypot(x - last.x, y - last.y) <= near;
+    const stack = again ? last.stack : stackAt(e, x, y);
     if (mode !== "replace") {
       const part = stack.find(ofPart);
       if (!part) return;
@@ -781,17 +796,21 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
       return report(snapshot.geometry.footprints.find((g) => g.id === next[next.length - 1])?.symbol_id ?? null);
     }
     if (!stack.length) return clearSelection();
-    const keys = stack.map(hitKey).join("|");
-    const last = lastClick.current;
-    const near = PICK_PX / (scaleRef.current > 0 ? scaleRef.current : 10);
-    const i = last && last.keys === keys && Math.hypot(x - last.x, y - last.y) <= near ? (last.i + 1) % stack.length : 0;
+    const i = again ? (last.i + 1) % stack.length : 0;
     selectHit(stack[i]);
-    lastClick.current = { x, y, keys, i };
+    lastClick.current = { x: again ? last.x : x, y: again ? last.y : y, stack, i, picker };
+    setCycle(stack.length > 1 ? { n: i + 1, of: stack.length } : null);
   };
-  /** The footprint a press would drag: the selected one under the pointer, else the one a click picks. */
+  /**
+   * The footprint a press would drag: the selected one under the pointer, else the best one, unless
+   * copper of the active layer is picked before it. A pour, an airwire or copper of another layer,
+   * which a click takes before a part's body, does not keep the part from being dragged.
+   */
   const dragTarget = (e: { target: EventTarget }, x: number, y: number): Id | null => {
     const stack = stackAt(e, x, y);
-    const h = stack.find((o) => ofPart(o) && sel.includes(o.id)) ?? stack[0];
+    const chosen = stack.find((o) => ofPart(o) && sel.includes(o.id));
+    if (chosen) return chosen.id;
+    const h = stack.find((o) => ofPart(o) || ((o.kind === "track" || o.kind === "via") && pickableOn(snapshot, o.kind, o.id, activeKey)));
     return h && ofPart(h) ? h.id : null;
   };
   const dragHandler: DragHandler = {
@@ -1197,6 +1216,7 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
   const inspector = useHasInspector();
   // The options strip floats over the foot of the canvas while a tool is armed or something is
   // selected, so neither ever resizes the canvas.
+  const cycleText = cycle ? `${cycle.n} of ${cycle.of} here · click again for the next` : null;
   const showOptions = tool !== "select" || !!selTrack || !!selVia || !!selZone || !!selPad || !!netSel || sel.length > 0;
   const hiInfo = useMemo(() => (hiNet ? netInfo(snapshot, hiNet, airwires) : null), [hiNet, snapshot, airwires]);
   // A click on a footprint selects its symbol (cross-probe), as the SVG footprint's onClick does.
@@ -1481,6 +1501,11 @@ export function PcbView({ snapshot, selected, onSelect, probeNet = null, edit: e
               )}
               <button type="button" {...gate(lockedCount === sel.length ? "Every selected footprint is already locked" : null, "Lock: the footprint cannot be moved")} onClick={() => actions.lock(true)}>Lock</button>
               <button type="button" {...gate(lockedCount === 0 ? "No selected footprint is locked" : null, "Unlock")} onClick={() => actions.lock(false)}>Unlock</button>
+            </span>
+          )}
+          {tool === "select" && cycleText && (
+            <span className="muted" data-testid="pick-cycle">
+              {cycleText}
             </span>
           )}
           <span className="muted hint">

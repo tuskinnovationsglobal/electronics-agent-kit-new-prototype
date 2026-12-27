@@ -26,6 +26,9 @@ export const intersects = (a: Box, b: Box): boolean => a.minX <= b.maxX && a.max
 export const inBox = (b: Box, x: number, y: number, tol = 0): boolean =>
   x >= b.minX - tol && x <= b.maxX + tol && y >= b.minY - tol && y <= b.maxY + tol;
 
+/** Distance from (x, y) to a box, 0 inside it. */
+export const boxDist = (b: Box, x: number, y: number): number => Math.hypot(Math.max(0, b.minX - x, x - b.maxX), Math.max(0, b.minY - y, y - b.maxY));
+
 /** Distance from (x, y) to segment a-b. */
 export function segDist(x: number, y: number, a: Pt, b: Pt): number {
   const dx = b[0] - a[0];

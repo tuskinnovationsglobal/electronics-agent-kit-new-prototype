@@ -28,6 +28,10 @@ export interface PcbSelection {
   pad: string | null;
   /** The highlighted net. */
   net: string | null;
+  /** The selected zone in words, as `Zone GND · In1.Cu`. */
+  zone?: string | null;
+  /** The object picked is the `n`th of the `of` under the pointer; null unless there are several. */
+  cycle?: { n: number; of: number } | null;
   /** Nothing at all is selected (a zone selection has neither footprint nor net). */
   empty: boolean;
 }

@@ -4,10 +4,12 @@
 //  * the canvas strip's coordinates update on pointer move.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_COMMANDS } from "./api";
 import { App } from "./App";
 import { fixture } from "./fixture.test-data";
+import { setCanvas2dAvailableForTests } from "./render/flag";
+import { stubContext } from "./render/stubContext.test-util";
 import { pickMenu, shellCmd, showDoc } from "./shell.test-data";
 import { forgetViewports } from "./shell/viewState";
 
@@ -146,6 +148,39 @@ describe("design manager", () => {
     await waitFor(() => expect(document.querySelector('[data-via-id="via_1"]')!.getAttribute("class")).toContain("net-hit"));
     await waitFor(() => expect(viewBox("PCB canvas").join(" ")).not.toBe(before));
     expect(document.querySelector("footer.status")!.textContent).toContain("Net GND");
+  });
+});
+
+describe("PCB picks in the status bar", () => {
+  it("says which of the objects under the pointer is selected", async () => {
+    const realGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+      return stubContext(this.width, this.height, []).ctx;
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+    setCanvas2dAvailableForTests(true);
+    try {
+      await open();
+      showDoc("PCB");
+      const svg = await screen.findByRole("img", { name: "PCB canvas" });
+      const press = () => {
+        const [x, y, w, h] = viewBox("PCB canvas");
+        const s = Math.min(1000 / w, 1000 / h);
+        const at = { clientX: 500 + (20 - x - w / 2) * s, clientY: 500 + (-10 - y - h / 2) * s }; // D1's pad
+        fireEvent.pointerDown(svg, { ...at, button: 0, buttons: 1 });
+        fireEvent.pointerUp(svg, { ...at, button: 0 });
+      };
+      const status = () => document.querySelector("footer.status")!.textContent;
+      press();
+      await waitFor(() => expect(status()).toMatch(/D1\.1.*1 of 2 here/));
+      press();
+      await waitFor(() => expect(status()).toMatch(/2 of 2 here/));
+    } finally {
+      cleanup();
+      setCanvas2dAvailableForTests(null);
+      vi.unstubAllGlobals();
+      HTMLCanvasElement.prototype.getContext = realGetContext;
+    }
   });
 });
 
