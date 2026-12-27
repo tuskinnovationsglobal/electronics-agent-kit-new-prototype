@@ -87,6 +87,9 @@ describe("approval requests", () => {
     expect(bar.textContent).toContain("Delete 2 footprints: C1, H1");
     fireEvent.click(within(bar).getByRole("button", { name: "Review" }));
     const card = document.querySelector('[data-approval="apr-1"]')!;
+    // The dialog keeps its height in the window and scrolls its body, so a long request still shows its buttons.
+    expect(screen.getByRole("dialog", { name: "Approval requests" }).classList.contains("proposal-review")).toBe(true);
+    expect(card.closest(".proposal-body")).not.toBeNull();
     for (const text of ["not in the specification", "tried 3 times", "revision 7", "C_0805 at (1.00, 2.00) mm", "layout (session s1)", "a person"]) expect(card.textContent).toContain(text);
     fireEvent.change(screen.getByLabelText("Note to the agent (optional)"), { target: { value: "fine" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve deletion" }));
