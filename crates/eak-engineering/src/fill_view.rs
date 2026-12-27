@@ -3,7 +3,8 @@
 //! Derived on request from the IR (which stores only the zone outline); never stored.
 
 use crate::copper::{self, ZoneFill};
-use eak_core::{CopperLayer, Id, Nm, Project};
+use crate::fill::Piece;
+use eak_core::{CopperLayer, Id, Nm, Point, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -23,6 +24,30 @@ pub struct FillView {
     /// Filled copper as `[x0, y0, x1, y1]` rectangles (x0 < x1, y0 < y1) that tile exactly the
     /// filled cells: no overlap, no gap.
     pub rects: Vec<[Nm; 4]>,
+    /// The filled copper as polygons with holes, one per connected piece (ADR-0136): what to draw,
+    /// pick and export. `rects` stays until every reader has moved here.
+    #[serde(default)]
+    pub polygons: Vec<FillPolygon>,
+}
+
+/// A closed line of `[x, y]` corners in board nm; the last corner joins the first.
+pub type FillRing = Vec<[Nm; 2]>;
+
+/// One connected piece of copper.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FillPolygon {
+    /// The outer edge, counter-clockwise (Y up).
+    pub outer: FillRing,
+    /// The cut-outs in it, clockwise.
+    pub holes: Vec<FillRing>,
+}
+
+fn polygon_of(piece: &Piece) -> FillPolygon {
+    let ring = |r: &Vec<Point>| r.iter().map(|p| [p.x, p.y]).collect();
+    FillPolygon {
+        outer: ring(&piece.outer),
+        holes: piece.holes.iter().map(ring).collect(),
+    }
 }
 
 /// Merge the filled cells of `f` into rectangles: runs per row, a run extended downwards while
@@ -68,7 +93,7 @@ pub fn rects_of(f: &ZoneFill) -> Vec<[Nm; 4]> {
     out
 }
 
-/// The drawable form of one fill: the same cells as rectangles.
+/// The drawable form of one fill.
 pub fn view_of(f: &ZoneFill) -> FillView {
     FillView {
         zone_id: f.zone_id.clone(),
@@ -79,6 +104,7 @@ pub fn view_of(f: &ZoneFill) -> FillView {
         filled_area_mm2: f.filled_area_mm2(),
         pitch: f.pitch,
         rects: rects_of(f),
+        polygons: f.pieces.iter().map(polygon_of).collect(),
     }
 }
 
@@ -92,7 +118,7 @@ pub fn fill_views(p: &Project) -> Vec<FillView> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eak_core::{FootprintInstance, Point, Rotation, Side, Zone};
+    use eak_core::{FootprintInstance, Rotation, Side, Zone};
 
     /// A 20 × 20 mm board, a bottom GND zone and a GND THT pad in the middle (thermal relief).
     fn board() -> Project {
