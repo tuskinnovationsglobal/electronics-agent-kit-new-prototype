@@ -3,6 +3,7 @@
 //! thermal-relief state DRC reports matches the copper in the serialized `board_geometry`
 //! payload, spoke by spoke.
 
+use eak_core::geom::point_in_polygon;
 use eak_core::{CopperLayer, FootprintInstance, Nm, Point, Project, Rotation, Side, Track, Zone};
 use eak_engineering::board::BoardGeometry;
 use eak_engineering::copper::ItemKind;

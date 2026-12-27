@@ -45,6 +45,9 @@ const SPECK: i64 = 100_000_000;
 type Dot = IntPoint<i32>;
 type Ring = Vec<Dot>;
 
+/// A slit from a hole to another ring: where it ends there, the hole, and its corner.
+type Slit = (Point, usize, usize);
+
 /// One connected piece of copper: its outer edge counter-clockwise and its holes clockwise (Y up),
 /// each ring closed from its last point to its first.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -75,8 +78,8 @@ impl Piece {
         }
         let all = Edges::of(all);
         let left = |k: usize| rings[k].iter().map(|p| (p.x, p.y)).min();
-        // By ring and corner: the slits on the edge after it, as (where, hole, corner of the hole).
-        let mut slits: BTreeMap<(usize, usize), Vec<(Point, usize, usize)>> = BTreeMap::new();
+        // By ring and corner: the slits on the edge after it.
+        let mut slits: BTreeMap<(usize, usize), Vec<Slit>> = BTreeMap::new();
         for (h, ring) in rings.iter().enumerate().skip(1) {
             let corners = ring.iter().enumerate();
             let Some((corner, from)) = corners.min_by_key(|(_, p)| (p.x, p.y)) else {
@@ -501,9 +504,8 @@ impl Edges {
         }
         cuts.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
         // A piece is entered and left again, so its crossings come in pairs.
-        cuts.chunks_exact(2)
-            .map(|c| (c[0].0, c[0].1, c[1].1))
-            .collect()
+        let (pairs, _) = cuts.as_chunks::<2>();
+        pairs.iter().map(|[a, b]| (a.0, a.1, b.1)).collect()
     }
 
     /// The piece that `at` lies in.
