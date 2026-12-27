@@ -8,7 +8,7 @@ import { DENSE_ORDER, denseAirwires, denseBoard, denseFills } from "./denseBoard
 import { segDist } from "./geometry";
 import { buildPcbScene, INACTIVE_ALPHA, pcbLayers } from "./pcbScene";
 import { PickIndex } from "./pick";
-import { hatchAngle, hatchLines, pourAt, pourOf, ringsAt, simplifyRing, SIMPLIFY_PX, tracePour } from "./pour";
+import { hatchAngle, hatchLines, pourArea, pourAt, pourOf, ringsAt, simplifyRing, SIMPLIFY_PX, tracePour } from "./pour";
 import type { DrawOp, Pt } from "./types";
 
 const MM = 1e6;
@@ -30,6 +30,7 @@ describe("the shape of a pour", () => {
     const p = pourOf(PLATE);
     expect(pourOf(PLATE)).toBe(p);
     expect([[1, 1], [3.5, 3.5], [5, 5], [11, 5]].map(([x, y]) => pourAt(p, x, -y))).toEqual([true, false, true, false]);
+    expect(pourArea(p)).toBeCloseTo(100 - 16 + 4);
   });
 
   it("the same copper has the same signature in the next revision, other copper another", () => {

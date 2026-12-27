@@ -3,7 +3,7 @@
 // or plane on every layer and small islands in it) and hundreds of airwires. Every part's courtyard and
 // every pour covers tracks, but copper of one layer never overlaps, so each track has one right answer.
 import { layerKey, padSide } from "../layers";
-import type { CopperLayer, FillView, PadGeom, Point, Snapshot, Track, Via, Zone } from "../types";
+import type { CopperLayer, FillPolygon, FillView, PadGeom, Point, Snapshot, Track, Via, Zone } from "../types";
 import { segDist } from "./geometry";
 import { simplifyRing } from "./pour";
 import type { Pt } from "./types";
@@ -216,13 +216,18 @@ export function denseFills(s: Snapshot): FillView[] {
       for (const [k, [c0, c1, from]] of open) if (!next.has(k)) rects.push([o.x + c0 * PITCH, o.y + from * PITCH, o.x + c1 * PITCH, o.y + row * PITCH]);
       open = next;
     }
-    const rings = cellRings(cells, cols, rows).map((r) => simplifyRing(r, 0.4).map(([c, row]): Pt => [Math.round(o.x + c * PITCH), Math.round(o.y + row * PITCH)]));
-    const turn = (r: Pt[]) => r.reduce((t, [x, y], i) => t + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0);
-    const [outer, holes] = [rings.filter((r) => turn(r) > 0), rings.filter((r) => turn(r) < 0)];
-    // Which piece a cut-out belongs to changes no drawing and no pick: all are listed with the first.
-    const polygons = outer.map((ring, i) => ({ outer: ring, holes: i ? [] : holes }));
-    return { zone_id: z.id, layer: z.layer, net: z.net, islands: outer.length, removed_islands: 0, filled_area_mm2: filled * 0.09, pitch: PITCH, rects, polygons };
+    const polygons = cellPolygons(cells, cols, rows, o, PITCH);
+    return { zone_id: z.id, layer: z.layer, net: z.net, islands: polygons.length, removed_islands: 0, filled_area_mm2: filled * 0.09, pitch: PITCH, rects, polygons };
   });
+}
+
+/** Stand-in for the engine's polygons on synthetic boards: the filled cells' outline with the steps taken off. */
+export function cellPolygons(cells: Uint8Array, cols: number, rows: number, o: Point, pitch: number): FillPolygon[] {
+  const rings = cellRings(cells, cols, rows).map((r) => simplifyRing(r, 0.4).map(([c, row]): Pt => [Math.round(o.x + c * pitch), Math.round(o.y + row * pitch)]));
+  const turn = (r: Pt[]) => r.reduce((t, [x, y], i) => t + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0);
+  const holes = rings.filter((r) => turn(r) < 0);
+  // Which piece a cut-out belongs to changes no drawing and no pick: all are listed with the first.
+  return rings.filter((r) => turn(r) > 0).map((outer, i) => ({ outer, holes: i ? [] : holes }));
 }
 
 /** The edges of the filled cells as closed rings in cell units, copper on the left: outer edges counter-clockwise. */

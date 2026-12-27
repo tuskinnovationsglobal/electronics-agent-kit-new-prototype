@@ -6,6 +6,7 @@ import { fixture } from "./fixture.test-data";
 import { useLayerView } from "./layerView";
 import { PcbView } from "./PcbView";
 import { buildPcbScene } from "./render/pcbScene";
+import { rectPolygons } from "./render/fixtures";
 import { pourOf, pourPath } from "./render/pour";
 import { LayerManager } from "./shell/LayerManager";
 import { assignPlaneNet, buildUpUm, planeNet, stitchBlocked, withThickness } from "./shell/planes";
@@ -37,12 +38,13 @@ const FILL: FillView = {
   net: "GND",
   islands: 1,
   removed_islands: 0,
-  filled_area_mm2: 480,
+  filled_area_mm2: 448,
   pitch: 100_000,
-  rects: [
+  rects: [],
+  polygons: rectPolygons([
     [1 * MM, 1 * MM, 29 * MM, 9 * MM],
     [1 * MM, 11 * MM, 29 * MM, 19 * MM],
-  ],
+  ]),
 };
 
 afterEach(cleanup);
@@ -98,7 +100,7 @@ describe("engine fill drawn by both renderers", () => {
     expect(ops[1]).not.toHaveProperty("fill");
   });
   it("canvas: no fill data, no entry or an empty fill draws the outline alone", () => {
-    for (const ops of [zoneOps(null), zoneOps([]), zoneOps([{ ...FILL, rects: [] }])]) {
+    for (const ops of [zoneOps(null), zoneOps([]), zoneOps([{ ...FILL, polygons: [] }])]) {
       expect(ops).toHaveLength(1);
       expect(ops[0]).toMatchObject({ t: "poly", stroke: "#c83" });
       expect(ops[0]).not.toHaveProperty("fill");
@@ -203,8 +205,8 @@ describe("Layers panel: stack-up table editing and planes", () => {
     const { container } = render(<Panel snap={s} sent={sent} fills={[FILL]} />);
     const list = screen.getByRole("list", { name: "Zones" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-    expect(container.querySelector('[data-zone-row="zon_1"]')!.getAttribute("data-fill-area")).toBe("480.0");
-    expect(within(list).getByText(/480\.0 mm² · 1 island/)).toBeTruthy();
+    expect(container.querySelector('[data-zone-row="zon_1"]')!.getAttribute("data-fill-area")).toBe("448.0");
+    expect(within(list).getByText(/448\.0 mm² · 2 island/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stitch GND" }));
     expect(sent).toEqual([{ type: "StitchZones", net: "GND" }]);
   });

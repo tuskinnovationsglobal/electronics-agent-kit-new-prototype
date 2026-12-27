@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { layerKey } from "../layers";
 import type { CopperLayer, FillView, Snapshot } from "../types";
 import { Canvas2DRenderer, diffBoxes, MAX_DIRTY_RECTS, SETTLE_MS, STALE_ZOOM_RANGE } from "./canvas2d";
-import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, referenceBasic, referenceFourLayer } from "./fixtures";
+import { benchmarkBoard, BENCH_FOOTPRINTS, BENCH_SEGMENTS, rectPolygons, referenceBasic, referenceFourLayer } from "./fixtures";
 import { GridIndex } from "./geometry";
 import { buildPcbScene, copperDrawOrder, INACTIVE_ALPHA, MULTI_LAYER_COLOUR, pcbLayers, type PcbSceneOptions } from "./pcbScene";
 import { PickIndex } from "./pick";
@@ -134,7 +134,7 @@ function sixLayer(): { snap: Snapshot; fills: FillView[] } {
   for (const [id, layer] of [["z_top", "top"], ["z_in1", { inner: 1 }], ["z_in3", { inner: 3 }], ["z_in4", { inner: 4 }]] as [string, CopperLayer][]) {
     snap.project.pcb.zones[id] = { ...z, id, layer };
     // Two halves with a gap from x = 14 to 16 mm.
-    fills.push({ zone_id: id, layer, net: "GND", islands: 2, removed_islands: 0, filled_area_mm2: 468, pitch: 100_000, rects: [[1e6, 1e6, 14e6, 19e6], [16e6, 1e6, 29e6, 19e6]] });
+    fills.push({ zone_id: id, layer, net: "GND", islands: 2, removed_islands: 0, filled_area_mm2: 468, pitch: 100_000, rects: [], polygons: rectPolygons([[1e6, 1e6, 14e6, 19e6], [16e6, 1e6, 29e6, 19e6]]) });
   }
   return { snap, fills };
 }
@@ -328,7 +328,7 @@ describe("active layer on a 6-layer board: on top, opaque, in its Layers panel c
   it("picks the active layer's track over a part on another layer, and that part over a pour", () => {
     const s = referenceBasic();
     s.project.pcb.tracks.under = { id: "under", layer: "bottom", width: 200_000, a: { x: 8_000_000, y: 10_000_000 }, b: { x: 12_000_000, y: 10_000_000 }, net: "GND" };
-    const pour: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [[1e6, 1e6, 29e6, 19e6]] };
+    const pour: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [], polygons: rectPolygons([[1e6, 1e6, 29e6, 19e6]]) };
     const pk = new PickIndex(buildPcbScene(s, opts(["top", "bottom"], { activeLayer: "bottom", fills: [pour] })));
     const at = (y: number, activeLayer: string) => pk.pick(10, -y, { tol: 0.05, activeLayer })?.ref ?? null;
     expect(at(10, "top")).toEqual({ kind: "footprint", id: "fp_0" });

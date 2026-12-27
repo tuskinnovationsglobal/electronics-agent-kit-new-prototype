@@ -6,6 +6,7 @@
 // context, so they get the SVG fallback).
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rectPolygons } from "./fixtures";
 import type { EditCtx } from "../EditContext";
 import { fixture } from "../fixture.test-data";
 import { PcbView, pcbBounds, TOOLS } from "../PcbView";
@@ -89,7 +90,7 @@ function clickOn(t: Element, at: [number, number], mods: Mods = {}) {
 }
 
 /** The engine fill of the fixture's B.Cu zone. */
-const FILL: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [[mm(1), mm(1), mm(29), mm(19)]] };
+const FILL: FillView = { zone_id: "zon_1", layer: "bottom", net: "GND", islands: 1, removed_islands: 0, filled_area_mm2: 504, pitch: 100_000, rects: [], polygons: rectPolygons([[mm(1), mm(1), mm(29), mm(19)]]) };
 
 function setup(snap = board(), zoneFills: FillView[] | null = null) {
   vb = fit(pcbBounds(snap));

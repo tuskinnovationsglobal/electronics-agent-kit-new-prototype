@@ -26,10 +26,7 @@ const pours = new WeakMap<FillView, Pour>();
 export function pourOf(f: FillView): Pour {
   const known = pours.get(f);
   if (known) return known;
-  // A host without polygons sends the cells alone: each rectangle is a ring of its own.
-  const raw: [number, number][][] = f.polygons
-    ? f.polygons.flatMap((p) => [p.outer, ...p.holes])
-    : f.rects.map(([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  const raw = (f.polygons ?? []).flatMap((p) => [p.outer, ...p.holes]);
   let h = 0;
   const rings = raw.map((r) => {
     for (const [x, y] of r) h = (Math.imul(h, 31) + x + Math.imul(y, 7)) | 0;
@@ -41,6 +38,10 @@ export function pourOf(f: FillView): Pour {
   pours.set(f, p);
   return p;
 }
+
+/** The copper area in mm²: outer edges turn one way, cut-outs the other, so the sum is what is left. */
+export const pourArea = (p: Pour): number =>
+  Math.abs(p.rings.reduce((t, { pts }) => t + pts.reduce((s, [x, y], i) => s + x * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * y, 0), 0)) / 2;
 
 /** Is view point (x, y) on the copper of this pour? */
 export function pourAt(p: Pour, x: number, y: number): boolean {
