@@ -56,8 +56,8 @@ export class PickIndex {
    *   3. a part too small on screen to aim at; copper within `tol`, the nearest;
    *   4. the part whose pad is under the pointer; an airwire;
    *   5. copper of the other layers, then the parts of their pads;
-   *   6. pours (outline or visible fill), active layer first, the smallest first;
-   *   7. part bodies, active side first, the smallest first.
+   *   6. pours of the active layer (outline or visible fill), then part bodies on its side;
+   *   7. pours of the other layers, then part bodies on the other side; always the smallest first.
    * So no pour, courtyard or body ever hides copper. A pad of a few pixels stands for its part.
    */
   stack(x: number, y: number, opts: Pick<PickOptions, "tol" | "activeLayer"> = {}): PickHit[] {
@@ -121,7 +121,7 @@ interface Found {
   /** Smaller on screen than can be aimed at (pads). */
   small: boolean;
 }
-const TIERS = ["exact", "near", "tinyPart", "miss", "padsPart", "airwire", "offExact", "offNear", "airwireNear", "offPadsPart", "zone", "offZone", "body", "offBody", "offMiss", "tinyPad"] as const;
+const TIERS = ["exact", "near", "tinyPart", "miss", "padsPart", "airwire", "offExact", "offNear", "airwireNear", "offPadsPart", "zone", "body", "offZone", "offBody", "offMiss", "tinyPad"] as const;
 const T = Object.fromEntries(TIERS.map((k, i) => [k, i])) as Record<(typeof TIERS)[number], number>;
 /** At one distance: pad, via, track, airwire. */
 const KIND: Partial<Record<PickKind, number>> = { via: 3, track: 2, airwire: 1 };

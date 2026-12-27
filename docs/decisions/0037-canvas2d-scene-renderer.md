@@ -72,8 +72,10 @@ Option 3, in `apps/desktop/src/render/`:
      full tolerance;
   4. the part whose pad is under the pointer; an airwire (it selects its net);
   5. copper of the other shown layers, then the parts of their pads;
-  6. pours, by their outline or visible fill, active layer first, the smallest first;
-  7. part bodies and courtyards, active side first, the smallest first.
+  6. pours of the active layer, by their outline or visible fill, then part bodies and courtyards on
+     its side, the smallest first;
+  7. pours of the other shown layers, then part bodies on the other side. A plane under the whole
+     board would otherwise take every click on a part.
 
   No pour, courtyard or body hides copper. Near misses go by distance, because at 77 % a 0.127 mm
   track is 0.4 px wide and a pointer on whole pixels almost never lies on it. A further click within

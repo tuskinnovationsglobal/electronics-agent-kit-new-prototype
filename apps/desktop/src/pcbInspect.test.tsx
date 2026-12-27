@@ -107,7 +107,7 @@ describe("what is under the pointer (PickIndex.stack)", () => {
   it("the small object wins inside a large part: track, via and pad before the courtyard around them", () => {
     expect(stack(board(), 14, 5.5)).toEqual(["track:bus_top", "footprint:fp_j1"]);
     expect(stack(board(), 20, 3)[0]).toBe("via:bus_via");
-    expect(stack(board(), 8, 5)).toEqual(["pad:fp_j1.1", "footprint:fp_j1"]);
+    expect(stack(board(), 8, 5)).toEqual(["pad:fp_j1.1", "footprint:fp_j1", "airwire:BUS"]);
     expect(stack(board(), 11, 6)).toEqual(["footprint:fp_j1"]);
   });
   it("of two overlapping parts the smaller one wins", () => {

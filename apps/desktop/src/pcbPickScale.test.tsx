@@ -175,13 +175,13 @@ describe("clicking a pour", () => {
   it("selects the pour where no copper or airwire is under the pointer, and the smaller of two", () => {
     const svg = open("top", false);
     const scale = 6 * PX_PER_MM_AT_100;
-    const reach = 1.6 / scale;
+    const reach = 3.2 / scale; // just beyond the pick tolerance
     const clear = (x: number, y: number) =>
       ["top", "in2", "bottom"].every((l) => nearest(l, x, y)[0].d > reach) && air.every(([, a, b]) => segDist(x, y, [a.x / 1e6, a.y / 1e6], [b.x / 1e6, b.y / 1e6]) > reach);
     let n = 0;
     for (const id of ["pour_top", "isl_0", "isl_6"]) {
       const { rects } = fills.find((f) => f.zone_id === id)!;
-      for (let i = 0, got = 0; i < rects.length && got < 12; i += Math.max(1, Math.floor(rects.length / 60))) {
+      for (let i = 0, got = 0; i < rects.length && got < 12; i += Math.max(1, Math.floor(rects.length / 500))) {
         const [x, y] = [(rects[i][0] + rects[i][2]) / 2e6, (rects[i][1] + rects[i][3]) / 2e6];
         if (!clear(x, y)) continue;
         look(x, y, scale, [0, 0], false);
