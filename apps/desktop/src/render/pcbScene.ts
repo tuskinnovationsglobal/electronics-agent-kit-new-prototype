@@ -133,7 +133,7 @@ export const ZONE_LINE_MM = 0.08;
 export function drawnFill(z: Zone, o: { outlineView?: boolean; fills?: FillView[] | null }): FillView | null {
   if (o.outlineView) return null;
   const f = o.fills?.find((x) => x.zone_id === z.id);
-  return f && f.rects.length > 0 ? f : null;
+  return f && pourOf(f).rings.length > 0 ? f : null;
 }
 
 /** Text that reads left to right: track angle folded into (-90°, 90°]. */

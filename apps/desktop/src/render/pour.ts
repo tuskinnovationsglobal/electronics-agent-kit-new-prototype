@@ -27,7 +27,7 @@ export function pourOf(f: FillView): Pour {
   const known = pours.get(f);
   if (known) return known;
   // A host without polygons sends the cells alone: each rectangle is a ring of its own.
-  const raw: [number, number][][] = f.polygons?.length
+  const raw: [number, number][][] = f.polygons
     ? f.polygons.flatMap((p) => [p.outer, ...p.holes])
     : f.rects.map(([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
   let h = 0;

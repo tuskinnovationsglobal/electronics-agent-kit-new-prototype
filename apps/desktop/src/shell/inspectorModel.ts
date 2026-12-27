@@ -626,7 +626,7 @@ export function fillState(z: { id: Id; net: string }, fills: FillView[] | null):
   const f = fills.find((x) => x.zone_id === z.id);
   if (!f) return { state: "unfilled: the zone outline does not enclose an area", area: "0.00 mm²" };
   const removed = f.removed_islands ? `${plural(f.removed_islands, "island")} removed: no ${z.net} copper of this layer touches ${f.removed_islands === 1 ? "it" : "them"}` : "";
-  if (!f.rects.length) return { state: `unfilled: ${removed || "the clearance to other copper leaves no room"}`, area: "0.00 mm²" };
+  if (!(f.polygons ?? f.rects).length) return { state: `unfilled: ${removed || "the clearance to other copper leaves no room"}`, area: "0.00 mm²" };
   return { state: [`filled: ${plural(f.islands, "island")}`, removed].filter(Boolean).join("; "), area: `${f.filled_area_mm2.toFixed(2)} mm²` };
 }
 
