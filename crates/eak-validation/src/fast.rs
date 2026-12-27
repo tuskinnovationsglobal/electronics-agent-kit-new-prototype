@@ -929,10 +929,10 @@ impl State {
             let zones = s.p.pcb.zones.values().filter(|z| ids.contains(&z.id));
             near.extend(zones.filter_map(|z| Rect::from_points(&z.outline)));
         }
-        let fills = |s: &State| -> BTreeMap<Id, ZoneFill> {
+        fn fills(s: &State) -> BTreeMap<Id, &ZoneFill> {
             let all = s.all.fills.iter();
-            all.map(|f| (f.zone_id.clone(), f.clone())).collect()
-        };
+            all.map(|f| (f.zone_id.clone(), f)).collect()
+        }
         changed(&fills(before), &fills(self), &mut ids);
         Focus {
             only: Some(ids),

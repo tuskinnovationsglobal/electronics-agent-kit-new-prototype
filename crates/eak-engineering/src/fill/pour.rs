@@ -50,7 +50,8 @@ type Slit = (Point, usize, usize);
 
 /// One connected piece of copper: its outer edge counter-clockwise and its holes clockwise (Y up),
 /// each ring closed from its last point to its first.
-#[derive(Debug, Clone, PartialEq, Default)]
+// `Eq`, so that two `Arc`s to the same pieces compare without a look at the corners.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Piece {
     pub outer: Vec<Point>,
     pub holes: Vec<Vec<Point>>,
@@ -373,10 +374,13 @@ fn convex(poly: &[Point]) -> Option<Vec<Point>> {
 
 /// The edges of a pour, sorted into horizontal bands, to ask where a point or a shape lies and how
 /// far other copper is.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Edges {
     /// Both ends, and the number of the piece.
     edges: Vec<(Point, Point, u32)>,
+    /// The first edge of every piece.
+    firsts: Vec<u32>,
+    bbox: Option<Rect>,
     low: Nm,
     step: Nm,
     bands: Vec<Vec<u32>>,
@@ -393,8 +397,11 @@ impl Edges {
     }
 
     fn of(edges: Vec<(Point, Point, u32)>) -> Edges {
-        let ys = || edges.iter().map(|(a, _, _)| a.y);
-        let (low, high) = (ys().min().unwrap_or(0), ys().max().unwrap_or(0));
+        let corners: Vec<Point> = edges.iter().map(|(a, _, _)| *a).collect();
+        let bbox = Rect::from_points(&corners);
+        let (low, high) = bbox.as_ref().map_or((0, 0), |b| (b.min.y, b.max.y));
+        let starts = |i: &usize| *i == 0 || edges[*i].2 != edges[*i - 1].2;
+        let firsts = (0..edges.len()).filter(starts).map(|i| i as u32).collect();
         let count = (edges.len() as Nm / 8).clamp(1, 1024);
         let step = (high - low) / count + 1;
         let mut bands = vec![vec![]; count as usize];
@@ -406,6 +413,8 @@ impl Edges {
         }
         Edges {
             edges,
+            firsts,
+            bbox,
             low,
             step,
             bands,
@@ -464,25 +473,21 @@ impl Edges {
     /// The smallest distance (nm) between the copper of two pours that is not above `limit`, and
     /// the middle of the gap. 0 when they touch or overlap.
     pub fn gap(&self, other: &Edges, limit: f64) -> Option<(f64, Point)> {
+        let reach = limit.max(0.0).ceil() as Nm + 1;
+        let window = other.bbox.as_ref()?.inflate(reach);
+        if !self.bbox.as_ref()?.touches(&window) {
+            return None;
+        }
         // One inside the other without a common edge.
         for (x, y) in [(self, other), (other, self)] {
-            let mut seen = None;
-            for (a, _, k) in &x.edges {
-                if seen != Some(*k) && y.piece_at(*a).is_some() {
-                    return Some((0.0, *a));
-                }
-                seen = Some(*k);
+            let mut starts = x.firsts.iter().map(|i| x.edges[*i as usize].0);
+            if let Some(at) = starts.find(|at| y.piece_at(*at).is_some()) {
+                return Some((0.0, at));
             }
         }
-        let reach = limit.max(0.0).ceil() as Nm + 1;
-        let corners: Vec<Point> = other.edges.iter().map(|(a, _, _)| *a).collect();
-        let window = Rect::from_points(&corners)?.inflate(reach);
         let mut best: Option<(f64, Point)> = None;
-        for (a, b, _) in &self.edges {
+        for (a, b, _) in self.near(window) {
             let own = edge_box(*a, *b);
-            if !own.touches(&window) {
-                continue;
-            }
             for (c, d, _) in other.near(own.inflate(reach)) {
                 let far = segment_segment_distance(*a, *b, *c, *d);
                 if far <= limit && best.is_none_or(|x| far < x.0) {
