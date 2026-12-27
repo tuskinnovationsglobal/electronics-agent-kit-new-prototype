@@ -1279,6 +1279,16 @@ export interface FillView {
   pitch: Nm;
   /** Filled copper as [x0, y0, x1, y1] board-nm rectangles that tile the filled cells exactly. */
   rects: [number, number, number, number][];
+  /** The copper as polygons with holes, one per connected piece (ADR-0136); absent from older hosts. */
+  polygons?: FillPolygon[];
+}
+
+/** A closed line of [x, y] corners in board nm; the last corner joins the first. */
+export type FillRing = [number, number][];
+/** One connected piece of zone copper: outer edge counter-clockwise, cut-outs clockwise (Y up). */
+export interface FillPolygon {
+  outer: FillRing;
+  holes: FillRing[];
 }
 
 /** A copper shape: its core (a segment, a == b for a disc, or a polygon) inflated by `radius` nm. */

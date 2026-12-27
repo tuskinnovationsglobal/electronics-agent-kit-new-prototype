@@ -10,7 +10,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const SPEC = JSON.parse(fs.readFileSync(path.join(here, "../src/render/sixLayerScope.json"), "utf8"));
 
 /**
- * Expected look of each probe, per state. `bg`: the canvas background, no tint. `full:X`: layer X's
+ * Expected look of each probe, per state. `bg`: the canvas background, no tint (the thin hatch lines
+ * of the planes below cross a patch without changing its median). `full:X`: layer X's
  * panel colour at full strength. `dim:X`: X's colour, clearly weaker but still visible. `fill:X`: the
  * solid pour of X. `multi`: the grey of vias and through-hole pads, which no layer state changes.
  */

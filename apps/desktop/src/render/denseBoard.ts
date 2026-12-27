@@ -5,6 +5,7 @@
 import { layerKey, padSide } from "../layers";
 import type { CopperLayer, FillView, PadGeom, Point, Snapshot, Track, Via, Zone } from "../types";
 import { segDist } from "./geometry";
+import { simplifyRing } from "./pour";
 import type { Pt } from "./types";
 
 const MM = 1_000_000;
@@ -162,7 +163,8 @@ export function denseAirwires(s: Snapshot, count = 400): [string, Point, Point][
 const PITCH = 300_000;
 /**
  * Engine-shaped fills: a 0.3 mm raster (what the engine uses at this size) of each zone less the
- * clearance around copper of other nets, as rectangles (runs per row, extended while they repeat).
+ * clearance around copper of other nets, as rectangles (runs per row, extended while they repeat) and
+ * as polygons: the outline of the cells with the steps taken off, within 0.4 of a cell.
  */
 export function denseFills(s: Snapshot): FillView[] {
   const { zones, tracks, vias } = s.project.pcb;
@@ -214,6 +216,50 @@ export function denseFills(s: Snapshot): FillView[] {
       for (const [k, [c0, c1, from]] of open) if (!next.has(k)) rects.push([o.x + c0 * PITCH, o.y + from * PITCH, o.x + c1 * PITCH, o.y + row * PITCH]);
       open = next;
     }
-    return { zone_id: z.id, layer: z.layer, net: z.net, islands: 1, removed_islands: 0, filled_area_mm2: filled * 0.09, pitch: PITCH, rects };
+    const rings = cellRings(cells, cols, rows).map((r) => simplifyRing(r, 0.4).map(([c, row]): Pt => [Math.round(o.x + c * PITCH), Math.round(o.y + row * PITCH)]));
+    const turn = (r: Pt[]) => r.reduce((t, [x, y], i) => t + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0);
+    const [outer, holes] = [rings.filter((r) => turn(r) > 0), rings.filter((r) => turn(r) < 0)];
+    // Which piece a cut-out belongs to changes no drawing and no pick: all are listed with the first.
+    const polygons = outer.map((ring, i) => ({ outer: ring, holes: i ? [] : holes }));
+    return { zone_id: z.id, layer: z.layer, net: z.net, islands: outer.length, removed_islands: 0, filled_area_mm2: filled * 0.09, pitch: PITCH, rects, polygons };
   });
+}
+
+/** The edges of the filled cells as closed rings in cell units, copper on the left: outer edges counter-clockwise. */
+function cellRings(cells: Uint8Array, cols: number, rows: number): Pt[][] {
+  const at = (c: number, r: number) => c >= 0 && r >= 0 && c < cols && r < rows && cells[r * cols + c] === 1;
+  const w = cols + 1;
+  /** Edges by start corner; two start at a corner where cells touch diagonally. */
+  const next = new Map<number, number[]>();
+  const add = (c0: number, r0: number, c1: number, r1: number) => {
+    const k = r0 * w + c0;
+    next.set(k, [...(next.get(k) ?? []), r1 * w + c1]);
+  };
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      if (!at(c, r)) continue;
+      if (!at(c, r - 1)) add(c, r, c + 1, r);
+      if (!at(c + 1, r)) add(c + 1, r, c + 1, r + 1);
+      if (!at(c, r + 1)) add(c + 1, r + 1, c, r + 1);
+      if (!at(c - 1, r)) add(c, r + 1, c, r);
+    }
+  const rings: Pt[][] = [];
+  const pos = (k: number): Pt => [k % w, Math.floor(k / w)];
+  for (const [start, ends] of next)
+    while (ends.length) {
+      const ring: Pt[] = [pos(start)];
+      let from = start;
+      let to = ends.pop()!;
+      while (to !== start) {
+        ring.push(pos(to));
+        const outs = next.get(to)!;
+        const [[ax, ay], [bx, by]] = [pos(from), pos(to)];
+        // Stay with the same cell where two touch at a corner: turn left.
+        const left = outs.findIndex((k) => (bx - ax) * (pos(k)[1] - by) - (by - ay) * (pos(k)[0] - bx) > 0);
+        from = to;
+        to = outs.splice(outs.length > 1 && left >= 0 ? left : 0, 1)[0];
+      }
+      rings.push(ring);
+    }
+  return rings;
 }

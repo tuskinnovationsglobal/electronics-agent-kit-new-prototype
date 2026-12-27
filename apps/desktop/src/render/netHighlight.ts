@@ -7,7 +7,10 @@ import type { OverlayItem, RenderObject, Scene } from "./types";
 /** Opacity of the canvas-coloured veil over everything that is not on the highlighted net. */
 export const NET_VEIL_ALPHA = 0.6;
 
-/** The scene objects of `net`: zone outlines, tracks, pads, vias, their holes, and airwires. */
+/** Opacity of a lit solid pour: its extent shows, and so does the route it surrounds. */
+export const LIT_POUR_ALPHA = 0.3;
+
+/** The scene objects of `net`: pours, tracks, pads, vias, their holes, and airwires. */
 export function netObjects(scene: Scene, s: Snapshot, net: string): RenderObject[] {
   const { pcb } = s.project;
   const keys = new Set<string>();
@@ -21,8 +24,8 @@ export function netObjects(scene: Scene, s: Snapshot, net: string): RenderObject
     .filter((o) => keys.has(o.key) || airwire(o.key))
     .sort((a, b) => (order.get(a.layerKey) ?? 0) - (order.get(b.layerKey) ?? 0))
     .map((o) =>
-      // A pour is lit by its outline: a lit fill would hide the route it surrounds.
-      o.ref?.kind === "zone" ? { ...o, ops: o.ops.flatMap((op) => (op.t === "poly" && op.stroke ? [{ ...op, fill: undefined, alpha: 1 }] : [])) } : o,
+      // A solid fill at full strength would hide the route; a hatch does not.
+      o.ref?.kind === "zone" ? { ...o, ops: o.ops.map((op) => (op.t === "pour" && op.hatch === undefined ? { ...op, alpha: LIT_POUR_ALPHA } : op)) } : o,
     );
 }
 

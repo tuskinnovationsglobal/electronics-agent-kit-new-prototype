@@ -11,7 +11,7 @@ import { onPcbSelection, pcbSelection, requestPcbReveal, resetPcbProbe, type Pcb
 import { PcbView, pcbBounds } from "./PcbView";
 import { Canvas2DRenderer } from "./render/canvas2d";
 import { setCanvas2dAvailableForTests } from "./render/flag";
-import { netMarks, netObjects } from "./render/netHighlight";
+import { LIT_POUR_ALPHA, netMarks, netObjects } from "./render/netHighlight";
 import { buildPcbScene } from "./render/pcbScene";
 import { PickIndex } from "./render/pick";
 import { sixLayerAirwires, sixLayerBoard } from "./render/sixLayer";
@@ -386,13 +386,19 @@ describe("net details", () => {
 describe("net highlight", () => {
   const keys = (s: Snapshot, net: string, active = "top") => netObjects(sceneOf(s, active), s, net).map((o) => o.key);
 
-  it("covers tracks on every layer, vias, pads, zone outlines and airwires, whichever layer is active", () => {
+  it("covers tracks on every layer, vias, pads, pours and airwires, whichever layer is active", () => {
     const s = board();
     s.project.pcb.zones.z_bus = { ...s.project.pcb.zones.zon_1, id: "z_bus", layer: { inner: 2 }, net: "BUS" };
     for (const active of ["top", "in2", "bottom"])
       expect(keys(s, "BUS", active).sort()).toEqual(["airwire:0:BUS", "pad:fp_j1:1", "track:bus_arc", "track:bus_in1", "track:bus_top", "via:bus_via", "viadrill:bus_via", "zone:z_bus"]);
     const zone = netObjects(sceneOf(s, "in2"), s, "BUS").find((o) => o.key === "zone:z_bus")!;
-    expect(zone.ops).toEqual([expect.objectContaining({ t: "poly", fill: undefined, alpha: 1 })]);
+    expect(zone.ops).toEqual([expect.objectContaining({ t: "poly", alpha: 1 })]);
+    // Filled: the copper is lit too, light where it is solid so that the route in it stays readable.
+    const p = poured();
+    const lit = (active: string) => netObjects(sceneOf(p.s, active, [], AIR, p.fills), p.s, "GND").find((o) => o.key === "zone:pour")!.ops[0];
+    expect(lit("top")).toMatchObject({ t: "pour", alpha: LIT_POUR_ALPHA });
+    expect(lit("in1")).toMatchObject({ t: "pour", hatch: 45 });
+    expect(lit("in1")).not.toHaveProperty("alpha");
     expect(netMarks(netObjects(sceneOf(s), s, "BUS"))).toHaveLength(7); // all but the drill hole
   });
 

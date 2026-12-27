@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fixture } from "./fixture.test-data";
 import { useLayerView } from "./layerView";
 import { PcbView } from "./PcbView";
-import { buildPcbScene, fillPath } from "./render/pcbScene";
+import { buildPcbScene } from "./render/pcbScene";
+import { pourOf, pourPath } from "./render/pour";
 import { LayerManager } from "./shell/LayerManager";
 import { assignPlaneNet, buildUpUm, planeNet, stitchBlocked, withThickness } from "./shell/planes";
 import type { Command, CopperLayer, FillView, Snapshot } from "./types";
@@ -87,27 +88,30 @@ describe("engine fill drawn by both renderers", () => {
   const order: CopperLayer[] = ["top", "bottom"];
   const zoneOps = (fills?: FillView[] | null, activeLayer = "bottom") =>
     buildPcbScene(fixture(), { order, hidden: new Set<string>(), colourOf: () => "#c83", activeLayer, airwires: null, fills }).objects.find((o) => o.key === "zone:zon_1")!.ops;
-  it("canvas: the engine rectangles filled in the layer colour, under the outline", () => {
+  it("canvas: the engine fill in the layer colour, under the outline: solid on the active layer, hatched off it", () => {
     const ops = zoneOps([FILL]);
     expect(ops).toHaveLength(2);
-    expect(ops[0]).toEqual({ t: "rects", fill: "#c83", rects: [{ minX: 1, minY: -9, maxX: 29, maxY: -1 }, { minX: 1, minY: -19, maxX: 29, maxY: -11 }] });
+    expect(ops[0]).toEqual({ t: "pour", fill: "#c83", pour: pourOf(FILL) });
+    expect(pourOf(FILL).rings.map((r) => r.box)).toEqual([{ minX: 1, minY: -9, maxX: 29, maxY: -1 }, { minX: 1, minY: -19, maxX: 29, maxY: -11 }]);
+    expect(zoneOps([FILL], "top")[0]).toEqual({ t: "pour", fill: "#c83", pour: pourOf(FILL), hatch: 135 });
     expect(ops[1]).toMatchObject({ t: "poly", stroke: "#c83", alpha: 1 });
     expect(ops[1]).not.toHaveProperty("fill");
   });
-  it("canvas: no fill data, no entry, an empty fill or another active layer draws the outline alone", () => {
-    for (const ops of [zoneOps(null), zoneOps([]), zoneOps([{ ...FILL, rects: [] }]), zoneOps([FILL], "top")]) {
+  it("canvas: no fill data, no entry or an empty fill draws the outline alone", () => {
+    for (const ops of [zoneOps(null), zoneOps([]), zoneOps([{ ...FILL, rects: [] }])]) {
       expect(ops).toHaveLength(1);
       expect(ops[0]).toMatchObject({ t: "poly", stroke: "#c83" });
       expect(ops[0]).not.toHaveProperty("fill");
     }
   });
-  it("SVG: a zone off the active layer, or without its fill, has no fill path and no filled polygon", () => {
+  it("SVG: a zone off the active layer is hatched; without its fill it has no path and no filled polygon", () => {
     const { container, rerender } = render(<PcbView snapshot={fixture()} selected={null} onSelect={() => {}} zoneFills={[FILL]} />);
     const zone = () => container.querySelector('polygon.zone[data-zone-id="zon_1"]') as SVGPolygonElement;
-    expect(container.querySelector("path[data-zone-fill]")).toBeNull(); // F.Cu is active, the zone is on B.Cu
+    const path = () => container.querySelector<SVGPathElement>("path[data-zone-fill]");
+    expect(path()!.style.fill).toContain("hatch-bottom"); // F.Cu is active, the zone is on B.Cu
     expect(zone().style.fill).toBe("");
     fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
-    expect(container.querySelector("path[data-zone-fill]")).toBeTruthy();
+    expect(path()!.style.fill).not.toContain("hatch");
     rerender(<PcbView snapshot={fixture()} selected={null} onSelect={() => {}} zoneFills={null} />);
     expect(container.querySelector("path[data-zone-fill]")).toBeNull();
     expect(zone().style.fill).toBe("");
@@ -123,16 +127,17 @@ describe("engine fill drawn by both renderers", () => {
       );
     };
     const { container } = render(<Both />);
-    expect(container.querySelector("path[data-zone-fill]")).toBeNull();
+    const hatched = () => container.querySelector<SVGPathElement>("path[data-zone-fill]")!.style.fill.includes("hatch");
+    expect(hatched()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "GND · B.Cu" }));
     expect(screen.getByRole("group", { name: "Zone selection" }).textContent).toMatch(/zone GND · B\.Cu/);
-    expect(container.querySelector("path[data-zone-fill]")).toBeTruthy();
+    expect(hatched()).toBe(false);
   });
-  it("SVG: the active layer's fill is a path from the engine rectangles", () => {
+  it("SVG: the active layer's fill is a path from the engine fill", () => {
     const { container } = render(<PcbView snapshot={fixture()} selected={null} onSelect={() => {}} zoneFills={[FILL]} />);
     fireEvent.click(screen.getByRole("tab", { name: "B.Cu" }));
-    expect(fillPath(FILL)).toBe("M1 -1H29V-9H1ZM1 -11H29V-19H1Z");
-    expect(container.querySelector('path[data-zone-fill="zon_1"]')!.getAttribute("d")).toBe(fillPath(FILL));
+    expect(pourPath(pourOf(FILL))).toBe("M1 -1L29 -1L29 -9L1 -9ZM1 -11L29 -11L29 -19L1 -19Z");
+    expect(container.querySelector('path[data-zone-fill="zon_1"]')!.getAttribute("d")).toBe(pourPath(pourOf(FILL)));
     expect(container.querySelector('polygon[data-zone-id="zon_1"]')!.getAttribute("class")).toContain("has-fill");
     expect(container.querySelector('section[aria-label="PCB view"]')!.getAttribute("data-zone-fills")).toBe("1");
   });

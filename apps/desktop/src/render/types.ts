@@ -8,6 +8,7 @@
 // The object model follows the render-output design of the EasyEDA viewer (scene + flat pick table
 // + layer order + constant-pixel annotations), re-implemented here; no code is taken from it.
 import type { Id } from "../types";
+import type { Pour } from "./pour";
 
 /** Axis-aligned box in view millimetres. */
 export interface Box {
@@ -36,8 +37,11 @@ export type DrawOp =
   | { t: "seg"; a: Pt; b: Pt; width: number; colour: string; alpha?: number }
   /** `alpha` is the opacity of the fill; of the stroke when there is no fill. */
   | { t: "poly"; pts: Pt[]; fill?: string; stroke?: string; lineWidth?: number; alpha?: number }
-  /** Filled rectangles that tile one area, filled as one path so no seam shows between them. */
-  | { t: "rects"; rects: Box[]; fill: string }
+  /**
+   * The copper of a filled zone: solid in `fill` at `alpha`, or, with `hatch` (degrees), thin parallel
+   * lines of that colour cut off at the edge of the copper.
+   */
+  | { t: "pour"; pour: Pour; fill: string; alpha?: number; hatch?: number }
   | { t: "rect"; x: number; y: number; w: number; h: number; radius: number; fill?: string; stroke?: string; lineWidth?: number }
   | { t: "circle"; cx: number; cy: number; r: number; fill?: string; stroke?: string; lineWidth?: number }
   /** World-size text (scales with zoom), e.g. a reference designator. Hidden under `minPx` pixels. */
