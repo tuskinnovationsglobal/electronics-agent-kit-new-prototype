@@ -5,6 +5,8 @@
 //! clearance they ask for, and the copper of its own net. [`raster`] turns those inputs into cells
 //! and reads nothing else. So two zones with equal inputs have equal fills, and a fill is reused
 //! exactly while nothing near the zone changed, whatever else did.
+//!
+//! [`pour`] turns the same inputs into polygons with holes (ADR-0136).
 
 use crate::clearance;
 use crate::copper::{
@@ -21,6 +23,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod pour;
+pub use pour::{Edges, Piece, Pour, TOLERANCE};
+
 /// Copper of the zone's own net on its layer.
 #[derive(Debug, Clone, PartialEq)]
 struct Own {
@@ -30,6 +35,24 @@ struct Own {
     shape: Shape,
     /// A pad that joins the pour without thermal relief.
     solid: bool,
+}
+
+/// Something the copper of the zone stays out of.
+#[derive(Debug, Clone, PartialEq)]
+struct Blocked {
+    /// The object grown by the clearance it asks for.
+    shape: Shape,
+    /// What the raster keeps on top of it, because copper reaches past the centre of a cell.
+    halo: f64,
+}
+
+impl Blocked {
+    fn on_raster(&self) -> Shape {
+        Shape {
+            core: self.shape.core.clone(),
+            radius: self.shape.radius + self.halo,
+        }
+    }
 }
 
 /// Everything the fill of one zone depends on.
@@ -49,7 +72,7 @@ pub struct FillInputs {
     keepouts: Vec<Vec<Point>>,
     /// Copper of other nets, bare holes and zones that come first, each grown by what the fill
     /// keeps from it.
-    blocked: Vec<Shape>,
+    blocked: Vec<Blocked>,
     own: Vec<Own>,
 }
 
@@ -98,7 +121,7 @@ impl<'a> Filler<'a> {
         let halo = halo(pitch);
         // The raster ends up to one cell past the outline. What does not reach it changes nothing.
         let raster = bb.inflate(2 * pitch);
-        let meets = |s: &Shape| s.bbox().touches(&raster);
+        let meets = |b: &Blocked| b.on_raster().bbox().touches(&raster);
         let reach = self.reach.max(z.clearance).max(rule.gap) + halo.ceil() as Nm + 1;
         let near = self.index.near(z.layer, &raster.inflate(reach));
         let (mut blocked, mut own) = (vec![], vec![]);
@@ -120,16 +143,19 @@ impl<'a> Filler<'a> {
             let gap = *gaps
                 .entry((it.net.as_str(), class))
                 .or_insert_with(|| item_clearance(&self.rules, z, &it.net, class));
-            blocked.push(Shape {
-                core: it.shape.core.clone(),
-                radius: it.shape.radius + gap + halo,
+            blocked.push(Blocked {
+                shape: Shape {
+                    core: it.shape.core.clone(),
+                    radius: it.shape.radius + gap,
+                },
+                halo,
             });
         }
         // Bare holes carry no copper to keep away from, but the pour must not reach their edge.
         let hole_gap = z.clearance.max(p.constraints.min_clearance).max(0) as f64;
-        blocked.extend(self.bare_holes.iter().cloned().map(|mut h| {
-            h.radius += hole_gap + halo;
-            h
+        blocked.extend(self.bare_holes.iter().cloned().map(|mut shape| {
+            shape.radius += hole_gap;
+            Blocked { shape, halo }
         }));
         // Zones of other nets that outrank this one (ADR-0070): cut back from their whole outline,
         // not their fill, so the result does not depend on fill order. Their copper reaches up to
@@ -141,11 +167,12 @@ impl<'a> Filler<'a> {
             let Some(ob) = Rect::from_points(&o.outline) else {
                 continue;
             };
-            blocked.push(Shape {
-                core: Core::Polygon(o.outline.clone()),
-                radius: zone_clearance(&self.rules, o, z)
-                    + halo
-                    + self::halo(adaptive_fill_pitch(&ob)),
+            blocked.push(Blocked {
+                shape: Shape {
+                    core: Core::Polygon(o.outline.clone()),
+                    radius: zone_clearance(&self.rules, o, z),
+                },
+                halo: halo + self::halo(adaptive_fill_pitch(&ob)),
             });
         }
         blocked.retain(meets);
@@ -304,6 +331,7 @@ fn remembered(inputs: FillInputs) -> Arc<ZoneFill> {
         return fill;
     }
     let mut fill = raster(&inputs, BLOCK);
+    fill.pieces = pour::solve(&inputs).pieces;
     if inputs.finished {
         remove_dead_islands(&mut fill, inputs.own.iter().map(|o| &o.shape));
     }
@@ -510,8 +538,8 @@ fn raster(x: &FillInputs, block: usize) -> ZoneFill {
             }
         },
     );
-    for s in &x.blocked {
-        grid.mark(s, |i| allowed[i] = false);
+    for b in &x.blocked {
+        grid.mark(&b.on_raster(), |i| allowed[i] = false);
     }
     // Thermal reliefs: a void of `gap` around every same-net pad, bridged by spokes.
     // Solid-connect skips the void completely so the pad connects directly to the pour.
@@ -678,6 +706,7 @@ fn raster(x: &FillInputs, block: usize) -> ZoneFill {
         islands,
         removed_islands: 0,
         reliefs,
+        pieces: vec![],
     }
 }
 
@@ -705,7 +734,11 @@ mod tests {
                 let radius = next(900_000.0);
                 Shape { core, radius }
             };
-            let blocked: Vec<Shape> = (0..25).map(&mut shape).collect();
+            let blocked = (0..25).map(|k| Blocked {
+                shape: shape(k),
+                halo: 71_000.0,
+            });
+            let blocked: Vec<Blocked> = blocked.collect();
             let own = (0..8).map(|k| Own {
                 kind: ItemKind::Pad,
                 solid: k == 0,

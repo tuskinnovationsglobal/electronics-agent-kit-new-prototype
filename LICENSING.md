@@ -15,6 +15,7 @@ EAK is licensed under the [O'Saasy License](LICENSE) (<https://osaasy.dev>), cop
 | keyring 3 (`apple-native`, `windows-native`, `sync-secret-service`, `crypto-rust`) | MIT OR Apache-2.0 | OS credential storage for model API keys (`apps/desktop/src-tauri`); transitive backends not yet inventoried |
 | tiny-skia 0.12, tiny-skia-path 0.12 | BSD-3-Clause (`third_party/licenses/tiny-skia/LICENSE`) | PNG renders of the board and the schematic (`eak-manufacturing`, ADR-0085); pure Rust |
 | ttf-parser 0.25 | MIT OR Apache-2.0 | glyph outlines of the bundled font for those PNG files |
+| i_overlay 9 | MIT OR Apache-2.0 | polygon clipping of copper pours (`eak-engineering`, ADR-0136); pure Rust. Brings in i_float, i_shape, i_key_sort, i_tree and libm 0.2 (all MIT) |
 | ureq 3 (`rustls` feature; optional, `remote-http`) | MIT OR Apache-2.0 | HTTPS client for model providers (`eak-intelligence`) |
 
 Document writers without a dependency (slice D3, ADR-0041): the XLSX workbook
