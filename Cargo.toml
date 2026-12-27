@@ -28,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 sha2 = "0.10"
+# Polygon clipping of copper pours (ADR-0136).
+i_overlay = "9.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 eak-core = { path = "crates/eak-core" }
 eak-engineering = { path = "crates/eak-engineering" }

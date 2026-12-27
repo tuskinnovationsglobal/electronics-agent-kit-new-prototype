@@ -51,6 +51,7 @@ gap in the numbers needs a change to that check first.
 - **ADR 0133:** many tracks or vias in one command (`AddTracks`, `AddVias`).
 - **ADR 0131:** ownership through synchronisation, approval requests (2026-12-27).
 - **ADR 0134:** `LayoutSchematic` around kept symbols (2026-12-27).
+- **ADR 0136:** the copper of a zone is polygons with holes (2026-12-27).
 
 ## Open pull-request stacks
 Stacks opened before 2026-12-25 took numbers independently, and those numbers collide. When a stack

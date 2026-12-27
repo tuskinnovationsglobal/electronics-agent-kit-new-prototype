@@ -1156,6 +1156,7 @@ mod tests {
             islands: 1,
             removed_islands: 0,
             reliefs: vec![],
+            pieces: vec![],
         };
         // 8 x 8 mm of copper: a hole of 0.5 mm radius leaves it whole.
         let c = Point::mm(4.0, 4.0);

@@ -2,7 +2,7 @@
 //! rasterised zone fill and physical copper connectivity.
 
 use crate::clearance;
-use crate::fill::Filler;
+use crate::fill::{Filler, Piece};
 use crate::fill_view::rects_of;
 use crate::spatial::CopperIndex;
 use eak_core::geom::{
@@ -64,7 +64,7 @@ pub(crate) fn poly_boundary_dist(p: Point, poly: &[Point]) -> f64 {
     best
 }
 
-fn core_distance(a: &Core, b: &Core) -> f64 {
+pub(crate) fn core_distance(a: &Core, b: &Core) -> f64 {
     match (a, b) {
         (Core::Segment(a1, a2), Core::Segment(b1, b2)) => {
             segment_segment_distance(*a1, *a2, *b1, *b2)
@@ -313,6 +313,9 @@ pub struct ZoneFill {
     pub removed_islands: u32,
     /// One entry per same-net pad on this layer that the zone surrounds or reaches.
     pub reliefs: Vec<ThermalRelief>,
+    /// The same copper as polygons with holes, computed from the obstacles themselves and not from
+    /// `cells` (ADR-0136).
+    pub pieces: Vec<Piece>,
 }
 
 impl ZoneFill {
